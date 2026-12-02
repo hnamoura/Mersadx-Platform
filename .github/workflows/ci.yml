@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install API dependencies
+        working-directory: ./apps/api
+        run: pip install -r requirements.txt
+
+      - name: Run backend tests
+        working-directory: ./apps/api
+        run: pytest tests/test_api.py -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build shared package
+        working-directory: ./packages/shared
+        run: npm run build
+
+      - name: Run frontend unit tests
+        working-directory: ./apps/web
+        run: npm run test
+
+      - name: Typecheck
+        working-directory: ./apps/web
+        run: npm run typecheck
+
+      - name: Lint
+        working-directory: ./apps/web
+        run: npm run lint
+
+      - name: Production build
+        working-directory: ./apps/web
+        run: npm run build

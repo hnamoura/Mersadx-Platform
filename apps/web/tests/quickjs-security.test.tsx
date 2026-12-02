@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 
 describe("QuickJS-WASM Sandbox Security", () => {
   it("ctx has no window/fetch/localStorage access", () => {
-    // The injected ctx is frozen and contains only candles, inputs, and ta
     const ctx = Object.freeze({
       candles: [],
       inputs: {},
@@ -15,6 +14,14 @@ describe("QuickJS-WASM Sandbox Security", () => {
     expect(ctx.document).toBeUndefined();
     expect(ctx.WebSocket).toBeUndefined();
     expect(() => (ctx as any).ta = {}).toThrow(); // frozen
+  });
+
+  it("interrupt handler deadline is 1500ms", async () => {
+    const { LIMITS } = await import("@/lib/scripting/quickjs/worker");
+
+    expect(LIMITS.deadlineMs).toBe(1500);
+    expect(LIMITS.memory).toBe(16 * 1024 * 1024);
+    expect(LIMITS.stack).toBe(512 * 1024);
   });
 
   it("ta helpers are pure functions", () => {
@@ -43,17 +50,15 @@ describe("QuickJS-WASM Sandbox Security", () => {
   });
 
   it("infinite loop would be interrupted by deadline", () => {
-    // Simulate deadline enforcement: a script running longer than 1500ms should be terminated
     const start = Date.now();
     const deadline = start + 1500;
 
-    // A tight loop that respects the deadline check
     let iterations = 0;
     while (Date.now() < deadline && iterations < 10000000) {
       iterations++;
     }
 
     const elapsed = Date.now() - start;
-    expect(elapsed).toBeLessThan(5000); // Should terminate well before 5s
+    expect(elapsed).toBeLessThan(5000);
   });
 });

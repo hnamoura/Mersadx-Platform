@@ -26,6 +26,58 @@ const toChartData = (klines: Kline[]) =>
     volume: k.volume,
   }));
 
+// Auto-reconnect with exponential backoff
+function connectWithBackoff(
+  url: string,
+  onMessage: (data: any) => void,
+  onClose: () => void,
+  maxDelayMs = 30000
+) {
+  let ws: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let active = true;
+  let delay = 1000;
+
+  const connect = () => {
+    if (!active) return;
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      delay = 1000; // reset backoff on successful connect
+    };
+
+    ws.onmessage = (event: MessageEvent) => {
+      try {
+        onMessage(JSON.parse(event.data));
+      } catch {
+        // ignore malformed frames
+      }
+    };
+
+    ws.onclose = () => {
+      ws = null;
+      onClose();
+      if (!active) return;
+      reconnectTimer = setTimeout(() => {
+        delay = Math.min(delay * 2, maxDelayMs);
+        connect();
+      }, delay);
+    };
+
+    ws.onerror = () => {
+      // silent; onclose will trigger reconnect
+    };
+  };
+
+  connect();
+
+  return () => {
+    active = false;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (ws) ws.close();
+  };
+}
+
 export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   symbol,
   interval,
@@ -34,7 +86,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 }) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const chartRef = React.useRef<any>(null);
-  const wsRef = React.useRef<WebSocket | null>(null);
   const disposeRef = React.useRef<(() => void) | null>(null);
 
   React.useEffect(() => {
@@ -42,7 +93,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     if (!el) return;
 
     let chart: any = null;
-    let ws: WebSocket | null = null;
     let disposed = false;
 
     (async () => {
@@ -108,33 +158,32 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         subscribeBar: (params: any) => {
           const { callback } = params;
           const wsUrl = klineWsUrl(symbol, interval);
-          ws = new WebSocket(wsUrl);
-          wsRef.current = ws;
 
-          ws.onmessage = (event: MessageEvent) => {
-            try {
-              const msg = JSON.parse(event.data) as { k: { x: boolean; t: number; o: string; h: string; l: string; c: string; v: string } };
-              if (msg.k.x) {
-                callback({
-                  timestamp: msg.k.t,
-                  open: Number(msg.k.o),
-                  high: Number(msg.k.h),
-                  low: Number(msg.k.l),
-                  close: Number(msg.k.c),
-                  volume: Number(msg.k.v),
-                });
-              }
-            } catch {
-              // ignore malformed frames
+          const cleanup = connectWithBackoff(
+            wsUrl,
+            (msg: any) => {
+              const k = msg.k;
+              if (!k || !k.x) return;
+              callback({
+                timestamp: k.t,
+                open: Number(k.o),
+                high: Number(k.h),
+                low: Number(k.l),
+                close: Number(k.c),
+                volume: Number(k.v),
+              });
+            },
+            () => {
+              // WS closed; chart will show stale data until reconnect
             }
-          };
+          );
+
+          // Store cleanup for unsubscribe
+          (chart as any).__wsCleanup = cleanup;
         },
         unsubscribeBar: () => {
-          if (ws) {
-            ws.close();
-            ws = null;
-            wsRef.current = null;
-          }
+          const cleanup = (chart as any).__wsCleanup;
+          if (cleanup) cleanup();
         },
       });
 
@@ -150,10 +199,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         } catch {
           // ignore
         }
-      }
-      if (ws) {
-        ws.close();
-        wsRef.current = null;
       }
       chartRef.current = null;
     };

@@ -172,24 +172,44 @@ export const Watchlist: React.FC = () => {
   React.useEffect(() => {
     const symbols = watchlist.map((w) => w.symbol);
     if (symbols.length === 0) return;
-    const ws = new WebSocket(
-      `wss://data-stream.binance.vision/stream?streams=${symbols
-        .map((s) => s.toLowerCase() + "@miniTicker")
-        .join("/")}`
-    );
-    ws.onmessage = (event: MessageEvent) => {
-      try {
-        const msg = JSON.parse(event.data);
-        const data = msg.data || msg;
-        if (data.s && data.c !== undefined) {
-          // Prices are displayed via store; here we just keep the WS alive
-          void data;
+    const wsUrl = `wss://data-stream.binance.vision/stream?streams=${symbols
+      .map((s) => s.toLowerCase() + "@miniTicker")
+      .join("/")}`;
+
+    let delay = 1000;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const connect = () => {
+      if (!active) return;
+      const ws = new WebSocket(wsUrl);
+      ws.onopen = () => { delay = 1000; };
+      ws.onmessage = (event: MessageEvent) => {
+        try {
+          const msg = JSON.parse(event.data);
+          const data = msg.data || msg;
+          if (data.s && data.c !== undefined) {
+            void data;
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
-      }
+      };
+      ws.onclose = () => {
+        if (!active) return;
+        timer = setTimeout(() => {
+          delay = Math.min(delay * 2, 30000);
+          connect();
+        }, delay);
+      };
     };
-    return () => ws.close();
+
+    connect();
+
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
   }, [watchlist]);
 
   return (

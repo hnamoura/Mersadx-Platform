@@ -3,9 +3,10 @@
 import * as React from "react";
 import { scriptEngine, type ScriptLanguage } from "@/lib/scripting/engine";
 import type { Candle } from "@/lib/scripting/mersadscript/evaluator";
-import { X, Play, RotateCw, Maximize, Activity, AlertTriangle, Send } from "lucide-react";
+import { X, Play, RotateCw, Maximize, Activity, AlertTriangle, Send, ChevronDown, ChevronUp } from "lucide-react";
 import { useToast } from "@/lib/toast";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { useCodeMirror } from "@uiw/react-codemirror";
 
 const EXAMPLES: Record<string, string> = {
   mersadscript: `indicator "EMA Crossover" overlay
@@ -72,8 +73,49 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   const [result, setResult] = React.useState<any>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [evalTime, setEvalTime] = React.useState(0);
+  const [consoleOpen, setConsoleOpen] = React.useState(true);
+  const [consoleLogs, setConsoleLogs] = React.useState<string[]>([]);
 
   const [candles] = React.useState<Candle[]>([]);
+
+  const editorContainerRef = React.useRef<HTMLDivElement>(null);
+
+  // CodeMirror editor instance
+  const { view, setContainer } = useCodeMirror({
+    container: editorContainerRef.current,
+    value: source,
+    theme: "dark",
+    basicSetup: true,
+    onChange: (value: string, _viewUpdate: any) => {
+      setSource(value);
+      setError(null);
+      setResult(null);
+    },
+  });
+
+  // Sync external source changes (AI generation, language change) into CodeMirror
+  React.useEffect(() => {
+    if (view) {
+      const { state } = view;
+      if (state.doc.toString() !== source) {
+        view.dispatch({
+          changes: { from: 0, to: state.doc.length, insert: source },
+        });
+      }
+    }
+  }, [source, view]);
+
+  // Attach container ref to CodeMirror after mount
+  React.useEffect(() => {
+    setContainer(editorContainerRef.current);
+  }, [setContainer]);
+
+  const keyDownHandler = (e: React.KeyboardEvent) => {
+    if (e.ctrlKey && e.key === "Enter") {
+      e.preventDefault();
+      handleRun();
+    }
+  };
 
   // AI Script Generator
   const [aiPrompt, setAiPrompt] = React.useState("");
@@ -137,6 +179,14 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     }
   };
 
+  const addConsoleLog = (msg: string) => {
+    setConsoleLogs((prev) => [...prev, msg]);
+  };
+
+  const clearConsole = () => {
+    setConsoleLogs([]);
+  };
+
   React.useEffect(() => {
     if (!open) {
       onClose();
@@ -147,6 +197,8 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     setError(null);
     setResult(null);
     setIsRunning(true);
+    clearConsole();
+    addConsoleLog("Running script...");
 
     try {
       const res = await scriptEngine.run(language, source, {
@@ -156,6 +208,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
       setEvalTime(res.evalTimeMs);
       if (res.ok && res.result) {
         setResult(res.result);
+        addConsoleLog(`Completed in ${res.evalTimeMs}ms`);
         add({
           title: "Script executed",
           description: `Completed in ${res.evalTimeMs}ms`,
@@ -164,6 +217,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
         });
       } else {
         setError(res.error || "Unknown error");
+        addConsoleLog(`Error: ${res.error}`);
         add({
           title: "Script error",
           description: res.error,
@@ -173,6 +227,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
       }
     } catch (err: any) {
       setError(err.message);
+      addConsoleLog(`Error: ${err.message}`);
     } finally {
       setIsRunning(false);
     }
@@ -183,6 +238,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     setSource(EXAMPLES[lang]);
     setError(null);
     setResult(null);
+    clearConsole();
   };
 
   const handleAddToChart = () => {
@@ -300,27 +356,19 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                 </button>
               </div>
             </div>
-            <div className="relative flex-1 overflow-hidden">
-              <textarea
-                className="w-full h-full p-4 font-mono text-sm text-text bg-surface-outline outline-none resize-none block min-h-[400px]"
-                value={source}
-                onChange={(e) => {
-                  setSource(e.target.value);
-                  setError(null);
-                  setResult(null);
-                }}
-                spellCheck={false}
-                aria-label="Script source code"
-              />
-              {error && (
-                <div className="absolute bottom-0 left-0 right-0 p-3 bg-red-900/50 border-t border-red-500/30">
-                  <div className="flex items-start gap-2 text-xs">
-                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                    <span className="text-red-300">{error}</span>
-                  </div>
-                </div>
-              )}
+
+            <div className="relative flex-1 overflow-hidden bg-surface-outline">
+              {/* CodeMirror editor replacing <textarea> */}
+              <div ref={editorContainerRef} onKeyDown={keyDownHandler} className="h-full w-full" />
             </div>
+            {error && (
+              <div className="absolute bottom-0 left-0 right-0 p-3 bg-red-900/50 border-t border-red-500/30 z-10">
+                <div className="flex items-start gap-2 text-xs">
+                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <span className="text-red-300">{error}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           {result && (
@@ -364,6 +412,37 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                   disabled={!result}
                 >
                   أضفه إلى الشارت / Add to Chart
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Collapsible Console / Diagnostics Pane */}
+        <div className="border-t border-border bg-surface/95 shrink-0">
+          <div className="flex items-center justify-between px-3 py-2 bg-surface/80 cursor-pointer" onClick={() => setConsoleOpen(!consoleOpen)}>
+            <div className="flex items-center gap-2 text-xs text-muted">
+              <span className="font-mono">Console / التشخيص</span>
+              <span className="text-xs">· {consoleLogs.length} log(s)</span>
+            </div>
+            {consoleOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </div>
+          {consoleOpen && (
+            <div className="p-3 h-48 overflow-y-auto font-mono text-xs text-muted space-y-1 border-t border-border/50">
+              {consoleLogs.length > 0 ? (
+                consoleLogs.map((log, i) => (
+                  <div key={i} className="text-text/70">{log}</div>
+                ))
+              ) : (
+                <div className="text-text/40 italic">No logs yet</div>
+              )}
+              <div className="pt-2 border-t border-border/30 flex items-center justify-between text-[10px] text-text/40">
+                <span>Collapse console</span>
+                <button
+                  onClick={clearConsole}
+                  className="text-xs text-muted hover:text-text"
+                >
+                  Clear
                 </button>
               </div>
             </div>

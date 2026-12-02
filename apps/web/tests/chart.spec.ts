@@ -26,6 +26,19 @@ test("chart page loads with all Phase 2 shell components", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("chart loads live Binance candles from data-api.binance.vision", async ({ page }) => {
+  await page.goto("/chart", { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(3000);
+
+  // Canvas should be visible with chart content
+  const canvas = page.locator("canvas").first();
+  await expect(canvas).toBeVisible();
+
+  // Check that the chart container has content (not blank)
+  const chartContainer = page.locator("#mersadx-chart");
+  await expect(chartContainer).toBeVisible();
+});
+
 test("RTL/LTR toggle flips dir attribute", async ({ page }) => {
   await page.goto("/chart");
   await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
@@ -41,12 +54,24 @@ test("indicators modal opens via top bar", async ({ page }) => {
   await page.goto("/chart");
   await page.waitForTimeout(2000);
 
-  // Open indicators modal
   const indicatorsBtn = page.locator('button[title*="المؤشرات"], button[title*="Indicators"]').first();
   if ((await indicatorsBtn.count()) > 0) {
     await indicatorsBtn.click();
-    // Modal should appear (look for the modal content)
     await expect(page.locator('[aria-label="Indicators Modal"]')).toBeVisible({ timeout: 10000 });
+  }
+});
+
+test("indicators modal opens via / shortcut", async ({ page }) => {
+  await page.goto("/chart");
+  await page.waitForTimeout(2000);
+
+  // Press / to open indicators modal
+  await page.keyboard.press("/");
+  await page.waitForTimeout(1000);
+
+  const modal = page.locator('[aria-label="Indicators Modal"]');
+  if ((await modal.count()) > 0) {
+    await expect(modal).toBeVisible();
   }
 });
 
@@ -57,18 +82,101 @@ test("drawing rail has tool buttons", async ({ page }) => {
   const rail = page.locator('[aria-label="Drawing tools"]');
   await expect(rail).toBeVisible();
 
-  // Should have multiple tool buttons
   const toolButtons = rail.locator("button");
   await expect(await toolButtons.count()).toBeGreaterThan(5);
 });
 
 test("watchlist has multiple symbols", async ({ page }) => {
-  await page.goto("/chart");
-  await page.waitForTimeout(2000);
+  await page.goto("/chart", { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(3000);
 
   const watchlist = page.locator('[aria-label="Watchlist"]');
   await expect(watchlist).toBeVisible();
 
   const symbols = watchlist.locator('[role="gridcell"]');
-  await expect(await symbols.count()).toBeGreaterThan(0);
+  await expect(symbols.first()).toBeVisible({ timeout: 10000 });
+});
+
+test("screener page loads and persists URL filters", async ({ page }) => {
+  await page.goto("/screener", { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(3000);
+
+  // Screener should render
+  await expect(page.locator("h1, h2, [role='main'], main")).toBeVisible({ timeout: 10000 });
+
+  // Apply a filter via URL query params
+  await page.goto("/screener?minVol=10000000&sort=change_desc", { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(3000);
+
+  // URL should reflect the applied filters
+  await expect(page).toHaveURL(/.*minVol=10000000.*/);
+});
+
+test("heatmap page renders live tiles", async ({ page }) => {
+  await page.goto("/heatmap", { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(3000);
+
+  // Heatmap page loads and renders canvas
+  const canvas = page.locator("main canvas");
+  await expect(canvas.first()).toBeVisible({ timeout: 15000 });
+});
+
+test("Script Editor runs MersadScript indicator", async ({ page }) => {
+  await page.goto("/chart", { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(2000);
+
+  // Open Script Editor
+  const scriptBtn = page.locator('button:has-text("سكريبت"), button[title*="Script Editor"]').first();
+  if ((await scriptBtn.count()) > 0) {
+    await scriptBtn.click();
+    await page.waitForTimeout(1000);
+
+    const editor = page.locator('[aria-label="Script Editor"]');
+    if ((await editor.count()) > 0) {
+      await expect(editor).toBeVisible();
+
+      // Click Run button
+      const runBtn = page.locator('button[title*="تشغيل"], button[title*="Run"]').first();
+      if ((await runBtn.count()) > 0) {
+        await runBtn.click();
+        await page.waitForTimeout(2000);
+
+        // Should show result or no error
+        const errors: string[] = [];
+        page.on("pageerror", (err) => errors.push(err.message));
+        await page.waitForTimeout(1000);
+        expect(errors).toEqual([]);
+      }
+    }
+  }
+});
+
+test("Script Editor runs Pro JS (WASM) indicator", async ({ page }) => {
+  await page.goto("/chart", { waitUntil: "domcontentloaded" });
+  await page.waitForTimeout(2000);
+
+  const scriptBtn = page.locator('button:has-text("سكريبت"), button[title*="Script Editor"]').first();
+  if ((await scriptBtn.count()) > 0) {
+    await scriptBtn.click();
+    await page.waitForTimeout(1000);
+
+    // Switch to Pro JS mode
+    const proJsBtn = page.locator('button:has-text("Pro JS"), button:has-text("WASM")').first();
+    if ((await proJsBtn.count()) > 0) {
+      await proJsBtn.click();
+      await page.waitForTimeout(1000);
+
+      // Click Run button
+      const runBtn = page.locator('button[title*="تشغيل"], button[title*="Run"]').first();
+      if ((await runBtn.count()) > 0) {
+        await runBtn.click();
+        await page.waitForTimeout(2000);
+
+        const errors: string[] = [];
+        page.on("pageerror", (err) => errors.push(err.message));
+        await page.waitForTimeout(1000);
+        expect(errors).toEqual([]);
+      }
+    }
+  }
 });

@@ -21,7 +21,38 @@ app = FastAPI(title="MersadX API", version="0.1.0")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")
+
+# ── Plan Entitlements (from docs/DATA_MODELS.md) ────────────────────────────
+
+PLAN_ENTITLEMENTS = {
+    "free": {
+        "indicators_per_chart": 5,
+        "split_panes": 1,
+        "daily_ai_requests": 10,
+        "saved_scripts": 2,
+        "active_alerts": 20,
+    },
+    "pro": {
+        "indicators_per_chart": 15,
+        "split_panes": 2,
+        "daily_ai_requests": 50,
+        "saved_scripts": 10,
+        "active_alerts": 200,
+    },
+    "premium": {
+        "indicators_per_chart": 30,
+        "split_panes": 4,
+        "daily_ai_requests": float("inf"),
+        "saved_scripts": float("inf"),
+        "active_alerts": 1000,
+    },
+}
+
+
+def get_plan_entitlement(plan_tier: str, key: str) -> Any:
+    return PLAN_ENTITLEMENTS.get(plan_tier, PLAN_ENTITLEMENTS["free"]).get(key, 0)
 
 # ── LLM Provider Interface ──────────────────────────────────────────────────
 
@@ -192,25 +223,104 @@ class ExecutePrivateResponse(BaseModel):
 # ── Quota Helper ────────────────────────────────────────────────────────────
 
 def get_daily_quota(plan_tier: str = "free") -> int:
-    return {"free": 10, "pro": 50, "premium": 999999}.get(plan_tier, 10)
+    return int(get_plan_entitlement(plan_tier, "daily_ai_requests"))
 
-def get_quota_remaining(user_id: str, plan_tier: str = "free") -> int:
-    # In production, check profiles.ai_daily_used in Supabase
-    return get_daily_quota(plan_tier)  # Simplified: no DB call
+
+def get_quota_remaining(user_id: str, plan_tier: str = "free", access_token: Optional[str] = None, profile: Optional[Dict[str, Any]] = None) -> int:
+    """Calculate remaining AI quota for the user."""
+    daily_limit = get_daily_quota(plan_tier)
+    if daily_limit == float("inf"):
+        return daily_limit  # unlimited
+
+    used = 0
+    if profile:
+        used = reset_daily_quota_if_needed(profile)
+    else:
+        # Fallback: simplified without DB
+        used = 0
+
+    return max(0, daily_limit - used)
+
+
+def reset_daily_quota_if_needed(profile: Dict[str, Any]) -> int:
+    """Returns ai_daily_used after checking if daily reset is needed."""
+    now = datetime.now(timezone.utc)
+    reset_at = profile.get("ai_quota_reset_at")
+    used = profile.get("ai_daily_used", 0)
+
+    if reset_at:
+        try:
+            reset_dt = datetime.fromisoformat(reset_at.replace("Z", "+00:00"))
+            today_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            if reset_dt < today_midnight:
+                used = 0
+        except Exception:
+            pass
+
+    return used
+
+
+async def fetch_profile(user_id: str, access_token: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Fetch user profile from Supabase to check plan tier and quota."""
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.get(
+                f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{user_id}&select=*",
+                headers=get_supabase_headers(access_token),
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                return data[0] if data else None
+    except Exception:
+        pass
+    return None
+
+
+async def increment_ai_quota(user_id: str, access_token: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Increment ai_daily_used and return updated profile."""
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            # Use atomic increment via SQL expression in JSON
+            resp = await client.patch(
+                f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{user_id}",
+                headers=get_supabase_headers(access_token),
+                json={
+                    "ai_daily_used": {"increment": 1},
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                },
+            )
+            if resp.status_code in (200, 204):
+                return await fetch_profile(user_id, access_token)
+    except Exception:
+        pass
+    return None
+
 
 # ── AI Endpoints ────────────────────────────────────────────────────────────
 
 @app.post("/api/v1/ai/chart-analyze", response_model=ChartAnalyzeResponse)
 async def chart_analyze(
     req: ChartAnalyzeRequest,
+    authorization: Optional[str] = Header(None),
     token: Dict[str, Any] = Depends(verify_supabase_jwt),
 ):
     user_id = token.get("sub", "anonymous")
-    provider = get_llm_provider()
-    quota_remaining = get_quota_remaining(user_id)
+    access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
+
+    # Fetch profile for plan tier and quota
+    profile = await fetch_profile(user_id, access_token)
+    plan_tier = (profile or {}).get("plan_tier", "free")
+
+    quota_remaining = get_quota_remaining(user_id, plan_tier, access_token, profile)
 
     if quota_remaining <= 0:
         raise HTTPException(status_code=429, detail="Daily AI quota exceeded")
+
+    provider = get_llm_provider()
 
     # Build candle summary for the LLM
     candles = req.candles
@@ -265,6 +375,9 @@ Provide structured zones and a summary in {req.locale}."""
             for z in parsed.get("zones", [])
         ]
 
+        # Increment AI quota usage
+        await increment_ai_quota(user_id, access_token)
+
         return ChartAnalyzeResponse(
             analysis_id=str(uuid.uuid4()),
             quota_remaining=max(0, quota_remaining - 1),
@@ -282,14 +395,22 @@ Provide structured zones and a summary in {req.locale}."""
 @app.post("/api/v1/ai/generate-script", response_model=GenerateScriptResponse)
 async def generate_script(
     req: GenerateScriptRequest,
+    authorization: Optional[str] = Header(None),
     token: Dict[str, Any] = Depends(verify_supabase_jwt),
 ):
     user_id = token.get("sub", "anonymous")
-    provider = get_llm_provider()
-    quota_remaining = get_quota_remaining(user_id)
+    access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
+
+    # Fetch profile for plan tier and quota
+    profile = await fetch_profile(user_id, access_token)
+    plan_tier = (profile or {}).get("plan_tier", "free")
+
+    quota_remaining = get_quota_remaining(user_id, plan_tier, access_token, profile)
 
     if quota_remaining <= 0:
         raise HTTPException(status_code=429, detail="Daily AI quota exceeded")
+
+    provider = get_llm_provider()
 
     if req.target_language == "mersadscript":
         system_prompt = f"""You are an expert MersadScript developer. Generate a MersadScript DSL indicator based on the user's prompt.
@@ -336,6 +457,9 @@ Target language: {req.target_language}"""
             else:
                 raise HTTPException(status_code=502, detail="Invalid LLM response")
 
+        # Increment AI quota usage
+        await increment_ai_quota(user_id, access_token)
+
         return GenerateScriptResponse(
             title=parsed.get("title", "Generated Script"),
             language=req.target_language,
@@ -348,8 +472,6 @@ Target language: {req.target_language}"""
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
-# ── Private Script Execution ────────────────────────────────────────────────
 
 @app.post("/api/v1/scripts/execute-private", response_model=ExecutePrivateResponse)
 async def execute_private(

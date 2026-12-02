@@ -14,6 +14,55 @@ import {
 const TICKER_QUERY_KEY = ["binance", "tickers"];
 const POLL_INTERVAL = 5000;
 
+function connectTickerWs(
+  url: string,
+  onMessage: (data: any) => void,
+  maxDelayMs = 30000
+) {
+  let ws: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let active = true;
+  let delay = 1000;
+
+  const connect = () => {
+    if (!active) return;
+    ws = new WebSocket(url);
+
+    ws.onopen = () => {
+      delay = 1000;
+    };
+
+    ws.onmessage = (event: MessageEvent) => {
+      try {
+        onMessage(JSON.parse(event.data));
+      } catch {
+        // ignore malformed frames
+      }
+    };
+
+    ws.onclose = () => {
+      ws = null;
+      if (!active) return;
+      reconnectTimer = setTimeout(() => {
+        delay = Math.min(delay * 2, maxDelayMs);
+        connect();
+      }, delay);
+    };
+
+    ws.onerror = () => {
+      // silent; onclose will trigger reconnect
+    };
+  };
+
+  connect();
+
+  return () => {
+    active = false;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (ws) ws.close();
+  };
+}
+
 export function useBinanceTickers() {
   const queryClient = useQueryClient();
 
@@ -43,16 +92,12 @@ export function useBinanceTickers() {
     });
   }, [restData]);
 
-  // WebSocket live updates for all miniTickers
+  // WebSocket live updates for all miniTickers with auto-reconnect
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const ws = new WebSocket(allMiniTickerWsUrl());
-    let active = true;
-
-    ws.onmessage = (event: MessageEvent) => {
-      if (!active) return;
-      try {
-        const arr: any[] = JSON.parse(event.data);
+    const cleanup = connectTickerWs(
+      allMiniTickerWsUrl(),
+      (arr: any[]) => {
         for (const item of arr) {
           const symbol = item.s;
           if (!symbol || !symbol.endsWith("USDT")) continue;
@@ -62,29 +107,17 @@ export function useBinanceTickers() {
             priceChangePercent: Number(item.P ?? 0),
           });
         }
-        if (active) {
-          queryClient.setQueryData<TickerView[]>(TICKER_QUERY_KEY, (old) => {
-            if (!old) return old;
-            return old.map((t) => {
-              const ws = wsPricesRef.current.get(t.symbol);
-              if (!ws) return t;
-              return { ...t, ...ws };
-            });
+        queryClient.setQueryData<TickerView[]>(TICKER_QUERY_KEY, (old) => {
+          if (!old) return old;
+          return old.map((t) => {
+            const ws = wsPricesRef.current.get(t.symbol);
+            if (!ws) return t;
+            return { ...t, ...ws };
           });
-        }
-      } catch {
-        // ignore malformed frames
+        });
       }
-    };
-
-    ws.onerror = () => {
-      // silent; REST polling keeps data fresh
-    };
-
-    return () => {
-      active = false;
-      ws.close();
-    };
+    );
+    return cleanup;
   }, [queryClient]);
 
   const tickers = mergeTickers();
