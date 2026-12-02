@@ -89,6 +89,18 @@ All `/api/v1/*` endpoints require `Authorization: Bearer <supabase_access_token>
     *   **Request Body:** `{ "script_id": "uuid", "candles": [...], "inputs": { "fast": 9, "slow": 21 } }`
     *   **Response (`200 OK`):** `{ "series": [{ "name": "Fast", "color": "blue", "width": 1, "values": [...] }], "markers": [...], "alerts": [...] }`
 
+### Multi-Market Data Proxy (Public, $0 — Yahoo Finance)
+Crypto symbols are always served live by Binance Vision in the browser. Every other
+asset class is proxied here from Yahoo Finance's public chart endpoint with a short
+in-memory TTL cache (60s intraday, 5m daily/weekly) to respect rate limits and stay
+within Render's 512 MB memory budget. Responses carry `"delayed": true`.
+
+*   `GET /api/v1/market/ohlcv?symbol=<sym>&interval=<tf>&asset_class=<forex|us|metals|indices|egx>`
+    *   `interval` ∈ `1m|3m|5m|15m|30m|1h|2h|4h|6h|8h|12h|1d|3d|1w|1M` (sub-daily bars are resampled from the nearest Yahoo interval).
+    *   **Response (`200 OK`):** `{ "symbol": "AAPL", "interval": "1h", "asset_class": "us", "delayed": true, "candles": [{ "timestamp": 1733000000000, "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 1000 }] }`
+*   `GET /api/v1/market/quotes?asset_class=<forex|us|metals|indices|egx>`
+    *   **Response (`200 OK`):** `{ "asset_class": "us", "delayed": true, "quotes": [{ "symbol": "AAPL", "nameEn": "Apple", "nameAr": "أبل", "price": 150, "change": 5, "changePercent": 3.45, "high": 152, "low": 148, "volume": 1000000, "delayed": true }] }`
+
 ---
 
 ## 3. Supabase Client Direct CRUD (Browser -> Supabase)

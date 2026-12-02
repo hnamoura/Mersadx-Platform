@@ -1,2 +1,3 @@
 export * from "./binance";
 export * from "./binance.adapter";
+export * from "./assets";

@@ -148,6 +148,8 @@ export interface ChartState {
   // modal
   indicatorsModalOpen: boolean;
   setIndicatorsModalOpen: (open: boolean) => void;
+  symbolSearchOpen: boolean;
+  setSymbolSearchOpen: (open: boolean) => void;
   indicatorView: IndicatorView;
   setIndicatorView: (view: IndicatorView) => void;
   indicatorSource: IndicatorSource;
@@ -291,6 +293,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
 
   // modal
   const [indicatorsModalOpen, setIndicatorsModalOpenState] = React.useState(false);
+  const [symbolSearchOpen, setSymbolSearchOpenState] = React.useState(false);
   const [indicatorView, setIndicatorViewState] = React.useState<IndicatorView>("all");
   const [indicatorSource, setIndicatorSourceState] = React.useState<IndicatorSource>("built-in");
   const [indicatorCategory, setIndicatorCategoryState] = React.useState<IndicatorCategory | null>(null);
@@ -511,6 +514,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       indicatorsModalOpen,
       setIndicatorsModalOpen: setIndicatorsModalOpenState,
+      symbolSearchOpen,
+      setSymbolSearchOpen: setSymbolSearchOpenState,
       indicatorView,
       setIndicatorView: setIndicatorViewState,
       indicatorSource,
@@ -540,6 +545,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       selectedIndicator,
       alerts,
       alertsModalOpen,
+      symbolSearchOpen,
       prefillSymbol,
       profile,
       aiZones,

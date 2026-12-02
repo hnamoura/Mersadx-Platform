@@ -4,8 +4,15 @@ import * as React from "react";
 import {
   fetchKlines,
   klineWsUrl,
+  detectAssetClass,
+  isDelayedSymbol,
   type Kline,
+  type NonCryptoAssetClass,
 } from "@mersadx/shared";
+import {
+  fetchMarketOhlcv,
+  marketCandleToKline,
+} from "@/lib/market-data";
 import type { ChartType } from "@/lib/store";
 
 const CHART_ID = "mersadx-chart";
@@ -182,6 +189,24 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       };
       const period = periodMap[interval] ?? { type: "hour", span: 1 };
 
+      const delayed = isDelayedSymbol(symbol);
+      const assetClass = detectAssetClass(symbol);
+
+      const loadKlines = async (endTime?: number): Promise<Kline[]> => {
+        if (delayed) {
+          const candles = await fetchMarketOhlcv(
+            symbol,
+            interval,
+            assetClass as NonCryptoAssetClass,
+            endTime
+          );
+          return candles.map(marketCandleToKline);
+        }
+        return endTime
+          ? fetchKlines(symbol, interval, 500, endTime)
+          : fetchKlines(symbol, interval, 500);
+      };
+
       chart.setSymbol({ pricePrecision: 2, volumePrecision: 8 } as any);
       chart.setPeriod(period);
 
@@ -198,16 +223,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           try {
             let klines: Kline[];
             if (type === "init") {
-              klines = await fetchKlines(symbol, interval, 500);
+              klines = await loadKlines();
             } else if (type === "backward") {
               const endTime = timestamp ? timestamp - 1 : undefined;
-              klines = endTime
-                ? await fetchKlines(symbol, interval, 500, endTime)
-                : await fetchKlines(symbol, interval, 500);
+              klines = await loadKlines(endTime);
               callback(toChartData(chartType === "heikin-ashi" ? toHeikinAshi(klines) : klines), { backward: true });
               return;
             } else if (type === "forward") {
-              klines = await fetchKlines(symbol, interval, 500);
+              klines = await loadKlines();
             } else {
               callback([]);
               return;
@@ -218,6 +241,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           }
         },
         subscribeBar: (params: any) => {
+          // Delayed (non-crypto) symbols have no live stream — the chart simply
+          // shows the cached snapshot served by the market proxy.
+          if (delayed) return;
           const { callback } = params;
           const wsUrl = klineWsUrl(symbol, interval);
 

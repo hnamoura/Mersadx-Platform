@@ -13,9 +13,14 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
+from market import router as market_router
+
 load_dotenv()
 
 app = FastAPI(title="MersadX API", version="0.1.0")
+
+# ── Market Data Proxy (Yahoo Finance, $0 multi-market) ──────────────────────
+app.include_router(market_router)
 
 # ── Environment ─────────────────────────────────────────────────────────────
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")

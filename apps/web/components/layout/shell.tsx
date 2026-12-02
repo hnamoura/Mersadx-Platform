@@ -5,6 +5,7 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { IndicatorsModal } from "@/components/indicators/IndicatorsModal";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
+import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
 import { DrawingRail } from "@/components/chart/DrawingRail";
 import { ScriptEditor } from "@/components/scripting/ScriptEditor";
 import { AuthModal } from "@/components/auth/AuthModal";
@@ -26,6 +27,7 @@ import {
   Check,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
+import { isDelayedSymbol, getAssetClassDef, detectAssetClass } from "@mersadx/shared";
 
 interface TopBarProps {
   onAIAnalysis?: () => void;
@@ -54,6 +56,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis, onExportImage }) =
     setIndicatorsModalOpen,
     profile,
     setProfile,
+    setSymbolSearchOpen,
   } = useChartStore();
   const { locale, setLocale, dir } = useLocale();
 
@@ -64,6 +67,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis, onExportImage }) =
     <>
       <IndicatorsModal />
       <AlertsModal />
+      <SymbolSearchModal />
       <ScriptEditor open={scriptEditorOpen} onClose={() => setScriptEditorOpen(false)} onAddToChart={() => {}} />
       <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} onAuthenticated={(p) => { setProfile(p); setAuthModalOpen(false); }} />
       <AlertsModal />
@@ -81,10 +85,21 @@ export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis, onExportImage }) =
             <button
               className="flex items-center gap-2 rounded border border-border bg-surface-2 px-3 py-1.5 text-sm text-muted hover:text-text transition-colors"
               aria-label="Symbol search"
+              onClick={() => setSymbolSearchOpen(true)}
             >
               <MessageCircle className="w-4 h-4" />
               <span>{symbol}</span>
             </button>
+            {isDelayedSymbol(symbol) && (
+              <span
+                className="flex items-center gap-1 rounded border border-amber-500/60 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-500"
+                title={`${getAssetClassDef(detectAssetClass(symbol)).labelEn} — بيانات متأخرة / Delayed Data`}
+                aria-label="بيانات متأخرة / Delayed Data"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                بيانات متأخرة / Delayed
+              </span>
+            )}
             <select
               className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted outline-none"
               value={timeframe}

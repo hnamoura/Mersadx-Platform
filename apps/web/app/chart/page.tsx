@@ -23,6 +23,7 @@ function paneCount(splitLayout: string): number {
 export default function ChartPage() {
   const {
     symbol,
+    setSymbol,
     timeframe,
     chartType,
     splitLayout,
@@ -33,6 +34,13 @@ export default function ChartPage() {
     setAIAnalysisLoading,
     setAIAnalysis,
   } = useChartStore();
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const q = new URLSearchParams(window.location.search).get("symbol");
+    if (q && q !== symbol) setSymbol(q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
