@@ -7,8 +7,8 @@ import type { Profile } from "@/lib/supabase";
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
-export type ChartType = "candles" | "line" | "area";
-export type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d" | "1w";
+export type ChartType = "candles" | "hollow-candles" | "ohlc" | "area" | "line" | "heikin-ashi";
+export type Timeframe = "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "6h" | "8h" | "12h" | "1d" | "3d" | "1w" | "1M";
 export type SplitLayout = "1x1" | "1x2" | "2x1" | "2x2";
 
 export type IndicatorCategory =
@@ -139,6 +139,12 @@ export interface ChartState {
   removeFromWatchlist: (symbol: string) => void;
   reorderWatchlist: (symbols: string[]) => void;
 
+  // compare symbols
+  compareSymbols: string[];
+  addCompareSymbol: (symbol: string) => void;
+  removeCompareSymbol: (symbol: string) => void;
+  setCompareSymbols: (symbols: string[]) => void;
+
   // modal
   indicatorsModalOpen: boolean;
   setIndicatorsModalOpen: (open: boolean) => void;
@@ -206,6 +212,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     { symbol: "SOLUSDT", order: 2 },
     { symbol: "BNBUSDT", order: 3 },
   ]);
+
+  // compare symbols (max 3, normalized % change overlay)
+  const [compareSymbols, setCompareSymbolsState] = React.useState<string[]>([]);
 
   // Hydrate from localStorage (client only)
   React.useEffect(() => {
@@ -417,6 +426,20 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         );
       },
 
+      // compare symbols
+      compareSymbols,
+      addCompareSymbol: (symbol) => {
+        if (compareSymbols.includes(symbol)) return;
+        if (compareSymbols.length >= 3) return;
+        setCompareSymbolsState((prev) => [...prev, symbol]);
+      },
+      removeCompareSymbol: (symbol) => {
+        setCompareSymbolsState((prev) => prev.filter((s) => s !== symbol));
+      },
+      setCompareSymbols: (symbols) => {
+        setCompareSymbolsState(symbols.slice(0, 3));
+      },
+
       // alerts
       alerts,
       alertsModalOpen,
@@ -509,6 +532,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       drawings,
       selectedTool,
       watchlist,
+      compareSymbols,
       indicatorsModalOpen,
       indicatorView,
       indicatorSource,

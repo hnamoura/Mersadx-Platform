@@ -51,9 +51,22 @@ export const FoldChip: React.FC = () => {
   );
 };
 
-export const CompareBar: React.FC = () => {
+export const CompareBar: React.FC<{
+  symbols: string[];
+  onAdd: (symbol: string) => void;
+  onRemove: (symbol: string) => void;
+  maxSymbols?: number;
+}> = ({ symbols, onAdd, onRemove, maxSymbols = 3 }) => {
   const [expanded, setExpanded] = React.useState(false);
-  const symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+  const [newSymbol, setNewSymbol] = React.useState("");
+
+  const handleAdd = () => {
+    const s = newSymbol.trim().toUpperCase();
+    if (s && !symbols.includes(s)) {
+      onAdd(s);
+      setNewSymbol("");
+    }
+  };
 
   return (
     <div className="absolute top-2 right-2 flex items-center gap-1 z-20">
@@ -62,17 +75,49 @@ export const CompareBar: React.FC = () => {
         {symbols.map((s) => (
           <span key={s} className="flex items-center gap-1 px-2 py-0.5 rounded border border-transparent bg-surface text-xs text-muted hover:bg-surface-2">
             <span className="text-[10px] font-medium text-text">{s}</span>
-            <span className="text-[10px] text-muted">--</span>
+            <button
+              onClick={() => onRemove(s)}
+              className="ml-1 w-4 h-4 rounded border border-transparent bg-transparent flex items-center justify-center text-muted hover:text-text hover:bg-red-500 hover:text-white"
+              title="إزالة / Remove"
+              aria-label={`إزالة ${s}`}
+            >
+              <span className="text-[10px]">×</span>
+            </button>
           </span>
         ))}
-        <button
-          className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-          onClick={() => setExpanded(!expanded)}
-          title="إضافة مقارنة / Add comparison"
-          aria-label="Add comparison symbol"
-        >
-          <Plus className="w-3 h-3" />
-        </button>
+        {symbols.length < (maxSymbols || 3) && expanded && (
+          <div className="flex items-center gap-1">
+            <input
+              className="border border-border rounded bg-surface px-1 py-0.5 text-[10px] outline-none text-muted w-16"
+              placeholder="رمز"
+              value={newSymbol}
+              onChange={(e) => setNewSymbol(e.target.value)}
+              onKeyPress={(e) => e.key === "Enter" && handleAdd()}
+              aria-label="إضافة رمز مقارنة / Add compare symbol"
+            />
+            <button
+              onClick={handleAdd}
+              className="w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+              title="إضافة / Add"
+              aria-label="إضافة / Add"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+        {symbols.length < (maxSymbols || 3) && !expanded && (
+          <button
+            className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+            onClick={() => setExpanded(true)}
+            title="إضافة مقارنة / Add comparison"
+            aria-label="Add comparison symbol"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+        )}
+        {symbols.length >= (maxSymbols || 3) && (
+          <span className="text-[10px] text-muted">الحد الأقصى / Max</span>
+        )}
       </div>
     </div>
   );

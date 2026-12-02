@@ -13,6 +13,7 @@ interface MarketClientProps {
 export default function MarketClient({ symbol }: MarketClientProps) {
   const { tickers } = useBinanceTickers();
   const ticker = tickers.find((t) => t.symbol === symbol);
+  const { chartType } = useChartStore();
   const { setSymbol } = useChartStore();
 
   const volumeStr = ticker?.volume.toLocaleString(undefined, {
@@ -114,7 +115,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
 
         <main className="flex-1 min-w-0 relative bg-surface">
           <div className="absolute inset-0 flex items-center justify-center p-4">
-            <KLineChartAdapter symbol={symbol} interval="1h" height={420} />
+            <KLineChartAdapter symbol={symbol} interval="1h" height={420} chartType={chartType} />
           </div>
         </main>
       </div>

@@ -6,18 +6,58 @@ import {
   klineWsUrl,
   type Kline,
 } from "@mersadx/shared";
+import type { ChartType } from "@/lib/store";
 
 const CHART_ID = "mersadx-chart";
 
 type KLineChartAdapterProps = {
   symbol: string;
   interval: string;
+  chartType: ChartType;
   height?: number;
   width?: number;
+  onChartReady?: (chart: any) => void;
 };
 
-const toChartData = (klines: Kline[]) =>
-  klines.map((k) => ({
+type CandleType = "candle_solid" | "candle_stroke" | "candle_up_stroke" | "candle_down_stroke" | "ohlc" | "area";
+
+const CANDLE_TYPE_MAP: Record<ChartType, CandleType> = {
+  "candles": "candle_solid",
+  "hollow-candles": "candle_stroke",
+  "ohlc": "ohlc",
+  "area": "area",
+  "line": "candle_solid",
+  "heikin-ashi": "candle_solid",
+};
+
+function toHeikinAshi(klines: Kline[]): Kline[] {
+  const result: Kline[] = [];
+  let prevHAOpen = 0;
+  let prevHAClose = 0;
+
+  klines.forEach((k, i) => {
+    const haClose = (k.open + k.high + k.low + k.close) / 4;
+    const haOpen = i === 0 ? (k.open + k.close) / 2 : (prevHAOpen + prevHAClose) / 2;
+    const haHigh = Math.max(k.high, haOpen, haClose);
+    const haLow = Math.min(k.low, haOpen, haClose);
+
+    result.push({
+      ...k,
+      open: haOpen,
+      high: haHigh,
+      low: haLow,
+      close: haClose,
+    });
+
+    prevHAOpen = haOpen;
+    prevHAClose = haClose;
+  });
+
+  return result;
+}
+
+function toChartData(klines: Kline[]) {
+  return klines.map((k) => ({
     timestamp: k.openTime,
     open: k.open,
     high: k.high,
@@ -25,8 +65,8 @@ const toChartData = (klines: Kline[]) =>
     close: k.close,
     volume: k.volume,
   }));
+}
 
-// Auto-reconnect with exponential backoff
 function connectWithBackoff(
   url: string,
   onMessage: (data: any) => void,
@@ -43,7 +83,7 @@ function connectWithBackoff(
     ws = new WebSocket(url);
 
     ws.onopen = () => {
-      delay = 1000; // reset backoff on successful connect
+      delay = 1000;
     };
 
     ws.onmessage = (event: MessageEvent) => {
@@ -81,8 +121,10 @@ function connectWithBackoff(
 export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   symbol,
   interval,
+  chartType,
   height = 600,
   width,
+  onChartReady,
 }) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const chartRef = React.useRef<any>(null);
@@ -116,41 +158,61 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       });
       if (!chart) return;
 
+      // Expose chart instance on DOM element for image export
+      (el as any).__chartInstance = chart;
+
       chartRef.current = chart;
 
-      const periodMap: Record<string, { type: "minute" | "hour" | "day" | "week"; span: number }> = {
+      const periodMap: Record<string, { type: "minute" | "hour" | "day" | "week" | "month"; span: number }> = {
         "1m": { type: "minute", span: 1 },
+        "3m": { type: "minute", span: 3 },
         "5m": { type: "minute", span: 5 },
         "15m": { type: "minute", span: 15 },
+        "30m": { type: "minute", span: 30 },
         "1h": { type: "hour", span: 1 },
+        "2h": { type: "hour", span: 2 },
         "4h": { type: "hour", span: 4 },
+        "6h": { type: "hour", span: 6 },
+        "8h": { type: "hour", span: 8 },
+        "12h": { type: "hour", span: 12 },
         "1d": { type: "day", span: 1 },
+        "3d": { type: "day", span: 3 },
         "1w": { type: "week", span: 1 },
+        "1M": { type: "month", span: 1 },
       };
       const period = periodMap[interval] ?? { type: "hour", span: 1 };
 
       chart.setSymbol({ pricePrecision: 2, volumePrecision: 8 } as any);
       chart.setPeriod(period);
 
+      const candleType = CANDLE_TYPE_MAP[chartType];
+      chart.store.setStyles({
+        candle: {
+          type: candleType,
+        } as any,
+      });
+
       chart.setDataLoader({
         getBars: async (params: any) => {
           const { type, timestamp, callback } = params;
           try {
+            let klines: Kline[];
             if (type === "init") {
-              const klines = await fetchKlines(symbol, interval, 500);
-              callback(toChartData(klines));
+              klines = await fetchKlines(symbol, interval, 500);
             } else if (type === "backward") {
               const endTime = timestamp ? timestamp - 1 : undefined;
-              const klines = endTime
+              klines = endTime
                 ? await fetchKlines(symbol, interval, 500, endTime)
                 : await fetchKlines(symbol, interval, 500);
-              callback(toChartData(klines), { backward: true });
+              callback(toChartData(chartType === "heikin-ashi" ? toHeikinAshi(klines) : klines), { backward: true });
+              return;
             } else if (type === "forward") {
-              const klines = await fetchKlines(symbol, interval, 500);
-              callback(toChartData(klines), { forward: true });
+              klines = await fetchKlines(symbol, interval, 500);
             } else {
               callback([]);
+              return;
             }
+            callback(toChartData(chartType === "heikin-ashi" ? toHeikinAshi(klines) : klines));
           } catch {
             callback([]);
           }
@@ -164,21 +226,21 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             (msg: any) => {
               const k = msg.k;
               if (!k || !k.x) return;
-              callback({
+              const tick = {
                 timestamp: k.t,
                 open: Number(k.o),
                 high: Number(k.h),
                 low: Number(k.l),
                 close: Number(k.c),
                 volume: Number(k.v),
-              });
+              };
+              callback(tick);
             },
             () => {
               // WS closed; chart will show stale data until reconnect
             }
           );
 
-          // Store cleanup for unsubscribe
           (chart as any).__wsCleanup = cleanup;
         },
         unsubscribeBar: () => {
@@ -189,6 +251,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
       chart.resize();
       chart.scrollToRealTime();
+
+      onChartReady?.(chart);
     })();
 
     return () => {
@@ -202,7 +266,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }
       chartRef.current = null;
     };
-  }, [symbol, interval, height, width]);
+  }, [symbol, interval, chartType, height, width, onChartReady]);
+
+  React.useEffect(() => {
+    if (chartRef.current) {
+      const candleType = CANDLE_TYPE_MAP[chartType];
+      chartRef.current.store.setStyles({
+        candle: {
+          type: candleType,
+        } as any,
+      });
+    }
+  }, [chartType]);
 
   return (
     <div

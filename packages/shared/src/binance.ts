@@ -61,15 +61,23 @@ export interface BinanceInterval {
 
 export const BINANCE_INTERVALS: BinanceInterval[] = [
   { value: "1m", label: "1m", seconds: 60 },
+  { value: "3m", label: "3m", seconds: 180 },
   { value: "5m", label: "5m", seconds: 300 },
   { value: "15m", label: "15m", seconds: 900 },
+  { value: "30m", label: "30m", seconds: 1800 },
   { value: "1h", label: "1h", seconds: 3600 },
+  { value: "2h", label: "2h", seconds: 7200 },
   { value: "4h", label: "4h", seconds: 14400 },
+  { value: "6h", label: "6h", seconds: 21600 },
+  { value: "8h", label: "8h", seconds: 28800 },
+  { value: "12h", label: "12h", seconds: 43200 },
   { value: "1d", label: "1D", seconds: 86400 },
+  { value: "3d", label: "3D", seconds: 259200 },
   { value: "1w", label: "1W", seconds: 604800 },
+  { value: "1M", label: "1M", seconds: 2592000 },
 ];
 
-export const DEFAULT_INTERVAL: BinanceInterval = BINANCE_INTERVALS[3];
+export const DEFAULT_INTERVAL: BinanceInterval = BINANCE_INTERVALS.find((i) => i.value === "1h") ?? BINANCE_INTERVALS[0];
 
 export const BINANCE_REST_HOST = "https://data-api.binance.vision";
 export const BINANCE_WS_HOST = "wss://data-stream.binance.vision";

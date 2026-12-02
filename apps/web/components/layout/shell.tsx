@@ -22,20 +22,34 @@ import {
   Lock,
   X,
   Sparkles,
+  Camera,
+  Check,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 
 interface TopBarProps {
   onAIAnalysis?: () => void;
+  onExportImage?: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis }) => {
+const CHART_TYPE_LABELS: Record<string, string> = {
+  "candles": "شموع",
+  "hollow-candles": "مجوفة",
+  "ohlc": "OHLC",
+  "area": "مساحة",
+  "line": "خط",
+  "heikin-ashi": "Heikin Ashi",
+};
+
+export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis, onExportImage }) => {
   const {
     symbol,
     theme,
     setTheme,
     timeframe,
     setTimeframe,
+    chartType,
+    setChartType,
     activeIndicators,
     setIndicatorsModalOpen,
     profile,
@@ -83,6 +97,18 @@ export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis }) => {
                 </option>
               ))}
             </select>
+            <select
+              className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted outline-none"
+              value={chartType}
+              onChange={(e) => setChartType(e.target.value as any)}
+              aria-label="Chart type"
+            >
+              {Object.entries(CHART_TYPE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
             <button
               className="flex items-center gap-2 rounded border border-border bg-surface-2 px-3 py-1.5 text-sm text-muted hover:text-text transition-colors"
               onClick={() => setIndicatorsModalOpen(true)}
@@ -127,6 +153,14 @@ export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis }) => {
             <Redo className="w-4 h-4" />
           </button>
           <button
+            onClick={() => onExportImage?.()}
+            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+            aria-label="تصدير الصورة / Export image"
+            title="تصدير الصورة / Export chart image"
+          >
+            <Camera className="w-4 h-4" />
+          </button>
+          <button
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
             aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
@@ -165,6 +199,54 @@ export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis }) => {
 };
 
 export { DrawingRail };
+
+export const ChartImageExport: React.FC = () => {
+  const [isCopied, setIsCopied] = React.useState(false);
+
+  const handleExport = async () => {
+    const chartEl = document.getElementById("mersadx-chart");
+    if (!chartEl) return;
+
+    const chartInstance = (chartEl as any).__chartInstance;
+    if (!chartInstance?.getConvertPictureUrl) return;
+
+    try {
+      const dataUrl = chartInstance.getConvertPictureUrl(true, "png");
+      if (!dataUrl) return;
+
+      // Download
+      const link = document.createElement("a");
+      link.download = `mersadx-chart-${Date.now()}.png`;
+      link.href = dataUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      // Copy to clipboard
+      try {
+        const blob = await (await fetch(dataUrl)).blob();
+        await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
+        setIsCopied(true);
+        setTimeout(() => setIsCopied(false), 2000);
+      } catch {
+        // clipboard may not be available
+      }
+    } catch {
+      // ignore export errors
+    }
+  };
+
+  return (
+    <button
+      onClick={handleExport}
+      className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+      aria-label="تصدير الصورة / Export image"
+      title={isCopied ? "تم النسخ / Copied to clipboard" : "تصدير الصورة / Export chart image"}
+    >
+      {isCopied ? <Check className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
+    </button>
+  );
+};
 
 export const Watchlist: React.FC = () => {
   const { watchlist, addToWatchlist } = useChartStore();
