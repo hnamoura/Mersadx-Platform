@@ -101,3 +101,10 @@ canvas {
   user-select: none;
   -webkit-user-select: none;
 }
+
+.bg-up { background-color: var(--up); }
+.text-up { color: var(--up); }
+.bg-down { background-color: var(--down); }
+.text-down { color: var(--down); }
+.bg-neutral { background-color: var(--surface-2); }
+.text-neutral { color: var(--muted); }

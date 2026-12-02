@@ -109,3 +109,35 @@ export function normalizeIntervalForBinance(value: string): string {
   };
   return mapping[value] ?? value;
 }
+
+export function isUSDTQuote(symbol: string): boolean {
+  return symbol.endsWith("USDT");
+}
+
+export function filterUSDT<T extends { symbol: string }>(tickers: T[]): T[] {
+  return tickers.filter((t) => isUSDTQuote(t.symbol));
+}
+
+export interface TickerView {
+  symbol: string;
+  lastPrice: number;
+  priceChange: number;
+  priceChangePercent: number;
+  highPrice: number;
+  lowPrice: number;
+  volume: number;
+  quoteVolume: number;
+}
+
+export function toTickerView(t: Ticker24h): TickerView {
+  return {
+    symbol: t.symbol,
+    lastPrice: Number(t.lastPrice),
+    priceChange: Number(t.priceChange),
+    priceChangePercent: Number(t.priceChangePercent),
+    highPrice: Number(t.highPrice),
+    lowPrice: Number(t.lowPrice),
+    volume: Number(t.volume),
+    quoteVolume: Number(t.quoteVolume),
+  };
+}
