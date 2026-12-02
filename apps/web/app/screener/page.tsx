@@ -3,7 +3,8 @@
 import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
-import { PanelLeft, TrendingUp, TrendingDown } from "lucide-react";
+import { useChartStore } from "@/lib/store";
+import { PanelLeft, TrendingUp, TrendingDown, Bell } from "lucide-react";
 
 const VOL_FILTERS = [
   { label: "لا شيء / None", value: "0" },
@@ -27,6 +28,7 @@ export default function ScreenerPage() {
   const router = useRouter();
   const pathname = usePathname();
   const { tickers } = useBinanceTickers();
+  const { setPrefillSymbol, setAlertsModalOpen } = useChartStore();
 
   const [minVolStr, setMinVolStr] = React.useState(() => readSearchParam("minVol", "0"));
   const [sort, setSort] = React.useState(() => readSearchParam("sort", "change"));
@@ -230,14 +232,27 @@ export default function ScreenerPage() {
                       </td>
                       <td className="py-2 pr-2 font-mono text-muted text-right">{volStr} USDT</td>
                       <td className="py-2 pr-2">
-                        <button
-                          className="w-full py-1 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
-                          onClick={() => {
-                            window.location.href = `/market/${t.symbol}`;
-                          }}
-                        >
-                          عرض / View
-                        </button>
+                        <div className="flex gap-1">
+                          <button
+                            className="flex-1 py-1 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
+                            onClick={() => {
+                              window.location.href = `/market/${t.symbol}`;
+                            }}
+                          >
+                            عرض / View
+                          </button>
+                          <button
+                            className="w-8 py-1 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
+                            onClick={() => {
+                              setPrefillSymbol(t.symbol);
+                              setAlertsModalOpen(true);
+                            }}
+                            title="تنبيه / Set alert"
+                            aria-label="Set alert"
+                          >
+                            <Bell className="w-3 h-3" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );

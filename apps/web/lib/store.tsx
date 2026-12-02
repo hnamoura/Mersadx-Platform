@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { INDICATOR_DEFS } from "@/lib/indicators";
+import { TickerView } from "@mersadx/shared";
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
@@ -18,6 +19,18 @@ export type IndicatorCategory =
   | "patterns";
 
 export type IndicatorSource = "built-in" | "my-scripts" | "store";
+
+export type AlertCondition = "priceAbove" | "priceBelow" | "changeAbove" | "changeBelow";
+
+export interface Alert {
+  id: string;
+  symbol: string;
+  condition: AlertCondition;
+  value: number;
+  active: boolean;
+  triggered: boolean;
+  createdAt: number;
+}
 
 export type IndicatorView = "all" | "on-chart" | "favorites";
 
@@ -136,6 +149,18 @@ export interface ChartState {
   setIndicatorCategory: (category: IndicatorCategory | null) => void;
   selectedIndicator: IndicatorDef | null;
   setSelectedIndicator: (def: IndicatorDef | null) => void;
+
+  // alerts
+  alerts: Alert[];
+  alertsModalOpen: boolean;
+  setAlertsModalOpen: (open: boolean) => void;
+  prefillSymbol: string | null;
+  setPrefillSymbol: (symbol: string | null) => void;
+  addAlert: (alert: Omit<Alert, "id" | "createdAt" | "triggered">) => void;
+  removeAlert: (id: string) => void;
+  toggleAlert: (id: string) => void;
+  updateAlert: (id: string, partial: Partial<Alert>) => void;
+  checkAlerts: (tickers: Record<string, TickerView>) => void;
 }
 
 const DEFAULT_TIMEFRAME: Timeframe = "1h";
@@ -220,12 +245,38 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [watchlist]);
 
+  // alerts
+  const [alerts, setAlerts] = React.useState<Alert[]>([]);
+  const [alertsModalOpen, setAlertsModalOpenState] = React.useState(false);
+  const [prefillSymbol, setPrefillSymbolState] = React.useState<string | null>(null);
+  const [triggeredToasts, setTriggeredToasts] = React.useState<string[]>([]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:alerts", JSON.stringify(alerts));
+    } catch {
+      // ignore
+    }
+  }, [alerts]);
+
   // modal
   const [indicatorsModalOpen, setIndicatorsModalOpenState] = React.useState(false);
   const [indicatorView, setIndicatorViewState] = React.useState<IndicatorView>("all");
   const [indicatorSource, setIndicatorSourceState] = React.useState<IndicatorSource>("built-in");
   const [indicatorCategory, setIndicatorCategoryState] = React.useState<IndicatorCategory | null>(null);
   const [selectedIndicator, setSelectedIndicatorState] = React.useState<IndicatorDef | null>(null);
+
+  // Hydrate alerts from localStorage
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem("mersadx:alerts");
+      if (raw) setAlerts(JSON.parse(raw));
+    } catch {
+      // ignore corrupt storage
+    }
+  }, []);
 
   const value = React.useMemo<ChartState>(
     () => ({
@@ -345,6 +396,62 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           symbols.map((sym, order) => ({ symbol: sym, order }))
         );
       },
+
+      // alerts
+      alerts,
+      alertsModalOpen,
+      setAlertsModalOpen: setAlertsModalOpenState,
+      prefillSymbol,
+      setPrefillSymbol: setPrefillSymbolState,
+      addAlert: (alert) => {
+        const id = `alert-${Date.now()}`;
+        setAlerts((prev) => [
+          ...prev,
+          { ...alert, id, createdAt: Date.now(), triggered: false },
+        ]);
+      },
+      removeAlert: (id) => {
+        setAlerts((prev) => prev.filter((a) => a.id !== id));
+      },
+      toggleAlert: (id) => {
+        setAlerts((prev) =>
+          prev.map((a) => (a.id === id ? { ...a, active: !a.active } : a))
+        );
+      },
+      updateAlert: (id, partial) => {
+        setAlerts((prev) =>
+          prev.map((a) => (a.id === id ? { ...a, ...partial } : a))
+        );
+      },
+      checkAlerts: (tickers) => {
+        setAlerts((prev) =>
+          prev.map((a) => {
+            if (!a.active || a.triggered) return a;
+            const t = tickers[a.symbol];
+            if (!t) return a;
+            let fired = false;
+            switch (a.condition) {
+              case "priceAbove":
+                fired = t.lastPrice >= a.value;
+                break;
+              case "priceBelow":
+                fired = t.lastPrice <= a.value;
+                break;
+              case "changeAbove":
+                fired = t.priceChangePercent >= a.value;
+                break;
+              case "changeBelow":
+                fired = t.priceChangePercent <= a.value;
+                break;
+            }
+            if (fired) {
+              setTriggeredToasts((prev) => [...prev, a.id]);
+              return { ...a, triggered: true };
+            }
+            return a;
+          })
+        );
+      },
       indicatorsModalOpen,
       setIndicatorsModalOpen: setIndicatorsModalOpenState,
       indicatorView,
@@ -373,6 +480,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       indicatorSource,
       indicatorCategory,
       selectedIndicator,
+      alerts,
+      alertsModalOpen,
+      prefillSymbol,
+      triggeredToasts,
       undoStack,
       redoStack,
     ]

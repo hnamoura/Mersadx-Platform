@@ -5,6 +5,7 @@ import { useChartStore } from "@/lib/store";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear } from "@/components/chart/nav";
+import { AlertsChecker } from "@/components/chart/AlertsChecker";
 
 export default function ChartPage() {
   const { symbol, timeframe } = useChartStore();
@@ -24,6 +25,7 @@ export default function ChartPage() {
           <ChartSettingsGear />
         </main>
         <Watchlist />
+        <AlertsChecker />
       </div>
       <Footer />
       <MobileNav />

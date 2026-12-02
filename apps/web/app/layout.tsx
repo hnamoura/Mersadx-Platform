@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { QueryProviders } from "@/lib/providers";
+import { ToastProvider } from "@/lib/toast";
 import { LocaleProvider } from "@/lib/locale";
 import { ThemeProvider } from "@/lib/theme-provider";
 import { ChartProvider } from "@/lib/store";
@@ -18,16 +19,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="ar" dir="rtl" className={`${inter.variable} font-sans antialiased`}>
       <body className="bg-surface text-text min-h-screen selection:bg-accent/30">
-        <QueryProviders>
-          <ChartProvider>
-            <ThemeProvider>
-              <LocaleProvider defaultLocale="ar">
-                <ServiceWorkerRegistration />
-                {children}
-              </LocaleProvider>
-            </ThemeProvider>
-          </ChartProvider>
-        </QueryProviders>
+        <ToastProvider>
+          <QueryProviders>
+            <ChartProvider>
+              <ThemeProvider>
+                <LocaleProvider defaultLocale="ar">
+                  <ServiceWorkerRegistration />
+                  {children}
+                </LocaleProvider>
+              </ThemeProvider>
+            </ChartProvider>
+          </QueryProviders>
+        </ToastProvider>
       </body>
     </html>
   );

@@ -4,6 +4,7 @@ import * as React from "react";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { IndicatorsModal } from "@/components/indicators/IndicatorsModal";
+import { AlertsModal } from "@/components/indicators/AlertsModal";
 import { DrawingRail } from "@/components/chart/DrawingRail";
 import {
   Sun,
@@ -11,7 +12,6 @@ import {
   Layout,
   MessageCircle,
   Smartphone,
-  Bell,
   Undo,
   Redo,
   PanelLeft,
@@ -34,6 +34,7 @@ export const TopBar: React.FC = () => {
   return (
     <>
       <IndicatorsModal />
+      <AlertsModal />
       <header
         className={`h-12 border-b border-e border-border bg-surface flex items-center justify-between px-4 shrink-0 no-select ${
           dir === "rtl" ? "text-right" : "text-left"
@@ -83,13 +84,6 @@ export const TopBar: React.FC = () => {
             title="Replay mode (deferred)"
           >
             <Smartphone className="w-4 h-4 opacity-50" />
-          </button>
-          <button
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
-            aria-label="Alerts bell"
-            title="Alerts"
-          >
-            <Bell className="w-4 h-4" />
           </button>
           <button
             className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
