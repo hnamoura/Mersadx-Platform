@@ -1,0 +1,18 @@
+{
+  "name": "mersadx-platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MersadX — Arabic-first crypto charting workbench (Binance Vision only, $0 infra)",
+  "workspaces": [
+    "apps/web",
+    "packages/shared"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace=apps/web",
+    "build:web": "npm run build --workspace=apps/web",
+    "lint:web": "npm run lint --workspace=apps/web",
+    "typecheck:web": "npm run typecheck --workspace=apps/web",
+    "postinstall": "npm run build --workspace=packages/shared"
+  },
+  "devDependencies": {}
+}

@@ -1,0 +1,34 @@
+{
+  "name": "web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MersadX frontend — Next.js 15 App Router charting workbench",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mersadx/shared": "0.1.0",
+    "@tanstack/react-query": "5.66.0",
+    "klinecharts": "10.1.1",
+    "lucide-react": "0.475.0",
+    "next": "15.2.3",
+    "react": "19.1.0",
+    "react-dom": "19.1.0",
+    "zustand": "5.0.3"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "22.13.0",
+    "@types/react": "19.1.0",
+    "@types/react-dom": "19.1.0",
+    "eslint": "^8.57.0",
+    "eslint-config-next": "15.2.3",
+    "postcss": "8.5.1",
+    "tailwindcss": "4.0.6",
+    "typescript": "5.7.3"
+  }
+}

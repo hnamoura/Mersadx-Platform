@@ -1,0 +1,103 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-cairo);
+  --font-mono: var(--font-mono);
+
+  --color-bg: #0a0a0b;
+  --color-surface: #131315;
+  --color-surface-2: #1c1c1f;
+  --color-border: #2a2a2e;
+  --color-text: #eaeaea;
+  --color-muted: #8a8a90;
+  --color-accent: #7c3aed;
+  --color-accent-hover: #8b5cf6;
+  --color-up: #22c55e;
+  --color-down: #ef4444;
+
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+}
+
+[data-theme="light"] {
+  --bg: #fafafa;
+  --surface: #ffffff;
+  --surface-2: #f3f4f6;
+  --border: #d4d4d8;
+  --text: #111113;
+  --muted: #6b6b70;
+  --accent: #6d28d9;
+  --accent-hover: #7c3aed;
+  --up: #15803d;
+  --down: #b91c1c;
+}
+
+:root {
+  --bg: #0a0a0b;
+  --surface: #131315;
+  --surface-2: #1c1c1f;
+  --border: #2a2a2e;
+  --text: #eaeaea;
+  --muted: #8a8a90;
+  --accent: #7c3aed;
+  --accent-hover: #8b5cf6;
+  --up: #22c55e;
+  --down: #ef4444;
+}
+
+html {
+  line-height: 1.5;
+  tab-size: 4;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+  font-family: var(--font-sans);
+  font-feature-settings: "rlig" 1, "calt" 1;
+}
+
+a {
+  color: inherit;
+  text-decoration: inherit;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+canvas {
+  display: block;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+/* Prevent text selection on chart chrome during drawing interactions */
+.no-select {
+  user-select: none;
+  -webkit-user-select: none;
+}

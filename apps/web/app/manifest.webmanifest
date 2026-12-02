@@ -1,0 +1,22 @@
+{
+  "name": "MersadX",
+  "short_name": "MersadX",
+  "description": "Arabic-first crypto charting workbench on Binance Vision.",
+  "start_url": "/chart",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#0a0a0b",
+  "background_color": "#0a0a0b",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
