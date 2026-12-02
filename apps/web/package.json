@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@mersadx/shared": "0.1.0",
+    "@supabase/supabase-js": "^2.120.0",
     "@tanstack/react-query": "5.66.0",
     "klinecharts": "10.1.1",
     "lucide-react": "0.475.0",

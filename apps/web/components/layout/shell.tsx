@@ -6,6 +6,8 @@ import { useLocale } from "@/lib/locale";
 import { IndicatorsModal } from "@/components/indicators/IndicatorsModal";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
 import { DrawingRail } from "@/components/chart/DrawingRail";
+import { ScriptEditor } from "@/components/scripting/ScriptEditor";
+import { AuthModal } from "@/components/auth/AuthModal";
 import {
   Sun,
   Moon,
@@ -16,10 +18,18 @@ import {
   Redo,
   PanelLeft,
   Plus,
+  Cpu,
+  Lock,
+  X,
+  Sparkles,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 
-export const TopBar: React.FC = () => {
+interface TopBarProps {
+  onAIAnalysis?: () => void;
+}
+
+export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis }) => {
   const {
     symbol,
     theme,
@@ -28,12 +38,20 @@ export const TopBar: React.FC = () => {
     setTimeframe,
     activeIndicators,
     setIndicatorsModalOpen,
+    profile,
+    setProfile,
   } = useChartStore();
   const { locale, setLocale, dir } = useLocale();
+
+  const [scriptEditorOpen, setScriptEditorOpen] = React.useState(false);
+  const [authModalOpen, setAuthModalOpen] = React.useState(false);
 
   return (
     <>
       <IndicatorsModal />
+      <AlertsModal />
+      <ScriptEditor open={scriptEditorOpen} onClose={() => setScriptEditorOpen(false)} onAddToChart={() => {}} />
+      <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} onAuthenticated={(p) => { setProfile(p); setAuthModalOpen(false); }} />
       <AlertsModal />
       <header
         className={`h-12 border-b border-e border-border bg-surface flex items-center justify-between px-4 shrink-0 no-select ${
@@ -73,6 +91,15 @@ export const TopBar: React.FC = () => {
             >
               <Plus className="w-4 h-4" />
               <span>{activeIndicators.length > 0 ? activeIndicators.length : "ف"} </span>
+            </button>
+            <button
+              className="flex items-center gap-2 rounded border border-border bg-surface-2 px-3 py-1.5 text-sm text-muted hover:text-text transition-colors"
+              onClick={() => setScriptEditorOpen(true)}
+              aria-label="محرر السكربت / Script Editor"
+              title="محرر السكربت / Script Editor"
+            >
+              <Cpu className="w-4 h-4" />
+              <span>سكريبت</span>
             </button>
           </div>
         </div>
@@ -114,6 +141,22 @@ export const TopBar: React.FC = () => {
             title={locale === "ar" ? "English" : "العربية"}
           >
             {locale === "ar" ? "EN" : "AR"}
+          </button>
+          <button
+            onClick={() => setAuthModalOpen(true)}
+            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+            aria-label={profile ? "تسجيل الخروج / Sign Out" : "تسجيل الدخول / Sign In"}
+            title={profile ? "تسجيل الخروج / Sign Out" : "تسجيل الدخول / Sign In"}
+          >
+            {profile ? <X className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => onAIAnalysis?.()}
+            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+            aria-label="تحليل الذكاء الاصطناعي / AI Analysis"
+            title="تحليل الذكاء الاصطناعي / AI Analysis"
+          >
+            <Sparkles className="w-4 h-4" />
           </button>
         </div>
       </header>

@@ -1,0 +1,358 @@
+import { Lexer } from "./lexer";
+import type { Token, TokenType } from "./lexer";
+
+export interface InputDef {
+  key: string;
+  label: string;
+  default: number | string | boolean;
+  min?: number;
+  max?: number;
+}
+
+export interface IndicatorDef {
+  title: string;
+  overlay: boolean;
+  inputs: InputDef[];
+  statements: Statement[];
+}
+
+export interface DrawStmt {
+  kind: "draw";
+  expr: Expr;
+  name: string;
+  color?: string;
+  width?: number;
+  style?: "solid" | "dashed" | "histogram";
+}
+
+export interface MarkStmt {
+  kind: "mark";
+  position: "above" | "below";
+  symbol: string;
+  color?: string;
+}
+
+export interface AlertStmt {
+  kind: "alert";
+  template: string;
+}
+
+export interface IfStmt {
+  kind: "if";
+  condition: Expr;
+  body: Statement[];
+}
+
+export interface LetStmt {
+  kind: "let";
+  name: string;
+  value: Expr;
+}
+
+export type Statement = DrawStmt | MarkStmt | AlertStmt | IfStmt | LetStmt;
+
+export interface ExprBinary {
+  kind: "binary";
+  op: string;
+  left: Expr;
+  right: Expr;
+}
+
+export interface ExprCall {
+  kind: "call";
+  callee: string;
+  args: Expr[];
+}
+
+export interface ExprIdent {
+  kind: "ident";
+  name: string;
+}
+
+export interface ExprLiteral {
+  kind: "literal";
+  value: string | number | boolean;
+}
+
+export type Expr = ExprBinary | ExprCall | ExprIdent | ExprLiteral;
+
+export class Parser {
+  private tokens: Token[];
+  private pos = 0;
+
+  constructor(tokens: Token[]) {
+    this.tokens = tokens;
+  }
+
+  private peek(): Token {
+    return this.tokens[this.pos];
+  }
+
+  private advance(): Token {
+    return this.tokens[this.pos++];
+  }
+
+  private check(type: TokenType): boolean {
+    return this.peek().type === type;
+  }
+
+  private match(...types: TokenType[]): boolean {
+    for (const type of types) {
+      if (this.check(type)) {
+        this.advance();
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private consume(type: TokenType, message: string): Token {
+    if (this.check(type)) return this.advance();
+    const tok = this.peek();
+    throw new Error(`${message} at line ${tok.line}, col ${tok.col} (got ${tok.type})`);
+  }
+
+  private error(message: string): never {
+    const tok = this.peek();
+    throw new Error(`${message} at line ${tok.line}, col ${tok.col}`);
+  }
+
+  parse(): IndicatorDef {
+    this.consume("INDICATOR", "Expected 'indicator' keyword");
+    this.consume("STRING", "Expected indicator title string");
+    const title = this.previous().value as string;
+
+    let overlay = true;
+    if (this.match("OVERLAY")) {
+      overlay = true;
+    } else if (this.match("PANE")) {
+      overlay = false;
+    }
+
+    const inputs: InputDef[] = [];
+    const statements: Statement[] = [];
+
+    while (!this.check("EOF")) {
+      if (this.match("INPUT")) {
+        inputs.push(this.parseInput());
+      } else if (this.match("DRAW")) {
+        statements.push(this.parseDraw());
+      } else if (this.match("MARK")) {
+        statements.push(this.parseMark());
+      } else if (this.match("ALERT")) {
+        statements.push(this.parseAlert());
+      } else if (this.match("IF")) {
+        statements.push(this.parseIf());
+      } else if (this.match("LET")) {
+        statements.push(this.parseLet());
+      } else {
+        this.error(`Unexpected token ${this.peek().type}`);
+      }
+    }
+
+    return { title, overlay, inputs, statements };
+  }
+
+  private previous(): Token {
+    return this.tokens[this.pos - 1];
+  }
+
+  private parseInput(): InputDef {
+    const keyTok = this.consume("IDENT", "Expected input variable name");
+    const key = keyTok.value as string;
+    this.consume("EQ", "Expected '=' after input name");
+    const defTok = this.advance();
+    let defaultValue: number | string | boolean;
+    if (defTok.type === "NUMBER") defaultValue = defTok.value as number;
+    else if (defTok.type === "STRING") defaultValue = defTok.value as string;
+    else if (defTok.type === "IDENT" && defTok.value === "true") defaultValue = true;
+    else if (defTok.type === "IDENT" && defTok.value === "false") defaultValue = false;
+    else defaultValue = defTok.value;
+
+    const labelTok = this.consume("STRING", "Expected input label string");
+    const label = labelTok.value as string;
+
+    let min: number | undefined;
+    let max: number | undefined;
+    if (this.match("LPAREN")) {
+      if (this.check("NUMBER")) min = this.advance().value as number;
+      this.consume("RANGE", "Expected '..' between min and max");
+      if (this.check("NUMBER")) max = this.advance().value as number;
+      this.consume("RPAREN", "Expected ')' after input range");
+    }
+
+    return { key, label, default: defaultValue, min, max };
+  }
+
+  private parseDraw(): DrawStmt {
+    const expr = this.parseExpression();
+    this.consume("NAME", "Expected 'name' after draw expression");
+    const nameTok = this.consume("STRING", "Expected draw name string");
+    const name = nameTok.value as string;
+
+    let color: string | undefined;
+    let width: number | undefined;
+    let style: "solid" | "dashed" | "histogram" | undefined;
+
+    while (this.match("COLOR")) {
+      const cTok = this.advance();
+      if (cTok.type === "STRING") {
+        color = cTok.value as string;
+      } else if (cTok.type === "IDENT") {
+        color = cTok.value as string;
+      } else {
+        this.error("Expected color string or name");
+      }
+    }
+    while (this.match("WIDTH")) {
+      width = this.consume("NUMBER", "Expected width number").value as number;
+    }
+    while (this.match("STYLE")) {
+      const s = this.advance();
+      if (s.type === "SOLID") style = "solid";
+      else if (s.type === "DASHED") style = "dashed";
+      else if (s.type === "HISTOGRAM") style = "histogram";
+      else this.error("Expected solid/dashed/histogram style");
+    }
+
+    return { kind: "draw", expr, name, color, width, style };
+  }
+
+  private parseMark(): MarkStmt {
+    const pos = this.match("ABOVE") ? "above" : this.match("BELOW") ? "below" : this.error("Expected above/below");
+    const symTok = this.consume("STRING", "Expected mark symbol string");
+    const symbol = symTok.value as string;
+    let color: string | undefined;
+    if (this.match("COLOR")) {
+      const cTok = this.advance();
+      if (cTok.type === "STRING") {
+        color = cTok.value as string;
+      } else if (cTok.type === "IDENT") {
+        color = cTok.value as string;
+      } else {
+        this.error("Expected color string or name");
+      }
+    }
+    return { kind: "mark", position: pos, symbol, color };
+  }
+
+  private parseAlert(): AlertStmt {
+    const tmplTok = this.consume("STRING", "Expected alert template string");
+    return { kind: "alert", template: tmplTok.value as string };
+  }
+
+  private parseIf(): IfStmt {
+    const condition = this.parseExpression();
+    this.consume("THEN", "Expected 'then' after if condition");
+    const body: Statement[] = [];
+    while (!this.check("EOF") && !this.check("END")) {
+      if (this.match("DRAW")) body.push(this.parseDraw());
+      else if (this.match("MARK")) body.push(this.parseMark());
+      else if (this.match("ALERT")) body.push(this.parseAlert());
+      else if (this.match("IF")) body.push(this.parseIf());
+      else if (this.match("LET")) {
+        body.push(this.parseLet());
+      } else {
+        this.error(`Unexpected token ${this.peek().type} inside if block`);
+      }
+    }
+    this.consume("END", "Expected 'end' to close if block");
+    return { kind: "if", condition, body };
+  }
+
+  private parseLet(): LetStmt {
+    const nameTok = this.consume("IDENT", "Expected variable name after 'let'");
+    const name = nameTok.value as string;
+    this.consume("EQ", "Expected '=' after variable name");
+    const value = this.parseExpression();
+    return { kind: "let", name, value };
+  }
+
+  private parseExpression(): Expr {
+    return this.parseAssignment();
+  }
+
+  private parseAssignment(): Expr {
+    const expr = this.parseLogicalOr();
+    if (this.match("EQ")) {
+      const value = this.parseExpression();
+      if (expr.kind === "ident") {
+        return { kind: "binary", op: "=", left: expr, right: value };
+      }
+      this.error("Invalid assignment target");
+    }
+    return expr;
+  }
+
+  private parseLogicalOr(): Expr {
+    let left = this.parseLogicalAnd();
+    while (this.match("GT", "LT", "GTE", "LTE", "EQEQ", "NOTEQ")) {
+      const op = this.previous().value as string;
+      const right = this.parseLogicalAnd();
+      left = { kind: "binary", op, left, right };
+    }
+    return left;
+  }
+
+  private parseLogicalAnd(): Expr {
+    return this.parseAdditive();
+  }
+
+  private parseAdditive(): Expr {
+    let left = this.parseMultiplicative();
+    while (this.match("PLUS", "MINUS")) {
+      const op = this.previous().value as string;
+      const right = this.parseMultiplicative();
+      left = { kind: "binary", op, left, right };
+    }
+    return left;
+  }
+
+  private parseMultiplicative(): Expr {
+    let left = this.parseUnary();
+    while (this.match("STAR", "SLASH")) {
+      const op = this.previous().value as string;
+      const right = this.parseUnary();
+      left = { kind: "binary", op, left, right };
+    }
+    return left;
+  }
+
+  private parseUnary(): Expr {
+    if (this.match("MINUS")) {
+      const op = "-";
+      const right = this.parseUnary();
+      return { kind: "binary", op, left: { kind: "literal", value: 0 }, right };
+    }
+    return this.parsePrimary();
+  }
+
+  private parsePrimary(): Expr {
+    if (this.match("NUMBER")) return { kind: "literal", value: this.previous().value };
+    if (this.match("STRING")) return { kind: "literal", value: this.previous().value };
+    if (this.match("LPAREN")) {
+      const expr = this.parseExpression();
+      this.consume("RPAREN", "Expected ')' after expression");
+      return expr;
+    }
+    if (this.match("IDENT")) {
+      const name = this.previous().value as string;
+      if (this.match("LPAREN")) {
+        const args: Expr[] = [];
+        if (!this.check("RPAREN")) {
+          do {
+            args.push(this.parseExpression());
+          } while (this.match("COMMA"));
+        }
+        this.consume("RPAREN", "Expected ')' after arguments");
+        return { kind: "call", callee: name, args };
+      }
+      return { kind: "ident", name };
+    }
+    this.error("Expected expression");
+  }
+}
+
+export function parse(input: string): IndicatorDef {
+  return new Parser(Lexer.tokenize(input)).parse();
+}

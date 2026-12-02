@@ -1,0 +1,226 @@
+export type TokenType =
+  | "INDICATOR" | "OVERLAY" | "PANE"
+  | "INPUT" | "LET" | "DRAW" | "NAME" | "COLOR" | "WIDTH" | "STYLE"
+  | "SOLID" | "DASHED" | "HISTOGRAM"
+  | "MARK" | "ABOVE" | "BELOW" | "ALERT"
+  | "IF" | "THEN" | "END"
+  | "CROSSUP" | "CROSSDOWN"
+  | "IDENT" | "NUMBER" | "STRING"
+  | "EQ" | "PLUS" | "MINUS" | "STAR" | "SLASH"
+  | "GT" | "LT" | "GTE" | "LTE" | "EQEQ" | "NOTEQ"
+| "LPAREN" | "RPAREN" | "COMMA" | "RANGE"
+| "EOF";
+
+export interface Token {
+  type: TokenType;
+  value: string | number;
+  line: number;
+  col: number;
+}
+
+const KEYWORDS: Record<string, TokenType> = {
+  indicator: "INDICATOR",
+  overlay: "OVERLAY",
+  pane: "PANE",
+  input: "INPUT",
+  let: "LET",
+  draw: "DRAW",
+  name: "NAME",
+  color: "COLOR",
+  width: "WIDTH",
+  style: "STYLE",
+  solid: "SOLID",
+  dashed: "DASHED",
+  histogram: "HISTOGRAM",
+  mark: "MARK",
+  above: "ABOVE",
+  below: "BELOW",
+  alert: "ALERT",
+  if: "IF",
+  then: "THEN",
+  end: "END",
+};
+
+const BUILTIN_SERIES: Record<string, TokenType> = {
+  open: "IDENT",
+  high: "IDENT",
+  low: "IDENT",
+  close: "IDENT",
+  volume: "IDENT",
+  hl2: "IDENT",
+  hlc3: "IDENT",
+  ohlc4: "IDENT",
+  sma: "IDENT",
+  ema: "IDENT",
+  wma: "IDENT",
+  rsi: "IDENT",
+  atr: "IDENT",
+  stdev: "IDENT",
+  highest: "IDENT",
+  lowest: "IDENT",
+};
+
+const OPERATORS: Record<string, TokenType> = {
+  "==": "EQEQ",
+  "!=": "NOTEQ",
+  ">=": "GTE",
+  "<=": "LTE",
+  ">": "GT",
+  "<": "LT",
+  "=": "EQ",
+  "+": "PLUS",
+  "-": "MINUS",
+  "*": "STAR",
+  "/": "SLASH",
+};
+
+export class Lexer {
+  private input: string;
+  private pos = 0;
+  private line = 1;
+  private col = 1;
+
+  constructor(input: string) {
+    this.input = input;
+  }
+
+  private peek(): string {
+    return this.input[this.pos];
+  }
+
+  private next(): string {
+    const ch = this.input[this.pos];
+    this.pos++;
+    if (ch === "\n") {
+      this.line++;
+      this.col = 1;
+    } else {
+      this.col++;
+    }
+    return ch;
+  }
+
+  private skipWhitespace(): void {
+    while (this.pos < this.input.length) {
+      const ch = this.peek();
+      if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+        this.next();
+      } else if (ch === "/" && this.input[this.pos + 1] === "/") {
+        while (this.pos < this.input.length && this.peek() !== "\n") {
+          this.next();
+        }
+      } else {
+        break;
+      }
+    }
+  }
+
+  private readString(): Token {
+    const startLine = this.line;
+    const startCol = this.col;
+    const quote = this.next();
+    let str = "";
+    while (this.pos < this.input.length && this.peek() !== quote) {
+      const ch = this.next();
+      if (ch === "\\" && this.pos < this.input.length) {
+        const next = this.next();
+        if (next === "n") str += "\n";
+        else if (next === "t") str += "\t";
+        else str += next;
+      } else {
+        str += ch;
+      }
+    }
+    this.next();
+    return { type: "STRING", value: str, line: startLine, col: startCol };
+  }
+
+  private readNumber(): Token {
+    const startLine = this.line;
+    const startCol = this.col;
+    let num = "";
+    while (this.pos < this.input.length) {
+      const ch = this.peek();
+      if (/[\d]/.test(ch)) {
+        num += this.next();
+      } else if (ch === "." && /[\d]/.test(this.input[this.pos + 1] ?? "")) {
+        num += this.next();
+      } else {
+        break;
+      }
+    }
+    return { type: "NUMBER", value: Number(num), line: startLine, col: startCol };
+  }
+
+  private readIdent(): Token {
+    const startLine = this.line;
+    const startCol = this.col;
+    let ident = "";
+    while (
+      this.pos < this.input.length &&
+      (/[a-zA-Z0-9_]/.test(this.peek()) || this.peek() === ".")
+    ) {
+      ident += this.next();
+    }
+    if (KEYWORDS[ident]) {
+      return { type: KEYWORDS[ident], value: ident, line: startLine, col: startCol };
+    }
+    if (BUILTIN_SERIES[ident]) {
+      return { type: "IDENT", value: ident, line: startLine, col: startCol };
+    }
+    return { type: "IDENT", value: ident, line: startLine, col: startCol };
+  }
+
+  tokenize(): Token[] {
+    const tokens: Token[] = [];
+    while (this.pos < this.input.length) {
+      this.skipWhitespace();
+      if (this.pos >= this.input.length) break;
+      const ch = this.peek();
+      const startLine = this.line;
+      const startCol = this.col;
+
+      if (ch === '"' || ch === "'") {
+        tokens.push(this.readString());
+      } else if (/[\d]/.test(ch)) {
+        tokens.push(this.readNumber());
+      } else if (/[a-zA-Z_]/.test(ch)) {
+        tokens.push(this.readIdent());
+      } else if (ch === "." && this.input[this.pos + 1] === ".") {
+        this.next();
+        this.next();
+        tokens.push({ type: "RANGE", value: "..", line: startLine, col: startCol });
+      } else if (ch === ".") {
+        tokens.push(this.readNumber());
+      } else if (ch === "(") {
+        this.next();
+        tokens.push({ type: "LPAREN", value: "(", line: startLine, col: startCol });
+      } else if (ch === ")") {
+        this.next();
+        tokens.push({ type: "RPAREN", value: ")", line: startLine, col: startCol });
+      } else if (ch === ",") {
+        this.next();
+        tokens.push({ type: "COMMA", value: ",", line: startLine, col: startCol });
+      } else {
+        const op = OPERATORS[ch] ? OPERATORS[ch] : null;
+        const twoChar = OPERATORS[ch + this.input[this.pos + 1]];
+        if (twoChar) {
+          this.next();
+          this.next();
+          tokens.push({ type: twoChar, value: ch + this.input[this.pos - 1], line: startLine, col: startCol });
+        } else if (op) {
+          this.next();
+          tokens.push({ type: op, value: ch, line: startLine, col: startCol });
+        } else {
+          throw new Error(`Unexpected character "${ch}" at line ${startLine}, col ${startCol}`);
+        }
+      }
+    }
+    tokens.push({ type: "EOF", value: "", line: this.line, col: this.col });
+    return tokens;
+  }
+
+  static tokenize(input: string): Token[] {
+    return new Lexer(input).tokenize();
+  }
+}

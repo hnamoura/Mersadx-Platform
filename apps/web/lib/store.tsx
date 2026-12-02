@@ -3,6 +3,7 @@
 import * as React from "react";
 import { INDICATOR_DEFS } from "@/lib/indicators";
 import { TickerView } from "@mersadx/shared";
+import type { Profile } from "@/lib/supabase";
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
@@ -156,6 +157,18 @@ export interface ChartState {
   setAlertsModalOpen: (open: boolean) => void;
   prefillSymbol: string | null;
   setPrefillSymbol: (symbol: string | null) => void;
+
+  // auth
+  profile: Profile | null;
+  setProfile: (profile: Profile | null) => void;
+
+  // AI analysis
+  aiZones: Array<{ type: string; label: string; price_high: number; price_low: number; time_start: number; time_end: number; color: string }>;
+  aiBias: string;
+  aiAnalysisLoading: boolean;
+  setAIAnalysis: (zones: any[], bias: string) => void;
+  setAIAnalysisLoading: (loading: boolean) => void;
+
   addAlert: (alert: Omit<Alert, "id" | "createdAt" | "triggered">) => void;
   removeAlert: (id: string) => void;
   toggleAlert: (id: string) => void;
@@ -249,7 +262,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [alerts, setAlerts] = React.useState<Alert[]>([]);
   const [alertsModalOpen, setAlertsModalOpenState] = React.useState(false);
   const [prefillSymbol, setPrefillSymbolState] = React.useState<string | null>(null);
-  const [triggeredToasts, setTriggeredToasts] = React.useState<string[]>([]);
+
+  // auth
+  const [profile, setProfileState] = React.useState<Profile | null>(null);
+
+  // AI analysis
+  const [aiZones, setAIZonesState] = React.useState<Array<{ type: string; label: string; price_high: number; price_low: number; time_start: number; time_end: number; color: string }>>([]);
+  const [aiBias, setAIBiasState] = React.useState<string>("neutral");
+  const [aiAnalysisLoading, setAIAnalysisLoadingState] = React.useState<boolean>(false);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -403,6 +423,21 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setAlertsModalOpen: setAlertsModalOpenState,
       prefillSymbol,
       setPrefillSymbol: setPrefillSymbolState,
+
+      // auth
+      profile,
+      setProfile: setProfileState,
+
+      // AI analysis
+      aiZones,
+      aiBias,
+      aiAnalysisLoading,
+      setAIAnalysis: (zones, bias) => {
+        setAIZonesState(zones);
+        setAIBiasState(bias);
+      },
+      setAIAnalysisLoading: setAIAnalysisLoadingState,
+
       addAlert: (alert) => {
         const id = `alert-${Date.now()}`;
         setAlerts((prev) => [
@@ -445,7 +480,6 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 break;
             }
             if (fired) {
-              setTriggeredToasts((prev) => [...prev, a.id]);
               return { ...a, triggered: true };
             }
             return a;
@@ -483,7 +517,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       alerts,
       alertsModalOpen,
       prefillSymbol,
-      triggeredToasts,
+      profile,
+      aiZones,
+      aiBias,
+      aiAnalysisLoading,
       undoStack,
       redoStack,
     ]

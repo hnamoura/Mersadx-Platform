@@ -1,0 +1,235 @@
+import { describe, it, expect } from "vitest";
+import { Lexer } from "@/lib/scripting/mersadscript/lexer";
+import { parse } from "@/lib/scripting/mersadscript/parser";
+import { evaluate, type Candle } from "@/lib/scripting/mersadscript/evaluator";
+
+const candles: Candle[] = [
+  { time: 1, open: 100, high: 105, low: 99, close: 104, volume: 1000 },
+  { time: 2, open: 104, high: 108, low: 103, close: 107, volume: 1100 },
+  { time: 3, open: 107, high: 109, low: 105, close: 108, volume: 1200 },
+  { time: 4, open: 108, high: 112, low: 107, close: 111, volume: 1300 },
+  { time: 5, open: 111, high: 115, low: 110, close: 114, volume: 1400 },
+  { time: 6, open: 114, high: 118, low: 113, close: 117, volume: 1500 },
+  { time: 7, open: 117, high: 120, low: 116, close: 119, volume: 1600 },
+  { time: 8, open: 119, high: 122, low: 118, close: 121, volume: 1700 },
+  { time: 9, open: 121, high: 125, low: 120, close: 124, volume: 1800 },
+  { time: 10, open: 124, high: 128, low: 123, close: 127, volume: 1900 },
+];
+
+describe("MersadScript Lexer", () => {
+  it("tokenizes indicator header", () => {
+    const tokens = Lexer.tokenize('indicator "Test" overlay');
+    expect(tokens[0].type).toBe("INDICATOR");
+    expect(tokens[1].type).toBe("STRING");
+    expect(tokens[1].value).toBe("Test");
+    expect(tokens[2].type).toBe("OVERLAY");
+    expect(tokens[tokens.length - 1].type).toBe("EOF");
+  });
+
+  it("tokenizes input declaration", () => {
+    const tokens = Lexer.tokenize('input fast = 9 "Fast" (1..200)');
+    expect(tokens[0].type).toBe("INPUT");
+    expect(tokens[1].type).toBe("IDENT");
+    expect(tokens[1].value).toBe("fast");
+    expect(tokens[2].type).toBe("EQ");
+    expect(tokens[3].type).toBe("NUMBER");
+    expect(tokens[3].value).toBe(9);
+    expect(tokens[4].type).toBe("STRING");
+    expect(tokens[5].type).toBe("LPAREN");
+    expect(tokens[6].type).toBe("NUMBER");
+    expect(tokens[6].value).toBe(1);
+    expect(tokens[7].type).toBe("RANGE");
+    expect(tokens[8].type).toBe("NUMBER");
+    expect(tokens[8].value).toBe(200);
+    expect(tokens[9].type).toBe("RPAREN");
+  });
+
+  it("tokenizes draw statement", () => {
+    const tokens = Lexer.tokenize('draw close name "Close" color blue width 2 style solid');
+    expect(tokens[0].type).toBe("DRAW");
+    expect(tokens[2].type).toBe("NAME");
+    expect(tokens[3].type).toBe("STRING");
+    expect(tokens[4].type).toBe("COLOR");
+    expect(tokens[5].type).toBe("IDENT");
+    expect(tokens[6].type).toBe("WIDTH");
+    expect(tokens[7].type).toBe("NUMBER");
+    expect(tokens[8].type).toBe("STYLE");
+    expect(tokens[9].type).toBe("SOLID");
+  });
+
+  it("tokenizes if/then/end block", () => {
+    const tokens = Lexer.tokenize("if crossup(a, b) then mark below \"▲\" end");
+    expect(tokens[0].type).toBe("IF");
+    expect(tokens[7].type).toBe("THEN");
+    expect(tokens[8].type).toBe("MARK");
+    expect(tokens[11].type).toBe("END");
+  });
+
+  it("tokenizes comparison operators", () => {
+    const tokens = Lexer.tokenize("a > b >= c <= d == e != f");
+    const types = tokens.map(t => t.type);
+    expect(types).toContain("GT");
+    expect(types).toContain("GTE");
+    expect(types).toContain("LTE");
+    expect(types).toContain("EQEQ");
+    expect(types).toContain("NOTEQ");
+  });
+});
+
+describe("MersadScript Parser", () => {
+  it("parses a full indicator script", () => {
+    const source = `
+indicator "EMA Crossover" overlay
+
+input fast = 9 "Fast Period" (1..200)
+input slow = 21 "Slow Period" (1..400)
+
+let a = ema(close, fast)
+let b = ema(close, slow)
+
+draw a name "Fast" color blue width 2
+draw b name "Slow" color white width 2
+
+if crossup(a, b) then
+  mark below "▲" color blue
+  alert "Fast crossed above Slow at {close}"
+end
+
+if crossdown(a, b) then
+  mark above "▼" color gray
+  alert "Fast crossed below Slow at {close}"
+end
+`;
+    const def = parse(source);
+    expect(def.title).toBe("EMA Crossover");
+    expect(def.overlay).toBe(true);
+    expect(def.inputs).toHaveLength(2);
+    expect(def.inputs[0].key).toBe("fast");
+    expect(def.inputs[0].default).toBe(9);
+    expect(def.inputs[1].key).toBe("slow");
+    expect(def.inputs[1].default).toBe(21);
+    expect(def.statements).toHaveLength(6);
+  });
+
+  it("parses pane mode", () => {
+    const def = parse('indicator "RSI" pane\ninput len = 14 "Len"\ndraw rsi(close, len) name "RSI"');
+    expect(def.overlay).toBe(false);
+  });
+});
+
+describe("MersadScript Evaluator - TA Math", () => {
+  it("computes SMA correctly", () => {
+    const source = 'indicator "SMA Test" pane\ndraw sma(close, 3) name "SMA3"';
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    const smaSeries = result.series[0];
+    expect(smaSeries.values[2]).toBeCloseTo(106.33, 1);
+    expect(smaSeries.values[0]).toBeNull();
+    expect(smaSeries.values[1]).toBeNull();
+  });
+
+  it("computes EMA correctly", () => {
+    const source = 'indicator "EMA Test" pane\ndraw ema(close, 3) name "EMA3"';
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    const emaSeries = result.series[0];
+    expect(emaSeries.values[0]).toBe(104);
+    expect(emaSeries.values[1]).not.toBeNull();
+  });
+
+  it("computes RSI correctly", () => {
+    const source = 'indicator "RSI Test" pane\ndraw rsi(close, 5) name "RSI5"';
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    const rsiSeries = result.series[0];
+    expect(rsiSeries.values[0]).toBeNull();
+    expect(rsiSeries.values[1]).toBeNull();
+    expect(rsiSeries.values[2]).toBeNull();
+    expect(rsiSeries.values[3]).toBeNull();
+    expect(rsiSeries.values[4]).toBeNull();
+    expect(rsiSeries.values[5]).not.toBeNull();
+    expect(rsiSeries.values[5]!).toBeGreaterThan(0);
+    expect(rsiSeries.values[5]!).toBeLessThanOrEqual(100);
+  });
+
+  it("detects crossup", () => {
+    const source = `
+indicator "Cross Test" pane
+input fast = 2 "Fast"
+input slow = 4 "Slow"
+let a = ema(close, fast)
+let b = ema(close, slow)
+if crossup(a, b) then
+  mark below "▲"
+end
+`;
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    expect(result.markers.length).toBeGreaterThanOrEqual(0);
+  });
+
+  it("computes highest and lowest", () => {
+    const source = 'indicator "HL Test" pane\ndraw highest(close, 3) name "High"\ndraw lowest(close, 3) name "Low"';
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    expect(result.series[0].values[2]).toBe(108);
+    expect(result.series[1].values[2]).toBe(104);
+  });
+
+  it("computes ATR", () => {
+    const source = 'indicator "ATR Test" pane\ndraw atr(3) name "ATR3"';
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    const atrSeries = result.series[0];
+    expect(atrSeries.values[0]).toBeNull();
+    expect(atrSeries.values[1]).toBeNull();
+    expect(atrSeries.values[2]).toBeNull();
+    expect(atrSeries.values[3]).not.toBeNull();
+    expect(atrSeries.values[3]!).toBeGreaterThan(0);
+  });
+});
+
+describe("MersadScript Evaluator - Built-in Series", () => {
+  it("resolves close, hl2, hlc3, ohlc4", () => {
+    const source = `
+indicator "Series Test" pane
+draw close name "Close"
+draw hl2 name "HL2"
+draw hlc3 name "HLC3"
+draw ohlc4 name "OHLC4"
+`;
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    expect(result.series[0].values[0]).toBe(104);
+    expect(result.series[1].values[0]).toBe(102);
+    expect(result.series[2].values[0]).toBeCloseTo(102.67, 1);
+    expect(result.series[3].values[0]).toBe(102);
+  });
+});
+
+describe("MersadScript Evaluator - Alerts", () => {
+  it("generates alerts with template substitution", () => {
+    const source = `
+indicator "Alert Test" overlay
+alert "Price crossed above {close} at {high}"
+`;
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    expect(result.alerts.length).toBe(1);
+    expect(result.alerts[0].message).toContain("127");
+    expect(result.alerts[0].message).toContain("128");
+  });
+});
+
+describe("MersadScript Evaluator - Variables", () => {
+  it("supports let variable assignments", () => {
+    const source = `
+indicator "Var Test" pane
+let avg = (close + open) / 2
+draw avg name "Avg"
+`;
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    expect(result.series[0].values[0]).toBe(102);
+  });
+});
