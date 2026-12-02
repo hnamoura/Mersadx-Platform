@@ -4,7 +4,7 @@ import * as React from "react";
 import { useChartStore } from "@/lib/store";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav } from "@/components/layout/shell";
-import { ChartNav, IndicatorChip, CompareBar, ChartSettingsGear } from "@/components/chart/nav";
+import { ChartNav, FoldChip, CompareBar, ChartSettingsGear } from "@/components/chart/nav";
 
 export default function ChartPage() {
   const { symbol, timeframe } = useChartStore();
@@ -19,7 +19,7 @@ export default function ChartPage() {
             <KLineChartAdapter symbol={symbol} interval={timeframe} />
           </div>
           <ChartNav />
-          <IndicatorChip />
+          <FoldChip />
           <CompareBar />
           <ChartSettingsGear />
         </main>

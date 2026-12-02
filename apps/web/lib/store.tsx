@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { INDICATOR_DEFS } from "@/lib/indicators";
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
@@ -8,7 +9,81 @@ export type ChartType = "candles" | "line" | "area";
 export type Timeframe = "1m" | "5m" | "15m" | "1h" | "4h" | "1d" | "1w";
 export type SplitLayout = "1x1" | "1x2" | "2x1" | "2x2";
 
+export type IndicatorCategory =
+  | "trend"
+  | "momentum"
+  | "volatility"
+  | "volume"
+  | "profile"
+  | "patterns";
+
+export type IndicatorSource = "built-in" | "my-scripts" | "store";
+
+export type IndicatorView = "all" | "on-chart" | "favorites";
+
+export interface IndicatorDef {
+  id: string;
+  name: string;
+  abbr: string;
+  category: IndicatorCategory;
+  description: string;
+  formula?: string;
+  native?: boolean; // true = native KLineChart indicator
+  overlay?: boolean; // true = draws on price pane, false = separate pane
+  params: IndicatorParam[];
+}
+
+export interface IndicatorParam {
+  key: string;
+  label: string;
+  type: "number" | "select" | "boolean" | "color";
+  default: number | string | boolean;
+  options?: { label: string; value: string | number }[];
+  min?: number;
+  max?: number;
+  step?: number;
+}
+
+export interface ActiveIndicator {
+  id: string; // unique instance id (uuid-ish)
+  defId: string;
+  visible: boolean;
+  panel: "price" | "separate";
+  params: Record<string, number | string | boolean>;
+  color?: string;
+}
+
+export interface Drawing {
+  id: string;
+  tool: DrawingTool;
+  points: number[]; // flattened [x1,y1,x2,y2,...]
+  color: string;
+  visible: boolean;
+}
+
+export type DrawingTool =
+  | "crosshair"
+  | "trendline"
+  | "horizontal-ray"
+  | "vertical-ray"
+  | "parallel-channel"
+  | "fib-retracement"
+  | "elliott-wave"
+  | "brush"
+  | "text"
+  | "price-range"
+  | "long-short"
+  | "magnet";
+
+export type SplitView = "1x1" | "1x2" | "2x1" | "2x2";
+
+export interface WatchlistItem {
+  symbol: string;
+  order: number;
+}
+
 export interface ChartState {
+  // core
   symbol: string;
   setSymbol: (symbol: string) => void;
   timeframe: Timeframe;
@@ -21,6 +96,46 @@ export interface ChartState {
   setTheme: (theme: Theme) => void;
   locale: Locale;
   setLocale: (locale: Locale) => void;
+
+  // indicators
+  indicatorDefs: IndicatorDef[];
+  activeIndicators: ActiveIndicator[];
+  addIndicator: (defId: string) => void;
+  removeIndicator: (instanceId: string) => void;
+  toggleIndicator: (instanceId: string) => void;
+  updateIndicatorParams: (instanceId: string, params: Partial<Record<string, number | string | boolean>>) => void;
+  setIndicatorPanel: (instanceId: string, panel: "price" | "separate") => void;
+  setIndicatorColor: (instanceId: string, color: string) => void;
+
+  // drawings
+  drawings: Drawing[];
+  selectedTool: DrawingTool | null;
+  setSelectedTool: (tool: DrawingTool | null) => void;
+  addDrawing: (drawing: Drawing) => void;
+  updateDrawing: (id: string, partial: Partial<Drawing>) => void;
+  removeDrawing: (id: string) => void;
+  toggleDrawing: (id: string) => void;
+  clearDrawings: () => void;
+  undo: () => void;
+  redo: () => void;
+
+  // watchlist
+  watchlist: WatchlistItem[];
+  addToWatchlist: (symbol: string) => void;
+  removeFromWatchlist: (symbol: string) => void;
+  reorderWatchlist: (symbols: string[]) => void;
+
+  // modal
+  indicatorsModalOpen: boolean;
+  setIndicatorsModalOpen: (open: boolean) => void;
+  indicatorView: IndicatorView;
+  setIndicatorView: (view: IndicatorView) => void;
+  indicatorSource: IndicatorSource;
+  setIndicatorSource: (source: IndicatorSource) => void;
+  indicatorCategory: IndicatorCategory | null;
+  setIndicatorCategory: (category: IndicatorCategory | null) => void;
+  selectedIndicator: IndicatorDef | null;
+  setSelectedIndicator: (def: IndicatorDef | null) => void;
 }
 
 const DEFAULT_TIMEFRAME: Timeframe = "1h";
@@ -36,9 +151,86 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [theme, setThemeState] = React.useState<Theme>("dark");
   const [locale, setLocaleState] = React.useState<Locale>("ar");
 
-  const value = React.useMemo(
+  // indicators
+  const [indicatorDefs] = React.useState<IndicatorDef[]>(INDICATOR_DEFS);
+  const [activeIndicators, setActiveIndicators] = React.useState<ActiveIndicator[]>([]);
+
+  // drawings
+  const [drawings, setDrawings] = React.useState<Drawing[]>([]);
+  const [undoStack, setUndoStack] = React.useState<Drawing[][]>([]);
+  const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
+  const [selectedTool, setSelectedToolState] = React.useState<DrawingTool | null>(null);
+
+  // watchlist
+  const [watchlist, setWatchlist] = React.useState<WatchlistItem[]>([
+    { symbol: "BTCUSDT", order: 0 },
+    { symbol: "ETHUSDT", order: 1 },
+    { symbol: "SOLUSDT", order: 2 },
+    { symbol: "BNBUSDT", order: 3 },
+  ]);
+
+  // Hydrate from localStorage (client only)
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem("mersadx:indicators");
+      if (raw) setActiveIndicators(JSON.parse(raw));
+    } catch {
+      // ignore corrupt storage
+    }
+    try {
+      const raw = localStorage.getItem("mersadx:drawings");
+      if (raw) setDrawings(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+    try {
+      const raw = localStorage.getItem("mersadx:watchlist");
+      if (raw) setWatchlist(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Persist to localStorage on change
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:indicators", JSON.stringify(activeIndicators));
+    } catch {
+      // ignore
+    }
+  }, [activeIndicators]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:drawings", JSON.stringify(drawings));
+    } catch {
+      // ignore
+    }
+  }, [drawings]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:watchlist", JSON.stringify(watchlist));
+    } catch {
+      // ignore
+    }
+  }, [watchlist]);
+
+  // modal
+  const [indicatorsModalOpen, setIndicatorsModalOpenState] = React.useState(false);
+  const [indicatorView, setIndicatorViewState] = React.useState<IndicatorView>("all");
+  const [indicatorSource, setIndicatorSourceState] = React.useState<IndicatorSource>("built-in");
+  const [indicatorCategory, setIndicatorCategoryState] = React.useState<IndicatorCategory | null>(null);
+  const [selectedIndicator, setSelectedIndicatorState] = React.useState<IndicatorDef | null>(null);
+
+  const value = React.useMemo<ChartState>(
     () => ({
       symbol,
+      indicatorDefs,
       setSymbol: setSymbolState,
       timeframe,
       setTimeframe: setTimeframeState,
@@ -50,8 +242,140 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setTheme: setThemeState,
       locale,
       setLocale: setLocaleState,
+      activeIndicators,
+      addIndicator: (defId: string) => {
+        const def = indicatorDefs.find((d) => d.id === defId);
+        if (!def) return;
+        const instanceId = `${defId}-${Date.now()}`;
+        setActiveIndicators((prev) => [
+          ...prev,
+          {
+            id: instanceId,
+            defId,
+            visible: true,
+            panel: def.overlay ? "price" : "separate",
+            params: Object.fromEntries(def.params.map((p) => [p.key, p.default])) as Record<string, string | number | boolean>,
+            color: def.category === "trend" ? "#7c3aed" : undefined,
+          },
+        ]);
+        // push to undo stack
+        setUndoStack((prev) => [...prev, drawings]);
+        setRedoStack([]);
+      },
+      removeIndicator: (instanceId: string) => {
+        setActiveIndicators((prev) => prev.filter((i) => i.id !== instanceId));
+      },
+      toggleIndicator: (instanceId: string) => {
+        setActiveIndicators((prev) =>
+          prev.map((i) => (i.id === instanceId ? { ...i, visible: !i.visible } : i))
+        );
+      },
+      updateIndicatorParams: (instanceId, params) => {
+        setActiveIndicators((prev) =>
+          prev.map((i) => {
+            if (i.id !== instanceId) return i;
+            const next: Record<string, string | number | boolean> = { ...i.params };
+            for (const [key, val] of Object.entries(params)) {
+              if (val !== undefined) next[key] = val;
+            }
+            return { ...i, params: next };
+          })
+        );
+      },
+      setIndicatorPanel: (instanceId, panel) => {
+        setActiveIndicators((prev) =>
+          prev.map((i) => (i.id === instanceId ? { ...i, panel } : i))
+        );
+      },
+      setIndicatorColor: (instanceId, color) => {
+        setActiveIndicators((prev) =>
+          prev.map((i) => (i.id === instanceId ? { ...i, color } : i))
+        );
+      },
+      drawings,
+      selectedTool,
+      setSelectedTool: setSelectedToolState,
+      addDrawing: (drawing) => {
+        setUndoStack((prev) => [...prev, drawings]);
+        setRedoStack([]);
+        setDrawings((prev) => [...prev, drawing]);
+      },
+      updateDrawing: (id, partial) => {
+        setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, ...partial } : d)));
+      },
+      removeDrawing: (id) => {
+        setUndoStack((prev) => [...prev, drawings]);
+        setRedoStack([]);
+        setDrawings((prev) => prev.filter((d) => d.id !== id));
+      },
+      toggleDrawing: (id) => {
+        setDrawings((prev) =>
+          prev.map((d) => (d.id === id ? { ...d, visible: !d.visible } : d))
+        );
+      },
+      clearDrawings: () => {
+        setUndoStack((prev) => [...prev, drawings]);
+        setRedoStack([]);
+        setDrawings([]);
+      },
+      undo: () => {
+        if (undoStack.length === 0) return;
+        const previous = undoStack[undoStack.length - 1];
+        setRedoStack((prev) => [...prev, drawings]);
+        setUndoStack((prev) => prev.slice(0, -1));
+        setDrawings(previous);
+      },
+      redo: () => {
+        if (redoStack.length === 0) return;
+        const next = redoStack[redoStack.length - 1];
+        setUndoStack((prev) => [...prev, drawings]);
+        setRedoStack((prev) => prev.slice(0, -1));
+        setDrawings(next);
+      },
+      watchlist,
+      addToWatchlist: (symbol) => {
+        if (watchlist.some((w) => w.symbol === symbol)) return;
+        setWatchlist((prev) => [...prev, { symbol, order: prev.length }]);
+      },
+      removeFromWatchlist: (symbol) => {
+        setWatchlist((prev) => prev.filter((w) => w.symbol !== symbol));
+      },
+      reorderWatchlist: (symbols) => {
+        setWatchlist(() =>
+          symbols.map((sym, order) => ({ symbol: sym, order }))
+        );
+      },
+      indicatorsModalOpen,
+      setIndicatorsModalOpen: setIndicatorsModalOpenState,
+      indicatorView,
+      setIndicatorView: setIndicatorViewState,
+      indicatorSource,
+      setIndicatorSource: setIndicatorSourceState,
+      indicatorCategory,
+      setIndicatorCategory: setIndicatorCategoryState,
+      selectedIndicator,
+      setSelectedIndicator: setSelectedIndicatorState,
     }),
-    [symbol, timeframe, chartType, splitLayout, theme, locale]
+    [
+      symbol,
+      timeframe,
+      chartType,
+      splitLayout,
+      theme,
+      locale,
+      indicatorDefs,
+      activeIndicators,
+      drawings,
+      selectedTool,
+      watchlist,
+      indicatorsModalOpen,
+      indicatorView,
+      indicatorSource,
+      indicatorCategory,
+      selectedIndicator,
+      undoStack,
+      redoStack,
+    ]
   );
 
   return <ChartContext.Provider value={value}>{children}</ChartContext.Provider>;

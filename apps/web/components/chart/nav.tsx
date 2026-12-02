@@ -1,35 +1,33 @@
 "use client";
 
 import * as React from "react";
-import { PanelLeft } from "lucide-react";
 import { useChartStore } from "@/lib/store";
-import { useLocale } from "@/lib/locale";
+import { PanelLeft, Maximize, RefreshCw, Plus } from "lucide-react";
 
 export const ChartNav: React.FC = () => {
   const { splitLayout, setSplitLayout } = useChartStore();
-  const { dir } = useLocale();
 
   return (
-    <div className={`absolute bottom-2 right-2 flex gap-1 px-3 py-1.5 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-lg ${dir === "rtl" ? "right-2 left-auto" : "right-2"}`}>
+    <div className="absolute bottom-2 right-2 flex gap-1 px-3 py-1.5 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-lg z-20">
       <button
         className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-        title="Zoom out"
+        title="تكبير / Zoom out"
         aria-label="Zoom out"
       >
         <PanelLeft className="w-4 h-4 rotate-180" />
       </button>
       <button
         className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-        title="Reset view"
+        title="إعادة ضبط / Reset"
         aria-label="Reset view"
       >
-        <PanelLeft className="w-4 h-4" />
+        <RefreshCw className="w-4 h-4" />
       </button>
       <select
         className="rounded border border-border bg-surface px-2 py-1 text-xs text-muted outline-none"
         value={splitLayout}
         onChange={(e) => setSplitLayout(e.target.value as any)}
-        aria-label="Split layout"
+        aria-label="تقسيم الشاشة / Split layout"
       >
         <option value="1x1">1</option>
         <option value="1x2">2</option>
@@ -39,12 +37,60 @@ export const ChartNav: React.FC = () => {
   );
 };
 
-export const IndicatorChip: React.FC = () => (
-  <div className="absolute top-2 left-2 flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted" aria-label="Indicators">
-    <span className="font-semibold">0 active</span>
-  </div>
-);
+export const FoldChip: React.FC = () => {
+  const { activeIndicators } = useChartStore();
 
-export const CompareBar: React.FC = () => null;
+  return (
+    <div className="absolute top-2 left-2 flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted z-20" aria-label="Indicators legend">
+      <span className="font-semibold">مؤشرات نشطة</span>
+      <span className="font-medium text-accent">{activeIndicators.length}</span>
+      <button className="ml-1 w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text" title="إظهار/إخفاء легенة / Toggle legend" aria-label="Toggle legend">
+        <Maximize className="w-3 h-3" />
+      </button>
+    </div>
+  );
+};
 
-export const ChartSettingsGear: React.FC = () => null;
+export const CompareBar: React.FC = () => {
+  const [expanded, setExpanded] = React.useState(false);
+  const symbols = ["BTCUSDT", "ETHUSDT", "SOLUSDT"];
+
+  return (
+    <div className="absolute top-2 right-2 flex items-center gap-1 z-20">
+      <div className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted">
+        <span>مقارنة</span>
+        {symbols.map((s) => (
+          <span key={s} className="flex items-center gap-1 px-2 py-0.5 rounded border border-transparent bg-surface text-xs text-muted hover:bg-surface-2">
+            <span className="text-[10px] font-medium text-text">{s}</span>
+            <span className="text-[10px] text-muted">--</span>
+          </span>
+        ))}
+        <button
+          className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+          onClick={() => setExpanded(!expanded)}
+          title="إضافة مقارنة / Add comparison"
+          aria-label="Add comparison symbol"
+        >
+          <Plus className="w-3 h-3" />
+        </button>
+      </div>
+    </div>
+  );
+};
+
+export const ChartSettingsGear: React.FC = () => {
+  const { theme, setTheme } = useChartStore();
+
+  return (
+    <div className="absolute bottom-2 left-2 z-20">
+      <button
+        onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+        className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+        title="الإعدادات / Settings"
+        aria-label="Chart settings"
+      >
+        <PanelLeft className="w-4 h-4 rotate-90" />
+      </button>
+    </div>
+  );
+};
