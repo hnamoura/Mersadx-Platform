@@ -25,12 +25,12 @@ export default function HomePage() {
       <main className="max-w-7xl mx-auto px-6 py-12">
         <div className="text-center md:text-left">
           <h1 className="text-5xl md:text-7xl font-bold tracking-tight mb-6">
-            مرصاد إكس<span className="text-accent"> إكس</span>
+            مرصاد <span className="text-accent">إكس</span>
           </h1>
           <p className="text-xl text-muted mb-8 max-w-2xl md:max-w-xl leading-relaxed">
-            منصة رسم بياني للعملات الرقمية مبنية على بينايس فيجن، بدون تكلفة تحتية، وواجهة عربية أولوية.
+            منصة رسم بياني للعملات الرقمية مبنية على بينايس فيجن، وواجهة عربية أولوية.
             <br />
-            MersadX — crypto charting workbench on Binance Vision. $0 infra, Arabic-first UI, no mock data.
+            MersadX — crypto charting workbench on Binance Vision. Arabic-first UI, no mock data.
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center md:justify-start">
             <Link href="/chart" className="px-6 py-3 rounded-lg bg-accent text-white font-medium text-lg hover:bg-accent/90 transition-colors">
@@ -42,20 +42,13 @@ export default function HomePage() {
           </div>
         </div>
 
-        <div className="mt-16 grid md:grid-cols-3 gap-6">
+        <div className="mt-16 grid md:grid-cols-2 gap-6">
           <FeatureCard
             icon="📊"
             title="بيانات مباشرة"
             titleEn="Live Data"
             desc="شموع وبث مباشر من بينايس فيجن بدون وسيط وبدون بيانات وهمية."
             descEn="Live candles and WebSocket ticks from Binance Vision. No proxy, no mock data."
-          />
-          <FeatureCard
-            icon="⚡"
-            title="صفر تكلفة"
-            titleEn="$0 Infra"
-            desc="استضافة أمامية على فيرفاي، لا خادم للسوق، بيانات مباشرة من المتصفح."
-            descEn="Vercel frontend, no market-data server, browser-direct Binance Vision."
           />
           <FeatureCard
             icon="🇸🇦"

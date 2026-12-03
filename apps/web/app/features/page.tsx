@@ -38,10 +38,10 @@ const features = [
   },
   {
     icon: "🔄",
-    title: "مباشر دون تكلفة",
-    titleEn: "Live & $0",
-    desc: "بث مباشر من بينايس فيجن عبر WebSocket واستضافة أمامية على فيرفاي بدون تكلفة تحتية.",
-    descEn: "Live WebSocket ticks from Binance Vision and Vercel frontend hosting with $0 infra.",
+    title: "مباشر",
+    titleEn: "Live",
+    desc: "بث مباشر من بينايس فيجن عبر WebSocket واستضافة أمامية على فيرفاي.",
+    descEn: "Live WebSocket ticks from Binance Vision with Vercel frontend hosting.",
   },
 ];
 
