@@ -117,25 +117,67 @@ def get_llm_provider() -> LLMProvider:
 
 # ── Supabase JWT Verification ───────────────────────────────────────────────
 
+# PyJWT is optional at import time so the module still loads if it is missing;
+# when absent, verification falls back to a 401 (fail closed).
+try:
+    import jwt as _jwt
+    from jwt import PyJWKClient as _PyJWKClient
+except Exception:  # pragma: no cover - exercised only without PyJWT installed
+    _jwt = None
+    _PyJWKClient = None
+
+_jwks_client: Optional[Any] = None
+
+
+def _get_jwks_client() -> Optional[Any]:
+    """Lazily build a PyJWKClient for Supabase's ECC (ES256) JWKS endpoint."""
+    global _jwks_client
+    if _jwks_client is None and SUPABASE_URL and _PyJWKClient is not None:
+        _jwks_client = _PyJWKClient(f"{SUPABASE_URL}/auth/v1/.well-known/jwks.json")
+    return _jwks_client
+
+
 def verify_supabase_jwt(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
-    """Verify Supabase Bearer JWT on protected routes."""
+    """Verify a Supabase Bearer JWT.
+
+    Prefers Supabase's rotating ECC (P-256 / ES256) signing keys via the JWKS
+    endpoint, and falls back to the legacy shared ``SUPABASE_JWT_SECRET`` (HS256).
+    """
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Missing or invalid Authorization header")
 
     token = authorization[7:]
 
-    # In production, verify against Supabase JWKS. For now, decode without
-    # signature verification (signature verified at Supabase edge).
-    # This is acceptable because the API sits behind Supabase Auth.
-    try:
-        import base64
-        payload_b64 = token.split(".")[1]
-        # Add padding
-        payload_b64 += "=" * (4 - len(payload_b64) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(payload_b64))
-        return payload
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid token")
+    if _jwt is None:
+        raise HTTPException(status_code=500, detail="PyJWT not installed")
+
+    # 1) ES256 via Supabase JWKS (current default signing algorithm).
+    client = _get_jwks_client()
+    if client is not None:
+        try:
+            signing_key = client.get_signing_key_from_jwt(token)
+            return _jwt.decode(
+                token,
+                signing_key.key,
+                algorithms=["ES256"],
+                options={"verify_aud": False},
+            )
+        except Exception:
+            pass
+
+    # 2) HS256 fallback using the legacy JWT secret.
+    if SUPABASE_JWT_SECRET:
+        try:
+            return _jwt.decode(
+                token,
+                SUPABASE_JWT_SECRET,
+                algorithms=["HS256"],
+                options={"verify_aud": False},
+            )
+        except Exception:
+            pass
+
+    raise HTTPException(status_code=401, detail="Invalid token")
 
 
 # ── Health Endpoints (Public) ───────────────────────────────────────────────

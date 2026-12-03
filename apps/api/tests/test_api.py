@@ -4,6 +4,7 @@ import json
 from unittest.mock import patch, AsyncMock
 
 import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 
 from main import app, verify_supabase_jwt, get_llm_provider, GroqProvider
@@ -351,6 +352,9 @@ async def test_admin_forbidden_for_non_admin(monkeypatch):
     async def _non_admin_profile(user_id, access_token=None):
         return {"role": "user"}
 
+    # Bypass real signature verification (no JWKS/secret configured in tests) so
+    # this test isolates the role gate that produces 403.
+    monkeypatch.setattr(admin, "verify_supabase_jwt", lambda authorization=None: {"sub": "user-1"})
     monkeypatch.setattr(admin, "fetch_profile", _non_admin_profile)
     token = _fake_jwt({"sub": "user-1"})
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
@@ -414,3 +418,47 @@ async def test_admin_scripts_moderation(admin_data):
             assert deleted.json()["ok"] is True
     finally:
         app.dependency_overrides.pop(admin_data.require_admin, None)
+
+
+# ── JWT Verification Tests (ES256 JWKS + HS256 fallback) ────────────────────
+
+def test_verify_jwt_es256(monkeypatch):
+    import main
+    import jwt as pyjwt
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    token = pyjwt.encode({"sub": "u-es256"}, key, algorithm="ES256")
+
+    class _FakeKey:
+        pass
+
+    fake_key = _FakeKey()
+    fake_key.key = key.public_key()
+
+    class _FakeClient:
+        def get_signing_key_from_jwt(self, _tok):
+            return fake_key
+
+    monkeypatch.setattr(main, "_jwks_client", _FakeClient())
+    payload = main.verify_supabase_jwt(f"Bearer {token}")
+    assert payload["sub"] == "u-es256"
+
+
+def test_verify_jwt_hs256_fallback(monkeypatch):
+    import main
+    import jwt as pyjwt
+
+    monkeypatch.setattr(main, "_jwks_client", None)
+    monkeypatch.setattr(main, "SUPABASE_JWT_SECRET", "top-secret")
+    token = pyjwt.encode({"sub": "u-hs"}, "top-secret", algorithm="HS256")
+    payload = main.verify_supabase_jwt(f"Bearer {token}")
+    assert payload["sub"] == "u-hs"
+
+
+def test_verify_jwt_rejects_garbage():
+    import main
+
+    with pytest.raises(HTTPException) as exc:
+        main.verify_supabase_jwt("Bearer not-a-jwt")
+    assert exc.value.status_code == 401

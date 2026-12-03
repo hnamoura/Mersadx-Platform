@@ -30,8 +30,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=deps /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=deps /usr/local/bin /usr/local/bin
 
-COPY apps/api/main.py .
+# Copy the whole API package so all routers/modules (market.py, admin.py, ...) are in /app
+COPY apps/api/ .
 
 EXPOSE 8000
 
-CMD ["python", "main.py"]
+# Bind to 0.0.0.0 and honor Render's injected PORT (fallback 8000)
+CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
