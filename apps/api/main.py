@@ -2,6 +2,7 @@
 
 import os
 import json
+import math
 import time
 import uuid
 from typing import Any, Dict, List, Optional
@@ -9,17 +10,33 @@ from datetime import datetime, timezone
 
 import httpx
 from fastapi import FastAPI, HTTPException, Depends, Header, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
 from market import router as market_router
+from script_runner import execute_mersadscript
 
 load_dotenv()
 
 app = FastAPI(title="MersadX API", version="0.1.0")
 
-# ── Market Data Proxy (Yahoo Finance, $0 multi-market) ──────────────────────
+# ── CORS ────────────────────────────────────────────────────────────────────
+_raw_cors_origins = os.getenv("CORS_ORIGINS", "https://mersadx-platform.vercel.app")
+CORS_ORIGINS = [
+    origin.strip() for origin in _raw_cors_origins.split(",") if origin.strip()
+] or ["https://mersadx-platform.vercel.app"]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# ── Market Data Proxy (Yahoo Finance, multi-market) ─────────────────────────
 app.include_router(market_router)
 
 # ── Environment ─────────────────────────────────────────────────────────────
@@ -189,20 +206,31 @@ async def health():
 
 @app.get("/health-db")
 async def health_db():
-    """Runs SELECT 1 against Supabase to keep the free tier active."""
+    """Runs a lightweight Supabase query to keep the free tier active."""
     if not SUPABASE_URL:
-        return {"status": "ok", "db": "configured_later"}
+        return {"status": "ok", "db": "not_configured"}
+    api_key = SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ANON_KEY
+    if not api_key:
+        return {"status": "ok", "db": "not_configured"}
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{SUPABASE_URL}/rest/v1/rpc/health_check",
-                json={},
+            resp = await client.get(
+                f"{SUPABASE_URL}/rest/v1/profiles?select=id&limit=1",
+                headers={
+                    "apikey": api_key,
+                    "Authorization": f"Bearer {api_key}",
+                },
             )
-            if resp.status_code in (200, 404):
+            if resp.status_code in (200, 206):
                 return {"status": "ok", "db": "connected"}
-    except Exception:
-        pass
-    return {"status": "ok", "db": "connected"}
+            raise HTTPException(
+                status_code=503,
+                detail=f"Database health check failed ({resp.status_code})",
+            )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Database unreachable: {exc}")
 
 # ── Pydantic Schemas ────────────────────────────────────────────────────────
 
@@ -271,41 +299,50 @@ class ExecutePrivateResponse(BaseModel):
 
 # ── Quota Helper ────────────────────────────────────────────────────────────
 
+UNLIMITED_QUOTA = 1_000_000
+
+
 def get_daily_quota(plan_tier: str = "free") -> int:
-    return int(get_plan_entitlement(plan_tier, "daily_ai_requests"))
+    limit = get_plan_entitlement(plan_tier, "daily_ai_requests")
+    if isinstance(limit, float) and math.isinf(limit):
+        return UNLIMITED_QUOTA
+    return int(limit)
 
 
-def get_quota_remaining(user_id: str, plan_tier: str = "free", access_token: Optional[str] = None, profile: Optional[Dict[str, Any]] = None) -> int:
+def _needs_daily_reset(profile: Dict[str, Any]) -> bool:
+    now = datetime.now(timezone.utc)
+    reset_at = profile.get("ai_quota_reset_at")
+    if not reset_at:
+        return False
+    try:
+        reset_dt = datetime.fromisoformat(reset_at.replace("Z", "+00:00"))
+        today_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        return reset_dt < today_midnight
+    except Exception:
+        return False
+
+
+def get_quota_remaining(
+    user_id: str,
+    plan_tier: str = "free",
+    access_token: Optional[str] = None,
+    profile: Optional[Dict[str, Any]] = None,
+) -> int:
     """Calculate remaining AI quota for the user."""
-    daily_limit = get_daily_quota(plan_tier)
-    if daily_limit == float("inf"):
-        return daily_limit  # unlimited
+    raw_limit = get_plan_entitlement(plan_tier, "daily_ai_requests")
+    if isinstance(raw_limit, float) and math.isinf(raw_limit):
+        return UNLIMITED_QUOTA
 
-    used = 0
-    if profile:
-        used = reset_daily_quota_if_needed(profile)
-    else:
-        # Fallback: simplified without DB
-        used = 0
-
+    daily_limit = int(raw_limit)
+    used = reset_daily_quota_if_needed(profile) if profile else 0
     return max(0, daily_limit - used)
 
 
 def reset_daily_quota_if_needed(profile: Dict[str, Any]) -> int:
     """Returns ai_daily_used after checking if daily reset is needed."""
-    now = datetime.now(timezone.utc)
-    reset_at = profile.get("ai_quota_reset_at")
-    used = profile.get("ai_daily_used", 0)
-
-    if reset_at:
-        try:
-            reset_dt = datetime.fromisoformat(reset_at.replace("Z", "+00:00"))
-            today_midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-            if reset_dt < today_midnight:
-                used = 0
-        except Exception:
-            pass
-
+    used = int(profile.get("ai_daily_used", 0) or 0)
+    if _needs_daily_reset(profile):
+        return 0
     return used
 
 
@@ -338,26 +375,96 @@ async def fetch_profile(user_id: str, access_token: Optional[str] = None) -> Opt
     return None
 
 
-async def increment_ai_quota(user_id: str, access_token: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Increment ai_daily_used and return updated profile."""
-    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+async def increment_ai_quota(
+    user_id: str,
+    access_token: Optional[str] = None,
+    profile: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    """Increment ai_daily_used (with daily reset support) and return updated profile."""
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY or not access_token:
         return None
+    now_iso = datetime.now(timezone.utc).isoformat()
+    current_used = reset_daily_quota_if_needed(profile) if profile else 0
+    payload: Dict[str, Any] = {
+        "ai_daily_used": current_used + 1,
+        "updated_at": now_iso,
+    }
+    if not profile or _needs_daily_reset(profile) or not profile.get("ai_quota_reset_at"):
+        payload["ai_quota_reset_at"] = now_iso
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            # Use atomic increment via SQL expression in JSON
             resp = await client.patch(
                 f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{user_id}",
                 headers=get_supabase_headers(access_token),
-                json={
-                    "ai_daily_used": {"increment": 1},
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                },
+                json=payload,
             )
             if resp.status_code in (200, 204):
                 return await fetch_profile(user_id, access_token)
     except Exception:
         pass
     return None
+
+
+async def save_ai_analysis(
+    analysis_id: str,
+    user_id: str,
+    req: ChartAnalyzeRequest,
+    zones: List[Zone],
+    summary_ar: str,
+    summary_en: str,
+    access_token: Optional[str] = None,
+) -> None:
+    """Persist AI chart analysis to Supabase ai_analyses under caller RLS."""
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY or not access_token:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(
+                f"{SUPABASE_URL}/rest/v1/ai_analyses",
+                headers=get_supabase_headers(access_token),
+                json={
+                    "id": analysis_id,
+                    "user_id": user_id,
+                    "symbol": req.symbol,
+                    "timeframe": req.timeframe,
+                    "school": req.school,
+                    "zones_json": [z.model_dump() for z in zones],
+                    "summary_ar": summary_ar,
+                    "summary_en": summary_en,
+                },
+            )
+    except Exception:
+        pass
+
+
+async def fetch_script_record(
+    script_id: str, access_token: Optional[str] = None
+) -> Optional[Dict[str, Any]]:
+    """Fetch a script row from Supabase using service role (preferred) or caller JWT."""
+    if not SUPABASE_URL:
+        return None
+    if SUPABASE_SERVICE_ROLE_KEY:
+        headers = {
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "Content-Type": "application/json",
+        }
+    elif SUPABASE_ANON_KEY and access_token:
+        headers = get_supabase_headers(access_token)
+    else:
+        return None
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(
+            f"{SUPABASE_URL}/rest/v1/scripts?id=eq.{script_id}&select=id,owner_id,title,language,source_code,is_public,is_private_runtime",
+            headers=headers,
+        )
+        if resp.status_code != 200:
+            raise HTTPException(
+                status_code=502, detail=f"Supabase error ({resp.status_code})"
+            )
+        rows = resp.json()
+        return rows[0] if rows else None
 
 
 # ── AI Endpoints ────────────────────────────────────────────────────────────
@@ -435,16 +542,29 @@ Provide structured zones and a summary in {req.locale}."""
             for z in parsed.get("zones", [])
         ]
 
-        # Increment AI quota usage
-        await increment_ai_quota(user_id, access_token)
+        analysis_id = str(uuid.uuid4())
+        summary_ar = parsed.get("summary_ar", "تحليل فني")
+        summary_en = parsed.get("summary_en", "Technical analysis")
+
+        # Increment AI quota usage and store analysis history
+        await increment_ai_quota(user_id, access_token, profile)
+        await save_ai_analysis(
+            analysis_id,
+            user_id,
+            req,
+            zones,
+            summary_ar,
+            summary_en,
+            access_token,
+        )
 
         return ChartAnalyzeResponse(
-            analysis_id=str(uuid.uuid4()),
+            analysis_id=analysis_id,
             quota_remaining=max(0, quota_remaining - 1),
             bias=parsed.get("bias", bias),
             zones=zones,
-            summary_ar=parsed.get("summary_ar", "تحليل فني"),
-            summary_en=parsed.get("summary_en", "Technical analysis"),
+            summary_ar=summary_ar,
+            summary_en=summary_en,
         )
     except HTTPException:
         raise
@@ -518,7 +638,7 @@ Target language: {req.target_language}"""
                 raise HTTPException(status_code=502, detail="Invalid LLM response")
 
         # Increment AI quota usage
-        await increment_ai_quota(user_id, access_token)
+        await increment_ai_quota(user_id, access_token, profile)
 
         return GenerateScriptResponse(
             title=parsed.get("title", "Generated Script"),
@@ -536,16 +656,51 @@ Target language: {req.target_language}"""
 @app.post("/api/v1/scripts/execute-private", response_model=ExecutePrivateResponse)
 async def execute_private(
     req: ExecutePrivateRequest,
+    authorization: Optional[str] = Header(None),
     token: Dict[str, Any] = Depends(verify_supabase_jwt),
 ):
     """Execute a private/store script server-side with 2000ms timeout."""
-    # In production, fetch script source from Supabase scripts table
-    # and execute in a sandboxed QuickJS environment.
-    # For now, return a structured empty response.
+    user_id = token.get("sub", "")
+    access_token = (
+        authorization[7:]
+        if authorization and authorization.startswith("Bearer ")
+        else None
+    )
+
+    if not SUPABASE_URL:
+        if not req.candles:
+            return ExecutePrivateResponse(series=[], markers=[], alerts=[])
+        raise HTTPException(
+            status_code=503, detail="Supabase is not configured for private scripts"
+        )
+
+    script = await fetch_script_record(req.script_id, access_token)
+    if not script:
+        raise HTTPException(status_code=404, detail="Script not found")
+
+    if script.get("owner_id") != user_id and not script.get("is_public"):
+        raise HTTPException(status_code=403, detail="Not authorized to run this script")
+
+    if script.get("language") != "mersadscript":
+        raise HTTPException(
+            status_code=400,
+            detail="Server-side execution supports MersadScript indicators",
+        )
+
+    candle_dicts = [c.model_dump() for c in req.candles]
+    try:
+        out = execute_mersadscript(
+            script["source_code"], candle_dicts, req.inputs, timeout_ms=2000
+        )
+    except TimeoutError as exc:
+        raise HTTPException(status_code=408, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
     return ExecutePrivateResponse(
-        series=[],
-        markers=[],
-        alerts=[],
+        series=out["series"],
+        markers=out["markers"],
+        alerts=out["alerts"],
     )
 
 # ── Admin Router (imported last to avoid circular import with main helpers) ──

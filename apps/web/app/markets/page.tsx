@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
@@ -22,7 +23,7 @@ const CATEGORY_LABELS: Record<Category, { ar: string; en: string }> = {
 export default function MarketsPage() {
   const router = useRouter();
   const { setSymbol } = useChartStore();
-  const { locale } = useLocale();
+  const { locale, setLocale } = useLocale();
   const { tickers, isLoading } = useBinanceTickers();
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
   const [category, setCategory] = React.useState<Category>("all");
@@ -49,9 +50,6 @@ export default function MarketsPage() {
       list = list.filter((t) => t.symbol.toLowerCase().includes(q));
     }
     switch (category) {
-      case "top":
-        list.sort((a, b) => b.quoteVolume - a.quoteVolume);
-        break;
       case "gainers":
         list.sort((a, b) => b.priceChangePercent - a.priceChangePercent);
         break;
@@ -71,7 +69,8 @@ export default function MarketsPage() {
       list = list.filter(
         (t) =>
           t.symbol.toLowerCase().includes(q) ||
-          t.nameEn.toLowerCase().includes(q)
+          t.nameEn.toLowerCase().includes(q) ||
+          t.nameAr.includes(search)
       );
     }
     switch (category) {
@@ -88,19 +87,38 @@ export default function MarketsPage() {
   }, [quotesQuery.data, category, search]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip">
-      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
-        <div className="flex items-center gap-2 font-bold tracking-tight text-accent">
-          <span className="text-xl">M</span>
-          <span className="text-sm font-medium">ersadX</span>
+    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
+      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
+        <div className="flex items-center gap-4">
+          <Link href="/" className="flex items-center gap-2 font-bold tracking-tight text-accent">
+            <span className="text-xl">M</span>
+            <span className="text-sm font-medium">ersadX</span>
+          </Link>
+          <div className="hidden sm:flex items-center gap-3 text-xs text-muted">
+            <Link href="/chart" className="hover:text-text">
+              {locale === "ar" ? "الرسم البياني" : "Chart"}
+            </Link>
+            <Link href="/screener" className="hover:text-text">
+              {locale === "ar" ? "الفرص" : "Screener"}
+            </Link>
+            <Link href="/heatmap" className="hover:text-text">
+              {locale === "ar" ? "الحرارة" : "Heatmap"}
+            </Link>
+          </div>
         </div>
-        <div className="flex items-center gap-1 hidden md:flex">
+        <div className="flex items-center gap-2">
           <input
-            className="pl-9 pr-3 py-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent w-64"
+            className="px-3 py-1.5 rounded border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent w-48 sm:w-64"
             placeholder="البحث عن رمز… / Search symbol"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          <button
+            onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
+            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-text"
+          >
+            {locale === "ar" ? "EN" : "AR"}
+          </button>
         </div>
       </header>
 
@@ -118,14 +136,14 @@ export default function MarketsPage() {
               }`}
             >
               {locale === "ar" ? c.labelAr : c.labelEn}
-              {c.delayed && <span className="ml-1 text-[9px] text-amber-500">•</span>}
+              {c.delayed && <span className="ms-1 text-[9px] text-amber-500">•</span>}
             </button>
           );
         })}
       </div>
 
       <div className="flex-1 flex overflow-hidden">
-        <aside className="w-64 border-r border-border bg-surface-2 shrink-0 flex flex-col p-3 overflow-y-auto">
+        <aside className="hidden md:flex w-60 border-e border-border bg-surface-2 shrink-0 flex-col p-3 overflow-y-auto">
           <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
             الفئات / Categories
           </h3>
@@ -136,10 +154,10 @@ export default function MarketsPage() {
                 <button
                   key={key}
                   onClick={() => setCategory(key as Category)}
-                  className={`w-full flex items-center justify-between px-3 py-2 rounded border border-transparent text-left transition-colors ${
+                  className={`w-full flex items-center justify-between px-3 py-2 rounded border text-start transition-colors ${
                     active
                       ? "bg-accent/10 text-accent border-accent"
-                      : "bg-surface text-muted hover:text-text hover:bg-surface/50"
+                      : "bg-surface text-muted border-transparent hover:text-text"
                   }`}
                 >
                   <span className="text-sm font-medium">{label.ar}</span>
@@ -150,23 +168,23 @@ export default function MarketsPage() {
           </div>
           <div className="mt-6 p-2 rounded border border-border bg-surface text-xs text-muted">
             <p className="mb-1">إجمالي الرموز / Total</p>
-            <p className="font-medium text-text">
+            <p className="font-medium text-text font-mono">
               {isCrypto ? sorted.length : quotes.length}
             </p>
           </div>
         </aside>
 
         <main className="flex-1 min-w-0 overflow-hidden flex flex-col">
-          <div className="overflow-y-auto p-3">
+          <div className="overflow-y-auto p-3 flex-1">
             {isCrypto ? (
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-start border-collapse">
                 <thead>
                   <tr className="border-b border-border text-xs text-muted bg-surface-2">
-                    <th className="pb-2 pr-2">الرمز / Symbol</th>
-                    <th className="pb-2 pr-2">السعر / Price</th>
-                    <th className="pb-2 pr-2">التغيير 24س / 24h Change</th>
-                    <th className="pb-2 pr-2">الحجم / Volume</th>
-                    <th className="pb-2">الرسم البياني / Chart</th>
+                    <th className="p-2">الرمز / Symbol</th>
+                    <th className="p-2">السعر / Price</th>
+                    <th className="p-2">التغيير 24س / 24h Change</th>
+                    <th className="p-2 hidden sm:table-cell">الحجم / Volume</th>
+                    <th className="p-2">الرسم البياني / Chart</th>
                   </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-border">
@@ -176,28 +194,37 @@ export default function MarketsPage() {
                     });
                     const up = t.priceChangePercent >= 0;
                     return (
-                      <tr key={t.symbol} className="hover:bg-surface/50 transition-colors">
-                        <td className="py-2 pr-2 font-mono text-text">{t.symbol}</td>
-                        <td className="py-2 pr-2 font-mono text-text">{t.lastPrice.toFixed(4)}</td>
-                        <td className={`py-2 pr-2 font-mono ${up ? "text-up" : "text-down"}`}>
-                          {up ? "+" : ""}{t.priceChangePercent.toFixed(2)}%
+                      <tr key={t.symbol} className="hover:bg-surface-2/50 transition-colors">
+                        <td className="p-2 font-mono text-text">
+                          <Link href={`/market/${t.symbol}`} className="hover:text-accent">
+                            {t.symbol}
+                          </Link>
                         </td>
-                        <td className="py-2 pr-2 font-mono text-muted">{volStr} USDT</td>
-                        <td className="py-2 pr-2">
+                        <td className="p-2 font-mono text-text">
+                          {t.lastPrice.toFixed(t.lastPrice >= 1 ? 2 : 5)}
+                        </td>
+                        <td className={`p-2 font-mono ${up ? "text-up" : "text-down"}`}>
+                          {up ? "+" : ""}
+                          {t.priceChangePercent.toFixed(2)}%
+                        </td>
+                        <td className="p-2 font-mono text-muted hidden sm:table-cell">
+                          {volStr} USDT
+                        </td>
+                        <td className="p-2">
                           <Sparkline symbol={t.symbol} />
                           <button
-                            className="mt-1 w-full py-1 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
+                            className="mt-1 w-full py-1 px-2 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
                             onClick={() => openInChart(t.symbol)}
                           >
-                            فتح في الرسم البياني / Open in Chart
+                            فتح في الرسم / Chart
                           </button>
                         </td>
                       </tr>
                     );
                   })}
-                  {sorted.length === 0 && (
+                  {sorted.length === 0 && !isLoading && (
                     <tr>
-                      <td colSpan={5} className="py-4 text-center text-xs text-muted">
+                      <td colSpan={5} className="py-6 text-center text-xs text-muted">
                         لا توجد نتائج / No results
                       </td>
                     </tr>
@@ -205,55 +232,56 @@ export default function MarketsPage() {
                 </tbody>
               </table>
             ) : (
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-start border-collapse">
                 <thead>
                   <tr className="border-b border-border text-xs text-muted bg-surface-2">
-                    <th className="pb-2 pr-2">الرمز / Symbol</th>
-                    <th className="pb-2 pr-2">السعر / Price</th>
-                    <th className="pb-2 pr-2">التغيير / Change</th>
-                    <th className="pb-2 pr-2">الحجم / Volume</th>
-                    <th className="pb-2">الرسم البياني / Chart</th>
+                    <th className="p-2">الرمز / Symbol</th>
+                    <th className="p-2">السعر / Price</th>
+                    <th className="p-2">التغيير / Change</th>
+                    <th className="p-2 hidden sm:table-cell">الحجم / Volume</th>
+                    <th className="p-2">الرسم البياني / Chart</th>
                   </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-border">
                   {quotes.map((q: MarketQuote) => {
                     const up = q.changePercent >= 0;
                     return (
-                      <tr key={q.symbol} className="hover:bg-surface/50 transition-colors">
-                        <td className="py-2 pr-2">
-                          <div className="flex flex-col">
+                      <tr key={q.symbol} className="hover:bg-surface-2/50 transition-colors">
+                        <td className="p-2">
+                          <Link href={`/market/${encodeURIComponent(q.symbol)}`} className="flex flex-col hover:text-accent">
                             <span className="font-mono text-text">{q.symbol}</span>
                             <span className="text-xs text-muted">
                               {locale === "ar" ? q.nameAr : q.nameEn}
                             </span>
-                          </div>
+                          </Link>
                         </td>
-                        <td className="py-2 pr-2 font-mono text-text">{q.price.toFixed(4)}</td>
-                        <td className={`py-2 pr-2 font-mono ${up ? "text-up" : "text-down"}`}>
-                          {up ? "+" : ""}{q.changePercent.toFixed(2)}%
+                        <td className="p-2 font-mono text-text">{q.price.toFixed(4)}</td>
+                        <td className={`p-2 font-mono ${up ? "text-up" : "text-down"}`}>
+                          {up ? "+" : ""}
+                          {q.changePercent.toFixed(2)}%
                         </td>
-                        <td className="py-2 pr-2 font-mono text-muted">
+                        <td className="p-2 font-mono text-muted hidden sm:table-cell">
                           {q.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                         </td>
-                        <td className="py-2 pr-2">
-                          <span className="text-[10px] text-amber-500">
+                        <td className="p-2">
+                          <span className="text-[10px] text-amber-500 block">
                             بيانات متأخرة / Delayed
                           </span>
                           <button
-                            className="mt-1 w-full py-1 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
+                            className="mt-1 w-full py-1 px-2 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
                             onClick={() => openInChart(q.symbol)}
                           >
-                            فتح في الرسم البياني / Open in Chart
+                            فتح في الرسم / Chart
                           </button>
                         </td>
                       </tr>
                     );
                   })}
-                  {quotes.length === 0 && (
+                  {quotes.length === 0 && !quotesQuery.isLoading && (
                     <tr>
-                      <td colSpan={5} className="py-4 text-center text-xs text-muted">
-                        {quotesQuery.isLoading
-                          ? "يتم تحميل البيانات… / Loading data…"
+                      <td colSpan={5} className="py-6 text-center text-xs text-muted">
+                        {quotesQuery.isError
+                          ? "تعذر تحميل البيانات من الخادم / Failed to load market quotes"
                           : "لا توجد نتائج / No results"}
                       </td>
                     </tr>
@@ -263,7 +291,9 @@ export default function MarketsPage() {
             )}
           </div>
           {((isCrypto && isLoading) || (!isCrypto && quotesQuery.isLoading)) && (
-            <div className="px-3 py-2 text-xs text-muted">يتم تحميل البيانات… / Loading data…</div>
+            <div className="px-3 py-2 text-xs text-muted border-t border-border">
+              يتم تحميل البيانات… / Loading live market data…
+            </div>
           )}
         </main>
       </div>

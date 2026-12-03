@@ -5,7 +5,28 @@ import { useChartStore } from "@/lib/store";
 import type { IndicatorSource, IndicatorView } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { INDICATOR_DEFS, CATEGORY_LABELS, CATEGORY_ORDER } from "@/lib/indicators";
-import { Search, Eye, EyeOff, X, Star, Plus, ChevronLeft, Layout, List, Activity, BarChart3, PieChart } from "lucide-react";
+import { getSupabaseClient, type Script } from "@/lib/supabase";
+import { getApiBaseUrl } from "@/lib/api";
+import { scriptEngine } from "@/lib/scripting/engine";
+import { fetchKlineChartPoints, detectAssetClass, isDelayedSymbol, type NonCryptoAssetClass } from "@mersadx/shared";
+import { fetchMarketOhlcv } from "@/lib/market-data";
+import { useToast } from "@/lib/toast";
+import {
+  Search,
+  Eye,
+  EyeOff,
+  X,
+  Star,
+  Plus,
+  ChevronLeft,
+  Layout,
+  List,
+  Activity,
+  BarChart3,
+  PieChart,
+  Play,
+  Lock,
+} from "lucide-react";
 
 const ICON_BY_CATEGORY: Record<string, React.ElementType> = {
   trend: Activity,
@@ -16,17 +37,21 @@ const ICON_BY_CATEGORY: Record<string, React.ElementType> = {
   patterns: Layout,
 };
 
-const SOURCE_OPTIONS: [IndicatorSource, string][] = [
-  ["built-in", "المدمجة"],
-  ["my-scripts", "سكريبتاتي"],
-  ["store", "المتجر"],
+const SOURCE_OPTIONS: [IndicatorSource, string, string][] = [
+  ["built-in", "المدمجة", "Built-in"],
+  ["my-scripts", "سكربتاتي", "My Scripts"],
+  ["store", "المتجر", "Store"],
 ];
 
 const VIEW_OPTIONS: IndicatorView[] = ["all", "on-chart", "favorites"];
 
 export const IndicatorsModal: React.FC = () => {
   const {
+    symbol,
+    timeframe,
     activeIndicators,
+    favoriteIndicatorIds,
+    toggleFavoriteIndicator,
     indicatorView,
     setIndicatorView,
     indicatorSource,
@@ -43,271 +68,647 @@ export const IndicatorsModal: React.FC = () => {
     setIndicatorColor,
     indicatorsModalOpen,
     setIndicatorsModalOpen,
+    profile,
+    addCustomScriptToChart,
   } = useChartStore();
-  const { dir } = useLocale();
+  const { dir, locale } = useLocale();
+  const { add } = useToast();
 
   const [search, setSearch] = React.useState("");
+  const [remoteScripts, setRemoteScripts] = React.useState<Script[]>([]);
+  const [loadingScripts, setLoadingScripts] = React.useState(false);
+  const [runningScriptId, setRunningScriptId] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!indicatorsModalOpen || indicatorSource === "built-in") return;
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      setRemoteScripts([]);
+      return;
+    }
+    let active = true;
+    setLoadingScripts(true);
+    (async () => {
+      try {
+        let query = supabase.from("scripts").select("*").order("updated_at", { ascending: false });
+        if (indicatorSource === "my-scripts") {
+          if (!profile) {
+            if (active) setRemoteScripts([]);
+            return;
+          }
+          query = query.eq("owner_id", profile.id);
+        } else {
+          query = query.eq("is_public", true);
+        }
+        const { data } = await query;
+        if (active) setRemoteScripts((data as Script[]) ?? []);
+      } finally {
+        if (active) setLoadingScripts(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [indicatorsModalOpen, indicatorSource, profile]);
 
   const activeCount = activeIndicators.length;
 
   const filteredDefs = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
     return INDICATOR_DEFS.filter((d) => {
       if (indicatorCategory && d.category !== indicatorCategory) return false;
-      const q = search.toLowerCase();
-      if (q && !d.name.toLowerCase().includes(q) && !d.abbr.toLowerCase().includes(q)) return false;
+      if (indicatorView === "on-chart" && !activeIndicators.some((i) => i.defId === d.id)) {
+        return false;
+      }
+      if (indicatorView === "favorites" && !favoriteIndicatorIds.includes(d.id)) {
+        return false;
+      }
+      if (
+        q &&
+        !d.name.toLowerCase().includes(q) &&
+        !d.abbr.toLowerCase().includes(q) &&
+        !d.description.includes(search.trim())
+      ) {
+        return false;
+      }
       return true;
     });
-  }, [indicatorCategory, search]);
+  }, [indicatorCategory, indicatorView, search, activeIndicators, favoriteIndicatorIds]);
+
+  const filteredScripts = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return remoteScripts;
+    return remoteScripts.filter((s) => s.title.toLowerCase().includes(q));
+  }, [remoteScripts, search]);
+
+  const runAndAttachScript = async (script: Script) => {
+    setRunningScriptId(script.id);
+    try {
+      const delayed = isDelayedSymbol(symbol);
+      const candles = delayed
+        ? (
+            await fetchMarketOhlcv(
+              symbol,
+              timeframe,
+              detectAssetClass(symbol) as NonCryptoAssetClass
+            )
+          ).map((c) => ({
+            time: c.timestamp,
+            open: c.open,
+            high: c.high,
+            low: c.low,
+            close: c.close,
+            volume: c.volume,
+          }))
+        : await fetchKlineChartPoints(symbol, timeframe, 300);
+
+      if (script.is_private_runtime) {
+        const supabase = getSupabaseClient();
+        const { data: sess } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+        const token = sess?.session?.access_token;
+        if (!token) {
+          add({
+            title: "تسجيل الدخول مطلوب / Sign-in required",
+            description: "Sign in to execute private runtime scripts.",
+            type: "warning",
+          });
+          return;
+        }
+        const resp = await fetch(`${getApiBaseUrl()}/api/v1/scripts/execute-private`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            script_id: script.id,
+            candles: candles.map((c) => ({
+              timestamp: c.time,
+              open: c.open,
+              high: c.high,
+              low: c.low,
+              close: c.close,
+              volume: c.volume,
+            })),
+            inputs: {},
+          }),
+        });
+        if (!resp.ok) {
+          const err = await resp.json().catch(() => ({}));
+          throw new Error(err.detail || `Server error (${resp.status})`);
+        }
+        const result = await resp.json();
+        addCustomScriptToChart({
+          title: script.title,
+          overlay: script.is_overlay,
+          result,
+        });
+      } else {
+        const res = await scriptEngine.run(
+          script.language === "js_wasm" ? "js_wasm" : "mersadscript",
+          script.source_code,
+          { candles, inputs: {} }
+        );
+        if (!res.ok || !res.result) {
+          throw new Error(res.error || "Script execution error");
+        }
+        addCustomScriptToChart({
+          title: script.title,
+          overlay: script.is_overlay,
+          result: res.result,
+        });
+      }
+
+      add({
+        title: "تمت الإضافة / Added to Chart",
+        description: script.title,
+        type: "success",
+      });
+      setIndicatorsModalOpen(false);
+    } catch (err: any) {
+      add({
+        title: "فشل التشغيل / Script Failed",
+        description: err?.message || "Execution failed",
+        type: "error",
+      });
+    } finally {
+      setRunningScriptId(null);
+    }
+  };
 
   const isActive = (defId: string) => activeIndicators.some((i) => i.defId === defId);
   const activeInstance = (defId: string) => activeIndicators.find((i) => i.defId === defId);
 
   if (!indicatorsModalOpen) return null;
 
-  const sidebarDir = dir === "rtl" ? "border-s" : "border-e";
-  const detailDir = dir === "rtl" ? "border-s" : "border-e";
+  const sidebarDir = dir === "rtl" ? "border-e" : "border-e";
+  const detailDir = dir === "rtl" ? "border-s" : "border-s";
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col" aria-label="Indicators Modal">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setIndicatorsModalOpen(false)} />
+    <div className="fixed inset-0 z-50 flex flex-col bg-surface/95" aria-label="Indicators Modal">
+      <div
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        onClick={() => setIndicatorsModalOpen(false)}
+      />
 
-      <header className="relative z-10 h-14 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
-        <div className="flex items-center gap-3 flex-1 min-w-0">
-          <div className="relative flex-1 min-w-0">
-            <Search className={`absolute left-2 top-1/2 -translate-y-1/2 w-4 h-4 text-muted ${dir === "rtl" ? "right-2 left-auto" : "left-2"}`} />
-            <input
-              className={`w-full pl-9 pr-3 py-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent ${dir === "rtl" ? "pl-3 pr-9 text-right" : "pl-9 pr-3 text-left"}`}
-              placeholder={`بحث عن مؤشر (/, RSI, EMA…) / Search indicator`}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              autoFocus
-            />
-          </div>
-          <div className="flex items-center gap-1 px-3 py-1 rounded border border-border bg-surface-2 text-xs text-muted ml-2">
-            <span>عكس</span>
-            <button className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text" onClick={() => setIndicatorView("all")} title="الكل / All">الكل</button>
-            <button className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text" onClick={() => setIndicatorView("on-chart")} title="على الشارت / On Chart">على</button>
-            <button className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text" onClick={() => setIndicatorView("favorites")} title="المفضلة / Favorites">م</button>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1 max-w-xs shrink-0">
-          {activeIndicators.slice(0, 5).map((inst) => {
-            const def = INDICATOR_DEFS.find((d) => d.id === inst.defId);
-            return (
-              <div key={inst.id} className="flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2 py-1 text-xs">
-                <button className="w-3 h-3 rounded-full border border-border bg-surface flex items-center justify-center text-muted hover:text-text" onClick={() => toggleIndicator(inst.id)} title="إظهار/إخفاء / Toggle visibility">
-                  {inst.visible ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
-                </button>
-                <span className="truncate">{def?.abbr || inst.defId}</span>
-                <button className="w-5 h-5 rounded border border-transparent bg-transparent text-muted hover:bg-surface hover:text-down" onClick={() => removeIndicator(inst.id)} title="إزالة / Remove">×</button>
-              </div>
-            );
-          })}
-          {activeCount > 5 && (
-            <span className="px-2 py-1 rounded bg-surface-2 text-xs text-muted">+{activeCount - 5}</span>
-          )}
-          <button className="ml-2 w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text" onClick={() => setIndicatorsModalOpen(false)} title="إغلاق / Close">
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      </header>
-
-      <div className="flex-1 flex overflow-hidden">
-        <aside className={`w-64 ${sidebarDir} border-border shrink-0 flex flex-col`} aria-label="Indicators filters">
-          <div className="p-3 border-b border-border bg-surface-2">
-            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">المصادر / Sources</h3>
-            <div className="flex items-center gap-1 mt-2">
-              {SOURCE_OPTIONS.map(([id, label]) => (
-                <button key={id} className={`flex-1 py-1.5 rounded text-xs transition-colors border border-transparent ${indicatorSource === id ? "bg-accent/10 text-accent border-accent" : "bg-surface-2 text-muted hover:text-text"}`} onClick={() => setIndicatorSource(id)}>
-                  {label}
-                </button>
-              ))}
+      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto bg-surface border border-border rounded-xl shadow-2xl overflow-hidden">
+        <header className="h-14 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
+          <div className="flex items-center gap-3 flex-1 min-w-0">
+            <div className="relative flex-1 min-w-0">
+              <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
+              <input
+                className="w-full ps-9 pe-3 py-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
+                placeholder="بحث عن مؤشر (/, RSI, EMA…) / Search indicator"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") setIndicatorsModalOpen(false);
+                }}
+                autoFocus
+              />
             </div>
-          </div>
-          <div className="p-3 border-b border-border bg-surface-2">
-            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">العرض / View</h3>
-            <div className="flex gap-1 mt-2">
+            <div className="hidden sm:flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 text-xs text-muted">
               {VIEW_OPTIONS.map((v) => (
-                <button key={v} className={`flex-1 py-1.5 rounded text-xs transition-colors border border-transparent ${indicatorView === v ? "bg-accent/10 text-accent border-accent" : "bg-surface-2 text-muted hover:text-text"}`} onClick={() => setIndicatorView(v)}>
-                  {v === "all" ? "الكل / All" : v === "on-chart" ? "على الشارت / On Chart" : "المفضلة / Fav"}
+                <button
+                  key={v}
+                  className={`px-2 py-1 rounded transition-colors ${
+                    indicatorView === v
+                      ? "bg-accent text-white"
+                      : "text-muted hover:text-text"
+                  }`}
+                  onClick={() => setIndicatorView(v)}
+                >
+                  {v === "all"
+                    ? locale === "ar"
+                      ? "الكل"
+                      : "All"
+                    : v === "on-chart"
+                      ? locale === "ar"
+                        ? "على الشارت"
+                        : "On Chart"
+                      : locale === "ar"
+                        ? "المفضلة"
+                        : "Favorites"}
                 </button>
               ))}
             </div>
           </div>
-          <div className="p-3 overflow-y-auto flex-1">
-            <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">التصنيفات / Categories</h3>
-            <div className="space-y-1">
-              {CATEGORY_ORDER.map((cat) => {
-                const label = CATEGORY_LABELS[cat];
-                const count = INDICATOR_DEFS.filter((d) => d.category === cat).length;
-                const isSelected = indicatorCategory === cat;
-                const Icon = ICON_BY_CATEGORY[cat];
-                return (
-                  <button key={cat} className={`w-full flex items-center justify-between px-3 py-2 rounded border border-transparent text-left ${isSelected ? "bg-accent/10 text-accent border-accent" : "bg-surface-2 text-muted hover:text-text"}`} onClick={() => setIndicatorCategory(isSelected ? null : cat)}>
-                    <div className="flex items-center gap-2">
-                      <div className={`w-6 h-6 rounded ${isSelected ? "bg-accent" : "bg-border"} flex items-center justify-center text-[10px]`}>
-                        <Icon className="w-3 h-3" />
-                      </div>
-                      <span className={`text-sm font-medium ${isSelected ? "text-text" : "text-muted"}`}>{label.ar}</span>
-                      <span className="text-xs text-muted">{label.en}</span>
-                    </div>
-                    <span className={`text-xs ${isSelected ? "text-accent" : "text-muted"}`}>{count}</span>
-                  </button>
-                );
-              })}
-              {filteredDefs.length === 0 && search && (
-                <div className="py-4 text-center text-xs text-muted">لا توجد نتائج / No results</div>
-              )}
-            </div>
-          </div>
-        </aside>
 
-        <div className="flex-1 min-w-0 flex flex-col border-e border-border bg-surface">
-          <div className="p-3 border-b border-border bg-surface-2 flex items-center justify-between">
-            <span className="text-xs font-semibold text-muted">{filteredDefs.length} مؤشر / indicators</span>
-            <button className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text" title="المفضلة / Favorites">
-              <Star className="w-4 h-4" />
-            </button>
-          </div>
-          <div className="flex-1 overflow-y-auto p-2 space-y-1">
-            {filteredDefs.map((def) => {
-              const active = isActive(def.id);
+          <div className="flex items-center gap-1 shrink-0">
+            {activeIndicators.slice(0, 4).map((inst) => {
+              const def = INDICATOR_DEFS.find((d) => d.id === inst.defId);
               return (
-                <div key={def.id} className="flex items-center justify-between px-2 py-2 rounded border border-transparent hover:border-border hover:bg-surface-2 cursor-pointer group" onClick={() => setSelectedIndicator(def)}>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className={`font-medium text-text truncate ${def.native ? "text-accent" : ""}`}>{def.name}</span>
-                      {def.native && <span className="text-[10px] text-muted border border-border border-xs rounded px-1">مدمج</span>}
-                      <span className="text-xs text-muted">{def.abbr}</span>
-                    </div>
-                    <p className="text-xs text-muted line-clamp-1 truncate">{def.description}</p>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {active ? (
-                      <button className="w-7 h-7 rounded border border-accent bg-accent/10 text-accent flex items-center justify-center" onClick={(e) => { e.stopPropagation(); setSelectedIndicator(def); }} title="تعديل / Edit">
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    ) : (
-                      <button className="w-7 h-7 rounded border border-border bg-surface text-muted hover:bg-accent hover:text-white flex items-center justify-center" onClick={(e) => { e.stopPropagation(); addIndicator(def.id); setSelectedIndicator(def); }} title="إضافة / Add">
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    )}
-                  </div>
+                <div
+                  key={inst.id}
+                  className="hidden md:flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2 py-1 text-xs"
+                >
+                  <button
+                    className="text-muted hover:text-text"
+                    onClick={() => toggleIndicator(inst.id)}
+                    title="إظهار/إخفاء / Toggle visibility"
+                  >
+                    {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  </button>
+                  <span className="truncate">{def?.abbr || inst.defId}</span>
+                  <button
+                    className="text-muted hover:text-down"
+                    onClick={() => removeIndicator(inst.id)}
+                    title="إزالة / Remove"
+                  >
+                    ×
+                  </button>
                 </div>
               );
             })}
+            {activeCount > 4 && (
+              <span className="hidden md:inline px-2 py-1 rounded bg-surface-2 text-xs text-muted">
+                +{activeCount - 4}
+              </span>
+            )}
+            <button
+              className="ms-2 w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+              onClick={() => setIndicatorsModalOpen(false)}
+              title="إغلاق / Close"
+              aria-label="Close indicators modal"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-        </div>
+        </header>
 
-        <div className={`w-80 ${detailDir} border-border shrink-0 flex flex-col bg-surface-2`} aria-label="Indicator details">
-          {selectedIndicator ? (
-            <>
-              <div className="p-3 border-b border-border bg-surface">
-                <div className="flex items-center justify-between mb-2">
-                  <div>
-                    <span className="text-xs font-semibold text-text">{selectedIndicator.name}</span>
-                    <span className="ml-1 text-xs text-muted">{selectedIndicator.abbr}</span>
-                  </div>
-                  <button className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center" onClick={() => setSelectedIndicator(null)} title="رجوع / Back">
-                    <ChevronLeft className="w-3 h-3" />
+        <div className="flex-1 flex overflow-hidden">
+          <aside
+            className={`w-60 ${sidebarDir} border-border shrink-0 flex flex-col bg-surface`}
+            aria-label="Indicators filters"
+          >
+            <div className="p-3 border-b border-border bg-surface-2">
+              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">
+                المصادر / Sources
+              </h3>
+              <div className="flex items-center gap-1 mt-2">
+                {SOURCE_OPTIONS.map(([id, labelAr, labelEn]) => (
+                  <button
+                    key={id}
+                    className={`flex-1 py-1.5 px-1 rounded text-[11px] transition-colors border ${
+                      indicatorSource === id
+                        ? "bg-accent/10 text-accent border-accent"
+                        : "bg-surface text-muted border-transparent hover:text-text"
+                    }`}
+                    onClick={() => setIndicatorSource(id)}
+                  >
+                    {locale === "ar" ? labelAr : labelEn}
                   </button>
-                </div>
-                <p className="text-xs text-muted mb-3">{selectedIndicator.description}</p>
-                {selectedIndicator.formula && (
-                  <div className="text-xs text-muted bg-border/50 rounded p-2 mb-3 font-mono">{selectedIndicator.formula}</div>
-                )}
+                ))}
               </div>
-              <div className="p-3 overflow-y-auto flex-1">
-                <h4 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">المعلمات / Parameters</h4>
-                <div className="space-y-3">
-                  {selectedIndicator.params.map((p) => {
-                    const inst = selectedIndicator ? activeInstance(selectedIndicator.id) : undefined;
-                    const val = inst ? inst.params[p.key] : p.default;
+            </div>
+            <div className="p-3 border-b border-border bg-surface-2 sm:hidden">
+              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">
+                العرض / View
+              </h3>
+              <div className="flex gap-1 mt-2">
+                {VIEW_OPTIONS.map((v) => (
+                  <button
+                    key={v}
+                    className={`flex-1 py-1.5 rounded text-xs transition-colors border ${
+                      indicatorView === v
+                        ? "bg-accent/10 text-accent border-accent"
+                        : "bg-surface text-muted border-transparent hover:text-text"
+                    }`}
+                    onClick={() => setIndicatorView(v)}
+                  >
+                    {v === "all" ? "الكل" : v === "on-chart" ? "على الشارت" : "المفضلة"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="p-3 overflow-y-auto flex-1">
+              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
+                التصنيفات / Categories
+              </h3>
+              <div className="space-y-1">
+                {CATEGORY_ORDER.map((cat) => {
+                  const label = CATEGORY_LABELS[cat];
+                  const count = INDICATOR_DEFS.filter((d) => d.category === cat).length;
+                  const isSelected = indicatorCategory === cat;
+                  const Icon = ICON_BY_CATEGORY[cat];
+                  return (
+                    <button
+                      key={cat}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded border text-start ${
+                        isSelected
+                          ? "bg-accent/10 text-accent border-accent"
+                          : "bg-surface-2 text-muted border-transparent hover:text-text"
+                      }`}
+                      onClick={() => setIndicatorCategory(isSelected ? null : cat)}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div
+                          className={`w-6 h-6 rounded shrink-0 ${
+                            isSelected ? "bg-accent text-white" : "bg-border"
+                          } flex items-center justify-center`}
+                        >
+                          <Icon className="w-3 h-3" />
+                        </div>
+                        <span
+                          className={`text-xs font-medium truncate ${
+                            isSelected ? "text-text" : "text-muted"
+                          }`}
+                        >
+                          {locale === "ar" ? label.ar : label.en}
+                        </span>
+                      </div>
+                      <span className={`text-xs ${isSelected ? "text-accent" : "text-muted"}`}>
+                        {count}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </aside>
+
+          <div className="flex-1 min-w-0 flex flex-col bg-surface">
+            <div className="p-3 border-b border-border bg-surface-2 flex items-center justify-between">
+              <span className="text-xs font-semibold text-muted">
+                {indicatorSource === "built-in"
+                  ? `${filteredDefs.length} مؤشر / indicators`
+                  : `${filteredScripts.length} سكربت / scripts`}
+              </span>
+              {indicatorSource === "built-in" && (
+                <button
+                  onClick={() =>
+                    setIndicatorView(indicatorView === "favorites" ? "all" : "favorites")
+                  }
+                  className={`w-7 h-7 rounded border flex items-center justify-center ${
+                    indicatorView === "favorites"
+                      ? "border-amber-400 text-amber-400 bg-amber-500/10"
+                      : "border-border bg-surface text-muted hover:text-text"
+                  }`}
+                  title="المفضلة / Favorites"
+                >
+                  <Star
+                    className="w-4 h-4"
+                    fill={indicatorView === "favorites" ? "currentColor" : "none"}
+                  />
+                </button>
+              )}
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-2 space-y-1">
+              {indicatorSource === "built-in" ? (
+                <>
+                  {filteredDefs.map((def) => {
+                    const active = isActive(def.id);
+                    const fav = favoriteIndicatorIds.includes(def.id);
                     return (
-                      <div key={p.key}>
-                        <label className="flex items-center justify-between text-xs text-text mb-1">
-                          <span>{p.label}</span>
-                          <span className="text-muted">{typeof val === "number" ? val : ""}</span>
-                        </label>
-                        {p.type === "number" ? (
-                          <input
-                            type="number"
-                            className="w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-text outline-none focus:border-accent"
-                            min={p.min} max={p.max} step={p.step}
-                            defaultValue={typeof val === "number" ? val : undefined}
-                            onChange={(e) => {
-                              const n = Number(e.target.value);
-                              if (!isNaN(n)) {
-                                const instance = activeInstance(selectedIndicator!.id);
-                                if (instance) updateIndicatorParams(instance.id, { [p.key]: n });
-                              }
+                      <div
+                        key={def.id}
+                        className="flex items-center justify-between px-3 py-2 rounded border border-transparent hover:border-border hover:bg-surface-2 cursor-pointer group"
+                        onClick={() => setSelectedIndicator(def)}
+                      >
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`font-medium text-sm truncate ${
+                                active ? "text-accent" : "text-text"
+                              }`}
+                            >
+                              {def.name}
+                            </span>
+                            {def.native && (
+                              <span className="text-[10px] text-muted border border-border rounded px-1">
+                                مدمج
+                              </span>
+                            )}
+                            <span className="text-xs text-muted font-mono">{def.abbr}</span>
+                          </div>
+                          <p className="text-xs text-muted truncate">{def.description}</p>
+                        </div>
+                        <div className="flex items-center gap-1 ms-2">
+                          <button
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleFavoriteIndicator(def.id);
                             }}
-                          />
-                        ) : p.type === "select" ? (
-                          <select
-                            className="w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-text outline-none focus:border-accent"
-                            defaultValue={String(val)}
-                            onChange={(e) => {
-                              const instance = activeInstance(selectedIndicator!.id);
-                              if (instance) updateIndicatorParams(instance.id, { [p.key]: e.target.value });
-                            }}
+                            className={`w-7 h-7 rounded border border-transparent flex items-center justify-center ${
+                              fav
+                                ? "text-amber-400"
+                                : "text-muted opacity-60 hover:opacity-100"
+                            }`}
+                            title="تفضيل / Favorite"
+                            aria-label="Favorite indicator"
                           >
-                            {p.options!.map((o) => (
-                              <option key={String(o.value)} value={String(o.value)}>{o.label}</option>
-                            ))}
-                          </select>
-                        ) : p.type === "boolean" ? (
-                          <button className={`w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-left text-text outline-none focus:border-accent flex items-center justify-between`} onClick={() => {
-                            const instance = activeInstance(selectedIndicator!.id);
-                            if (instance) updateIndicatorParams(instance.id, { [p.key]: !(val === true || val === "true") });
-                          }}>
-                            {String(val) === "true" ? "مفعل / On" : "معطل / Off"}
-                            <span className="text-xs text-muted">{Boolean(val) ? "✓" : "✗"}</span>
+                            <Star className="w-3.5 h-3.5" fill={fav ? "currentColor" : "none"} />
                           </button>
-                        ) : p.type === "color" ? (
-                          <input
-                            type="color"
-                            className="w-10 h-8 rounded border-none bg-transparent cursor-pointer"
-                            defaultValue={String(val)}
-                            onChange={(e) => {
-                              const instance = activeInstance(selectedIndicator!.id);
-                              if (instance) { updateIndicatorParams(instance.id, { [p.key]: e.target.value }); setIndicatorColor(instance.id, e.target.value); }
-                            }}
-                          />
-                        ) : null}
+                          {active ? (
+                            <button
+                              className="w-7 h-7 rounded border border-accent bg-accent/10 text-accent flex items-center justify-center"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                const inst = activeInstance(def.id);
+                                if (inst) removeIndicator(inst.id);
+                              }}
+                              title="إزالة / Remove"
+                              aria-label="Remove indicator"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          ) : (
+                            <button
+                              className="w-7 h-7 rounded border border-border bg-surface text-muted hover:bg-accent hover:text-white flex items-center justify-center"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                addIndicator(def.id);
+                                setSelectedIndicator(def);
+                              }}
+                              title="إضافة / Add"
+                              aria-label="Add indicator"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     );
                   })}
-                  <div className="mt-4 pt-3 border-t border-border">
-                    <label className="flex items-center gap-2 text-xs text-text cursor-pointer mb-2" onClick={(e) => {
-                      e.stopPropagation();
-                      const def = selectedIndicator;
-                      const inst = activeInstance(def!.id);
-                      const panel = inst?.panel === "price" ? "separate" : "price";
-                      if (inst) setIndicatorPanel(inst.id, panel);
-                    }}>
-                      <input type="checkbox" className="rounded border-border text-accent" defaultChecked={activeInstance(selectedIndicator.id)?.panel === "price"} />
-                      <span>لوحة السعر / Price panel</span>
-                    </label>
-                  </div>
-                  <button className="w-full py-2 rounded bg-accent text-white text-sm font-medium mt-4" onClick={() => {
-                    if (!isActive(selectedIndicator.id)) {
-                      addIndicator(selectedIndicator.id);
-                    }
-                    setIndicatorsModalOpen(false);
-                  }}>إضافة إلى الشارت / Add to Chart</button>
+                  {filteredDefs.length === 0 && (
+                    <div className="py-8 text-center text-xs text-muted">
+                      لا توجد نتائج / No matching indicators
+                    </div>
+                  )}
+                </>
+              ) : loadingScripts ? (
+                <div className="py-8 text-center text-xs text-muted">
+                  جاري التحميل… / Loading scripts…
                 </div>
-              </div>
-            </>
-          ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-muted text-sm">
-              <div className="w-10 h-10 rounded bg-border flex items-center justify-center mb-2">
-                <List className="w-5 h-5" />
-              </div>
-              <span>اختر مؤشراً لعرض إعداداته / Select an indicator</span>
+              ) : filteredScripts.length === 0 ? (
+                <div className="py-8 text-center text-xs text-muted">
+                  {indicatorSource === "my-scripts" && !profile
+                    ? "سجّل الدخول لعرض سكربتاتك المحفوظة / Sign in to view your saved scripts"
+                    : "لا توجد سكربتات / No scripts found"}
+                </div>
+              ) : (
+                filteredScripts.map((script) => (
+                  <div
+                    key={script.id}
+                    className="flex items-center justify-between px-3 py-2 rounded border border-border/50 bg-surface-2/60"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-text truncate">
+                          {script.title}
+                        </span>
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface border border-border text-muted">
+                          {script.language}
+                        </span>
+                        {script.is_private_runtime && (
+                          <Lock className="w-3 h-3 text-amber-400" />
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      disabled={runningScriptId === script.id}
+                      onClick={() => void runAndAttachScript(script)}
+                      className="px-2.5 py-1 rounded bg-accent text-white text-xs font-medium flex items-center gap-1 disabled:opacity-50"
+                    >
+                      <Play className="w-3 h-3" />
+                      {runningScriptId === script.id ? "…" : "تشغيل / Run"}
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
-          )}
+          </div>
+
+          <div
+            className={`w-72 hidden lg:flex ${detailDir} border-border shrink-0 flex-col bg-surface-2`}
+            aria-label="Indicator details"
+          >
+            {selectedIndicator ? (
+              <>
+                <div className="p-3 border-b border-border bg-surface">
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="min-w-0">
+                      <span className="text-xs font-semibold text-text">
+                        {selectedIndicator.name}
+                      </span>
+                      <span className="ms-1 text-xs text-muted">{selectedIndicator.abbr}</span>
+                    </div>
+                    <button
+                      className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
+                      onClick={() => setSelectedIndicator(null)}
+                      title="رجوع / Back"
+                    >
+                      <ChevronLeft className="w-3 h-3" />
+                    </button>
+                  </div>
+                  <p className="text-xs text-muted mb-2">{selectedIndicator.description}</p>
+                </div>
+                <div className="p-3 overflow-y-auto flex-1">
+                  <h4 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
+                    المعلمات / Parameters
+                  </h4>
+                  <div className="space-y-3">
+                    {selectedIndicator.params.map((p) => {
+                      const inst = activeInstance(selectedIndicator.id);
+                      const val = inst ? inst.params[p.key] : p.default;
+                      return (
+                        <div key={`${selectedIndicator.id}-${p.key}`}>
+                          <label className="flex items-center justify-between text-xs text-text mb-1">
+                            <span>{p.label}</span>
+                            <span className="text-muted">{typeof val === "number" ? val : ""}</span>
+                          </label>
+                          {p.type === "number" ? (
+                            <input
+                              type="number"
+                              className="w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-text outline-none focus:border-accent"
+                              min={p.min}
+                              max={p.max}
+                              step={p.step}
+                              value={typeof val === "number" ? val : Number(p.default)}
+                              onChange={(e) => {
+                                const n = Number(e.target.value);
+                                if (!isNaN(n) && inst) {
+                                  updateIndicatorParams(inst.id, { [p.key]: n });
+                                }
+                              }}
+                            />
+                          ) : p.type === "select" ? (
+                            <select
+                              className="w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-text outline-none focus:border-accent"
+                              value={String(val)}
+                              onChange={(e) => {
+                                if (inst) updateIndicatorParams(inst.id, { [p.key]: e.target.value });
+                              }}
+                            >
+                              {p.options!.map((o) => (
+                                <option key={String(o.value)} value={String(o.value)}>
+                                  {o.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : p.type === "color" ? (
+                            <input
+                              type="color"
+                              className="w-10 h-8 rounded border-none bg-transparent cursor-pointer"
+                              value={String(val)}
+                              onChange={(e) => {
+                                if (inst) {
+                                  updateIndicatorParams(inst.id, { [p.key]: e.target.value });
+                                  setIndicatorColor(inst.id, e.target.value);
+                                }
+                              }}
+                            />
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                    {activeInstance(selectedIndicator.id) && (
+                      <div className="mt-4 pt-3 border-t border-border">
+                        <label className="flex items-center gap-2 text-xs text-text cursor-pointer mb-2">
+                          <input
+                            type="checkbox"
+                            className="rounded border-border text-accent"
+                            checked={activeInstance(selectedIndicator.id)?.panel === "price"}
+                            onChange={() => {
+                              const inst = activeInstance(selectedIndicator.id);
+                              if (inst) {
+                                setIndicatorPanel(
+                                  inst.id,
+                                  inst.panel === "price" ? "separate" : "price"
+                                );
+                              }
+                            }}
+                          />
+                          <span>لوحة السعر / Price panel</span>
+                        </label>
+                      </div>
+                    )}
+                    <button
+                      className="w-full py-2 rounded bg-accent text-white text-sm font-medium mt-4"
+                      onClick={() => {
+                        if (!isActive(selectedIndicator.id)) {
+                          addIndicator(selectedIndicator.id);
+                        }
+                        setIndicatorsModalOpen(false);
+                      }}
+                    >
+                      {isActive(selectedIndicator.id)
+                        ? "تطبيق / Apply"
+                        : "إضافة إلى الشارت / Add to Chart"}
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="flex-1 flex flex-col items-center justify-center text-muted text-sm p-4 text-center">
+                <div className="w-10 h-10 rounded bg-border flex items-center justify-center mb-2">
+                  <List className="w-5 h-5" />
+                </div>
+                <span>اختر مؤشراً لعرض إعداداته / Select an indicator</span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

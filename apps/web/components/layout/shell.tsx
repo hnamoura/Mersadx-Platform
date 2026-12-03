@@ -1,10 +1,11 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useChartStore } from "@/lib/store";
+import { useChartStore, type AISchool } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { getSupabaseClient } from "@/lib/supabase";
+import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { IndicatorsModal } from "@/components/indicators/IndicatorsModal";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
 import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
@@ -15,22 +16,33 @@ import {
   Sun,
   Moon,
   Layout,
-  MessageCircle,
-  Smartphone,
+  Search,
+  Play,
+  Square,
   Undo,
   Redo,
   PanelLeft,
   Plus,
   Cpu,
   Lock,
-  X,
+  LogOut,
   Sparkles,
   Camera,
   Check,
   Shield,
+  Bell,
+  X,
+  TrendingUp,
+  Grid2X2,
+  BarChart3,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
-import { isDelayedSymbol, getAssetClassDef, detectAssetClass } from "@mersadx/shared";
+import {
+  isDelayedSymbol,
+  getAssetClassDef,
+  detectAssetClass,
+  type TickerView,
+} from "@mersadx/shared";
 
 interface TopBarProps {
   onAIAnalysis?: () => void;
@@ -38,12 +50,18 @@ interface TopBarProps {
 }
 
 const CHART_TYPE_LABELS: Record<string, string> = {
-  "candles": "شموع",
+  candles: "شموع",
   "hollow-candles": "مجوفة",
-  "ohlc": "OHLC",
-  "area": "مساحة",
-  "line": "خط",
+  ohlc: "OHLC",
+  area: "مساحة",
+  line: "خط",
   "heikin-ashi": "Heikin Ashi",
+};
+
+const PLAN_DAILY_QUOTA: Record<string, string> = {
+  free: "10",
+  pro: "50",
+  premium: "∞",
 };
 
 export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis, onExportImage }) => {
@@ -55,199 +73,297 @@ export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis, onExportImage }) =
     setTimeframe,
     chartType,
     setChartType,
+    splitLayout,
+    setSplitLayout,
     activeIndicators,
     setIndicatorsModalOpen,
+    setAlertsModalOpen,
+    alerts,
     profile,
     setProfile,
+    signOut,
+    authModalOpen,
+    setAuthModalOpen,
     setSymbolSearchOpen,
+    addCustomScriptToChart,
+    aiSchool,
+    setAISchool,
+    replayMode,
+    setReplayMode,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+    chartActionsRef,
   } = useChartStore();
-  const { locale, setLocale, dir } = useLocale();
+  const { locale, setLocale } = useLocale();
   const router = useRouter();
 
   const [scriptEditorOpen, setScriptEditorOpen] = React.useState(false);
-  const [authModalOpen, setAuthModalOpen] = React.useState(false);
-  const [isAdmin, setIsAdmin] = React.useState(false);
 
-  // Resolve the current user's role to conditionally reveal the Admin link.
-  React.useEffect(() => {
-    let active = true;
-    (async () => {
-      if (!profile) {
-        if (active) setIsAdmin(false);
-        return;
-      }
-      if (profile.role === "admin") {
-        if (active) setIsAdmin(true);
-        return;
-      }
-      const supabase = getSupabaseClient();
-      if (!supabase) return;
-      const { data } = await supabase
-        .from("profiles")
-        .select("role")
-        .eq("id", profile.id)
-        .single();
-      if (active) setIsAdmin(data?.role === "admin");
-    })();
-    return () => {
-      active = false;
-    };
-  }, [profile]);
+  const isAdmin = profile?.role === "admin";
+  const activeAlertsCount = alerts.filter((a) => a.active).length;
+  const quotaLimit = PLAN_DAILY_QUOTA[profile?.plan_tier ?? "free"] ?? "10";
+  const quotaUsed = profile?.ai_daily_used ?? 0;
 
   return (
     <>
       <IndicatorsModal />
       <AlertsModal />
       <SymbolSearchModal />
-      <ScriptEditor open={scriptEditorOpen} onClose={() => setScriptEditorOpen(false)} onAddToChart={() => {}} />
-      <AuthModal open={authModalOpen} onClose={() => setAuthModalOpen(false)} onAuthenticated={(p) => { setProfile(p); setAuthModalOpen(false); }} />
-      <AlertsModal />
-      <header
-        className={`h-12 border-b border-e border-border bg-surface flex items-center justify-between px-4 shrink-0 no-select ${
-          dir === "rtl" ? "text-right" : "text-left"
-        }`}
-      >
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2 font-bold tracking-tight text-accent">
+      <ScriptEditor
+        open={scriptEditorOpen}
+        onClose={() => setScriptEditorOpen(false)}
+        onAddToChart={(payload) => addCustomScriptToChart(payload)}
+      />
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(p) => {
+          setProfile(p);
+          setAuthModalOpen(false);
+        }}
+      />
+
+      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-3 gap-2 shrink-0 no-select overflow-x-auto">
+        <div className="flex items-center gap-2 shrink-0">
+          <Link
+            href="/"
+            className="flex items-center gap-1.5 font-bold tracking-tight text-accent me-1"
+            title="الرئيسية / Home"
+          >
             <span className="text-xl">M</span>
-            <span className="text-sm font-medium">ersadX</span>
-          </div>
-          <div className="flex items-center gap-1 hidden md:flex">
-            <button
-              className="flex items-center gap-2 rounded border border-border bg-surface-2 px-3 py-1.5 text-sm text-muted hover:text-text transition-colors"
-              aria-label="Symbol search"
-              onClick={() => setSymbolSearchOpen(true)}
+            <span className="text-sm font-medium hidden sm:inline">ersadX</span>
+          </Link>
+
+          <button
+            className="flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2.5 py-1 text-xs text-text hover:border-accent transition-colors"
+            aria-label="Symbol search"
+            onClick={() => setSymbolSearchOpen(true)}
+            title="بحث عن رمز (/) / Symbol Search"
+          >
+            <Search className="w-3.5 h-3.5 text-muted" />
+            <span className="font-mono font-semibold">{symbol}</span>
+          </button>
+
+          {isDelayedSymbol(symbol) && (
+            <span
+              className="hidden lg:flex items-center gap-1 rounded border border-amber-500/60 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-500"
+              title={`${getAssetClassDef(detectAssetClass(symbol)).labelEn} — بيانات متأخرة / Delayed Data`}
+              aria-label="بيانات متأخرة / Delayed Data"
             >
-              <MessageCircle className="w-4 h-4" />
-              <span>{symbol}</span>
-            </button>
-            {isDelayedSymbol(symbol) && (
-              <span
-                className="flex items-center gap-1 rounded border border-amber-500/60 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-500"
-                title={`${getAssetClassDef(detectAssetClass(symbol)).labelEn} — بيانات متأخرة / Delayed Data`}
-                aria-label="بيانات متأخرة / Delayed Data"
-              >
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                بيانات متأخرة / Delayed
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+              متأخر / Delayed
+            </span>
+          )}
+
+          <select
+            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none"
+            value={timeframe}
+            onChange={(e) => setTimeframe(e.target.value as any)}
+            aria-label="Timeframe"
+          >
+            {BINANCE_INTERVALS.map((iv) => (
+              <option key={iv.value} value={iv.value}>
+                {iv.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            className="hidden sm:block rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none"
+            value={chartType}
+            onChange={(e) => setChartType(e.target.value as any)}
+            aria-label="Chart type"
+          >
+            {Object.entries(CHART_TYPE_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+
+          <button
+            className="flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2.5 py-1 text-xs text-muted hover:text-text transition-colors"
+            onClick={() => setIndicatorsModalOpen(true)}
+            aria-label={`المؤشرات / Indicators (${activeIndicators.length})`}
+            title={`المؤشرات / Indicators (${activeIndicators.length})`}
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">المؤشرات</span>
+            {activeIndicators.length > 0 && (
+              <span className="px-1.5 rounded-full bg-accent text-white text-[10px] font-mono">
+                {activeIndicators.length}
               </span>
             )}
-            <select
-              className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted outline-none"
-              value={timeframe}
-              onChange={(e) => setTimeframe(e.target.value as any)}
-              aria-label="Timeframe"
-            >
-              {BINANCE_INTERVALS.map((iv) => (
-                <option key={iv.value} value={iv.value}>
-                  {iv.label}
-                </option>
-              ))}
-            </select>
-            <select
-              className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted outline-none"
-              value={chartType}
-              onChange={(e) => setChartType(e.target.value as any)}
-              aria-label="Chart type"
-            >
-              {Object.entries(CHART_TYPE_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <button
-              className="flex items-center gap-2 rounded border border-border bg-surface-2 px-3 py-1.5 text-sm text-muted hover:text-text transition-colors"
-              onClick={() => setIndicatorsModalOpen(true)}
-              aria-label={`المؤشرات / Indicators (${activeIndicators.length})`}
-              title={`المؤشرات / Indicators (${activeIndicators.length})`}
-            >
-              <Plus className="w-4 h-4" />
-              <span>{activeIndicators.length > 0 ? activeIndicators.length : "ف"} </span>
-            </button>
-            <button
-              className="flex items-center gap-2 rounded border border-border bg-surface-2 px-3 py-1.5 text-sm text-muted hover:text-text transition-colors"
-              onClick={() => setScriptEditorOpen(true)}
-              aria-label="محرر السكربت / Script Editor"
-              title="محرر السكربت / Script Editor"
-            >
-              <Cpu className="w-4 h-4" />
-              <span>سكريبت</span>
-            </button>
-          </div>
+          </button>
+
+          <button
+            className="flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2.5 py-1 text-xs text-muted hover:text-text transition-colors"
+            onClick={() => setScriptEditorOpen(true)}
+            aria-label="محرر السكربت / Script Editor"
+            title="محرر السكربت / Script Editor"
+          >
+            <Cpu className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">سكريبت</span>
+          </button>
+
+          <select
+            className="hidden lg:block rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted outline-none"
+            value={splitLayout}
+            onChange={(e) => setSplitLayout(e.target.value as any)}
+            aria-label="Split layout"
+            title="تقسيم الشاشة / Split layout"
+          >
+            <option value="1x1">1x1</option>
+            <option value="1x2">1x2</option>
+            <option value="2x1">2x1</option>
+            <option value="2x2">2x2</option>
+          </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <div className="hidden xl:flex items-center rounded border border-border bg-surface-2 overflow-hidden">
+            <select
+              value={aiSchool}
+              onChange={(e) => setAISchool(e.target.value as AISchool)}
+              className="bg-transparent px-1.5 py-1 text-[11px] text-muted outline-none"
+              aria-label="AI School"
+            >
+              <option value="smc">SMC</option>
+              <option value="ict">ICT</option>
+              <option value="sr">S/R</option>
+              <option value="fibonacci">Fib</option>
+            </select>
+            <button
+              onClick={() => onAIAnalysis?.()}
+              className="flex items-center gap-1 px-2 py-1 text-xs text-accent hover:bg-accent/10 transition-colors border-s border-border"
+              aria-label="تحليل الذكاء الاصطناعي / AI Analysis"
+              title="تحليل الذكاء الاصطناعي / AI Analysis"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI</span>
+              <span className="text-[10px] font-mono text-muted">
+                {quotaUsed}/{quotaLimit}
+              </span>
+            </button>
+          </div>
           <button
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+            onClick={() => onAIAnalysis?.()}
+            className="xl:hidden rounded border border-border bg-surface-2 p-1.5 text-accent hover:bg-accent/10 transition-colors"
+            aria-label="تحليل الذكاء الاصطناعي / AI Analysis"
+            title="تحليل الذكاء الاصطناعي / AI Analysis"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={() => setReplayMode(!replayMode)}
+            className={`rounded border p-1.5 transition-colors ${
+              replayMode
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
             aria-label="Replay mode"
-            title="Replay mode (deferred)"
+            title={replayMode ? "إيقاف الإعادة / Exit Replay" : "وضع الإعادة / Replay Mode"}
           >
-            <Smartphone className="w-4 h-4 opacity-50" />
+            {replayMode ? <Square className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
           </button>
+
           <button
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+            onClick={() => setAlertsModalOpen(true)}
+            className="relative rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
+            aria-label="Open alerts"
+            title="تنبيهات السعر / Alerts"
+          >
+            <Bell className="w-3.5 h-3.5" />
+            {activeAlertsCount > 0 && (
+              <span className="absolute -top-1 -end-1 w-3.5 h-3.5 rounded-full bg-accent text-white text-[9px] flex items-center justify-center font-mono">
+                {activeAlertsCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={undo}
+            disabled={!canUndo}
+            className="hidden sm:flex rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text disabled:opacity-40 transition-colors"
             aria-label="Undo"
-            title="Undo"
+            title="تراجع / Undo"
           >
-            <Undo className="w-4 h-4" />
+            <Undo className="w-3.5 h-3.5" />
           </button>
           <button
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+            onClick={redo}
+            disabled={!canRedo}
+            className="hidden sm:flex rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text disabled:opacity-40 transition-colors"
             aria-label="Redo"
-            title="Redo"
+            title="إعادة / Redo"
           >
-            <Redo className="w-4 h-4" />
+            <Redo className="w-3.5 h-3.5" />
           </button>
+
           <button
-            onClick={() => onExportImage?.()}
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+            onClick={() => (onExportImage ? onExportImage() : chartActionsRef.current?.exportImage())}
+            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
             aria-label="تصدير الصورة / Export image"
             title="تصدير الصورة / Export chart image"
           >
-            <Camera className="w-4 h-4" />
+            <Camera className="w-3.5 h-3.5" />
           </button>
+
           <button
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
             aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
             title={theme === "dark" ? "Light mode" : "Dark mode"}
           >
-            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
+
           <button
             onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
+            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-muted hover:text-text transition-colors"
             aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
             title={locale === "ar" ? "English" : "العربية"}
           >
             {locale === "ar" ? "EN" : "AR"}
           </button>
+
           {isAdmin && (
             <button
               onClick={() => router.push("/admin")}
-              className="rounded border border-accent/60 bg-accent/10 px-2 text-accent hover:bg-accent/20 transition-colors"
+              className="rounded border border-accent/60 bg-accent/10 p-1.5 text-accent hover:bg-accent/20 transition-colors"
               aria-label="لوحة الإدارة / Admin"
               title="لوحة الإدارة / Admin"
             >
-              <Shield className="w-4 h-4" />
+              <Shield className="w-3.5 h-3.5" />
             </button>
           )}
-          <button
-            onClick={() => setAuthModalOpen(true)}
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
-            aria-label={profile ? "تسجيل الخروج / Sign Out" : "تسجيل الدخول / Sign In"}
-            title={profile ? "تسجيل الخروج / Sign Out" : "تسجيل الدخول / Sign In"}
-          >
-            {profile ? <X className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
-          </button>
-          <button
-            onClick={() => onAIAnalysis?.()}
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"
-            aria-label="تحليل الذكاء الاصطناعي / AI Analysis"
-            title="تحليل الذكاء الاصطناعي / AI Analysis"
-          >
-            <Sparkles className="w-4 h-4" />
-          </button>
+
+          {profile ? (
+            <button
+              onClick={() => void signOut()}
+              className="flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-down transition-colors"
+              aria-label="تسجيل الخروج / Sign Out"
+              title="تسجيل الخروج / Sign Out"
+            >
+              <span className="hidden md:inline max-w-20 truncate text-text">
+                {profile.display_name || "Account"}
+              </span>
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <button
+              onClick={() => setAuthModalOpen(true)}
+              className="flex items-center gap-1 rounded border border-accent/50 bg-accent/10 px-2 py-1 text-xs text-accent hover:bg-accent/20 transition-colors"
+              aria-label="تسجيل الدخول / Sign In"
+              title="تسجيل الدخول / Sign In"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">دخول</span>
+            </button>
+          )}
         </div>
       </header>
     </>
@@ -270,7 +386,6 @@ export const ChartImageExport: React.FC = () => {
       const dataUrl = chartInstance.getConvertPictureUrl(true, "png");
       if (!dataUrl) return;
 
-      // Download
       const link = document.createElement("a");
       link.download = `mersadx-chart-${Date.now()}.png`;
       link.href = dataUrl;
@@ -278,14 +393,13 @@ export const ChartImageExport: React.FC = () => {
       link.click();
       document.body.removeChild(link);
 
-      // Copy to clipboard
       try {
         const blob = await (await fetch(dataUrl)).blob();
         await navigator.clipboard.write([new ClipboardItem({ [blob.type]: blob })]);
         setIsCopied(true);
         setTimeout(() => setIsCopied(false), 2000);
       } catch {
-        // clipboard may not be available
+        // clipboard optional
       }
     } catch {
       // ignore export errors
@@ -305,100 +419,310 @@ export const ChartImageExport: React.FC = () => {
 };
 
 export const Watchlist: React.FC = () => {
-  const { watchlist, addToWatchlist } = useChartStore();
+  const {
+    symbol: activeSymbol,
+    setSymbol,
+    watchlist,
+    removeFromWatchlist,
+    reorderWatchlist,
+    setSymbolSearchOpen,
+    alerts,
+    toggleAlert,
+    removeAlert,
+    setAlertsModalOpen,
+    aiHistory,
+    setAIAnalysis,
+  } = useChartStore();
+  const { tickers } = useBinanceTickers();
+  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai">("watchlist");
+  const [dragIndex, setDragIndex] = React.useState<number | null>(null);
 
-  React.useEffect(() => {
-    const symbols = watchlist.map((w) => w.symbol);
-    if (symbols.length === 0) return;
-    const wsUrl = `wss://data-stream.binance.vision/stream?streams=${symbols
-      .map((s) => s.toLowerCase() + "@miniTicker")
-      .join("/")}`;
+  const tickerMap = React.useMemo(() => {
+    const m = new Map<string, TickerView>();
+    for (const t of tickers) m.set(t.symbol, t);
+    return m;
+  }, [tickers]);
 
-    let delay = 1000;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
-
-    const connect = () => {
-      if (!active) return;
-      const ws = new WebSocket(wsUrl);
-      ws.onopen = () => { delay = 1000; };
-      ws.onmessage = (event: MessageEvent) => {
-        try {
-          const msg = JSON.parse(event.data);
-          const data = msg.data || msg;
-          if (data.s && data.c !== undefined) {
-            void data;
-          }
-        } catch {
-          // ignore
-        }
-      };
-      ws.onclose = () => {
-        if (!active) return;
-        timer = setTimeout(() => {
-          delay = Math.min(delay * 2, 30000);
-          connect();
-        }, delay);
-      };
-    };
-
-    connect();
-
-    return () => {
-      active = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, [watchlist]);
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (tab !== "watchlist" || watchlist.length === 0) return;
+    const idx = watchlist.findIndex((w) => w.symbol === activeSymbol);
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      const next = watchlist[(idx + 1) % watchlist.length];
+      setSymbol(next.symbol);
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      const prev = watchlist[(idx - 1 + watchlist.length) % watchlist.length];
+      setSymbol(prev.symbol);
+    }
+  };
 
   return (
-    <aside className="w-[300px] border-s border-border bg-surface shrink-0 flex flex-col p-2 overflow-hidden" aria-label="Watchlist">
-      <div className="flex items-center justify-between mb-2 px-1">
-        <span className="text-xs font-semibold text-muted">المراقبة / Watchlist</span>
+    <aside
+      className="hidden md:flex w-[280px] lg:w-[300px] border-s border-border bg-surface shrink-0 flex-col p-2 overflow-hidden"
+      aria-label="Watchlist"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+    >
+      <div className="flex items-center gap-1 mb-2 border-b border-border pb-1.5 text-[11px]">
         <button
-          className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center"
-          title="إضافة رمز / Add symbol"
-          onClick={() => addToWatchlist("ETHUSDT")}
+          onClick={() => setTab("watchlist")}
+          className={`flex-1 py-1 rounded font-medium transition-colors ${
+            tab === "watchlist"
+              ? "bg-accent/15 text-accent"
+              : "text-muted hover:text-text"
+          }`}
         >
-          <Plus className="w-3 h-3" />
+          المراقبة
+        </button>
+        <button
+          onClick={() => setTab("alerts")}
+          className={`flex-1 py-1 rounded font-medium transition-colors ${
+            tab === "alerts" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
+          }`}
+        >
+          التنبيهات ({alerts.length})
+        </button>
+        <button
+          onClick={() => setTab("ai")}
+          className={`flex-1 py-1 rounded font-medium transition-colors ${
+            tab === "ai" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
+          }`}
+        >
+          سجل AI
         </button>
       </div>
-      <div className="flex-1 overflow-y-auto space-y-1" role="grid" aria-label="Watchlist symbols">
-        {watchlist.map((item) => (
-          <div
-            key={item.symbol}
-            className="flex items-center justify-between px-2 py-1.5 rounded border border-transparent hover:border-border hover:bg-surface-2 cursor-pointer text-sm group select-none"
-            draggable
-            role="gridcell"
-          >
-            <span className="text-text truncate">{item.symbol}</span>
-            <span className="text-xs text-muted">--</span>
+
+      {tab === "watchlist" && (
+        <>
+          <div className="flex items-center justify-between mb-2 px-1">
+            <span className="text-xs font-semibold text-muted">الأزواج / Watchlist</span>
+            <button
+              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center"
+              title="إضافة رمز / Add symbol"
+              aria-label="Add symbol to watchlist"
+              onClick={() => setSymbolSearchOpen(true)}
+            >
+              <Plus className="w-3 h-3" />
+            </button>
           </div>
-        ))}
-      </div>
+          <div
+            className="flex-1 overflow-y-auto space-y-1"
+            role="grid"
+            aria-label="Watchlist symbols"
+          >
+            {watchlist.map((item, idx) => {
+              const t = tickerMap.get(item.symbol);
+              const isSelected = item.symbol === activeSymbol;
+              const up = (t?.priceChangePercent ?? 0) >= 0;
+              return (
+                <div
+                  key={item.symbol}
+                  draggable
+                  role="gridcell"
+                  onDragStart={() => setDragIndex(idx)}
+                  onDragOver={(e) => e.preventDefault()}
+                  onDrop={() => {
+                    if (dragIndex === null || dragIndex === idx) return;
+                    const next = watchlist.map((w) => w.symbol);
+                    const [moved] = next.splice(dragIndex, 1);
+                    next.splice(idx, 0, moved);
+                    reorderWatchlist(next);
+                    setDragIndex(null);
+                  }}
+                  onClick={() => setSymbol(item.symbol)}
+                  className={`flex items-center justify-between px-2 py-1.5 rounded border cursor-pointer text-xs group select-none transition-colors ${
+                    isSelected
+                      ? "border-accent/60 bg-accent/10"
+                      : "border-transparent hover:border-border hover:bg-surface-2"
+                  }`}
+                >
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-text font-mono font-semibold truncate">
+                      {item.symbol}
+                    </span>
+                    <span className="text-[10px] text-muted">
+                      {isDelayedSymbol(item.symbol) ? "Delayed" : "Binance"}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {t ? (
+                      <div className="flex flex-col items-end font-mono">
+                        <span className="text-text">
+                          {t.lastPrice.toFixed(t.lastPrice >= 1 ? 2 : 5)}
+                        </span>
+                        <span className={`text-[10px] ${up ? "text-up" : "text-down"}`}>
+                          {up ? "+" : ""}
+                          {t.priceChangePercent.toFixed(2)}%
+                        </span>
+                      </div>
+                    ) : (
+                      <span className="text-muted font-mono">--</span>
+                    )}
+                    {watchlist.length > 1 && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          removeFromWatchlist(item.symbol);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 w-4 h-4 rounded flex items-center justify-center text-muted hover:text-down"
+                        aria-label={`Remove ${item.symbol}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {tab === "alerts" && (
+        <div className="flex-1 flex flex-col overflow-hidden">
+          <div className="flex items-center justify-between mb-2 px-1">
+            <span className="text-xs font-semibold text-muted">التنبيهات / Alerts</span>
+            <button
+              onClick={() => setAlertsModalOpen(true)}
+              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center"
+              title="تنبيه جديد / New Alert"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+          </div>
+          <div className="flex-1 overflow-y-auto space-y-1">
+            {alerts.length === 0 ? (
+              <div className="py-8 text-center text-xs text-muted">
+                لا توجد تنبيهات / No alerts
+              </div>
+            ) : (
+              alerts.map((a) => (
+                <div
+                  key={a.id}
+                  className="flex items-center justify-between p-2 rounded border border-border/50 bg-surface-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-mono text-text font-semibold">{a.symbol}</div>
+                    <div className="text-[11px] text-muted">
+                      {a.condition} · {a.value}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => toggleAlert(a.id)}
+                      className={`px-1.5 py-0.5 rounded text-[10px] ${
+                        a.triggered
+                          ? "bg-accent/20 text-accent"
+                          : a.active
+                            ? "bg-up/15 text-up"
+                            : "bg-surface text-muted"
+                      }`}
+                    >
+                      {a.triggered ? "Triggered" : a.active ? "On" : "Off"}
+                    </button>
+                    <button
+                      onClick={() => removeAlert(a.id)}
+                      className="text-muted hover:text-down"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === "ai" && (
+        <div className="flex-1 overflow-y-auto space-y-1.5">
+          {aiHistory.length === 0 ? (
+            <div className="py-8 text-center text-xs text-muted px-2">
+              لا يوجد سجل تحليلات بعد / No AI analysis history yet
+            </div>
+          ) : (
+            aiHistory.map((item) => (
+              <button
+                key={item.id}
+                onClick={() => {
+                  setSymbol(item.symbol);
+                  setAIAnalysis(
+                    Array.isArray(item.zones_json) ? item.zones_json : [],
+                    "neutral",
+                    item.summary_ar ?? "",
+                    item.summary_en ?? ""
+                  );
+                }}
+                className="w-full text-start p-2 rounded border border-border/50 bg-surface-2 hover:border-accent/50 text-xs space-y-1"
+              >
+                <div className="flex items-center justify-between font-mono">
+                  <span className="text-text font-semibold">
+                    {item.symbol} · {item.timeframe}
+                  </span>
+                  <span className="text-[10px] uppercase text-accent">{item.school}</span>
+                </div>
+                <p className="text-[11px] text-muted line-clamp-2">
+                  {item.summary_ar || item.summary_en}
+                </p>
+              </button>
+            ))
+          )}
+        </div>
+      )}
     </aside>
   );
 };
 
-export const Footer: React.FC = () => (
-  <footer className="h-7 border-t border-border bg-surface shrink-0 flex items-center justify-between px-4 text-xs text-muted">
-    <span>MersadX &middot; Binance Vision</span>
-    <span id="mersadx-connection">● Live</span>
-  </footer>
-);
+export const Footer: React.FC = () => {
+  const { symbol, timeframe } = useChartStore();
+  return (
+    <footer className="h-7 border-t border-border bg-surface shrink-0 flex items-center justify-between px-4 text-xs text-muted">
+      <div className="flex items-center gap-3">
+        <span>MersadX &middot; Binance Vision</span>
+        <span className="hidden sm:inline font-mono">
+          {symbol} ({timeframe})
+        </span>
+      </div>
+      <div className="flex items-center gap-3">
+        <Link href="/markets" className="hover:text-text hidden sm:inline">
+          الأسواق
+        </Link>
+        <Link href="/screener" className="hover:text-text hidden sm:inline">
+          الفرص
+        </Link>
+        <Link href="/heatmap" className="hover:text-text hidden sm:inline">
+          الحرارة
+        </Link>
+        <span id="mersadx-connection" className="text-up">
+          ● Live
+        </span>
+      </div>
+    </footer>
+  );
+};
 
 export const MobileNav: React.FC = () => (
-  <nav className="h-14 border-t border-border bg-surface flex items-center justify-around px-2 md:hidden">
-    <button className="flex flex-col items-center gap-1 text-accent" aria-label="Chart">
+  <nav className="h-14 border-t border-border bg-surface flex items-center justify-around px-2 md:hidden shrink-0">
+    <Link href="/chart" className="flex flex-col items-center gap-1 text-accent" aria-label="Chart">
       <PanelLeft className="w-5 h-5" />
       <span className="text-[10px]">Chart</span>
-    </button>
-    <button className="flex flex-col items-center gap-1 text-muted" aria-label="Screener">
+    </Link>
+    <Link href="/markets" className="flex flex-col items-center gap-1 text-muted hover:text-text" aria-label="Markets">
+      <TrendingUp className="w-5 h-5" />
+      <span className="text-[10px]">Markets</span>
+    </Link>
+    <Link href="/screener" className="flex flex-col items-center gap-1 text-muted hover:text-text" aria-label="Screener">
       <Layout className="w-5 h-5" />
       <span className="text-[10px]">Screener</span>
-    </button>
-    <button className="flex flex-col items-center gap-1 text-muted" aria-label="Markets">
-      <MessageCircle className="w-5 h-5" />
-      <span className="text-[10px]">Markets</span>
-    </button>
+    </Link>
+    <Link href="/heatmap" className="flex flex-col items-center gap-1 text-muted hover:text-text" aria-label="Heatmap">
+      <Grid2X2 className="w-5 h-5" />
+      <span className="text-[10px]">Heatmap</span>
+    </Link>
+    <Link href="/ai" className="flex flex-col items-center gap-1 text-muted hover:text-text" aria-label="AI">
+      <BarChart3 className="w-5 h-5" />
+      <span className="text-[10px]">AI</span>
+    </Link>
   </nav>
 );

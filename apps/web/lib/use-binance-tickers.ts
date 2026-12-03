@@ -12,7 +12,7 @@ import {
 } from "@mersadx/shared";
 
 const TICKER_QUERY_KEY = ["binance", "tickers"];
-const POLL_INTERVAL = 5000;
+const POLL_INTERVAL = 10000;
 
 function connectTickerWs(
   url: string,
@@ -77,7 +77,7 @@ export function useBinanceTickers() {
       return filterUSDT(raw).map(toTickerView);
     },
     refetchInterval: POLL_INTERVAL,
-    staleTime: 0,
+    staleTime: 2000,
   });
 
   // Latest WS price updates keyed by symbol
@@ -92,31 +92,42 @@ export function useBinanceTickers() {
     });
   }, [restData]);
 
-  // WebSocket live updates for all miniTickers with auto-reconnect
+  // WebSocket live updates for !miniTicker@arr with auto-reconnect
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const cleanup = connectTickerWs(
-      allMiniTickerWsUrl(),
-      (arr: any[]) => {
-        for (const item of arr) {
-          const symbol = item.s;
-          if (!symbol || !symbol.endsWith("USDT")) continue;
-          wsPricesRef.current.set(symbol, {
-            lastPrice: Number(item.c),
-            priceChange: Number(item.P ?? 0),
-            priceChangePercent: Number(item.P ?? 0),
-          });
-        }
-        queryClient.setQueryData<TickerView[]>(TICKER_QUERY_KEY, (old) => {
-          if (!old) return old;
-          return old.map((t) => {
-            const ws = wsPricesRef.current.get(t.symbol);
-            if (!ws) return t;
-            return { ...t, ...ws };
-          });
-        });
+    const cleanup = connectTickerWs(allMiniTickerWsUrl(), (arr: any) => {
+      if (!Array.isArray(arr)) return;
+      for (const item of arr) {
+        const symbol = item?.s;
+        if (!symbol || !symbol.endsWith("USDT")) continue;
+        const close = Number(item.c);
+        const open = Number(item.o);
+        if (!Number.isFinite(close)) continue;
+        const priceChange = Number.isFinite(open) && open > 0 ? close - open : undefined;
+        const priceChangePercent =
+          Number.isFinite(open) && open > 0 ? ((close - open) / open) * 100 : undefined;
+
+        const patch: Partial<TickerView> = {
+          lastPrice: close,
+        };
+        if (priceChange !== undefined) patch.priceChange = priceChange;
+        if (priceChangePercent !== undefined) patch.priceChangePercent = priceChangePercent;
+        if (item.h !== undefined) patch.highPrice = Number(item.h);
+        if (item.l !== undefined) patch.lowPrice = Number(item.l);
+        if (item.v !== undefined) patch.volume = Number(item.v);
+        if (item.q !== undefined) patch.quoteVolume = Number(item.q);
+
+        wsPricesRef.current.set(symbol, patch);
       }
-    );
+      queryClient.setQueryData<TickerView[]>(TICKER_QUERY_KEY, (old) => {
+        if (!old) return old;
+        return old.map((t) => {
+          const ws = wsPricesRef.current.get(t.symbol);
+          if (!ws) return t;
+          return { ...t, ...ws };
+        });
+      });
+    });
     return cleanup;
   }, [queryClient]);
 

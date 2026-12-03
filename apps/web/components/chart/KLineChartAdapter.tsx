@@ -9,32 +9,54 @@ import {
   type Kline,
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
+import { fetchMarketOhlcv, marketCandleToKline } from "@/lib/market-data";
+import { useChartStore, type ChartType, type DrawingTool } from "@/lib/store";
 import {
-  fetchMarketOhlcv,
-  marketCandleToKline,
-} from "@/lib/market-data";
-import type { ChartType } from "@/lib/store";
+  ensureCustomChartRegistrations,
+  resolveIndicatorRegistration,
+} from "@/lib/chart-indicators";
 
-const CHART_ID = "mersadx-chart";
+const PRIMARY_CHART_ID = "mersadx-chart";
 
 type KLineChartAdapterProps = {
   symbol: string;
   interval: string;
   chartType: ChartType;
-  height?: number;
-  width?: number;
+  height?: number | string;
+  width?: number | string;
+  paneId?: string;
+  isPrimary?: boolean;
   onChartReady?: (chart: any) => void;
 };
 
-type CandleType = "candle_solid" | "candle_stroke" | "candle_up_stroke" | "candle_down_stroke" | "ohlc" | "area";
+type CandleType =
+  | "candle_solid"
+  | "candle_stroke"
+  | "candle_up_stroke"
+  | "candle_down_stroke"
+  | "ohlc"
+  | "area";
 
 const CANDLE_TYPE_MAP: Record<ChartType, CandleType> = {
-  "candles": "candle_solid",
+  candles: "candle_solid",
   "hollow-candles": "candle_stroke",
-  "ohlc": "ohlc",
-  "area": "area",
-  "line": "candle_solid",
+  ohlc: "ohlc",
+  area: "area",
+  line: "area",
   "heikin-ashi": "candle_solid",
+};
+
+const TOOL_TO_OVERLAY: Partial<Record<DrawingTool, string>> = {
+  trendline: "segment",
+  "horizontal-ray": "horizontalRayLine",
+  "vertical-ray": "verticalRayLine",
+  "parallel-channel": "parallelStraightLine",
+  "fib-retracement": "fibonacciLine",
+  "elliott-wave": "elliottWave",
+  brush: "brush",
+  text: "simpleAnnotation",
+  "price-range": "priceRange",
+  "long-short": "longShortPosition",
 };
 
 function toHeikinAshi(klines: Kline[]): Kline[] {
@@ -77,7 +99,7 @@ function toChartData(klines: Kline[]) {
 function connectWithBackoff(
   url: string,
   onMessage: (data: any) => void,
-  onClose: () => void,
+  onStatus: (status: "connected" | "reconnecting") => void,
   maxDelayMs = 30000
 ) {
   let ws: WebSocket | null = null;
@@ -91,6 +113,7 @@ function connectWithBackoff(
 
     ws.onopen = () => {
       delay = 1000;
+      onStatus("connected");
     };
 
     ws.onmessage = (event: MessageEvent) => {
@@ -103,7 +126,7 @@ function connectWithBackoff(
 
     ws.onclose = () => {
       ws = null;
-      onClose();
+      onStatus("reconnecting");
       if (!active) return;
       reconnectTimer = setTimeout(() => {
         delay = Math.min(delay * 2, maxDelayMs);
@@ -112,7 +135,7 @@ function connectWithBackoff(
     };
 
     ws.onerror = () => {
-      // silent; onclose will trigger reconnect
+      // onclose triggers reconnect
     };
   };
 
@@ -125,26 +148,136 @@ function connectWithBackoff(
   };
 }
 
+function buildChartStyles(chartType: ChartType, theme: "dark" | "light", legendVisible: boolean) {
+  const isDark = theme === "dark";
+  const textColor = isDark ? "#8a8a90" : "#6b6b70";
+  const lineColor = isDark ? "#2a2a2e" : "#d4d4d8";
+  const bgSurface = isDark ? "#131315" : "#ffffff";
+
+  return {
+    grid: {
+      show: true,
+      horizontal: { color: lineColor },
+      vertical: { color: lineColor },
+    },
+    candle: {
+      type: CANDLE_TYPE_MAP[chartType],
+      area:
+        chartType === "line"
+          ? {
+              lineSize: 2,
+              lineColor: "#7c3aed",
+              value: "close",
+              smooth: false,
+              backgroundColor: [
+                { offset: 0, color: "rgba(124, 58, 237, 0)" },
+                { offset: 1, color: "rgba(124, 58, 237, 0)" },
+              ],
+            }
+          : {
+              lineSize: 2,
+              lineColor: "#7c3aed",
+              value: "close",
+              smooth: false,
+              backgroundColor: [
+                { offset: 0, color: "rgba(124, 58, 237, 0.28)" },
+                { offset: 1, color: "rgba(124, 58, 237, 0.02)" },
+              ],
+            },
+      tooltip: {
+        showRule: legendVisible ? "always" : "none",
+        title: { color: textColor },
+        legend: { color: textColor },
+      },
+      priceMark: {
+        high: { color: textColor },
+        low: { color: textColor },
+      },
+    },
+    indicator: {
+      tooltip: {
+        showRule: legendVisible ? "always" : "none",
+        title: { color: textColor },
+        legend: { color: textColor },
+      },
+    },
+    xAxis: {
+      axisLine: { color: lineColor },
+      tickLine: { color: lineColor },
+      tickText: { color: textColor },
+    },
+    yAxis: {
+      axisLine: { color: lineColor },
+      tickLine: { color: lineColor },
+      tickText: { color: textColor },
+    },
+    separator: { color: lineColor },
+    crosshair: {
+      horizontal: {
+        line: { color: textColor },
+        text: { backgroundColor: bgSurface, color: isDark ? "#eaeaea" : "#111113" },
+      },
+      vertical: {
+        line: { color: textColor },
+        text: { backgroundColor: bgSurface, color: isDark ? "#eaeaea" : "#111113" },
+      },
+    },
+  };
+}
+
 export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   symbol,
   interval,
   chartType,
-  height = 600,
-  width,
+  height = "100%",
+  width = "100%",
+  paneId = PRIMARY_CHART_ID,
+  isPrimary = true,
   onChartReady,
 }) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const chartRef = React.useRef<any>(null);
   const disposeRef = React.useRef<(() => void) | null>(null);
+  const [chartReadyTick, setChartReadyTick] = React.useState(0);
+  const allKlinesRef = React.useRef<Kline[]>([]);
+  const activeDrawIdRef = React.useRef<string | null>(null);
+  const renderedIndMapRef = React.useRef<Map<string, string>>(new Map());
+  const renderedScriptMapRef = React.useRef<Map<string, string>>(new Map());
+  const renderedCompareMapRef = React.useRef<Map<string, string>>(new Map());
 
+  const {
+    theme,
+    legendVisible,
+    activeIndicators,
+    indicatorDefs,
+    customScripts,
+    compareSymbols,
+    aiZones,
+    drawings,
+    drawingsVisible,
+    selectedTool,
+    setSelectedTool,
+    addDrawing,
+    magnetEnabled,
+    replayMode,
+    replayVisibleCount,
+    chartActionsRef,
+  } = useChartStore();
+
+  // Initialize / re-initialize chart when symbol, interval, or replayMode changes
   React.useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
 
     let chart: any = null;
     let disposed = false;
+    let resizeObs: ResizeObserver | null = null;
+    const indMap = renderedIndMapRef.current;
+    const scriptMap = renderedScriptMapRef.current;
+    const cmpMap = renderedCompareMapRef.current;
 
     (async () => {
+      await ensureCustomChartRegistrations();
       const { init, dispose } = await import("klinecharts");
       if (disposed) return;
 
@@ -162,15 +295,45 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             position: "right",
           },
         },
+        styles: buildChartStyles(chartType, theme, legendVisible) as any,
       });
       if (!chart) return;
 
-      // Expose chart instance on DOM element for image export
       (el as any).__chartInstance = chart;
-
       chartRef.current = chart;
+      indMap.clear();
+      scriptMap.clear();
+      cmpMap.clear();
 
-      const periodMap: Record<string, { type: "minute" | "hour" | "day" | "week" | "month"; span: number }> = {
+      if (isPrimary) {
+        chartActionsRef.current = {
+          zoomIn: () => chart.zoomAtCoordinate(1.2),
+          zoomOut: () => chart.zoomAtCoordinate(0.8),
+          scrollLeft: () => chart.scrollByDistance(120),
+          scrollRight: () => chart.scrollByDistance(-120),
+          resetView: () => chart.scrollToRealTime(200),
+          clearOverlays: () => chart.removeOverlay({ groupId: "user-drawings" }),
+          exportImage: () => {
+            try {
+              const url = chart.getConvertPictureUrl(true, "png");
+              if (!url) return;
+              const link = document.createElement("a");
+              link.download = `mersadx-${symbol}-${interval}-${Date.now()}.png`;
+              link.href = url;
+              document.body.appendChild(link);
+              link.click();
+              document.body.removeChild(link);
+            } catch {
+              // ignore
+            }
+          },
+        };
+      }
+
+      const periodMap: Record<
+        string,
+        { type: "minute" | "hour" | "day" | "week" | "month"; span: number }
+      > = {
         "1m": { type: "minute", span: 1 },
         "3m": { type: "minute", span: 3 },
         "5m": { type: "minute", span: 5 },
@@ -207,53 +370,65 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           : fetchKlines(symbol, interval, 500);
       };
 
-      chart.setSymbol({ pricePrecision: 2, volumePrecision: 8 } as any);
+      const precision = delayed || symbol.endsWith("=X") ? 4 : 2;
+      chart.setSymbol({ ticker: symbol, pricePrecision: precision, volumePrecision: 4 } as any);
       chart.setPeriod(period);
 
-      const candleType = CANDLE_TYPE_MAP[chartType];
-      chart.store.setStyles({
-        candle: {
-          type: candleType,
-        } as any,
-      });
+      const connEl = document.getElementById("mersadx-connection");
+      if (connEl && delayed) connEl.textContent = "● Delayed";
 
       chart.setDataLoader({
         getBars: async (params: any) => {
           const { type, timestamp, callback } = params;
           try {
-            let klines: Kline[];
             if (type === "init") {
-              klines = await loadKlines();
-            } else if (type === "backward") {
-              const endTime = timestamp ? timestamp - 1 : undefined;
-              klines = await loadKlines(endTime);
-              callback(toChartData(chartType === "heikin-ashi" ? toHeikinAshi(klines) : klines), { backward: true });
-              return;
+              const klines = await loadKlines();
+              allKlinesRef.current = klines;
+              const slice = replayMode
+                ? klines.slice(0, Math.min(klines.length, Math.max(10, replayVisibleCount)))
+                : klines;
+              const formatted = toChartData(
+                chartType === "heikin-ashi" ? toHeikinAshi(slice) : slice
+              );
+              callback(formatted, {
+                forward: !delayed && !replayMode && klines.length >= 500,
+                backward: false,
+              });
+              setChartReadyTick((n) => n + 1);
             } else if (type === "forward") {
-              klines = await loadKlines();
+              // In klinecharts v10, `forward` loads older history before dataList[0]
+              if (delayed || replayMode) {
+                callback([], { forward: false });
+                return;
+              }
+              const endTime = timestamp ? timestamp - 1 : undefined;
+              const klines = await loadKlines(endTime);
+              if (klines.length > 0) {
+                allKlinesRef.current = [...klines, ...allKlinesRef.current];
+              }
+              const formatted = toChartData(
+                chartType === "heikin-ashi" ? toHeikinAshi(klines) : klines
+              );
+              callback(formatted, { forward: klines.length >= 500 });
             } else {
-              callback([]);
-              return;
+              callback([], { backward: false });
             }
-            callback(toChartData(chartType === "heikin-ashi" ? toHeikinAshi(klines) : klines));
           } catch {
-            callback([]);
+            callback([], { forward: false, backward: false });
           }
         },
         subscribeBar: (params: any) => {
-          // Delayed (non-crypto) symbols have no live stream — the chart simply
-          // shows the cached snapshot served by the market proxy.
-          if (delayed) return;
+          if (delayed || replayMode) return;
           const { callback } = params;
           const wsUrl = klineWsUrl(symbol, interval);
 
           const cleanup = connectWithBackoff(
             wsUrl,
             (msg: any) => {
-              const k = msg.k;
-              if (!k || !k.x) return;
+              const k = msg?.k;
+              if (!k) return;
               const tick = {
-                timestamp: k.t,
+                timestamp: Number(k.t),
                 open: Number(k.o),
                 high: Number(k.h),
                 low: Number(k.l),
@@ -262,8 +437,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               };
               callback(tick);
             },
-            () => {
-              // WS closed; chart will show stale data until reconnect
+            (status) => {
+              const elConn = document.getElementById("mersadx-connection");
+              if (elConn) {
+                elConn.textContent = status === "connected" ? "● Live" : "◌ Reconnecting";
+              }
             }
           );
 
@@ -275,14 +453,22 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         },
       });
 
-      chart.resize();
-      chart.scrollToRealTime();
+      if (typeof ResizeObserver !== "undefined") {
+        resizeObs = new ResizeObserver(() => {
+          chartRef.current?.resize();
+        });
+        resizeObs.observe(el);
+      }
 
+      chart.resize();
       onChartReady?.(chart);
+      setChartReadyTick((n) => n + 1);
     })();
 
     return () => {
       disposed = true;
+      resizeObs?.disconnect();
+      if (isPrimary) chartActionsRef.current = null;
       if (chart) {
         try {
           disposeRef.current?.();
@@ -291,25 +477,295 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
       chartRef.current = null;
+      indMap.clear();
+      scriptMap.clear();
+      cmpMap.clear();
     };
-  }, [symbol, interval, chartType, height, width, onChartReady]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [symbol, interval, replayMode, isPrimary]);
 
+  // Replay stepping: update visible bars slice without re-creating chart
   React.useEffect(() => {
-    if (chartRef.current) {
-      const candleType = CANDLE_TYPE_MAP[chartType];
-      chartRef.current.store.setStyles({
-        candle: {
-          type: candleType,
-        } as any,
+    const chart = chartRef.current;
+    if (!chart || !replayMode || allKlinesRef.current.length === 0) return;
+    const slice = allKlinesRef.current.slice(
+      0,
+      Math.min(allKlinesRef.current.length, Math.max(10, replayVisibleCount))
+    );
+    const formatted = toChartData(
+      chartType === "heikin-ashi" ? toHeikinAshi(slice) : slice
+    );
+    chart.setDataLoader({
+      getBars: ({ type, callback }: any) => {
+        if (type === "init") callback(formatted, { forward: false, backward: false });
+        else callback([]);
+      },
+    });
+  }, [replayMode, replayVisibleCount, chartType]);
+
+  // Update chart styles when chartType, theme, or legendVisible changes
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.setStyles(buildChartStyles(chartType, theme, legendVisible) as any);
+  }, [chartType, theme, legendVisible, chartReadyTick]);
+
+  // Sync active indicators onto the chart
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+
+    const visibleActive = activeIndicators.filter((i) => i.visible);
+    const wantedIds = new Set(visibleActive.map((i) => i.id));
+
+    // Remove indicators no longer active or hidden
+    for (const [storeId, kcId] of renderedIndMapRef.current.entries()) {
+      if (!wantedIds.has(storeId)) {
+        chart.removeIndicator({ id: kcId });
+        renderedIndMapRef.current.delete(storeId);
+      }
+    }
+
+    // Create or update active visible indicators
+    for (const inst of visibleActive) {
+      const def = indicatorDefs.find((d) => d.id === inst.defId);
+      const reg = resolveIndicatorRegistration(inst.defId);
+      const calcParams = (def?.params ?? [])
+        .filter((p) => p.type === "number")
+        .map((p) => Number(inst.params[p.key] ?? p.default));
+
+      const styles = inst.color
+        ? { lines: [{ color: inst.color }] }
+        : undefined;
+
+      const existingKcId = renderedIndMapRef.current.get(inst.id);
+      if (existingKcId) {
+        chart.overrideIndicator({
+          id: existingKcId,
+          name: reg.kcName,
+          calcParams,
+          ...(styles ? { styles } : {}),
+        });
+      } else {
+        const createdId = chart.createIndicator(
+          {
+            id: `ind_${inst.id}`,
+            name: reg.kcName,
+            paneId: inst.panel === "price" ? "candle_pane" : `pane_${inst.id}`,
+            calcParams,
+            ...(styles ? { styles } : {}),
+          },
+          true
+        );
+        if (createdId) {
+          renderedIndMapRef.current.set(inst.id, createdId);
+        }
+      }
+    }
+  }, [activeIndicators, indicatorDefs, chartReadyTick]);
+
+  // Sync Custom Scripts from ScriptEditor onto the chart
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+
+    const visibleScripts = customScripts.filter((s) => s.visible);
+    const wanted = new Set(visibleScripts.map((s) => s.id));
+
+    for (const [sId, kcId] of renderedScriptMapRef.current.entries()) {
+      if (!wanted.has(sId)) {
+        chart.removeIndicator({ id: kcId });
+        renderedScriptMapRef.current.delete(sId);
+      }
+    }
+
+    chart.removeOverlay({ groupId: "script-markers" });
+
+    for (const s of visibleScripts) {
+      if (!renderedScriptMapRef.current.has(s.id)) {
+        const createdId = chart.createIndicator(
+          {
+            id: `scr_${s.id}`,
+            name: "MX_CUSTOM_SCRIPT",
+            shortName: s.title || "SCRIPT",
+            paneId: s.overlay ? "candle_pane" : `pane_scr_${s.id}`,
+            extendData: { series: s.result.series },
+          },
+          true
+        );
+        if (createdId) {
+          renderedScriptMapRef.current.set(s.id, createdId);
+        }
+      }
+
+      for (const m of s.result.markers ?? []) {
+        chart.createOverlay({
+          name: "simpleTag",
+          groupId: "script-markers",
+          lock: true,
+          points: [{ timestamp: m.time, value: m.price }],
+          extendData: m.symbol,
+        });
+      }
+    }
+  }, [customScripts, chartReadyTick]);
+
+  // Sync Compare Symbols onto the chart
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+
+    const wanted = new Set(compareSymbols);
+    for (const [sym, kcId] of renderedCompareMapRef.current.entries()) {
+      if (!wanted.has(sym)) {
+        chart.removeIndicator({ id: kcId });
+        renderedCompareMapRef.current.delete(sym);
+      }
+    }
+
+    const palette = ["#f59e0b", "#06b6d4", "#ec4899"];
+    compareSymbols.forEach((cmpSym, idx) => {
+      if (renderedCompareMapRef.current.has(cmpSym)) return;
+      (async () => {
+        try {
+          const delayed = isDelayedSymbol(cmpSym);
+          const klines = delayed
+            ? (
+                await fetchMarketOhlcv(
+                  cmpSym,
+                  interval,
+                  detectAssetClass(cmpSym) as NonCryptoAssetClass
+                )
+              ).map(marketCandleToKline)
+            : await fetchKlines(cmpSym, interval, 500);
+          if (!chartRef.current) return;
+          const pointsByTime: Record<number, number> = {};
+          for (const k of klines) {
+            pointsByTime[k.openTime] = k.close;
+          }
+          const createdId = chartRef.current.createIndicator(
+            {
+              id: `cmp_${cmpSym}`,
+              name: "MX_COMPARE",
+              shortName: `${cmpSym} %`,
+              paneId: "pane_compare",
+              extendData: { symbol: cmpSym, color: palette[idx % palette.length], pointsByTime },
+              styles: { lines: [{ color: palette[idx % palette.length] }] },
+            },
+            true
+          );
+          if (createdId) {
+            renderedCompareMapRef.current.set(cmpSym, createdId);
+          }
+        } catch {
+          // ignore compare symbol failure
+        }
+      })();
+    });
+  }, [compareSymbols, interval, chartReadyTick]);
+
+  // Sync AI Analysis Zones onto the chart
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.removeOverlay({ groupId: "ai-zones" });
+    if (aiZones.length === 0) return;
+
+    aiZones.forEach((z) => {
+      chart.createOverlay({
+        name: "aiZone",
+        groupId: "ai-zones",
+        lock: true,
+        points: [
+          { timestamp: z.time_start, value: z.price_high },
+          { timestamp: z.time_end, value: z.price_low },
+        ],
+        extendData: z,
+      });
+    });
+  }, [aiZones, chartReadyTick]);
+
+  // Sync persisted Drawings onto the chart
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.removeOverlay({ groupId: "user-drawings" });
+    if (!drawingsVisible) return;
+
+    for (const d of drawings) {
+      if (!d.visible) continue;
+      const overlayName = TOOL_TO_OVERLAY[d.tool];
+      if (!overlayName || !Array.isArray(d.points) || d.points.length === 0) continue;
+      if (typeof d.points[0] === "number") continue;
+      chart.createOverlay({
+        id: d.id,
+        name: overlayName,
+        groupId: "user-drawings",
+        points: d.points as Array<{ timestamp: number; value: number }>,
+        styles: {
+          line: { color: d.color || "#7c3aed" },
+        },
       });
     }
-  }, [chartType]);
+  }, [drawings, drawingsVisible, chartReadyTick]);
+
+  // Start interactive drawing when user selects a drawing tool
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || !isPrimary) return;
+
+    if (activeDrawIdRef.current) {
+      chart.removeOverlay({ id: activeDrawIdRef.current });
+      activeDrawIdRef.current = null;
+    }
+
+    if (!selectedTool || selectedTool === "crosshair" || selectedTool === "magnet") {
+      return;
+    }
+
+    const overlayName = TOOL_TO_OVERLAY[selectedTool];
+    if (!overlayName) return;
+
+    const draftId = `draft-${Date.now()}`;
+    const created = chart.createOverlay({
+      name: overlayName,
+      id: draftId,
+      groupId: "draft-drawing",
+      mode: magnetEnabled ? "weak_magnet" : "normal",
+      onDrawEnd: (event: any) => {
+        activeDrawIdRef.current = null;
+        const pts = (event?.overlay?.points ?? []).map((p: any) => ({
+          timestamp: Number(p.timestamp),
+          value: Number(p.value),
+          dataIndex: p.dataIndex,
+        }));
+        chart.removeOverlay({ id: draftId });
+        if (pts.length > 0) {
+          addDrawing({
+            id:
+              typeof crypto !== "undefined" && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `draw-${Date.now()}`,
+            tool: selectedTool,
+            points: pts,
+            color: "#7c3aed",
+            visible: true,
+          });
+        }
+        setSelectedTool(null);
+      },
+    });
+    if (typeof created === "string") {
+      activeDrawIdRef.current = created;
+    }
+  }, [selectedTool, magnetEnabled, isPrimary, addDrawing, setSelectedTool]);
 
   return (
     <div
       ref={containerRef}
-      id={CHART_ID}
-      style={{ width: width ?? "100%", height }}
+      id={paneId}
+      className="w-full h-full"
+      style={{ width, height }}
       dir="ltr"
     />
   );

@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useChartStore } from "@/lib/store";
 import type { Alert, AlertCondition } from "@/lib/store";
-import { X, Bell, Trash2, ToggleLeft, ToggleRight, Play, Circle } from "lucide-react";
+import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle } from "lucide-react";
 
 const CONDITION_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر أعلى من", en: "Price above" },
@@ -14,6 +14,7 @@ const CONDITION_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
 
 export const AlertsModal: React.FC = () => {
   const {
+    symbol: activeSymbol,
     alerts,
     addAlert,
     removeAlert,
@@ -25,30 +26,31 @@ export const AlertsModal: React.FC = () => {
     setPrefillSymbol,
   } = useChartStore();
 
-  const [open, setOpen] = React.useState(false);
-  const [symbol, setSymbol] = React.useState("");
+  const [symbol, setSymbol] = React.useState(activeSymbol);
   const [condition, setCondition] = React.useState<AlertCondition>("priceAbove");
   const [value, setValue] = React.useState("");
   const [editingId, setEditingId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    setOpen(alertsModalOpen);
-  }, [alertsModalOpen]);
-
-  React.useEffect(() => {
     if (prefillSymbol) {
       setSymbol(prefillSymbol);
       setPrefillSymbol(null);
-      setOpen(true);
+      setAlertsModalOpen(true);
     }
-  }, [prefillSymbol, setPrefillSymbol]);
+  }, [prefillSymbol, setPrefillSymbol, setAlertsModalOpen]);
+
+  React.useEffect(() => {
+    if (alertsModalOpen && !editingId && !symbol) {
+      setSymbol(activeSymbol);
+    }
+  }, [alertsModalOpen, editingId, symbol, activeSymbol]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const num = Number(value);
-    if (!symbol || !num || isNaN(num)) return;
+    if (!symbol.trim() || !Number.isFinite(num) || value === "") return;
     const alert: Omit<Alert, "id" | "createdAt" | "triggered"> = {
-      symbol: symbol.toUpperCase(),
+      symbol: symbol.trim().toUpperCase(),
       condition,
       value: num,
       active: true,
@@ -59,12 +61,9 @@ export const AlertsModal: React.FC = () => {
     } else {
       addAlert(alert);
     }
-    setSymbol("");
+    setSymbol(activeSymbol);
     setValue("");
     setCondition("priceAbove");
-    setOpen(false);
-    setAlertsModalOpen(false);
-    setPrefillSymbol(null);
   };
 
   const handleEdit = (a: Alert) => {
@@ -72,153 +71,157 @@ export const AlertsModal: React.FC = () => {
     setCondition(a.condition);
     setValue(String(a.value));
     setEditingId(a.id);
-    setOpen(true);
     setAlertsModalOpen(true);
   };
 
+  if (!alertsModalOpen) return null;
+
   return (
-    <>
-      <button
-        className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-        onClick={() => setOpen(true)}
-        title="تنبيهات / Alerts"
-        aria-label="Open alerts"
-      >
-        <Bell className="w-4 h-4" />
-      </button>
+    <div className="fixed inset-0 z-[105] flex items-center justify-center p-4" aria-label="Alerts Modal">
+      <div
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        onClick={() => setAlertsModalOpen(false)}
+      />
 
-      {!open ? null : (
-        <div className="fixed inset-0 z-50 flex flex-col" aria-label="Alerts Modal">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => { setOpen(false); setAlertsModalOpen(false); }} />
+      <div className="relative z-10 flex flex-col max-h-[85vh] w-full max-w-2xl bg-surface border border-border rounded-xl shadow-2xl overflow-hidden">
+        <header className="h-12 border-b border-border bg-surface/95 backdrop-blur flex items-center justify-between px-4 shrink-0">
+          <span className="font-bold text-text">تنبيهات السعر / Price Alerts</span>
+          <button
+            className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+            onClick={() => setAlertsModalOpen(false)}
+            title="إغلاق / Close"
+            aria-label="Close alerts"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </header>
 
-          <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-2xl mx-auto bg-surface border border-border rounded-xl shadow-2xl m-4">
-            <header className="h-12 border-b border-border bg-surface/95 backdrop-blur flex items-center justify-between px-4 shrink-0 sticky top-0 z-10">
-              <span className="font-bold text-text">تنبيهات / Alerts</span>
-              <button
-                className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-                onClick={() => { setOpen(false); setAlertsModalOpen(false); }}
-                title="إغلاق / Close"
-                aria-label="Close alerts"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </header>
-
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
-              <form onSubmit={handleSubmit} className="space-y-3">
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                  <div>
-                    <label className="text-xs text-muted block mb-1">الرمز / Symbol</label>
-                    <input
-                      className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
-                      placeholder="BTCUSDT"
-                      value={symbol}
-                      onChange={(e) => setSymbol(e.target.value)}
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs text-muted block mb-1">الشرط / Condition</label>
-                    <select
-                      className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
-                      value={condition}
-                      onChange={(e) => setCondition(e.target.value as AlertCondition)}
-                    >
-                      {Object.entries(CONDITION_LABELS).map(([key, label]) => (
-                        <option key={key} value={key}>
-                          {label.ar} / {label.en}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="text-xs text-muted block mb-1">القيمة / Value</label>
-                    <input
-                      type="number"
-                      className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
-                      placeholder="0"
-                      value={value}
-                      onChange={(e) => setValue(e.target.value)}
-                    />
-                  </div>
-                  <div className="flex items-end">
-                    <button
-                      className="w-full py-1.5 px-3 rounded bg-accent text-white text-sm font-medium"
-                      type="submit"
-                    >
-                      {editingId ? "تعديل / Edit" : "إضافة / Add"}
-                    </button>
-                  </div>
-                </div>
-              </form>
-
-              {alerts.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-12 text-muted">
-                  <Circle className="w-8 h-8 text-border mb-2" />
-                  <span>لا توجد تنبيهات / No alerts</span>
-                </div>
-              ) : (
-                <div className="space-y-1">
-                  {alerts.map((a) => {
-                    const isTriggered = a.triggered;
-                    const isActive = a.active;
-                    return (
-                      <div
-                        key={a.id}
-                        className={`flex items-center justify-between px-3 py-2 rounded border border-transparent ${isTriggered ? "bg-border/50 border-accent/50" : "hover:bg-surface-2 hover:border-border"}`}
-                      >
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className={`font-medium text-text truncate ${isTriggered ? "text-accent" : ""}`}>
-                              {a.symbol}
-                            </span>
-                            {isTriggered && (
-                              <span className="text-[10px] text-accent bg-accent/10 px-1.5 py-0.5 rounded">
-                                تم التفعيل / Triggered
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center gap-1 text-xs text-muted">
-                            <span>{CONDITION_LABELS[a.condition].ar}</span>
-                            <span className="font-mono">{a.value}</span>
-                            <span>·</span>
-                            <span>{isActive ? "فعال / Active" : "معطل / Inactive"}</span>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <button
-                            className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-                            onClick={() => toggleAlert(a.id)}
-                            title={isActive ? "إيقاف / Disable" : "تفعيل / Enable"}
-                            aria-label={isActive ? "Disable alert" : "Enable alert"}
-                          >
-                            {isActive ? <ToggleRight className="w-3 h-3" /> : <ToggleLeft className="w-3 h-3" />}
-                          </button>
-                          <button
-                            className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-                            onClick={() => handleEdit(a)}
-                            title="تعديل / Edit"
-                            aria-label="Edit alert"
-                          >
-                            <Play className="w-3 h-3" />
-                          </button>
-                          <button
-                            className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-down"
-                            onClick={() => removeAlert(a.id)}
-                            title="حذف / Delete"
-                            aria-label="Delete alert"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+              <div>
+                <label className="text-xs text-muted block mb-1">الرمز / Symbol</label>
+                <input
+                  className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
+                  placeholder="BTCUSDT"
+                  value={symbol}
+                  onChange={(e) => setSymbol(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-xs text-muted block mb-1">الشرط / Condition</label>
+                <select
+                  className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
+                  value={condition}
+                  onChange={(e) => setCondition(e.target.value as AlertCondition)}
+                >
+                  {Object.entries(CONDITION_LABELS).map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label.ar} / {label.en}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="text-xs text-muted block mb-1">القيمة / Value</label>
+                <input
+                  type="number"
+                  step="any"
+                  className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
+                  placeholder="95000"
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                />
+              </div>
+              <div className="flex items-end">
+                <button
+                  className="w-full py-1.5 px-3 rounded bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
+                  type="submit"
+                >
+                  {editingId ? "حفظ / Save" : "إضافة / Add"}
+                </button>
+              </div>
             </div>
-          </div>
+          </form>
+
+          {alerts.length === 0 ? (
+            <div className="flex flex-col items-center justify-center py-12 text-muted">
+              <Circle className="w-8 h-8 text-border mb-2" />
+              <span>لا توجد تنبيهات / No alerts</span>
+            </div>
+          ) : (
+            <div className="space-y-1">
+              {alerts.map((a) => {
+                const isTriggered = a.triggered;
+                const isActive = a.active;
+                return (
+                  <div
+                    key={a.id}
+                    className={`flex items-center justify-between px-3 py-2 rounded border ${
+                      isTriggered
+                        ? "bg-accent/10 border-accent/50"
+                        : "border-transparent hover:bg-surface-2 hover:border-border"
+                    }`}
+                  >
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span
+                          className={`font-medium font-mono truncate ${
+                            isTriggered ? "text-accent" : "text-text"
+                          }`}
+                        >
+                          {a.symbol}
+                        </span>
+                        {isTriggered && (
+                          <span className="text-[10px] text-accent bg-accent/10 px-1.5 py-0.5 rounded">
+                            تم التفعيل / Triggered
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-1 text-xs text-muted">
+                        <span>{CONDITION_LABELS[a.condition].ar}</span>
+                        <span className="font-mono">{a.value}</span>
+                        <span>·</span>
+                        <span>{isActive ? "فعال / Active" : "معطل / Paused"}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+                        onClick={() => toggleAlert(a.id)}
+                        title={isActive ? "إيقاف / Pause" : "تفعيل / Resume"}
+                        aria-label={isActive ? "Disable alert" : "Enable alert"}
+                      >
+                        {isActive ? (
+                          <ToggleRight className="w-3.5 h-3.5 text-up" />
+                        ) : (
+                          <ToggleLeft className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+                        onClick={() => handleEdit(a)}
+                        title="تعديل / Edit"
+                        aria-label="Edit alert"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-down"
+                        onClick={() => removeAlert(a.id)}
+                        title="حذف / Delete"
+                        aria-label="Delete alert"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      )}
-    </>
+      </div>
+    </div>
   );
 };

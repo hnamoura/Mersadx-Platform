@@ -1,9 +1,24 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useChartStore } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
-import { X, Sparkles, Monitor, BarChart3 } from "lucide-react";
+import { getApiBaseUrl } from "@/lib/api";
+import { fetchKlines, CRYPTO_ASSETS } from "@mersadx/shared";
+import { AuthModal } from "@/components/auth/AuthModal";
+import {
+  Sparkles,
+  Monitor,
+  BarChart3,
+  ArrowRight,
+  Lock,
+  LogOut,
+  Sun,
+  Moon,
+} from "lucide-react";
 import { useToast } from "@/lib/toast";
 
 interface ZoneCardProps {
@@ -20,24 +35,47 @@ interface ZoneCardProps {
 
 function ZoneCard({ zone }: ZoneCardProps) {
   return (
-    <div className="p-3 rounded border border-border bg-surface-2 hover:bg-surface/50 transition-colors">
+    <div className="p-3 rounded border border-border bg-surface-2 hover:border-accent/40 transition-colors">
       <div className="flex items-center justify-between mb-1">
         <span className="text-xs font-mono text-muted">{zone.type}</span>
-        <span className="w-2 h-2 rounded-full" style={{ backgroundColor: zone.color }} />
+        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: zone.color }} />
       </div>
-      <div className="flex items-center justify-between text-sm">
-        <span className="font-medium text-text">{zone.label}</span>
-        <span className="text-xs text-muted">{zone.price_low.toLocaleString()} – {zone.price_high.toLocaleString()}</span>
+      <div className="flex items-center justify-between text-sm gap-2">
+        <span className="font-medium text-text truncate">{zone.label}</span>
+        <span className="text-xs text-muted font-mono shrink-0">
+          {zone.price_low.toLocaleString()} – {zone.price_high.toLocaleString()}
+        </span>
       </div>
-      <div className="text-[10px] text-muted mt-1">
-        {new Date(zone.time_start).toLocaleDateString()} – {new Date(zone.time_end).toLocaleDateString()}
+      <div className="text-[10px] text-muted mt-1 font-mono">
+        {new Date(zone.time_start).toLocaleDateString()} –{" "}
+        {new Date(zone.time_end).toLocaleDateString()}
       </div>
     </div>
   );
 }
 
 export default function AIPage() {
-   const { aiZones, aiBias, setAIAnalysis, setAIAnalysisLoading, setProfile } = useChartStore();
+  const router = useRouter();
+  const {
+    aiZones,
+    aiBias,
+    aiSummaryAr,
+    aiSummaryEn,
+    setAIAnalysis,
+    setAIAnalysisLoading,
+    setSymbol: setStoreSymbol,
+    profile,
+    setProfile,
+    signOut,
+    authModalOpen,
+    setAuthModalOpen,
+    theme,
+    setTheme,
+    aiHistory,
+    refreshAIHistory,
+    refreshProfile,
+  } = useChartStore();
+  const { locale, setLocale } = useLocale();
   const { add } = useToast();
 
   const supabase = getSupabaseClient();
@@ -47,105 +85,98 @@ export default function AIPage() {
   const [timeframe, setTimeframe] = React.useState("4h");
   const [school, setSchool] = React.useState("smc");
   const [loading, setLoading] = React.useState(false);
+  const [quotaRemaining, setQuotaRemaining] = React.useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
   const biasColors: Record<string, string> = {
     bullish: "#22c55e",
     bearish: "#ef4444",
     neutral: "#f59e0b",
   };
+  const biasColor = biasColors[aiBias] ?? "#f59e0b";
 
   const runAnalysis = React.useCallback(async () => {
+    setErrorMsg(null);
+    if (!configured || !supabase) {
+      setErrorMsg("Supabase authentication is not configured.");
+      return;
+    }
+
+    const { data: session } = await supabase.auth.getSession();
+    const token = session?.session?.access_token;
+    if (!token) {
+      setAuthModalOpen(true);
+      add({
+        title: "تسجيل الدخول مطلوب / Sign-in required",
+        description: "Please sign in to run live AI chart analysis.",
+        type: "warning",
+      });
+      return;
+    }
+
     setLoading(true);
     setAIAnalysisLoading(true);
     try {
-      const resp = await fetch(
-        `https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=${timeframe}&limit=100`
-      );
-      if (!resp.ok) throw new Error("Failed to fetch candles");
-      const klines: any[] = await resp.json();
-      const candles = klines.map((k: any) => ({
-        timestamp: Number(k[0]),
-        open: Number(k[1]),
-        high: Number(k[2]),
-        low: Number(k[3]),
-        close: Number(k[4]),
-        volume: Number(k[5]),
+      const rawKlines = await fetchKlines(symbol, timeframe, 120);
+      const candles = rawKlines.map((k) => ({
+        timestamp: k.openTime,
+        open: k.open,
+        high: k.high,
+        low: k.low,
+        close: k.close,
+        volume: k.volume,
       }));
 
-      let token: string | undefined;
-      if (configured && supabase) {
-        const { data: session } = await supabase.auth.getSession();
-        token = session?.session?.access_token;
+      const apiResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          symbol,
+          timeframe,
+          school,
+          locale,
+          candles,
+        }),
+      });
+
+      if (!apiResp.ok) {
+        const errData = await apiResp.json().catch(() => ({}));
+        throw new Error(errData.detail || `API error (${apiResp.status})`);
       }
 
-      if (token) {
-        const apiResp = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/v1/ai/chart-analyze`,
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${token}`,
-            },
-            body: JSON.stringify({ symbol, timeframe, school, locale: "en", candles }),
-          }
-        );
-        if (apiResp.ok) {
-          const data = await apiResp.json();
-          setAIAnalysis(
-            data.zones.map((z: any) => ({
-              type: z.type,
-              label: z.label,
-              price_high: z.price_high,
-              price_low: z.price_low,
-              time_start: z.time_start,
-              time_end: z.time_end,
-              color: z.color,
-            })),
-            data.bias
-          );
-          add({
-            title: "التحليل المكتمل / Analysis Complete",
-            description: `الميل: ${data.bias} / Bias: ${data.bias}`,
-            type: "success",
-            duration: 3000,
-          });
-        } else {
-          throw new Error("API error");
-        }
-      } else {
-        setAIAnalysis([
-          {
-            type: "OB",
-            label: "Bullish Order Block",
-            price_high: candles[candles.length - 1].close * 1.02,
-            price_low: candles[candles.length - 1].close * 0.98,
-            time_start: candles[0].timestamp,
-            time_end: candles[candles.length - 1].timestamp,
-            color: "#22c55e",
-          },
-          {
-            type: "SR",
-            label: "Resistance",
-            price_high: candles[candles.length - 1].close * 1.05,
-            price_low: candles[candles.length - 1].close * 1.03,
-            time_start: candles[0].timestamp,
-            time_end: candles[candles.length - 1].timestamp,
-            color: "#ef4444",
-          },
-        ],
-        "bullish");
-        add({
-          title: "التحليل التجريبي / Demo Analysis",
-          description: "Supabase غير مضبط — عرض بيانات تجريبية / Supabase not configured — demo data",
-          type: "info",
-          duration: 3000,
-        });
-      }
+      const data = await apiResp.json();
+      setQuotaRemaining(data.quota_remaining ?? null);
+      setAIAnalysis(
+        (data.zones ?? []).map((z: any) => ({
+          type: z.type,
+          label: z.label,
+          price_high: z.price_high,
+          price_low: z.price_low,
+          time_start: z.time_start,
+          time_end: z.time_end,
+          color: z.color,
+        })),
+        data.bias,
+        data.summary_ar,
+        data.summary_en
+      );
+      add({
+        title: "اكتمل التحليل / Analysis Complete",
+        description: `${symbol} · ${data.bias}`,
+        type: "success",
+        duration: 3000,
+      });
+      void refreshProfile();
+      void refreshAIHistory();
     } catch (err: any) {
+      const msg = err?.message || "AI analysis failed";
+      setErrorMsg(msg);
       add({
         title: "فشل التحليل / Analysis Failed",
-        description: err.message,
+        description: msg,
         type: "error",
         duration: 5000,
       });
@@ -153,77 +184,213 @@ export default function AIPage() {
       setLoading(false);
       setAIAnalysisLoading(false);
     }
-  }, [symbol, timeframe, school, configured, supabase, setAIAnalysis, add, setLoading, setAIAnalysisLoading]);
+  }, [
+    symbol,
+    timeframe,
+    school,
+    locale,
+    configured,
+    supabase,
+    setAIAnalysis,
+    setAIAnalysisLoading,
+    setAuthModalOpen,
+    add,
+    refreshProfile,
+    refreshAIHistory,
+  ]);
 
-  React.useEffect(() => {
-    runAnalysis();
-  }, [runAnalysis]);
+  const summary = locale === "ar" ? aiSummaryAr || aiSummaryEn : aiSummaryEn || aiSummaryAr;
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip bg-surface">
+    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+        onAuthenticated={(p) => {
+          setProfile(p);
+          setAuthModalOpen(false);
+        }}
+      />
+
       <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
         <div className="flex items-center gap-3">
+          <Link
+            href="/chart"
+            className="flex items-center gap-1.5 text-xs text-muted hover:text-text border border-border bg-surface-2 px-2.5 py-1 rounded"
+          >
+            <ArrowRight className="w-3.5 h-3.5" />
+            <span>{locale === "ar" ? "الرسم البياني" : "Chart"}</span>
+          </Link>
           <div className="flex items-center gap-2 font-bold tracking-tight text-accent">
-            <Sparkles className="w-6 h-6" />
-            <span className="text-sm font-medium">تحليل الذكاء الاصطناعي / AI Analysis</span>
+            <Sparkles className="w-5 h-5" />
+            <span className="text-sm font-medium">
+              {locale === "ar" ? "تحليل الذكاء الاصطناعي" : "AI Chart Analysis"}
+            </span>
           </div>
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setProfile(null)}
-            className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text"
-            aria-label="تسجيل الخروج / Sign Out"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text"
+            aria-label="Toggle theme"
           >
-            <X className="w-4 h-4" />
+            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
+          <button
+            onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
+            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-text"
+          >
+            {locale === "ar" ? "EN" : "AR"}
+          </button>
+          {profile ? (
+            <button
+              onClick={() => void signOut()}
+              className="flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-down"
+              aria-label="Sign Out"
+            >
+              <span>{profile.display_name || "Account"}</span>
+              <LogOut className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <button
+              onClick={() => setAuthModalOpen(true)}
+              className="flex items-center gap-1 rounded border border-accent/50 bg-accent/10 px-2.5 py-1 text-xs text-accent"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              <span>{locale === "ar" ? "تسجيل الدخول" : "Sign In"}</span>
+            </button>
+          )}
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          {[
-            { label: "الرمز / Symbol", options: ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT"], value: symbol, onChange: setSymbol, type: "symbol" },
-            { label: "الإطار الزمني / Timeframe", options: ["1h", "4h", "1D", "1W"], value: timeframe, onChange: setTimeframe, type: "timeframe" },
-            { label: "المدرسة / School", options: ["smc", "ict", "sr", "fibonacci"], value: school, onChange: setSchool, type: "school" },
-          ].map((field) => (
-            <div key={field.type}>
-              <label className="text-xs text-muted block mb-1">{field.label}</label>
-              <select
-                className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
-                value={field.value}
-                onChange={(e) => field.onChange(e.target.value)}
-              >
-                {field.options.map((opt) => (
-                  <option key={opt} value={opt}>{opt}</option>
-                ))}
-              </select>
+      <div className="flex-1 overflow-y-auto p-4 max-w-6xl w-full mx-auto space-y-4">
+        {!profile && (
+          <div className="p-4 rounded-xl border border-accent/40 bg-accent/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div className="text-sm">
+              <p className="font-semibold text-text">
+                {locale === "ar"
+                  ? "تسجيل الدخول مطلوب لتحليل الشارت بالذكاء الاصطناعي"
+                  : "Sign in required for live AI Chart Analysis"}
+              </p>
+              <p className="text-xs text-muted">
+                {locale === "ar"
+                  ? "يتم إرسال الشموع الحية من باينانس فيجن إلى خادم التحليل باستخدام حسابك."
+                  : "Live Binance Vision candles are analyzed via the MersadX API with your authenticated session."}
+              </p>
             </div>
-          ))}
-          <div className="flex items-end">
             <button
-              onClick={runAnalysis}
+              onClick={() => setAuthModalOpen(true)}
+              className="px-4 py-2 rounded-lg bg-accent text-white text-xs font-medium shrink-0"
+            >
+              {locale === "ar" ? "تسجيل الدخول الآن" : "Sign In"}
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div>
+            <label className="text-xs text-muted block mb-1">الرمز / Symbol</label>
+            <select
+              className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
+              value={symbol}
+              onChange={(e) => setSymbol(e.target.value)}
+            >
+              {CRYPTO_ASSETS.map((a) => (
+                <option key={a.symbol} value={a.symbol}>
+                  {a.symbol}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-xs text-muted block mb-1">الإطار الزمني / Timeframe</label>
+            <select
+              className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
+              value={timeframe}
+              onChange={(e) => setTimeframe(e.target.value)}
+            >
+              {["15m", "1h", "4h", "1d", "1w"].map((tf) => (
+                <option key={tf} value={tf}>
+                  {tf}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="text-xs text-muted block mb-1">المدرسة / School</label>
+            <select
+              className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
+              value={school}
+              onChange={(e) => setSchool(e.target.value)}
+            >
+              <option value="smc">SMC</option>
+              <option value="ict">ICT</option>
+              <option value="sr">Support / Resistance</option>
+              <option value="fibonacci">Fibonacci</option>
+            </select>
+          </div>
+          <div className="flex items-end gap-2">
+            <button
+              onClick={() => void runAnalysis()}
               disabled={loading}
-              className="w-full py-1.5 px-4 rounded bg-accent text-white text-sm font-medium disabled:opacity-50"
+              className="flex-1 py-2 px-4 rounded bg-accent text-white text-sm font-medium disabled:opacity-50 hover:bg-accent-hover transition-colors"
             >
               {loading ? "جاري التحليل… / Analyzing…" : "تحليل / Analyze"}
             </button>
           </div>
         </div>
 
-        <div className="bg-surface-2 border border-border rounded-xl p-4">
-          <div className="flex items-center justify-between mb-3">
+        {errorMsg && (
+          <div className="p-3 rounded border border-red-500/40 bg-red-900/30 text-xs text-red-200">
+            {errorMsg}
+          </div>
+        )}
+
+        <div className="bg-surface-2/60 border border-border rounded-xl p-4 space-y-4">
+          <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
               <Monitor className="w-4 h-4 text-muted" />
               <span className="font-semibold text-text">النتيجة / Result</span>
+              {quotaRemaining !== null && (
+                <span className="text-xs text-muted font-mono">
+                  (Quota left: {quotaRemaining})
+                </span>
+              )}
             </div>
-            <span className={`text-xs font-mono font-medium px-2 py-0.5 rounded bg-${biasColors[aiBias] ?? "f59e0b"}/20 text-${biasColors[aiBias] ?? "f59e0b"}`}>
-              {aiBias}
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className="text-xs font-mono font-medium px-2.5 py-0.5 rounded uppercase"
+                style={{
+                  backgroundColor: `${biasColor}22`,
+                  color: biasColor,
+                }}
+              >
+                {aiBias}
+              </span>
+              {aiZones.length > 0 && (
+                <button
+                  onClick={() => {
+                    setStoreSymbol(symbol);
+                    router.push(`/chart?symbol=${encodeURIComponent(symbol)}`);
+                  }}
+                  className="text-xs px-2.5 py-1 rounded border border-accent text-accent hover:bg-accent/10"
+                >
+                  عرض على الشارت / Open on Chart
+                </button>
+              )}
+            </div>
           </div>
+
+          {summary && (
+            <p className="text-sm text-text leading-relaxed p-3 rounded bg-surface border border-border">
+              {summary}
+            </p>
+          )}
+
           {aiZones.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-muted">
               <BarChart3 className="w-8 h-8 text-border mb-2" />
-              <span>لا توجد مناطق / No zones yet</span>
+              <span>اضغط تحليل لتوليد مناطق السعر الحية / Click Analyze to run live AI analysis</span>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -234,12 +401,39 @@ export default function AIPage() {
           )}
         </div>
 
-        {!configured && (
-          <div className="p-3 rounded bg-amber-900/20 border border-amber-500/30">
-            <div className="flex items-start gap-2 text-xs">
-              <span className="text-amber-300">
-                Supabase غير مضبط — باستخدام بيانات تجريبية / Supabase not configured — using demo data
-              </span>
+        {aiHistory.length > 0 && (
+          <div className="bg-surface-2/40 border border-border rounded-xl p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-text">
+              سجل التحليلات السابقة / Recent Analyses
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {aiHistory.slice(0, 6).map((item) => (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setSymbol(item.symbol);
+                    setAIAnalysis(
+                      Array.isArray(item.zones_json) ? item.zones_json : [],
+                      "neutral",
+                      item.summary_ar ?? "",
+                      item.summary_en ?? ""
+                    );
+                  }}
+                  className="text-start p-3 rounded border border-border bg-surface hover:border-accent/50 transition-colors"
+                >
+                  <div className="flex items-center justify-between text-xs font-mono mb-1">
+                    <span className="font-bold text-text">
+                      {item.symbol} · {item.timeframe}
+                    </span>
+                    <span className="text-accent uppercase">{item.school}</span>
+                  </div>
+                  <p className="text-xs text-muted line-clamp-2">
+                    {locale === "ar"
+                      ? item.summary_ar || item.summary_en
+                      : item.summary_en || item.summary_ar}
+                  </p>
+                </button>
+              ))}
             </div>
           </div>
         )}

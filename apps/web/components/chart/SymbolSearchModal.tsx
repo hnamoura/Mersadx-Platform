@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { X, Search } from "lucide-react";
+import { X, Search, Star } from "lucide-react";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import {
   ASSET_CLASSES,
   getCuratedAssets,
@@ -11,8 +12,17 @@ import {
 } from "@mersadx/shared";
 
 export const SymbolSearchModal: React.FC = () => {
-  const { symbolSearchOpen, setSymbolSearchOpen, setSymbol, symbol } = useChartStore();
+  const {
+    symbolSearchOpen,
+    setSymbolSearchOpen,
+    setSymbol,
+    symbol,
+    watchlist,
+    addToWatchlist,
+    removeFromWatchlist,
+  } = useChartStore();
   const { locale } = useLocale();
+  const { tickers } = useBinanceTickers();
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
   const [query, setQuery] = React.useState("");
 
@@ -22,18 +32,76 @@ export const SymbolSearchModal: React.FC = () => {
     }
   }, [symbolSearchOpen]);
 
-  if (!symbolSearchOpen) return null;
+  const tickerMap = React.useMemo(() => {
+    const m = new Map<string, { price: number; pct: number; quoteVol: number }>();
+    for (const t of tickers) {
+      m.set(t.symbol, {
+        price: t.lastPrice,
+        pct: t.priceChangePercent,
+        quoteVol: t.quoteVolume,
+      });
+    }
+    return m;
+  }, [tickers]);
 
-  const assets = getCuratedAssets(activeClass);
-  const q = query.trim().toLowerCase();
-  const filtered = q
-    ? assets.filter(
-        (a) =>
-          a.symbol.toLowerCase().includes(q) ||
-          a.nameEn.toLowerCase().includes(q) ||
-          a.nameAr.includes(query.trim())
-      )
-    : assets;
+  const items = React.useMemo(() => {
+    const curated = getCuratedAssets(activeClass);
+    const q = query.trim().toLowerCase();
+
+    if (activeClass === "crypto") {
+      const curatedMap = new Map(curated.map((c) => [c.symbol, c]));
+      const list = tickers.length
+        ? [...tickers]
+            .sort((a, b) => b.quoteVolume - a.quoteVolume)
+            .map((t) => {
+              const c = curatedMap.get(t.symbol);
+              return {
+                symbol: t.symbol,
+                nameEn: c?.nameEn ?? t.symbol.replace(/USDT$/, " / USDT"),
+                nameAr: c?.nameAr ?? t.symbol.replace(/USDT$/, ""),
+                price: t.lastPrice,
+                pct: t.priceChangePercent,
+              };
+            })
+        : curated.map((c) => ({
+            symbol: c.symbol,
+            nameEn: c.nameEn,
+            nameAr: c.nameAr,
+            price: undefined as number | undefined,
+            pct: undefined as number | undefined,
+          }));
+
+      const filtered = q
+        ? list.filter(
+            (a) =>
+              a.symbol.toLowerCase().includes(q) ||
+              a.nameEn.toLowerCase().includes(q) ||
+              a.nameAr.includes(query.trim())
+          )
+        : list;
+
+      return filtered.slice(0, 80);
+    }
+
+    const filtered = q
+      ? curated.filter(
+          (a) =>
+            a.symbol.toLowerCase().includes(q) ||
+            a.nameEn.toLowerCase().includes(q) ||
+            a.nameAr.includes(query.trim())
+        )
+      : curated;
+
+    return filtered.map((c) => ({
+      symbol: c.symbol,
+      nameEn: c.nameEn,
+      nameAr: c.nameAr,
+      price: undefined as number | undefined,
+      pct: undefined as number | undefined,
+    }));
+  }, [activeClass, query, tickers]);
+
+  if (!symbolSearchOpen) return null;
 
   const select = (sym: string) => {
     setSymbol(sym);
@@ -60,6 +128,10 @@ export const SymbolSearchModal: React.FC = () => {
             placeholder="بحث عن رمز… / Search symbol"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") setSymbolSearchOpen(false);
+              if (e.key === "Enter" && items.length > 0) select(items[0].symbol);
+            }}
           />
           <button
             className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center"
@@ -84,44 +156,75 @@ export const SymbolSearchModal: React.FC = () => {
                 }`}
               >
                 {locale === "ar" ? c.labelAr : c.labelEn}
-                {c.delayed && <span className="ml-1 text-[9px] text-amber-500">•</span>}
+                {c.delayed && <span className="ms-1 text-[9px] text-amber-500">•</span>}
               </button>
             );
           })}
         </div>
 
         <div className="max-h-[50vh] overflow-y-auto p-2">
-          {filtered.map((a) => {
+          {items.map((a) => {
             const active = a.symbol === symbol;
+            const inWatchlist = watchlist.some((w) => w.symbol === a.symbol);
+            const t = tickerMap.get(a.symbol);
+            const price = a.price ?? t?.price;
+            const pct = a.pct ?? t?.pct;
             return (
-              <button
+              <div
                 key={a.symbol}
-                onClick={() => select(a.symbol)}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded text-left transition-colors ${
+                className={`w-full flex items-center justify-between px-3 py-2 rounded transition-colors ${
                   active ? "bg-accent/10 text-accent" : "hover:bg-surface-2 text-text"
                 }`}
               >
-                <span className="flex flex-col">
-                  <span className="text-sm font-medium">{a.symbol}</span>
-                  <span className="text-xs text-muted">
-                    {locale === "ar" ? a.nameAr : a.nameEn}
+                <button
+                  onClick={() => select(a.symbol)}
+                  className="flex-1 flex items-center justify-between text-start min-w-0"
+                >
+                  <span className="flex flex-col min-w-0">
+                    <span className="text-sm font-medium font-mono">{a.symbol}</span>
+                    <span className="text-xs text-muted truncate">
+                      {locale === "ar" ? a.nameAr : a.nameEn}
+                    </span>
                   </span>
-                </span>
-                {getCuratedAssets(activeClass).length > 0 && (
-                  <span className="text-[10px] text-muted">
-                    {ASSET_CLASSES.find((c) => c.value === activeClass)?.delayed
-                      ? locale === "ar"
-                        ? "متأخر"
-                        : "Delayed"
-                      : locale === "ar"
-                        ? "مباشر"
-                        : "Live"}
+                  <span className="flex items-center gap-3 ms-3 shrink-0">
+                    {price !== undefined && (
+                      <span className="flex flex-col items-end font-mono text-xs">
+                        <span className="text-text">{price.toFixed(price >= 1 ? 2 : 5)}</span>
+                        {pct !== undefined && (
+                          <span className={pct >= 0 ? "text-up" : "text-down"}>
+                            {pct >= 0 ? "+" : ""}
+                            {pct.toFixed(2)}%
+                          </span>
+                        )}
+                      </span>
+                    )}
+                    <span className="text-[10px] text-muted">
+                      {ASSET_CLASSES.find((c) => c.value === activeClass)?.delayed
+                        ? locale === "ar"
+                          ? "متأخر"
+                          : "Delayed"
+                        : locale === "ar"
+                          ? "مباشر"
+                          : "Live"}
+                    </span>
                   </span>
-                )}
-              </button>
+                </button>
+                <button
+                  onClick={() =>
+                    inWatchlist ? removeFromWatchlist(a.symbol) : addToWatchlist(a.symbol)
+                  }
+                  className={`ms-2 p-1 rounded hover:bg-surface ${
+                    inWatchlist ? "text-amber-400" : "text-muted hover:text-text"
+                  }`}
+                  title={inWatchlist ? "إزالة من المراقبة / Remove" : "إضافة للمراقبة / Add to watchlist"}
+                  aria-label="Toggle watchlist"
+                >
+                  <Star className="w-3.5 h-3.5" fill={inWatchlist ? "currentColor" : "none"} />
+                </button>
+              </div>
             );
           })}
-          {filtered.length === 0 && (
+          {items.length === 0 && (
             <div className="py-6 text-center text-xs text-muted">
               لا توجد نتائج / No results
             </div>

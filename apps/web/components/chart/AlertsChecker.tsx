@@ -10,34 +10,30 @@ export function AlertsChecker() {
   const { tickers } = useBinanceTickers();
   const { alerts, checkAlerts } = useChartStore();
   const { add } = useToast();
-  const [lastTriggered, setLastTriggered] = React.useState<Set<string>>(new Set());
+  const notifiedIdsRef = React.useRef<Set<string>>(new Set());
 
   React.useEffect(() => {
+    if (tickers.length === 0 || alerts.length === 0) return;
     const tickerMap: Record<string, TickerView> = {};
     for (const t of tickers) {
       tickerMap[t.symbol] = t;
     }
     checkAlerts(tickerMap);
+  }, [tickers, alerts.length, checkAlerts]);
 
-    const ids = new Set(alerts.filter((a) => a.triggered).map((a) => a.id));
-    const newTriggered = [...ids].filter((id) => !lastTriggered.has(id));
-    if (newTriggered.length > 0) {
-      setLastTriggered(ids);
-      for (const id of newTriggered) {
-        const a = alerts.find((x) => x.id === id);
-        if (a) {
-          add({
-            title: "تنبيه تفعيل / Alert Triggered",
-            description: `${a.symbol} ${a.condition} ${a.value}`,
-            type: "success",
-            duration: 0,
-          });
-        }
+  React.useEffect(() => {
+    for (const a of alerts) {
+      if (a.triggered && !notifiedIdsRef.current.has(a.id)) {
+        notifiedIdsRef.current.add(a.id);
+        add({
+          title: "تم تفعيل التنبيه / Alert Triggered",
+          description: `${a.symbol} ${a.condition} ${a.value}`,
+          type: "success",
+          duration: 0,
+        });
       }
-    } else if (ids.size === 0) {
-      setLastTriggered(new Set());
     }
-  }, [tickers, alerts, checkAlerts, add, lastTriggered]);
+  }, [alerts, add]);
 
   return null;
 }

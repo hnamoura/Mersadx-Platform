@@ -2,7 +2,7 @@
   "name": "mersadx-platform",
   "version": "0.1.0",
   "private": true,
-  "description": "MersadX — Arabic-first crypto charting workbench (Binance Vision only, $0 infra)",
+  "description": "MersadX — Arabic-first crypto charting workbench on Binance Vision",
   "workspaces": [
     "apps/web",
     "packages/shared"

@@ -2,11 +2,23 @@
 
 import * as React from "react";
 import { useChartStore } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear } from "@/components/chart/nav";
+import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
 import { AlertsChecker } from "@/components/chart/AlertsChecker";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { getApiBaseUrl } from "@/lib/api";
+import { fetchMarketOhlcv } from "@/lib/market-data";
+import { useToast } from "@/lib/toast";
+import {
+  fetchKlines,
+  detectAssetClass,
+  isDelayedSymbol,
+  type NonCryptoAssetClass,
+} from "@mersadx/shared";
+import { Play, Pause, SkipForward, SkipBack, X } from "lucide-react";
 
 const SPAN_MAP: Record<string, { cols: number; rows: number }> = {
   "1x1": { cols: 1, rows: 1 },
@@ -17,7 +29,7 @@ const SPAN_MAP: Record<string, { cols: number; rows: number }> = {
 
 function paneCount(splitLayout: string): number {
   const [cols, rows] = splitLayout.split("x").map(Number);
-  return cols * rows;
+  return (cols || 1) * (rows || 1);
 }
 
 export default function ChartPage() {
@@ -30,10 +42,34 @@ export default function ChartPage() {
     compareSymbols,
     addCompareSymbol,
     removeCompareSymbol,
+    aiSchool,
     aiAnalysisLoading,
     setAIAnalysisLoading,
     setAIAnalysis,
+    setAuthModalOpen,
+    setIndicatorsModalOpen,
+    setSymbolSearchOpen,
+    setAlertsModalOpen,
+    refreshProfile,
+    refreshAIHistory,
+    replayMode,
+    setReplayMode,
+    replayVisibleCount,
+    setReplayVisibleCount,
+    replayPlaying,
+    setReplayPlaying,
+    chartActionsRef,
   } = useChartStore();
+  const { locale } = useLocale();
+  const { add } = useToast();
+
+  // Extra panes state when splitLayout > 1x1
+  const [paneSymbols, setPaneSymbols] = React.useState<string[]>([
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+  ]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -42,163 +78,257 @@ export default function ChartPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Global keyboard shortcuts (/ for Indicators Modal, Ctrl+K for Symbol Search, Escape)
+  React.useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase() ?? "";
+      const isEditing =
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable;
+
+      if (e.key === "Escape") {
+        setIndicatorsModalOpen(false);
+        setSymbolSearchOpen(false);
+        setAlertsModalOpen(false);
+        return;
+      }
+
+      if (isEditing) return;
+
+      if (e.key === "/") {
+        e.preventDefault();
+        setIndicatorsModalOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSymbolSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [setIndicatorsModalOpen, setSymbolSearchOpen, setAlertsModalOpen]);
+
+  // Auto-advance replay bar timer
+  React.useEffect(() => {
+    if (!replayMode || !replayPlaying) return;
+    const timer = setInterval(() => {
+      setReplayVisibleCount((n) => Math.min(500, n + 1));
+    }, 600);
+    return () => clearInterval(timer);
+  }, [replayMode, replayPlaying, setReplayVisibleCount]);
+
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
 
   const runAIAnalysis = async () => {
-    if (!configured || !supabase) return;
+    if (!configured || !supabase) {
+      add({
+        title: "خطأ إعداد / Configuration Error",
+        description: "Supabase authentication is not configured.",
+        type: "error",
+      });
+      return;
+    }
+
+    const { data: session } = await supabase.auth.getSession();
+    const token = session?.session?.access_token;
+    if (!token) {
+      add({
+        title: "تسجيل الدخول مطلوب / Sign-in required",
+        description:
+          locale === "ar"
+            ? "سجّل الدخول لتشغيل تحليل الذكاء الاصطناعي على الشارت."
+            : "Sign in to run AI technical analysis on the chart.",
+        type: "warning",
+      });
+      setAuthModalOpen(true);
+      return;
+    }
+
     setAIAnalysisLoading(true);
     try {
-      const intervalMap: Record<string, string> = {
-        "1m": "1m", "3m": "3m", "5m": "5m", "15m": "15m", "30m": "30m",
-        "1h": "1h", "2h": "2h", "4h": "4h", "6h": "6h", "8h": "8h", "12h": "12h",
-        "1d": "1d", "3d": "3d", "1w": "1w", "1M": "1M",
-      };
-      const interval = intervalMap[timeframe] ?? "1h";
-
-      const resp = await fetch(
-        `https://data-api.binance.vision/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=100`
-      );
-      if (!resp.ok) throw new Error("Failed to fetch candles");
-
-      const klines: any[] = await resp.json();
-      const candles = klines.map((k: any) => ({
-        timestamp: Number(k[0]),
-        open: Number(k[1]),
-        high: Number(k[2]),
-        low: Number(k[3]),
-        close: Number(k[4]),
-        volume: Number(k[5]),
-      }));
-
-      const { data: session } = await supabase.auth.getSession();
-      const token = session?.session?.access_token;
-
-      if (!token) {
-        setAIAnalysis([
-          {
-            type: "OB",
-            label: "Order Block (Mock)",
-            price_high: candles[candles.length - 1].close * 1.02,
-            price_low: candles[candles.length - 1].close * 0.98,
-            time_start: candles[0].timestamp,
-            time_end: candles[candles.length - 1].timestamp,
-            color: "#22c55e",
-          },
-        ],
-        "bullish");
-        return;
-      }
-
-      const apiResp = await fetch(
-        `${process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"}/api/v1/ai/chart-analyze`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
+      const delayed = isDelayedSymbol(symbol);
+      const candles = delayed
+        ? await fetchMarketOhlcv(
             symbol,
             timeframe,
-            school: "smc",
-            locale: "en",
-            candles,
-          }),
-        }
+            detectAssetClass(symbol) as NonCryptoAssetClass
+          )
+        : (await fetchKlines(symbol, timeframe, 120)).map((k) => ({
+            timestamp: k.openTime,
+            open: k.open,
+            high: k.high,
+            low: k.low,
+            close: k.close,
+            volume: k.volume,
+          }));
+
+      if (candles.length === 0) {
+        throw new Error("No candle data available for analysis.");
+      }
+
+      const apiResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          symbol,
+          timeframe,
+          school: aiSchool,
+          locale,
+          candles,
+        }),
+      });
+
+      if (!apiResp.ok) {
+        const errData = await apiResp.json().catch(() => ({}));
+        throw new Error(errData.detail || `AI API error (${apiResp.status})`);
+      }
+
+      const data = await apiResp.json();
+      setAIAnalysis(
+        (data.zones ?? []).map((z: any) => ({
+          type: z.type,
+          label: z.label,
+          price_high: z.price_high,
+          price_low: z.price_low,
+          time_start: z.time_start,
+          time_end: z.time_end,
+          color: z.color,
+        })),
+        data.bias,
+        data.summary_ar,
+        data.summary_en
       );
 
-      if (apiResp.ok) {
-        const data = await apiResp.json();
-        setAIAnalysis(
-          data.zones.map((z: any) => ({
-            type: z.type,
-            label: z.label,
-            price_high: z.price_high,
-            price_low: z.price_low,
-            time_start: z.time_start,
-            time_end: z.time_end,
-            color: z.color,
-          })),
-          data.bias
-        );
-      } else {
-        setAIAnalysis([
-          {
-            type: "SR",
-            label: "Support/Resistance (Mock)",
-            price_high: candles[candles.length - 1].close * 1.05,
-            price_low: candles[candles.length - 1].close * 0.95,
-            time_start: candles[0].timestamp,
-            time_end: candles[candles.length - 1].timestamp,
-            color: "#f59e0b",
-          },
-        ],
-        "neutral");
-      }
-    } catch (err) {
-      console.error("AI Analysis failed:", err);
+      add({
+        title: locale === "ar" ? "اكتمل تحليل AI" : "AI Analysis Complete",
+        description: `${symbol} (${aiSchool.toUpperCase()}) · ${data.bias} · Quota left: ${data.quota_remaining}`,
+        type: "success",
+      });
+      void refreshProfile();
+      void refreshAIHistory();
+    } catch (err: any) {
+      add({
+        title: locale === "ar" ? "فشل تحليل الذكاء الاصطناعي" : "AI Analysis Failed",
+        description: err?.message || "Analysis request failed",
+        type: "error",
+      });
     } finally {
       setAIAnalysisLoading(false);
     }
   };
 
   const count = paneCount(splitLayout);
-  const { cols, rows } = SPAN_MAP[splitLayout];
+  const { cols, rows } = SPAN_MAP[splitLayout] ?? SPAN_MAP["1x1"];
 
   const handleExportImage = () => {
-    const chartEl = document.getElementById("mersadx-chart");
-    const chartInstance = (chartEl as any)?.__chartInstance;
-    if (!chartInstance?.getConvertPictureUrl) return;
-    try {
-      const dataUrl = chartInstance.getConvertPictureUrl(true, "png");
-      if (!dataUrl) return;
-      const link = document.createElement("a");
-      link.download = `mersadx-chart-${Date.now()}.png`;
-      link.href = dataUrl;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-    } catch {
-      // ignore
-    }
+    chartActionsRef.current?.exportImage();
   };
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip">
-      <TopBar onAIAnalysis={runAIAnalysis} onExportImage={handleExportImage} />
+    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
+      <TopBar onAIAnalysis={() => void runAIAnalysis()} onExportImage={handleExportImage} />
       <div className="flex-1 flex overflow-hidden relative">
         <DrawingRail />
-        <main className="flex-1 min-w-0 relative bg-surface">
+        <main className="flex-1 min-w-0 relative bg-surface overflow-hidden">
           <div
             className="absolute inset-0"
             style={{
               display: "grid",
-              gridTemplateColumns: `repeat(${cols}, 1fr)`,
-              gridTemplateRows: `repeat(${rows}, 1fr)`,
+              gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+              gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
               gap: "1px",
+              backgroundColor: "var(--border)",
             }}
           >
-            {Array.from({ length: count }).map((_, i) => (
-              <div
-                key={i}
-                className="relative bg-surface border border-border/30"
-              >
-                <KLineChartAdapter
+            {Array.from({ length: count }).map((_, i) => {
+              const paneSym = i === 0 ? symbol : paneSymbols[i] || symbol;
+              return (
+                <div
                   key={i}
-                  symbol={symbol}
-                  interval={timeframe}
-                  chartType={chartType}
-                />
-              </div>
-            ))}
+                  className="relative bg-surface min-w-0 min-h-0 overflow-hidden"
+                >
+                  {count > 1 && i > 0 && (
+                    <div className="absolute top-2 start-2 z-20 flex items-center gap-1 bg-surface-2/90 border border-border rounded px-2 py-0.5 text-xs">
+                      <select
+                        value={paneSym}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPaneSymbols((prev) => prev.map((s, idx) => (idx === i ? val : s)));
+                        }}
+                        className="bg-transparent text-text outline-none font-mono"
+                      >
+                        {["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT"].map(
+                          (s) => (
+                            <option key={s} value={s}>
+                              {s}
+                            </option>
+                          )
+                        )}
+                      </select>
+                    </div>
+                  )}
+                  <KLineChartAdapter
+                    paneId={i === 0 ? "mersadx-chart" : `mersadx-chart-${i}`}
+                    isPrimary={i === 0}
+                    symbol={paneSym}
+                    interval={timeframe}
+                    chartType={chartType}
+                  />
+                </div>
+              );
+            })}
           </div>
+
           {aiAnalysisLoading && (
-            <div className="absolute top-4 left-4 z-50 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-accent/10 text-accent text-xs">
-              <span className="animate-spin w-4 h-4 border-2 border-accent rounded-full border-t-transparent" />
+            <div className="absolute top-12 start-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">
+              <span className="animate-spin w-3.5 h-3.5 border-2 border-accent rounded-full border-t-transparent" />
               <span>تحليل الذكاء الاصطناعي… / AI Analyzing…</span>
             </div>
           )}
+
+          {replayMode && (
+            <div className="absolute top-12 start-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 backdrop-blur text-xs shadow-lg">
+              <span className="font-mono text-accent font-semibold">
+                Replay ({replayVisibleCount} bars)
+              </span>
+              <button
+                onClick={() => setReplayVisibleCount((n) => Math.max(10, n - 1))}
+                className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
+                title="خطوة للخلف / Step back"
+              >
+                <SkipBack className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setReplayPlaying(!replayPlaying)}
+                className="p-1 rounded bg-accent text-white"
+                title={replayPlaying ? "إيقاف مؤقت / Pause" : "تشغيل / Play"}
+              >
+                {replayPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                onClick={() => setReplayVisibleCount((n) => Math.min(500, n + 1))}
+                className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
+                title="خطوة للأمام / Step forward"
+              >
+                <SkipForward className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setReplayMode(false)}
+                className="p-1 rounded hover:bg-surface-2 text-muted hover:text-down"
+                title="إغلاق الإعادة / Exit replay"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          <AIAnalysisBanner />
           <ChartNav />
           <FoldChip />
           <CompareBar

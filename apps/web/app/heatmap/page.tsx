@@ -1,66 +1,107 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
-import { PanelLeft } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
-const COLOR_NEUTRAL = "#131315";
+const COLOR_NEUTRAL = "#1c1c1f";
 const COLOR_UP = "#22c55e";
 const COLOR_DOWN = "#ef4444";
-const SCALE = 8; // percent for full red/green
+const SCALE = 8;
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace("#", "");
+  return [
+    parseInt(clean.slice(0, 2), 16),
+    parseInt(clean.slice(2, 4), 16),
+    parseInt(clean.slice(4, 6), 16),
+  ];
+}
 
 function interpolateColor(frac: number): string {
-  // frac in [-1, 1]; -1 = down, 0 = neutral, 1 = up
-  if (frac >= 0) {
-    const c = COLOR_UP.match(/\d+/g)!.map(Number);
-    const n = COLOR_NEUTRAL.match(/\d+/g)!.map(Number);
-    const r = Math.round(n[0] + (c[0] - n[0]) * frac);
-    const g = Math.round(n[1] + (c[1] - n[1]) * frac);
-    const b = Math.round(n[2] + (c[2] - n[2]) * frac);
-    return `rgb(${r},${g},${b})`;
-  }
-  const f = -frac;
-  const c = COLOR_DOWN.match(/\d+/g)!.map(Number);
-  const n = COLOR_NEUTRAL.match(/\d+/g)!.map(Number);
+  const n = hexToRgb(COLOR_NEUTRAL);
+  const c = hexToRgb(frac >= 0 ? COLOR_UP : COLOR_DOWN);
+  const f = Math.abs(frac);
   const r = Math.round(n[0] + (c[0] - n[0]) * f);
   const g = Math.round(n[1] + (c[1] - n[1]) * f);
   const b = Math.round(n[2] + (c[2] - n[2]) * f);
   return `rgb(${r},${g},${b})`;
 }
 
-// Simple slice-and-dice treemap layout by quote volume
-function squarify(nodes: { area: number }[], width: number, height: number) {
-  const result: { x: number; y: number; w: number; h: number }[] = [];
-  let cx = 0;
-  let cy = 0;
-  let cw = width;
-  let ch = height;
-  const total = nodes.reduce((s, n) => s + n.area, 0);
-  for (const n of nodes) {
-    const frac = n.area / total;
-    if (cw >= ch) {
-      const w = cw * frac;
-      result.push({ x: cx, y: cy, w, h: ch });
-      cx += w;
-      cw -= w;
-    } else {
-      const h = ch * frac;
-      result.push({ x: cx, y: cy, w: cw, h });
-      cy += h;
-      ch -= h;
-    }
+interface TreeNode {
+  area: number;
+  symbol: string;
+  change: number;
+  price: number;
+}
+
+interface TreeRect extends TreeNode {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+// Balanced binary-split treemap layout by quote volume
+function layoutTreemap(
+  nodes: TreeNode[],
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): TreeRect[] {
+  if (nodes.length === 0 || w <= 0 || h <= 0) return [];
+  if (nodes.length === 1) {
+    return [{ ...nodes[0], x, y, w, h }];
   }
-  return result;
+
+  const total = nodes.reduce((s, n) => s + n.area, 0);
+  if (total <= 0) return [];
+
+  let acc = 0;
+  let splitIdx = 1;
+  const half = total / 2;
+  for (let i = 0; i < nodes.length - 1; i++) {
+    acc += nodes[i].area;
+    splitIdx = i + 1;
+    if (acc >= half) break;
+  }
+
+  const left = nodes.slice(0, splitIdx);
+  const right = nodes.slice(splitIdx);
+  const leftSum = left.reduce((s, n) => s + n.area, 0);
+  const ratio = leftSum / total;
+
+  if (w >= h) {
+    const lw = w * ratio;
+    return [
+      ...layoutTreemap(left, x, y, lw, h),
+      ...layoutTreemap(right, x + lw, y, w - lw, h),
+    ];
+  }
+  const lh = h * ratio;
+  return [
+    ...layoutTreemap(left, x, y, w, lh),
+    ...layoutTreemap(right, x, y + lh, w, h - lh),
+  ];
 }
 
 export default function HeatmapPage() {
-  const { tickers } = useBinanceTickers();
+  const router = useRouter();
+  const { tickers, isLoading } = useBinanceTickers();
   const [topN, setTopN] = React.useState<50 | 100 | 200>(50);
+  const [hovered, setHovered] = React.useState<TreeRect | null>(null);
 
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
+  const rectsRef = React.useRef<TreeRect[]>([]);
 
   const topTickers = React.useMemo(() => {
-    return [...tickers].sort((a, b) => b.quoteVolume - a.quoteVolume).slice(0, topN);
+    return [...tickers]
+      .filter((t) => t.quoteVolume > 0)
+      .sort((a, b) => b.quoteVolume - a.quoteVolume)
+      .slice(0, topN);
   }, [tickers, topN]);
 
   React.useEffect(() => {
@@ -70,35 +111,43 @@ export default function HeatmapPage() {
     if (!ctx) return;
 
     const draw = () => {
+      const parent = canvas.parentElement;
+      if (!parent) return;
       const dpr = window.devicePixelRatio || 1;
-      const rect = canvas.parentElement!.getBoundingClientRect();
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
-      ctx.scale(dpr, dpr);
+      const rect = parent.getBoundingClientRect();
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, rect.width, rect.height);
 
-      const totalVol = topTickers.reduce((s, t) => s + t.quoteVolume, 0);
-      if (totalVol <= 0) return;
+      const nodes: TreeNode[] = topTickers.map((t) => ({
+        area: t.quoteVolume,
+        symbol: t.symbol.replace(/USDT$/, ""),
+        change: t.priceChangePercent,
+        price: t.lastPrice,
+      }));
+      const rects = layoutTreemap(nodes, 0, 0, rect.width, rect.height);
+      rectsRef.current = rects;
 
-      const nodes = topTickers.map((t) => ({ area: t.quoteVolume, symbol: t.symbol, change: t.priceChangePercent }));
-      const rects = squarify(nodes as any, rect.width, rect.height);
-
-      nodes.forEach((node, i) => {
-        const r = rects[i];
-        if (r.w < 2 || r.h < 2) return;
-        const frac = Math.max(-1, Math.min(1, node.change / SCALE));
+      for (const r of rects) {
+        if (r.w < 2 || r.h < 2) continue;
+        const frac = Math.max(-1, Math.min(1, r.change / SCALE));
         ctx.fillStyle = interpolateColor(frac);
         ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
 
-        // Label for larger tiles
-        if (r.w > 60 && r.h > 20) {
-          ctx.fillStyle = "rgba(0,0,0,0.35)";
-          ctx.font = "11px system-ui";
-          ctx.fillText(node.symbol, r.x + 4, r.y + 14);
-          ctx.fillStyle = "rgba(255,255,255,0.7)";
-          ctx.fillText(node.change.toFixed(1) + "%", r.x + 4, r.y + 26);
+        if (r.w > 46 && r.h > 26) {
+          ctx.fillStyle = "#ffffff";
+          ctx.font = "600 11px system-ui, sans-serif";
+          ctx.fillText(r.symbol, r.x + 6, r.y + 16);
+          ctx.fillStyle = "rgba(255,255,255,0.85)";
+          ctx.font = "10px monospace";
+          ctx.fillText(
+            `${r.change >= 0 ? "+" : ""}${r.change.toFixed(2)}%`,
+            r.x + 6,
+            r.y + 30
+          );
         }
-      });
+      }
     };
 
     draw();
@@ -106,36 +155,53 @@ export default function HeatmapPage() {
     return () => window.removeEventListener("resize", draw);
   }, [topTickers]);
 
+  const hitTest = (e: React.MouseEvent<HTMLCanvasElement>): TreeRect | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    return (
+      rectsRef.current.find(
+        (r) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
+      ) ?? null
+    );
+  };
+
   const up = topTickers.filter((t) => t.priceChangePercent > 0).length;
   const down = topTickers.filter((t) => t.priceChangePercent < 0).length;
   const flat = topTickers.length - up - down;
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip">
+    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
       <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
-        <div className="flex items-center gap-2">
-          <button
+        <div className="flex items-center gap-3">
+          <Link
+            href="/chart"
             className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text"
-            onClick={() => {
-              window.location.href = "/";
-            }}
             aria-label="رجوع / Back"
           >
-            <PanelLeft className="w-4 h-4" />
-          </button>
+            <ArrowRight className="w-4 h-4" />
+          </Link>
           <div className="flex flex-col">
-            <span className="font-bold text-text font-mono">خريطة الحرارة / Heatmap</span>
-            <span className="text-xs text-muted">مساحة = حجم التداول 24س &middot; اللون = التغير</span>
+            <span className="font-bold text-text text-sm">خريطة الحرارة / Heatmap</span>
+            <span className="text-[11px] text-muted">
+              المساحة = حجم التداول 24س &middot; اللون = نسبة التغير
+            </span>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           {[50, 100, 200].map((n) => (
             <button
               key={n}
               onClick={() => setTopN(n as 50 | 100 | 200)}
-              className={`w-8 h-8 rounded border border-border flex items-center justify-center text-xs transition-colors ${topN === n ? "bg-accent text-white border-accent" : "bg-surface-2 text-muted hover:text-text"}`}
+              className={`px-2.5 h-8 rounded border flex items-center justify-center text-xs font-mono transition-colors ${
+                topN === n
+                  ? "bg-accent text-white border-accent"
+                  : "border-border bg-surface-2 text-muted hover:text-text"
+              }`}
             >
-              {n}
+              Top {n}
             </button>
           ))}
         </div>
@@ -143,28 +209,57 @@ export default function HeatmapPage() {
 
       <div className="flex-1 flex overflow-hidden">
         <main className="flex-1 min-w-0 bg-surface relative">
-          <div className="absolute inset-0 flex items-center justify-center">
-            <canvas ref={canvasRef} className="w-full h-full" />
-          </div>
+          <canvas
+            ref={canvasRef}
+            className="w-full h-full cursor-pointer"
+            onMouseMove={(e) => setHovered(hitTest(e))}
+            onMouseLeave={() => setHovered(null)}
+            onClick={(e) => {
+              const hit = hitTest(e);
+              if (hit) {
+                router.push(`/chart?symbol=${encodeURIComponent(hit.symbol + "USDT")}`);
+              }
+            }}
+          />
+          {hovered && (
+            <div className="pointer-events-none absolute top-3 start-3 z-20 px-3 py-2 rounded-lg border border-border bg-surface/95 backdrop-blur text-xs shadow-lg">
+              <div className="font-mono font-bold text-text">{hovered.symbol}USDT</div>
+              <div className="font-mono text-muted">
+                ${hovered.price.toFixed(hovered.price >= 1 ? 2 : 5)} ·{" "}
+                <span className={hovered.change >= 0 ? "text-up" : "text-down"}>
+                  {hovered.change >= 0 ? "+" : ""}
+                  {hovered.change.toFixed(2)}%
+                </span>
+              </div>
+              <div className="text-[10px] text-muted font-mono">
+                Vol: ${hovered.area.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+              </div>
+            </div>
+          )}
+          {isLoading && topTickers.length === 0 && (
+            <div className="absolute inset-0 flex items-center justify-center text-xs text-muted">
+              يتم تحميل خريطة الحرارة… / Loading live heatmap…
+            </div>
+          )}
         </main>
       </div>
 
-      <footer className="h-10 border-t border-border bg-surface flex items-center justify-between px-4 text-xs text-muted">
+      <footer className="h-10 border-t border-border bg-surface flex items-center justify-between px-4 text-xs text-muted shrink-0">
         <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1">
-            <span className="w-3 h-3 rounded-full bg-up"></span>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-up"></span>
             <span className="text-up">{up} صاعد</span>
           </div>
-          <div className="flex items-center gap-1">
-            <span className="w-3 h-3 rounded-full bg-down"></span>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-down"></span>
             <span className="text-down">{down} هابط</span>
           </div>
-          <div className="flex items-center gap-1">
-            <span className="w-3 h-3 rounded-full bg-neutral"></span>
+          <div className="flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-neutral"></span>
             <span className="text-muted">{flat} مستقر</span>
           </div>
         </div>
-        <span>محدث كل ~5 ثوانٍ / Updates ~5s &middot; بينايس فيجن</span>
+        <span>مباشر من باينانس فيجن / Live Binance Vision</span>
       </footer>
     </div>
   );

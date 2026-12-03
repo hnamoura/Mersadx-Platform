@@ -1,7 +1,13 @@
-import Link from "next/link";
+"use client";
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import { MarketingNav } from "@/components/layout/MarketingNav";
+import { useChartStore } from "@/lib/store";
 
 const tiers = [
   {
+    id: "free",
     name: "مجاني / Free",
     price: "0$",
     period: "دائماً / Forever",
@@ -17,6 +23,7 @@ const tiers = [
     ],
   },
   {
+    id: "pro",
     name: "محترف / Pro",
     price: "19$",
     period: "شهرياً / month",
@@ -32,6 +39,7 @@ const tiers = [
     ],
   },
   {
+    id: "premium",
     name: "مميز / Premium",
     price: "49$",
     period: "شهرياً / month",
@@ -49,74 +57,84 @@ const tiers = [
 ];
 
 export default function PlansPage() {
+  const router = useRouter();
+  const { profile, setAuthModalOpen } = useChartStore();
+
+  const handleSelectPlan = (tierId: string) => {
+    if (!profile) {
+      setAuthModalOpen(true);
+      return;
+    }
+    if (profile.plan_tier === tierId || tierId === "free") {
+      router.push("/chart");
+      return;
+    }
+    router.push("/chart");
+  };
+
   return (
     <div className="min-h-screen bg-surface text-text selection:bg-accent/30">
-      <nav className="h-16 border-b border-border bg-surface/95 backdrop-blur sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full">
-          <Link
-            href="/"
-            className="flex items-center gap-2 font-bold tracking-tight text-accent"
-          >
-            <span className="text-2xl">M</span>
-            <span className="text-sm">ersadX</span>
-          </Link>
-          <div className="hidden md:flex items-center gap-6 text-sm text-muted">
-            <Link href="/intro" className="hover:text-text transition-colors">المقدمة / Intro</Link>
-            <Link href="/features" className="hover:text-text transition-colors">الميزات / Features</Link>
-            <Link href="/plans" className="text-accent">الباقات / Plans</Link>
-            <Link href="/changelog" className="hover:text-text transition-colors">سجل التحديثات / Changelog</Link>
-            <Link href="/chart" className="px-3 py-1.5 rounded border border-accent text-accent text-xs font-medium hover:bg-accent/10 transition-colors">الرسوم البيانية / Chart</Link>
-          </div>
-        </div>
-      </nav>
+      <MarketingNav activePath="/plans" />
 
       <main className="max-w-6xl mx-auto px-6 py-12">
         <div className="text-center mb-12">
-          <h1 className="text-4xl font-bold tracking-tight mb-4">الباقات والأسعار / Plans & Pricing</h1>
-          <p className="text-lg text-muted">اختر الباقة التي تناسب أسلوب تداولك / Choose the plan that fits your trading style</p>
+          <h1 className="text-4xl font-bold tracking-tight mb-4">
+            الباقات والأسعار / Plans & Pricing
+          </h1>
+          <p className="text-lg text-muted">
+            اختر الباقة التي تناسب أسلوب تداولك / Choose the plan that fits your trading style
+          </p>
         </div>
 
         <div className="grid md:grid-cols-3 gap-6">
-          {tiers.map((tier, i) => (
-            <div
-              key={i}
-              className={`p-6 rounded-2xl border border-border bg-surface/80 backdrop-blur-sm flex flex-col ${
-                tier.popular ? "ring-1 ring-accent scale-105" : ""
-              }`}
-            >
-              {tier.popular && (
-                <div className="mb-2 w-fit px-2 py-0.5 rounded text-[10px] font-bold text-accent bg-accent/10 border border-accent/30">
-                  الأكثر شعبية / Most Popular
-                </div>
-              )}
-              <h3 className="text-xl font-bold text-text mb-1">{tier.name}</h3>
-              <div className="flex items-baseline gap-1 mb-1">
-                <span className="text-3xl font-bold text-text">{tier.price}</span>
-                <span className="text-sm text-muted">{tier.period}</span>
-              </div>
-              <p className="text-sm text-muted mb-6 line-clamp-2">{tier.description}</p>
-              <p className="text-xs text-muted mb-4">{tier.descriptionEn}</p>
-              <ul className="space-y-2 mb-6 flex-1">
-                {tier.features.map((f, j) => (
-                  <li key={j} className="flex items-start gap-2 text-sm">
-                    <span className="w-4 h-4 rounded-full bg-accent/10 text-accent flex shrink-0 items-center justify-center text-[10px]">
-                      ✓
-                    </span>
-                    <span className="text-text">{f}</span>
-                  </li>
-                ))}
-              </ul>
-              <button
-                className={`w-full py-3 rounded-xl font-medium text-sm transition-colors ${
-                  tier.popular
-                    ? "bg-accent text-white hover:bg-accent/90"
-                    : "border border-border bg-surface text-text hover:bg-surface/80"
+          {tiers.map((tier) => {
+            const isCurrent = profile?.plan_tier === tier.id;
+            return (
+              <div
+                key={tier.id}
+                className={`p-6 rounded-2xl border border-border bg-surface-2/60 backdrop-blur-sm flex flex-col ${
+                  tier.popular ? "ring-1 ring-accent md:scale-105" : ""
                 }`}
               >
-                {tier.popular ? "ابدأ الآن / Get Started" : "اختر الباقة / Choose Plan"}
-              </button>
-            </div>
-          ))}
+                {tier.popular && (
+                  <div className="mb-2 w-fit px-2 py-0.5 rounded text-[10px] font-bold text-accent bg-accent/10 border border-accent/30">
+                    الأكثر شعبية / Most Popular
+                  </div>
+                )}
+                <h3 className="text-xl font-bold text-text mb-1">{tier.name}</h3>
+                <div className="flex items-baseline gap-1 mb-1">
+                  <span className="text-3xl font-bold text-text">{tier.price}</span>
+                  <span className="text-sm text-muted">{tier.period}</span>
+                </div>
+                <p className="text-sm text-muted mb-2">{tier.description}</p>
+                <p className="text-xs text-muted mb-6">{tier.descriptionEn}</p>
+                <ul className="space-y-2 mb-6 flex-1">
+                  {tier.features.map((f, j) => (
+                    <li key={j} className="flex items-start gap-2 text-sm">
+                      <span className="w-4 h-4 rounded-full bg-accent/10 text-accent flex shrink-0 items-center justify-center text-[10px]">
+                        ✓
+                      </span>
+                      <span className="text-text">{f}</span>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  onClick={() => handleSelectPlan(tier.id)}
+                  className={`w-full py-3 rounded-xl font-medium text-sm transition-colors ${
+                    tier.popular
+                      ? "bg-accent text-white hover:bg-accent-hover"
+                      : "border border-border bg-surface text-text hover:border-accent/50"
+                  }`}
+                >
+                  {isCurrent
+                    ? "باقتك الحالية / Current Plan"
+                    : !profile
+                      ? "سجّل للبدء / Sign In to Start"
+                      : "فتح المنصة / Open Workbench"}
+                </button>
+              </div>
+            );
+          })}
         </div>
       </main>
     </div>

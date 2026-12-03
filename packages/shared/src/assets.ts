@@ -91,7 +91,7 @@ export const EGX_ASSETS: AssetEntry[] = [
   { symbol: "ABUK.CA", nameEn: "Abu Qir Fertilizer", nameAr: "أبو قير للأسمدة" },
   { symbol: "MFPC.CA", nameEn: "Misr Fertilizers (MOPCO)", nameAr: "مصر للأسمدة" },
   { symbol: "ORWE.CA", nameEn: "Oriental Weavers", nameAr: "النساجون الشرقيون" },
-  { symbol: "ESRS.CA", nameEn: "Elsewedy Electric", nameAr: "ال السويدي إليكتريك" },
+  { symbol: "ESRS.CA", nameEn: "Elsewedy Electric", nameAr: "السويدي إليكتريك" },
   { symbol: "SKPC.CA", nameEn: "Sidi Kerir Petrochemicals", nameAr: "سيدي كرير للبتروكيماويات" },
 ];
 

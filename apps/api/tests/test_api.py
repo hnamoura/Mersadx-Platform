@@ -469,3 +469,61 @@ def test_verify_jwt_rejects_garbage():
     with pytest.raises(HTTPException) as exc:
         main.verify_supabase_jwt("Bearer not-a-jwt")
     assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_cors_allows_production_frontend():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.options(
+            "/api/v1/ai/chart-analyze",
+            headers={
+                "Origin": "https://mersadx-platform.vercel.app",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type",
+            },
+        )
+    assert resp.status_code == 200
+    assert resp.headers.get("access-control-allow-origin") == "https://mersadx-platform.vercel.app"
+
+
+def test_premium_infinite_quota_does_not_overflow():
+    import main
+
+    rem = main.get_quota_remaining("u-prem", plan_tier="premium", profile={"ai_daily_used": 999})
+    assert rem > 0
+    assert main.get_daily_quota("premium") > 0
+
+
+@pytest.mark.asyncio
+async def test_execute_private_mersadscript_with_supabase_lookup(auth_override, monkeypatch):
+    import main
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+
+    async def _fake_fetch_script(script_id, access_token=None):
+        return {
+            "id": script_id,
+            "owner_id": "test-user-123",
+            "title": "SMA3",
+            "language": "mersadscript",
+            "source_code": 'indicator "SMA3" overlay\nlet a = sma(close, 2)\ndraw a name "SMA2" color blue',
+            "is_public": False,
+            "is_private_runtime": True,
+        }
+
+    monkeypatch.setattr(main, "fetch_script_record", _fake_fetch_script)
+    candles = [
+        {"timestamp": 1000, "open": 10, "high": 12, "low": 9, "close": 10, "volume": 100},
+        {"timestamp": 2000, "open": 10, "high": 14, "low": 10, "close": 14, "volume": 200},
+    ]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/scripts/execute-private",
+            json={"script_id": "priv-1", "candles": candles, "inputs": {}},
+            headers={"Authorization": "Bearer fake-token"},
+        )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["series"]) == 1
+    assert data["series"][0]["name"] == "SMA2"
+    assert data["series"][0]["values"] == [None, 12.0]

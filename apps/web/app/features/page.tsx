@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { MarketingNav } from "@/components/layout/MarketingNav";
 
 const features = [
   {
@@ -12,7 +12,7 @@ const features = [
     icon: "🧮",
     title: "منصة الفرص (Screener)",
     titleEn: "Screener",
-    desc: "فلترة الأزواج حسب الحجم، الارتفاع، الانخفاض، والسيولة مع احتفاظ العناوين by query params.",
+    desc: "فلترة الأزواج حسب الحجم، الارتفاع، الانخفاض، والسيولة مع حفظ الفلاتر في الرابط.",
     descEn: "Filter pairs by volume, gainers, losers, liquidity with URL query-param persistence.",
   },
   {
@@ -26,56 +26,44 @@ const features = [
     icon: "🛠️",
     title: "مؤشرات قابلة للتخصيص",
     titleEn: "Custom Indicators",
-    desc: "نظام مؤشرات 6 تصنيفات و40 مؤشر مدمج مع محرر معاملات ولوحات سعرية منفصلة.",
-    descEn: "6 categories, 40 built-in indicators with parameter editor and separate price panels.",
+    desc: "نظام مؤشرات بـ 6 تصنيفات و40 مؤشراً مدمجاً مع محرر معاملات ولوحات سعرية منفصلة ومحرك MersadScript + WASM.",
+    descEn: "6 categories, 40 built-in indicators with parameter editor, separate price panels, and MersadScript + WASM.",
   },
   {
     icon: "✍️",
     title: "أدوات الرسم",
     titleEn: "Drawing Tools",
-    desc: "متوازي، شعاع، قناة، فيبوناتشي، إليوت، فرشاة، نص، نطاق سعري، Лонг/شورت، مغناطيس، مع تراجع وإعادة.",
+    desc: "خط اتجاه، شعاع، قناة، فيبوناتشي، إليوت، فرشاة، نص، نطاق سعري، لونغ/شورت، مغناطيس، مع تراجع وإعادة.",
     descEn: "Trendline, ray, channel, Fibonacci, Elliott Wave, brush, text, price range, long/short, magnet, with undo/redo.",
   },
   {
     icon: "🔄",
-    title: "مباشر",
-    titleEn: "Live",
-    desc: "بث مباشر من بينايس فيجن عبر WebSocket واستضافة أمامية على فيرفاي.",
-    descEn: "Live WebSocket ticks from Binance Vision with Vercel frontend hosting.",
+    title: "بث مباشر لحظي",
+    titleEn: "Live Streaming",
+    desc: "بث مباشر من باينانس فيجن عبر WebSocket مع تحليل بالذكاء الاصطناعي وتنبيهات فورية.",
+    descEn: "Live WebSocket ticks from Binance Vision with AI chart analysis and real-time alerts.",
   },
 ];
 
 export default function FeaturesPage() {
   return (
     <div className="min-h-screen bg-surface text-text selection:bg-accent/30">
-      <nav className="h-16 border-b border-border bg-surface/95 backdrop-blur sticky top-0 z-50">
-        <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full">
-          <Link
-            href="/"
-            className="flex items-center gap-2 font-bold tracking-tight text-accent"
-          >
-            <span className="text-2xl">M</span>
-            <span className="text-sm">ersadX</span>
-          </Link>
-          <div className="hidden md:flex items-center gap-6 text-sm text-muted">
-            <Link href="/intro" className="hover:text-text transition-colors">المقدمة / Intro</Link>
-            <Link href="/features" className="text-accent">الميزات / Features</Link>
-            <Link href="/plans" className="hover:text-text transition-colors">الباقات / Plans</Link>
-            <Link href="/changelog" className="hover:text-text transition-colors">سجل التحديثات / Changelog</Link>
-            <Link href="/chart" className="px-3 py-1.5 rounded border border-accent text-accent text-xs font-medium hover:bg-accent/10 transition-colors">الرسوم البيانية / Chart</Link>
-          </div>
-        </div>
-      </nav>
+      <MarketingNav activePath="/features" />
 
       <main className="max-w-6xl mx-auto px-6 py-12">
         <h1 className="text-4xl font-bold tracking-tight mb-12">الميزات / Features</h1>
         <div className="grid md:grid-cols-3 gap-6">
           {features.map((f, i) => (
-            <div key={i} className="p-6 rounded-xl border border-border bg-surface/80 backdrop-blur-sm hover:bg-surface transition-colors">
+            <div
+              key={i}
+              className="p-6 rounded-xl border border-border bg-surface-2/60 backdrop-blur-sm hover:bg-surface-2 transition-colors"
+            >
               <div className="text-3xl mb-4">{f.icon}</div>
               <h3 className="text-xl font-bold text-text mb-3">{f.title}</h3>
               <p className="text-muted leading-relaxed mb-4">{f.desc}</p>
-              <span className="text-xs text-accent/60">{f.titleEn} &middot; {f.descEn}</span>
+              <span className="text-xs text-accent">
+                {f.titleEn} &middot; {f.descEn}
+              </span>
             </div>
           ))}
         </div>

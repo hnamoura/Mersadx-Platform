@@ -7,7 +7,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     name: "Moving Average",
     abbr: "MA",
     category: "trend",
-    description: "سعر 평균 متحرك بسيط يوضح الاتجاه العام للأصل",
+    description: "متوسط متحرك بسيط يوضح الاتجاه العام للأصل",
     native: true,
     overlay: true,
     params: [

@@ -2,6 +2,7 @@
 
 import type { Kline } from "@mersadx/shared";
 import type { NonCryptoAssetClass } from "@mersadx/shared";
+import { getApiBaseUrl } from "@/lib/api";
 
 export interface MarketCandle {
   timestamp: number;
@@ -26,7 +27,7 @@ export interface MarketQuote {
 }
 
 export function marketApiBase(): string {
-  return process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+  return getApiBaseUrl();
 }
 
 // Fetch delayed OHLCV for a non-crypto symbol from the Render FastAPI proxy.
