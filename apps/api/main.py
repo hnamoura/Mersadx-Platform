@@ -182,7 +182,7 @@ def verify_supabase_jwt(authorization: Optional[str] = Header(None)) -> Dict[str
 
 # ── Health Endpoints (Public) ───────────────────────────────────────────────
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 async def health():
     return {"status": "ok", "service": "mersadx-api"}
 
