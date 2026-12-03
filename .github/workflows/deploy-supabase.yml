@@ -22,10 +22,8 @@ jobs:
         with:
           version: v2.stable
 
-      - name: Link Supabase project
+      - name: Push Supabase migrations
         working-directory: infra
-        run: supabase link --project-ref "$SUPABASE_PROJECT_ID" --password "$SUPABASE_DB_PASSWORD"
-
-      - name: Apply migrations
-        working-directory: infra
-        run: supabase db push --linked --yes
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: supabase db push --db-url "$SUPABASE_DB_URL" --yes
