@@ -279,3 +279,138 @@ async def test_market_quotes(monkeypatch):
     assert q["symbol"] == "AAPL"
     assert q["price"] == 150.0
     assert round(q["change"], 2) == 5.0
+
+
+# ── Admin API Tests ─────────────────────────────────────────────────────────
+
+@pytest.fixture
+def admin_data(monkeypatch):
+    """Patch the service-role Supabase helpers used by the admin router."""
+    import admin
+
+    async def _fake_get(path, params=None, prefer=None):
+        if path.startswith("profiles"):
+            if params and params.get("select", "").startswith("id,display_name"):
+                return (
+                    [
+                        {
+                            "id": "u1",
+                            "display_name": "Admin",
+                            "plan_tier": "pro",
+                            "role": "admin",
+                            "ai_daily_used": 3,
+                            "created_at": "2026-01-01T00:00:00Z",
+                        }
+                    ],
+                    1,
+                )
+            return (
+                [
+                    {"id": "u1", "plan_tier": "pro"},
+                    {"id": "u2", "plan_tier": "free"},
+                ],
+                2,
+            )
+        if path.startswith("ai_analyses"):
+            return ([{"id": "a1"}], 1)
+        if path.startswith("scripts"):
+            return ([{"id": "s1", "title": "EMA"}], 1)
+        return ([], 0)
+
+    async def _fake_patch(path, payload):
+        return None
+
+    async def _fake_delete(path):
+        return None
+
+    monkeypatch.setattr(admin, "_admin_get", _fake_get)
+    monkeypatch.setattr(admin, "_admin_patch", _fake_patch)
+    monkeypatch.setattr(admin, "_admin_delete", _fake_delete)
+    return admin
+
+
+@pytest.mark.asyncio
+async def test_admin_requires_auth():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/api/v1/admin/stats")
+    assert resp.status_code == 401
+
+
+def _fake_jwt(payload: dict) -> str:
+    import base64
+
+    header = base64.urlsafe_b64encode(json.dumps({"alg": "none"}).encode()).decode().rstrip("=")
+    body = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+    return f"{header}.{body}.sig"
+
+
+@pytest.mark.asyncio
+async def test_admin_forbidden_for_non_admin(monkeypatch):
+    import admin
+
+    async def _non_admin_profile(user_id, access_token=None):
+        return {"role": "user"}
+
+    monkeypatch.setattr(admin, "fetch_profile", _non_admin_profile)
+    token = _fake_jwt({"sub": "user-1"})
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get(
+            "/api/v1/admin/stats", headers={"Authorization": f"Bearer {token}"}
+        )
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_admin_stats_as_admin(admin_data):
+    app.dependency_overrides[admin_data.require_admin] = lambda: {"sub": "admin-1"}
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.get("/api/v1/admin/stats")
+    finally:
+        app.dependency_overrides.pop(admin_data.require_admin, None)
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["total_users"] == 2
+    assert data["plan_breakdown"]["pro"] == 1
+    assert data["ai_analyses_today"] == 1
+    assert data["total_scripts"] == 1
+
+
+@pytest.mark.asyncio
+async def test_admin_users_and_update(admin_data):
+    app.dependency_overrides[admin_data.require_admin] = lambda: {"sub": "admin-1"}
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            users = await client.get("/api/v1/admin/users?search=adm")
+            assert users.status_code == 200
+            assert users.json()["users"][0]["id"] == "u1"
+
+            patch = await client.patch(
+                "/api/v1/admin/users/u2",
+                json={"plan_tier": "premium", "reset_ai_quota": True},
+            )
+            assert patch.status_code == 200
+            assert patch.json()["ok"] is True
+
+            bad = await client.patch(
+                "/api/v1/admin/users/u2", json={"plan_tier": "gold"}
+            )
+            assert bad.status_code == 400
+    finally:
+        app.dependency_overrides.pop(admin_data.require_admin, None)
+
+
+@pytest.mark.asyncio
+async def test_admin_scripts_moderation(admin_data):
+    app.dependency_overrides[admin_data.require_admin] = lambda: {"sub": "admin-1"}
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            listing = await client.get("/api/v1/admin/scripts")
+            assert listing.status_code == 200
+            assert listing.json()["scripts"][0]["id"] == "s1"
+
+            deleted = await client.delete("/api/v1/admin/scripts/s1")
+            assert deleted.status_code == 200
+            assert deleted.json()["ok"] is True
+    finally:
+        app.dependency_overrides.pop(admin_data.require_admin, None)

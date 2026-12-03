@@ -25,6 +25,7 @@ export type Profile = {
   locale: string;
   theme: string;
   plan_tier: string;
+  role?: string;
   ai_daily_used: number;
   ai_quota_reset_at: string;
   invite_quota: number;

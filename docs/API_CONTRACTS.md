@@ -101,6 +101,18 @@ within Render's 512 MB memory budget. Responses carry `"delayed": true`.
 *   `GET /api/v1/market/quotes?asset_class=<forex|us|metals|indices|egx>`
     *   **Response (`200 OK`):** `{ "asset_class": "us", "delayed": true, "quotes": [{ "symbol": "AAPL", "nameEn": "Apple", "nameAr": "أبل", "price": 150, "change": 5, "changePercent": 3.45, "high": 152, "low": 148, "volume": 1000000, "delayed": true }] }`
 
+### Admin ($0 Admin Dashboard)
+All `/api/v1/admin/*` endpoints require a Bearer JWT whose `profiles.role = 'admin'`.
+The backend verifies the JWT, loads the caller's profile, and returns `403 Forbidden`
+for non-admins (`401` when unauthenticated). Data access uses the server-side
+`SUPABASE_SERVICE_ROLE_KEY` (bypasses RLS; never exposed to the browser).
+
+*   `GET /api/v1/admin/stats` -> `{ total_users, plan_breakdown: {free,pro,premium}, ai_analyses_today, total_scripts }`
+*   `GET /api/v1/admin/users?limit=&offset=&search=` -> `{ users: [{ id, display_name, plan_tier, role, ai_daily_used, created_at }], total, limit, offset }`
+*   `PATCH /api/v1/admin/users/{user_id}` — body `{ plan_tier?, role?, reset_ai_quota? }` (plan_tier ∈ free|pro|premium, role ∈ user|admin)
+*   `GET /api/v1/admin/scripts?limit=&offset=` -> `{ scripts: [{ id, title, owner_id, language, kind, is_public, created_at }], total }`
+*   `DELETE /api/v1/admin/scripts/{script_id}` -> `{ ok: true, script_id }`
+
 ---
 
 ## 3. Supabase Client Direct CRUD (Browser -> Supabase)

@@ -28,6 +28,8 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
 SUPABASE_URL = os.getenv("SUPABASE_URL", "")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")
+# Server-side only: bypasses RLS for admin data access. Never exposed to clients.
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 
 # ── Plan Entitlements (from docs/DATA_MODELS.md) ────────────────────────────
 
@@ -265,6 +267,17 @@ def reset_daily_quota_if_needed(profile: Dict[str, Any]) -> int:
     return used
 
 
+def get_supabase_headers(access_token: Optional[str] = None) -> Dict[str, str]:
+    """Build Supabase REST headers. Uses the anon key + caller JWT so RLS applies."""
+    headers = {
+        "apikey": SUPABASE_ANON_KEY,
+        "Content-Type": "application/json",
+    }
+    if access_token:
+        headers["Authorization"] = f"Bearer {access_token}"
+    return headers
+
+
 async def fetch_profile(user_id: str, access_token: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Fetch user profile from Supabase to check plan tier and quota."""
     if not SUPABASE_URL or not SUPABASE_ANON_KEY:
@@ -492,6 +505,11 @@ async def execute_private(
         markers=[],
         alerts=[],
     )
+
+# ── Admin Router (imported last to avoid circular import with main helpers) ──
+from admin import router as admin_router  # noqa: E402
+
+app.include_router(admin_router)
 
 if __name__ == "__main__":
     import uvicorn

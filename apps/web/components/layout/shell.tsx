@@ -1,8 +1,10 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { getSupabaseClient } from "@/lib/supabase";
 import { IndicatorsModal } from "@/components/indicators/IndicatorsModal";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
 import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
@@ -25,6 +27,7 @@ import {
   Sparkles,
   Camera,
   Check,
+  Shield,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import { isDelayedSymbol, getAssetClassDef, detectAssetClass } from "@mersadx/shared";
@@ -59,9 +62,37 @@ export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis, onExportImage }) =
     setSymbolSearchOpen,
   } = useChartStore();
   const { locale, setLocale, dir } = useLocale();
+  const router = useRouter();
 
   const [scriptEditorOpen, setScriptEditorOpen] = React.useState(false);
   const [authModalOpen, setAuthModalOpen] = React.useState(false);
+  const [isAdmin, setIsAdmin] = React.useState(false);
+
+  // Resolve the current user's role to conditionally reveal the Admin link.
+  React.useEffect(() => {
+    let active = true;
+    (async () => {
+      if (!profile) {
+        if (active) setIsAdmin(false);
+        return;
+      }
+      if (profile.role === "admin") {
+        if (active) setIsAdmin(true);
+        return;
+      }
+      const supabase = getSupabaseClient();
+      if (!supabase) return;
+      const { data } = await supabase
+        .from("profiles")
+        .select("role")
+        .eq("id", profile.id)
+        .single();
+      if (active) setIsAdmin(data?.role === "admin");
+    })();
+    return () => {
+      active = false;
+    };
+  }, [profile]);
 
   return (
     <>
@@ -191,6 +222,16 @@ export const TopBar: React.FC<TopBarProps> = ({ onAIAnalysis, onExportImage }) =
           >
             {locale === "ar" ? "EN" : "AR"}
           </button>
+          {isAdmin && (
+            <button
+              onClick={() => router.push("/admin")}
+              className="rounded border border-accent/60 bg-accent/10 px-2 text-accent hover:bg-accent/20 transition-colors"
+              aria-label="لوحة الإدارة / Admin"
+              title="لوحة الإدارة / Admin"
+            >
+              <Shield className="w-4 h-4" />
+            </button>
+          )}
           <button
             onClick={() => setAuthModalOpen(true)}
             className="rounded border border-border bg-surface-2 px-2 text-muted hover:text-text transition-colors"

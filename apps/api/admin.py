@@ -1,0 +1,231 @@
+"""MersadX Admin API — $0 platform administration.
+
+All routes require an authenticated Supabase JWT whose profile role is 'admin'
+(enforced by the ``require_admin`` dependency -> 403 for non-admins). Admin data
+access uses the server-side Supabase service role key to bypass RLS; it is never
+exposed to the browser.
+"""
+
+from typing import Any, Dict, List, Optional
+
+import httpx
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from pydantic import BaseModel
+
+from main import (
+    SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY,
+    verify_supabase_jwt,
+    fetch_profile,
+)
+
+router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
+
+VALID_PLAN_TIERS = ("free", "pro", "premium")
+VALID_ROLES = ("user", "admin")
+
+
+# ── Dependency: require authenticated admin ─────────────────────────────────
+async def require_admin(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
+    token = verify_supabase_jwt(authorization)
+    user_id = token.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    access_token = (
+        authorization[7:]
+        if authorization and authorization.startswith("Bearer ")
+        else None
+    )
+    profile = await fetch_profile(user_id, access_token)
+    role = (profile or {}).get("role", "user")
+    if role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return token
+
+
+# ── Supabase service-role helpers ───────────────────────────────────────────
+def _admin_headers(prefer: Optional[str] = None) -> Dict[str, str]:
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(status_code=500, detail="Admin API not configured")
+    headers = {
+        "apikey": SUPABASE_SERVICE_ROLE_KEY,
+        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+        "Content-Type": "application/json",
+    }
+    if prefer:
+        headers["Prefer"] = prefer
+    return headers
+
+
+def _parse_total(resp: httpx.Response) -> Optional[int]:
+    content_range = resp.headers.get("Content-Range")
+    if content_range and "/" in content_range:
+        try:
+            return int(content_range.split("/")[1])
+        except (ValueError, IndexError):
+            return None
+    return None
+
+
+async def _admin_get(
+    path: str, params: Optional[Dict[str, Any]] = None, prefer: Optional[str] = None
+):
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.get(
+            f"{SUPABASE_URL}/rest/v1/{path}", params=params, headers=_admin_headers(prefer)
+        )
+    if resp.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"Supabase error ({resp.status_code})")
+    try:
+        rows = resp.json()
+    except Exception:
+        rows = []
+    return rows, _parse_total(resp)
+
+
+async def _admin_patch(path: str, payload: Dict[str, Any]):
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.patch(
+            f"{SUPABASE_URL}/rest/v1/{path}",
+            json=payload,
+            headers=_admin_headers("return=representation"),
+        )
+    if resp.status_code not in (200, 204):
+        raise HTTPException(status_code=502, detail=f"Supabase error ({resp.status_code})")
+
+
+async def _admin_delete(path: str):
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        resp = await client.delete(
+            f"{SUPABASE_URL}/rest/v1/{path}", headers=_admin_headers("return=minimal")
+        )
+    if resp.status_code not in (200, 204):
+        raise HTTPException(status_code=502, detail=f"Supabase error ({resp.status_code})")
+
+
+# ── Schemas ─────────────────────────────────────────────────────────────────
+class AdminUserUpdate(BaseModel):
+    plan_tier: Optional[str] = None
+    role: Optional[str] = None
+    reset_ai_quota: bool = False
+
+
+# ── Endpoints ───────────────────────────────────────────────────────────────
+@router.get("/stats")
+async def admin_stats(token: Dict[str, Any] = Depends(require_admin)):
+    profiles, total_users = await _admin_get("profiles", {"select": "id,plan_tier"})
+
+    breakdown = {"free": 0, "pro": 0, "premium": 0}
+    for p in profiles or []:
+        tier = p.get("plan_tier", "free")
+        breakdown[tier] = breakdown.get(tier, 0) + 1
+
+    # AI analyses created today (UTC midnight).
+    from datetime import datetime, timezone
+
+    today = datetime.now(timezone.utc).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    ).isoformat()
+    analyses, total_analyses = await _admin_get(
+        "ai_analyses",
+        {"select": "id", "created_at": f"gte.{today}"},
+        prefer="count=exact",
+    )
+    scripts, total_scripts = await _admin_get(
+        "scripts", {"select": "id"}, prefer="count=exact"
+    )
+
+    return {
+        "total_users": total_users if total_users is not None else len(profiles or []),
+        "plan_breakdown": breakdown,
+        "ai_analyses_today": total_analyses
+        if total_analyses is not None
+        else len(analyses or []),
+        "total_scripts": total_scripts
+        if total_scripts is not None
+        else len(scripts or []),
+    }
+
+
+@router.get("/users")
+async def admin_users(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    search: Optional[str] = Query(None),
+    token: Dict[str, Any] = Depends(require_admin),
+):
+    params: Dict[str, Any] = {
+        "select": "id,display_name,plan_tier,role,ai_daily_used,created_at",
+        "limit": str(limit),
+        "offset": str(offset),
+        "order": "created_at.desc",
+    }
+    if search:
+        safe = search.replace(",", " ").replace("(", " ").replace(")", " ")
+        params["or"] = f"(display_name.ilike.*{safe}*,id.ilike.*{safe}*)"
+    rows, total = await _admin_get("profiles", params, prefer="count=exact")
+    return {
+        "users": rows or [],
+        "total": total if total is not None else len(rows or []),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.patch("/users/{user_id}")
+async def admin_update_user(
+    user_id: str,
+    req: AdminUserUpdate,
+    token: Dict[str, Any] = Depends(require_admin),
+):
+    patch: Dict[str, Any] = {}
+    if req.plan_tier is not None:
+        if req.plan_tier not in VALID_PLAN_TIERS:
+            raise HTTPException(status_code=400, detail="Invalid plan_tier")
+        patch["plan_tier"] = req.plan_tier
+    if req.role is not None:
+        if req.role not in VALID_ROLES:
+            raise HTTPException(status_code=400, detail="Invalid role")
+        patch["role"] = req.role
+    if req.reset_ai_quota:
+        patch["ai_daily_used"] = 0
+
+    if not patch:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    from datetime import datetime, timezone
+
+    patch["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await _admin_patch(f"profiles?id=eq.{user_id}", patch)
+    return {"ok": True, "user_id": user_id, "updated": patch}
+
+
+@router.get("/scripts")
+async def admin_scripts(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    token: Dict[str, Any] = Depends(require_admin),
+):
+    params = {
+        "select": "id,title,owner_id,language,kind,is_public,created_at",
+        "limit": str(limit),
+        "offset": str(offset),
+        "order": "created_at.desc",
+    }
+    rows, total = await _admin_get("scripts", params, prefer="count=exact")
+    return {
+        "scripts": rows or [],
+        "total": total if total is not None else len(rows or []),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.delete("/scripts/{script_id}")
+async def admin_delete_script(
+    script_id: str,
+    token: Dict[str, Any] = Depends(require_admin),
+):
+    await _admin_delete(f"scripts?id=eq.{script_id}")
+    return {"ok": True, "script_id": script_id}
