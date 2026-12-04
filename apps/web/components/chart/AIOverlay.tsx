@@ -11,7 +11,7 @@ export function AIOverlay() {
 
 export function AIAnalysisBanner() {
   const { aiZones, aiBias, aiSummaryAr, aiSummaryEn, setAIAnalysis } = useChartStore();
-  const { locale } = useLocale();
+  const { locale, tx } = useLocale();
 
   if (aiZones.length === 0 && !aiSummaryAr && !aiSummaryEn) return null;
 
@@ -29,7 +29,7 @@ export function AIAnalysisBanner() {
         <div className="flex items-center gap-2">
           <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
           <span className="font-semibold text-text">
-            {locale === "ar" ? "تحليل الذكاء الاصطناعي" : "AI Analysis"}
+            {tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
           </span>
           <span className="font-mono uppercase" style={{ color }}>
             {aiBias}
@@ -39,8 +39,8 @@ export function AIAnalysisBanner() {
         <button
           onClick={() => setAIAnalysis([], "neutral", "", "")}
           className="text-muted hover:text-text"
-          aria-label="Clear AI overlay"
-          title="إخفاء / Clear"
+          aria-label={tx("إخفاء التحليل", "Clear AI overlay")}
+          title={tx("إخفاء", "Clear")}
         >
           <X className="w-3.5 h-3.5" />
         </button>

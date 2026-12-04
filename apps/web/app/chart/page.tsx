@@ -60,8 +60,9 @@ export default function ChartPage() {
     setReplayPlaying,
     chartActionsRef,
   } = useChartStore();
-  const { locale } = useLocale();
+  const { locale, tx } = useLocale();
   const { add } = useToast();
+  const [mobileWatchlistOpen, setMobileWatchlistOpen] = React.useState(false);
 
   // Extra panes state when splitLayout > 1x1
   const [paneSymbols, setPaneSymbols] = React.useState<string[]>([
@@ -125,8 +126,11 @@ export default function ChartPage() {
   const runAIAnalysis = async () => {
     if (!configured || !supabase) {
       add({
-        title: "خطأ إعداد / Configuration Error",
-        description: "Supabase authentication is not configured.",
+        title: tx("خطأ إعداد", "Configuration Error"),
+        description: tx(
+          "مصادقة Supabase غير مضبوطة في البيئة.",
+          "Supabase authentication is not configured."
+        ),
         type: "error",
       });
       return;
@@ -136,11 +140,11 @@ export default function ChartPage() {
     const token = session?.session?.access_token;
     if (!token) {
       add({
-        title: "تسجيل الدخول مطلوب / Sign-in required",
-        description:
-          locale === "ar"
-            ? "سجّل الدخول لتشغيل تحليل الذكاء الاصطناعي على الشارت."
-            : "Sign in to run AI technical analysis on the chart.",
+        title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
+        description: tx(
+          "سجّل الدخول لتشغيل تحليل الذكاء الاصطناعي على الشارت.",
+          "Sign in to run AI technical analysis on the chart."
+        ),
         type: "warning",
       });
       setAuthModalOpen(true);
@@ -166,7 +170,7 @@ export default function ChartPage() {
           }));
 
       if (candles.length === 0) {
-        throw new Error("No candle data available for analysis.");
+        throw new Error(tx("لا توجد بيانات شموع متاحة للتحليل.", "No candle data available for analysis."));
       }
 
       const apiResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
@@ -206,16 +210,16 @@ export default function ChartPage() {
       );
 
       add({
-        title: locale === "ar" ? "اكتمل تحليل AI" : "AI Analysis Complete",
-        description: `${symbol} (${aiSchool.toUpperCase()}) · ${data.bias} · Quota left: ${data.quota_remaining}`,
+        title: tx("اكتمل تحليل الذكاء الاصطناعي", "AI Analysis Complete"),
+        description: `${symbol} (${aiSchool.toUpperCase()}) · ${data.bias} · ${tx("الحصة المتبقية", "Quota left")}: ${data.quota_remaining}`,
         type: "success",
       });
       void refreshProfile();
       void refreshAIHistory();
     } catch (err: any) {
       add({
-        title: locale === "ar" ? "فشل تحليل الذكاء الاصطناعي" : "AI Analysis Failed",
-        description: err?.message || "Analysis request failed",
+        title: tx("فشل تحليل الذكاء الاصطناعي", "AI Analysis Failed"),
+        description: err?.message || tx("فشل طلب التحليل", "Analysis request failed"),
         type: "error",
       });
     } finally {
@@ -232,7 +236,12 @@ export default function ChartPage() {
 
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
-      <TopBar onAIAnalysis={() => void runAIAnalysis()} onExportImage={handleExportImage} />
+      <TopBar
+        onAIAnalysis={() => void runAIAnalysis()}
+        onExportImage={handleExportImage}
+        watchlistMobileOpen={mobileWatchlistOpen}
+        onToggleMobileWatchlist={() => setMobileWatchlistOpen((p) => !p)}
+      />
       <div className="flex-1 flex overflow-hidden relative">
         <DrawingRail />
         <main className="flex-1 min-w-0 relative bg-surface overflow-hidden">
@@ -288,40 +297,40 @@ export default function ChartPage() {
           {aiAnalysisLoading && (
             <div className="absolute top-12 start-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">
               <span className="animate-spin w-3.5 h-3.5 border-2 border-accent rounded-full border-t-transparent" />
-              <span>تحليل الذكاء الاصطناعي… / AI Analyzing…</span>
+              <span>{tx("تحليل الذكاء الاصطناعي…", "AI Analyzing…")}</span>
             </div>
           )}
 
           {replayMode && (
             <div className="absolute top-12 start-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 backdrop-blur text-xs shadow-lg">
               <span className="font-mono text-accent font-semibold">
-                Replay ({replayVisibleCount} bars)
+                {tx(`الإعادة (${replayVisibleCount} شمعة)`, `Replay (${replayVisibleCount} bars)`)}
               </span>
               <button
                 onClick={() => setReplayVisibleCount((n) => Math.max(10, n - 1))}
                 className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
-                title="خطوة للخلف / Step back"
+                title={tx("خطوة للخلف", "Step back")}
               >
                 <SkipBack className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setReplayPlaying(!replayPlaying)}
                 className="p-1 rounded bg-accent text-white"
-                title={replayPlaying ? "إيقاف مؤقت / Pause" : "تشغيل / Play"}
+                title={replayPlaying ? tx("إيقاف مؤقت", "Pause") : tx("تشغيل", "Play")}
               >
                 {replayPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
               </button>
               <button
                 onClick={() => setReplayVisibleCount((n) => Math.min(500, n + 1))}
                 className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
-                title="خطوة للأمام / Step forward"
+                title={tx("خطوة للأمام", "Step forward")}
               >
                 <SkipForward className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setReplayMode(false)}
                 className="p-1 rounded hover:bg-surface-2 text-muted hover:text-down"
-                title="إغلاق الإعادة / Exit replay"
+                title={tx("إغلاق الإعادة", "Exit replay")}
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -339,7 +348,10 @@ export default function ChartPage() {
           />
           <ChartSettingsGear />
         </main>
-        <Watchlist />
+        <Watchlist
+          mobileOpen={mobileWatchlistOpen}
+          onCloseMobile={() => setMobileWatchlistOpen(false)}
+        />
         <AlertsChecker />
       </div>
       <Footer />

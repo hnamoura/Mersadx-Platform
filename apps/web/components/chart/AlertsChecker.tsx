@@ -3,12 +3,14 @@
 import * as React from "react";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
 import type { TickerView } from "@mersadx/shared";
 
 export function AlertsChecker() {
   const { tickers } = useBinanceTickers();
   const { alerts, checkAlerts } = useChartStore();
+  const { tx } = useLocale();
   const { add } = useToast();
   const notifiedIdsRef = React.useRef<Set<string>>(new Set());
 
@@ -26,14 +28,14 @@ export function AlertsChecker() {
       if (a.triggered && !notifiedIdsRef.current.has(a.id)) {
         notifiedIdsRef.current.add(a.id);
         add({
-          title: "تم تفعيل التنبيه / Alert Triggered",
+          title: tx("تم تفعيل التنبيه", "Alert Triggered"),
           description: `${a.symbol} ${a.condition} ${a.value}`,
           type: "success",
           duration: 0,
         });
       }
     }
-  }, [alerts, add]);
+  }, [alerts, add, tx]);
 
   return null;
 }

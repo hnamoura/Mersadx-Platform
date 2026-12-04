@@ -4,9 +4,10 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
-import { ArrowRight } from "lucide-react";
+import { useChartStore } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
+import { ArrowRight, Sun, Moon } from "lucide-react";
 
-const COLOR_NEUTRAL = "#1c1c1f";
 const COLOR_UP = "#22c55e";
 const COLOR_DOWN = "#ef4444";
 const SCALE = 8;
@@ -20,8 +21,8 @@ function hexToRgb(hex: string): [number, number, number] {
   ];
 }
 
-function interpolateColor(frac: number): string {
-  const n = hexToRgb(COLOR_NEUTRAL);
+function interpolateColor(frac: number, neutralHex: string): string {
+  const n = hexToRgb(neutralHex);
   const c = hexToRgb(frac >= 0 ? COLOR_UP : COLOR_DOWN);
   const f = Math.abs(frac);
   const r = Math.round(n[0] + (c[0] - n[0]) * f);
@@ -91,6 +92,8 @@ function layoutTreemap(
 export default function HeatmapPage() {
   const router = useRouter();
   const { tickers, isLoading } = useBinanceTickers();
+  const { theme, setTheme } = useChartStore();
+  const { locale, setLocale, tx } = useLocale();
   const [topN, setTopN] = React.useState<50 | 100 | 200>(50);
   const [hovered, setHovered] = React.useState<TreeRect | null>(null);
 
@@ -109,6 +112,8 @@ export default function HeatmapPage() {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+
+    const neutralHex = theme === "light" ? "#334155" : "#1c1c1f";
 
     const draw = () => {
       const parent = canvas.parentElement;
@@ -132,14 +137,14 @@ export default function HeatmapPage() {
       for (const r of rects) {
         if (r.w < 2 || r.h < 2) continue;
         const frac = Math.max(-1, Math.min(1, r.change / SCALE));
-        ctx.fillStyle = interpolateColor(frac);
+        ctx.fillStyle = interpolateColor(frac, neutralHex);
         ctx.fillRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
 
         if (r.w > 46 && r.h > 26) {
           ctx.fillStyle = "#ffffff";
           ctx.font = "600 11px system-ui, sans-serif";
           ctx.fillText(r.symbol, r.x + 6, r.y + 16);
-          ctx.fillStyle = "rgba(255,255,255,0.85)";
+          ctx.fillStyle = "rgba(255,255,255,0.88)";
           ctx.font = "10px monospace";
           ctx.fillText(
             `${r.change >= 0 ? "+" : ""}${r.change.toFixed(2)}%`,
@@ -153,7 +158,7 @@ export default function HeatmapPage() {
     draw();
     window.addEventListener("resize", draw);
     return () => window.removeEventListener("resize", draw);
-  }, [topTickers]);
+  }, [topTickers, theme]);
 
   const hitTest = (e: React.MouseEvent<HTMLCanvasElement>): TreeRect | null => {
     const canvas = canvasRef.current;
@@ -174,28 +179,34 @@ export default function HeatmapPage() {
 
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
-      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
-        <div className="flex items-center gap-3">
+      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-2">
+        <div className="flex items-center gap-3 min-w-0">
           <Link
             href="/chart"
-            className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text"
-            aria-label="رجوع / Back"
+            className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
+            aria-label={tx("رجوع", "Back")}
+            title={tx("العودة للرسم البياني", "Back to Chart")}
           >
             <ArrowRight className="w-4 h-4" />
           </Link>
-          <div className="flex flex-col">
-            <span className="font-bold text-text text-sm">خريطة الحرارة / Heatmap</span>
-            <span className="text-[11px] text-muted">
-              المساحة = حجم التداول 24س &middot; اللون = نسبة التغير
+          <div className="flex flex-col min-w-0">
+            <span className="font-bold text-text text-sm truncate">
+              {tx("خريطة الحرارة", "Heatmap")}
+            </span>
+            <span className="text-[11px] text-muted hidden sm:block truncate">
+              {tx(
+                "المساحة = حجم التداول 24س · اللون = نسبة التغير",
+                "Tile area = 24h Volume · Color = % Change"
+              )}
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {[50, 100, 200].map((n) => (
             <button
               key={n}
               onClick={() => setTopN(n as 50 | 100 | 200)}
-              className={`px-2.5 h-8 rounded border flex items-center justify-center text-xs font-mono transition-colors ${
+              className={`px-2 sm:px-2.5 h-8 rounded border flex items-center justify-center text-xs font-mono transition-colors ${
                 topN === n
                   ? "bg-accent text-white border-accent"
                   : "border-border bg-surface-2 text-muted hover:text-text"
@@ -204,6 +215,22 @@ export default function HeatmapPage() {
               Top {n}
             </button>
           ))}
+          <button
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? tx("الوضع الفاتح", "Light mode") : tx("الوضع الداكن", "Dark mode")}
+          >
+            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
+            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-muted hover:text-text transition-colors"
+            aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
+            title={locale === "ar" ? "English" : "العربية"}
+          >
+            {locale === "ar" ? "EN" : "AR"}
+          </button>
         </div>
       </header>
 
@@ -232,13 +259,14 @@ export default function HeatmapPage() {
                 </span>
               </div>
               <div className="text-[10px] text-muted font-mono">
-                Vol: ${hovered.area.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                {tx("الحجم:", "Vol:")} $
+                {hovered.area.toLocaleString(undefined, { maximumFractionDigits: 0 })}
               </div>
             </div>
           )}
           {isLoading && topTickers.length === 0 && (
             <div className="absolute inset-0 flex items-center justify-center text-xs text-muted">
-              يتم تحميل خريطة الحرارة… / Loading live heatmap…
+              {tx("يتم تحميل خريطة الحرارة…", "Loading live heatmap…")}
             </div>
           )}
         </main>
@@ -248,18 +276,18 @@ export default function HeatmapPage() {
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-up"></span>
-            <span className="text-up">{up} صاعد</span>
+            <span className="text-up">{tx(`${up} صاعد`, `${up} Up`)}</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full bg-down"></span>
-            <span className="text-down">{down} هابط</span>
+            <span className="text-down">{tx(`${down} هابط`, `${down} Down`)}</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-neutral"></span>
-            <span className="text-muted">{flat} مستقر</span>
+            <span className="w-2.5 h-2.5 rounded-full bg-muted"></span>
+            <span className="text-muted">{tx(`${flat} مستقر`, `${flat} Flat`)}</span>
           </div>
         </div>
-        <span>مباشر من باينانس فيجن / Live Binance Vision</span>
+        <span>{tx("مباشر من باينانس فيجن", "Live Binance Vision")}</span>
       </footer>
     </div>
   );

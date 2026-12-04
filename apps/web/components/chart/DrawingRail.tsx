@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useChartStore, type DrawingTool } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
 import {
   Crosshair,
   TrendingUp,
@@ -24,23 +25,24 @@ import {
 
 type DrawingToolEntry = {
   tool: DrawingTool;
-  label: string;
+  ar: string;
+  en: string;
   icon: React.ElementType;
 };
 
 const DRAWING_TOOLS: DrawingToolEntry[] = [
-  { tool: "crosshair", label: "المؤشر المتقاطع / Crosshair", icon: Crosshair },
-  { tool: "trendline", label: "خط اتجاه / Trendline", icon: TrendingUp },
-  { tool: "horizontal-ray", label: "شعاع أفقي / Horizontal Ray", icon: Minus },
-  { tool: "vertical-ray", label: "شعاع عمودي / Vertical Ray", icon: SeparatorVertical },
-  { tool: "parallel-channel", label: "قناة متوازية / Parallel Channel", icon: Columns2 },
-  { tool: "fib-retracement", label: "فيبوناتشي / Fibonacci", icon: SlidersHorizontal },
-  { tool: "elliott-wave", label: "موجات إليوت / Elliott Wave", icon: Activity },
-  { tool: "brush", label: "فرشاة / Brush", icon: Brush },
-  { tool: "text", label: "نص / Text", icon: Type },
-  { tool: "price-range", label: "نطاق سعري / Price Range", icon: Ruler },
-  { tool: "long-short", label: "صفقة شراء/بيع / Long-Short", icon: ArrowUpDown },
-  { tool: "magnet", label: "مغناطيس / Magnet", icon: Magnet },
+  { tool: "crosshair", ar: "المؤشر المتقاطع", en: "Crosshair", icon: Crosshair },
+  { tool: "trendline", ar: "خط اتجاه", en: "Trendline", icon: TrendingUp },
+  { tool: "horizontal-ray", ar: "شعاع أفقي", en: "Horizontal Ray", icon: Minus },
+  { tool: "vertical-ray", ar: "شعاع عمودي", en: "Vertical Ray", icon: SeparatorVertical },
+  { tool: "parallel-channel", ar: "قناة متوازية", en: "Parallel Channel", icon: Columns2 },
+  { tool: "fib-retracement", ar: "فيبوناتشي", en: "Fibonacci", icon: SlidersHorizontal },
+  { tool: "elliott-wave", ar: "موجات إليوت", en: "Elliott Wave", icon: Activity },
+  { tool: "brush", ar: "فرشاة", en: "Brush", icon: Brush },
+  { tool: "text", ar: "نص", en: "Text", icon: Type },
+  { tool: "price-range", ar: "نطاق سعري", en: "Price Range", icon: Ruler },
+  { tool: "long-short", ar: "صفقة شراء/بيع", en: "Long/Short", icon: ArrowUpDown },
+  { tool: "magnet", ar: "مغناطيس", en: "Magnet", icon: Magnet },
 ];
 
 export const DrawingRail: React.FC = () => {
@@ -57,6 +59,7 @@ export const DrawingRail: React.FC = () => {
     canRedo,
     clearDrawings,
   } = useChartStore();
+  const { tx } = useLocale();
   const count = drawings.length;
 
   const isActive = (tool: DrawingTool) =>
@@ -64,58 +67,66 @@ export const DrawingRail: React.FC = () => {
 
   return (
     <aside
-      className="w-12 border-e border-border bg-surface shrink-0 flex flex-col items-center gap-1 p-1.5 overflow-y-auto no-select"
+      className="w-11 md:w-12 border-e border-border bg-surface shrink-0 flex flex-col items-center gap-1 p-1.5 overflow-y-auto no-select"
       aria-label="Drawing tools"
     >
       <div className="flex flex-col items-center gap-1.5 w-full">
-        {DRAWING_TOOLS.map((entry) => (
-          <button
-            key={entry.tool}
-            className={`w-8 h-8 rounded border flex items-center justify-center transition-colors ${
-              isActive(entry.tool)
-                ? "bg-accent text-white border-accent"
-                : "border-border bg-surface-2 text-muted hover:text-text"
-            }`}
-            onClick={() => setSelectedTool(selectedTool === entry.tool ? null : entry.tool)}
-            title={entry.label}
-            aria-label={entry.label}
-          >
-            <entry.icon className="w-4 h-4" />
-          </button>
-        ))}
+        {DRAWING_TOOLS.map((entry) => {
+          const label = tx(entry.ar, entry.en);
+          const active = isActive(entry.tool);
+          return (
+            <button
+              key={entry.tool}
+              className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+                active
+                  ? "bg-accent text-white border-accent shadow-sm"
+                  : "border-border bg-surface-2 text-muted hover:text-text hover:border-accent/50"
+              }`}
+              onClick={() => setSelectedTool(selectedTool === entry.tool ? null : entry.tool)}
+              title={label}
+              aria-label={label}
+            >
+              <entry.icon className="w-4 h-4" />
+            </button>
+          );
+        })}
       </div>
 
       <div className="mt-auto flex flex-col items-center gap-1 w-full pt-2 border-t border-border">
         <button
-          className="w-8 h-8 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center"
-          title={drawingsVisible ? "إخفاء الرسومات / Hide drawings" : "إظهار الرسومات / Show drawings"}
-          aria-label="Toggle drawings visibility"
+          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+            !drawingsVisible
+              ? "border-accent/60 bg-accent/15 text-accent"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={drawingsVisible ? tx("إخفاء الرسومات", "Hide drawings") : tx("إظهار الرسومات", "Show drawings")}
+          aria-label={tx("تبديل ظهور الرسومات", "Toggle drawings visibility")}
           onClick={() => setDrawingsVisible(!drawingsVisible)}
         >
           {drawingsVisible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
         </button>
         <button
-          className="w-8 h-8 rounded border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-40 flex items-center justify-center"
-          title="تراجع / Undo"
-          aria-label="Undo"
+          className="w-8 h-8 rounded-md border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
+          title={tx("تراجع", "Undo")}
+          aria-label={tx("تراجع", "Undo")}
           disabled={!canUndo}
           onClick={undo}
         >
           <Undo className="w-4 h-4" />
         </button>
         <button
-          className="w-8 h-8 rounded border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-40 flex items-center justify-center"
-          title="إعادة / Redo"
-          aria-label="Redo"
+          className="w-8 h-8 rounded-md border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
+          title={tx("إعادة", "Redo")}
+          aria-label={tx("إعادة", "Redo")}
           disabled={!canRedo}
           onClick={redo}
         >
           <Redo className="w-4 h-4" />
         </button>
         <button
-          className="w-8 h-8 rounded border border-border bg-surface-2 text-muted hover:text-down disabled:opacity-40 flex items-center justify-center"
-          title="حذف الكل / Clear all"
-          aria-label="Clear all drawings"
+          className="w-8 h-8 rounded-md border border-border bg-surface-2 text-muted hover:text-down disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
+          title={tx("حذف الكل", "Clear all drawings")}
+          aria-label={tx("حذف كل الرسومات", "Clear all drawings")}
           disabled={count === 0}
           onClick={clearDrawings}
         >
@@ -123,7 +134,7 @@ export const DrawingRail: React.FC = () => {
         </button>
         <div
           className="w-7 h-6 rounded border border-border bg-surface-2 flex items-center justify-center text-[11px] text-muted font-mono"
-          title="عدد الرسومات / Drawings count"
+          title={tx("عدد الرسومات", "Drawings count")}
         >
           {count}
         </div>

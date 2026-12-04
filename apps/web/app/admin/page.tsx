@@ -278,7 +278,7 @@ export default function AdminPage() {
       </div>
 
       {error && (
-        <div className="mx-4 mt-3 p-2 rounded bg-red-900/40 border border-red-500/30 text-xs text-red-300">
+        <div className="mx-4 mt-3 p-2 rounded bg-down/10 border border-down/30 text-xs text-down">
           {error}
         </div>
       )}
@@ -315,7 +315,7 @@ export default function AdminPage() {
                 {usersTotal} {isAr ? "مستخدم" : "users"}
               </span>
             </div>
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="w-full text-start border-collapse text-sm">
               <thead>
                 <tr className="border-b border-border text-xs text-muted bg-surface-2">
                   <th className="pb-2 px-2">{isAr ? "المستخدم" : "User"}</th>
@@ -389,7 +389,7 @@ export default function AdminPage() {
             <span className="text-xs text-muted">
               {scriptsTotal} {isAr ? "سكربت" : "scripts"}
             </span>
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="w-full text-start border-collapse text-sm">
               <thead>
                 <tr className="border-b border-border text-xs text-muted bg-surface-2">
                   <th className="pb-2 px-2">{isAr ? "العنوان" : "Title"}</th>

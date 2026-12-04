@@ -11,6 +11,7 @@ import {
 } from "@mersadx/shared";
 import { fetchMarketOhlcv, marketCandleToKline } from "@/lib/market-data";
 import { useChartStore, type ChartType, type DrawingTool } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
 import {
   ensureCustomChartRegistrations,
   resolveIndicatorRegistration,
@@ -58,6 +59,8 @@ const TOOL_TO_OVERLAY: Partial<Record<DrawingTool, string>> = {
   "price-range": "priceRange",
   "long-short": "longShortPosition",
 };
+
+let kcLocaleRegistered = false;
 
 function toHeikinAshi(klines: Kline[]): Kline[] {
   const result: Kline[] = [];
@@ -150,54 +153,85 @@ function connectWithBackoff(
 
 function buildChartStyles(chartType: ChartType, theme: "dark" | "light", legendVisible: boolean) {
   const isDark = theme === "dark";
-  const textColor = isDark ? "#8a8a90" : "#6b6b70";
-  const lineColor = isDark ? "#2a2a2e" : "#d4d4d8";
+  const textColor = isDark ? "#8a8a90" : "#52525b";
+  const strongText = isDark ? "#eaeaea" : "#111113";
+  const lineColor = isDark ? "#232329" : "#e4e4e7";
   const bgSurface = isDark ? "#131315" : "#ffffff";
+  const bgSurface2 = isDark ? "#1c1c1f" : "#f4f4f5";
+  const accentColor = isDark ? "#7c3aed" : "#6d28d9";
+  const upColor = isDark ? "#22c55e" : "#15803d";
+  const downColor = isDark ? "#ef4444" : "#b91c1c";
 
   return {
     grid: {
       show: true,
-      horizontal: { color: lineColor },
-      vertical: { color: lineColor },
+      horizontal: { show: true, color: lineColor },
+      vertical: { show: true, color: lineColor },
     },
     candle: {
       type: CANDLE_TYPE_MAP[chartType],
+      bar: {
+        upColor,
+        downColor,
+        noChangeColor: textColor,
+        upBorderColor: upColor,
+        downBorderColor: downColor,
+        noChangeBorderColor: textColor,
+        upWickColor: upColor,
+        downWickColor: downColor,
+        noChangeWickColor: textColor,
+      },
       area:
         chartType === "line"
           ? {
               lineSize: 2,
-              lineColor: "#7c3aed",
+              lineColor: accentColor,
               value: "close",
               smooth: false,
               backgroundColor: [
                 { offset: 0, color: "rgba(124, 58, 237, 0)" },
                 { offset: 1, color: "rgba(124, 58, 237, 0)" },
               ],
+              point: { show: true, color: accentColor, rippleColor: "rgba(124, 58, 237, 0.25)" },
             }
           : {
               lineSize: 2,
-              lineColor: "#7c3aed",
+              lineColor: accentColor,
               value: "close",
               smooth: false,
               backgroundColor: [
                 { offset: 0, color: "rgba(124, 58, 237, 0.28)" },
                 { offset: 1, color: "rgba(124, 58, 237, 0.02)" },
               ],
+              point: { show: true, color: accentColor, rippleColor: "rgba(124, 58, 237, 0.25)" },
             },
       tooltip: {
         showRule: legendVisible ? "always" : "none",
-        title: { color: textColor },
+        title: { color: strongText },
         legend: { color: textColor },
+        rect: {
+          color: bgSurface,
+          borderColor: lineColor,
+        },
       },
       priceMark: {
         high: { color: textColor },
         low: { color: textColor },
+        last: {
+          upColor,
+          downColor,
+          noChangeColor: textColor,
+          text: { color: "#ffffff" },
+        },
       },
     },
     indicator: {
+      lastValueMark: {
+        text: { color: "#ffffff" },
+      },
       tooltip: {
         showRule: legendVisible ? "always" : "none",
-        title: { color: textColor },
+        title: { color: strongText },
         legend: { color: textColor },
       },
     },
@@ -211,15 +245,40 @@ function buildChartStyles(chartType: ChartType, theme: "dark" | "light", legendV
       tickLine: { color: lineColor },
       tickText: { color: textColor },
     },
-    separator: { color: lineColor },
+    separator: {
+      color: lineColor,
+      activeBackgroundColor: "rgba(124, 58, 237, 0.2)",
+    },
     crosshair: {
       horizontal: {
         line: { color: textColor },
-        text: { backgroundColor: bgSurface, color: isDark ? "#eaeaea" : "#111113" },
+        text: { backgroundColor: bgSurface2, color: strongText, borderColor: lineColor },
       },
       vertical: {
         line: { color: textColor },
-        text: { backgroundColor: bgSurface, color: isDark ? "#eaeaea" : "#111113" },
+        text: { backgroundColor: bgSurface2, color: strongText, borderColor: lineColor },
+      },
+    },
+    overlay: {
+      point: {
+        color: accentColor,
+        borderColor: strongText,
+        activeColor: accentColor,
+        activeBorderColor: strongText,
+      },
+      line: { color: accentColor },
+      rect: {
+        color: "rgba(124, 58, 237, 0.14)",
+        borderColor: accentColor,
+      },
+      polygon: {
+        color: "rgba(124, 58, 237, 0.14)",
+        borderColor: accentColor,
+      },
+      text: {
+        color: strongText,
+        backgroundColor: bgSurface2,
+        borderColor: lineColor,
       },
     },
   };
@@ -239,6 +298,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const chartRef = React.useRef<any>(null);
   const disposeRef = React.useRef<(() => void) | null>(null);
   const [chartReadyTick, setChartReadyTick] = React.useState(0);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
   const allKlinesRef = React.useRef<Kline[]>([]);
   const activeDrawIdRef = React.useRef<string | null>(null);
   const renderedIndMapRef = React.useRef<Map<string, string>>(new Map());
@@ -263,8 +323,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     replayVisibleCount,
     chartActionsRef,
   } = useChartStore();
+  const { locale, tx } = useLocale();
 
-  // Initialize / re-initialize chart when symbol, interval, or replayMode changes
   React.useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -275,11 +335,33 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     const indMap = renderedIndMapRef.current;
     const scriptMap = renderedScriptMapRef.current;
     const cmpMap = renderedCompareMapRef.current;
+    setLoadError(null);
 
     (async () => {
       await ensureCustomChartRegistrations();
-      const { init, dispose } = await import("klinecharts");
+      const { init, dispose, registerLocale } = await import("klinecharts");
       if (disposed) return;
+
+      if (!kcLocaleRegistered) {
+        kcLocaleRegistered = true;
+        registerLocale("ar", {
+          time: "الوقت:",
+          open: "فتح:",
+          high: "أعلى:",
+          low: "أدنى:",
+          close: "إغلاق:",
+          volume: "الحجم:",
+          change: "التغير:",
+          turnover: "السيولة:",
+          second: "ث",
+          minute: "د",
+          hour: "س",
+          day: "ي",
+          week: "أ",
+          month: "ش",
+          year: "ع",
+        });
+      }
 
       disposeRef.current = () => {
         try {
@@ -290,6 +372,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       };
 
       chart = init(el, {
+        locale: locale === "ar" ? "ar" : "en-US",
         layout: {
           yAxis: {
             position: "right",
@@ -315,7 +398,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           clearOverlays: () => chart.removeOverlay({ groupId: "user-drawings" }),
           exportImage: () => {
             try {
-              const url = chart.getConvertPictureUrl(true, "png");
+              const url = chart.getConvertPictureUrl(
+                true,
+                "png",
+                theme === "dark" ? "#131315" : "#ffffff"
+              );
               if (!url) return;
               const link = document.createElement("a");
               link.download = `mersadx-${symbol}-${interval}-${Date.now()}.png`;
@@ -375,7 +462,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       chart.setPeriod(period);
 
       const connEl = document.getElementById("mersadx-connection");
-      if (connEl && delayed) connEl.textContent = "● Delayed";
+      if (connEl && delayed) {
+        connEl.textContent = tx("● متأخر", "● Delayed");
+      }
 
       chart.setDataLoader({
         getBars: async (params: any) => {
@@ -383,6 +472,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           try {
             if (type === "init") {
               const klines = await loadKlines();
+              if (disposed) return;
+              setLoadError(null);
               allKlinesRef.current = klines;
               const slice = replayMode
                 ? klines.slice(0, Math.min(klines.length, Math.max(10, replayVisibleCount)))
@@ -396,13 +487,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               });
               setChartReadyTick((n) => n + 1);
             } else if (type === "forward") {
-              // In klinecharts v10, `forward` loads older history before dataList[0]
               if (delayed || replayMode) {
                 callback([], { forward: false });
                 return;
               }
               const endTime = timestamp ? timestamp - 1 : undefined;
               const klines = await loadKlines(endTime);
+              if (disposed) return;
               if (klines.length > 0) {
                 allKlinesRef.current = [...klines, ...allKlinesRef.current];
               }
@@ -413,7 +504,17 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             } else {
               callback([], { backward: false });
             }
-          } catch {
+          } catch (err: any) {
+            if (!disposed && type === "init") {
+              setLoadError(
+                delayed
+                  ? tx(
+                      "تعذر تحميل بيانات الأصل من خادم الأسواق (mersadx-api).",
+                      "Failed to load delayed market data from API server."
+                    )
+                  : err?.message || tx("فشل تحميل الشموع", "Failed to load candles")
+              );
+            }
             callback([], { forward: false, backward: false });
           }
         },
@@ -440,7 +541,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             (status) => {
               const elConn = document.getElementById("mersadx-connection");
               if (elConn) {
-                elConn.textContent = status === "connected" ? "● Live" : "◌ Reconnecting";
+                elConn.textContent =
+                  status === "connected"
+                    ? tx("● مباشر", "● Live")
+                    : tx("◌ إعادة الاتصال", "◌ Reconnecting");
               }
             }
           );
@@ -484,7 +588,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [symbol, interval, replayMode, isPrimary]);
 
-  // Replay stepping: update visible bars slice without re-creating chart
+  // Update chart locale dynamically when AR/EN switches
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.setLocale(locale === "ar" ? "ar" : "en-US");
+  }, [locale, chartReadyTick]);
+
+  // Replay stepping
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !replayMode || allKlinesRef.current.length === 0) return;
@@ -518,7 +629,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     const visibleActive = activeIndicators.filter((i) => i.visible);
     const wantedIds = new Set(visibleActive.map((i) => i.id));
 
-    // Remove indicators no longer active or hidden
     for (const [storeId, kcId] of renderedIndMapRef.current.entries()) {
       if (!wantedIds.has(storeId)) {
         chart.removeIndicator({ id: kcId });
@@ -526,7 +636,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }
     }
 
-    // Create or update active visible indicators
     for (const inst of visibleActive) {
       const def = indicatorDefs.find((d) => d.id === inst.defId);
       const reg = resolveIndicatorRegistration(inst.defId);
@@ -534,9 +643,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         .filter((p) => p.type === "number")
         .map((p) => Number(inst.params[p.key] ?? p.default));
 
-      const styles = inst.color
-        ? { lines: [{ color: inst.color }] }
-        : undefined;
+      const styles = inst.color ? { lines: [{ color: inst.color }] } : undefined;
 
       const existingKcId = renderedIndMapRef.current.get(inst.id);
       if (existingKcId) {
@@ -564,7 +671,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     }
   }, [activeIndicators, indicatorDefs, chartReadyTick]);
 
-  // Sync Custom Scripts from ScriptEditor onto the chart
+  // Sync Custom Scripts onto the chart
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -658,13 +765,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             renderedCompareMapRef.current.set(cmpSym, createdId);
           }
         } catch {
-          // ignore compare symbol failure
+          // ignore compare failure
         }
       })();
     });
   }, [compareSymbols, interval, chartReadyTick]);
 
-  // Sync AI Analysis Zones onto the chart
+  // Sync AI Analysis Zones
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -685,7 +792,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     });
   }, [aiZones, chartReadyTick]);
 
-  // Sync persisted Drawings onto the chart
+  // Sync persisted Drawings
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -709,7 +816,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     }
   }, [drawings, drawingsVisible, chartReadyTick]);
 
-  // Start interactive drawing when user selects a drawing tool
+  // Interactive drawing
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart || !isPrimary) return;
@@ -761,12 +868,21 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   }, [selectedTool, magnetEnabled, isPrimary, addDrawing, setSelectedTool]);
 
   return (
-    <div
-      ref={containerRef}
-      id={paneId}
-      className="w-full h-full"
-      style={{ width, height }}
-      dir="ltr"
-    />
+    <div className="relative w-full h-full min-h-[280px] bg-surface">
+      <div
+        ref={containerRef}
+        id={paneId}
+        className="w-full h-full"
+        style={{ width, height }}
+        dir="ltr"
+      />
+      {loadError && (
+        <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-none">
+          <div className="pointer-events-auto max-w-sm rounded-xl border border-red-500/40 bg-surface/95 backdrop-blur px-4 py-3 text-center text-xs text-red-400 shadow-lg">
+            {loadError}
+          </div>
+        </div>
+      )}
+    </div>
   );
 };

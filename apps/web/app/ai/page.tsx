@@ -75,7 +75,7 @@ export default function AIPage() {
     refreshAIHistory,
     refreshProfile,
   } = useChartStore();
-  const { locale, setLocale } = useLocale();
+  const { locale, setLocale, tx } = useLocale();
   const { add } = useToast();
 
   const supabase = getSupabaseClient();
@@ -98,7 +98,12 @@ export default function AIPage() {
   const runAnalysis = React.useCallback(async () => {
     setErrorMsg(null);
     if (!configured || !supabase) {
-      setErrorMsg("Supabase authentication is not configured.");
+      setErrorMsg(
+        tx(
+          "مصادقة Supabase غير مضبوطة في متغيرات البيئة.",
+          "Supabase authentication is not configured."
+        )
+      );
       return;
     }
 
@@ -107,8 +112,11 @@ export default function AIPage() {
     if (!token) {
       setAuthModalOpen(true);
       add({
-        title: "تسجيل الدخول مطلوب / Sign-in required",
-        description: "Please sign in to run live AI chart analysis.",
+        title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
+        description: tx(
+          "سجّل الدخول لتشغيل تحليل الذكاء الاصطناعي المباشر.",
+          "Please sign in to run live AI chart analysis."
+        ),
         type: "warning",
       });
       return;
@@ -164,7 +172,7 @@ export default function AIPage() {
         data.summary_en
       );
       add({
-        title: "اكتمل التحليل / Analysis Complete",
+        title: tx("اكتمل التحليل", "Analysis Complete"),
         description: `${symbol} · ${data.bias}`,
         type: "success",
         duration: 3000,
@@ -172,10 +180,10 @@ export default function AIPage() {
       void refreshProfile();
       void refreshAIHistory();
     } catch (err: any) {
-      const msg = err?.message || "AI analysis failed";
+      const msg = err?.message || tx("فشل تحليل الذكاء الاصطناعي", "AI analysis failed");
       setErrorMsg(msg);
       add({
-        title: "فشل التحليل / Analysis Failed",
+        title: tx("فشل التحليل", "Analysis Failed"),
         description: msg,
         type: "error",
         duration: 5000,
@@ -189,6 +197,7 @@ export default function AIPage() {
     timeframe,
     school,
     locale,
+    tx,
     configured,
     supabase,
     setAIAnalysis,
@@ -231,14 +240,17 @@ export default function AIPage() {
         <div className="flex items-center gap-2">
           <button
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text"
-            aria-label="Toggle theme"
+            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? tx("الوضع الفاتح", "Light mode") : tx("الوضع الداكن", "Dark mode")}
           >
             {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
           <button
             onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
-            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-text"
+            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-muted hover:text-text transition-colors"
+            aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
+            title={locale === "ar" ? "English" : "العربية"}
           >
             {locale === "ar" ? "EN" : "AR"}
           </button>
@@ -246,9 +258,9 @@ export default function AIPage() {
             <button
               onClick={() => void signOut()}
               className="flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-down"
-              aria-label="Sign Out"
+              aria-label={tx("تسجيل الخروج", "Sign Out")}
             >
-              <span>{profile.display_name || "Account"}</span>
+              <span>{profile.display_name || tx("الحساب", "Account")}</span>
               <LogOut className="w-3.5 h-3.5" />
             </button>
           ) : (
@@ -257,7 +269,7 @@ export default function AIPage() {
               className="flex items-center gap-1 rounded border border-accent/50 bg-accent/10 px-2.5 py-1 text-xs text-accent"
             >
               <Lock className="w-3.5 h-3.5" />
-              <span>{locale === "ar" ? "تسجيل الدخول" : "Sign In"}</span>
+              <span>{tx("تسجيل الدخول", "Sign In")}</span>
             </button>
           )}
         </div>
@@ -268,28 +280,30 @@ export default function AIPage() {
           <div className="p-4 rounded-xl border border-accent/40 bg-accent/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="text-sm">
               <p className="font-semibold text-text">
-                {locale === "ar"
-                  ? "تسجيل الدخول مطلوب لتحليل الشارت بالذكاء الاصطناعي"
-                  : "Sign in required for live AI Chart Analysis"}
+                {tx(
+                  "تسجيل الدخول مطلوب لتحليل الشارت بالذكاء الاصطناعي",
+                  "Sign in required for live AI Chart Analysis"
+                )}
               </p>
               <p className="text-xs text-muted">
-                {locale === "ar"
-                  ? "يتم إرسال الشموع الحية من باينانس فيجن إلى خادم التحليل باستخدام حسابك."
-                  : "Live Binance Vision candles are analyzed via the MersadX API with your authenticated session."}
+                {tx(
+                  "يتم إرسال الشموع الحية من باينانس فيجن إلى خادم التحليل باستخدام حسابك.",
+                  "Live Binance Vision candles are analyzed via the MersadX API with your authenticated session."
+                )}
               </p>
             </div>
             <button
               onClick={() => setAuthModalOpen(true)}
-              className="px-4 py-2 rounded-lg bg-accent text-white text-xs font-medium shrink-0"
+              className="px-4 py-2 rounded-lg bg-accent text-white text-xs font-medium shrink-0 hover:bg-accent-hover transition-colors"
             >
-              {locale === "ar" ? "تسجيل الدخول الآن" : "Sign In"}
+              {tx("تسجيل الدخول الآن", "Sign In")}
             </button>
           </div>
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div>
-            <label className="text-xs text-muted block mb-1">الرمز / Symbol</label>
+            <label className="text-xs text-muted block mb-1">{tx("الرمز", "Symbol")}</label>
             <select
               className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
               value={symbol}
@@ -303,7 +317,9 @@ export default function AIPage() {
             </select>
           </div>
           <div>
-            <label className="text-xs text-muted block mb-1">الإطار الزمني / Timeframe</label>
+            <label className="text-xs text-muted block mb-1">
+              {tx("الإطار الزمني", "Timeframe")}
+            </label>
             <select
               className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
               value={timeframe}
@@ -317,7 +333,7 @@ export default function AIPage() {
             </select>
           </div>
           <div>
-            <label className="text-xs text-muted block mb-1">المدرسة / School</label>
+            <label className="text-xs text-muted block mb-1">{tx("المدرسة", "School")}</label>
             <select
               className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
               value={school}
@@ -325,8 +341,8 @@ export default function AIPage() {
             >
               <option value="smc">SMC</option>
               <option value="ict">ICT</option>
-              <option value="sr">Support / Resistance</option>
-              <option value="fibonacci">Fibonacci</option>
+              <option value="sr">{tx("الدعم والمقاومة", "Support / Resistance")}</option>
+              <option value="fibonacci">{tx("فيبوناتشي", "Fibonacci")}</option>
             </select>
           </div>
           <div className="flex items-end gap-2">
@@ -335,13 +351,13 @@ export default function AIPage() {
               disabled={loading}
               className="flex-1 py-2 px-4 rounded bg-accent text-white text-sm font-medium disabled:opacity-50 hover:bg-accent-hover transition-colors"
             >
-              {loading ? "جاري التحليل… / Analyzing…" : "تحليل / Analyze"}
+              {loading ? tx("جاري التحليل…", "Analyzing…") : tx("تحليل", "Analyze")}
             </button>
           </div>
         </div>
 
         {errorMsg && (
-          <div className="p-3 rounded border border-red-500/40 bg-red-900/30 text-xs text-red-200">
+          <div className="p-3 rounded border border-down/30 bg-down/10 text-xs text-down">
             {errorMsg}
           </div>
         )}
@@ -350,10 +366,10 @@ export default function AIPage() {
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-2">
               <Monitor className="w-4 h-4 text-muted" />
-              <span className="font-semibold text-text">النتيجة / Result</span>
+              <span className="font-semibold text-text">{tx("النتيجة", "Result")}</span>
               {quotaRemaining !== null && (
                 <span className="text-xs text-muted font-mono">
-                  (Quota left: {quotaRemaining})
+                  ({tx("المتبقي:", "Quota left:")} {quotaRemaining})
                 </span>
               )}
             </div>
@@ -365,7 +381,11 @@ export default function AIPage() {
                   color: biasColor,
                 }}
               >
-                {aiBias}
+                {aiBias === "bullish"
+                  ? tx("صاعد", "Bullish")
+                  : aiBias === "bearish"
+                    ? tx("هابط", "Bearish")
+                    : tx("محايد", "Neutral")}
               </span>
               {aiZones.length > 0 && (
                 <button
@@ -375,7 +395,7 @@ export default function AIPage() {
                   }}
                   className="text-xs px-2.5 py-1 rounded border border-accent text-accent hover:bg-accent/10"
                 >
-                  عرض على الشارت / Open on Chart
+                  {tx("عرض على الشارت", "Open on Chart")}
                 </button>
               )}
             </div>
@@ -388,9 +408,14 @@ export default function AIPage() {
           )}
 
           {aiZones.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-muted">
+            <div className="flex flex-col items-center justify-center py-12 text-muted text-center">
               <BarChart3 className="w-8 h-8 text-border mb-2" />
-              <span>اضغط تحليل لتوليد مناطق السعر الحية / Click Analyze to run live AI analysis</span>
+              <span>
+                {tx(
+                  "اضغط تحليل لتوليد مناطق السعر الحية",
+                  "Click Analyze to generate live AI price zones"
+                )}
+              </span>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -404,7 +429,7 @@ export default function AIPage() {
         {aiHistory.length > 0 && (
           <div className="bg-surface-2/40 border border-border rounded-xl p-4 space-y-3">
             <h3 className="text-sm font-semibold text-text">
-              سجل التحليلات السابقة / Recent Analyses
+              {tx("سجل التحليلات السابقة", "Recent Analyses")}
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {aiHistory.slice(0, 6).map((item) => (

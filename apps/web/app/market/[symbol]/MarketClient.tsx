@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { fetchMarketQuotes } from "@/lib/market-data";
 import { detectAssetClass, isDelayedSymbol, type NonCryptoAssetClass } from "@mersadx/shared";
-import { ArrowRight, BarChart3, Loader2 } from "lucide-react";
+import { ArrowRight, BarChart3, Loader2, Sun, Moon, RotateCw } from "lucide-react";
 
 interface MarketClientProps {
   symbol: string;
@@ -21,12 +22,14 @@ export default function MarketClient({ symbol }: MarketClientProps) {
   const assetClass = detectAssetClass(decodedSymbol);
 
   const { tickers, isLoading: cryptoLoading } = useBinanceTickers();
-  const { chartType, setSymbol } = useChartStore();
+  const { chartType, setSymbol, theme, setTheme } = useChartStore();
+  const { locale, setLocale, tx } = useLocale();
 
   const quotesQuery = useQuery({
     queryKey: ["market-quotes", assetClass],
     queryFn: () => fetchMarketQuotes(assetClass as NonCryptoAssetClass),
     enabled: delayed,
+    retry: 1,
   });
 
   const cryptoTicker = !delayed
@@ -42,7 +45,9 @@ export default function MarketClient({ symbol }: MarketClientProps) {
     return (
       <div className="flex h-dvh flex-col items-center justify-center bg-surface text-muted gap-2">
         <Loader2 className="w-6 h-6 animate-spin text-accent" />
-        <span className="text-sm">جاري تحميل بيانات {decodedSymbol}…</span>
+        <span className="text-sm">
+          {tx(`جاري تحميل بيانات ${decodedSymbol}…`, `Loading ${decodedSymbol} market data…`)}
+        </span>
       </div>
     );
   }
@@ -57,15 +62,30 @@ export default function MarketClient({ symbol }: MarketClientProps) {
 
   if (price === undefined || pct === undefined) {
     return (
-      <div className="flex h-dvh flex-col items-center justify-center bg-surface text-text gap-3">
-        <h1 className="text-2xl font-bold">رمز غير موجود / Symbol not found</h1>
+      <div className="flex h-dvh flex-col items-center justify-center bg-surface text-text gap-3 p-4 text-center">
+        <h1 className="text-2xl font-bold">
+          {delayed && quotesQuery.isError
+            ? tx("تعذر تحميل بيانات الرمز", "Failed to load market data")
+            : tx("رمز غير موجود", "Symbol not found")}
+        </h1>
         <p className="text-muted font-mono">{decodedSymbol}</p>
-        <button
-          onClick={() => router.push("/markets")}
-          className="px-4 py-2 rounded bg-accent text-white text-xs font-medium"
-        >
-          العودة للأسواق / Back to Markets
-        </button>
+        <div className="flex items-center gap-2">
+          {delayed && quotesQuery.isError && (
+            <button
+              onClick={() => void quotesQuery.refetch()}
+              className="px-4 py-2 rounded border border-border bg-surface-2 text-text text-xs font-medium flex items-center gap-1.5 hover:border-accent"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+              {tx("إعادة المحاولة", "Retry")}
+            </button>
+          )}
+          <button
+            onClick={() => router.push("/markets")}
+            className="px-4 py-2 rounded bg-accent text-white text-xs font-medium hover:bg-accent-hover transition-colors"
+          >
+            {tx("العودة للأسواق", "Back to Markets")}
+          </button>
+        </div>
       </div>
     );
   }
@@ -75,34 +95,55 @@ export default function MarketClient({ symbol }: MarketClientProps) {
 
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
-      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
-        <div className="flex items-center gap-3">
+      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-2">
+        <div className="flex items-center gap-3 min-w-0">
           <button
-            className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text"
+            className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
             onClick={() => router.push("/markets")}
-            aria-label="رجوع / Back"
+            aria-label={tx("رجوع", "Back")}
+            title={tx("العودة للأسواق", "Back to Markets")}
           >
             <ArrowRight className="w-4 h-4" />
           </button>
-          <div className="flex flex-col">
-            <span className="font-bold text-text font-mono">{decodedSymbol}</span>
-            <span className="text-xs text-muted">
-              {delayed ? "Market Proxy · Delayed" : "Binance Vision · 24h Live"}
+          <div className="flex flex-col min-w-0">
+            <span className="font-bold text-text font-mono truncate">{decodedSymbol}</span>
+            <span className="text-xs text-muted truncate">
+              {delayed
+                ? tx("وكيل السوق · بيانات متأخرة", "Market Proxy · Delayed")
+                : tx("باينانس فيجن · مباشر 24س", "Binance Vision · 24h Live")}
             </span>
           </div>
         </div>
-        <button
-          onClick={() => {
-            setSymbol(decodedSymbol);
-            router.push(`/chart?symbol=${encodeURIComponent(decodedSymbol)}`);
-          }}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-accent bg-accent/10 text-xs text-accent hover:bg-accent hover:text-white transition-colors"
-          title="فتح في الرسم البياني / Open in Chart"
-          aria-label="Open in Chart"
-        >
-          <BarChart3 className="w-4 h-4" />
-          <span>فتح في الشارت / Open Chart</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? tx("الوضع الفاتح", "Light mode") : tx("الوضع الداكن", "Dark mode")}
+          >
+            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
+            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-muted hover:text-text transition-colors"
+            aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
+            title={locale === "ar" ? "English" : "العربية"}
+          >
+            {locale === "ar" ? "EN" : "AR"}
+          </button>
+          <button
+            onClick={() => {
+              setSymbol(decodedSymbol);
+              router.push(`/chart?symbol=${encodeURIComponent(decodedSymbol)}`);
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-accent bg-accent/10 text-xs text-accent hover:bg-accent hover:text-white transition-colors"
+            title={tx("فتح في الرسم البياني", "Open in Chart")}
+            aria-label={tx("فتح في الشارت", "Open in Chart")}
+          >
+            <BarChart3 className="w-4 h-4" />
+            <span>{tx("فتح في الشارت", "Open Chart")}</span>
+          </button>
+        </div>
       </header>
 
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
@@ -110,7 +151,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
           <div className="space-y-4">
             <div>
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
-                السعر الحالي / Current Price
+                {tx("السعر الحالي", "Current Price")}
               </h3>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-text font-mono">
@@ -123,33 +164,33 @@ export default function MarketClient({ symbol }: MarketClientProps) {
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Stat label="أعلى 24س / 24h High" value={(high ?? price).toFixed(4)} />
-              <Stat label="أدنى 24س / 24h Low" value={(low ?? price).toFixed(4)} />
-              <Stat label="التغيير / Change" value={(change ?? 0).toFixed(4)} />
-              <Stat label="الحجم / Volume" value={volumeStr} />
+              <Stat label={tx("أعلى 24س", "24h High")} value={(high ?? price).toFixed(4)} />
+              <Stat label={tx("أدنى 24س", "24h Low")} value={(low ?? price).toFixed(4)} />
+              <Stat label={tx("التغيير", "Change")} value={(change ?? 0).toFixed(4)} />
+              <Stat label={tx("الحجم", "Volume")} value={volumeStr} />
             </div>
             <div className="pt-3 border-t border-border">
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
-                الملخص الفني / Summary
+                {tx("الملخص الفني", "Summary")}
               </h3>
               <div className="space-y-2 text-xs text-muted">
                 <div className="flex justify-between">
-                  <span>الاتجاه / Trend</span>
+                  <span>{tx("الاتجاه", "Trend")}</span>
                   <span className={`font-medium ${up ? "text-up" : "text-down"}`}>
-                    {up ? "صاعد / Bullish" : "هابط / Bearish"}
+                    {up ? tx("صاعد", "Bullish") : tx("هابط", "Bearish")}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span>زخم / Momentum</span>
+                  <span>{tx("الزخم", "Momentum")}</span>
                   <span className="font-medium text-text">
-                    {Math.abs(pct) > 3 ? "قوي / Strong" : "محايد / Neutral"}
+                    {Math.abs(pct) > 3 ? tx("قوي", "Strong") : tx("محايد", "Neutral")}
                   </span>
                 </div>
                 {!delayed && (
                   <div className="flex justify-between">
-                    <span>سيولة / Liquidity</span>
+                    <span>{tx("السيولة", "Liquidity")}</span>
                     <span className="font-medium text-text">
-                      {quoteVolume > 100000000 ? "عالية / High" : "معتدلة / Moderate"}
+                      {quoteVolume > 100000000 ? tx("عالية", "High") : tx("معتدلة", "Moderate")}
                     </span>
                   </div>
                 )}

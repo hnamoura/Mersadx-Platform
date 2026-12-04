@@ -4,54 +4,82 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { useChartStore } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
 
-const tiers = [
+const TIERS = [
   {
     id: "free",
-    name: "مجاني / Free",
-    price: "0$",
-    period: "دائماً / Forever",
-    description: "للمبتدئين الراغبين في الرسم البياني الأساسي والبيانات المباشرة.",
-    descriptionEn: "For beginners wanting basic charting and live data.",
+    nameAr: "مجاني",
+    nameEn: "Free",
+    price: "$0",
+    periodAr: "دائماً",
+    periodEn: "Forever",
+    descAr: "للمبتدئين الراغبين في الرسم البياني الأساسي والبيانات المباشرة.",
+    descEn: "For beginners wanting core charting and live market streams.",
     popular: false,
-    features: [
-      "5 مؤشرات لكل رسم بياني / 5 indicators per chart",
-      "تقسيم شاشة واحد (1x1) / Single pane (1x1)",
-      "10 طلبات ذكاء اصطناعي يومياً / 10 AI requests per day",
-      "سكريبتات محفوظة: 2 / Saved scripts: 2",
-      "تنبيهات نشطة: 20 / Active alerts: 20",
+    featuresAr: [
+      "5 مؤشرات لكل رسم بياني",
+      "تقسيم شاشة واحد (1x1)",
+      "10 طلبات ذكاء اصطناعي يومياً",
+      "سكريبتات محفوظة: 2",
+      "تنبيهات نشطة: 20",
+    ],
+    featuresEn: [
+      "5 indicators per chart",
+      "Single pane layout (1x1)",
+      "10 AI analysis requests / day",
+      "Saved custom scripts: 2",
+      "Active price alerts: 20",
     ],
   },
   {
     id: "pro",
-    name: "محترف / Pro",
-    price: "19$",
-    period: "شهرياً / month",
-    description: "للمتداولين النشطين الراغبين في المؤشرات المتقدمة والتقسيم.",
-    descriptionEn: "For active traders wanting advanced indicators and split charts.",
+    nameAr: "محترف",
+    nameEn: "Pro",
+    price: "$19",
+    periodAr: "شهرياً",
+    periodEn: "per month",
+    descAr: "للمتداولين النشطين الراغبين في المؤشرات المتقدمة والتقسيم.",
+    descEn: "For active traders needing multi-pane layouts and advanced indicators.",
     popular: true,
-    features: [
-      "15 مؤشراً لكل رسم بياني / 15 indicators per chart",
-      "تقسيم شاشتين (1x2, 2x1) / Two panes (1x2, 2x1)",
-      "50 طلب ذكاء اصطناعي يومياً / 50 AI requests per day",
-      "سكريبتات محفوظة: 10 / Saved scripts: 10",
-      "تنبيهات نشطة: 200 / Active alerts: 200",
+    featuresAr: [
+      "15 مؤشراً لكل رسم بياني",
+      "تقسيم شاشتين (1x2, 2x1)",
+      "50 طلب ذكاء اصطناعي يومياً",
+      "سكريبتات محفوظة: 10",
+      "تنبيهات نشطة: 200",
+    ],
+    featuresEn: [
+      "15 indicators per chart",
+      "Split-screen layouts (1x2, 2x1)",
+      "50 AI analysis requests / day",
+      "Saved custom scripts: 10",
+      "Active price alerts: 200",
     ],
   },
   {
     id: "premium",
-    name: "مميز / Premium",
-    price: "49$",
-    period: "شهرياً / month",
-    description: "للمحترفين الراغبين في كل الميزات بدون حدود.",
-    descriptionEn: "For professionals wanting every feature without limits.",
+    nameAr: "مميز",
+    nameEn: "Premium",
+    price: "$49",
+    periodAr: "شهرياً",
+    periodEn: "per month",
+    descAr: "للمحترفين الراغبين في كل الميزات بدون حدود.",
+    descEn: "For professionals requiring full multi-chart workspaces without caps.",
     popular: false,
-    features: [
-      "30 مؤشراً لكل رسم بياني / 30 indicators per chart",
-      "تقسيم أربع شاشات (2x2) / Four panes (2x2)",
-      "طلبات ذكاء اصطناعي غير محدودة / Unlimited AI requests",
-      "سكريبتات محفوظة: غير محدودة / Saved scripts: Unlimited",
-      "تنبيهات نشطة: 1000 / Active alerts: 1,000",
+    featuresAr: [
+      "30 مؤشراً لكل رسم بياني",
+      "تقسيم أربع شاشات (2x2)",
+      "طلبات ذكاء اصطناعي غير محدودة",
+      "سكريبتات محفوظة: غير محدودة",
+      "تنبيهات نشطة: 1000",
+    ],
+    featuresEn: [
+      "30 indicators per chart",
+      "Four-pane workspace (2x2)",
+      "Unlimited AI analysis requests",
+      "Saved custom scripts: Unlimited",
+      "Active price alerts: 1,000",
     ],
   },
 ];
@@ -59,6 +87,7 @@ const tiers = [
 export default function PlansPage() {
   const router = useRouter();
   const { profile, setAuthModalOpen } = useChartStore();
+  const { locale, tx } = useLocale();
 
   const handleSelectPlan = (tierId: string) => {
     if (!profile) {
@@ -79,16 +108,20 @@ export default function PlansPage() {
       <main className="max-w-6xl mx-auto px-6 py-12">
         <div className="text-center mb-12">
           <h1 className="text-4xl font-bold tracking-tight mb-4">
-            الباقات والأسعار / Plans & Pricing
+            {tx("الباقات والأسعار", "Plans & Pricing")}
           </h1>
           <p className="text-lg text-muted">
-            اختر الباقة التي تناسب أسلوب تداولك / Choose the plan that fits your trading style
+            {tx(
+              "اختر الباقة التي تناسب أسلوب تداولك",
+              "Choose the plan that fits your trading style"
+            )}
           </p>
         </div>
 
         <div className="grid md:grid-cols-3 gap-6">
-          {tiers.map((tier) => {
+          {TIERS.map((tier) => {
             const isCurrent = profile?.plan_tier === tier.id;
+            const features = locale === "ar" ? tier.featuresAr : tier.featuresEn;
             return (
               <div
                 key={tier.id}
@@ -98,18 +131,23 @@ export default function PlansPage() {
               >
                 {tier.popular && (
                   <div className="mb-2 w-fit px-2 py-0.5 rounded text-[10px] font-bold text-accent bg-accent/10 border border-accent/30">
-                    الأكثر شعبية / Most Popular
+                    {tx("الأكثر شعبية", "Most Popular")}
                   </div>
                 )}
-                <h3 className="text-xl font-bold text-text mb-1">{tier.name}</h3>
-                <div className="flex items-baseline gap-1 mb-1">
+                <h3 className="text-xl font-bold text-text mb-1">
+                  {locale === "ar" ? tier.nameAr : tier.nameEn}
+                </h3>
+                <div className="flex items-baseline gap-1 mb-2">
                   <span className="text-3xl font-bold text-text">{tier.price}</span>
-                  <span className="text-sm text-muted">{tier.period}</span>
+                  <span className="text-sm text-muted">
+                    {locale === "ar" ? tier.periodAr : tier.periodEn}
+                  </span>
                 </div>
-                <p className="text-sm text-muted mb-2">{tier.description}</p>
-                <p className="text-xs text-muted mb-6">{tier.descriptionEn}</p>
+                <p className="text-sm text-muted mb-6">
+                  {locale === "ar" ? tier.descAr : tier.descEn}
+                </p>
                 <ul className="space-y-2 mb-6 flex-1">
-                  {tier.features.map((f, j) => (
+                  {features.map((f, j) => (
                     <li key={j} className="flex items-start gap-2 text-sm">
                       <span className="w-4 h-4 rounded-full bg-accent/10 text-accent flex shrink-0 items-center justify-center text-[10px]">
                         ✓
@@ -127,10 +165,10 @@ export default function PlansPage() {
                   }`}
                 >
                   {isCurrent
-                    ? "باقتك الحالية / Current Plan"
+                    ? tx("باقتك الحالية", "Current Plan")
                     : !profile
-                      ? "سجّل للبدء / Sign In to Start"
-                      : "فتح المنصة / Open Workbench"}
+                      ? tx("سجّل للبدء", "Sign In to Start")
+                      : tx("فتح المنصة", "Open Workbench")}
                 </button>
               </div>
             );

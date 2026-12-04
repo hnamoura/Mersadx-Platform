@@ -5,23 +5,32 @@ import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
-import { ArrowRight, TrendingUp, TrendingDown, Bell, Search } from "lucide-react";
+import { ArrowRight, TrendingUp, TrendingDown, Bell, Search, Sun, Moon } from "lucide-react";
 
 const VOL_FILTERS = [
-  { label: "لا شيء / None", value: "0" },
-  { label: "$1M+", value: "1000000" },
-  { label: "$10M+", value: "10000000" },
-  { label: "$100M+", value: "100000000" },
+  { labelAr: "لا شيء", labelEn: "None", value: "0" },
+  { labelAr: "$1M+", labelEn: "$1M+", value: "1000000" },
+  { labelAr: "$10M+", labelEn: "$10M+", value: "10000000" },
+  { labelAr: "$100M+", labelEn: "$100M+", value: "100000000" },
+];
+
+const FILTER_OPTIONS = [
+  { labelAr: "الكل", labelEn: "All", value: "all" },
+  { labelAr: "الصاعدون", labelEn: "Gainers", value: "gainers" },
+  { labelAr: "الهابطون", labelEn: "Losers", value: "losers" },
+  { labelAr: "سيولة عالية", labelEn: "High Liquidity", value: "high-liquidity" },
+  { labelAr: "قريب من القمة", labelEn: "Near High", value: "near-high" },
 ];
 
 type SortKey = "change" | "volume" | "price" | "symbol";
 
-const SORT_OPTIONS: { label: string; value: SortKey }[] = [
-  { label: "التغيير / Change", value: "change" },
-  { label: "الحجم / Volume", value: "volume" },
-  { label: "السعر / Price", value: "price" },
-  { label: "الرمز / Symbol", value: "symbol" },
+const SORT_OPTIONS: { labelAr: string; labelEn: string; value: SortKey }[] = [
+  { labelAr: "التغيير", labelEn: "Change", value: "change" },
+  { labelAr: "الحجم", labelEn: "Volume", value: "volume" },
+  { labelAr: "السعر", labelEn: "Price", value: "price" },
+  { labelAr: "الرمز", labelEn: "Symbol", value: "symbol" },
 ];
 
 function parseInitialSort(): { sort: SortKey; order: "asc" | "desc" } {
@@ -53,7 +62,8 @@ export default function ScreenerPage() {
   const router = useRouter();
   const pathname = usePathname();
   const { tickers, isLoading } = useBinanceTickers();
-  const { setPrefillSymbol, setAlertsModalOpen } = useChartStore();
+  const { setPrefillSymbol, setAlertsModalOpen, theme, setTheme } = useChartStore();
+  const { locale, setLocale, tx } = useLocale();
 
   const initialSort = React.useMemo(() => parseInitialSort(), []);
   const [minVolStr, setMinVolStr] = React.useState(() => readSearchParam("minVol", "0"));
@@ -133,36 +143,107 @@ export default function ScreenerPage() {
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
       <AlertsModal />
       <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <Link
             href="/chart"
-            className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text"
-            aria-label="رجوع / Back"
+            className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
+            aria-label={tx("رجوع", "Back")}
+            title={tx("العودة للرسم البياني", "Back to Chart")}
           >
             <ArrowRight className="w-4 h-4" />
           </Link>
-          <div className="flex flex-col">
-            <span className="font-bold text-text text-sm">منصة الفرص / Screener</span>
-            <span className="text-[11px] text-muted">مرشحات مباشرة على باينانس فيجن</span>
+          <div className="flex flex-col min-w-0">
+            <span className="font-bold text-text text-sm truncate">
+              {tx("منصة الفرص", "Screener")}
+            </span>
+            <span className="text-[11px] text-muted hidden sm:block truncate">
+              {tx("مرشحات مباشرة على باينانس فيجن", "Live Binance Vision filters")}
+            </span>
           </div>
         </div>
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-muted absolute start-2.5 top-1/2 -translate-y-1/2" />
-          <input
-            value={queryText}
-            onChange={(e) => setQueryText(e.target.value)}
-            placeholder="بحث عن رمز… / Filter symbol"
-            className="ps-8 pe-3 py-1 rounded border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent w-44 sm:w-56"
-          />
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-muted absolute start-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              value={queryText}
+              onChange={(e) => setQueryText(e.target.value)}
+              placeholder={tx("بحث عن رمز…", "Filter symbol…")}
+              aria-label={tx("بحث عن رمز", "Filter symbol")}
+              className="ps-8 pe-3 py-1 rounded border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent w-32 sm:w-52"
+            />
+          </div>
+          <button
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+            title={theme === "dark" ? tx("الوضع الفاتح", "Light mode") : tx("الوضع الداكن", "Dark mode")}
+          >
+            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+          </button>
+          <button
+            onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
+            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-muted hover:text-text transition-colors"
+            aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
+            title={locale === "ar" ? "English" : "العربية"}
+          >
+            {locale === "ar" ? "EN" : "AR"}
+          </button>
         </div>
       </header>
+
+      {/* Mobile filters bar */}
+      <div className="flex md:hidden items-center gap-2 px-3 py-2 border-b border-border bg-surface-2 overflow-x-auto shrink-0">
+        <select
+          value={minVolStr}
+          onChange={(e) => {
+            setMinVolStr(e.target.value);
+            syncUrl({ minVol: e.target.value });
+          }}
+          aria-label={tx("الحد الأدنى للحجم", "Min Volume")}
+          className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
+        >
+          {VOL_FILTERS.map((f) => (
+            <option key={f.value} value={f.value}>
+              {tx("الحجم:", "Vol:")} {locale === "ar" ? f.labelAr : f.labelEn}
+            </option>
+          ))}
+        </select>
+        <select
+          value={filter}
+          onChange={(e) => {
+            setFilter(e.target.value);
+            syncUrl({ filter: e.target.value });
+          }}
+          aria-label={tx("التصفية", "Filter")}
+          className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
+        >
+          {FILTER_OPTIONS.map((f) => (
+            <option key={f.value} value={f.value}>
+              {locale === "ar" ? f.labelAr : f.labelEn}
+            </option>
+          ))}
+        </select>
+        <select
+          value={sort}
+          onChange={(e) => toggleSort(e.target.value as SortKey)}
+          aria-label={tx("الترتيب", "Sort")}
+          className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
+        >
+          {SORT_OPTIONS.map((f) => (
+            <option key={f.value} value={f.value}>
+              {locale === "ar" ? f.labelAr : f.labelEn}
+            </option>
+          ))}
+        </select>
+        <span className="text-[11px] font-mono text-muted ms-auto shrink-0">{data.length}</span>
+      </div>
 
       <div className="flex-1 flex overflow-hidden">
         <aside className="hidden md:flex w-64 border-e border-border bg-surface-2 shrink-0 flex-col p-3 overflow-y-auto">
           <div className="space-y-4">
             <div>
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
-                الحد الأدنى للحجم / Min Volume
+                {tx("الحد الأدنى للحجم", "Min Volume")}
               </h3>
               <div className="space-y-1">
                 {VOL_FILTERS.map((f) => {
@@ -176,11 +257,11 @@ export default function ScreenerPage() {
                       }}
                       className={`w-full py-1.5 px-2.5 rounded border text-start text-xs transition-colors ${
                         active
-                          ? "bg-accent/10 text-accent border-accent"
+                          ? "bg-accent/15 text-accent border-accent"
                           : "bg-surface text-muted border-transparent hover:text-text"
                       }`}
                     >
-                      {f.label}
+                      {locale === "ar" ? f.labelAr : f.labelEn}
                     </button>
                   );
                 })}
@@ -189,16 +270,10 @@ export default function ScreenerPage() {
 
             <div>
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
-                التصفية / Filter
+                {tx("التصفية", "Filter")}
               </h3>
               <div className="space-y-1">
-                {[
-                  { label: "الكل / All", value: "all" },
-                  { label: "الصاعدون / Gainers", value: "gainers" },
-                  { label: "الهابطون / Losers", value: "losers" },
-                  { label: "سيولة عالية / High Liquidity", value: "high-liquidity" },
-                  { label: "قريب من القمة / Near High", value: "near-high" },
-                ].map((f) => {
+                {FILTER_OPTIONS.map((f) => {
                   const active = filter === f.value;
                   return (
                     <button
@@ -209,11 +284,11 @@ export default function ScreenerPage() {
                       }}
                       className={`w-full py-1.5 px-2.5 rounded border text-start text-xs transition-colors ${
                         active
-                          ? "bg-accent/10 text-accent border-accent"
+                          ? "bg-accent/15 text-accent border-accent"
                           : "bg-surface text-muted border-transparent hover:text-text"
                       }`}
                     >
-                      {f.label}
+                      {locale === "ar" ? f.labelAr : f.labelEn}
                     </button>
                   );
                 })}
@@ -222,7 +297,7 @@ export default function ScreenerPage() {
 
             <div>
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
-                الترتيب / Sort
+                {tx("الترتيب", "Sort")}
               </h3>
               <div className="space-y-1">
                 {SORT_OPTIONS.map((f) => {
@@ -233,12 +308,12 @@ export default function ScreenerPage() {
                       onClick={() => toggleSort(f.value)}
                       className={`w-full py-1.5 px-2.5 rounded border text-start text-xs transition-colors ${
                         active
-                          ? "bg-accent/10 text-accent border-accent"
+                          ? "bg-accent/15 text-accent border-accent"
                           : "bg-surface text-muted border-transparent hover:text-text"
                       }`}
                     >
                       <div className="flex justify-between items-center">
-                        <span>{f.label}</span>
+                        <span>{locale === "ar" ? f.labelAr : f.labelEn}</span>
                         {active &&
                           (order === "desc" ? (
                             <TrendingDown className="w-3 h-3" />
@@ -254,7 +329,7 @@ export default function ScreenerPage() {
           </div>
 
           <div className="mt-4 p-2.5 rounded border border-border bg-surface text-xs text-muted">
-            <p className="mb-1">نتائج / Results</p>
+            <p className="mb-1">{tx("النتائج", "Results")}</p>
             <p className="font-medium text-text font-mono">{data.length}</p>
           </div>
         </aside>
@@ -265,30 +340,30 @@ export default function ScreenerPage() {
               <thead className="border-b border-border text-xs text-muted bg-surface-2 sticky top-0 z-10">
                 <tr>
                   <th
-                    className="p-2 font-normal cursor-pointer hover:text-text"
+                    className="p-2 text-start font-normal cursor-pointer hover:text-text"
                     onClick={() => toggleSort("symbol")}
                   >
-                    الرمز / Symbol
+                    {tx("الرمز", "Symbol")}
                   </th>
                   <th
                     className="p-2 font-normal text-end cursor-pointer hover:text-text"
                     onClick={() => toggleSort("price")}
                   >
-                    السعر / Price
+                    {tx("السعر", "Price")}
                   </th>
                   <th
                     className="p-2 font-normal text-end cursor-pointer hover:text-text"
                     onClick={() => toggleSort("change")}
                   >
-                    التغيير / Change
+                    {tx("التغيير", "Change")}
                   </th>
                   <th
                     className="p-2 font-normal text-end cursor-pointer hover:text-text hidden sm:table-cell"
                     onClick={() => toggleSort("volume")}
                   >
-                    الحجم / Volume
+                    {tx("الحجم", "Volume")}
                   </th>
-                  <th className="p-2 font-normal">الإجراء / Action</th>
+                  <th className="p-2 text-start font-normal">{tx("الإجراء", "Action")}</th>
                 </tr>
               </thead>
               <tbody className="text-sm divide-y divide-border">
@@ -316,7 +391,7 @@ export default function ScreenerPage() {
                             className="flex-1 py-1 px-2 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
                             onClick={() => router.push(`/market/${t.symbol}`)}
                           >
-                            عرض / View
+                            {tx("عرض", "View")}
                           </button>
                           <button
                             className="w-8 py-1 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white flex items-center justify-center transition-colors"
@@ -324,8 +399,8 @@ export default function ScreenerPage() {
                               setPrefillSymbol(t.symbol);
                               setAlertsModalOpen(true);
                             }}
-                            title="تنبيه / Set alert"
-                            aria-label="Set alert"
+                            title={tx("تنبيه", "Set alert")}
+                            aria-label={tx("تنبيه", "Set alert")}
                           >
                             <Bell className="w-3 h-3" />
                           </button>
@@ -338,8 +413,8 @@ export default function ScreenerPage() {
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-xs text-muted">
                       {isLoading
-                        ? "يتم تحميل أزواج باينانس فيجن… / Loading live pairs…"
-                        : "لا توجد نتائج / No results"}
+                        ? tx("يتم تحميل أزواج باينانس فيجن…", "Loading live pairs…")
+                        : tx("لا توجد نتائج", "No results")}
                     </td>
                   </tr>
                 )}

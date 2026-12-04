@@ -2,7 +2,8 @@
 
 import * as React from "react";
 import { useChartStore } from "@/lib/store";
-import { INDICATOR_DEFS } from "@/lib/indicators";
+import { useLocale } from "@/lib/locale";
+import { INDICATOR_DEFS, getIndicatorName } from "@/lib/indicators";
 import {
   ZoomIn,
   ZoomOut,
@@ -21,54 +22,55 @@ import {
 
 export const ChartNav: React.FC = () => {
   const { splitLayout, setSplitLayout, chartActionsRef } = useChartStore();
+  const { tx } = useLocale();
 
   return (
     <div className="absolute bottom-2 end-2 flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-lg z-20">
       <button
         onClick={() => chartActionsRef.current?.zoomOut()}
-        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-        title="تصغير / Zoom out"
-        aria-label="Zoom out"
+        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
+        title={tx("تصغير", "Zoom out")}
+        aria-label={tx("تصغير", "Zoom out")}
       >
         <ZoomOut className="w-3.5 h-3.5" />
       </button>
       <button
         onClick={() => chartActionsRef.current?.zoomIn()}
-        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-        title="تكبير / Zoom in"
-        aria-label="Zoom in"
+        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
+        title={tx("تكبير", "Zoom in")}
+        aria-label={tx("تكبير", "Zoom in")}
       >
         <ZoomIn className="w-3.5 h-3.5" />
       </button>
       <button
         onClick={() => chartActionsRef.current?.scrollLeft()}
-        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-        title="تمرير لليسار / Scroll left"
-        aria-label="Scroll left"
+        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
+        title={tx("تمرير لليسار", "Scroll left")}
+        aria-label={tx("تمرير لليسار", "Scroll left")}
       >
         <ChevronLeft className="w-3.5 h-3.5" />
       </button>
       <button
         onClick={() => chartActionsRef.current?.scrollRight()}
-        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-        title="تمرير لليمين / Scroll right"
-        aria-label="Scroll right"
+        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
+        title={tx("تمرير لليمين", "Scroll right")}
+        aria-label={tx("تمرير لليمين", "Scroll right")}
       >
         <ChevronRight className="w-3.5 h-3.5" />
       </button>
       <button
         onClick={() => chartActionsRef.current?.resetView()}
-        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-        title="إعادة ضبط / Reset"
-        aria-label="Reset view"
+        className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
+        title={tx("إعادة ضبط", "Reset view")}
+        aria-label={tx("إعادة ضبط", "Reset view")}
       >
         <RefreshCw className="w-3.5 h-3.5" />
       </button>
       <select
-        className="rounded border border-border bg-surface px-2 py-1 text-xs text-muted outline-none"
+        className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
         value={splitLayout}
         onChange={(e) => setSplitLayout(e.target.value as any)}
-        aria-label="تقسيم الشاشة / Split layout"
+        aria-label={tx("تقسيم الشاشة", "Split layout")}
       >
         <option value="1x1">1x1</option>
         <option value="1x2">1x2</option>
@@ -88,6 +90,7 @@ export const FoldChip: React.FC = () => {
     toggleIndicator,
     removeIndicator,
   } = useChartStore();
+  const { locale, tx } = useLocale();
   const [expanded, setExpanded] = React.useState(false);
 
   const totalCount = activeIndicators.length + customScripts.length;
@@ -95,46 +98,48 @@ export const FoldChip: React.FC = () => {
   return (
     <div
       className="absolute top-2 start-2 flex flex-col gap-1 z-20 max-w-xs"
-      aria-label="Indicators legend"
+      aria-label={tx("دليل المؤشرات", "Indicators legend")}
     >
-      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted">
+      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-md">
         <button
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex items-center gap-1 hover:text-text"
+          className="flex items-center gap-1.5 hover:text-text transition-colors"
         >
-          <span className="font-semibold">مؤشرات نشطة</span>
-          <span className="font-medium text-accent">{totalCount}</span>
+          <span className="font-semibold">{tx("مؤشرات نشطة", "Active Indicators")}</span>
+          <span className="font-medium font-mono text-accent">{totalCount}</span>
         </button>
         <button
           onClick={() => setLegendVisible(!legendVisible)}
-          className="ms-1 w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-          title="إظهار/إخفاء القيم / Toggle legend"
-          aria-label="Toggle legend"
+          className="ms-1 w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
+          title={tx("إظهار/إخفاء القيم", "Toggle legend")}
+          aria-label={tx("إظهار/إخفاء القيم", "Toggle legend")}
         >
           {legendVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
         </button>
       </div>
       {expanded && activeIndicators.length > 0 && (
-        <div className="flex flex-wrap gap-1 p-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur">
+        <div className="flex flex-wrap gap-1 p-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg">
           {activeIndicators.map((inst) => {
             const def = INDICATOR_DEFS.find((d) => d.id === inst.defId);
+            const title = def ? getIndicatorName(def, locale) : inst.defId;
             return (
               <div
                 key={inst.id}
                 className="flex items-center gap-1 px-2 py-0.5 rounded bg-surface-2 border border-border text-[11px]"
+                title={title}
               >
                 <button
                   onClick={() => toggleIndicator(inst.id)}
                   className="text-muted hover:text-text"
-                  aria-label="Toggle indicator visibility"
+                  aria-label={tx("تبديل ظهور المؤشر", "Toggle indicator visibility")}
                 >
                   {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
                 </button>
-                <span className="text-text">{def?.abbr ?? inst.defId}</span>
+                <span className="text-text font-mono">{def?.abbr ?? inst.defId}</span>
                 <button
                   onClick={() => removeIndicator(inst.id)}
                   className="text-muted hover:text-down"
-                  aria-label="Remove indicator"
+                  aria-label={tx("إزالة المؤشر", "Remove indicator")}
                 >
                   <X className="w-3 h-3" />
                 </button>
@@ -153,6 +158,7 @@ export const CompareBar: React.FC<{
   onRemove: (symbol: string) => void;
   maxSymbols?: number;
 }> = ({ symbols, onAdd, onRemove, maxSymbols = 3 }) => {
+  const { tx } = useLocale();
   const [expanded, setExpanded] = React.useState(false);
   const [newSymbol, setNewSymbol] = React.useState("");
 
@@ -167,19 +173,19 @@ export const CompareBar: React.FC<{
 
   return (
     <div className="absolute top-2 end-2 flex items-center gap-1 z-20">
-      <div className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted">
-        <span>مقارنة</span>
+      <div className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-md">
+        <span>{tx("مقارنة", "Compare")}</span>
         {symbols.map((s) => (
           <span
             key={s}
             className="flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface text-xs text-muted"
           >
-            <span className="text-[10px] font-medium text-text">{s}</span>
+            <span className="text-[10px] font-medium font-mono text-text">{s}</span>
             <button
               onClick={() => onRemove(s)}
               className="ms-1 w-4 h-4 rounded flex items-center justify-center text-muted hover:bg-red-500 hover:text-white"
-              title="إزالة / Remove"
-              aria-label={`إزالة ${s}`}
+              title={tx("إزالة", "Remove")}
+              aria-label={tx(`إزالة ${s}`, `Remove ${s}`)}
             >
               <span className="text-[10px]">×</span>
             </button>
@@ -197,13 +203,13 @@ export const CompareBar: React.FC<{
                 if (e.key === "Enter") handleAdd();
                 if (e.key === "Escape") setExpanded(false);
               }}
-              aria-label="إضافة رمز مقارنة / Add compare symbol"
+              aria-label={tx("إضافة رمز مقارنة", "Add compare symbol")}
             />
             <button
               onClick={handleAdd}
               className="w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-              title="إضافة / Add"
-              aria-label="إضافة / Add"
+              title={tx("إضافة", "Add")}
+              aria-label={tx("إضافة", "Add")}
             >
               <Plus className="w-3 h-3" />
             </button>
@@ -213,14 +219,14 @@ export const CompareBar: React.FC<{
           <button
             className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
             onClick={() => setExpanded(true)}
-            title="إضافة مقارنة / Add comparison"
-            aria-label="Add comparison symbol"
+            title={tx("إضافة مقارنة", "Add comparison")}
+            aria-label={tx("إضافة رمز للمقارنة", "Add comparison symbol")}
           >
             <Plus className="w-3 h-3" />
           </button>
         )}
         {symbols.length >= (maxSymbols || 3) && (
-          <span className="text-[10px] text-muted">الحد الأقصى / Max</span>
+          <span className="text-[10px] text-muted">{tx("الحد الأقصى", "Max")}</span>
         )}
       </div>
     </div>
@@ -229,6 +235,7 @@ export const CompareBar: React.FC<{
 
 export const ChartSettingsGear: React.FC = () => {
   const { theme, setTheme, replayMode, setReplayMode, chartActionsRef } = useChartStore();
+  const { tx } = useLocale();
   const [open, setOpen] = React.useState(false);
 
   return (
@@ -242,7 +249,7 @@ export const ChartSettingsGear: React.FC = () => {
             }}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
           >
-            <span>{theme === "dark" ? "الوضع النهاري / Light" : "الوضع الليلي / Dark"}</span>
+            <span>{theme === "dark" ? tx("الوضع النهاري", "Light mode") : tx("الوضع الليلي", "Dark mode")}</span>
             {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
           <button
@@ -252,7 +259,7 @@ export const ChartSettingsGear: React.FC = () => {
             }}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
           >
-            <span>{replayMode ? "إيقاف الإعادة / Exit Replay" : "وضع الإعادة / Replay"}</span>
+            <span>{replayMode ? tx("إيقاف الإعادة", "Exit Replay") : tx("وضع الإعادة", "Replay Mode")}</span>
             <Play className="w-3.5 h-3.5" />
           </button>
           <button
@@ -262,16 +269,16 @@ export const ChartSettingsGear: React.FC = () => {
             }}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
           >
-            <span>إعادة ضبط العرض / Reset</span>
+            <span>{tx("إعادة ضبط العرض", "Reset View")}</span>
             <RefreshCw className="w-3.5 h-3.5" />
           </button>
         </div>
       )}
       <button
         onClick={() => setOpen((p) => !p)}
-        className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-        title="الإعدادات / Settings"
-        aria-label="Chart settings"
+        className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text shadow-md"
+        title={tx("الإعدادات", "Settings")}
+        aria-label={tx("إعدادات الشارت", "Chart settings")}
       >
         <Settings className="w-4 h-4" />
       </button>

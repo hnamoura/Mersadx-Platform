@@ -80,7 +80,7 @@ interface ScriptEditorProps {
 export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps) {
   const { add } = useToast();
   const { symbol, timeframe, theme, profile, setAuthModalOpen } = useChartStore();
-  const { locale } = useLocale();
+  const { locale, tx } = useLocale();
 
   const [language, setLanguage] = React.useState<ScriptLanguage>("mersadscript");
   const [title, setTitle] = React.useState("EMA Crossover");
@@ -218,23 +218,23 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
           addConsoleLog(`[ALERT] ${a.message}`);
         }
         add({
-          title: "تم التشغيل / Script executed",
+          title: tx("تم التشغيل", "Script executed"),
           description: `${res.evalTimeMs}ms`,
           type: "success",
           duration: 2500,
         });
       } else {
-        setError(res.error || "Unknown error");
+        setError(res.error || tx("خطأ غير معروف", "Unknown error"));
         addConsoleLog(`Error: ${res.error}`);
         add({
-          title: "خطأ في السكربت / Script error",
+          title: tx("خطأ في السكربت", "Script error"),
           description: res.error,
           type: "error",
           duration: 5000,
         });
       }
     } catch (err: any) {
-      setError(err?.message || "Execution error");
+      setError(err?.message || tx("خطأ في التنفيذ", "Execution error"));
       addConsoleLog(`Error: ${err?.message}`);
     } finally {
       setIsRunning(false);
@@ -244,7 +244,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   const generateAIScript = async () => {
     if (!aiPrompt.trim()) return;
     if (!configured || !supabase) {
-      setError("Supabase not configured.");
+      setError(tx("مصادقة Supabase غير مضبوطة.", "Supabase not configured."));
       return;
     }
 
@@ -252,8 +252,11 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     const token = session?.session?.access_token;
     if (!token) {
       add({
-        title: "تسجيل الدخول مطلوب / Sign-in required",
-        description: "Sign in to use the AI Script Generator.",
+        title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
+        description: tx(
+          "سجّل الدخول لاستخدام مولد السكربتات بالذكاء الاصطناعي.",
+          "Sign in to use the AI Script Generator."
+        ),
         type: "warning",
       });
       setAuthModalOpen(true);
@@ -289,15 +292,15 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
       setSource(data.source_code || "");
       addConsoleLog(`AI generated "${data.title}" (quota left: ${data.quota_remaining})`);
       add({
-        title: "تم توليد السكربت / Script Generated",
+        title: tx("تم توليد السكربت", "Script Generated"),
         description: data.explanation || "",
         type: "success",
         duration: 3500,
       });
     } catch (err: any) {
-      setError(err?.message || "AI generation failed");
+      setError(err?.message || tx("فشل التوليد", "AI generation failed"));
       add({
-        title: "فشل التوليد / Generation Failed",
+        title: tx("فشل التوليد", "Generation Failed"),
         description: err?.message,
         type: "error",
         duration: 5000,
@@ -311,8 +314,11 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     if (!supabase || !profile) {
       setAuthModalOpen(true);
       add({
-        title: "تسجيل الدخول مطلوب / Sign-in required",
-        description: "Sign in to save scripts to your workspace.",
+        title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
+        description: tx(
+          "سجّل الدخول لحفظ السكربتات في مساحة عملك.",
+          "Sign in to save scripts to your workspace."
+        ),
         type: "warning",
       });
       return;
@@ -335,7 +341,12 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
         const limit =
           profile.plan_tier === "premium" ? Infinity : profile.plan_tier === "pro" ? 10 : 2;
         if (myScripts.length >= limit) {
-          throw new Error(`Plan limit reached (${limit} saved scripts).`);
+          throw new Error(
+            tx(
+              `تم بلوغ حد الباقة (${limit} سكربتات محفوظة).`,
+              `Plan limit reached (${limit} saved scripts).`
+            )
+          );
         }
         const { data: inserted, error: insErr } = await supabase
           .from("scripts")
@@ -353,10 +364,10 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
         if (inserted) setEditingScriptId((inserted as Script).id);
       }
       await loadMyScripts();
-      add({ title: "تم الحفظ / Saved", type: "success", duration: 2500 });
+      add({ title: tx("تم الحفظ", "Saved"), type: "success", duration: 2500 });
     } catch (err: any) {
       add({
-        title: "فشل الحفظ / Save Failed",
+        title: tx("فشل الحفظ", "Save Failed"),
         description: err?.message,
         type: "error",
       });
@@ -392,29 +403,36 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-[105] flex items-center justify-center p-4" aria-label="Script Editor">
+    <div
+      className="fixed inset-0 z-[105] flex items-center justify-center p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Script Editor"
+    >
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
 
-      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl bg-surface border border-border rounded-xl shadow-2xl overflow-hidden">
-        <header className="h-14 border-b border-border bg-surface/95 backdrop-blur flex items-center justify-between px-4 shrink-0 gap-3">
+      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl bg-surface border border-border rounded-xl shadow-2xl overflow-hidden text-text">
+        <header className="h-14 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
           <div className="flex items-center gap-2 shrink-0">
-            <span className="font-bold text-text hidden sm:inline">محرر مرصاد</span>
+            <span className="font-bold text-text hidden sm:inline">
+              {tx("محرر مرصاد", "MersadScript Editor")}
+            </span>
             <div className="flex gap-1">
               <button
                 className={`px-2.5 py-1 rounded text-xs border transition-colors ${
                   language === "mersadscript"
                     ? "bg-accent text-white border-accent"
-                    : "bg-surface-2 text-muted border-border"
+                    : "bg-surface-2 text-muted border-border hover:text-text"
                 }`}
                 onClick={() => handleLanguageChange("mersadscript")}
               >
-                MersadScript (سهل)
+                {tx("MersadScript (سهل)", "MersadScript (Easy)")}
               </button>
               <button
                 className={`px-2.5 py-1 rounded text-xs border transition-colors ${
                   language === "js_wasm"
                     ? "bg-accent text-white border-accent"
-                    : "bg-surface-2 text-muted border-border"
+                    : "bg-surface-2 text-muted border-border hover:text-text"
                 }`}
                 onClick={() => handleLanguageChange("js_wasm")}
               >
@@ -425,8 +443,11 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
 
           <div className="flex-1 flex items-center gap-2 min-w-0">
             <input
-              className="flex-1 min-w-0 py-1.5 px-2.5 rounded border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent"
-              placeholder="اكتب فكرة المؤشر بالعربية أو الإنجليزية… / Describe indicator idea…"
+              className="flex-1 min-w-0 py-1.5 px-2.5 rounded border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent"
+              placeholder={tx(
+                "اكتب فكرة المؤشر بالعربية أو الإنجليزية…",
+                "Describe your indicator idea…"
+              )}
               value={aiPrompt}
               onChange={(e) => setAiPrompt(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void generateAIScript()}
@@ -435,18 +456,18 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
             <button
               onClick={() => void generateAIScript()}
               disabled={aiGenerating || !aiPrompt.trim()}
-              className="px-3 py-1.5 rounded bg-accent text-white text-xs font-medium disabled:opacity-50 flex items-center gap-1 shrink-0"
-              aria-label="توليد بالذكاء الاصطناعي / Generate with AI"
+              className="px-3 py-1.5 rounded bg-accent text-white text-xs font-medium disabled:opacity-50 flex items-center gap-1 shrink-0 hover:bg-accent-hover transition-colors"
+              aria-label={tx("توليد بالذكاء الاصطناعي", "Generate with AI")}
             >
               <Send className={`w-3 h-3 ${aiGenerating ? "animate-spin" : ""}`} />
-              <span>{aiGenerating ? "جاري…" : "توليد / Generate"}</span>
+              <span>{aiGenerating ? tx("جاري…", "Generating…") : tx("توليد", "Generate")}</span>
             </button>
           </div>
 
           <button
             className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text shrink-0"
             onClick={onClose}
-            title="إغلاق / Close"
+            title={tx("إغلاق", "Close")}
             aria-label="Close editor"
           >
             <X className="w-4 h-4" />
@@ -455,17 +476,17 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
 
         <div className="flex-1 flex overflow-hidden relative">
           <div className="flex-1 min-w-0 flex flex-col border-e border-border bg-surface-2/50">
-            <div className="h-10 border-b border-border bg-surface/80 flex items-center justify-between px-3 shrink-0 gap-2">
+            <div className="h-10 border-b border-border bg-surface-2 flex items-center justify-between px-3 shrink-0 gap-2">
               <div className="flex items-center gap-2 text-xs text-muted min-w-0">
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="bg-surface-2 border border-border rounded px-2 py-0.5 text-xs text-text w-36 outline-none focus:border-accent"
+                  className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-text w-36 outline-none focus:border-accent"
                   aria-label="Script title"
                 />
                 {myScripts.length > 0 && (
                   <select
-                    className="bg-surface-2 border border-border rounded px-2 py-0.5 text-xs text-muted outline-none"
+                    className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-muted outline-none focus:border-accent"
                     value={editingScriptId ?? ""}
                     onChange={(e) => {
                       const found = myScripts.find((s) => s.id === e.target.value);
@@ -479,7 +500,9 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                       }
                     }}
                   >
-                    <option value="">سكربتاتي / My Scripts ({myScripts.length})</option>
+                    <option value="">
+                      {tx("سكربتاتي", "My Scripts")} ({myScripts.length})
+                    </option>
                     {myScripts.map((s) => (
                       <option key={s.id} value={s.id}>
                         {s.title}
@@ -495,34 +518,34 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                 <button
                   className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text"
                   onClick={handleNewScript}
-                  title="سكربت جديد / New"
+                  title={tx("سكربت جديد", "New")}
                 >
                   <FilePlus className="w-3 h-3" />
-                  <span className="hidden md:inline">جديد</span>
+                  <span className="hidden md:inline">{tx("جديد", "New")}</span>
                 </button>
                 <button
                   className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text"
                   onClick={() => setSource(EXAMPLES[language])}
-                  title="أمثلة / Examples"
+                  title={tx("أمثلة", "Examples")}
                   aria-label="Load examples"
                 >
                   <Activity className="w-3 h-3" />
-                  <span className="hidden md:inline">مثال</span>
+                  <span className="hidden md:inline">{tx("مثال", "Example")}</span>
                 </button>
                 <button
                   className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text disabled:opacity-50"
                   onClick={() => void handleSave()}
                   disabled={isSaving}
-                  title="حفظ / Save"
+                  title={tx("حفظ", "Save")}
                 >
                   <Save className="w-3 h-3" />
-                  <span className="hidden md:inline">حفظ</span>
+                  <span className="hidden md:inline">{tx("حفظ", "Save")}</span>
                 </button>
                 <button
-                  className="px-2.5 h-7 rounded border border-accent bg-accent text-white text-xs flex items-center gap-1 disabled:opacity-50"
+                  className="px-2.5 h-7 rounded border border-accent bg-accent text-white text-xs flex items-center gap-1 disabled:opacity-50 hover:bg-accent-hover transition-colors"
                   onClick={() => void handleRun()}
                   disabled={isRunning}
-                  title="تشغيل / Run"
+                  title={tx("تشغيل", "Run")}
                   aria-label="Run script"
                 >
                   {isRunning ? (
@@ -530,13 +553,13 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                   ) : (
                     <Play className="w-3 h-3" />
                   )}
-                  <span>تشغيل / Run</span>
+                  <span>{tx("تشغيل", "Run")}</span>
                 </button>
                 <button
                   className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text disabled:opacity-40"
                   onClick={handleAddToChart}
                   disabled={!result}
-                  title="أضفه إلى الشارت / Add to Chart"
+                  title={tx("أضفه إلى الشارت", "Add to Chart")}
                   aria-label="Add to chart"
                 >
                   <Maximize className="w-3 h-3" />
@@ -557,10 +580,10 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
             </div>
 
             {error && (
-              <div className="p-3 bg-red-900/50 border-t border-red-500/30">
+              <div className="p-3 bg-down/10 border-t border-down/30">
                 <div className="flex items-start gap-2 text-xs">
-                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                  <span className="text-red-200">{error}</span>
+                  <AlertTriangle className="w-4 h-4 text-down shrink-0 mt-0.5" />
+                  <span className="text-down">{error}</span>
                 </div>
               </div>
             )}
@@ -568,22 +591,22 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
 
           {result && (
             <div className="w-80 bg-surface flex flex-col shrink-0">
-              <div className="h-10 border-b border-border bg-surface/80 flex items-center justify-between px-3 shrink-0">
-                <span className="text-xs font-semibold text-text">النتيجة / Result</span>
+              <div className="h-10 border-b border-border bg-surface-2 flex items-center justify-between px-3 shrink-0">
+                <span className="text-xs font-semibold text-text">{tx("النتيجة", "Result")}</span>
                 <Activity className="w-4 h-4 text-muted" />
               </div>
               <div className="flex-1 overflow-y-auto p-3 space-y-3">
                 <div className="space-y-1.5 text-xs text-muted">
                   <div className="flex items-center justify-between">
-                    <span>سلاسل / Series</span>
+                    <span>{tx("السلاسل", "Series")}</span>
                     <span className="font-mono text-text">{result.series?.length ?? 0}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span>علامات / Markers</span>
+                    <span>{tx("العلامات", "Markers")}</span>
                     <span className="font-mono text-text">{result.markers?.length ?? 0}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span>تنبيهات / Alerts</span>
+                    <span>{tx("التنبيهات", "Alerts")}</span>
                     <span className="font-mono text-text">{result.alerts?.length ?? 0}</span>
                   </div>
                 </div>
@@ -605,20 +628,20 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                   className="w-full py-2 rounded bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
                   onClick={handleAddToChart}
                 >
-                  أضفه إلى الشارت / Add to Chart
+                  {tx("أضفه إلى الشارت", "Add to Chart")}
                 </button>
               </div>
             </div>
           )}
         </div>
 
-        <div className="border-t border-border bg-surface/95 shrink-0">
+        <div className="border-t border-border bg-surface shrink-0">
           <div
-            className="flex items-center justify-between px-3 py-1.5 bg-surface/80 cursor-pointer"
+            className="flex items-center justify-between px-3 py-1.5 bg-surface-2 cursor-pointer"
             onClick={() => setConsoleOpen(!consoleOpen)}
           >
             <div className="flex items-center gap-2 text-xs text-muted">
-              <span className="font-mono">Console / التشخيص</span>
+              <span className="font-mono">{tx("التشخيص / Console", "Console")}</span>
               <span>· {consoleLogs.length}</span>
             </div>
             {consoleOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
@@ -632,7 +655,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                   </div>
                 ))
               ) : (
-                <div className="text-muted/50 italic">No logs yet</div>
+                <div className="text-muted/60 italic">{tx("لا توجد سجلات بعد", "No logs yet")}</div>
               )}
             </div>
           )}

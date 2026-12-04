@@ -13,9 +13,26 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
 export const metadata: Metadata = {
-  title: "MersadX (مرصاد إكس) — Crypto Charting Workbench",
-  description: "Arabic-first crypto charting, screener, heatmap, and dual-mode scripting on Binance Vision.",
+  title: "MersadX — Crypto & Markets Charting Workbench",
+  description:
+    "Bilingual Arabic-first crypto and multi-market charting, screener, heatmap, AI analysis, and dual-mode scripting.",
 };
+
+const THEME_LOCALE_INIT_SCRIPT = `
+(function(){
+  try {
+    var t = localStorage.getItem("mersadx:theme");
+    var theme = (t === "light" || t === "dark") ? t : "dark";
+    var l = localStorage.getItem("mersadx:locale");
+    var locale = (l === "en" || l === "ar") ? l : "ar";
+    var root = document.documentElement;
+    root.setAttribute("data-theme", theme);
+    root.style.colorScheme = theme;
+    root.setAttribute("lang", locale);
+    root.setAttribute("dir", locale === "en" ? "ltr" : "rtl");
+  } catch (e) {}
+})();
+`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -23,9 +40,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="ar"
       dir="rtl"
       data-theme="dark"
+      suppressHydrationWarning
       className={`${cairo.variable} ${inter.variable} ${jetbrainsMono.variable} font-sans antialiased`}
     >
-      <body className="bg-surface text-text min-h-screen selection:bg-accent/30">
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_LOCALE_INIT_SCRIPT }} />
+      </head>
+      <body className="bg-bg text-text min-h-screen selection:bg-accent/30">
         <ToastProvider>
           <QueryProviders>
             <LocaleProvider defaultLocale="ar">

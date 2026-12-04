@@ -1,7 +1,7 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useCallback } from "react";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import {
   fetch24hTicker,
   filterUSDT,
@@ -12,59 +12,108 @@ import {
 } from "@mersadx/shared";
 
 const TICKER_QUERY_KEY = ["binance", "tickers"];
-const POLL_INTERVAL = 10000;
+const POLL_INTERVAL = 15000;
 
-function connectTickerWs(
-  url: string,
-  onMessage: (data: any) => void,
-  maxDelayMs = 30000
-) {
-  let ws: WebSocket | null = null;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let active = true;
-  let delay = 1000;
+// Shared singleton WebSocket state so multiple mounted consumers reuse 1 WS connection.
+const wsPrices = new Map<string, Partial<TickerView>>();
+const listeners = new Set<() => void>();
+let wsSubscribers = 0;
+let wsInstance: WebSocket | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectDelay = 1000;
+let sharedQueryClient: QueryClient | null = null;
 
-  const connect = () => {
-    if (!active) return;
-    ws = new WebSocket(url);
+function scheduleFlush() {
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    if (sharedQueryClient) {
+      sharedQueryClient.setQueryData<TickerView[]>(TICKER_QUERY_KEY, (old) => {
+        if (!old) return old;
+        return old.map((t) => {
+          const patch = wsPrices.get(t.symbol);
+          return patch ? { ...t, ...patch } : t;
+        });
+      });
+    }
+    for (const cb of listeners) cb();
+  }, 500);
+}
 
-    ws.onopen = () => {
-      delay = 1000;
-    };
+function startSharedWs() {
+  if (typeof window === "undefined" || wsInstance || wsSubscribers <= 0) return;
+  const ws = new WebSocket(allMiniTickerWsUrl());
+  wsInstance = ws;
 
-    ws.onmessage = (event: MessageEvent) => {
-      try {
-        onMessage(JSON.parse(event.data));
-      } catch {
-        // ignore malformed frames
+  ws.onopen = () => {
+    reconnectDelay = 1000;
+  };
+
+  ws.onmessage = (event: MessageEvent) => {
+    try {
+      const arr = JSON.parse(event.data);
+      if (!Array.isArray(arr)) return;
+      for (const item of arr) {
+        const symbol = item?.s;
+        if (!symbol || !symbol.endsWith("USDT")) continue;
+        const close = Number(item.c);
+        const open = Number(item.o);
+        if (!Number.isFinite(close)) continue;
+
+        const patch: Partial<TickerView> = { lastPrice: close };
+        if (Number.isFinite(open) && open > 0) {
+          patch.priceChange = close - open;
+          patch.priceChangePercent = ((close - open) / open) * 100;
+        }
+        if (item.h !== undefined) patch.highPrice = Number(item.h);
+        if (item.l !== undefined) patch.lowPrice = Number(item.l);
+        if (item.v !== undefined) patch.volume = Number(item.v);
+        if (item.q !== undefined) patch.quoteVolume = Number(item.q);
+
+        wsPrices.set(symbol, patch);
       }
-    };
-
-    ws.onclose = () => {
-      ws = null;
-      if (!active) return;
-      reconnectTimer = setTimeout(() => {
-        delay = Math.min(delay * 2, maxDelayMs);
-        connect();
-      }, delay);
-    };
-
-    ws.onerror = () => {
-      // silent; onclose will trigger reconnect
-    };
+      scheduleFlush();
+    } catch {
+      // ignore malformed WS frames
+    }
   };
 
-  connect();
-
-  return () => {
-    active = false;
+  ws.onclose = () => {
+    wsInstance = null;
+    if (wsSubscribers <= 0) return;
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    if (ws) ws.close();
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      reconnectDelay = Math.min(reconnectDelay * 2, 30000);
+      startSharedWs();
+    }, reconnectDelay);
   };
+
+  ws.onerror = () => {
+    // onclose handles reconnect
+  };
+}
+
+function stopSharedWsIfUnused() {
+  if (wsSubscribers > 0) return;
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (wsInstance) {
+    wsInstance.close();
+    wsInstance = null;
+  }
 }
 
 export function useBinanceTickers() {
   const queryClient = useQueryClient();
+  const [tick, setTick] = useState(0);
 
   const {
     data: restData = [],
@@ -77,61 +126,32 @@ export function useBinanceTickers() {
       return filterUSDT(raw).map(toTickerView);
     },
     refetchInterval: POLL_INTERVAL,
-    staleTime: 2000,
+    staleTime: 4000,
   });
 
-  // Latest WS price updates keyed by symbol
-  const wsPricesRef = useRef<Map<string, Partial<TickerView>>>(new Map());
-
-  const mergeTickers = useCallback(() => {
-    if (!restData.length) return restData;
-    return restData.map((t) => {
-      const ws = wsPricesRef.current.get(t.symbol);
-      if (!ws) return t;
-      return { ...t, ...ws };
-    });
-  }, [restData]);
-
-  // WebSocket live updates for !miniTicker@arr with auto-reconnect
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const cleanup = connectTickerWs(allMiniTickerWsUrl(), (arr: any) => {
-      if (!Array.isArray(arr)) return;
-      for (const item of arr) {
-        const symbol = item?.s;
-        if (!symbol || !symbol.endsWith("USDT")) continue;
-        const close = Number(item.c);
-        const open = Number(item.o);
-        if (!Number.isFinite(close)) continue;
-        const priceChange = Number.isFinite(open) && open > 0 ? close - open : undefined;
-        const priceChangePercent =
-          Number.isFinite(open) && open > 0 ? ((close - open) / open) * 100 : undefined;
+    sharedQueryClient = queryClient;
+    wsSubscribers += 1;
+    const onFlush = () => setTick((n) => n + 1);
+    listeners.add(onFlush);
+    startSharedWs();
 
-        const patch: Partial<TickerView> = {
-          lastPrice: close,
-        };
-        if (priceChange !== undefined) patch.priceChange = priceChange;
-        if (priceChangePercent !== undefined) patch.priceChangePercent = priceChangePercent;
-        if (item.h !== undefined) patch.highPrice = Number(item.h);
-        if (item.l !== undefined) patch.lowPrice = Number(item.l);
-        if (item.v !== undefined) patch.volume = Number(item.v);
-        if (item.q !== undefined) patch.quoteVolume = Number(item.q);
-
-        wsPricesRef.current.set(symbol, patch);
-      }
-      queryClient.setQueryData<TickerView[]>(TICKER_QUERY_KEY, (old) => {
-        if (!old) return old;
-        return old.map((t) => {
-          const ws = wsPricesRef.current.get(t.symbol);
-          if (!ws) return t;
-          return { ...t, ...ws };
-        });
-      });
-    });
-    return cleanup;
+    return () => {
+      listeners.delete(onFlush);
+      wsSubscribers = Math.max(0, wsSubscribers - 1);
+      stopSharedWsIfUnused();
+    };
   }, [queryClient]);
 
-  const tickers = mergeTickers();
+  const tickers = useMemo(() => {
+    void tick;
+    if (!restData.length) return restData;
+    return restData.map((t) => {
+      const ws = wsPrices.get(t.symbol);
+      return ws ? { ...t, ...ws } : t;
+    });
+  }, [restData, tick]);
 
   return {
     tickers,

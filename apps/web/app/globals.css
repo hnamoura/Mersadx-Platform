@@ -21,7 +21,9 @@
   --breakpoint-xl: 1280px;
 }
 
-:root {
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0a0a0b;
   --surface: #131315;
   --surface-2: #1c1c1f;
@@ -35,6 +37,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --bg: #fafafa;
   --surface: #ffffff;
   --surface-2: #f3f4f6;
@@ -47,38 +50,45 @@
   --down: #b91c1c;
 }
 
-html {
-  line-height: 1.5;
-  tab-size: 4;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-}
+@layer base {
+  html {
+    line-height: 1.5;
+    tab-size: 4;
+    background-color: var(--bg);
+    color: var(--text);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+  }
 
-body {
-  margin: 0;
-  color: var(--text);
-  background: var(--bg);
-  font-family: var(--font-sans);
-  font-feature-settings: "rlig" 1, "calt" 1;
-}
+  body {
+    margin: 0;
+    color: var(--text);
+    background-color: var(--bg);
+    font-family: var(--font-sans);
+    font-feature-settings: "rlig" 1, "calt" 1;
+  }
 
-a {
-  color: inherit;
-  text-decoration: inherit;
-}
+  a {
+    text-decoration: none;
+  }
 
-button,
-input,
-select,
-textarea {
-  font-family: inherit;
-  font-size: inherit;
-  line-height: inherit;
-  color: inherit;
-}
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+  }
 
-canvas {
-  display: block;
+  select option {
+    background-color: var(--surface);
+    color: var(--text);
+  }
+
+  canvas {
+    display: block;
+  }
 }
 
 ::-webkit-scrollbar {
@@ -102,9 +112,11 @@ canvas {
   -webkit-user-select: none;
 }
 
-.bg-up { background-color: var(--up); }
-.text-up { color: var(--up); }
-.bg-down { background-color: var(--down); }
-.text-down { color: var(--down); }
-.bg-neutral { background-color: var(--surface-2); }
-.text-neutral { color: var(--muted); }
+@layer utilities {
+  .bg-up { background-color: var(--up); }
+  .text-up { color: var(--up); }
+  .bg-down { background-color: var(--down); }
+  .text-down { color: var(--down); }
+  .bg-neutral { background-color: var(--surface-2); }
+  .text-neutral { color: var(--muted); }
+}

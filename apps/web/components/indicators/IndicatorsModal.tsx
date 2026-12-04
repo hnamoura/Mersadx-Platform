@@ -4,7 +4,15 @@ import * as React from "react";
 import { useChartStore } from "@/lib/store";
 import type { IndicatorSource, IndicatorView } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { INDICATOR_DEFS, CATEGORY_LABELS, CATEGORY_ORDER } from "@/lib/indicators";
+import {
+  INDICATOR_DEFS,
+  CATEGORY_LABELS,
+  CATEGORY_ORDER,
+  getIndicatorName,
+  getIndicatorDesc,
+  getParamLabel,
+  getOptionLabel,
+} from "@/lib/indicators";
 import { getSupabaseClient, type Script } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { scriptEngine } from "@/lib/scripting/engine";
@@ -71,7 +79,7 @@ export const IndicatorsModal: React.FC = () => {
     profile,
     addCustomScriptToChart,
   } = useChartStore();
-  const { dir, locale } = useLocale();
+  const { dir, locale, tx } = useLocale();
   const { add } = useToast();
 
   const [search, setSearch] = React.useState("");
@@ -126,8 +134,10 @@ export const IndicatorsModal: React.FC = () => {
       if (
         q &&
         !d.name.toLowerCase().includes(q) &&
+        !(d.nameAr ?? "").includes(search.trim()) &&
         !d.abbr.toLowerCase().includes(q) &&
-        !d.description.includes(search.trim())
+        !d.description.toLowerCase().includes(q) &&
+        !(d.descriptionEn ?? "").toLowerCase().includes(q)
       ) {
         return false;
       }
@@ -168,8 +178,11 @@ export const IndicatorsModal: React.FC = () => {
         const token = sess?.session?.access_token;
         if (!token) {
           add({
-            title: "تسجيل الدخول مطلوب / Sign-in required",
-            description: "Sign in to execute private runtime scripts.",
+            title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
+            description: tx(
+              "سجّل الدخول لتشغيل السكربتات الخاصة.",
+              "Sign in to execute private runtime scripts."
+            ),
             type: "warning",
           });
           return;
@@ -220,15 +233,15 @@ export const IndicatorsModal: React.FC = () => {
       }
 
       add({
-        title: "تمت الإضافة / Added to Chart",
+        title: tx("تمت الإضافة", "Added to Chart"),
         description: script.title,
         type: "success",
       });
       setIndicatorsModalOpen(false);
     } catch (err: any) {
       add({
-        title: "فشل التشغيل / Script Failed",
-        description: err?.message || "Execution failed",
+        title: tx("فشل التشغيل", "Script Failed"),
+        description: err?.message || tx("فشل التنفيذ", "Execution failed"),
         type: "error",
       });
     } finally {
@@ -245,20 +258,20 @@ export const IndicatorsModal: React.FC = () => {
   const detailDir = dir === "rtl" ? "border-s" : "border-s";
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-surface/95" aria-label="Indicators Modal">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4" aria-label="Indicators Modal">
       <div
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
         onClick={() => setIndicatorsModalOpen(false)}
       />
 
-      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto bg-surface border border-border rounded-xl shadow-2xl overflow-hidden">
+      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto bg-surface border border-border rounded-xl shadow-2xl overflow-hidden text-text">
         <header className="h-14 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <div className="relative flex-1 min-w-0">
               <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
               <input
-                className="w-full ps-9 pe-3 py-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
-                placeholder="بحث عن مؤشر (/, RSI, EMA…) / Search indicator"
+                className="w-full ps-9 pe-3 py-2 rounded border border-border bg-surface-2 text-sm text-text placeholder:text-muted outline-none focus:border-accent"
+                placeholder={tx("بحث عن مؤشر (/, RSI, EMA…)", "Search indicator (/, RSI, EMA…)")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
@@ -279,16 +292,10 @@ export const IndicatorsModal: React.FC = () => {
                   onClick={() => setIndicatorView(v)}
                 >
                   {v === "all"
-                    ? locale === "ar"
-                      ? "الكل"
-                      : "All"
+                    ? tx("الكل", "All")
                     : v === "on-chart"
-                      ? locale === "ar"
-                        ? "على الشارت"
-                        : "On Chart"
-                      : locale === "ar"
-                        ? "المفضلة"
-                        : "Favorites"}
+                      ? tx("على الشارت", "On Chart")
+                      : tx("المفضلة", "Favorites")}
                 </button>
               ))}
             </div>
@@ -305,7 +312,7 @@ export const IndicatorsModal: React.FC = () => {
                   <button
                     className="text-muted hover:text-text"
                     onClick={() => toggleIndicator(inst.id)}
-                    title="إظهار/إخفاء / Toggle visibility"
+                    title={tx("إظهار/إخفاء", "Toggle visibility")}
                   >
                     {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
                   </button>
@@ -313,7 +320,7 @@ export const IndicatorsModal: React.FC = () => {
                   <button
                     className="text-muted hover:text-down"
                     onClick={() => removeIndicator(inst.id)}
-                    title="إزالة / Remove"
+                    title={tx("إزالة", "Remove")}
                   >
                     ×
                   </button>
@@ -328,7 +335,7 @@ export const IndicatorsModal: React.FC = () => {
             <button
               className="ms-2 w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
               onClick={() => setIndicatorsModalOpen(false)}
-              title="إغلاق / Close"
+              title={tx("إغلاق", "Close")}
               aria-label="Close indicators modal"
             >
               <X className="w-4 h-4" />
@@ -338,12 +345,12 @@ export const IndicatorsModal: React.FC = () => {
 
         <div className="flex-1 flex overflow-hidden">
           <aside
-            className={`w-60 ${sidebarDir} border-border shrink-0 flex flex-col bg-surface`}
+            className={`w-48 sm:w-60 ${sidebarDir} border-border shrink-0 flex flex-col bg-surface`}
             aria-label="Indicators filters"
           >
             <div className="p-3 border-b border-border bg-surface-2">
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                المصادر / Sources
+                {tx("المصادر", "Sources")}
               </h3>
               <div className="flex items-center gap-1 mt-2">
                 {SOURCE_OPTIONS.map(([id, labelAr, labelEn]) => (
@@ -351,19 +358,19 @@ export const IndicatorsModal: React.FC = () => {
                     key={id}
                     className={`flex-1 py-1.5 px-1 rounded text-[11px] transition-colors border ${
                       indicatorSource === id
-                        ? "bg-accent/10 text-accent border-accent"
+                        ? "bg-accent/15 text-accent border-accent"
                         : "bg-surface text-muted border-transparent hover:text-text"
                     }`}
                     onClick={() => setIndicatorSource(id)}
                   >
-                    {locale === "ar" ? labelAr : labelEn}
+                    {tx(labelAr, labelEn)}
                   </button>
                 ))}
               </div>
             </div>
             <div className="p-3 border-b border-border bg-surface-2 sm:hidden">
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">
-                العرض / View
+                {tx("العرض", "View")}
               </h3>
               <div className="flex gap-1 mt-2">
                 {VIEW_OPTIONS.map((v) => (
@@ -371,19 +378,23 @@ export const IndicatorsModal: React.FC = () => {
                     key={v}
                     className={`flex-1 py-1.5 rounded text-xs transition-colors border ${
                       indicatorView === v
-                        ? "bg-accent/10 text-accent border-accent"
+                        ? "bg-accent/15 text-accent border-accent"
                         : "bg-surface text-muted border-transparent hover:text-text"
                     }`}
                     onClick={() => setIndicatorView(v)}
                   >
-                    {v === "all" ? "الكل" : v === "on-chart" ? "على الشارت" : "المفضلة"}
+                    {v === "all"
+                      ? tx("الكل", "All")
+                      : v === "on-chart"
+                        ? tx("على الشارت", "On Chart")
+                        : tx("المفضلة", "Favorites")}
                   </button>
                 ))}
               </div>
             </div>
             <div className="p-3 overflow-y-auto flex-1">
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
-                التصنيفات / Categories
+                {tx("التصنيفات", "Categories")}
               </h3>
               <div className="space-y-1">
                 {CATEGORY_ORDER.map((cat) => {
@@ -427,12 +438,16 @@ export const IndicatorsModal: React.FC = () => {
             </div>
           </aside>
 
-          <div className="flex-1 min-w-0 flex flex-col bg-surface">
+          <div
+            className={`${
+              selectedIndicator ? "hidden lg:flex" : "flex"
+            } flex-1 min-w-0 flex-col bg-surface`}
+          >
             <div className="p-3 border-b border-border bg-surface-2 flex items-center justify-between">
               <span className="text-xs font-semibold text-muted">
                 {indicatorSource === "built-in"
-                  ? `${filteredDefs.length} مؤشر / indicators`
-                  : `${filteredScripts.length} سكربت / scripts`}
+                  ? tx(`${filteredDefs.length} مؤشر`, `${filteredDefs.length} indicators`)
+                  : tx(`${filteredScripts.length} سكربت`, `${filteredScripts.length} scripts`)}
               </span>
               {indicatorSource === "built-in" && (
                 <button
@@ -444,7 +459,7 @@ export const IndicatorsModal: React.FC = () => {
                       ? "border-amber-400 text-amber-400 bg-amber-500/10"
                       : "border-border bg-surface text-muted hover:text-text"
                   }`}
-                  title="المفضلة / Favorites"
+                  title={tx("المفضلة", "Favorites")}
                 >
                   <Star
                     className="w-4 h-4"
@@ -463,7 +478,11 @@ export const IndicatorsModal: React.FC = () => {
                     return (
                       <div
                         key={def.id}
-                        className="flex items-center justify-between px-3 py-2 rounded border border-transparent hover:border-border hover:bg-surface-2 cursor-pointer group"
+                        className={`flex items-center justify-between px-3 py-2 rounded border cursor-pointer group ${
+                          selectedIndicator?.id === def.id
+                            ? "border-accent/40 bg-accent/10"
+                            : "border-transparent hover:border-border hover:bg-surface-2"
+                        }`}
                         onClick={() => setSelectedIndicator(def)}
                       >
                         <div className="flex-1 min-w-0">
@@ -473,16 +492,18 @@ export const IndicatorsModal: React.FC = () => {
                                 active ? "text-accent" : "text-text"
                               }`}
                             >
-                              {def.name}
+                              {getIndicatorName(def, locale)}
                             </span>
                             {def.native && (
                               <span className="text-[10px] text-muted border border-border rounded px-1">
-                                مدمج
+                                {tx("مدمج", "Built-in")}
                               </span>
                             )}
                             <span className="text-xs text-muted font-mono">{def.abbr}</span>
                           </div>
-                          <p className="text-xs text-muted truncate">{def.description}</p>
+                          <p className="text-xs text-muted truncate">
+                            {getIndicatorDesc(def, locale)}
+                          </p>
                         </div>
                         <div className="flex items-center gap-1 ms-2">
                           <button
@@ -495,20 +516,20 @@ export const IndicatorsModal: React.FC = () => {
                                 ? "text-amber-400"
                                 : "text-muted opacity-60 hover:opacity-100"
                             }`}
-                            title="تفضيل / Favorite"
+                            title={tx("تفضيل", "Favorite")}
                             aria-label="Favorite indicator"
                           >
                             <Star className="w-3.5 h-3.5" fill={fav ? "currentColor" : "none"} />
                           </button>
                           {active ? (
                             <button
-                              className="w-7 h-7 rounded border border-accent bg-accent/10 text-accent flex items-center justify-center"
+                              className="w-7 h-7 rounded border border-accent bg-accent/15 text-accent flex items-center justify-center"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 const inst = activeInstance(def.id);
                                 if (inst) removeIndicator(inst.id);
                               }}
-                              title="إزالة / Remove"
+                              title={tx("إزالة", "Remove")}
                               aria-label="Remove indicator"
                             >
                               <X className="w-3.5 h-3.5" />
@@ -521,7 +542,7 @@ export const IndicatorsModal: React.FC = () => {
                                 addIndicator(def.id);
                                 setSelectedIndicator(def);
                               }}
-                              title="إضافة / Add"
+                              title={tx("إضافة", "Add")}
                               aria-label="Add indicator"
                             >
                               <Plus className="w-3.5 h-3.5" />
@@ -533,19 +554,19 @@ export const IndicatorsModal: React.FC = () => {
                   })}
                   {filteredDefs.length === 0 && (
                     <div className="py-8 text-center text-xs text-muted">
-                      لا توجد نتائج / No matching indicators
+                      {tx("لا توجد نتائج", "No matching indicators")}
                     </div>
                   )}
                 </>
               ) : loadingScripts ? (
                 <div className="py-8 text-center text-xs text-muted">
-                  جاري التحميل… / Loading scripts…
+                  {tx("جاري التحميل…", "Loading scripts…")}
                 </div>
               ) : filteredScripts.length === 0 ? (
                 <div className="py-8 text-center text-xs text-muted">
                   {indicatorSource === "my-scripts" && !profile
-                    ? "سجّل الدخول لعرض سكربتاتك المحفوظة / Sign in to view your saved scripts"
-                    : "لا توجد سكربتات / No scripts found"}
+                    ? tx("سجّل الدخول لعرض سكربتاتك المحفوظة", "Sign in to view your saved scripts")
+                    : tx("لا توجد سكربتات", "No scripts found")}
                 </div>
               ) : (
                 filteredScripts.map((script) => (
@@ -572,7 +593,7 @@ export const IndicatorsModal: React.FC = () => {
                       className="px-2.5 py-1 rounded bg-accent text-white text-xs font-medium flex items-center gap-1 disabled:opacity-50"
                     >
                       <Play className="w-3 h-3" />
-                      {runningScriptId === script.id ? "…" : "تشغيل / Run"}
+                      {runningScriptId === script.id ? "…" : tx("تشغيل", "Run")}
                     </button>
                   </div>
                 ))
@@ -581,7 +602,9 @@ export const IndicatorsModal: React.FC = () => {
           </div>
 
           <div
-            className={`w-72 hidden lg:flex ${detailDir} border-border shrink-0 flex-col bg-surface-2`}
+            className={`${
+              selectedIndicator ? "flex flex-1 lg:flex-none lg:w-72" : "hidden lg:flex lg:w-72"
+            } ${detailDir} border-border shrink-0 flex-col bg-surface-2`}
             aria-label="Indicator details"
           >
             {selectedIndicator ? (
@@ -590,23 +613,25 @@ export const IndicatorsModal: React.FC = () => {
                   <div className="flex items-center justify-between mb-2">
                     <div className="min-w-0">
                       <span className="text-xs font-semibold text-text">
-                        {selectedIndicator.name}
+                        {getIndicatorName(selectedIndicator, locale)}
                       </span>
                       <span className="ms-1 text-xs text-muted">{selectedIndicator.abbr}</span>
                     </div>
                     <button
                       className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
                       onClick={() => setSelectedIndicator(null)}
-                      title="رجوع / Back"
+                      title={tx("رجوع", "Back")}
                     >
                       <ChevronLeft className="w-3 h-3" />
                     </button>
                   </div>
-                  <p className="text-xs text-muted mb-2">{selectedIndicator.description}</p>
+                  <p className="text-xs text-muted mb-2">
+                    {getIndicatorDesc(selectedIndicator, locale)}
+                  </p>
                 </div>
                 <div className="p-3 overflow-y-auto flex-1">
                   <h4 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
-                    المعلمات / Parameters
+                    {tx("المعلمات", "Parameters")}
                   </h4>
                   <div className="space-y-3">
                     {selectedIndicator.params.map((p) => {
@@ -615,7 +640,7 @@ export const IndicatorsModal: React.FC = () => {
                       return (
                         <div key={`${selectedIndicator.id}-${p.key}`}>
                           <label className="flex items-center justify-between text-xs text-text mb-1">
-                            <span>{p.label}</span>
+                            <span>{getParamLabel(p, locale)}</span>
                             <span className="text-muted">{typeof val === "number" ? val : ""}</span>
                           </label>
                           {p.type === "number" ? (
@@ -643,14 +668,14 @@ export const IndicatorsModal: React.FC = () => {
                             >
                               {p.options!.map((o) => (
                                 <option key={String(o.value)} value={String(o.value)}>
-                                  {o.label}
+                                  {getOptionLabel(o, locale)}
                                 </option>
                               ))}
                             </select>
                           ) : p.type === "color" ? (
                             <input
                               type="color"
-                              className="w-10 h-8 rounded border-none bg-transparent cursor-pointer"
+                              className="w-10 h-8 rounded border border-border bg-surface cursor-pointer"
                               value={String(val)}
                               onChange={(e) => {
                                 if (inst) {
@@ -680,12 +705,12 @@ export const IndicatorsModal: React.FC = () => {
                               }
                             }}
                           />
-                          <span>لوحة السعر / Price panel</span>
+                          <span>{tx("لوحة السعر", "Price panel")}</span>
                         </label>
                       </div>
                     )}
                     <button
-                      className="w-full py-2 rounded bg-accent text-white text-sm font-medium mt-4"
+                      className="w-full py-2 rounded bg-accent text-white text-sm font-medium mt-4 hover:bg-accent-hover transition-colors"
                       onClick={() => {
                         if (!isActive(selectedIndicator.id)) {
                           addIndicator(selectedIndicator.id);
@@ -694,18 +719,18 @@ export const IndicatorsModal: React.FC = () => {
                       }}
                     >
                       {isActive(selectedIndicator.id)
-                        ? "تطبيق / Apply"
-                        : "إضافة إلى الشارت / Add to Chart"}
+                        ? tx("تطبيق", "Apply")
+                        : tx("إضافة إلى الشارت", "Add to Chart")}
                     </button>
                   </div>
                 </div>
               </>
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-muted text-sm p-4 text-center">
-                <div className="w-10 h-10 rounded bg-border flex items-center justify-center mb-2">
+                <div className="w-10 h-10 rounded bg-border/60 flex items-center justify-center mb-2">
                   <List className="w-5 h-5" />
                 </div>
-                <span>اختر مؤشراً لعرض إعداداته / Select an indicator</span>
+                <span>{tx("اختر مؤشراً لعرض إعداداته", "Select an indicator to configure")}</span>
               </div>
             )}
           </div>

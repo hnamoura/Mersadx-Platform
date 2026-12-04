@@ -21,7 +21,7 @@ export const SymbolSearchModal: React.FC = () => {
     addToWatchlist,
     removeFromWatchlist,
   } = useChartStore();
-  const { locale } = useLocale();
+  const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
   const [query, setQuery] = React.useState("");
@@ -113,19 +113,19 @@ export const SymbolSearchModal: React.FC = () => {
       className="fixed inset-0 z-[100] flex items-start justify-center bg-black/60 backdrop-blur-sm p-4 pt-[10vh]"
       role="dialog"
       aria-modal="true"
-      aria-label="رمز السوق / Symbol search"
+      aria-label="Symbol Search Modal"
       onClick={() => setSymbolSearchOpen(false)}
     >
       <div
-        className="w-full max-w-lg rounded-xl border border-border bg-surface shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-xl border border-border bg-surface text-text shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-border">
-          <Search className="w-4 h-4 text-muted" />
+        <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-surface-2/50">
+          <Search className="w-4 h-4 text-muted shrink-0" />
           <input
             autoFocus
             className="flex-1 bg-transparent text-sm text-text outline-none placeholder:text-muted"
-            placeholder="بحث عن رمز… / Search symbol"
+            placeholder={tx("ابحث عن رمز…", "Search symbol…")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -134,15 +134,15 @@ export const SymbolSearchModal: React.FC = () => {
             }}
           />
           <button
-            className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center"
+            className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
             onClick={() => setSymbolSearchOpen(false)}
-            aria-label="إغلاق / Close"
+            aria-label={tx("إغلاق", "Close")}
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <div className="flex gap-1 px-3 py-2 overflow-x-auto border-b border-border">
+        <div className="flex gap-1 px-3 py-2 overflow-x-auto border-b border-border bg-surface">
           {ASSET_CLASSES.map((c) => {
             const active = activeClass === c.value;
             return (
@@ -151,7 +151,7 @@ export const SymbolSearchModal: React.FC = () => {
                 onClick={() => setActiveClass(c.value)}
                 className={`whitespace-nowrap px-2.5 py-1 rounded text-xs font-medium transition-colors ${
                   active
-                    ? "bg-accent/10 text-accent border border-accent"
+                    ? "bg-accent/15 text-accent border border-accent"
                     : "bg-surface-2 text-muted border border-transparent hover:text-text"
                 }`}
               >
@@ -162,13 +162,14 @@ export const SymbolSearchModal: React.FC = () => {
           })}
         </div>
 
-        <div className="max-h-[50vh] overflow-y-auto p-2">
+        <div className="max-h-[50vh] overflow-y-auto p-2 space-y-0.5">
           {items.map((a) => {
             const active = a.symbol === symbol;
             const inWatchlist = watchlist.some((w) => w.symbol === a.symbol);
             const t = tickerMap.get(a.symbol);
             const price = a.price ?? t?.price;
             const pct = a.pct ?? t?.pct;
+            const isDelayedClass = ASSET_CLASSES.find((c) => c.value === activeClass)?.delayed;
             return (
               <div
                 key={a.symbol}
@@ -199,13 +200,7 @@ export const SymbolSearchModal: React.FC = () => {
                       </span>
                     )}
                     <span className="text-[10px] text-muted">
-                      {ASSET_CLASSES.find((c) => c.value === activeClass)?.delayed
-                        ? locale === "ar"
-                          ? "متأخر"
-                          : "Delayed"
-                        : locale === "ar"
-                          ? "مباشر"
-                          : "Live"}
+                      {isDelayedClass ? tx("متأخر", "Delayed") : tx("مباشر", "Live")}
                     </span>
                   </span>
                 </button>
@@ -216,8 +211,12 @@ export const SymbolSearchModal: React.FC = () => {
                   className={`ms-2 p-1 rounded hover:bg-surface ${
                     inWatchlist ? "text-amber-400" : "text-muted hover:text-text"
                   }`}
-                  title={inWatchlist ? "إزالة من المراقبة / Remove" : "إضافة للمراقبة / Add to watchlist"}
-                  aria-label="Toggle watchlist"
+                  title={
+                    inWatchlist
+                      ? tx("إزالة من المراقبة", "Remove from watchlist")
+                      : tx("إضافة للمراقبة", "Add to watchlist")
+                  }
+                  aria-label={tx("تبديل قائمة المراقبة", "Toggle watchlist")}
                 >
                   <Star className="w-3.5 h-3.5" fill={inWatchlist ? "currentColor" : "none"} />
                 </button>
@@ -226,7 +225,7 @@ export const SymbolSearchModal: React.FC = () => {
           })}
           {items.length === 0 && (
             <div className="py-6 text-center text-xs text-muted">
-              لا توجد نتائج / No results
+              {tx("لا توجد نتائج", "No results")}
             </div>
           )}
         </div>

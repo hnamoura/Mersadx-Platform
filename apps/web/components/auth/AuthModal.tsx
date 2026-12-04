@@ -8,6 +8,7 @@ import {
   type Profile,
 } from "@/lib/supabase";
 import { X, Mail, Lock, User, KeyRound, Send, ArrowRight, AlertCircle, CheckCircle2 } from "lucide-react";
+import { useLocale } from "@/lib/locale";
 
 interface AuthModalProps {
   open: boolean;
@@ -16,6 +17,7 @@ interface AuthModalProps {
 }
 
 export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
+  const { tx } = useLocale();
   const [mode, setMode] = React.useState<"signin" | "signup">("signin");
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -42,7 +44,12 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     setNotice(null);
 
     if (!configured || !supabase) {
-      setError("Supabase authentication is not configured in environment variables.");
+      setError(
+        tx(
+          "مصادقة Supabase غير مضبوطة في متغيرات البيئة.",
+          "Supabase authentication is not configured in environment variables."
+        )
+      );
       return;
     }
 
@@ -71,13 +78,13 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
             .eq("code", trimmedInvite)
             .maybeSingle();
           if (invErr || !inv) {
-            throw new Error("رمز الدعوة غير صالح / Invalid invite code");
+            throw new Error(tx("رمز الدعوة غير صالح", "Invalid invite code"));
           }
           if (inv.used_count >= inv.max_uses) {
-            throw new Error("تم استنفاد رمز الدعوة / Invite code limit reached");
+            throw new Error(tx("تم استنفاد رمز الدعوة", "Invite code limit reached"));
           }
           if (inv.expires_at && new Date(inv.expires_at).getTime() < Date.now()) {
-            throw new Error("انتهت صلاحية رمز الدعوة / Invite code expired");
+            throw new Error(tx("انتهت صلاحية رمز الدعوة", "Invite code expired"));
           }
         }
 
@@ -99,12 +106,15 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           onClose();
         } else if (data.user) {
           setNotice(
-            "تم إنشاء الحساب! يرجى التحقق من بريدك الإلكتروني لتفعيل الدخول / Account created! Check your email to confirm sign-in."
+            tx(
+              "تم إنشاء الحساب! يرجى التحقق من بريدك الإلكتروني لتفعيل الدخول.",
+              "Account created! Check your email to confirm sign-in."
+            )
           );
         }
       }
     } catch (err: any) {
-      setError(err?.message || "Authentication failed");
+      setError(err?.message || tx("فشل المصادقة", "Authentication failed"));
     } finally {
       setLoading(false);
     }
@@ -114,7 +124,12 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     setError(null);
     setNotice(null);
     if (!configured || !supabase) {
-      setError("Supabase authentication is not configured in environment variables.");
+      setError(
+        tx(
+          "مصادقة Supabase غير مضبوطة في متغيرات البيئة.",
+          "Supabase authentication is not configured in environment variables."
+        )
+      );
       return;
     }
     setGoogleLoading(true);
@@ -127,7 +142,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
       });
       if (err) throw err;
     } catch (err: any) {
-      setError(err?.message || "Google sign-in failed");
+      setError(err?.message || tx("فشل تسجيل الدخول بجوجل", "Google sign-in failed"));
     } finally {
       setGoogleLoading(false);
     }
@@ -139,15 +154,15 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     <div className="fixed inset-0 z-[110] flex items-center justify-center p-4" aria-label="Auth Modal">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
 
-      <div className="relative z-10 flex flex-col max-h-[90vh] w-full max-w-md bg-surface border border-border rounded-xl shadow-2xl overflow-hidden">
-        <header className="h-12 border-b border-border bg-surface/95 backdrop-blur flex items-center justify-between px-4 shrink-0">
+      <div className="relative z-10 flex flex-col max-h-[90vh] w-full max-w-md bg-surface border border-border rounded-xl shadow-2xl overflow-hidden text-text">
+        <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
           <span className="font-bold text-text">
-            {mode === "signin" ? "تسجيل الدخول / Sign In" : "إنشاء حساب / Sign Up"}
+            {mode === "signin" ? tx("تسجيل الدخول", "Sign In") : tx("إنشاء حساب", "Sign Up")}
           </span>
           <button
             className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
             onClick={onClose}
-            title="إغلاق / Close"
+            title={tx("إغلاق", "Close")}
             aria-label="Close auth modal"
           >
             <X className="w-4 h-4" />
@@ -156,11 +171,14 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
 
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
           {!configured && (
-            <div className="p-3 rounded bg-red-900/30 border border-red-500/40">
+            <div className="p-3 rounded bg-down/10 border border-down/30">
               <div className="flex items-start gap-2 text-xs">
-                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                <span className="text-red-200">
-                  متغيرات Supabase غير مضبوطة (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY).
+                <AlertCircle className="w-4 h-4 text-down shrink-0 mt-0.5" />
+                <span className="text-down">
+                  {tx(
+                    "متغيرات Supabase غير مضبوطة (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY).",
+                    "Supabase environment variables are not configured (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY)."
+                  )}
                 </span>
               </div>
             </div>
@@ -171,21 +189,21 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
               <div>
                 <label className="flex items-center gap-2 text-xs font-semibold text-text mb-1">
                   <User className="w-3 h-3" />
-                  الاسم المعروض / Display Name
+                  {tx("الاسم المعروض", "Display Name")}
                 </label>
                 <input
                   type="text"
                   className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Trader"
+                  placeholder={tx("متداول", "Trader")}
                 />
               </div>
             )}
             <div>
               <label className="flex items-center gap-2 text-xs font-semibold text-text mb-1">
                 <Mail className="w-3 h-3" />
-                البريد الإلكتروني / Email
+                {tx("البريد الإلكتروني", "Email")}
               </label>
               <input
                 type="email"
@@ -198,7 +216,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
             <div>
               <label className="flex items-center gap-2 text-xs font-semibold text-text mb-1">
                 <Lock className="w-3 h-3" />
-                كلمة المرور / Password
+                {tx("كلمة المرور", "Password")}
               </label>
               <input
                 type="password"
@@ -213,7 +231,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
               <div>
                 <label className="flex items-center gap-2 text-xs font-semibold text-text mb-1">
                   <KeyRound className="w-3 h-3" />
-                  رمز الدعوة (اختياري) / Invite Code (Optional)
+                  {tx("رمز الدعوة (اختياري)", "Invite Code (Optional)")}
                 </label>
                 <input
                   type="text"
@@ -225,15 +243,15 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
             )}
 
             {error && (
-              <div className="p-3 rounded bg-red-900/50 border border-red-500/30">
-                <span className="text-xs text-red-200">{error}</span>
+              <div className="p-3 rounded bg-down/10 border border-down/30">
+                <span className="text-xs text-down">{error}</span>
               </div>
             )}
 
             {notice && (
-              <div className="p-3 rounded bg-green-900/40 border border-green-500/40 flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-green-400 shrink-0 mt-0.5" />
-                <span className="text-xs text-green-200">{notice}</span>
+              <div className="p-3 rounded bg-up/10 border border-up/30 flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-up shrink-0 mt-0.5" />
+                <span className="text-xs text-up">{notice}</span>
               </div>
             )}
 
@@ -243,10 +261,10 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
               disabled={!configured || loading || !email || !password}
             >
               {loading
-                ? "جاري المعالجة… / Processing…"
+                ? tx("جاري المعالجة…", "Processing…")
                 : mode === "signin"
-                  ? "تسجيل الدخول / Sign In"
-                  : "إنشاء حساب / Sign Up"}
+                  ? tx("تسجيل الدخول", "Sign In")
+                  : tx("إنشاء حساب", "Sign Up")}
             </button>
           </form>
 
@@ -257,7 +275,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                   <span className="w-full border-t border-border"></span>
                 </div>
                 <div className="relative flex justify-center text-xs">
-                  <span className="px-2 bg-surface text-muted">أو / Or</span>
+                  <span className="px-2 bg-surface text-muted">{tx("أو", "Or")}</span>
                 </div>
               </div>
 
@@ -265,7 +283,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                 type="button"
                 onClick={handleGoogle}
                 disabled={googleLoading}
-                className="w-full py-2 rounded border border-border bg-surface-2 text-sm text-text flex items-center justify-center gap-2 hover:bg-surface/50 transition-colors disabled:opacity-50"
+                className="w-full py-2 rounded border border-border bg-surface-2 text-sm text-text flex items-center justify-center gap-2 hover:bg-surface transition-colors disabled:opacity-50"
               >
                 {googleLoading ? (
                   <ArrowRight className="w-4 h-4 animate-spin" />
@@ -273,16 +291,16 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                   <Send className="w-4 h-4" />
                 )}
                 {googleLoading
-                  ? "جاري المعالجة…"
-                  : "تسجيل الدخول بجوجل / Sign in with Google"}
+                  ? tx("جاري المعالجة…", "Signing in…")
+                  : tx("تسجيل الدخول بجوجل", "Sign in with Google")}
               </button>
             </>
           )}
 
           <p className="text-xs text-center text-muted">
             {mode === "signin"
-              ? "ليس لديك حساب؟ / Don't have an account?"
-              : "لديك حساب بالفعل؟ / Already have an account?"}
+              ? tx("ليس لديك حساب؟", "Don't have an account?")
+              : tx("لديك حساب بالفعل؟", "Already have an account?")}
             <button
               type="button"
               onClick={() => {
@@ -292,7 +310,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
               }}
               className="ms-1 text-accent hover:underline text-sm font-medium"
             >
-              {mode === "signin" ? "سجل الآن / Sign up" : "تسجيل الدخول / Sign in"}
+              {mode === "signin" ? tx("سجل الآن", "Sign up") : tx("تسجيل الدخول", "Sign in")}
             </button>
           </p>
         </div>

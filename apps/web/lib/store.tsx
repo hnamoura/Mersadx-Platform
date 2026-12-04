@@ -49,9 +49,11 @@ export type IndicatorView = "all" | "on-chart" | "favorites";
 export interface IndicatorDef {
   id: string;
   name: string;
+  nameAr?: string;
   abbr: string;
   category: IndicatorCategory;
   description: string;
+  descriptionEn?: string;
   formula?: string;
   native?: boolean;
   overlay?: boolean;
@@ -61,9 +63,10 @@ export interface IndicatorDef {
 export interface IndicatorParam {
   key: string;
   label: string;
+  labelEn?: string;
   type: "number" | "select" | "boolean" | "color";
   default: number | string | boolean;
-  options?: { label: string; value: string | number }[];
+  options?: { label: string; labelEn?: string; value: string | number }[];
   min?: number;
   max?: number;
   step?: number;

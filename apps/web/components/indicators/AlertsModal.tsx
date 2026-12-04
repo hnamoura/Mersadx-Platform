@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useChartStore } from "@/lib/store";
 import type { Alert, AlertCondition } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
 import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle } from "lucide-react";
 
 const CONDITION_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
@@ -25,6 +26,7 @@ export const AlertsModal: React.FC = () => {
     prefillSymbol,
     setPrefillSymbol,
   } = useChartStore();
+  const { locale, tx } = useLocale();
 
   const [symbol, setSymbol] = React.useState(activeSymbol);
   const [condition, setCondition] = React.useState<AlertCondition>("priceAbove");
@@ -84,12 +86,12 @@ export const AlertsModal: React.FC = () => {
       />
 
       <div className="relative z-10 flex flex-col max-h-[85vh] w-full max-w-2xl bg-surface border border-border rounded-xl shadow-2xl overflow-hidden">
-        <header className="h-12 border-b border-border bg-surface/95 backdrop-blur flex items-center justify-between px-4 shrink-0">
-          <span className="font-bold text-text">تنبيهات السعر / Price Alerts</span>
+        <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
+          <span className="font-bold text-text">{tx("تنبيهات السعر", "Price Alerts")}</span>
           <button
             className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
             onClick={() => setAlertsModalOpen(false)}
-            title="إغلاق / Close"
+            title={tx("إغلاق", "Close")}
             aria-label="Close alerts"
           >
             <X className="w-4 h-4" />
@@ -100,7 +102,7 @@ export const AlertsModal: React.FC = () => {
           <form onSubmit={handleSubmit} className="space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div>
-                <label className="text-xs text-muted block mb-1">الرمز / Symbol</label>
+                <label className="text-xs text-muted block mb-1">{tx("الرمز", "Symbol")}</label>
                 <input
                   className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
                   placeholder="BTCUSDT"
@@ -109,7 +111,7 @@ export const AlertsModal: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-xs text-muted block mb-1">الشرط / Condition</label>
+                <label className="text-xs text-muted block mb-1">{tx("الشرط", "Condition")}</label>
                 <select
                   className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
                   value={condition}
@@ -117,13 +119,13 @@ export const AlertsModal: React.FC = () => {
                 >
                   {Object.entries(CONDITION_LABELS).map(([key, label]) => (
                     <option key={key} value={key}>
-                      {label.ar} / {label.en}
+                      {label[locale]}
                     </option>
                   ))}
                 </select>
               </div>
               <div>
-                <label className="text-xs text-muted block mb-1">القيمة / Value</label>
+                <label className="text-xs text-muted block mb-1">{tx("القيمة", "Value")}</label>
                 <input
                   type="number"
                   step="any"
@@ -138,7 +140,7 @@ export const AlertsModal: React.FC = () => {
                   className="w-full py-1.5 px-3 rounded bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
                   type="submit"
                 >
-                  {editingId ? "حفظ / Save" : "إضافة / Add"}
+                  {editingId ? tx("حفظ", "Save") : tx("إضافة", "Add")}
                 </button>
               </div>
             </div>
@@ -147,7 +149,7 @@ export const AlertsModal: React.FC = () => {
           {alerts.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-muted">
               <Circle className="w-8 h-8 text-border mb-2" />
-              <span>لا توجد تنبيهات / No alerts</span>
+              <span>{tx("لا توجد تنبيهات", "No alerts yet")}</span>
             </div>
           ) : (
             <div className="space-y-1">
@@ -174,22 +176,22 @@ export const AlertsModal: React.FC = () => {
                         </span>
                         {isTriggered && (
                           <span className="text-[10px] text-accent bg-accent/10 px-1.5 py-0.5 rounded">
-                            تم التفعيل / Triggered
+                            {tx("تم التفعيل", "Triggered")}
                           </span>
                         )}
                       </div>
                       <div className="flex items-center gap-1 text-xs text-muted">
-                        <span>{CONDITION_LABELS[a.condition].ar}</span>
+                        <span>{CONDITION_LABELS[a.condition][locale]}</span>
                         <span className="font-mono">{a.value}</span>
                         <span>·</span>
-                        <span>{isActive ? "فعال / Active" : "معطل / Paused"}</span>
+                        <span>{isActive ? tx("فعال", "Active") : tx("معطل", "Paused")}</span>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
                       <button
                         className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
                         onClick={() => toggleAlert(a.id)}
-                        title={isActive ? "إيقاف / Pause" : "تفعيل / Resume"}
+                        title={isActive ? tx("إيقاف", "Pause") : tx("تفعيل", "Resume")}
                         aria-label={isActive ? "Disable alert" : "Enable alert"}
                       >
                         {isActive ? (
@@ -201,7 +203,7 @@ export const AlertsModal: React.FC = () => {
                       <button
                         className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
                         onClick={() => handleEdit(a)}
-                        title="تعديل / Edit"
+                        title={tx("تعديل", "Edit")}
                         aria-label="Edit alert"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
@@ -209,7 +211,7 @@ export const AlertsModal: React.FC = () => {
                       <button
                         className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-down"
                         onClick={() => removeAlert(a.id)}
-                        title="حذف / Delete"
+                        title={tx("حذف", "Delete")}
                         aria-label="Delete alert"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
