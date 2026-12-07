@@ -803,8 +803,8 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     if (tab !== "news") return;
     let active = true;
     setNewsLoading(true);
-    const cleanTopic = activeSymbol.replace(/USDT$|=X$|=F$|\.CA$/i, "") || "crypto";
-    void fetchMarketNews(`${cleanTopic} OR market`)
+    const cleanTopic = activeSymbol || "BTCUSDT";
+    void fetchMarketNews(cleanTopic)
       .then((rows) => {
         if (active) setNewsArticles(rows);
       })

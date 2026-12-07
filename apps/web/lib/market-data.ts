@@ -81,14 +81,14 @@ export interface MarketNewsArticle {
 }
 
 export async function fetchGlobalCrypto(): Promise<GlobalCryptoStats> {
-  const res = await fetch(`${marketApiBase()}/api/v1/market/global`);
+  const res = await fetch(`/api/market/global`);
   if (!res.ok) throw new Error(`Global proxy ${res.status}`);
   return (await res.json()) as GlobalCryptoStats;
 }
 
 export async function fetchMarketNews(query?: string): Promise<MarketNewsArticle[]> {
   const qs = query ? `?${new URLSearchParams({ q: query })}` : "";
-  const res = await fetch(`${marketApiBase()}/api/v1/market/news${qs}`);
+  const res = await fetch(`/api/market/news${qs}`);
   if (!res.ok) throw new Error(`News proxy ${res.status}`);
   const data = await res.json();
   return (data.articles ?? []) as MarketNewsArticle[];
