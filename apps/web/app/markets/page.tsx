@@ -10,6 +10,7 @@ import { useLocale } from "@/lib/locale";
 import { Sparkline } from "@/components/markets/Sparkline";
 import { fetchMarketQuotes, type MarketQuote } from "@/lib/market-data";
 import { ASSET_CLASSES, type AssetClass } from "@mersadx/shared";
+import { MobileNav } from "@/components/layout/MobileNav";
 import { Sun, Moon, RotateCw } from "lucide-react";
 
 type Category = "all" | "top" | "gainers" | "losers";
@@ -351,6 +352,7 @@ export default function MarketsPage() {
           )}
         </main>
       </div>
+      <MobileNav />
     </div>
   );
 }

@@ -40,7 +40,7 @@ let a = ema(close, fast)
 let b = ema(close, slow)
 
 draw a name "Fast" color blue width 2
-draw b name "Slow" color white width 2
+draw b name "Slow" color yellow width 2
 
 if crossup(a, b) then
   mark below "▲" color blue
@@ -59,7 +59,7 @@ end`,
   return {
     series: [
       { name: "Fast", color: "#3b82f6", width: 2, values: fast },
-      { name: "Slow", color: "#ffffff", width: 2, values: slow }
+      { name: "Slow", color: "#f59e0b", width: 2, values: slow }
     ],
     markers: [],
     alerts: []
@@ -379,7 +379,12 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   const handleNewScript = () => {
     setEditingScriptId(null);
     setTitle("Custom Indicator");
-    setSource(EXAMPLES[language]);
+    setIsOverlay(true);
+    setSource(
+      language === "mersadscript"
+        ? EXAMPLES.mersadscript.replace('indicator "EMA Crossover"', 'indicator "Custom Indicator"')
+        : EXAMPLES[language]
+    );
     setResult(null);
     setError(null);
     clearConsole();
@@ -388,6 +393,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   const handleLanguageChange = (lang: ScriptLanguage) => {
     setLanguage(lang);
     setEditingScriptId(null);
+    setIsOverlay(true);
     setSource(EXAMPLES[lang]);
     setError(null);
     setResult(null);
@@ -481,9 +487,22 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-text w-36 outline-none focus:border-accent"
+                  className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-text w-32 sm:w-36 outline-none focus:border-accent"
                   aria-label="Script title"
                 />
+                <button
+                  type="button"
+                  onClick={() => setIsOverlay((p) => !p)}
+                  className={`px-2 py-0.5 rounded border text-[11px] transition-colors ${
+                    isOverlay
+                      ? "border-accent/60 bg-accent/15 text-accent"
+                      : "border-border bg-surface text-muted hover:text-text"
+                  }`}
+                  title={tx("تبديل موقع العرض", "Toggle Overlay vs Separate Pane")}
+                  aria-label={tx("وضع العرض", "Plot placement")}
+                >
+                  {isOverlay ? tx("على السعر", "Overlay") : tx("لوحة منفصلة", "Pane")}
+                </button>
                 {myScripts.length > 0 && (
                   <select
                     className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-muted outline-none focus:border-accent"

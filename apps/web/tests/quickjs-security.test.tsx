@@ -1,64 +1,65 @@
 import { describe, it, expect } from "vitest";
+import { LIMITS, runQuickJSSandbox, TA_HELPERS } from "@/lib/scripting/quickjs/sandbox";
+
+const SAMPLE_CANDLES = Array.from({ length: 20 }, (_, i) => ({
+  time: 1700000000000 + i * 3600_000,
+  open: 100 + i,
+  high: 102 + i,
+  low: 99 + i,
+  close: 101 + i,
+  volume: 1000 + i * 10,
+}));
 
 describe("QuickJS-WASM Sandbox Security", () => {
-  it("ctx has no window/fetch/localStorage access", () => {
-    const ctx = Object.freeze({
-      candles: [],
-      inputs: {},
-      ta: Object.freeze({ ema: () => [], sma: () => [], rsi: () => [], atr: () => [], stdev: () => [] }),
-    } as any);
-
-    expect(ctx.window).toBeUndefined();
-    expect(ctx.fetch).toBeUndefined();
-    expect(ctx.localStorage).toBeUndefined();
-    expect(ctx.document).toBeUndefined();
-    expect(ctx.WebSocket).toBeUndefined();
-    expect(() => (ctx as any).ta = {}).toThrow(); // frozen
-  });
-
-  it("interrupt handler deadline is 1500ms", async () => {
-    const { LIMITS } = await import("@/lib/scripting/quickjs/worker");
-
+  it("enforces configured memory, stack, and deadline limits", () => {
     expect(LIMITS.deadlineMs).toBe(1500);
     expect(LIMITS.memory).toBe(16 * 1024 * 1024);
     expect(LIMITS.stack).toBe(512 * 1024);
   });
 
   it("ta helpers are pure functions", () => {
-    const ta = {
-      ema: (values: number[], _len: number) => values.map((_, i) => (i < _len - 1 ? 0 : values[i])),
-      sma: (values: number[], _len: number) => values.map((_, i) => (i < _len - 1 ? 0 : values[i])),
-      rsi: (values: number[], _len: number) => values.map(() => 50),
-      atr: (candles: any[], _len: number) => candles.map(() => 0),
-      stdev: (values: number[], _len: number) => values.map(() => 0),
-    };
-
-    expect(Array.isArray(ta.ema([1, 2, 3, 4], 2))).toBe(true);
-    expect(ta.rsi([1, 2, 3], 2).length).toBe(3);
+    const out = TA_HELPERS.ema([10, 11, 12, 13], 2);
+    expect(out.length).toBe(4);
+    expect(TA_HELPERS.rsi([10, 12, 11, 13], 2).length).toBe(4);
   });
 
-  it("enforces resource limits conceptually", () => {
-    const LIMITS = {
-      memory: 16 * 1024 * 1024,
-      stack: 512 * 1024,
-      deadlineMs: 1500,
-    };
-
-    expect(LIMITS.memory).toBe(16 * 1024 * 1024);
-    expect(LIMITS.stack).toBe(512 * 1024);
-    expect(LIMITS.deadlineMs).toBe(1500);
+  it("executes calculate(ctx) cleanly with ctx.ta inside real QuickJS runtime", async () => {
+    const source = `
+      function calculate(ctx) {
+        const closes = ctx.candles.map(c => c.close);
+        const fast = ctx.ta.ema(closes, ctx.inputs.fast ?? 5);
+        return {
+          series: [{ name: "Fast", color: "#3b82f6", width: 2, values: fast }],
+          markers: [],
+          alerts: []
+        };
+      }
+    `;
+    const res = await runQuickJSSandbox(source, SAMPLE_CANDLES, { fast: 5 });
+    expect(res.series.length).toBe(1);
+    expect(res.series[0].name).toBe("Fast");
+    expect(res.series[0].values.length).toBe(20);
   });
 
-  it("infinite loop would be interrupted by deadline", () => {
-    const start = Date.now();
-    const deadline = start + 1500;
-
-    let iterations = 0;
-    while (Date.now() < deadline && iterations < 10000000) {
-      iterations++;
-    }
-
-    const elapsed = Date.now() - start;
-    expect(elapsed).toBeLessThan(5000);
+  it("blocks access to host globals (window, fetch, localStorage, document)", async () => {
+    const source = `
+      function calculate(ctx) {
+        if (typeof window !== "undefined" || typeof fetch !== "undefined" || typeof document !== "undefined") {
+          throw new Error("Host global leaked!");
+        }
+        return { series: [], markers: [], alerts: [] };
+      }
+    `;
+    const res = await runQuickJSSandbox(source, SAMPLE_CANDLES, {});
+    expect(res.series).toEqual([]);
   });
+
+  it("interrupts infinite loops before deadline", async () => {
+    const source = `
+      function calculate(ctx) {
+        while (true) {}
+      }
+    `;
+    await expect(runQuickJSSandbox(source, SAMPLE_CANDLES, {})).rejects.toThrow(/limit|interrupted/i);
+  }, 5000);
 });

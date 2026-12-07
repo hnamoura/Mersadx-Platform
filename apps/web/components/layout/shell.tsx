@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useChartStore, type AlertCondition, type AISchool } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
@@ -15,13 +15,11 @@ import { AuthModal } from "@/components/auth/AuthModal";
 import {
   Sun,
   Moon,
-  Layout,
   Search,
   Play,
   Square,
   Undo,
   Redo,
-  PanelLeft,
   Plus,
   Cpu,
   Lock,
@@ -32,9 +30,6 @@ import {
   Shield,
   Bell,
   X,
-  TrendingUp,
-  Grid2X2,
-  BarChart3,
   List,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
@@ -339,7 +334,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ? "border-accent bg-accent/15 text-accent"
                   : "border-border bg-surface-2 text-muted hover:text-text"
               }`}
-              aria-label={tx("قائمة المراقبة", "Watchlist")}
+              aria-label={tx("عرض قائمة المراقبة", "Toggle Watchlist drawer")}
               title={tx("قائمة المراقبة", "Watchlist")}
             >
               <List className="w-3.5 h-3.5" />
@@ -764,33 +759,4 @@ export const Footer: React.FC = () => {
   );
 };
 
-export const MobileNav: React.FC = () => {
-  const { tx } = useLocale();
-  const pathname = usePathname();
-  const navCls = (href: string) =>
-    `flex flex-col items-center gap-1 ${pathname === href ? "text-accent" : "text-muted hover:text-text"}`;
-  return (
-    <nav className="h-14 border-t border-border bg-surface flex items-center justify-around px-2 md:hidden shrink-0">
-      <Link href="/chart" className={navCls("/chart")} aria-label={tx("الشارت", "Chart")}>
-        <PanelLeft className="w-5 h-5" />
-        <span className="text-[10px]">{tx("الشارت", "Chart")}</span>
-      </Link>
-      <Link href="/markets" className={navCls("/markets")} aria-label={tx("الأسواق", "Markets")}>
-        <TrendingUp className="w-5 h-5" />
-        <span className="text-[10px]">{tx("الأسواق", "Markets")}</span>
-      </Link>
-      <Link href="/screener" className={navCls("/screener")} aria-label={tx("الفرص", "Screener")}>
-        <Layout className="w-5 h-5" />
-        <span className="text-[10px]">{tx("الفرص", "Screener")}</span>
-      </Link>
-      <Link href="/heatmap" className={navCls("/heatmap")} aria-label={tx("الحرارة", "Heatmap")}>
-        <Grid2X2 className="w-5 h-5" />
-        <span className="text-[10px]">{tx("الحرارة", "Heatmap")}</span>
-      </Link>
-      <Link href="/ai" className={navCls("/ai")} aria-label={tx("الذكاء", "AI")}>
-        <BarChart3 className="w-5 h-5" />
-        <span className="text-[10px]">{tx("الذكاء", "AI")}</span>
-      </Link>
-    </nav>
-  );
-};
+export { MobileNav } from "@/components/layout/MobileNav";

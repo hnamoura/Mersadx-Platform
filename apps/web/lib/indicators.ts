@@ -11,6 +11,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     category: "trend",
     description: "متوسط متحرك بسيط يوضح الاتجاه العام للأصل",
     descriptionEn: "Simple moving average showing overall asset trend direction",
+    formula: "SUM(Close, N) / N",
     native: true,
     overlay: true,
     params: [
@@ -26,6 +27,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     category: "trend",
     description: "متوسط متحرك أسي يعطي وزناً أكبر للأسعار الأخيرة",
     descriptionEn: "Exponential moving average giving higher weight to recent prices",
+    formula: "Close * k + EMA_prev * (1 - k), k = 2/(N+1)",
     native: true,
     overlay: true,
     params: [
@@ -207,6 +209,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     category: "momentum",
     description: "مؤشر القوة النسبية لقياس تشبع الشراء والبيع",
     descriptionEn: "Momentum oscillator measuring overbought and oversold conditions",
+    formula: "100 - 100 / (1 + AvgGain / AvgLoss)",
     native: false,
     overlay: false,
     params: [
@@ -223,6 +226,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     category: "momentum",
     description: "التقارب والتباعد المتحرك للمتوسطات",
     descriptionEn: "Moving Average Convergence Divergence trend momentum oscillator",
+    formula: "EMA(fast) - EMA(slow); Signal = EMA(MACD, sig)",
     native: false,
     overlay: false,
     params: [
@@ -388,6 +392,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     category: "volatility",
     description: "نطاقات بولينجر لقياس التقلبات والانحراف السعري",
     descriptionEn: "Standard-deviation volatility bands around a moving average",
+    formula: "SMA(N) +/- stdDev * STDEV(Close, N)",
     native: false,
     overlay: true,
     params: [
@@ -472,6 +477,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     category: "volume",
     description: "متوسط السعر المرجح بحجم التداول",
     descriptionEn: "Benchmark average price weighted by bar trading volume",
+    formula: "SUM(TypicalPrice * Volume) / SUM(Volume)",
     native: false,
     overlay: true,
     params: [],

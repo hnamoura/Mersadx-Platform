@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useChartStore } from "@/lib/store";
+import { useChartStore, type PriceScaleMode } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { INDICATOR_DEFS, getIndicatorName } from "@/lib/indicators";
 import {
@@ -89,6 +89,8 @@ export const FoldChip: React.FC = () => {
     setLegendVisible,
     toggleIndicator,
     removeIndicator,
+    toggleCustomScript,
+    removeCustomScriptFromChart,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const [expanded, setExpanded] = React.useState(false);
@@ -117,7 +119,7 @@ export const FoldChip: React.FC = () => {
           {legendVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
         </button>
       </div>
-      {expanded && activeIndicators.length > 0 && (
+      {expanded && totalCount > 0 && (
         <div className="flex flex-wrap gap-1 p-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg">
           {activeIndicators.map((inst) => {
             const def = INDICATOR_DEFS.find((d) => d.id === inst.defId);
@@ -146,6 +148,29 @@ export const FoldChip: React.FC = () => {
               </div>
             );
           })}
+          {customScripts.map((scr) => (
+            <div
+              key={scr.id}
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-accent/10 border border-accent/40 text-[11px]"
+              title={scr.title}
+            >
+              <button
+                onClick={() => toggleCustomScript(scr.id)}
+                className="text-accent hover:text-text"
+                aria-label={tx("تبديل ظهور السكربت", "Toggle script visibility")}
+              >
+                {scr.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+              </button>
+              <span className="text-text font-mono truncate max-w-24">{scr.title}</span>
+              <button
+                onClick={() => removeCustomScriptFromChart(scr.id)}
+                className="text-muted hover:text-down"
+                aria-label={tx("إزالة السكربت", "Remove script")}
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -234,24 +259,68 @@ export const CompareBar: React.FC<{
 };
 
 export const ChartSettingsGear: React.FC = () => {
-  const { theme, setTheme, replayMode, setReplayMode, chartActionsRef } = useChartStore();
+  const {
+    theme,
+    setTheme,
+    replayMode,
+    setReplayMode,
+    gridVisible,
+    setGridVisible,
+    legendVisible,
+    setLegendVisible,
+    priceScaleMode,
+    setPriceScaleMode,
+    clearDrawings,
+    drawings,
+    chartActionsRef,
+  } = useChartStore();
   const { tx } = useLocale();
   const [open, setOpen] = React.useState(false);
 
   return (
     <div className="absolute bottom-2 start-2 z-20">
       {open && (
-        <div className="mb-2 w-48 rounded-lg border border-border bg-surface/95 backdrop-blur p-2 shadow-xl space-y-1 text-xs">
+        <div className="mb-2 w-56 rounded-lg border border-border bg-surface/95 backdrop-blur p-2 shadow-xl space-y-1 text-xs">
           <button
             onClick={() => {
               setTheme(theme === "dark" ? "light" : "dark");
-              setOpen(false);
             }}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
           >
             <span>{theme === "dark" ? tx("الوضع النهاري", "Light mode") : tx("الوضع الليلي", "Dark mode")}</span>
             {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
           </button>
+          <button
+            onClick={() => setGridVisible(!gridVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("خطوط الشبكة", "Grid lines")}</span>
+            <span className={gridVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {gridVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <button
+            onClick={() => setLegendVisible(!legendVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("شريط القيم", "OHLC Legend")}</span>
+            <span className={legendVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {legendVisible ? tx("ظاهر", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <div className="flex items-center justify-between px-2 py-1 text-text">
+            <span>{tx("مقياس السعر", "Price Scale")}</span>
+            <select
+              value={priceScaleMode}
+              onChange={(e) => setPriceScaleMode(e.target.value as PriceScaleMode)}
+              aria-label={tx("مقياس السعر", "Price scale mode")}
+              className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] text-text outline-none"
+            >
+              <option value="normal">{tx("عادي", "Normal")}</option>
+              <option value="logarithm">{tx("لوغاريتمي", "Log")}</option>
+              <option value="percentage">{tx("نسبة %", "Percent")}</option>
+            </select>
+          </div>
           <button
             onClick={() => {
               setReplayMode(!replayMode);
@@ -262,6 +331,18 @@ export const ChartSettingsGear: React.FC = () => {
             <span>{replayMode ? tx("إيقاف الإعادة", "Exit Replay") : tx("وضع الإعادة", "Replay Mode")}</span>
             <Play className="w-3.5 h-3.5" />
           </button>
+          {drawings.length > 0 && (
+            <button
+              onClick={() => {
+                clearDrawings();
+                setOpen(false);
+              }}
+              className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-down"
+            >
+              <span>{tx("مسح الرسومات", "Clear drawings")}</span>
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             onClick={() => {
               chartActionsRef.current?.resetView();

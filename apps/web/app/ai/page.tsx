@@ -9,6 +9,7 @@ import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { fetchKlines, CRYPTO_ASSETS } from "@mersadx/shared";
 import { AuthModal } from "@/components/auth/AuthModal";
+import { MobileNav } from "@/components/layout/MobileNav";
 import {
   Sparkles,
   Monitor,
@@ -50,6 +51,7 @@ function ZoneCard({ zone }: ZoneCardProps) {
         {new Date(zone.time_start).toLocaleDateString()} –{" "}
         {new Date(zone.time_end).toLocaleDateString()}
       </div>
+      <MobileNav />
     </div>
   );
 }
@@ -227,7 +229,7 @@ export default function AIPage() {
             href="/chart"
             className="flex items-center gap-1.5 text-xs text-muted hover:text-text border border-border bg-surface-2 px-2.5 py-1 rounded"
           >
-            <ArrowRight className="w-3.5 h-3.5" />
+            <ArrowRight className="w-3.5 h-3.5 rtl:rotate-0 ltr:rotate-180" />
             <span>{locale === "ar" ? "الرسم البياني" : "Chart"}</span>
           </Link>
           <div className="flex items-center gap-2 font-bold tracking-tight text-accent">
@@ -463,6 +465,7 @@ export default function AIPage() {
           </div>
         )}
       </div>
+      <MobileNav />
     </div>
   );
 }

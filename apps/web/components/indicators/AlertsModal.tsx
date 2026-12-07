@@ -42,10 +42,15 @@ export const AlertsModal: React.FC = () => {
   }, [prefillSymbol, setPrefillSymbol, setAlertsModalOpen]);
 
   React.useEffect(() => {
-    if (alertsModalOpen && !editingId && !symbol) {
+    if (alertsModalOpen && !editingId && !prefillSymbol) {
       setSymbol(activeSymbol);
     }
-  }, [alertsModalOpen, editingId, symbol, activeSymbol]);
+    if (!alertsModalOpen && editingId) {
+      setEditingId(null);
+      setValue("");
+      setCondition("priceAbove");
+    }
+  }, [alertsModalOpen, editingId, prefillSymbol, activeSymbol]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

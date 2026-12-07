@@ -4,15 +4,26 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
-import { useChartStore } from "@/lib/store";
+import { useChartStore, type Timeframe } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
+import { MobileNav } from "@/components/layout/MobileNav";
 import { fetchMarketQuotes } from "@/lib/market-data";
 import { detectAssetClass, isDelayedSymbol, type NonCryptoAssetClass } from "@mersadx/shared";
 import { ArrowRight, BarChart3, Loader2, Sun, Moon, RotateCw } from "lucide-react";
 
 interface MarketClientProps {
   symbol: string;
+}
+
+const MARKET_TIMEFRAMES: Timeframe[] = ["1m", "5m", "15m", "1h", "4h", "1d", "1w"];
+
+function formatMarketPrice(n: number): string {
+  if (!Number.isFinite(n)) return "--";
+  if (n >= 100) return n.toFixed(2);
+  if (n >= 1) return n.toFixed(4);
+  if (n >= 0.01) return n.toFixed(5);
+  return n.toFixed(6);
 }
 
 export default function MarketClient({ symbol }: MarketClientProps) {
@@ -24,6 +35,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
   const { tickers, isLoading: cryptoLoading } = useBinanceTickers();
   const { chartType, setSymbol, theme, setTheme } = useChartStore();
   const { locale, setLocale, tx } = useLocale();
+  const [interval, setInterval] = React.useState<Timeframe>("1h");
 
   const quotesQuery = useQuery({
     queryKey: ["market-quotes", assetClass],
@@ -103,7 +115,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
             aria-label={tx("رجوع", "Back")}
             title={tx("العودة للأسواق", "Back to Markets")}
           >
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-4 h-4 rtl:rotate-0 ltr:rotate-180" />
           </button>
           <div className="flex flex-col min-w-0">
             <span className="font-bold text-text font-mono truncate">{decodedSymbol}</span>
@@ -115,6 +127,18 @@ export default function MarketClient({ symbol }: MarketClientProps) {
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <select
+            value={interval}
+            onChange={(e) => setInterval(e.target.value as Timeframe)}
+            aria-label="Timeframe"
+            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none"
+          >
+            {MARKET_TIMEFRAMES.map((tf) => (
+              <option key={tf} value={tf}>
+                {tf}
+              </option>
+            ))}
+          </select>
           <button
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
@@ -141,7 +165,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
             aria-label={tx("فتح في الشارت", "Open in Chart")}
           >
             <BarChart3 className="w-4 h-4" />
-            <span>{tx("فتح في الشارت", "Open Chart")}</span>
+            <span className="hidden sm:inline">{tx("فتح في الشارت", "Open Chart")}</span>
           </button>
         </div>
       </header>
@@ -155,7 +179,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
               </h3>
               <div className="flex items-baseline gap-2">
                 <span className="text-2xl font-bold text-text font-mono">
-                  {price.toFixed(price >= 1 ? 2 : 5)}
+                  {formatMarketPrice(price)}
                 </span>
                 <span className={`text-lg font-medium font-mono ${up ? "text-up" : "text-down"}`}>
                   {up ? "+" : ""}
@@ -164,9 +188,9 @@ export default function MarketClient({ symbol }: MarketClientProps) {
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Stat label={tx("أعلى 24س", "24h High")} value={(high ?? price).toFixed(4)} />
-              <Stat label={tx("أدنى 24س", "24h Low")} value={(low ?? price).toFixed(4)} />
-              <Stat label={tx("التغيير", "Change")} value={(change ?? 0).toFixed(4)} />
+              <Stat label={tx("أعلى 24س", "24h High")} value={formatMarketPrice(high ?? price)} />
+              <Stat label={tx("أدنى 24س", "24h Low")} value={formatMarketPrice(low ?? price)} />
+              <Stat label={tx("التغيير", "Change")} value={formatMarketPrice(change ?? 0)} />
               <Stat label={tx("الحجم", "Volume")} value={volumeStr} />
             </div>
             <div className="pt-3 border-t border-border">
@@ -202,11 +226,12 @@ export default function MarketClient({ symbol }: MarketClientProps) {
         <main className="flex-1 min-w-0 relative bg-surface min-h-[320px]">
           <KLineChartAdapter
             symbol={decodedSymbol}
-            interval="1h"
+            interval={interval}
             chartType={chartType}
           />
         </main>
       </div>
+      <MobileNav />
     </div>
   );
 }

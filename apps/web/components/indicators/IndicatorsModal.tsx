@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { useChartStore } from "@/lib/store";
-import type { IndicatorSource, IndicatorView } from "@/lib/store";
+import { useChartStore, TIER_LIMITS } from "@/lib/store";
+import type { IndicatorDef, IndicatorSource, IndicatorView } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import {
   INDICATOR_DEFS,
@@ -83,7 +83,50 @@ export const IndicatorsModal: React.FC = () => {
   const { add } = useToast();
 
   const [search, setSearch] = React.useState("");
+  const [draftById, setDraftById] = React.useState<
+    Record<
+      string,
+      { params: Record<string, number | string | boolean>; panel: "price" | "separate" }
+    >
+  >({});
   const [remoteScripts, setRemoteScripts] = React.useState<Script[]>([]);
+
+  const getDraft = React.useCallback(
+    (def: IndicatorDef) => {
+      const existing = draftById[def.id];
+      if (existing) return existing;
+      return {
+        params: Object.fromEntries(def.params.map((p) => [p.key, p.default])) as Record<
+          string,
+          number | string | boolean
+        >,
+        panel: (def.overlay ? "price" : "separate") as "price" | "separate",
+      };
+    },
+    [draftById]
+  );
+
+  const handleAddWithDraft = React.useCallback(
+    (def: IndicatorDef) => {
+      const cap = profile
+        ? (TIER_LIMITS[profile.plan_tier]?.indicators ?? TIER_LIMITS.free.indicators)
+        : TIER_LIMITS.premium.indicators;
+      if (activeIndicators.length >= cap) {
+        add({
+          title: tx("تم بلوغ الحد الأقصى", "Indicator limit reached"),
+          description: tx(
+            `الحد الأقصى لباقتك هو ${cap} مؤشرات على الرسم الواحد.`,
+            `Your plan allows up to ${cap} indicators per chart.`
+          ),
+          type: "warning",
+        });
+        return;
+      }
+      const draft = getDraft(def);
+      addIndicator(def.id, draft.params, draft.panel);
+    },
+    [profile, activeIndicators.length, add, tx, getDraft, addIndicator]
+  );
   const [loadingScripts, setLoadingScripts] = React.useState(false);
   const [runningScriptId, setRunningScriptId] = React.useState<string | null>(null);
 
@@ -539,7 +582,7 @@ export const IndicatorsModal: React.FC = () => {
                               className="w-7 h-7 rounded border border-border bg-surface text-muted hover:bg-accent hover:text-white flex items-center justify-center"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                addIndicator(def.id);
+                                handleAddWithDraft(def);
                                 setSelectedIndicator(def);
                               }}
                               title={tx("إضافة", "Add")}
@@ -628,6 +671,11 @@ export const IndicatorsModal: React.FC = () => {
                   <p className="text-xs text-muted mb-2">
                     {getIndicatorDesc(selectedIndicator, locale)}
                   </p>
+                  {selectedIndicator.formula && (
+                    <div className="px-2 py-1 rounded bg-surface-2 border border-border font-mono text-[11px] text-accent">
+                      {selectedIndicator.formula}
+                    </div>
+                  )}
                 </div>
                 <div className="p-3 overflow-y-auto flex-1">
                   <h4 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
@@ -636,7 +684,27 @@ export const IndicatorsModal: React.FC = () => {
                   <div className="space-y-3">
                     {selectedIndicator.params.map((p) => {
                       const inst = activeInstance(selectedIndicator.id);
-                      const val = inst ? inst.params[p.key] : p.default;
+                      const draft = getDraft(selectedIndicator);
+                      const val = inst ? inst.params[p.key] : (draft.params[p.key] ?? p.default);
+                      const setParam = (nextVal: number | string | boolean) => {
+                        if (inst) {
+                          updateIndicatorParams(inst.id, { [p.key]: nextVal });
+                          if (p.key === "color") {
+                            setIndicatorColor(inst.id, String(nextVal));
+                          }
+                        } else {
+                          setDraftById((prev) => ({
+                            ...prev,
+                            [selectedIndicator.id]: {
+                              ...getDraft(selectedIndicator),
+                              params: {
+                                ...getDraft(selectedIndicator).params,
+                                [p.key]: nextVal,
+                              },
+                            },
+                          }));
+                        }
+                      };
                       return (
                         <div key={`${selectedIndicator.id}-${p.key}`}>
                           <label className="flex items-center justify-between text-xs text-text mb-1">
@@ -653,18 +721,14 @@ export const IndicatorsModal: React.FC = () => {
                               value={typeof val === "number" ? val : Number(p.default)}
                               onChange={(e) => {
                                 const n = Number(e.target.value);
-                                if (!isNaN(n) && inst) {
-                                  updateIndicatorParams(inst.id, { [p.key]: n });
-                                }
+                                if (!isNaN(n)) setParam(n);
                               }}
                             />
                           ) : p.type === "select" ? (
                             <select
                               className="w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-text outline-none focus:border-accent"
                               value={String(val)}
-                              onChange={(e) => {
-                                if (inst) updateIndicatorParams(inst.id, { [p.key]: e.target.value });
-                              }}
+                              onChange={(e) => setParam(e.target.value)}
                             >
                               {p.options!.map((o) => (
                                 <option key={String(o.value)} value={String(o.value)}>
@@ -677,43 +741,50 @@ export const IndicatorsModal: React.FC = () => {
                               type="color"
                               className="w-10 h-8 rounded border border-border bg-surface cursor-pointer"
                               value={String(val)}
-                              onChange={(e) => {
-                                if (inst) {
-                                  updateIndicatorParams(inst.id, { [p.key]: e.target.value });
-                                  setIndicatorColor(inst.id, e.target.value);
-                                }
-                              }}
+                              onChange={(e) => setParam(e.target.value)}
                             />
                           ) : null}
                         </div>
                       );
                     })}
-                    {activeInstance(selectedIndicator.id) && (
-                      <div className="mt-4 pt-3 border-t border-border">
-                        <label className="flex items-center gap-2 text-xs text-text cursor-pointer mb-2">
-                          <input
-                            type="checkbox"
-                            className="rounded border-border text-accent"
-                            checked={activeInstance(selectedIndicator.id)?.panel === "price"}
-                            onChange={() => {
-                              const inst = activeInstance(selectedIndicator.id);
-                              if (inst) {
-                                setIndicatorPanel(
-                                  inst.id,
-                                  inst.panel === "price" ? "separate" : "price"
-                                );
-                              }
-                            }}
-                          />
-                          <span>{tx("لوحة السعر", "Price panel")}</span>
-                        </label>
-                      </div>
-                    )}
+                    {(() => {
+                      const inst = activeInstance(selectedIndicator.id);
+                      const panelVal = inst ? inst.panel : getDraft(selectedIndicator).panel;
+                      return (
+                        <div className="mt-4 pt-3 border-t border-border">
+                          <label className="flex items-center gap-2 text-xs text-text cursor-pointer mb-2">
+                            <input
+                              type="checkbox"
+                              className="rounded border-border text-accent"
+                              checked={panelVal === "price"}
+                              onChange={() => {
+                                if (inst) {
+                                  setIndicatorPanel(
+                                    inst.id,
+                                    inst.panel === "price" ? "separate" : "price"
+                                  );
+                                } else {
+                                  const d = getDraft(selectedIndicator);
+                                  setDraftById((prev) => ({
+                                    ...prev,
+                                    [selectedIndicator.id]: {
+                                      ...d,
+                                      panel: d.panel === "price" ? "separate" : "price",
+                                    },
+                                  }));
+                                }
+                              }}
+                            />
+                            <span>{tx("لوحة السعر", "Price panel")}</span>
+                          </label>
+                        </div>
+                      );
+                    })()}
                     <button
                       className="w-full py-2 rounded bg-accent text-white text-sm font-medium mt-4 hover:bg-accent-hover transition-colors"
                       onClick={() => {
                         if (!isActive(selectedIndicator.id)) {
-                          addIndicator(selectedIndicator.id);
+                          handleAddWithDraft(selectedIndicator);
                         }
                         setIndicatorsModalOpen(false);
                       }}

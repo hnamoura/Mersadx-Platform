@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { useToast } from "@/lib/toast";
 
 const TIERS = [
   {
@@ -88,6 +89,7 @@ export default function PlansPage() {
   const router = useRouter();
   const { profile, setAuthModalOpen } = useChartStore();
   const { locale, tx } = useLocale();
+  const { add } = useToast();
 
   const handleSelectPlan = (tierId: string) => {
     if (!profile) {
@@ -98,7 +100,16 @@ export default function PlansPage() {
       router.push("/chart");
       return;
     }
-    router.push("/chart");
+    const tier = TIERS.find((t) => t.id === tierId);
+    const tierName = locale === "ar" ? tier?.nameAr : tier?.nameEn;
+    add({
+      title: tx(`تم اختيار باقة ${tierName}`, `${tierName} plan selected`),
+      description: tx(
+        "يتم تفعيل الترقيات يدوياً عبر لوحة الإدارة أو التواصل مع الدعم.",
+        "Plan upgrades are activated by an administrator in the Admin Dashboard."
+      ),
+      type: "info",
+    });
   };
 
   return (

@@ -21,6 +21,16 @@ export type ChartType = "candles" | "hollow-candles" | "ohlc" | "area" | "line" 
 export type Timeframe = "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "6h" | "8h" | "12h" | "1d" | "3d" | "1w" | "1M";
 export type SplitLayout = "1x1" | "1x2" | "2x1" | "2x2";
 export type AISchool = "smc" | "ict" | "sr" | "fibonacci";
+export type PriceScaleMode = "normal" | "percentage" | "logarithm";
+
+export const TIER_LIMITS: Record<
+  string,
+  { indicators: number; splitPanes: number; alerts: number; scripts: number }
+> = {
+  free: { indicators: 5, splitPanes: 1, alerts: 20, scripts: 2 },
+  pro: { indicators: 15, splitPanes: 2, alerts: 200, scripts: 10 },
+  premium: { indicators: 30, splitPanes: 4, alerts: 1000, scripts: Infinity },
+};
 
 export type IndicatorCategory =
   | "trend"
@@ -152,6 +162,10 @@ export interface ChartState {
   setTheme: (theme: Theme) => void;
   locale: Locale;
   setLocale: (locale: Locale) => void;
+  gridVisible: boolean;
+  setGridVisible: (visible: boolean) => void;
+  priceScaleMode: PriceScaleMode;
+  setPriceScaleMode: (mode: PriceScaleMode) => void;
 
   // indicators
   indicatorDefs: IndicatorDef[];
@@ -160,7 +174,11 @@ export interface ChartState {
   toggleFavoriteIndicator: (defId: string) => void;
   legendVisible: boolean;
   setLegendVisible: (visible: boolean) => void;
-  addIndicator: (defId: string) => void;
+  addIndicator: (
+    defId: string,
+    initialParams?: Record<string, number | string | boolean>,
+    panelOverride?: "price" | "separate"
+  ) => void;
   removeIndicator: (instanceId: string) => void;
   toggleIndicator: (instanceId: string) => void;
   updateIndicatorParams: (instanceId: string, params: Partial<Record<string, number | string | boolean>>) => void;
@@ -316,6 +334,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [activeIndicators, setActiveIndicators] = React.useState<ActiveIndicator[]>([]);
   const [favoriteIndicatorIds, setFavoriteIndicatorIds] = React.useState<string[]>([]);
   const [legendVisible, setLegendVisible] = React.useState(true);
+  const [gridVisible, setGridVisible] = React.useState(true);
+  const [priceScaleMode, setPriceScaleMode] = React.useState<PriceScaleMode>("normal");
   const [customScripts, setCustomScripts] = React.useState<CustomChartScript[]>([]);
 
   // drawings
@@ -658,6 +678,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setTheme: setThemeState,
       locale,
       setLocale,
+      gridVisible,
+      setGridVisible,
+      priceScaleMode,
+      setPriceScaleMode,
       activeIndicators,
       favoriteIndicatorIds,
       toggleFavoriteIndicator: (defId: string) => {
@@ -667,24 +691,34 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       legendVisible,
       setLegendVisible,
-      addIndicator: (defId: string) => {
+      addIndicator: (defId: string, initialParams, panelOverride) => {
         const def = indicatorDefs.find((d) => d.id === defId);
         if (!def) return;
-        const instanceId = `${defId}-${Date.now()}`;
+        const cap = profile
+          ? (TIER_LIMITS[profile.plan_tier]?.indicators ?? TIER_LIMITS.free.indicators)
+          : TIER_LIMITS.premium.indicators;
+        if (activeIndicators.length >= cap) return;
+        const mergedParams = {
+          ...(Object.fromEntries(def.params.map((p) => [p.key, p.default])) as Record<
+            string,
+            string | number | boolean
+          >),
+          ...(initialParams ?? {}),
+        };
+        const chosenColor =
+          (typeof mergedParams.color === "string" ? mergedParams.color : undefined) ??
+          (def.params.find((p) => p.type === "color")?.default as string | undefined) ??
+          (def.category === "trend" ? "#7c3aed" : undefined);
+        const instanceId = `${defId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         setActiveIndicators((prev) => [
           ...prev,
           {
             id: instanceId,
             defId,
             visible: true,
-            panel: def.overlay ? "price" : "separate",
-            params: Object.fromEntries(def.params.map((p) => [p.key, p.default])) as Record<
-              string,
-              string | number | boolean
-            >,
-            color:
-              (def.params.find((p) => p.type === "color")?.default as string | undefined) ??
-              (def.category === "trend" ? "#7c3aed" : undefined),
+            panel: panelOverride ?? (def.overlay ? "price" : "separate"),
+            params: mergedParams,
+            color: chosenColor,
           },
         ]);
       },
@@ -949,7 +983,23 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       updateAlert: (id, partial) => {
-        setAlerts((prev) => prev.map((a) => (a.id === id ? { ...a, ...partial } : a)));
+        const shouldResetTrigger =
+          partial.condition !== undefined || partial.value !== undefined || partial.symbol !== undefined;
+        let nextStatus: string | null = null;
+        setAlerts((prev) =>
+          prev.map((a) => {
+            if (a.id !== id) return a;
+            const nextTriggered =
+              partial.triggered !== undefined
+                ? partial.triggered
+                : shouldResetTrigger
+                  ? false
+                  : a.triggered;
+            const nextActive = partial.active !== undefined ? partial.active : a.active;
+            nextStatus = nextTriggered ? "triggered" : nextActive ? "active" : "paused";
+            return { ...a, ...partial, triggered: nextTriggered };
+          })
+        );
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const patch: Record<string, any> = {};
@@ -960,8 +1010,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             patch.condition_type = mapped.condition_type;
             patch.message = mapped.message;
           }
-          if (partial.active !== undefined || partial.triggered !== undefined) {
-            patch.status = partial.triggered ? "triggered" : partial.active ? "active" : "paused";
+          if (nextStatus && (partial.active !== undefined || partial.triggered !== undefined || shouldResetTrigger)) {
+            patch.status = nextStatus;
           }
           if (Object.keys(patch).length > 0) {
             void supabase.from("alerts").update(patch).eq("id", id).eq("user_id", profile.id);
@@ -1031,6 +1081,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       theme,
       locale,
       setLocale,
+      gridVisible,
+      priceScaleMode,
       indicatorDefs,
       activeIndicators,
       favoriteIndicatorIds,

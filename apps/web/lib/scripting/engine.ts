@@ -14,103 +14,105 @@ export interface ScriptRunResult {
   evalTimeMs: number;
 }
 
-class MersadScriptEngine {
-  private worker: Worker | null = null;
-  private pending = new Map<string, { resolve: (v: ScriptRunResult) => void; reject: (e: Error) => void }>();
+type PendingRequest = {
+  resolve: (v: ScriptRunResult) => void;
+  timer: ReturnType<typeof setTimeout>;
+};
 
-  constructor() {
-    if (typeof window === "undefined") return;
+const WORKER_TIMEOUT_MS = 12000;
+
+abstract class BaseWorkerEngine {
+  protected worker: Worker | null = null;
+  protected pending = new Map<string, PendingRequest>();
+
+  protected abstract createWorker(): Worker;
+  protected abstract prefix(): string;
+
+  protected ensureWorker(): Worker | null {
+    if (typeof window === "undefined") return null;
+    if (this.worker) return this.worker;
     try {
-      this.worker = new Worker(
-        new URL("./mersadscript/worker.ts", import.meta.url),
-        { type: "module" }
-      );
-      this.worker.onmessage = (e: MessageEvent) => {
-        const { id, result, error, parseError, evalTimeMs } = e.data;
+      const w = this.createWorker();
+      w.onmessage = (e: MessageEvent) => {
+        const { id, result, error, parseError, evalTimeMs } = e.data ?? {};
         const p = this.pending.get(id);
         if (!p) return;
+        clearTimeout(p.timer);
         this.pending.delete(id);
         if (error || parseError) {
-          p.resolve({ ok: false, error: error || parseError, evalTimeMs });
+          p.resolve({ ok: false, error: error || parseError, evalTimeMs: evalTimeMs ?? 0 });
         } else {
-          p.resolve({ ok: true, result, evalTimeMs });
+          p.resolve({ ok: true, result: result as EvalResult, evalTimeMs: evalTimeMs ?? 0 });
         }
       };
-      this.worker.onerror = (e) => {
-        for (const p of this.pending.values()) {
-          p.reject(new Error(e.message));
+      w.onerror = (e: ErrorEvent) => {
+        const msg = e?.message || "Worker execution error";
+        for (const [id, p] of this.pending.entries()) {
+          clearTimeout(p.timer);
+          p.resolve({ ok: false, error: msg, evalTimeMs: 0 });
+          this.pending.delete(id);
         }
-        this.pending.clear();
+        w.terminate();
+        this.worker = null;
       };
+      w.onmessageerror = () => {
+        for (const [id, p] of this.pending.entries()) {
+          clearTimeout(p.timer);
+          p.resolve({ ok: false, error: "Worker message serialization failed", evalTimeMs: 0 });
+          this.pending.delete(id);
+        }
+      };
+      this.worker = w;
+      return w;
     } catch {
-      // Worker not supported
+      return null;
     }
   }
 
   async run(source: string, opts: ScriptEngineOptions): Promise<ScriptRunResult> {
-    if (!this.worker) {
+    const worker = this.ensureWorker();
+    if (!worker) {
       return { ok: false, error: "Web Worker not supported", evalTimeMs: 0 };
     }
-    const id = `ms-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const id = `${this.prefix()}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
     return new Promise<ScriptRunResult>((resolve) => {
-      this.pending.set(id, { resolve, reject: () => {} });
-      this.worker!.postMessage({ id, source, candles: opts.candles, inputs: opts.inputs });
+      const timer = setTimeout(() => {
+        const p = this.pending.get(id);
+        if (!p) return;
+        this.pending.delete(id);
+        resolve({ ok: false, error: "Script worker timed out", evalTimeMs: WORKER_TIMEOUT_MS });
+      }, WORKER_TIMEOUT_MS);
+      this.pending.set(id, { resolve, timer });
+      worker.postMessage({ id, source, candles: opts.candles, inputs: opts.inputs });
     });
   }
 
   terminate() {
+    for (const [id, p] of this.pending.entries()) {
+      clearTimeout(p.timer);
+      p.resolve({ ok: false, error: "Worker terminated", evalTimeMs: 0 });
+      this.pending.delete(id);
+    }
     this.worker?.terminate();
     this.worker = null;
   }
 }
 
-class QuickJSEngine {
-  private worker: Worker | null = null;
-  private pending = new Map<string, { resolve: (v: ScriptRunResult) => void; reject: (e: Error) => void }>();
-
-  constructor() {
-    if (typeof window === "undefined") return;
-    try {
-      this.worker = new Worker(
-        new URL("./quickjs/worker.ts", import.meta.url),
-        { type: "module" }
-      );
-      this.worker.onmessage = (e: MessageEvent) => {
-        const { id, result, error, evalTimeMs } = e.data;
-        const p = this.pending.get(id);
-        if (!p) return;
-        this.pending.delete(id);
-        if (error) {
-          p.resolve({ ok: false, error, evalTimeMs });
-        } else {
-          p.resolve({ ok: true, result: result as unknown as EvalResult, evalTimeMs });
-        }
-      };
-      this.worker.onerror = (e) => {
-        for (const p of this.pending.values()) {
-          p.reject(new Error(e.message));
-        }
-        this.pending.clear();
-      };
-    } catch {
-      // Worker not supported
-    }
+class MersadScriptEngine extends BaseWorkerEngine {
+  protected createWorker(): Worker {
+    return new Worker(new URL("./mersadscript/worker.ts", import.meta.url));
   }
-
-  async run(source: string, opts: ScriptEngineOptions): Promise<ScriptRunResult> {
-    if (!this.worker) {
-      return { ok: false, error: "Web Worker not supported", evalTimeMs: 0 };
-    }
-    const id = `qjs-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    return new Promise<ScriptRunResult>((resolve) => {
-      this.pending.set(id, { resolve, reject: () => {} });
-      this.worker!.postMessage({ id, source, candles: opts.candles, inputs: opts.inputs });
-    });
+  protected prefix(): string {
+    return "ms";
   }
+}
 
-  terminate() {
-    this.worker?.terminate();
-    this.worker = null;
+class QuickJSEngine extends BaseWorkerEngine {
+  protected createWorker(): Worker {
+    return new Worker(new URL("./quickjs/worker.ts", import.meta.url));
+  }
+  protected prefix(): string {
+    return "qjs";
   }
 }
 

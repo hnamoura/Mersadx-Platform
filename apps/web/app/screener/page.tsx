@@ -7,6 +7,7 @@ import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
+import { MobileNav } from "@/components/layout/MobileNav";
 import { ArrowRight, TrendingUp, TrendingDown, Bell, Search, Sun, Moon } from "lucide-react";
 
 const VOL_FILTERS = [
@@ -150,7 +151,7 @@ export default function ScreenerPage() {
             aria-label={tx("رجوع", "Back")}
             title={tx("العودة للرسم البياني", "Back to Chart")}
           >
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-4 h-4 rtl:rotate-0 ltr:rotate-180" />
           </Link>
           <div className="flex flex-col min-w-0">
             <span className="font-bold text-text text-sm truncate">
@@ -426,6 +427,7 @@ export default function ScreenerPage() {
           </div>
         </main>
       </div>
+      <MobileNav />
     </div>
   );
 }

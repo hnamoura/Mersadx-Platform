@@ -9,7 +9,6 @@ export const NATIVE_INDICATOR_MAP: Record<string, string> = {
   bbi: "BBI",
   sar: "SAR",
   psar: "SAR",
-  rsi: "RSI",
   macd: "MACD",
   kdj: "KDJ",
   cci: "CCI",
@@ -250,10 +249,46 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
   });
 
   kc.registerIndicator({
+    name: "MX_RSI",
+    shortName: "RSI",
+    series: "normal",
+    calcParams: [14, 70, 30],
+    figures: [
+      { key: "rsi", title: "RSI: ", type: "line" },
+      { key: "ob", title: "OB: ", type: "line" },
+      { key: "os", title: "OS: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const period = Math.max(1, Math.round(Number(indicator.calcParams[0]) || 14));
+      const ob = Number(indicator.calcParams[1] ?? 70);
+      const os = Number(indicator.calcParams[2] ?? 30);
+      const gains: number[] = [0];
+      const losses: number[] = [0];
+      return dataList.map((d, i) => {
+        if (i === 0) return { ob, os };
+        const diff = d.close - dataList[i - 1].close;
+        gains.push(diff > 0 ? diff : 0);
+        losses.push(diff < 0 ? -diff : 0);
+        if (i < period) return { ob, os };
+        let avgGain = 0;
+        let avgLoss = 0;
+        for (let j = 0; j < period; j++) {
+          avgGain += gains[i - j];
+          avgLoss += losses[i - j];
+        }
+        avgGain /= period;
+        avgLoss /= period;
+        const val = avgLoss === 0 ? 100 : 100 - 100 / (1 + avgGain / avgLoss);
+        return { rsi: val, ob, os };
+      });
+    },
+  });
+
+  kc.registerIndicator({
     name: "MX_STOCH",
     shortName: "STOCH",
     series: "normal",
-    calcParams: [14, 3],
+    calcParams: [14, 3, 3],
     figures: [
       { key: "k", title: "%K: ", type: "line" },
       { key: "d", title: "%D: ", type: "line" },
@@ -261,6 +296,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     calc: (dataList, indicator) => {
       const kPeriod = Math.max(1, Number(indicator.calcParams[0]) || 14);
       const dPeriod = Math.max(1, Number(indicator.calcParams[1]) || 3);
+      const smooth = Math.max(1, Number(indicator.calcParams[2]) || 3);
       const rawK: number[] = dataList.map((bar, i) => {
         const start = Math.max(0, i - kPeriod + 1);
         let hi = -Infinity;
@@ -271,8 +307,9 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         }
         return hi === lo ? 50 : ((bar.close - lo) / (hi - lo)) * 100;
       });
-      const dVals = calcSMA(rawK, dPeriod);
-      return dataList.map((_, i) => (i < kPeriod - 1 ? {} : { k: rawK[i], d: dVals[i] }));
+      const smoothedK = calcSMA(rawK, smooth).map((v, i) => v ?? rawK[i]);
+      const dVals = calcSMA(smoothedK, dPeriod);
+      return dataList.map((_, i) => (i < kPeriod - 1 ? {} : { k: smoothedK[i], d: dVals[i] }));
     },
   });
 
@@ -453,13 +490,27 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       { key: "r1", title: "R1: ", type: "line" },
       { key: "s1", title: "S1: ", type: "line" },
     ],
-    calc: (dataList) =>
-      dataList.map((_, i) => {
+    calc: (dataList, indicator) => {
+      const ext = indicator.extendData as { type?: string } | undefined;
+      const mode = ext?.type ?? "classic";
+      return dataList.map((_, i) => {
         if (i === 0) return {};
         const prev = dataList[i - 1];
+        const range = prev.high - prev.low;
         const p = (prev.high + prev.low + prev.close) / 3;
+        if (mode === "fibonacci") {
+          return { p, r1: p + 0.382 * range, s1: p - 0.382 * range };
+        }
+        if (mode === "camarilla") {
+          return {
+            p,
+            r1: prev.close + (range * 1.1) / 12,
+            s1: prev.close - (range * 1.1) / 12,
+          };
+        }
         return { p, r1: 2 * p - prev.low, s1: 2 * p - prev.high };
-      }),
+      });
+    },
   });
 
   kc.registerIndicator({
@@ -488,20 +539,69 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "MX_VOLUME_PROFILE",
     shortName: "VP",
     series: "price",
-    calcParams: [50],
+    calcParams: [50, 24],
     figures: [{ key: "poc", title: "POC: ", type: "line" }],
     calc: (dataList, indicator) => {
       const period = Math.max(5, Number(indicator.calcParams[0]) || 50);
+      const binsCount = Math.max(4, Math.min(200, Number(indicator.calcParams[1]) || 24));
       return dataList.map((_, i) => {
         if (i < period - 1) return {};
-        let maxVol = -1;
-        let poc = dataList[i].close;
+        let hi = -Infinity;
+        let lo = Infinity;
         for (let j = i - period + 1; j <= i; j++) {
-          const v = dataList[j].volume ?? 0;
-          if (v > maxVol) {
-            maxVol = v;
-            poc = (dataList[j].high + dataList[j].low + dataList[j].close) / 3;
-          }
+          hi = Math.max(hi, dataList[j].high);
+          lo = Math.min(lo, dataList[j].low);
+        }
+        if (hi <= lo) return { poc: dataList[i].close };
+        const bins = new Float64Array(binsCount);
+        const step = (hi - lo) / binsCount;
+        for (let j = i - period + 1; j <= i; j++) {
+          const tp = (dataList[j].high + dataList[j].low + dataList[j].close) / 3;
+          const idx = Math.min(binsCount - 1, Math.max(0, Math.floor((tp - lo) / step)));
+          bins[idx] += dataList[j].volume ?? 0;
+        }
+        let maxIdx = 0;
+        for (let b = 1; b < binsCount; b++) {
+          if (bins[b] > bins[maxIdx]) maxIdx = b;
+        }
+        return { poc: lo + (maxIdx + 0.5) * step };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_SESSION_VP",
+    shortName: "SVP",
+    series: "price",
+    calcParams: [],
+    figures: [{ key: "poc", title: "Session POC: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const ext = indicator.extendData as { session?: string } | undefined;
+      const session = ext?.session ?? "day";
+      const bucketKey = (ts: number) => {
+        const d = new Date(ts);
+        if (session === "month") return `${d.getUTCFullYear()}-${d.getUTCMonth()}`;
+        if (session === "week") {
+          const day = d.getUTCDay();
+          const start = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - day));
+          return start.toISOString().slice(0, 10);
+        }
+        return d.toISOString().slice(0, 10);
+      };
+      let currentKey = "";
+      let maxVol = -1;
+      let poc = 0;
+      return dataList.map((d) => {
+        const k = bucketKey(d.timestamp);
+        const v = d.volume ?? 0;
+        const tp = (d.high + d.low + d.close) / 3;
+        if (k !== currentKey) {
+          currentKey = k;
+          maxVol = v;
+          poc = tp;
+        } else if (v >= maxVol) {
+          maxVol = v;
+          poc = tp;
         }
         return { poc };
       });
@@ -755,6 +855,7 @@ export function resolveIndicatorRegistration(defId: string): {
     return { kcName: NATIVE_INDICATOR_MAP[defId], calcParams: [] };
   }
   const map: Record<string, string> = {
+    rsi: "MX_RSI",
     wma: "MX_WMA",
     ichimoku: "MX_ICHIMOKU",
     supertrend: "MX_SUPERTREND",
@@ -777,7 +878,7 @@ export function resolveIndicatorRegistration(defId: string): {
     candlestick: "MX_CANDLE_PATTERNS",
     "volume-profile": "MX_VOLUME_PROFILE",
     vrp: "MX_VOLUME_PROFILE",
-    "session-vp": "MX_VOLUME_PROFILE",
+    "session-vp": "MX_SESSION_VP",
   };
   return { kcName: map[defId] ?? "MA", calcParams: [] };
 }

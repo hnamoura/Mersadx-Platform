@@ -151,7 +151,12 @@ function connectWithBackoff(
   };
 }
 
-function buildChartStyles(chartType: ChartType, theme: "dark" | "light", legendVisible: boolean) {
+function buildChartStyles(
+  chartType: ChartType,
+  theme: "dark" | "light",
+  legendVisible: boolean,
+  gridVisible: boolean
+) {
   const isDark = theme === "dark";
   const textColor = isDark ? "#8a8a90" : "#52525b";
   const strongText = isDark ? "#eaeaea" : "#111113";
@@ -164,9 +169,9 @@ function buildChartStyles(chartType: ChartType, theme: "dark" | "light", legendV
 
   return {
     grid: {
-      show: true,
-      horizontal: { show: true, color: lineColor },
-      vertical: { show: true, color: lineColor },
+      show: gridVisible,
+      horizontal: { show: gridVisible, color: lineColor },
+      vertical: { show: gridVisible, color: lineColor },
     },
     candle: {
       type: CANDLE_TYPE_MAP[chartType],
@@ -300,14 +305,19 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const [chartReadyTick, setChartReadyTick] = React.useState(0);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const allKlinesRef = React.useRef<Kline[]>([]);
+  const loadKlinesRef = React.useRef<((endTime?: number) => Promise<Kline[]>) | null>(null);
   const activeDrawIdRef = React.useRef<string | null>(null);
-  const renderedIndMapRef = React.useRef<Map<string, string>>(new Map());
+  const renderedIndMapRef = React.useRef<
+    Map<string, { kcId: string; paneId: string; selectKey: string }>
+  >(new Map());
   const renderedScriptMapRef = React.useRef<Map<string, string>>(new Map());
   const renderedCompareMapRef = React.useRef<Map<string, string>>(new Map());
 
   const {
     theme,
     legendVisible,
+    gridVisible,
+    priceScaleMode,
     activeIndicators,
     indicatorDefs,
     customScripts,
@@ -324,6 +334,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     chartActionsRef,
   } = useChartStore();
   const { locale, tx } = useLocale();
+  const chartTypeRef = React.useRef<ChartType>(chartType);
+  chartTypeRef.current = chartType;
+  const replayModeRef = React.useRef(replayMode);
+  replayModeRef.current = replayMode;
+  const delayed = isDelayedSymbol(symbol);
 
   React.useEffect(() => {
     const el = containerRef.current;
@@ -378,7 +393,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             position: "right",
           },
         },
-        styles: buildChartStyles(chartType, theme, legendVisible) as any,
+        styles: buildChartStyles(chartType, theme, legendVisible, gridVisible) as any,
       });
       if (!chart) return;
 
@@ -439,7 +454,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       };
       const period = periodMap[interval] ?? { type: "hour", span: 1 };
 
-      const delayed = isDelayedSymbol(symbol);
       const assetClass = detectAssetClass(symbol);
 
       const loadKlines = async (endTime?: number): Promise<Kline[]> => {
@@ -456,10 +470,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           ? fetchKlines(symbol, interval, 500, endTime)
           : fetchKlines(symbol, interval, 500);
       };
+      loadKlinesRef.current = loadKlines;
 
       const precision = delayed || symbol.endsWith("=X") ? 4 : 2;
       chart.setSymbol({ ticker: symbol, pricePrecision: precision, volumePrecision: 4 } as any);
       chart.setPeriod(period);
+      chart.overrideYAxis({ paneId: "candle_pane", name: priceScaleMode });
 
       const connEl = document.getElementById("mersadx-connection");
       if (connEl && delayed) {
@@ -475,19 +491,19 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               if (disposed) return;
               setLoadError(null);
               allKlinesRef.current = klines;
-              const slice = replayMode
+              const slice = replayModeRef.current
                 ? klines.slice(0, Math.min(klines.length, Math.max(10, replayVisibleCount)))
                 : klines;
               const formatted = toChartData(
-                chartType === "heikin-ashi" ? toHeikinAshi(slice) : slice
+                chartTypeRef.current === "heikin-ashi" ? toHeikinAshi(slice) : slice
               );
               callback(formatted, {
-                forward: !delayed && !replayMode && klines.length >= 500,
+                forward: !delayed && !replayModeRef.current && klines.length >= 500,
                 backward: false,
               });
               setChartReadyTick((n) => n + 1);
             } else if (type === "forward") {
-              if (delayed || replayMode) {
+              if (delayed || replayModeRef.current) {
                 callback([], { forward: false });
                 return;
               }
@@ -498,7 +514,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 allKlinesRef.current = [...klines, ...allKlinesRef.current];
               }
               const formatted = toChartData(
-                chartType === "heikin-ashi" ? toHeikinAshi(klines) : klines
+                chartTypeRef.current === "heikin-ashi" ? toHeikinAshi(klines) : klines
               );
               callback(formatted, { forward: klines.length >= 500 });
             } else {
@@ -519,7 +535,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           }
         },
         subscribeBar: (params: any) => {
-          if (delayed || replayMode) return;
+          if (delayed || replayModeRef.current) return;
           const { callback } = params;
           const wsUrl = klineWsUrl(symbol, interval);
 
@@ -528,15 +544,49 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             (msg: any) => {
               const k = msg?.k;
               if (!k) return;
-              const tick = {
-                timestamp: Number(k.t),
+              const rawBar: Kline = {
+                openTime: Number(k.t),
                 open: Number(k.o),
                 high: Number(k.h),
                 low: Number(k.l),
                 close: Number(k.c),
                 volume: Number(k.v),
+                closeTime: Number(k.T ?? k.t),
+                quoteVolume: Number(k.q ?? 0),
+                trades: Number(k.n ?? 0),
+                takerBuyBaseVolume: Number(k.V ?? 0),
+                takerBuyQuoteVolume: Number(k.Q ?? 0),
               };
-              callback(tick);
+              const existing = allKlinesRef.current;
+              const last = existing[existing.length - 1];
+              if (last && last.openTime === rawBar.openTime) {
+                existing[existing.length - 1] = rawBar;
+              } else {
+                existing.push(rawBar);
+              }
+              if (chartTypeRef.current === "heikin-ashi") {
+                const haList = toHeikinAshi(existing.slice(-2));
+                const haTick = haList[haList.length - 1];
+                if (haTick) {
+                  callback({
+                    timestamp: haTick.openTime,
+                    open: haTick.open,
+                    high: haTick.high,
+                    low: haTick.low,
+                    close: haTick.close,
+                    volume: haTick.volume,
+                  });
+                }
+                return;
+              }
+              callback({
+                timestamp: rawBar.openTime,
+                open: rawBar.open,
+                high: rawBar.high,
+                low: rawBar.low,
+                close: rawBar.close,
+                volume: rawBar.volume,
+              });
             },
             (status) => {
               const elConn = document.getElementById("mersadx-connection");
@@ -580,6 +630,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           // ignore
         }
       }
+      loadKlinesRef.current = null;
       chartRef.current = null;
       indMap.clear();
       scriptMap.clear();
@@ -595,33 +646,59 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     chart.setLocale(locale === "ar" ? "ar" : "en-US");
   }, [locale, chartReadyTick]);
 
-  // Replay stepping
+  // Update price scale mode (normal | percentage | logarithm)
   React.useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || !replayMode || allKlinesRef.current.length === 0) return;
-    const slice = allKlinesRef.current.slice(
-      0,
-      Math.min(allKlinesRef.current.length, Math.max(10, replayVisibleCount))
-    );
+    if (!chart) return;
+    chart.overrideYAxis({ paneId: "candle_pane", name: priceScaleMode });
+  }, [priceScaleMode, chartReadyTick]);
+
+  // Transform bars live when switching chartType (e.g. Heikin-Ashi) or Replay steps
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || allKlinesRef.current.length === 0) return;
+    const raw = allKlinesRef.current;
+    const slice = replayMode
+      ? raw.slice(0, Math.min(raw.length, Math.max(10, replayVisibleCount)))
+      : raw;
     const formatted = toChartData(
       chartType === "heikin-ashi" ? toHeikinAshi(slice) : slice
     );
     chart.setDataLoader({
-      getBars: ({ type, callback }: any) => {
-        if (type === "init") callback(formatted, { forward: false, backward: false });
-        else callback([]);
+      getBars: async ({ type, timestamp, callback }: any) => {
+        if (type === "init") {
+          callback(formatted, {
+            forward: !delayed && !replayMode && raw.length >= 500,
+            backward: false,
+          });
+        } else if (type === "forward" && !delayed && !replayMode && loadKlinesRef.current) {
+          try {
+            const older = await loadKlinesRef.current(timestamp ? timestamp - 1 : undefined);
+            if (older.length > 0) {
+              allKlinesRef.current = [...older, ...allKlinesRef.current];
+            }
+            const olderFmt = toChartData(
+              chartType === "heikin-ashi" ? toHeikinAshi(older) : older
+            );
+            callback(olderFmt, { forward: older.length >= 500 });
+          } catch {
+            callback([], { forward: false });
+          }
+        } else {
+          callback([], { forward: false, backward: false });
+        }
       },
     });
-  }, [replayMode, replayVisibleCount, chartType]);
+  }, [chartType, replayMode, replayVisibleCount, delayed]);
 
-  // Update chart styles when chartType, theme, or legendVisible changes
+  // Update chart styles when chartType, theme, legendVisible, or gridVisible changes
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    chart.setStyles(buildChartStyles(chartType, theme, legendVisible) as any);
-  }, [chartType, theme, legendVisible, chartReadyTick]);
+    chart.setStyles(buildChartStyles(chartType, theme, legendVisible, gridVisible) as any);
+  }, [chartType, theme, legendVisible, gridVisible, chartReadyTick]);
 
-  // Sync active indicators onto the chart
+  // Sync active indicators onto the chart (recreate cleanly when panel or select params change)
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
@@ -629,9 +706,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     const visibleActive = activeIndicators.filter((i) => i.visible);
     const wantedIds = new Set(visibleActive.map((i) => i.id));
 
-    for (const [storeId, kcId] of renderedIndMapRef.current.entries()) {
+    for (const [storeId, meta] of renderedIndMapRef.current.entries()) {
       if (!wantedIds.has(storeId)) {
-        chart.removeIndicator({ id: kcId });
+        chart.removeIndicator({ id: meta.kcId });
         renderedIndMapRef.current.delete(storeId);
       }
     }
@@ -639,18 +716,38 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     for (const inst of visibleActive) {
       const def = indicatorDefs.find((d) => d.id === inst.defId);
       const reg = resolveIndicatorRegistration(inst.defId);
+      const targetPaneId = inst.panel === "price" ? "candle_pane" : `pane_${inst.id}`;
       const calcParams = (def?.params ?? [])
         .filter((p) => p.type === "number")
         .map((p) => Number(inst.params[p.key] ?? p.default));
 
-      const styles = inst.color ? { lines: [{ color: inst.color }] } : undefined;
+      const selectEntries = (def?.params ?? [])
+        .filter((p) => p.type === "select")
+        .map((p) => [p.key, inst.params[p.key] ?? p.default] as const);
+      const extendData = selectEntries.length > 0 ? Object.fromEntries(selectEntries) : undefined;
+      const selectKey = JSON.stringify(extendData ?? {});
 
-      const existingKcId = renderedIndMapRef.current.get(inst.id);
-      if (existingKcId) {
+      const styles = inst.color
+        ? {
+            lines: [{ color: inst.color }],
+            bars: [{ upColor: inst.color, downColor: inst.color, noChangeColor: inst.color }],
+            circles: [{ color: inst.color }],
+          }
+        : undefined;
+
+      const existing = renderedIndMapRef.current.get(inst.id);
+      if (existing && (existing.paneId !== targetPaneId || existing.selectKey !== selectKey)) {
+        chart.removeIndicator({ id: existing.kcId });
+        renderedIndMapRef.current.delete(inst.id);
+      }
+
+      const current = renderedIndMapRef.current.get(inst.id);
+      if (current) {
         chart.overrideIndicator({
-          id: existingKcId,
+          id: current.kcId,
           name: reg.kcName,
           calcParams,
+          ...(extendData ? { extendData } : {}),
           ...(styles ? { styles } : {}),
         });
       } else {
@@ -658,14 +755,19 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           {
             id: `ind_${inst.id}`,
             name: reg.kcName,
-            paneId: inst.panel === "price" ? "candle_pane" : `pane_${inst.id}`,
+            paneId: targetPaneId,
             calcParams,
+            ...(extendData ? { extendData } : {}),
             ...(styles ? { styles } : {}),
           },
           true
         );
         if (createdId) {
-          renderedIndMapRef.current.set(inst.id, createdId);
+          renderedIndMapRef.current.set(inst.id, {
+            kcId: createdId,
+            paneId: targetPaneId,
+            selectKey,
+          });
         }
       }
     }
