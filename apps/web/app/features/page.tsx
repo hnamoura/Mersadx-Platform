@@ -9,9 +9,9 @@ const FEATURES = [
     titleAr: "الرسم البياني المتقدم وإعدادات المظهر",
     titleEn: "Advanced Charting & Appearance",
     descAr:
-      "KLineChart v10 مع شموع مخصصة الألوان، شبكات، علامة مائية، شاشات مقسمة 4x، ونافذة بيانات مع تصدير CSV.",
+      "KLineChart v10 بـ 8 أنواع شارت (تشمل خط الأساس والمتدرج)، تخطيطات محفوظة، ملء شاشة، مقارنة عبر الأصول، ونافذة بيانات CSV.",
     descEn:
-      "KLineChart v10 with custom candle colors, grid styles, watermark, 4x split layouts, and Data Window + CSV export.",
+      "KLineChart v10 with 8 chart types (incl. Baseline & Step-Line), Saved Workspace Layouts, Clean Fullscreen, cross-asset compare, and CSV Data Window.",
   },
   {
     icon: "🧮",
@@ -29,12 +29,12 @@ const FEATURES = [
   },
   {
     icon: "🛠️",
-    titleAr: "40 مؤشراً وقوالب + محرر مرصاد",
-    titleEn: "40 Indicators, Templates & MersadScript",
+    titleAr: "41 مؤشراً وقوالب + محرر مرصاد",
+    titleEn: "41 Indicators, Templates & MersadScript",
     descAr:
-      "6 تصنيفات بـ 40 مؤشراً (تشمل Delta الفعلي وSAR وأنماط الشموع) وقوالب جاهزة ومحرر MersadScript + Pro JS WASM.",
+      "6 تصنيفات بـ 41 مؤشراً (مع نطاق 70/30 على RSI ونقاط ارتكاز قمم/قيعان)، مسودات تلقائية بـ Ctrl+/، وإعادة مع التداول الورقي.",
     descEn:
-      "40 indicators across 6 categories (real volume delta, SAR, candlestick tags), saved templates, and MersadScript + QuickJS WASM.",
+      "41 indicators across 6 categories (RSI 70/30 bands, Pivot HL, real delta), auto-saved script drafts with Ctrl+/, and Replay Paper Trading.",
   },
   {
     icon: "✍️",
@@ -49,8 +49,8 @@ const FEATURES = [
     icon: "🔄",
     titleAr: "العقود الدائمة، المحفظة، والتنبيهات",
     titleEn: "Perp Data, Portfolio & Smart Alerts",
-    descAr: "تمويل وعقود Binance Futures، محفظة ربح وخسارة، جلسات الأسواق العالمية، وتنبيهات بالمسافة % والاختراق.",
-    descEn: "Live Binance Futures funding & OI, live portfolio PnL tracker, global session lights, and %-offset/crossing alerts.",
+    descAr: "قوائم مراقبة متعددة وتصدير TXT/CSV، هيمنة BTC.D، أخبار الأسواق، عقود باينانس، محفظة وجلسات تداول.",
+    descEn: "Multi-watchlists with TXT/CSV import-export, BTC.D global dominance, market news headlines, futures OI/funding & portfolio PnL.",
   },
 ];
 

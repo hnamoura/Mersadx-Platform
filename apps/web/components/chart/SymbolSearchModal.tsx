@@ -15,6 +15,8 @@ export const SymbolSearchModal: React.FC = () => {
   const {
     symbolSearchOpen,
     setSymbolSearchOpen,
+    symbolSearchPrefill,
+    setSymbolSearchPrefill,
     setSymbol,
     symbol,
     watchlist,
@@ -29,8 +31,11 @@ export const SymbolSearchModal: React.FC = () => {
   React.useEffect(() => {
     if (!symbolSearchOpen) {
       setQuery("");
+      if (symbolSearchPrefill) setSymbolSearchPrefill("");
+    } else if (symbolSearchPrefill) {
+      setQuery(symbolSearchPrefill);
     }
-  }, [symbolSearchOpen]);
+  }, [symbolSearchOpen, symbolSearchPrefill, setSymbolSearchPrefill]);
 
   const tickerMap = React.useMemo(() => {
     const m = new Map<string, { price: number; pct: number; quoteVol: number }>();

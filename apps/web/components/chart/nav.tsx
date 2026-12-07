@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { useChartStore, type PriceScaleMode } from "@/lib/store";
+import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { INDICATOR_DEFS, getIndicatorName } from "@/lib/indicators";
 import {
@@ -17,6 +17,7 @@ import {
   Sun,
   Moon,
   Play,
+  Calendar,
   X,
 } from "lucide-react";
 
@@ -177,6 +178,8 @@ export const FoldChip: React.FC = () => {
   );
 };
 
+const COMPARE_SUGGESTIONS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "EURUSD=X", "GC=F", "^GSPC"];
+
 export const CompareBar: React.FC<{
   symbols: string[];
   onAdd: (symbol: string) => void;
@@ -187,8 +190,8 @@ export const CompareBar: React.FC<{
   const [expanded, setExpanded] = React.useState(false);
   const [newSymbol, setNewSymbol] = React.useState("");
 
-  const handleAdd = () => {
-    const s = newSymbol.trim().toUpperCase();
+  const handleAdd = (candidate?: string) => {
+    const s = (candidate ?? newSymbol).trim().toUpperCase();
     if (s && !symbols.includes(s)) {
       onAdd(s);
       setNewSymbol("");
@@ -197,7 +200,7 @@ export const CompareBar: React.FC<{
   };
 
   return (
-    <div className="absolute top-2 end-2 flex items-center gap-1 z-20">
+    <div className="absolute top-2 end-2 flex flex-col items-end gap-1 z-20">
       <div className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-md">
         <span>{tx("مقارنة", "Compare")}</span>
         {symbols.map((s) => (
@@ -231,12 +234,20 @@ export const CompareBar: React.FC<{
               aria-label={tx("إضافة رمز مقارنة", "Add compare symbol")}
             />
             <button
-              onClick={handleAdd}
+              onClick={() => handleAdd()}
               className="w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
               title={tx("إضافة", "Add")}
               aria-label={tx("إضافة", "Add")}
             >
               <Plus className="w-3 h-3" />
+            </button>
+            <button
+              onClick={() => setExpanded(false)}
+              className="w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-down"
+              title={tx("إغلاق", "Close")}
+              aria-label={tx("إغلاق", "Close")}
+            >
+              <X className="w-3 h-3" />
             </button>
           </div>
         )}
@@ -254,6 +265,20 @@ export const CompareBar: React.FC<{
           <span className="text-[10px] text-muted">{tx("الحد الأقصى", "Max")}</span>
         )}
       </div>
+      {expanded && symbols.length < (maxSymbols || 3) && (
+        <div className="flex flex-wrap items-center gap-1 max-w-xs px-2 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg">
+          {COMPARE_SUGGESTIONS.filter((s) => !symbols.includes(s)).map((s) => (
+            <button
+              key={s}
+              type="button"
+              onClick={() => handleAdd(s)}
+              className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-[10px] font-mono text-text hover:border-accent"
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 };
@@ -276,6 +301,8 @@ export const ChartSettingsGear: React.FC = () => {
     setWatermarkVisible,
     countdownVisible,
     setCountdownVisible,
+    prevCloseVisible,
+    setPrevCloseVisible,
     legendVisible,
     setLegendVisible,
     priceScaleMode,
@@ -363,6 +390,15 @@ export const ChartSettingsGear: React.FC = () => {
             </span>
           </button>
           <button
+            onClick={() => setPrevCloseVisible(!prevCloseVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("خط إغلاق الأمس", "Prev Day Close")}</span>
+            <span className={prevCloseVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {prevCloseVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <button
             onClick={() => setLegendVisible(!legendVisible)}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
           >
@@ -371,18 +407,31 @@ export const ChartSettingsGear: React.FC = () => {
               {legendVisible ? tx("ظاهر", "On") : tx("مخفي", "Off")}
             </span>
           </button>
-          <div className="flex items-center justify-between px-2 py-1 text-text">
+          <div className="flex items-center justify-between px-2 py-1 text-text gap-1">
             <span>{tx("مقياس السعر", "Price Scale")}</span>
-            <select
-              value={priceScaleMode}
-              onChange={(e) => setPriceScaleMode(e.target.value as PriceScaleMode)}
-              aria-label={tx("مقياس السعر", "Price scale mode")}
-              className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] text-text outline-none"
-            >
-              <option value="normal">{tx("عادي", "Normal")}</option>
-              <option value="logarithm">{tx("لوغاريتمي", "Log")}</option>
-              <option value="percentage">{tx("نسبة %", "Percent")}</option>
-            </select>
+            <div className="flex items-center gap-1" role="group" aria-label={tx("مقياس السعر", "Price scale mode")}>
+              {(
+                [
+                  { mode: "normal", ar: "عادي", en: "Norm" },
+                  { mode: "logarithm", ar: "لوغاريتمي", en: "Log" },
+                  { mode: "percentage", ar: "نسبة %", en: "%" },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.mode}
+                  type="button"
+                  onClick={() => setPriceScaleMode(item.mode)}
+                  aria-pressed={priceScaleMode === item.mode}
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+                    priceScaleMode === item.mode
+                      ? "bg-accent border-accent text-white"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                >
+                  {tx(item.ar, item.en)}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="flex items-center justify-between px-2 py-1 text-text">
             <span>{tx("ألوان الشموع", "Candles")}</span>
@@ -465,6 +514,68 @@ export const ChartSettingsGear: React.FC = () => {
       >
         <Settings className="w-4 h-4" />
       </button>
+    </div>
+  );
+};
+
+const DATE_RANGES: Array<{ label: string; days: number }> = [
+  { label: "1D", days: 1 },
+  { label: "5D", days: 5 },
+  { label: "1M", days: 30 },
+  { label: "3M", days: 90 },
+  { label: "6M", days: 180 },
+  { label: "YTD", days: -2 },
+  { label: "1Y", days: 365 },
+  { label: "ALL", days: 0 },
+];
+
+export const DateRangeBar: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpenGoToDate }) => {
+  const { chartActionsRef } = useChartStore();
+  const { tx } = useLocale();
+  const [activeLabel, setActiveLabel] = React.useState<string | null>(null);
+
+  const applyRange = (label: string, days: number) => {
+    setActiveLabel(label);
+    let effectiveDays = days;
+    if (days === -2) {
+      const now = new Date();
+      const jan1 = Date.UTC(now.getUTCFullYear(), 0, 1);
+      effectiveDays = Math.max(1, Math.ceil((Date.now() - jan1) / 86_400_000));
+    }
+    chartActionsRef.current?.zoomToRangeDays?.(effectiveDays);
+  };
+
+  return (
+    <div
+      className="hidden lg:flex items-center gap-0.5 absolute bottom-2 left-1/2 -translate-x-1/2 z-20 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-[10px] text-muted shadow-md"
+      aria-label={tx("نطاق التاريخ السريع", "Quick date range")}
+    >
+      {DATE_RANGES.map((r) => (
+        <button
+          key={r.label}
+          type="button"
+          onClick={() => applyRange(r.label, r.days)}
+          className={`px-1.5 py-0.5 rounded font-mono transition-colors ${
+            activeLabel === r.label
+              ? "bg-accent text-white"
+              : "hover:text-text hover:bg-surface"
+          }`}
+        >
+          {r.label}
+        </button>
+      ))}
+      {onOpenGoToDate && (
+        <button
+          type="button"
+          onClick={onOpenGoToDate}
+          className="ms-1 ps-1.5 border-s border-border flex items-center gap-1 px-1.5 py-0.5 rounded hover:text-text hover:bg-surface"
+          title={tx("الانتقال إلى تاريخ (Alt+G)", "Go to date (Alt+G)")}
+          aria-label={tx("الانتقال إلى تاريخ", "Go to date")}
+        >
+          <Calendar className="w-3 h-3" />
+          <span className="font-mono">{tx("تاريخ", "Date")}</span>
+        </button>
+      )}
     </div>
   );
 };

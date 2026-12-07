@@ -18,6 +18,8 @@ const SHORTCUT_ITEMS: Array<{ keys: string; ar: string; en: string }> = [
   { keys: "Alt + L / Alt + P", ar: "تبديل المقياس اللوغاريتمي / النسبة %", en: "Toggle Log / Percent Scale" },
   { keys: "Alt + W", ar: "إضافة الرمز لقائمة المراقبة", en: "Add Symbol to Watchlist" },
   { keys: "Alt + S", ar: "حفظ صورة الرسم البياني", en: "Export Chart Snapshot" },
+  { keys: "Alt + G", ar: "الانتقال إلى تاريخ محدد", en: "Go to Date" },
+  { keys: "Just Type", ar: "كتابة رمز للبحث أو رقم للإطار الزمني", en: "Type Symbol or Timeframe" },
   { keys: "Ctrl + Alt + H", ar: "إخفاء / إظهار الرسومات", en: "Hide / Show All Drawings" },
   { keys: "Ctrl + Z / Y", ar: "تراجع / إعادة الرسم", en: "Undo / Redo Drawing" },
   { keys: "Delete", ar: "حذف الرسم المحدد", en: "Delete Selected Drawing" },
@@ -58,7 +60,7 @@ export const ShortcutsModal: React.FC = () => {
             <X className="w-4 h-4" />
           </button>
         </header>
-        <div className="p-4 divide-y divide-border/60">
+        <div className="p-4 divide-y divide-border/60 max-h-[75vh] overflow-y-auto">
           {SHORTCUT_ITEMS.map((item) => (
             <div key={item.keys} className="py-2 flex items-center justify-between text-xs gap-4">
               <span className="text-text">{tx(item.ar, item.en)}</span>

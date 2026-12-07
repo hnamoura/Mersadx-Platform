@@ -5,6 +5,26 @@ import { useLocale } from "@/lib/locale";
 
 const RELEASES = [
   {
+    version: "v0.5.0",
+    date: "2026-12-07",
+    titleAr: "المرحلة 5 — محاذاة التوقيت والمقارنة، التخطيطات المحفوظة، والتداول الورقي",
+    titleEn: "Phase 5 — Multi-Market Time Sync, Saved Layouts, Date Navigation & Replay Paper Trading",
+    highlightsAr: [
+      "تطبيع توقيت أصول الفوركس والأسهم والمعادن إلى مللي ثانية ومواءمة المقارنة عبر الأصول، مع تقييم فوري لمدخلات السكربت",
+      "تثبيت 3 أطر زمنية، شريط النطاق السريع (1D..ALL)، الانتقال لتاريخ (Alt+G)، الكتابة السريعة، ونافذة السعر العائم",
+      "نوعا شارت خط الأساس والخط المتدرج، نطاق RSI 70/30، نقاط ارتكاز القمم/القيعان (41 مؤشراً)، وتخطيطات مساحة العمل",
+      "محاكي التداول الورقي داخل الإعادة مع حفظ التقدم لـ 30 يوماً واختيار تاريخ عشوائي ووضع التركيز الكامل",
+      "قوائم مراقبة متعددة مع استيراد/تصدير، حفظ المسودة و Ctrl+/ في المحرر، وهيمنة BTC.D وأخبار الأسواق",
+    ],
+    highlightsEn: [
+      "Normalized delayed forex/stocks/metals candles to epoch ms, added cross-asset compare bar matching, live custom script input re-evaluation, and reactive footer source/connection state",
+      "Header live price pill, pinned favorite timeframes, Date Range strip (1D..ALL), Go to Date (Alt+G), Just-Type jumping, Floating Price PiP, and cursor-price context menu",
+      "Added Baseline and Step-Line chart types, RSI 70/30 bands, Pivot Points High/Low (41 indicators), Named Workspace Layouts, and Clean Fullscreen mode",
+      "Upgraded Replay with 30-day progress memory, Random Bar jump, and interactive Paper Trading simulator (balance, open/realized PnL, win rate)",
+      "Multi-watchlists with TXT/CSV import/export, Script Editor draft auto-save & Ctrl+/ comments, BTC.D global market cap stats, and Market Headlines feed",
+    ],
+  },
+  {
     version: "v0.4.0",
     date: "2026-12-07",
     titleAr: "المرحلة 4 — محرك السكربت الدقيق، نافذة البيانات، المحفظة، وجلسات السوق",

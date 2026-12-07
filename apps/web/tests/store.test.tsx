@@ -86,6 +86,16 @@ function Consumer() {
       <span data-testid="grid-style">{store.gridStyle}</span>
       <span data-testid="watermark">{String(store.watermarkVisible)}</span>
       <button
+        data-testid="save-layout"
+        onClick={() => store.saveWorkspaceLayout("Scalp Setup")}
+      />
+      <span data-testid="layouts-count">{store.savedLayouts.length}</span>
+      <button
+        data-testid="toggle-zen"
+        onClick={() => store.setZenMode(!store.zenMode)}
+      />
+      <span data-testid="zen-mode">{String(store.zenMode)}</span>
+      <button
         data-testid="add-cross-alert"
         onClick={() => store.addAlert({ symbol: "BTCUSDT", condition: "cross", value: 50000, active: true })}
       />
@@ -121,9 +131,23 @@ describe("ChartStore", () => {
   });
 
   it("has 41 indicator definitions across 6 categories", () => {
-    expect(INDICATOR_DEFS.length).toBe(40);
+    expect(INDICATOR_DEFS.length).toBe(41);
     const cats = new Set(INDICATOR_DEFS.map((d) => d.category));
     expect(cats.size).toBe(6);
+  });
+
+  it("saves workspace layouts and toggles zen mode", () => {
+    const { getByTestId } = render(
+      <TestWrapper>
+        <Consumer />
+      </TestWrapper>
+    );
+    expect(getByTestId("layouts-count").textContent).toBe("0");
+    fireEvent.click(getByTestId("save-layout"));
+    expect(getByTestId("layouts-count").textContent).toBe("1");
+    expect(getByTestId("zen-mode").textContent).toBe("false");
+    fireEvent.click(getByTestId("toggle-zen"));
+    expect(getByTestId("zen-mode").textContent).toBe("true");
   });
 
   it("adds and removes indicators", () => {

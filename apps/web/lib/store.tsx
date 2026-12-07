@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { INDICATOR_DEFS } from "@/lib/indicators";
-import type { TickerView } from "@mersadx/shared";
+import { isDelayedSymbol, type TickerView } from "@mersadx/shared";
 import {
   getSupabaseClient,
   isSupabaseConfigured,
@@ -18,11 +18,12 @@ import type { EvalResult } from "@/lib/scripting/mersadscript/evaluator";
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
-export type ChartType = "candles" | "hollow-candles" | "ohlc" | "area" | "line" | "heikin-ashi";
+export type ChartType = "candles" | "hollow-candles" | "ohlc" | "area" | "line" | "heikin-ashi" | "baseline" | "step-line";
 export type Timeframe = "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "6h" | "8h" | "12h" | "1d" | "3d" | "1w" | "1M";
 export type SplitLayout = "1x1" | "1x2" | "2x1" | "2x2";
 export type AISchool = "smc" | "ict" | "sr" | "fibonacci";
 export type PriceScaleMode = "normal" | "percentage" | "logarithm";
+export type ConnectionStatus = "live" | "delayed" | "reconnecting";
 
 export const TIER_LIMITS: Record<
   string,
@@ -151,6 +152,12 @@ export interface WatchlistItem {
   order: number;
 }
 
+export interface NamedWatchlist {
+  id: string;
+  name: string;
+  symbols: WatchlistItem[];
+}
+
 export interface AIZone {
   type: string;
   label: string;
@@ -159,6 +166,18 @@ export interface AIZone {
   time_start: number;
   time_end: number;
   color: string;
+}
+
+export interface WorkspaceLayout {
+  id: string;
+  name: string;
+  symbol: string;
+  timeframe: Timeframe;
+  chartType: ChartType;
+  splitLayout: SplitLayout;
+  activeIndicators: ActiveIndicator[];
+  compareSymbols: string[];
+  updatedAt: number;
 }
 
 export interface ChartSnapshot {
@@ -176,6 +195,9 @@ export interface ChartControllerActions {
   resetView: () => void;
   exportImage: () => void;
   clearOverlays: () => void;
+  scrollToTimestamp?: (timestampMs: number) => void;
+  zoomToRangeDays?: (days: number) => void;
+  getReplayState?: () => { totalBars: number; currentPrice?: number };
   getSnapshot?: () => ChartSnapshot | null;
 }
 
@@ -211,10 +233,20 @@ export interface ChartState {
   setWatermarkVisible: (visible: boolean) => void;
   countdownVisible: boolean;
   setCountdownVisible: (visible: boolean) => void;
+  prevCloseVisible: boolean;
+  setPrevCloseVisible: (visible: boolean) => void;
+  pinnedTimeframes: Timeframe[];
+  togglePinnedTimeframe: (tf: Timeframe) => void;
   drawingRailCollapsed: boolean;
   setDrawingRailCollapsed: (collapsed: boolean) => void;
   stayInDrawingMode: boolean;
   setStayInDrawingMode: (stay: boolean) => void;
+  zenMode: boolean;
+  setZenMode: (zen: boolean) => void;
+  savedLayouts: WorkspaceLayout[];
+  saveWorkspaceLayout: (name: string) => void;
+  loadWorkspaceLayout: (id: string) => void;
+  deleteWorkspaceLayout: (id: string) => void;
   resetChartSettings: () => void;
   applyIndicatorTemplate: (items: Array<Omit<ActiveIndicator, "id">>) => void;
 
@@ -278,6 +310,13 @@ export interface ChartState {
 
   // watchlist
   watchlist: WatchlistItem[];
+  watchlists: NamedWatchlist[];
+  activeWatchlistId: string;
+  setActiveWatchlistId: (id: string) => void;
+  createWatchlist: (name: string) => void;
+  renameWatchlist: (id: string, name: string) => void;
+  deleteWatchlist: (id: string) => void;
+  importWatchlistSymbols: (symbols: string[]) => void;
   addToWatchlist: (symbol: string) => void;
   removeFromWatchlist: (symbol: string) => void;
   reorderWatchlist: (symbols: string[]) => void;
@@ -293,6 +332,8 @@ export interface ChartState {
   setIndicatorsModalOpen: (open: boolean) => void;
   symbolSearchOpen: boolean;
   setSymbolSearchOpen: (open: boolean) => void;
+  symbolSearchPrefill: string;
+  setSymbolSearchPrefill: (q: string) => void;
   authModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
   shortcutsModalOpen: boolean;
@@ -344,6 +385,10 @@ export interface ChartState {
   toggleAlert: (id: string) => void;
   updateAlert: (id: string, partial: Partial<Alert>) => void;
   checkAlerts: (tickers: Record<string, TickerView>) => void;
+
+  // connection state
+  connectionStatus: ConnectionStatus;
+  setConnectionStatus: (status: ConnectionStatus) => void;
 
   // chart instance controller
   chartActionsRef: React.MutableRefObject<ChartControllerActions | null>;
@@ -420,8 +465,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [crosshairVisible, setCrosshairVisible] = React.useState(true);
   const [watermarkVisible, setWatermarkVisible] = React.useState(true);
   const [countdownVisible, setCountdownVisible] = React.useState(true);
+  const [prevCloseVisible, setPrevCloseVisible] = React.useState(true);
+  const [pinnedTimeframes, setPinnedTimeframes] = React.useState<Timeframe[]>(["15m", "1h", "4h"]);
   const [drawingRailCollapsed, setDrawingRailCollapsed] = React.useState(false);
   const [stayInDrawingMode, setStayInDrawingMode] = React.useState(false);
+  const [zenMode, setZenMode] = React.useState(false);
+  const [savedLayouts, setSavedLayouts] = React.useState<WorkspaceLayout[]>([]);
   const prevAlertPriceRef = React.useRef<Record<string, number>>({});
   const [customScripts, setCustomScripts] = React.useState<CustomChartScript[]>([]);
 
@@ -441,12 +490,35 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [replaySpeed, setReplaySpeed] = React.useState<1 | 2 | 5>(1);
 
   // watchlist
-  const [watchlist, setWatchlist] = React.useState<WatchlistItem[]>([
+  const DEFAULT_WATCHLIST_ITEMS: WatchlistItem[] = [
     { symbol: "BTCUSDT", order: 0 },
     { symbol: "ETHUSDT", order: 1 },
     { symbol: "SOLUSDT", order: 2 },
     { symbol: "BNBUSDT", order: 3 },
+  ];
+  const [watchlists, setWatchlists] = React.useState<NamedWatchlist[]>([
+    { id: "default", name: "Main", symbols: DEFAULT_WATCHLIST_ITEMS },
   ]);
+  const [activeWatchlistId, setActiveWatchlistId] = React.useState("default");
+  const watchlist = React.useMemo(
+    () => watchlists.find((w) => w.id === activeWatchlistId)?.symbols ?? watchlists[0]?.symbols ?? [],
+    [watchlists, activeWatchlistId]
+  );
+  const setWatchlist = React.useCallback(
+    (updater: WatchlistItem[] | ((prev: WatchlistItem[]) => WatchlistItem[])) => {
+      setWatchlists((prevLists) => {
+        const targetId = prevLists.some((l) => l.id === activeWatchlistId)
+          ? activeWatchlistId
+          : prevLists[0]?.id ?? "default";
+        return prevLists.map((l) => {
+          if (l.id !== targetId) return l;
+          const nextSyms = typeof updater === "function" ? updater(l.symbols) : updater;
+          return { ...l, symbols: nextSyms };
+        });
+      });
+    },
+    [activeWatchlistId]
+  );
 
   // compare symbols
   const [compareSymbols, setCompareSymbolsState] = React.useState<string[]>([]);
@@ -471,10 +543,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [aiAnalysisLoading, setAIAnalysisLoadingState] = React.useState(false);
   const [aiBannerVisible, setAIBannerVisible] = React.useState(true);
   const [aiHistory, setAIHistory] = React.useState<AIAnalysis[]>([]);
+  const [connectionStatus, setConnectionStatus] = React.useState<ConnectionStatus>("live");
 
   // modals
   const [indicatorsModalOpen, setIndicatorsModalOpenState] = React.useState(false);
   const [symbolSearchOpen, setSymbolSearchOpenState] = React.useState(false);
+  const [symbolSearchPrefill, setSymbolSearchPrefill] = React.useState("");
   const [authModalOpen, setAuthModalOpenState] = React.useState(false);
   const [shortcutsModalOpen, setShortcutsModalOpenState] = React.useState(false);
   const [scriptEditorOpen, setScriptEditorOpenState] = React.useState(false);
@@ -485,6 +559,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [selectedIndicator, setSelectedIndicatorState] = React.useState<IndicatorDef | null>(null);
 
   const chartActionsRef = React.useRef<ChartControllerActions | null>(null);
+
+  const setWatchlistRef = React.useRef(setWatchlist);
+  setWatchlistRef.current = setWatchlist;
 
   // Hydrate local settings from localStorage (client only)
   React.useEffect(() => {
@@ -528,6 +605,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof p.crosshairVisible === "boolean") setCrosshairVisible(p.crosshairVisible);
         if (typeof p.watermarkVisible === "boolean") setWatermarkVisible(p.watermarkVisible);
         if (typeof p.countdownVisible === "boolean") setCountdownVisible(p.countdownVisible);
+        if (typeof p.prevCloseVisible === "boolean") setPrevCloseVisible(p.prevCloseVisible);
+        if (Array.isArray(p.pinnedTimeframes)) setPinnedTimeframes(p.pinnedTimeframes.slice(0, 3));
         if (typeof p.drawingRailCollapsed === "boolean") setDrawingRailCollapsed(p.drawingRailCollapsed);
         if (typeof p.stayInDrawingMode === "boolean") setStayInDrawingMode(p.stayInDrawingMode);
       }
@@ -548,14 +627,37 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       // ignore
     }
     try {
-      const raw = localStorage.getItem("mersadx:watchlist");
-      if (raw) setWatchlist(JSON.parse(raw));
+      const rawLists = localStorage.getItem("mersadx:watchlists");
+      if (rawLists) {
+        const parsed = JSON.parse(rawLists);
+        if (Array.isArray(parsed?.lists) && parsed.lists.length > 0) {
+          setWatchlists(parsed.lists);
+          if (typeof parsed.activeId === "string") setActiveWatchlistId(parsed.activeId);
+        }
+      } else {
+        const raw = localStorage.getItem("mersadx:watchlist");
+        if (raw) {
+          const items = JSON.parse(raw);
+          if (Array.isArray(items)) {
+            setWatchlists([{ id: "default", name: "Main", symbols: items }]);
+          }
+        }
+      }
     } catch {
       // ignore
     }
     try {
       const raw = localStorage.getItem("mersadx:alerts");
       if (raw) setAlerts(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+    try {
+      const raw = localStorage.getItem("mersadx:layouts");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setSavedLayouts(parsed.slice(0, 20));
+      }
     } catch {
       // ignore
     }
@@ -630,6 +732,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           crosshairVisible,
           watermarkVisible,
           countdownVisible,
+          prevCloseVisible,
+          pinnedTimeframes,
           drawingRailCollapsed,
           stayInDrawingMode,
         })
@@ -649,6 +753,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     crosshairVisible,
     watermarkVisible,
     countdownVisible,
+    prevCloseVisible,
+    pinnedTimeframes,
     drawingRailCollapsed,
     stayInDrawingMode,
   ]);
@@ -657,10 +763,57 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     if (typeof window === "undefined") return;
     try {
       localStorage.setItem("mersadx:watchlist", JSON.stringify(watchlist));
+      localStorage.setItem(
+        "mersadx:watchlists",
+        JSON.stringify({ activeId: activeWatchlistId, lists: watchlists })
+      );
     } catch {
       // ignore
     }
-  }, [watchlist]);
+  }, [watchlist, watchlists, activeWatchlistId]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:layouts", JSON.stringify(savedLayouts));
+    } catch {
+      // ignore
+    }
+  }, [savedLayouts]);
+
+  // Persist replay progress per (symbol, timeframe) for 30 days
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = localStorage.getItem("mersadx:replay");
+      const store = raw ? JSON.parse(raw) : {};
+      const entry = store[`${symbol}:${timeframe}`];
+      const maxAge = 30 * 86_400_000;
+      if (entry && typeof entry.count === "number" && Date.now() - (entry.updatedAt ?? 0) <= maxAge) {
+        setReplayVisibleCount(Math.max(10, entry.count));
+      } else {
+        setReplayVisibleCount(50);
+      }
+    } catch {
+      // ignore
+    }
+  }, [symbol, timeframe]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined" || !replayMode) return;
+    try {
+      const raw = localStorage.getItem("mersadx:replay");
+      const store = raw ? JSON.parse(raw) : {};
+      const cutoff = Date.now() - 30 * 86_400_000;
+      for (const k of Object.keys(store)) {
+        if ((store[k]?.updatedAt ?? 0) < cutoff) delete store[k];
+      }
+      store[`${symbol}:${timeframe}`] = { count: replayVisibleCount, updatedAt: Date.now() };
+      localStorage.setItem("mersadx:replay", JSON.stringify(store));
+    } catch {
+      // ignore
+    }
+  }, [replayMode, replayVisibleCount, symbol, timeframe]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -727,7 +880,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       if (ws) {
         workspaceIdRef.current = ws.id;
         if (Array.isArray(ws.watchlist_json) && ws.watchlist_json.length > 0) {
-          setWatchlist(ws.watchlist_json.map((s, order) => ({ symbol: s, order })));
+          setWatchlistRef.current(ws.watchlist_json.map((s, order) => ({ symbol: s, order })));
         }
         if (ws.layout_mode && ["1x1", "1x2", "2x1", "2x2"].includes(ws.layout_mode)) {
           setSplitLayoutState(ws.layout_mode as SplitLayout);
@@ -930,10 +1083,57 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setWatermarkVisible,
       countdownVisible,
       setCountdownVisible,
+      prevCloseVisible,
+      setPrevCloseVisible,
+      pinnedTimeframes,
+      togglePinnedTimeframe: (tf) => {
+        setPinnedTimeframes((prev) => {
+          if (prev.includes(tf)) return prev.filter((item) => item !== tf);
+          const next = [...prev, tf];
+          return next.slice(-3);
+        });
+      },
       drawingRailCollapsed,
       setDrawingRailCollapsed,
       stayInDrawingMode,
       setStayInDrawingMode,
+      zenMode,
+      setZenMode,
+      savedLayouts,
+      saveWorkspaceLayout: (name) => {
+        const clean = name.trim();
+        if (!clean) return;
+        const entry: WorkspaceLayout = {
+          id: `lay-${Date.now()}`,
+          name: clean,
+          symbol,
+          timeframe,
+          chartType,
+          splitLayout,
+          activeIndicators,
+          compareSymbols,
+          updatedAt: Date.now(),
+        };
+        setSavedLayouts((prev) => [entry, ...prev.filter((l) => l.name !== clean)].slice(0, 20));
+      },
+      loadWorkspaceLayout: (id) => {
+        const found = savedLayouts.find((l) => l.id === id);
+        if (!found) return;
+        setSymbolState(found.symbol);
+        setTimeframeState(found.timeframe);
+        setChartTypeState(found.chartType);
+        setSplitLayoutState(found.splitLayout);
+        setActiveIndicators(
+          found.activeIndicators.map((ind, idx) => ({
+            ...ind,
+            id: `${ind.defId}-lay-${Date.now()}-${idx}`,
+          }))
+        );
+        setCompareSymbolsState(found.compareSymbols.slice(0, 3));
+      },
+      deleteWorkspaceLayout: (id) => {
+        setSavedLayouts((prev) => prev.filter((l) => l.id !== id));
+      },
       resetChartSettings: () => {
         setCandleUpColor(null);
         setCandleDownColor(null);
@@ -943,6 +1143,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setCrosshairVisible(true);
         setWatermarkVisible(true);
         setCountdownVisible(true);
+        setPrevCloseVisible(true);
         setLegendVisible(true);
         setPriceScaleMode("normal");
       },
@@ -1298,7 +1499,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       replayMode,
       setReplayMode: (active) => {
         setReplayMode(active);
-        if (!active) setReplayPlaying(false);
+        if (!active) {
+          setReplayPlaying(false);
+          setConnectionStatus(isDelayedSymbol(symbol) ? "delayed" : "live");
+        }
       },
       replayVisibleCount,
       setReplayVisibleCount,
@@ -1308,6 +1512,52 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setReplaySpeed,
 
       watchlist,
+      watchlists,
+      activeWatchlistId,
+      setActiveWatchlistId: (id) => {
+        if (watchlists.some((w) => w.id === id)) setActiveWatchlistId(id);
+      },
+      createWatchlist: (name) => {
+        const clean = name.trim();
+        if (!clean) return;
+        const id = `wl-${Date.now()}`;
+        setWatchlists((prev) => [
+          ...prev,
+          { id, name: clean, symbols: [{ symbol, order: 0 }] },
+        ]);
+        setActiveWatchlistId(id);
+      },
+      renameWatchlist: (id, name) => {
+        const clean = name.trim();
+        if (!clean) return;
+        setWatchlists((prev) => prev.map((w) => (w.id === id ? { ...w, name: clean } : w)));
+      },
+      deleteWatchlist: (id) => {
+        if (watchlists.length <= 1) return;
+        const remaining = watchlists.filter((w) => w.id !== id);
+        setWatchlists(remaining);
+        if (activeWatchlistId === id && remaining[0]) {
+          setActiveWatchlistId(remaining[0].id);
+        }
+      },
+      importWatchlistSymbols: (symbols) => {
+        const cleaned = Array.from(
+          new Set(
+            symbols
+              .map((s) => s.trim().toUpperCase())
+              .filter((s) => s.length > 0 && s.length <= 24)
+          )
+        );
+        if (cleaned.length === 0) return;
+        setWatchlist((prev) => {
+          const existing = new Set(prev.map((w) => w.symbol));
+          const merged = [...prev];
+          for (const s of cleaned) {
+            if (!existing.has(s)) merged.push({ symbol: s, order: merged.length });
+          }
+          return merged;
+        });
+      },
       addToWatchlist: (sym) => {
         const clean = sym.trim().toUpperCase();
         if (!clean || watchlist.some((w) => w.symbol === clean)) return;
@@ -1535,6 +1785,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setIndicatorsModalOpen: setIndicatorsModalOpenState,
       symbolSearchOpen,
       setSymbolSearchOpen: setSymbolSearchOpenState,
+      symbolSearchPrefill,
+      setSymbolSearchPrefill,
       authModalOpen,
       setAuthModalOpen: setAuthModalOpenState,
       shortcutsModalOpen,
@@ -1551,6 +1803,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setIndicatorCategory: setIndicatorCategoryState,
       selectedIndicator,
       setSelectedIndicator: setSelectedIndicatorState,
+      connectionStatus,
+      setConnectionStatus,
       chartActionsRef,
     }),
     [
@@ -1574,8 +1828,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       crosshairVisible,
       watermarkVisible,
       countdownVisible,
+      prevCloseVisible,
+      pinnedTimeframes,
       drawingRailCollapsed,
       stayInDrawingMode,
+      zenMode,
+      savedLayouts,
       customScripts,
       drawings,
       drawingsVisible,
@@ -1587,6 +1845,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       replayPlaying,
       replaySpeed,
       watchlist,
+      setWatchlist,
+      watchlists,
+      activeWatchlistId,
       compareSymbols,
       indicatorsModalOpen,
       indicatorView,
@@ -1596,6 +1857,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       alerts,
       alertsModalOpen,
       symbolSearchOpen,
+      symbolSearchPrefill,
       authModalOpen,
       shortcutsModalOpen,
       scriptEditorOpen,
@@ -1616,6 +1878,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       refreshAIHistory,
       undoStack,
       redoStack,
+      connectionStatus,
     ]
   );
 

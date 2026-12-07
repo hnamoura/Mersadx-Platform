@@ -15,7 +15,7 @@ import { DrawingRail } from "@/components/chart/DrawingRail";
 import { ScriptEditor } from "@/components/scripting/ScriptEditor";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { ShortcutsModal } from "@/components/chart/ShortcutsModal";
-import { fetchMarketQuotes } from "@/lib/market-data";
+import { fetchMarketQuotes, fetchMarketNews, type MarketNewsArticle } from "@/lib/market-data";
 import {
   Sun,
   Moon,
@@ -44,6 +44,13 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  Star,
+  PictureInPicture2,
+  Bookmark,
+  Maximize2,
+  Minimize2,
+  Upload,
+  Newspaper,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
@@ -55,6 +62,7 @@ import {
 interface TopBarProps {
   onAIAnalysis?: () => void;
   onExportImage?: () => void;
+  onFloatingPrice?: () => void;
   watchlistMobileOpen?: boolean;
   onToggleMobileWatchlist?: () => void;
 }
@@ -66,6 +74,8 @@ const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
   area: { ar: "مساحة", en: "Area" },
   line: { ar: "خط", en: "Line" },
   "heikin-ashi": { ar: "هايكن آشي", en: "Heikin Ashi" },
+  baseline: { ar: "خط الأساس", en: "Baseline" },
+  "step-line": { ar: "خط متدرج", en: "Step Line" },
 };
 
 const CONDITION_SHORT_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
@@ -85,6 +95,7 @@ const PLAN_DAILY_QUOTA: Record<string, string> = {
 export const TopBar: React.FC<TopBarProps> = ({
   onAIAnalysis,
   onExportImage,
+  onFloatingPrice,
   watchlistMobileOpen,
   onToggleMobileWatchlist,
 }) => {
@@ -94,6 +105,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     setTheme,
     timeframe,
     setTimeframe,
+    pinnedTimeframes,
+    togglePinnedTimeframe,
     chartType,
     setChartType,
     splitLayout,
@@ -126,10 +139,53 @@ export const TopBar: React.FC<TopBarProps> = ({
     redo,
     canUndo,
     canRedo,
+    zenMode,
+    setZenMode,
+    savedLayouts,
+    saveWorkspaceLayout,
+    loadWorkspaceLayout,
+    deleteWorkspaceLayout,
     chartActionsRef,
   } = useChartStore();
   const { locale, setLocale, tx } = useLocale();
+  const { tickers } = useBinanceTickers();
+  const [delayedQuote, setDelayedQuote] = React.useState<{ price: number; pct: number } | null>(null);
+  const [layoutsOpen, setLayoutsOpen] = React.useState(false);
+  const [layoutName, setLayoutName] = React.useState("");
   const router = useRouter();
+
+  React.useEffect(() => {
+    if (!isDelayedSymbol(symbol)) {
+      setDelayedQuote(null);
+      return;
+    }
+    let active = true;
+    const cls = detectAssetClass(symbol);
+    if (cls === "crypto") return;
+    const load = async () => {
+      try {
+        const rows = await fetchMarketQuotes(cls);
+        const match = rows.find((q) => q.symbol.toUpperCase() === symbol.toUpperCase());
+        if (active && match) setDelayedQuote({ price: match.price, pct: match.changePercent });
+      } catch {
+        // ignore offline proxy
+      }
+    };
+    void load();
+    const id = setInterval(() => void load(), 60000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [symbol]);
+
+  const headerQuote = React.useMemo(() => {
+    if (!isDelayedSymbol(symbol)) {
+      const t = tickers.find((x) => x.symbol === symbol);
+      return t ? { price: t.lastPrice, pct: t.priceChangePercent } : null;
+    }
+    return delayedQuote;
+  }, [symbol, tickers, delayedQuote]);
 
   const isAdmin = profile?.role === "admin";
   const activeAlertsCount = alerts.filter((a) => a.active).length;
@@ -180,6 +236,28 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="font-mono font-semibold">{symbol}</span>
           </button>
 
+          {headerQuote && (
+            <div className="hidden md:flex items-center gap-1.5 rounded border border-border bg-surface-2/80 px-2 py-0.5 font-mono text-xs shrink-0">
+              <span className="text-text font-semibold">
+                {headerQuote.price >= 100
+                  ? headerQuote.price.toFixed(2)
+                  : headerQuote.price >= 1
+                  ? headerQuote.price.toFixed(4)
+                  : headerQuote.price.toFixed(5)}
+              </span>
+              <span
+                className={`px-1 py-0.2 rounded text-[10px] font-semibold ${
+                  headerQuote.pct >= 0
+                    ? "bg-up/15 text-up"
+                    : "bg-down/15 text-down"
+                }`}
+              >
+                {headerQuote.pct >= 0 ? "+" : ""}
+                {headerQuote.pct.toFixed(2)}%
+              </span>
+            </div>
+          )}
+
           {isDelayedSymbol(symbol) && (
             <span
               className="hidden lg:flex items-center gap-1 rounded border border-amber-500/60 bg-amber-500/10 px-2 py-1 text-[10px] font-medium text-amber-500"
@@ -195,18 +273,58 @@ export const TopBar: React.FC<TopBarProps> = ({
             </span>
           )}
 
-          <select
-            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none"
-            value={timeframe}
-            onChange={(e) => setTimeframe(e.target.value as any)}
-            aria-label="Timeframe"
-          >
-            {BINANCE_INTERVALS.map((iv) => (
-              <option key={iv.value} value={iv.value}>
-                {iv.label}
-              </option>
+          <div className="hidden xl:flex items-center gap-0.5 shrink-0">
+            {pinnedTimeframes.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => setTimeframe(tf)}
+                className={`px-1.5 py-1 rounded border text-[11px] font-mono transition-colors ${
+                  timeframe === tf
+                    ? "border-accent bg-accent text-white"
+                    : "border-border bg-surface-2 text-muted hover:text-text"
+                }`}
+                title={tx(`تبديل إلى ${tf}`, `Switch to ${tf}`)}
+              >
+                {tf}
+              </button>
             ))}
-          </select>
+          </div>
+
+          <div className="flex items-center gap-0.5 shrink-0">
+            <select
+              className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none"
+              value={timeframe}
+              onChange={(e) => setTimeframe(e.target.value as any)}
+              aria-label="Timeframe"
+            >
+              {BINANCE_INTERVALS.map((iv) => (
+                <option key={iv.value} value={iv.value}>
+                  {iv.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={() => togglePinnedTimeframe(timeframe)}
+              className={`hidden xl:flex w-6 h-6 rounded border items-center justify-center transition-colors ${
+                pinnedTimeframes.includes(timeframe)
+                  ? "border-amber-500/50 bg-amber-500/10 text-amber-400"
+                  : "border-border bg-surface-2 text-muted hover:text-text"
+              }`}
+              title={
+                pinnedTimeframes.includes(timeframe)
+                  ? tx("إلغاء تثبيت الإطار الزمني", "Unpin timeframe")
+                  : tx("تثبيت الإطار الزمني (حتى 3)", "Pin timeframe (up to 3)")
+              }
+              aria-label={tx("تثبيت الإطار الزمني", "Pin timeframe")}
+            >
+              <Star
+                className="w-3 h-3"
+                fill={pinnedTimeframes.includes(timeframe) ? "currentColor" : "none"}
+              />
+            </button>
+          </div>
 
           <select
             className="hidden sm:block rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none"
@@ -258,6 +376,95 @@ export const TopBar: React.FC<TopBarProps> = ({
             <option value="2x1">2x1</option>
             <option value="2x2">2x2</option>
           </select>
+
+          <div className="relative hidden md:block">
+            <button
+              type="button"
+              onClick={() => setLayoutsOpen((p) => !p)}
+              className="flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-text transition-colors"
+              title={tx("المساحات المحفوظة", "Saved Layouts")}
+              aria-label={tx("المساحات المحفوظة", "Saved Layouts")}
+            >
+              <Bookmark className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">{tx("تخطيطات", "Layouts")}</span>
+              {savedLayouts.length > 0 && (
+                <span className="font-mono text-[10px] text-accent">{savedLayouts.length}</span>
+              )}
+            </button>
+            {layoutsOpen && (
+              <div className="fixed top-12 start-auto z-[90] w-64 rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl space-y-2 text-xs">
+                <div className="flex items-center justify-between font-semibold text-text">
+                  <span>{tx("تخطيطات مساحة العمل", "Workspace Layouts")}</span>
+                  <button
+                    type="button"
+                    onClick={() => setLayoutsOpen(false)}
+                    className="text-muted hover:text-text"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!layoutName.trim()) return;
+                    saveWorkspaceLayout(layoutName);
+                    setLayoutName("");
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    type="text"
+                    value={layoutName}
+                    onChange={(e) => setLayoutName(e.target.value)}
+                    placeholder={tx("اسم التخطيط…", "Layout name…")}
+                    className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none focus:border-accent"
+                  />
+                  <button
+                    type="submit"
+                    className="px-2 py-1 rounded bg-accent text-white text-[11px] font-medium hover:bg-accent-hover"
+                  >
+                    {tx("حفظ", "Save")}
+                  </button>
+                </form>
+                <div className="max-h-44 overflow-y-auto space-y-1">
+                  {savedLayouts.length === 0 ? (
+                    <div className="text-[11px] text-muted py-2 text-center">
+                      {tx("لا توجد تخطيطات محفوظة", "No saved layouts yet")}
+                    </div>
+                  ) : (
+                    savedLayouts.map((lay) => (
+                      <div
+                        key={lay.id}
+                        className="flex items-center justify-between gap-1 rounded border border-border bg-surface-2 px-2 py-1"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            loadWorkspaceLayout(lay.id);
+                            setLayoutsOpen(false);
+                          }}
+                          className="flex-1 min-w-0 text-start hover:text-accent"
+                        >
+                          <div className="font-medium text-text truncate">{lay.name}</div>
+                          <div className="text-[10px] font-mono text-muted">
+                            {lay.symbol} · {lay.timeframe} · {lay.activeIndicators.length} ind
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteWorkspaceLayout(lay.id)}
+                          className="p-1 text-muted hover:text-down"
+                          aria-label={tx("حذف التخطيط", "Delete layout")}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
@@ -353,6 +560,17 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Redo className="w-3.5 h-3.5" />
           </button>
 
+          {onFloatingPrice && (
+            <button
+              onClick={onFloatingPrice}
+              className="hidden sm:flex rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
+              aria-label={tx("السعر العائم", "Floating price window")}
+              title={tx("نافذة السعر العائم", "Floating Price Window")}
+            >
+              <PictureInPicture2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+
           <button
             onClick={() => (onExportImage ? onExportImage() : chartActionsRef.current?.exportImage())}
             className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
@@ -360,6 +578,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             title={tx("تصدير الصورة", "Export chart image")}
           >
             <Camera className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={() => setZenMode(!zenMode)}
+            className="hidden md:flex rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
+            aria-label={tx("ملء الشاشة", "Clean Fullscreen")}
+            title={tx("وضع التركيز / ملء الشاشة", "Clean Fullscreen")}
+          >
+            {zenMode ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
 
           {onToggleMobileWatchlist && (
@@ -503,6 +730,12 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     symbol: activeSymbol,
     setSymbol,
     watchlist,
+    watchlists,
+    activeWatchlistId,
+    setActiveWatchlistId,
+    createWatchlist,
+    deleteWatchlist,
+    importWatchlistSymbols,
     removeFromWatchlist,
     reorderWatchlist,
     setSymbolSearchOpen,
@@ -522,11 +755,16 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
-  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai" | "objects" | "data" | "portfolio">("watchlist");
+  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai" | "objects" | "data" | "portfolio" | "news">("watchlist");
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
   const [detailsOpen, setDetailsOpen] = React.useState(true);
   const [futuresInfo, setFuturesInfo] = React.useState<PerpFuturesInfo | null>(null);
   const [snapshot, setSnapshot] = React.useState<ChartSnapshot | null>(null);
+  const [newListPrompt, setNewListPrompt] = React.useState(false);
+  const [newListName, setNewListName] = React.useState("");
+  const importInputRef = React.useRef<HTMLInputElement>(null);
+  const [newsArticles, setNewsArticles] = React.useState<MarketNewsArticle[]>([]);
+  const [newsLoading, setNewsLoading] = React.useState(false);
   const [portfolio, setPortfolio] = React.useState<
     Array<{ id: string; symbol: string; qty: number; buyPrice: number }>
   >(() => {
@@ -560,6 +798,26 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     const id = setInterval(pull, 2000);
     return () => clearInterval(id);
   }, [tab, activeSymbol, chartActionsRef]);
+
+  React.useEffect(() => {
+    if (tab !== "news") return;
+    let active = true;
+    setNewsLoading(true);
+    const cleanTopic = activeSymbol.replace(/USDT$|=X$|=F$|\.CA$/i, "") || "crypto";
+    void fetchMarketNews(`${cleanTopic} OR market`)
+      .then((rows) => {
+        if (active) setNewsArticles(rows);
+      })
+      .catch(() => {
+        if (active) setNewsArticles([]);
+      })
+      .finally(() => {
+        if (active) setNewsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab, activeSymbol]);
 
   React.useEffect(() => {
     if (isDelayedSymbol(activeSymbol) || !activeSymbol) {
@@ -705,6 +963,14 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         >
           {tx("AI", "AI")}
         </button>
+        <button
+          onClick={() => setTab("news")}
+          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+            tab === "news" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
+          }`}
+        >
+          {tx("أخبار", "News")}
+        </button>
         {mobileOpen && onCloseMobile && (
           <button
             onClick={onCloseMobile}
@@ -718,10 +984,83 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
 
       {tab === "watchlist" && (
         <>
-          <div className="flex items-center justify-between mb-2 px-1">
-            <span className="text-xs font-semibold text-muted">{tx("الأزواج", "Pairs")}</span>
+          <div className="flex items-center justify-between gap-1 mb-2 px-1">
+            <select
+              value={activeWatchlistId}
+              onChange={(e) => setActiveWatchlistId(e.target.value)}
+              aria-label={tx("قائمة المراقبة", "Select Watchlist")}
+              className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-1.5 py-1 text-[11px] font-medium text-text outline-none"
+            >
+              {watchlists.map((wl) => (
+                <option key={wl.id} value={wl.id}>
+                  {wl.name} ({wl.symbols.length})
+                </option>
+              ))}
+            </select>
             <button
-              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center"
+              type="button"
+              onClick={() => setNewListPrompt((p) => !p)}
+              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
+              title={tx("قائمة جديدة", "New Watchlist")}
+              aria-label={tx("قائمة جديدة", "New Watchlist")}
+            >
+              <Bookmark className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const txt = watchlist.map((w) => w.symbol).join("\n");
+                const blob = new Blob([txt], { type: "text/plain;charset=utf-8;" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `mersadx-watchlist-${activeWatchlistId}.txt`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
+              title={tx("تصدير القائمة", "Export watchlist")}
+              aria-label={tx("تصدير القائمة", "Export watchlist")}
+            >
+              <Download className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => importInputRef.current?.click()}
+              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
+              title={tx("استيراد رموز (TXT/CSV)", "Import symbols (TXT/CSV)")}
+              aria-label={tx("استيراد رموز", "Import symbols")}
+            >
+              <Upload className="w-3 h-3" />
+            </button>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".txt,.csv"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                void file.text().then((content) => {
+                  const items = content.split(/[\s,;]+/).filter(Boolean);
+                  importWatchlistSymbols(items);
+                });
+                e.target.value = "";
+              }}
+            />
+            {watchlists.length > 1 && (
+              <button
+                type="button"
+                onClick={() => deleteWatchlist(activeWatchlistId)}
+                className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-down flex items-center justify-center shrink-0"
+                title={tx("حذف القائمة الحالية", "Delete active watchlist")}
+                aria-label={tx("حذف القائمة الحالية", "Delete active watchlist")}
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            )}
+            <button
+              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
               title={tx("إضافة رمز", "Add symbol")}
               aria-label="Add symbol to watchlist"
               onClick={() => setSymbolSearchOpen(true)}
@@ -729,6 +1068,33 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               <Plus className="w-3 h-3" />
             </button>
           </div>
+          {newListPrompt && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newListName.trim()) return;
+                createWatchlist(newListName);
+                setNewListName("");
+                setNewListPrompt(false);
+              }}
+              className="flex items-center gap-1 mb-2 px-1"
+            >
+              <input
+                type="text"
+                value={newListName}
+                onChange={(e) => setNewListName(e.target.value)}
+                placeholder={tx("اسم القائمة…", "Watchlist name…")}
+                className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-[11px] text-text outline-none focus:border-accent"
+                autoFocus
+              />
+              <button
+                type="submit"
+                className="px-2 py-1 rounded bg-accent text-white text-[10px] font-medium"
+              >
+                {tx("إنشاء", "Add")}
+              </button>
+            </form>
+          )}
           <div
             className="flex-1 overflow-y-auto space-y-1"
             role="grid"
@@ -1165,6 +1531,36 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </div>
       )}
 
+      {tab === "news" && (
+        <div className="flex-1 overflow-y-auto space-y-1.5 text-xs">
+          {newsLoading ? (
+            <div className="py-8 text-center text-muted">{tx("جاري تحميل الأخبار…", "Loading news…")}</div>
+          ) : newsArticles.length === 0 ? (
+            <div className="py-8 text-center text-muted px-2">
+              {tx("لا توجد أخبار حالياً لهذا الرمز.", "No headlines currently available.")}
+            </div>
+          ) : (
+            newsArticles.map((art, idx) => (
+              <a
+                key={`${art.url}-${idx}`}
+                href={art.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block p-2 rounded border border-border/50 bg-surface-2 hover:border-accent/50 transition-colors space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px] text-muted font-mono">
+                  <span className="inline-flex items-center gap-1 text-accent truncate">
+                    <Newspaper className="w-3 h-3 shrink-0" />
+                    {art.source}
+                  </span>
+                </div>
+                <p className="text-[11px] text-text line-clamp-3 leading-snug">{art.title}</p>
+              </a>
+            ))
+          )}
+        </div>
+      )}
+
       {tab === "portfolio" && (
         <div className="flex-1 flex flex-col overflow-hidden text-xs space-y-2">
           <div className="flex items-center justify-between px-1">
@@ -1348,10 +1744,30 @@ function formatCountdown(ms: number): string {
 }
 
 export const Footer: React.FC = () => {
-  const { symbol, timeframe, countdownVisible } = useChartStore();
-  const { tx } = useLocale();
+  const { symbol, timeframe, countdownVisible, connectionStatus } = useChartStore();
+  const { locale, tx } = useLocale();
   const [countdown, setCountdown] = React.useState("");
   const [sessions, setSessions] = React.useState<Array<{ key: string; open: boolean }>>([]);
+
+  const delayed = isDelayedSymbol(symbol);
+  const assetClassDef = getAssetClassDef(detectAssetClass(symbol));
+  const sourceLabel = delayed
+    ? `${locale === "ar" ? assetClassDef.labelAr : assetClassDef.labelEn} · Yahoo Finance`
+    : "Binance Vision";
+
+  const connLabel =
+    connectionStatus === "delayed"
+      ? tx("● متأخر", "● Delayed")
+      : connectionStatus === "reconnecting"
+      ? tx("◌ إعادة الاتصال", "◌ Reconnecting")
+      : tx("● مباشر", "● Live");
+
+  const connClass =
+    connectionStatus === "delayed"
+      ? "text-amber-500"
+      : connectionStatus === "reconnecting"
+      ? "text-down"
+      : "text-up";
 
   React.useEffect(() => {
     const stepMs = INTERVAL_MS_MAP[timeframe];
@@ -1387,7 +1803,9 @@ export const Footer: React.FC = () => {
   return (
     <footer className="h-7 border-t border-border bg-surface shrink-0 flex items-center justify-between px-4 text-xs text-muted">
       <div className="flex items-center gap-3">
-        <span>{tx("مرصاد إكس", "MersadX")} &middot; Binance Vision</span>
+        <span>
+          {tx("مرصاد إكس", "MersadX")} &middot; {sourceLabel}
+        </span>
         <span className="hidden sm:inline font-mono">
           {symbol} ({timeframe})
         </span>
@@ -1418,8 +1836,8 @@ export const Footer: React.FC = () => {
         <Link href="/heatmap" className="hover:text-text hidden sm:inline">
           {tx("الحرارة", "Heatmap")}
         </Link>
-        <span id="mersadx-connection" className="text-up">
-          {tx("● مباشر", "● Live")}
+        <span id="mersadx-connection" className={connClass}>
+          {connLabel}
         </span>
       </div>
     </footer>

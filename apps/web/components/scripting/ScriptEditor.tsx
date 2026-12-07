@@ -110,6 +110,35 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   const [consoleLogs, setConsoleLogs] = React.useState<string[]>([]);
   const [candles, setCandles] = React.useState<Candle[]>([]);
   const [inputOverrides, setInputOverrides] = React.useState<Record<string, number | string | boolean>>({});
+  const draftHydratedRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined" || draftHydratedRef.current) return;
+    draftHydratedRef.current = true;
+    try {
+      const raw = localStorage.getItem("mersadx:script-draft");
+      if (!raw) return;
+      const d = JSON.parse(raw);
+      if (typeof d.source === "string" && d.source.trim()) setSource(d.source);
+      if (typeof d.title === "string" && d.title.trim()) setTitle(d.title);
+      if (d.language === "mersadscript" || d.language === "js_wasm") setLanguage(d.language);
+      if (typeof d.isOverlay === "boolean") setIsOverlay(d.isOverlay);
+    } catch {
+      // ignore invalid draft JSON
+    }
+  }, []);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined" || editingScriptId) return;
+    try {
+      localStorage.setItem(
+        "mersadx:script-draft",
+        JSON.stringify({ source, title, language, isOverlay })
+      );
+    } catch {
+      // ignore storage quota
+    }
+  }, [source, title, language, isOverlay, editingScriptId]);
 
   const parsedInputDefs = React.useMemo(
     () => parseScriptInputDefs(language, source),
@@ -648,6 +677,45 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                 if (e.ctrlKey && e.key === "Enter") {
                   e.preventDefault();
                   void handleRun();
+                  return;
+                }
+                if ((e.ctrlKey || e.metaKey) && (e.key === "/" || e.code === "Slash")) {
+                  e.preventDefault();
+                  if (!view) return;
+                  const state = view.state;
+                  const changes: Array<{ from: number; to: number; insert: string }> = [];
+                  const seenLines = new Set<number>();
+                  for (const range of state.selection.ranges) {
+                    const startLine = state.doc.lineAt(range.from).number;
+                    const endLine = state.doc.lineAt(range.to).number;
+                    for (let ln = startLine; ln <= endLine; ln++) {
+                      if (seenLines.has(ln)) continue;
+                      seenLines.add(ln);
+                      const line = state.doc.line(ln);
+                      const trimmed = line.text.trimStart();
+                      const indentLen = line.text.length - trimmed.length;
+                      if (trimmed.startsWith("// ")) {
+                        changes.push({
+                          from: line.from + indentLen,
+                          to: line.from + indentLen + 3,
+                          insert: "",
+                        });
+                      } else if (trimmed.startsWith("//")) {
+                        changes.push({
+                          from: line.from + indentLen,
+                          to: line.from + indentLen + 2,
+                          insert: "",
+                        });
+                      } else {
+                        changes.push({
+                          from: line.from + indentLen,
+                          to: line.from + indentLen,
+                          insert: "// ",
+                        });
+                      }
+                    }
+                  }
+                  if (changes.length > 0) view.dispatch({ changes });
                 }
               }}
             >

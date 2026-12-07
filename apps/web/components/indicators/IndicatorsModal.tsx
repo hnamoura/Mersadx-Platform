@@ -966,7 +966,20 @@ export const IndicatorsModal: React.FC = () => {
                   return (
                     <div key={inp.key}>
                       <label className="block text-xs text-text mb-1">{inp.label}</label>
-                      {typeof inp.default === "number" ? (
+                      {typeof inp.default === "boolean" ? (
+                        <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(curVal)}
+                            onChange={(e) =>
+                              updateCustomScriptInputs(selectedCustomScript.id, {
+                                [inp.key]: e.target.checked,
+                              })
+                            }
+                          />
+                          <span>{Boolean(curVal) ? tx("مفعّل", "Enabled") : tx("معطّل", "Disabled")}</span>
+                        </label>
+                      ) : typeof inp.default === "number" ? (
                         <input
                           type="number"
                           min={inp.min}

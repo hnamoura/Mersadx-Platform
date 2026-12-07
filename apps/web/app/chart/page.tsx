@@ -1,11 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { useChartStore } from "@/lib/store";
+import { useChartStore, type Timeframe, type SplitLayout } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav } from "@/components/layout/shell";
-import { ChartNav, FoldChip, CompareBar, ChartSettingsGear } from "@/components/chart/nav";
+import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar } from "@/components/chart/nav";
 import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
 import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
 import { AlertsChecker } from "@/components/chart/AlertsChecker";
@@ -20,7 +20,7 @@ import {
   CRYPTO_ASSETS,
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
-import { Play, Pause, SkipForward, SkipBack, X } from "lucide-react";
+import { Play, Pause, SkipForward, SkipBack, X, Shuffle, Minimize2 } from "lucide-react";
 
 const SPAN_MAP: Record<string, { cols: number; rows: number }> = {
   "1x1": { cols: 1, rows: 1 },
@@ -39,8 +39,10 @@ export default function ChartPage() {
     symbol,
     setSymbol,
     timeframe,
+    setTimeframe,
     chartType,
     splitLayout,
+    setSplitLayout,
     compareSymbols,
     addCompareSymbol,
     removeCompareSymbol,
@@ -51,6 +53,7 @@ export default function ChartPage() {
     setAuthModalOpen,
     setIndicatorsModalOpen,
     setSymbolSearchOpen,
+    setSymbolSearchPrefill,
     setAlertsModalOpen,
     setShortcutsModalOpen,
     setScriptEditorOpen,
@@ -75,12 +78,32 @@ export default function ChartPage() {
     setReplayPlaying,
     replaySpeed,
     setReplaySpeed,
+    zenMode,
+    setZenMode,
     chartActionsRef,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { add } = useToast();
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = React.useState(false);
   const [aiBarsLimit, setAiBarsLimit] = React.useState<30 | 60 | 120>(120);
+  const [goToDateOpen, setGoToDateOpen] = React.useState(false);
+  const [goToDateVal, setGoToDateVal] = React.useState(() =>
+    new Date().toISOString().slice(0, 10)
+  );
+  const [justTypeTf, setJustTypeTf] = React.useState("");
+  const [floatingCardOpen, setFloatingCardOpen] = React.useState(false);
+  const [paperOpen, setPaperOpen] = React.useState(false);
+  const [paperBalance, setPaperBalance] = React.useState(10000);
+  const [paperPos, setPaperPos] = React.useState<{
+    side: "long" | "short";
+    entry: number;
+    sizeUsd: number;
+  } | null>(null);
+  const [paperStats, setPaperStats] = React.useState<{
+    trades: number;
+    wins: number;
+    realizedPnl: number;
+  }>({ trades: 0, wins: 0, realizedPnl: 0 });
 
   // Extra panes state when splitLayout > 1x1
   const [paneSymbols, setPaneSymbols] = React.useState<string[]>([
@@ -92,8 +115,22 @@ export default function ChartPage() {
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const q = new URLSearchParams(window.location.search).get("symbol");
-    if (q && q !== symbol) setSymbol(q);
+    const sp = new URLSearchParams(window.location.search);
+    const qSym = sp.get("symbol");
+    const qInt = sp.get("interval");
+    const qLay = sp.get("layout");
+    if (qSym && qSym !== symbol) setSymbol(qSym);
+    if (
+      qInt &&
+      ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"].includes(
+        qInt
+      )
+    ) {
+      setTimeframe(qInt as Timeframe);
+    }
+    if (qLay && ["1x1", "1x2", "2x1", "2x2"].includes(qLay)) {
+      setSplitLayout(qLay as SplitLayout);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -115,12 +152,66 @@ export default function ChartPage() {
         setShortcutsModalOpen(false);
         setScriptEditorOpen(false);
         setAuthModalOpen(false);
+        setGoToDateOpen(false);
+        setJustTypeTf("");
         return;
       }
 
       if (isEditing) return;
 
       const lowKey = e.key.toLowerCase();
+
+      // Just-type timeframe buffer (digits -> switch timeframe on Enter)
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (justTypeTf && e.key === "Enter") {
+          e.preventDefault();
+          const normalized = justTypeTf.toLowerCase();
+          const map: Record<string, Timeframe> = {
+            "1": "1m",
+            "3": "3m",
+            "5": "5m",
+            "15": "15m",
+            "30": "30m",
+            "60": "1h",
+            "120": "2h",
+            "240": "4h",
+            "1m": "1m",
+            "3m": "3m",
+            "5m": "5m",
+            "15m": "15m",
+            "30m": "30m",
+            "1h": "1h",
+            "2h": "2h",
+            "4h": "4h",
+            "6h": "6h",
+            "8h": "8h",
+            "12h": "12h",
+            "1d": "1d",
+            "3d": "3d",
+            "1w": "1w",
+          };
+          const matched = justTypeTf === "1M" ? "1M" : map[normalized];
+          if (matched) setTimeframe(matched);
+          setJustTypeTf("");
+          return;
+        }
+        if (/^[0-9]$/.test(e.key) || (justTypeTf && /^[mhdwMHDW]$/.test(e.key))) {
+          e.preventDefault();
+          setJustTypeTf((prev) => `${prev}${e.key}`.slice(0, 4));
+          return;
+        }
+        if (justTypeTf && e.key === "Backspace") {
+          e.preventDefault();
+          setJustTypeTf((prev) => prev.slice(0, -1));
+          return;
+        }
+        if (!justTypeTf && /^[a-zA-Z]$/.test(e.key)) {
+          e.preventDefault();
+          setSymbolSearchPrefill(e.key.toUpperCase());
+          setSymbolSearchOpen(true);
+          return;
+        }
+      }
 
       if ((e.ctrlKey || e.metaKey) && e.altKey && lowKey === "h") {
         e.preventDefault();
@@ -177,6 +268,11 @@ export default function ChartPage() {
           chartActionsRef.current?.exportImage();
           return;
         }
+        if (lowKey === "g") {
+          e.preventDefault();
+          setGoToDateOpen(true);
+          return;
+        }
       }
 
       if (e.key === "/") {
@@ -207,6 +303,7 @@ export default function ChartPage() {
   }, [
     setIndicatorsModalOpen,
     setSymbolSearchOpen,
+    setSymbolSearchPrefill,
     setAlertsModalOpen,
     setShortcutsModalOpen,
     setScriptEditorOpen,
@@ -218,6 +315,8 @@ export default function ChartPage() {
     setDrawingsVisible,
     addToWatchlist,
     symbol,
+    setTimeframe,
+    justTypeTf,
     add,
     tx,
     chartActionsRef,
@@ -353,17 +452,85 @@ export default function ChartPage() {
     chartActionsRef.current?.exportImage();
   };
 
+  const handleOpenFloatingPrice = async () => {
+    const pipApi = (window as unknown as {
+      documentPictureInPicture?: {
+        requestWindow: (opts: { width: number; height: number }) => Promise<Window>;
+      };
+    }).documentPictureInPicture;
+    if (pipApi) {
+      try {
+        const pipWin = await pipApi.requestWindow({ width: 260, height: 110 });
+        const snap = chartActionsRef.current?.getSnapshot?.();
+        const last = snap?.bars?.[snap.bars.length - 1];
+        pipWin.document.body.style.cssText =
+          "margin:0;padding:12px;font-family:system-ui,sans-serif;background:#131315;color:#eaeaea;display:flex;flex-direction:column;justify-content:center;";
+        pipWin.document.body.innerHTML = `<div style="font-size:12px;color:#8a8a90;">${symbol} · ${timeframe}</div><div style="font-size:22px;font-weight:700;font-family:ui-monospace,monospace;margin-top:4px;">${last ? last.close : "--"}</div>`;
+        return;
+      } catch {
+        // fallback to in-app floating badge
+      }
+    }
+    setFloatingCardOpen((p) => !p);
+  };
+
+  const replayPrice = replayMode
+    ? chartActionsRef.current?.getReplayState?.().currentPrice
+    : undefined;
+  const openPaperPnl =
+    paperPos && replayPrice
+      ? paperPos.side === "long"
+        ? ((replayPrice - paperPos.entry) / paperPos.entry) * paperPos.sizeUsd
+        : ((paperPos.entry - replayPrice) / paperPos.entry) * paperPos.sizeUsd
+      : 0;
+
+  const openPaperTrade = (side: "long" | "short") => {
+    const price = chartActionsRef.current?.getReplayState?.().currentPrice;
+    if (!price || price <= 0) return;
+    if (paperPos) closePaperTrade();
+    setPaperPos({ side, entry: price, sizeUsd: 1000 });
+  };
+
+  const closePaperTrade = () => {
+    if (!paperPos) return;
+    const price = chartActionsRef.current?.getReplayState?.().currentPrice ?? paperPos.entry;
+    const pnl =
+      paperPos.side === "long"
+        ? ((price - paperPos.entry) / paperPos.entry) * paperPos.sizeUsd
+        : ((paperPos.entry - price) / paperPos.entry) * paperPos.sizeUsd;
+    setPaperBalance((b) => b + pnl);
+    setPaperStats((prev) => ({
+      trades: prev.trades + 1,
+      wins: prev.wins + (pnl > 0 ? 1 : 0),
+      realizedPnl: prev.realizedPnl + pnl,
+    }));
+    setPaperPos(null);
+  };
+
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
-      <TopBar
-        onAIAnalysis={() => void runAIAnalysis()}
-        onExportImage={handleExportImage}
-        watchlistMobileOpen={mobileWatchlistOpen}
-        onToggleMobileWatchlist={() => setMobileWatchlistOpen((p) => !p)}
-      />
+      {!zenMode && (
+        <TopBar
+          onAIAnalysis={() => void runAIAnalysis()}
+          onExportImage={handleExportImage}
+          onFloatingPrice={() => void handleOpenFloatingPrice()}
+          watchlistMobileOpen={mobileWatchlistOpen}
+          onToggleMobileWatchlist={() => setMobileWatchlistOpen((p) => !p)}
+        />
+      )}
       <div className="flex-1 flex overflow-hidden relative">
-        <DrawingRail />
+        {!zenMode && <DrawingRail />}
         <main className="flex-1 min-w-0 relative bg-surface overflow-hidden">
+          {zenMode && (
+            <button
+              type="button"
+              onClick={() => setZenMode(false)}
+              className="absolute top-12 start-2 z-40 flex items-center gap-1 rounded-lg border border-accent bg-surface/95 backdrop-blur px-2.5 py-1 text-xs text-accent shadow-lg hover:bg-accent hover:text-white transition-colors"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>{tx("خروج من ملء الشاشة", "Exit Fullscreen")}</span>
+            </button>
+          )}
           <div
             className="absolute inset-0"
             style={{
@@ -418,65 +585,136 @@ export default function ChartPage() {
             })}
           </div>
 
-          {aiAnalysisLoading && (
-            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-2 max-w-[calc(100%-1rem)] px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">
-              <span className="animate-spin w-3.5 h-3.5 border-2 border-accent rounded-full border-t-transparent" />
-              <span>{tx("تحليل الذكاء الاصطناعي…", "AI Analyzing…")}</span>
-            </div>
-          )}
-
-          {replayMode && (
-            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-2 max-w-[calc(100%-1rem)] px-3 py-1.5 rounded-lg border border-accent bg-surface/95 backdrop-blur text-xs shadow-lg">
-              <span className="font-mono text-accent font-semibold">
-                {tx(`الإعادة (${replayVisibleCount} شمعة)`, `Replay (${replayVisibleCount} bars)`)}
-              </span>
-              <button
-                onClick={() => setReplayVisibleCount((n) => Math.max(10, n - 1))}
-                className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
-                title={tx("خطوة للخلف", "Step back")}
-              >
-                <SkipBack className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => setReplayPlaying(!replayPlaying)}
-                className="p-1 rounded bg-accent text-white"
-                title={replayPlaying ? tx("إيقاف مؤقت", "Pause") : tx("تشغيل", "Play")}
-              >
-                {replayPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                onClick={() => setReplayVisibleCount((n) => n + 1)}
-                className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
-                title={tx("خطوة للأمام", "Step forward")}
-              >
-                <SkipForward className="w-3.5 h-3.5" />
-              </button>
-              <div className="flex items-center gap-0.5 border-s border-border ps-1.5">
-                {([1, 2, 5] as const).map((sp) => (
-                  <button
-                    key={sp}
-                    onClick={() => setReplaySpeed(sp)}
-                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] ${
-                      replaySpeed === sp
-                        ? "bg-accent text-white"
-                        : "text-muted hover:text-text"
-                    }`}
-                  >
-                    {sp}x
-                  </button>
-                ))}
+          <div className="pointer-events-none absolute top-12 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[calc(100%-1rem)]">
+            {aiAnalysisLoading && (
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">
+                <span className="animate-spin w-3.5 h-3.5 border-2 border-accent rounded-full border-t-transparent" />
+                <span>{tx("تحليل الذكاء الاصطناعي…", "AI Analyzing…")}</span>
               </div>
-              <button
-                onClick={() => setReplayMode(false)}
-                className="p-1 rounded hover:bg-surface-2 text-muted hover:text-down"
-                title={tx("إغلاق الإعادة", "Exit replay")}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+            )}
 
-          <DrawingPropertiesBar />
+            {replayMode && (
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 backdrop-blur text-xs shadow-lg">
+                <span className="font-mono text-accent font-semibold">
+                  {tx(`الإعادة (${replayVisibleCount} شمعة)`, `Replay (${replayVisibleCount} bars)`)}
+                </span>
+                <button
+                  onClick={() => setReplayVisibleCount((n) => Math.max(10, n - 1))}
+                  className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
+                  title={tx("خطوة للخلف", "Step back")}
+                >
+                  <SkipBack className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => setReplayPlaying(!replayPlaying)}
+                  className="p-1 rounded bg-accent text-white"
+                  title={replayPlaying ? tx("إيقاف مؤقت", "Pause") : tx("تشغيل", "Play")}
+                >
+                  {replayPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  onClick={() => setReplayVisibleCount((n) => n + 1)}
+                  className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
+                  title={tx("خطوة للأمام", "Step forward")}
+                >
+                  <SkipForward className="w-3.5 h-3.5" />
+                </button>
+                <div className="flex items-center gap-0.5 border-s border-border ps-1.5">
+                  {([1, 2, 5] as const).map((sp) => (
+                    <button
+                      key={sp}
+                      onClick={() => setReplaySpeed(sp)}
+                      className={`px-1.5 py-0.5 rounded font-mono text-[10px] ${
+                        replaySpeed === sp
+                          ? "bg-accent text-white"
+                          : "text-muted hover:text-text"
+                      }`}
+                    >
+                      {sp}x
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={() => {
+                    const total = chartActionsRef.current?.getReplayState?.().totalBars ?? 250;
+                    const maxStart = Math.max(25, total - 15);
+                    const rand = Math.floor(20 + Math.random() * Math.max(10, maxStart - 20));
+                    setReplayVisibleCount(rand);
+                  }}
+                  className="p-1 rounded hover:bg-surface-2 text-muted hover:text-accent"
+                  title={tx("تاريخ عشوائي", "Random bar")}
+                  aria-label={tx("تاريخ عشوائي", "Random bar")}
+                >
+                  <Shuffle className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={() => setPaperOpen((p) => !p)}
+                  className={`px-2 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+                    paperOpen
+                      ? "border-accent bg-accent/15 text-accent"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                >
+                  {tx("ورقي", "Paper")}
+                </button>
+                <button
+                  onClick={() => setReplayMode(false)}
+                  className="p-1 rounded hover:bg-surface-2 text-muted hover:text-down"
+                  title={tx("إغلاق الإعادة", "Exit replay")}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {replayMode && paperOpen && (
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur text-[11px] shadow-lg font-mono">
+                <span className="text-muted">
+                  {tx("الرصيد:", "Bal:")}{" "}
+                  <strong className="text-text">${(paperBalance + openPaperPnl).toFixed(2)}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openPaperTrade("long")}
+                  className="px-2 py-0.5 rounded bg-up text-white font-semibold hover:opacity-90"
+                >
+                  {tx("شراء $1k", "Buy $1k")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openPaperTrade("short")}
+                  className="px-2 py-0.5 rounded bg-down text-white font-semibold hover:opacity-90"
+                >
+                  {tx("بيع $1k", "Sell $1k")}
+                </button>
+                {paperPos && (
+                  <>
+                    <span className={openPaperPnl >= 0 ? "text-up" : "text-down"}>
+                      {paperPos.side.toUpperCase()} {openPaperPnl >= 0 ? "+" : ""}
+                      ${openPaperPnl.toFixed(2)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={closePaperTrade}
+                      className="px-2 py-0.5 rounded border border-border bg-surface-2 text-text hover:border-accent"
+                    >
+                      {tx("إغلاق", "Close")}
+                    </button>
+                  </>
+                )}
+                <span className="text-muted">
+                  {tx("صفقات:", "Trades:")} {paperStats.trades} ·{" "}
+                  {paperStats.trades > 0
+                    ? `${Math.round((paperStats.wins / paperStats.trades) * 100)}%`
+                    : "0%"}
+                </span>
+              </div>
+            )}
+
+            <div className="pointer-events-auto">
+              <DrawingPropertiesBar inline />
+            </div>
+          </div>
           <div className="hidden xl:flex items-center gap-1 absolute top-2 left-1/2 -translate-x-1/2 z-20 px-2 py-0.5 rounded border border-border bg-surface-2/85 text-[10px] text-muted">
             <span>{tx("نطاق AI:", "AI Region:")}</span>
             {([30, 60, 120] as const).map((n) => (
@@ -493,6 +731,7 @@ export default function ChartPage() {
           </div>
           <AIAnalysisBanner />
           <ChartNav />
+          <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
           <FoldChip />
           <CompareBar
             symbols={compareSymbols}
@@ -501,14 +740,98 @@ export default function ChartPage() {
             maxSymbols={3}
           />
           <ChartSettingsGear />
+
+          {justTypeTf && (
+            <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent bg-surface/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg flex items-center gap-2">
+              <span className="text-muted">{tx("الإطار الزمني:", "Timeframe:")}</span>
+              <span className="font-mono font-bold text-accent">{justTypeTf}</span>
+              <span className="text-[10px] text-muted">{tx("Enter للتأكيد", "Enter to switch")}</span>
+            </div>
+          )}
+
+          {floatingCardOpen && (
+            <div className="fixed bottom-12 end-6 z-50 rounded-xl border border-accent/60 bg-surface/95 backdrop-blur px-4 py-2.5 shadow-2xl flex items-center gap-3">
+              <div>
+                <div className="text-[10px] text-muted font-mono">
+                  {symbol} · {timeframe}
+                </div>
+                <div className="text-sm font-bold font-mono text-text">
+                  {chartActionsRef.current?.getSnapshot?.()?.bars?.slice(-1)[0]?.close ?? "--"}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFloatingCardOpen(false)}
+                className="text-muted hover:text-down"
+                aria-label={tx("إغلاق", "Close")}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {goToDateOpen && (
+            <div
+              className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+              onClick={() => setGoToDateOpen(false)}
+            >
+              <form
+                onClick={(e) => e.stopPropagation()}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const ts = Date.parse(`${goToDateVal}T00:00:00Z`);
+                  if (Number.isFinite(ts)) {
+                    chartActionsRef.current?.scrollToTimestamp?.(ts);
+                  }
+                  setGoToDateOpen(false);
+                }}
+                className="w-full max-w-xs rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
+              >
+                <div className="flex items-center justify-between font-bold text-sm text-text">
+                  <span>{tx("الانتقال إلى تاريخ", "Go to Date")}</span>
+                  <button
+                    type="button"
+                    onClick={() => setGoToDateOpen(false)}
+                    className="text-muted hover:text-text"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <input
+                  type="date"
+                  value={goToDateVal}
+                  onChange={(e) => setGoToDateVal(e.target.value)}
+                  className="w-full rounded border border-border bg-surface-2 px-2.5 py-1.5 text-sm text-text font-mono outline-none focus:border-accent"
+                  autoFocus
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setGoToDateOpen(false)}
+                    className="px-3 py-1.5 rounded border border-border bg-surface-2 text-muted hover:text-text"
+                  >
+                    {tx("إلغاء", "Cancel")}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded bg-accent text-white font-medium hover:bg-accent-hover"
+                  >
+                    {tx("انتقال", "Jump")}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
         </main>
-        <Watchlist
-          mobileOpen={mobileWatchlistOpen}
-          onCloseMobile={() => setMobileWatchlistOpen(false)}
-        />
+        {!zenMode && (
+          <Watchlist
+            mobileOpen={mobileWatchlistOpen}
+            onCloseMobile={() => setMobileWatchlistOpen(false)}
+          />
+        )}
         <AlertsChecker />
       </div>
-      <Footer />
+      {!zenMode && <Footer />}
       <MobileNav />
     </div>
   );

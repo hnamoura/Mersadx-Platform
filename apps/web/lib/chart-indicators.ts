@@ -403,6 +403,31 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         return { rsi: val, ob, os };
       });
     },
+    draw: ({ ctx, bounding, indicator, yAxis }) => {
+      const ob = Number(indicator.calcParams[1] ?? 70);
+      const os = Number(indicator.calcParams[2] ?? 30);
+      const yOb = yAxis.convertToPixel(ob);
+      const yOs = yAxis.convertToPixel(os);
+      const top = Math.min(yOb, yOs);
+      const height = Math.abs(yOs - yOb);
+      ctx.save();
+      ctx.fillStyle = "rgba(124, 58, 237, 0.08)";
+      ctx.fillRect(bounding.left, top, bounding.width, height);
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(239, 68, 68, 0.45)";
+      ctx.beginPath();
+      ctx.moveTo(bounding.left, yOb);
+      ctx.lineTo(bounding.left + bounding.width, yOb);
+      ctx.stroke();
+      ctx.strokeStyle = "rgba(34, 197, 94, 0.45)";
+      ctx.beginPath();
+      ctx.moveTo(bounding.left, yOs);
+      ctx.lineTo(bounding.left + bounding.width, yOs);
+      ctx.stroke();
+      ctx.restore();
+      return false;
+    },
   });
 
   kc.registerIndicator({
@@ -627,27 +652,220 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       { key: "p", title: "P: ", type: "line" },
       { key: "r1", title: "R1: ", type: "line" },
       { key: "s1", title: "S1: ", type: "line" },
+      { key: "r2", title: "R2: ", type: "line" },
+      { key: "s2", title: "S2: ", type: "line" },
     ],
     calc: (dataList, indicator) => {
       const ext = indicator.extendData as { type?: string } | undefined;
       const mode = ext?.type ?? "classic";
-      return dataList.map((_, i) => {
-        if (i === 0) return {};
-        const prev = dataList[i - 1];
-        const range = prev.high - prev.low;
-        const p = (prev.high + prev.low + prev.close) / 3;
+      const computeLevels = (hi: number, lo: number, cl: number) => {
+        const range = hi - lo;
+        const p = mode === "woodie" ? (hi + lo + 2 * cl) / 4 : (hi + lo + cl) / 3;
         if (mode === "fibonacci") {
-          return { p, r1: p + 0.382 * range, s1: p - 0.382 * range };
+          return {
+            p,
+            r1: p + 0.382 * range,
+            s1: p - 0.382 * range,
+            r2: p + 0.618 * range,
+            s2: p - 0.618 * range,
+          };
         }
         if (mode === "camarilla") {
           return {
             p,
-            r1: prev.close + (range * 1.1) / 12,
-            s1: prev.close - (range * 1.1) / 12,
+            r1: cl + (range * 1.1) / 12,
+            s1: cl - (range * 1.1) / 12,
+            r2: cl + (range * 1.1) / 6,
+            s2: cl - (range * 1.1) / 6,
           };
         }
-        return { p, r1: 2 * p - prev.low, s1: 2 * p - prev.high };
+        return {
+          p,
+          r1: 2 * p - lo,
+          s1: 2 * p - hi,
+          r2: p + range,
+          s2: p - range,
+        };
+      };
+
+      // Group bars by UTC calendar day for stable daily pivot levels when multi-day data exists
+      let curDay = "";
+      let dayHi = -Infinity;
+      let dayLo = Infinity;
+      let dayClose = 0;
+      let activeLevels: { p: number; r1: number; s1: number; r2: number; s2: number } | null = null;
+      return dataList.map((d, i) => {
+        const day = new Date(d.timestamp).toISOString().slice(0, 10);
+        if (day !== curDay) {
+          if (curDay) {
+            activeLevels = computeLevels(dayHi, dayLo, dayClose);
+          }
+          curDay = day;
+          dayHi = d.high;
+          dayLo = d.low;
+          dayClose = d.close;
+        } else {
+          dayHi = Math.max(dayHi, d.high);
+          dayLo = Math.min(dayLo, d.low);
+          dayClose = d.close;
+        }
+        if (activeLevels) return activeLevels;
+        if (i === 0) return {};
+        const prev = dataList[i - 1];
+        return computeLevels(prev.high, prev.low, prev.close);
       });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_PIVOT_HL",
+    shortName: "PVT HL",
+    series: "price",
+    calcParams: [5, 5],
+    figures: [],
+    calc: (dataList, indicator) => {
+      const left = Math.max(2, Math.round(Number(indicator.calcParams[0]) || 5));
+      const right = Math.max(2, Math.round(Number(indicator.calcParams[1]) || 5));
+      return dataList.map((d, i) => {
+        if (i < left || i + right >= dataList.length) return {};
+        let isHi = true;
+        let isLo = true;
+        for (let k = i - left; k <= i + right; k++) {
+          if (k === i) continue;
+          if (dataList[k].high >= d.high) isHi = false;
+          if (dataList[k].low <= d.low) isLo = false;
+        }
+        if (isHi) return { pivotHi: d.high };
+        if (isLo) return { pivotLo: d.low };
+        return {};
+      });
+    },
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const result = (indicator.result ?? []) as Array<{ pivotHi?: number; pivotLo?: number }>;
+      ctx.save();
+      ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const from = Math.max(0, range.from);
+      const to = Math.min(result.length - 1, range.to);
+      for (let i = from; i <= to; i++) {
+        const item = result[i];
+        if (!item) continue;
+        const x = xAxis.convertToPixel(i);
+        if (item.pivotHi !== undefined) {
+          const y = yAxis.convertToPixel(item.pivotHi) - 10;
+          ctx.fillStyle = "#ef4444";
+          ctx.fillText(`▼ ${item.pivotHi.toPrecision(5)}`, x, y);
+        }
+        if (item.pivotLo !== undefined) {
+          const y = yAxis.convertToPixel(item.pivotLo) + 10;
+          ctx.fillStyle = "#22c55e";
+          ctx.fillText(`▲ ${item.pivotLo.toPrecision(5)}`, x, y);
+        }
+      }
+      ctx.restore();
+      return false;
+    },
+  });
+
+  // Baseline chart renderer (green above window baseline, red below)
+  kc.registerIndicator({
+    name: "MX_CHART_BASELINE",
+    shortName: "",
+    series: "price",
+    calcParams: [],
+    figures: [],
+    calc: (dataList) => dataList.map((d) => ({ close: d.close })),
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as Array<{ close?: number }>;
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      if (to <= from) return true;
+      const baseVal = rows[from]?.close;
+      if (baseVal === undefined) return true;
+      const baseY = yAxis.convertToPixel(baseVal);
+
+      ctx.save();
+      // Dashed baseline reference
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = "rgba(138, 138, 144, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(xAxis.convertToPixel(from), baseY);
+      ctx.lineTo(xAxis.convertToPixel(to), baseY);
+      ctx.stroke();
+
+      ctx.setLineDash([]);
+      ctx.lineWidth = 2;
+      for (let i = from + 1; i <= to; i++) {
+        const prevC = rows[i - 1]?.close;
+        const curC = rows[i]?.close;
+        if (prevC === undefined || curC === undefined) continue;
+        const x1 = xAxis.convertToPixel(i - 1);
+        const y1 = yAxis.convertToPixel(prevC);
+        const x2 = xAxis.convertToPixel(i);
+        const y2 = yAxis.convertToPixel(curC);
+        const above = (prevC + curC) / 2 >= baseVal;
+        ctx.strokeStyle = above ? "#22c55e" : "#ef4444";
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.fillStyle = above ? "rgba(34, 197, 94, 0.14)" : "rgba(239, 68, 68, 0.14)";
+        ctx.beginPath();
+        ctx.moveTo(x1, baseY);
+        ctx.lineTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.lineTo(x2, baseY);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      return true;
+    },
+  });
+
+  // Step-line chart renderer (rectilinear price steps)
+  kc.registerIndicator({
+    name: "MX_CHART_STEPLINE",
+    shortName: "",
+    series: "price",
+    calcParams: [],
+    figures: [],
+    calc: (dataList) => dataList.map((d) => ({ close: d.close })),
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as Array<{ close?: number }>;
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      if (to <= from) return true;
+
+      ctx.save();
+      ctx.strokeStyle = "#7c3aed";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      let started = false;
+      let prevY = 0;
+      for (let i = from; i <= to; i++) {
+        const curC = rows[i]?.close;
+        if (curC === undefined) continue;
+        const x = xAxis.convertToPixel(i);
+        const y = yAxis.convertToPixel(curC);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, prevY);
+          ctx.lineTo(x, y);
+        }
+        prevY = y;
+      }
+      ctx.stroke();
+      ctx.restore();
+      return true;
     },
   });
 
@@ -873,15 +1091,34 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     figures: [{ key: "pct", title: "%: ", type: "line" }],
     calc: (dataList, indicator) => {
       const ext = indicator.extendData as
-        | { symbol?: string; color?: string; pointsByTime?: Record<number, number> }
+        | {
+            symbol?: string;
+            color?: string;
+            pointsByTime?: Record<number, number>;
+            seriesPoints?: Array<{ ts: number; close: number }>;
+          }
         | undefined;
       if (ext?.symbol) {
         indicator.shortName = ext.symbol;
       }
       const map = ext?.pointsByTime ?? {};
+      const pts = ext?.seriesPoints;
+      const MAX_GAP_MS = 7 * 86_400_000;
+      let ptr = 0;
       let basePrice: number | null = null;
       return dataList.map((d) => {
-        const p = map[d.timestamp];
+        let p: number | undefined = map[d.timestamp];
+        if (p === undefined && pts && pts.length > 0) {
+          while (ptr + 1 < pts.length && pts[ptr + 1].ts <= d.timestamp) {
+            ptr++;
+          }
+          const cand = pts[ptr];
+          if (cand && Math.abs(d.timestamp - cand.ts) <= MAX_GAP_MS) {
+            p = cand.close;
+          } else if (pts[0] && d.timestamp < pts[0].ts && pts[0].ts - d.timestamp <= MAX_GAP_MS) {
+            p = pts[0].close;
+          }
+        }
         if (p === undefined) return {};
         if (basePrice === null && p > 0) basePrice = p;
         if (!basePrice) return {};
@@ -1280,6 +1517,7 @@ export function resolveIndicatorRegistration(defId: string): {
     mfi: "MX_MFI",
     delta: "MX_DELTA",
     pivot: "MX_PIVOT",
+    "pivot-hl": "MX_PIVOT_HL",
     candlestick: "MX_CANDLE_PATTERNS",
     "volume-profile": "MX_VOLUME_PROFILE",
     vrp: "MX_VOLUME_PROFILE",

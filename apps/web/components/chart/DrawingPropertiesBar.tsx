@@ -7,7 +7,7 @@ import { Eye, EyeOff, Lock, Unlock, Trash2, Copy, X } from "lucide-react";
 
 const QUICK_COLORS = ["#7c3aed", "#3b82f6", "#22c55e", "#ef4444", "#f59e0b"];
 
-export const DrawingPropertiesBar: React.FC = () => {
+export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = false }) => {
   const {
     drawings,
     selectedDrawingId,
@@ -32,7 +32,9 @@ export const DrawingPropertiesBar: React.FC = () => {
 
   return (
     <div
-      className="absolute top-12 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] px-2.5 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-xl text-xs"
+      className={`${
+        inline ? "relative" : "absolute top-12 left-1/2 -translate-x-1/2 z-30"
+      } flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] px-2.5 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-xl text-xs`}
       aria-label="Drawing properties"
     >
       <span className="font-mono text-[11px] text-accent px-1.5 py-0.5 rounded bg-accent/10">

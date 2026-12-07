@@ -322,3 +322,73 @@ async def market_quotes(
             detail="asset_class must be one of forex|us|metals|indices|egx",
         )
     return await fetch_quotes(asset_class)
+
+
+async def _fetch_json_url(client: httpx.AsyncClient, url: str) -> Any:
+    resp = await client.get(url)
+    if resp.status_code != 200:
+        raise HTTPException(status_code=502, detail=f"Upstream HTTP {resp.status_code}")
+    return resp.json()
+
+
+async def fetch_global_crypto() -> Dict[str, Any]:
+    cache_key = "global_crypto"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+        data = await _fetch_json_url(client, "https://api.coingecko.com/api/v3/global")
+    raw = data.get("data") or {}
+    pct_map = raw.get("market_cap_percentage") or {}
+    cap_map = raw.get("total_market_cap") or {}
+    payload = {
+        "btcDominance": round(float(pct_map.get("btc") or 0.0), 2),
+        "ethDominance": round(float(pct_map.get("eth") or 0.0), 2),
+        "totalMarketCapUsd": float(cap_map.get("usd") or 0.0),
+        "marketCapChange24h": round(float(raw.get("market_cap_change_percentage_24h_usd") or 0.0), 2),
+        "activeCryptos": int(raw.get("active_cryptocurrencies") or 0),
+    }
+    _cache_set(cache_key, payload, SLOW_TTL)
+    return payload
+
+
+async def fetch_market_news(query: str = "crypto OR bitcoin OR forex OR gold") -> Dict[str, Any]:
+    clean_q = (query or "crypto OR forex OR gold").strip()[:80]
+    cache_key = f"news:{clean_q.lower()}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    import urllib.parse
+    encoded_q = urllib.parse.quote(clean_q)
+    url = f"https://api.gdeltproject.org/api/v2/doc/doc?query={encoded_q}&mode=ArtList&maxrecords=12&format=json&sort=datedesc"
+    async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+        data = await _fetch_json_url(client, url)
+    articles = []
+    for item in (data.get("articles") or [])[:12]:
+        title = item.get("title")
+        link = item.get("url")
+        if not title or not link:
+            continue
+        articles.append(
+            {
+                "title": str(title),
+                "url": str(link),
+                "source": str(item.get("domain") or item.get("sourcecountry") or "Market Wire"),
+                "seendate": str(item.get("seendate") or ""),
+            }
+        )
+    payload = {"query": clean_q, "articles": articles}
+    _cache_set(cache_key, payload, SLOW_TTL)
+    return payload
+
+
+@router.get("/global")
+async def market_global():
+    return await fetch_global_crypto()
+
+
+@router.get("/news")
+async def market_news(
+    q: str = Query("crypto OR bitcoin OR forex OR gold", description="Headline search query"),
+):
+    return await fetch_market_news(q)

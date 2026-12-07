@@ -8,7 +8,7 @@ import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { Sparkline } from "@/components/markets/Sparkline";
-import { fetchMarketQuotes, type MarketQuote } from "@/lib/market-data";
+import { fetchMarketQuotes, fetchGlobalCrypto, fetchMarketNews, type MarketQuote } from "@/lib/market-data";
 import { ASSET_CLASSES, type AssetClass } from "@mersadx/shared";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { Sun, Moon, RotateCw } from "lucide-react";
@@ -44,6 +44,20 @@ export default function MarketsPage() {
     queryFn: () => fetchMarketQuotes(activeClass as Exclude<AssetClass, "crypto">),
     enabled: !isCrypto,
     refetchInterval: 60000,
+    retry: 1,
+  });
+
+  const globalQuery = useQuery({
+    queryKey: ["market-global"],
+    queryFn: fetchGlobalCrypto,
+    refetchInterval: 120000,
+    retry: 1,
+  });
+
+  const newsQuery = useQuery({
+    queryKey: ["market-news"],
+    queryFn: () => fetchMarketNews(),
+    refetchInterval: 180000,
     retry: 1,
   });
 
@@ -227,6 +241,47 @@ export default function MarketsPage() {
               </p>
             )}
           </div>
+          {globalQuery.data && (
+            <div className="mt-3 p-2.5 rounded border border-border bg-surface text-xs space-y-1.5">
+              <p className="font-semibold text-accent text-[11px]">
+                {tx("هيمنة السوق العالمي", "Global Crypto Dominance")}
+              </p>
+              <div className="flex justify-between font-mono text-[11px]">
+                <span className="text-muted">BTC.D</span>
+                <span className="text-text font-semibold">{globalQuery.data.btcDominance.toFixed(2)}%</span>
+              </div>
+              <div className="flex justify-between font-mono text-[11px]">
+                <span className="text-muted">ETH.D</span>
+                <span className="text-text font-semibold">{globalQuery.data.ethDominance.toFixed(2)}%</span>
+              </div>
+              <div className="flex justify-between font-mono text-[11px]">
+                <span className="text-muted">TOTAL</span>
+                <span className="text-text font-semibold">
+                  ${(globalQuery.data.totalMarketCapUsd / 1e12).toFixed(2)}T
+                </span>
+              </div>
+            </div>
+          )}
+          {newsQuery.data && newsQuery.data.length > 0 && (
+            <div className="mt-3 p-2.5 rounded border border-border bg-surface text-xs space-y-1.5">
+              <p className="font-semibold text-muted uppercase text-[10px]">
+                {tx("أحدث الأخبار", "Market Headlines")}
+              </p>
+              <div className="space-y-1.5">
+                {newsQuery.data.slice(0, 4).map((art, i) => (
+                  <a
+                    key={`${art.url}-${i}`}
+                    href={art.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="block text-[11px] text-text hover:text-accent line-clamp-2 leading-snug"
+                  >
+                    • {art.title}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
         </aside>
 
         <main className="flex-1 min-w-0 overflow-hidden flex flex-col">

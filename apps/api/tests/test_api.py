@@ -289,6 +289,43 @@ async def test_market_quotes(monkeypatch):
     assert round(q["change"], 2) == 5.0
 
 
+@pytest.mark.asyncio
+async def test_market_global_and_news(monkeypatch):
+    market._cache.clear()
+
+    async def _fake_json(_client, url):
+        if "coingecko.com" in url:
+            return {
+                "data": {
+                    "market_cap_percentage": {"btc": 56.42, "eth": 12.18},
+                    "total_market_cap": {"usd": 3100000000000},
+                    "market_cap_change_percentage_24h_usd": 2.45,
+                    "active_cryptocurrencies": 14000,
+                }
+            }
+        return {
+            "articles": [
+                {
+                    "title": "Bitcoin holds key resistance level",
+                    "url": "https://example.com/btc",
+                    "domain": "example.com",
+                    "seendate": "20261207T120000Z",
+                }
+            ]
+        }
+
+    monkeypatch.setattr(market, "_fetch_json_url", _fake_json)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        g_resp = await client.get("/api/v1/market/global")
+        n_resp = await client.get("/api/v1/market/news?q=bitcoin")
+    assert g_resp.status_code == 200
+    assert g_resp.json()["btcDominance"] == 56.42
+    assert g_resp.json()["totalMarketCapUsd"] == 3100000000000.0
+    assert n_resp.status_code == 200
+    assert len(n_resp.json()["articles"]) == 1
+    assert n_resp.json()["articles"][0]["source"] == "example.com"
+
+
 # ── Admin API Tests ─────────────────────────────────────────────────────────
 
 @pytest.fixture
