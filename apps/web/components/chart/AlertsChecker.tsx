@@ -11,9 +11,31 @@ import { detectAssetClass, isDelayedSymbol, type TickerView } from "@mersadx/sha
 const CONDITION_TEXT: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر أعلى من", en: "Price above" },
   priceBelow: { ar: "السعر أقل من", en: "Price below" },
+  cross: { ar: "اختراق السعر", en: "Crossing" },
   changeAbove: { ar: "التغيير أعلى من", en: "Change above" },
   changeBelow: { ar: "التغيير أقل من", en: "Change below" },
 };
+
+function playAlertChime() {
+  try {
+    const AudioCtx =
+      window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(880, ctx.currentTime);
+    gain.gain.setValueAtTime(0.05, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.26);
+  } catch {
+    // ignore autoplay restriction
+  }
+}
 
 export function AlertsChecker() {
   const { tickers } = useBinanceTickers();
@@ -86,6 +108,7 @@ export function AlertsChecker() {
           type: "success",
           duration: 8000,
         });
+        playAlertChime();
         if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {
           try {
             new Notification("MersadX Alert", { body });

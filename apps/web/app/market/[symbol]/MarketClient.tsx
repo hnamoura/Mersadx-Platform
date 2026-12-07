@@ -9,8 +9,15 @@ import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { fetchMarketQuotes } from "@/lib/market-data";
-import { detectAssetClass, isDelayedSymbol, type NonCryptoAssetClass } from "@mersadx/shared";
-import { ArrowRight, BarChart3, Loader2, Sun, Moon, RotateCw } from "lucide-react";
+import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
+import {
+  detectAssetClass,
+  isDelayedSymbol,
+  getCryptoSector,
+  CRYPTO_ASSETS,
+  type NonCryptoAssetClass,
+} from "@mersadx/shared";
+import { ArrowRight, BarChart3, Loader2, Sun, Moon, RotateCw, Star } from "lucide-react";
 
 interface MarketClientProps {
   symbol: string;
@@ -33,9 +40,62 @@ export default function MarketClient({ symbol }: MarketClientProps) {
   const assetClass = detectAssetClass(decodedSymbol);
 
   const { tickers, isLoading: cryptoLoading } = useBinanceTickers();
-  const { chartType, setSymbol, theme, setTheme } = useChartStore();
+  const { chartType, setSymbol, theme, setTheme, watchlist, addToWatchlist, removeFromWatchlist } =
+    useChartStore();
   const { locale, setLocale, tx } = useLocale();
   const [interval, setInterval] = React.useState<Timeframe>("1h");
+  const [futuresInfo, setFuturesInfo] = React.useState<PerpFuturesInfo | null>(null);
+  const [note, setNote] = React.useState<string>("");
+
+  const inWatchlist = watchlist.some((w) => w.symbol === decodedSymbol);
+
+  React.useEffect(() => {
+    try {
+      const raw = localStorage.getItem("mersadx:notes");
+      const map = raw ? JSON.parse(raw) : {};
+      setNote(typeof map[decodedSymbol] === "string" ? map[decodedSymbol] : "");
+    } catch {
+      setNote("");
+    }
+  }, [decodedSymbol]);
+
+  const updateNote = (val: string) => {
+    setNote(val);
+    try {
+      const raw = localStorage.getItem("mersadx:notes");
+      const map = raw ? JSON.parse(raw) : {};
+      map[decodedSymbol] = val;
+      localStorage.setItem("mersadx:notes", JSON.stringify(map));
+    } catch {
+      // ignore
+    }
+  };
+
+  React.useEffect(() => {
+    if (delayed || !decodedSymbol) {
+      setFuturesInfo(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    let active = true;
+    void fetchPerpFuturesInfo(decodedSymbol, ctrl.signal).then((info) => {
+      if (active) setFuturesInfo(info);
+    });
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
+  }, [delayed, decodedSymbol]);
+
+  const relatedCoins = React.useMemo(() => {
+    if (delayed) return [];
+    const targetSector = getCryptoSector(decodedSymbol);
+    return CRYPTO_ASSETS.filter(
+      (a) =>
+        a.symbol !== decodedSymbol &&
+        (!targetSector || getCryptoSector(a.symbol) === targetSector)
+    ).slice(0, 4);
+  }, [delayed, decodedSymbol]);
 
   const quotesQuery = useQuery({
     queryKey: ["market-quotes", assetClass],
@@ -156,6 +216,20 @@ export default function MarketClient({ symbol }: MarketClientProps) {
             {locale === "ar" ? "EN" : "AR"}
           </button>
           <button
+            onClick={() =>
+              inWatchlist ? removeFromWatchlist(decodedSymbol) : addToWatchlist(decodedSymbol)
+            }
+            className={`rounded border p-1.5 transition-colors ${
+              inWatchlist
+                ? "border-amber-400/60 bg-amber-400/10 text-amber-400"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            aria-label={tx("المفضلة في قائمة المراقبة", "Toggle watchlist star")}
+            title={tx("إضافة/إزالة من قائمة المراقبة", "Toggle Watchlist")}
+          >
+            <Star className="w-4 h-4" fill={inWatchlist ? "currentColor" : "none"} />
+          </button>
+          <button
             onClick={() => {
               setSymbol(decodedSymbol);
               router.push(`/chart?symbol=${encodeURIComponent(decodedSymbol)}`);
@@ -218,8 +292,69 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                     </span>
                   </div>
                 )}
+                {futuresInfo?.fundingRate !== null && futuresInfo?.fundingRate !== undefined && (
+                  <div className="flex justify-between">
+                    <span>{tx("معدل التمويل", "Funding Rate")}</span>
+                    <span className={`font-mono ${futuresInfo.fundingRate >= 0 ? "text-up" : "text-down"}`}>
+                      {futuresInfo.fundingRate >= 0 ? "+" : ""}
+                      {(futuresInfo.fundingRate * 100).toFixed(4)}%
+                    </span>
+                  </div>
+                )}
+                {futuresInfo?.openInterest !== null && futuresInfo?.openInterest !== undefined && (
+                  <div className="flex justify-between">
+                    <span>{tx("العقود المفتوحة", "Open Interest")}</span>
+                    <span className="font-mono text-text">
+                      {futuresInfo.openInterest.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
+
+            <div className="pt-3 border-t border-border">
+              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+                {tx("ملاحظاتي على الرمز", "My Symbol Notes")}
+              </h3>
+              <textarea
+                rows={3}
+                value={note}
+                onChange={(e) => updateNote(e.target.value)}
+                placeholder={tx("أضف خطتك أو ملاحظاتك على هذا الرمز…", "Write your private notes for this symbol…")}
+                className="w-full rounded border border-border bg-surface p-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent resize-none"
+              />
+            </div>
+
+            {relatedCoins.length > 0 && (
+              <div className="pt-3 border-t border-border">
+                <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+                  {tx("عملات مشابهة", "Related Coins")}
+                </h3>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {relatedCoins.map((c) => {
+                    const t = tickers.find((x) => x.symbol === c.symbol);
+                    return (
+                      <button
+                        key={c.symbol}
+                        type="button"
+                        onClick={() => router.push(`/market/${c.symbol}`)}
+                        className="p-2 rounded border border-border bg-surface text-start hover:border-accent transition-colors text-xs"
+                      >
+                        <div className="font-mono font-semibold text-text">
+                          {c.symbol.replace(/USDT$/, "")}
+                        </div>
+                        {t && (
+                          <div className={`text-[10px] font-mono ${t.priceChangePercent >= 0 ? "text-up" : "text-down"}`}>
+                            {t.priceChangePercent >= 0 ? "+" : ""}
+                            {t.priceChangePercent.toFixed(2)}%
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </aside>
 

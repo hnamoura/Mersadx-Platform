@@ -146,6 +146,15 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   }, [source, view]);
 
   React.useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [open, onClose]);
+
+  React.useEffect(() => {
     if (open && editorContainerRef.current) {
       setContainer(editorContainerRef.current);
     }
@@ -521,7 +530,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
             className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text shrink-0"
             onClick={onClose}
             title={tx("إغلاق", "Close")}
-            aria-label="Close editor"
+            aria-label={tx("إغلاق المحرر", "Close editor")}
           >
             <X className="w-4 h-4" />
           </button>

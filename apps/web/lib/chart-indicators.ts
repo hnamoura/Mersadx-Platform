@@ -1208,6 +1208,44 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       ];
     },
   });
+
+  kc.registerOverlay({
+    name: "mxScriptMarker",
+    totalStep: 2,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const ext = (overlay.extendData ?? {}) as {
+        symbol?: string;
+        color?: string;
+        position?: "above" | "below";
+      };
+      const color = ext.color || "#3b82f6";
+      const isBelow = ext.position === "below";
+      const text = ext.symbol || "▲";
+      return [
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: coordinates[0].x,
+            y: isBelow ? coordinates[0].y + 14 : coordinates[0].y - 14,
+            text,
+            align: "center",
+            baseline: "middle",
+          },
+          styles: {
+            style: "fill",
+            color,
+            size: 12,
+            backgroundColor: "transparent",
+          },
+        },
+      ];
+    },
+  });
 }
 
 export function resolveIndicatorRegistration(defId: string): {

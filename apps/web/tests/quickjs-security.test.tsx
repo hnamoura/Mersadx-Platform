@@ -20,7 +20,13 @@ describe("QuickJS-WASM Sandbox Security", () => {
   it("ta helpers are pure functions", () => {
     const out = TA_HELPERS.ema([10, 11, 12, 13], 2);
     expect(out.length).toBe(4);
-    expect(TA_HELPERS.rsi([10, 12, 11, 13], 2).length).toBe(4);
+    const rsiOut = TA_HELPERS.rsi([10, 12, 11, 13], 2);
+    expect(rsiOut.length).toBe(4);
+    expect(rsiOut[0]).toBeNull();
+    expect(rsiOut[1]).toBeNull();
+    expect(TA_HELPERS.sma([10, 11, 12], 3)).toEqual([null, null, 11]);
+    expect(TA_HELPERS.atr(SAMPLE_CANDLES.slice(0, 4), 2)[0]).toBeNull();
+    expect(TA_HELPERS.stdev([10, 12, 14], 2)[0]).toBeNull();
   });
 
   it("executes calculate(ctx) cleanly with ctx.ta inside real QuickJS runtime", async () => {

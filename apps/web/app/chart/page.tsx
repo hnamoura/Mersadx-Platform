@@ -53,6 +53,13 @@ export default function ChartPage() {
     setSymbolSearchOpen,
     setAlertsModalOpen,
     setShortcutsModalOpen,
+    setScriptEditorOpen,
+    setSelectedTool,
+    priceScaleMode,
+    setPriceScaleMode,
+    drawingsVisible,
+    setDrawingsVisible,
+    addToWatchlist,
     selectedDrawingId,
     removeDrawing,
     undo,
@@ -106,10 +113,71 @@ export default function ChartPage() {
         setSymbolSearchOpen(false);
         setAlertsModalOpen(false);
         setShortcutsModalOpen(false);
+        setScriptEditorOpen(false);
+        setAuthModalOpen(false);
         return;
       }
 
       if (isEditing) return;
+
+      const lowKey = e.key.toLowerCase();
+
+      if ((e.ctrlKey || e.metaKey) && e.altKey && lowKey === "h") {
+        e.preventDefault();
+        setDrawingsVisible(!drawingsVisible);
+        return;
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.shiftKey && lowKey === "r") {
+          e.preventDefault();
+          setSelectedTool("rectangle");
+          return;
+        }
+        const altToolMap: Record<string, Parameters<typeof setSelectedTool>[0]> = {
+          t: "trendline",
+          h: "horizontal-line",
+          j: "horizontal-ray",
+          v: "vertical-line",
+          f: "fib-retracement",
+        };
+        if (altToolMap[lowKey]) {
+          e.preventDefault();
+          setSelectedTool(altToolMap[lowKey]);
+          return;
+        }
+        if (lowKey === "a") {
+          e.preventDefault();
+          setAlertsModalOpen(true);
+          return;
+        }
+        if (lowKey === "l") {
+          e.preventDefault();
+          setPriceScaleMode(priceScaleMode === "logarithm" ? "normal" : "logarithm");
+          return;
+        }
+        if (lowKey === "p") {
+          e.preventDefault();
+          setPriceScaleMode(priceScaleMode === "percentage" ? "normal" : "percentage");
+          return;
+        }
+        if (lowKey === "w") {
+          e.preventDefault();
+          addToWatchlist(symbol);
+          add({
+            title: tx("تمت الإضافة لقائمة المراقبة", "Added to Watchlist"),
+            description: symbol,
+            type: "success",
+            duration: 2000,
+          });
+          return;
+        }
+        if (lowKey === "s") {
+          e.preventDefault();
+          chartActionsRef.current?.exportImage();
+          return;
+        }
+      }
 
       if (e.key === "/") {
         e.preventDefault();
@@ -117,15 +185,15 @@ export default function ChartPage() {
       } else if (e.key === "?") {
         e.preventDefault();
         setShortcutsModalOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      } else if ((e.ctrlKey || e.metaKey) && lowKey === "k") {
         e.preventDefault();
         setSymbolSearchOpen(true);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+      } else if ((e.ctrlKey || e.metaKey) && lowKey === "z" && !e.shiftKey) {
         e.preventDefault();
         undo();
       } else if (
         (e.ctrlKey || e.metaKey) &&
-        (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))
+        (lowKey === "y" || (lowKey === "z" && e.shiftKey))
       ) {
         e.preventDefault();
         redo();
@@ -141,6 +209,18 @@ export default function ChartPage() {
     setSymbolSearchOpen,
     setAlertsModalOpen,
     setShortcutsModalOpen,
+    setScriptEditorOpen,
+    setAuthModalOpen,
+    setSelectedTool,
+    priceScaleMode,
+    setPriceScaleMode,
+    drawingsVisible,
+    setDrawingsVisible,
+    addToWatchlist,
+    symbol,
+    add,
+    tx,
+    chartActionsRef,
     undo,
     redo,
     selectedDrawingId,

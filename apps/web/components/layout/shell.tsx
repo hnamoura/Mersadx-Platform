@@ -3,9 +3,10 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useChartStore, type AlertCondition, type AISchool } from "@/lib/store";
+import { useChartStore, type AlertCondition, type AISchool, type ChartSnapshot } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
+import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
 import type { TickerView } from "@mersadx/shared";
 import { IndicatorsModal } from "@/components/indicators/IndicatorsModal";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
@@ -42,6 +43,7 @@ import {
   Unlock,
   ChevronDown,
   ChevronUp,
+  Download,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
@@ -69,6 +71,7 @@ const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
 const CONDITION_SHORT_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر >", en: "Price >" },
   priceBelow: { ar: "السعر <", en: "Price <" },
+  cross: { ar: "اختراق", en: "Cross" },
   changeAbove: { ar: "التغيير >", en: "Change >" },
   changeBelow: { ar: "التغيير <", en: "Change <" },
 };
@@ -515,19 +518,48 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     removeDrawing,
     aiHistory,
     setAIAnalysis,
+    chartActionsRef,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
-  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai" | "objects">("watchlist");
+  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai" | "objects" | "data" | "portfolio">("watchlist");
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
   const [detailsOpen, setDetailsOpen] = React.useState(true);
-  const [futuresInfo, setFuturesInfo] = React.useState<{
-    fundingRate: number | null;
-    openInterest: number | null;
-  } | null>(null);
+  const [futuresInfo, setFuturesInfo] = React.useState<PerpFuturesInfo | null>(null);
+  const [snapshot, setSnapshot] = React.useState<ChartSnapshot | null>(null);
+  const [portfolio, setPortfolio] = React.useState<
+    Array<{ id: string; symbol: string; qty: number; buyPrice: number }>
+  >(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem("mersadx:portfolio");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [pfSymbol, setPfSymbol] = React.useState("");
+  const [pfQty, setPfQty] = React.useState("");
+  const [pfBuy, setPfBuy] = React.useState("");
   const [delayedQuotesMap, setDelayedQuotesMap] = React.useState<
     Record<string, { lastPrice: number; priceChangePercent: number }>
   >({});
+
+  React.useEffect(() => {
+    try {
+      localStorage.setItem("mersadx:portfolio", JSON.stringify(portfolio));
+    } catch {
+      // ignore
+    }
+  }, [portfolio]);
+
+  React.useEffect(() => {
+    if (tab !== "data") return;
+    const pull = () => setSnapshot(chartActionsRef.current?.getSnapshot?.() ?? null);
+    pull();
+    const id = setInterval(pull, 2000);
+    return () => clearInterval(id);
+  }, [tab, activeSymbol, chartActionsRef]);
 
   React.useEffect(() => {
     if (isDelayedSymbol(activeSymbol) || !activeSymbol) {
@@ -537,41 +569,9 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     const ctrl = new AbortController();
     let active = true;
     setFuturesInfo(null);
-    (async () => {
-      try {
-        const [premRes, oiRes] = await Promise.all([
-          fetch(
-            `https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${encodeURIComponent(activeSymbol)}`,
-            { signal: ctrl.signal }
-          ).catch(() => null),
-          fetch(
-            `https://fapi.binance.com/fapi/v1/openInterest?symbol=${encodeURIComponent(activeSymbol)}`,
-            { signal: ctrl.signal }
-          ).catch(() => null),
-        ]);
-        let fundingRate: number | null = null;
-        let openInterest: number | null = null;
-        if (premRes && premRes.ok) {
-          const d = await premRes.json().catch(() => null);
-          if (d && d.lastFundingRate !== undefined) {
-            const val = Number(d.lastFundingRate);
-            if (Number.isFinite(val)) fundingRate = val;
-          }
-        }
-        if (oiRes && oiRes.ok) {
-          const d = await oiRes.json().catch(() => null);
-          if (d && d.openInterest !== undefined) {
-            const val = Number(d.openInterest);
-            if (Number.isFinite(val)) openInterest = val;
-          }
-        }
-        if (active && (fundingRate !== null || openInterest !== null)) {
-          setFuturesInfo({ fundingRate, openInterest });
-        }
-      } catch {
-        // non-perpetual or aborted
-      }
-    })();
+    void fetchPerpFuturesInfo(activeSymbol, ctrl.signal).then((info) => {
+      if (active) setFuturesInfo(info);
+    });
     return () => {
       active = false;
       ctrl.abort();
@@ -654,10 +654,10 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
       tabIndex={0}
       onKeyDown={handleKeyDown}
     >
-      <div className="flex items-center gap-1 mb-2 border-b border-border pb-1.5 text-[11px]">
+      <div className="flex items-center gap-1 mb-2 border-b border-border pb-1.5 text-[10px] overflow-x-auto">
         <button
           onClick={() => setTab("watchlist")}
-          className={`flex-1 py-1 rounded font-medium transition-colors ${
+          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "watchlist"
               ? "bg-accent/15 text-accent"
               : "text-muted hover:text-text"
@@ -667,27 +667,43 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </button>
         <button
           onClick={() => setTab("alerts")}
-          className={`flex-1 py-1 rounded font-medium transition-colors ${
+          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "alerts" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
           }`}
         >
-          {tx(`التنبيهات (${alerts.length})`, `Alerts (${alerts.length})`)}
-        </button>
-        <button
-          onClick={() => setTab("ai")}
-          className={`flex-1 py-1 rounded font-medium transition-colors ${
-            tab === "ai" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
-          }`}
-        >
-          {tx("سجل AI", "AI Log")}
+          {tx(`تنبيهات (${alerts.length})`, `Alerts (${alerts.length})`)}
         </button>
         <button
           onClick={() => setTab("objects")}
-          className={`flex-1 py-1 rounded font-medium transition-colors ${
+          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "objects" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
           }`}
         >
-          {tx(`الرسومات (${drawings.length})`, `Objects (${drawings.length})`)}
+          {tx(`رسومات (${drawings.length})`, `Objects (${drawings.length})`)}
+        </button>
+        <button
+          onClick={() => setTab("data")}
+          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+            tab === "data" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
+          }`}
+        >
+          {tx("البيانات", "Data")}
+        </button>
+        <button
+          onClick={() => setTab("portfolio")}
+          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+            tab === "portfolio" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
+          }`}
+        >
+          {tx("المحفظة", "Portfolio")}
+        </button>
+        <button
+          onClick={() => setTab("ai")}
+          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+            tab === "ai" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
+          }`}
+        >
+          {tx("AI", "AI")}
         </button>
         {mobileOpen && onCloseMobile && (
           <button
@@ -1039,6 +1055,268 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           )}
         </div>
       )}
+
+      {tab === "data" && (
+        <div className="flex-1 flex flex-col overflow-hidden text-xs">
+          <div className="flex items-center justify-between mb-2 px-1">
+            <span className="font-semibold text-muted">
+              {snapshot ? `${snapshot.symbol} (${snapshot.timeframe})` : tx("بيانات الشموع", "Candle Data")}
+            </span>
+            <button
+              type="button"
+              disabled={!snapshot || snapshot.bars.length === 0}
+              onClick={() => {
+                if (!snapshot) return;
+                const indHeaders = snapshot.indicators.flatMap((ind) =>
+                  Object.keys(ind.latest).map((k) => `${ind.name}_${k}`)
+                );
+                const latestIndVals = snapshot.indicators.flatMap((ind) =>
+                  Object.values(ind.latest).map((v) => (v !== undefined ? String(v) : ""))
+                );
+                const rows = [
+                  ["time", "open", "high", "low", "close", "volume", ...indHeaders].join(","),
+                  ...snapshot.bars.map((b, idx) =>
+                    [
+                      new Date(b.time).toISOString(),
+                      b.open,
+                      b.high,
+                      b.low,
+                      b.close,
+                      b.volume,
+                      ...(idx === snapshot.bars.length - 1 ? latestIndVals : indHeaders.map(() => "")),
+                    ].join(",")
+                  ),
+                ];
+                const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `mersadx-${snapshot.symbol}-${snapshot.timeframe}.csv`;
+                a.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 text-[11px] text-accent hover:border-accent disabled:opacity-40"
+            >
+              <Download className="w-3 h-3" />
+              <span>CSV</span>
+            </button>
+          </div>
+          {!snapshot || snapshot.bars.length === 0 ? (
+            <div className="py-8 text-center text-muted">
+              {tx("يتم تحميل بيانات الشموع…", "Loading candle data…")}
+            </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto space-y-2">
+              {snapshot.indicators.length > 0 && (
+                <div className="p-2 rounded border border-border bg-surface-2 space-y-1">
+                  <div className="text-[10px] font-semibold text-muted uppercase">
+                    {tx("المؤشرات الحالية", "Active Indicators")}
+                  </div>
+                  {snapshot.indicators.map((ind) => (
+                    <div key={ind.id} className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                      <span className="text-accent font-semibold">{ind.name}</span>
+                      <span className="text-text truncate">
+                        {Object.entries(ind.latest)
+                          .map(([k, v]) => `${k}:${v?.toFixed(2)}`)
+                          .join(" ") || "--"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="border border-border rounded overflow-hidden">
+                <table className="w-full text-[10px] font-mono">
+                  <thead className="bg-surface-2 text-muted border-b border-border">
+                    <tr>
+                      <th className="p-1 text-start">{tx("وقت", "Time")}</th>
+                      <th className="p-1 text-end">O</th>
+                      <th className="p-1 text-end">C</th>
+                      <th className="p-1 text-end">V</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/50">
+                    {snapshot.bars
+                      .slice(-30)
+                      .reverse()
+                      .map((b) => (
+                        <tr key={b.time}>
+                          <td className="p-1 text-muted">
+                            {new Date(b.time).toLocaleTimeString([], {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </td>
+                          <td className="p-1 text-end">{b.open.toFixed(b.open >= 1 ? 2 : 4)}</td>
+                          <td
+                            className={`p-1 text-end ${
+                              b.close >= b.open ? "text-up" : "text-down"
+                            }`}
+                          >
+                            {b.close.toFixed(b.close >= 1 ? 2 : 4)}
+                          </td>
+                          <td className="p-1 text-end text-muted">{Math.round(b.volume)}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === "portfolio" && (
+        <div className="flex-1 flex flex-col overflow-hidden text-xs space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <span className="font-semibold text-muted">{tx("محفظتي", "My Portfolio")}</span>
+            {portfolio.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const rows = [
+                    "symbol,qty,buyPrice,currentPrice,value,pnl",
+                    ...portfolio.map((h) => {
+                      const cur = tickerMap.get(h.symbol)?.lastPrice ?? h.buyPrice;
+                      const val = cur * h.qty;
+                      const pnl = (cur - h.buyPrice) * h.qty;
+                      return [h.symbol, h.qty, h.buyPrice, cur, val.toFixed(2), pnl.toFixed(2)].join(",");
+                    }),
+                  ];
+                  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement("a");
+                  a.href = url;
+                  a.download = "mersadx-portfolio.csv";
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface-2 text-[10px] text-accent hover:border-accent"
+              >
+                <Download className="w-3 h-3" />
+                <span>CSV</span>
+              </button>
+            )}
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              const sym = (pfSymbol || activeSymbol).trim().toUpperCase();
+              const qty = Number(pfQty);
+              const buyPrice = Number(pfBuy);
+              if (!sym || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(buyPrice) || buyPrice <= 0) {
+                return;
+              }
+              setPortfolio((prev) => [
+                { id: `pf-${Date.now()}`, symbol: sym, qty, buyPrice },
+                ...prev,
+              ]);
+              setPfQty("");
+              setPfBuy("");
+            }}
+            className="grid grid-cols-3 gap-1 p-1.5 rounded border border-border bg-surface-2"
+          >
+            <input
+              value={pfSymbol}
+              onChange={(e) => setPfSymbol(e.target.value)}
+              placeholder={activeSymbol}
+              className="rounded border border-border bg-surface px-1.5 py-1 text-[11px] font-mono outline-none"
+            />
+            <input
+              type="number"
+              step="any"
+              value={pfQty}
+              onChange={(e) => setPfQty(e.target.value)}
+              placeholder={tx("الكمية", "Qty")}
+              className="rounded border border-border bg-surface px-1.5 py-1 text-[11px] font-mono outline-none"
+            />
+            <div className="flex gap-1">
+              <input
+                type="number"
+                step="any"
+                value={pfBuy}
+                onChange={(e) => setPfBuy(e.target.value)}
+                placeholder={tx("سعر", "Buy")}
+                className="w-full min-w-0 rounded border border-border bg-surface px-1.5 py-1 text-[11px] font-mono outline-none"
+              />
+              <button
+                type="submit"
+                className="px-2 rounded bg-accent text-white text-[11px] shrink-0"
+              >
+                +
+              </button>
+            </div>
+          </form>
+
+          {(() => {
+            const totalVal = portfolio.reduce((s, h) => {
+              const p = tickerMap.get(h.symbol)?.lastPrice ?? h.buyPrice;
+              return s + p * h.qty;
+            }, 0);
+            const totalCost = portfolio.reduce((s, h) => s + h.buyPrice * h.qty, 0);
+            const totalPnl = totalVal - totalCost;
+            const totalPct = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
+            return (
+              <div className="flex-1 overflow-y-auto space-y-1.5">
+                {portfolio.length > 0 && (
+                  <div className="p-2 rounded border border-border bg-surface-2 flex items-center justify-between font-mono text-[11px]">
+                    <span className="text-text font-semibold">${totalVal.toFixed(2)}</span>
+                    <span className={totalPnl >= 0 ? "text-up" : "text-down"}>
+                      {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)} ({totalPct.toFixed(2)}%)
+                    </span>
+                  </div>
+                )}
+                {portfolio.length === 0 ? (
+                  <div className="py-6 text-center text-muted">
+                    {tx("أضف ممتلكاتك لمتابعة الربح والخسارة الحية", "Add holdings to track live PnL")}
+                  </div>
+                ) : (
+                  portfolio.map((h) => {
+                    const cur = tickerMap.get(h.symbol)?.lastPrice ?? h.buyPrice;
+                    const val = cur * h.qty;
+                    const pnl = (cur - h.buyPrice) * h.qty;
+                    const pnlPct = h.buyPrice > 0 ? ((cur - h.buyPrice) / h.buyPrice) * 100 : 0;
+                    const sharePct = totalVal > 0 ? (val / totalVal) * 100 : 0;
+                    return (
+                      <div
+                        key={h.id}
+                        className="p-2 rounded border border-border/60 bg-surface-2/60 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-mono font-semibold text-text">
+                            {h.symbol} · {sharePct.toFixed(0)}%
+                          </div>
+                          <div className="text-[10px] font-mono text-muted">
+                            {h.qty} @ {h.buyPrice} → {cur.toFixed(cur >= 1 ? 2 : 5)}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <div className="text-end font-mono">
+                            <div className="text-text">${val.toFixed(2)}</div>
+                            <div className={`text-[10px] ${pnl >= 0 ? "text-up" : "text-down"}`}>
+                              {pnl >= 0 ? "+" : ""}
+                              {pnlPct.toFixed(2)}%
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPortfolio((prev) => prev.filter((x) => x.id !== h.id))
+                            }
+                            className="p-1 text-muted hover:text-down"
+                            aria-label={tx("حذف", "Delete")}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
     </aside>
   );
 };
@@ -1070,20 +1348,36 @@ function formatCountdown(ms: number): string {
 }
 
 export const Footer: React.FC = () => {
-  const { symbol, timeframe } = useChartStore();
+  const { symbol, timeframe, countdownVisible } = useChartStore();
   const { tx } = useLocale();
   const [countdown, setCountdown] = React.useState("");
+  const [sessions, setSessions] = React.useState<Array<{ key: string; open: boolean }>>([]);
 
   React.useEffect(() => {
     const stepMs = INTERVAL_MS_MAP[timeframe];
-    if (!stepMs) {
-      setCountdown("");
-      return;
-    }
+    const computeSessions = () => {
+      const now = new Date();
+      const day = now.getUTCDay();
+      const hr = now.getUTCHours() + now.getUTCMinutes() / 60;
+      const isWeekendClosed = day === 6 || (day === 5 && hr >= 22) || (day === 0 && hr < 22);
+      const inRange = (start: number, end: number) =>
+        !isWeekendClosed && (start < end ? hr >= start && hr < end : hr >= start || hr < end);
+      setSessions([
+        { key: "SYD", open: inRange(22, 7) },
+        { key: "TYO", open: inRange(0, 9) },
+        { key: "LDN", open: inRange(8, 17) },
+        { key: "NYC", open: inRange(13, 22) },
+      ]);
+    };
     const tick = () => {
-      const now = Date.now();
-      const rem = stepMs - (now % stepMs);
-      setCountdown(formatCountdown(rem));
+      if (stepMs) {
+        const now = Date.now();
+        const rem = stepMs - (now % stepMs);
+        setCountdown(formatCountdown(rem));
+      } else {
+        setCountdown("");
+      }
+      computeSessions();
     };
     tick();
     const id = setInterval(tick, 1000);
@@ -1097,7 +1391,7 @@ export const Footer: React.FC = () => {
         <span className="hidden sm:inline font-mono">
           {symbol} ({timeframe})
         </span>
-        {countdown && (
+        {countdown && countdownVisible && (
           <span
             className="font-mono text-[10px] sm:text-[11px] text-accent"
             title={tx("إغلاق الشمعة", "Bar close")}
@@ -1105,6 +1399,14 @@ export const Footer: React.FC = () => {
             ⏱ {countdown}
           </span>
         )}
+        <div className="hidden lg:flex items-center gap-2 text-[10px] font-mono">
+          {sessions.map((s) => (
+            <span key={s.key} className="inline-flex items-center gap-1">
+              <span className={`w-1.5 h-1.5 rounded-full ${s.open ? "bg-up" : "bg-border"}`} />
+              <span className={s.open ? "text-text" : "text-muted"}>{s.key}</span>
+            </span>
+          ))}
+        </div>
       </div>
       <div className="flex items-center gap-3">
         <Link href="/markets" className="hover:text-text hidden sm:inline">

@@ -90,9 +90,41 @@ export const IndicatorsModal: React.FC = () => {
     setScriptToEdit,
     profile,
     addCustomScriptToChart,
+    applyIndicatorTemplate,
   } = useChartStore();
   const { dir, locale, tx } = useLocale();
   const { add } = useToast();
+
+  type IndTemplate = {
+    id: string;
+    name: string;
+    items: Array<{
+      defId: string;
+      visible: boolean;
+      panel: "price" | "separate";
+      params: Record<string, number | string | boolean>;
+      color?: string;
+    }>;
+  };
+  const [templates, setTemplates] = React.useState<IndTemplate[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem("mersadx:ind-templates");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [tplName, setTplName] = React.useState("");
+
+  const persistTemplates = (next: IndTemplate[]) => {
+    setTemplates(next);
+    try {
+      localStorage.setItem("mersadx:ind-templates", JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
 
   const [selectedCustomId, setSelectedCustomId] = React.useState<string | null>(null);
   const selectedCustomScript = React.useMemo(
@@ -503,6 +535,78 @@ export const IndicatorsModal: React.FC = () => {
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="mt-4 pt-3 border-t border-border">
+                <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+                  {tx("قوالب المؤشرات", "Templates")}
+                </h3>
+                <div className="flex gap-1 mb-2">
+                  <input
+                    value={tplName}
+                    onChange={(e) => setTplName(e.target.value)}
+                    placeholder={tx("اسم القالب…", "Template name…")}
+                    className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-[11px] text-text outline-none focus:border-accent"
+                  />
+                  <button
+                    type="button"
+                    disabled={activeIndicators.length === 0 || !tplName.trim()}
+                    onClick={() => {
+                      const nextTpl: IndTemplate = {
+                        id: `tpl-${Date.now()}`,
+                        name: tplName.trim(),
+                        items: activeIndicators.map((i) => ({
+                          defId: i.defId,
+                          visible: i.visible,
+                          panel: i.panel,
+                          params: i.params,
+                          color: i.color,
+                        })),
+                      };
+                      persistTemplates([nextTpl, ...templates].slice(0, 20));
+                      setTplName("");
+                    }}
+                    className="px-2 py-1 rounded bg-accent text-white text-[11px] disabled:opacity-40 shrink-0"
+                  >
+                    {tx("حفظ", "Save")}
+                  </button>
+                </div>
+                {templates.length > 0 && (
+                  <div className="space-y-1">
+                    {templates.map((tpl) => (
+                      <div
+                        key={tpl.id}
+                        className="flex items-center justify-between gap-1 px-2 py-1 rounded border border-border bg-surface-2 text-[11px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            applyIndicatorTemplate(tpl.items);
+                            add({
+                              title: tx("تم تطبيق القالب", "Template applied"),
+                              description: tpl.name,
+                              type: "success",
+                              duration: 2000,
+                            });
+                          }}
+                          className="text-start truncate flex-1 hover:text-accent"
+                        >
+                          {tpl.name} ({tpl.items.length})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            persistTemplates(templates.filter((t) => t.id !== tpl.id))
+                          }
+                          className="text-muted hover:text-down"
+                          aria-label={tx("حذف القالب", "Delete template")}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           </aside>

@@ -19,11 +19,11 @@ type QuickJSCtx = {
   candles: QuickJSCandle[];
   inputs: Record<string, number | string | boolean>;
   ta: {
-    ema: (values: number[], len: number) => number[];
-    sma: (values: number[], len: number) => number[];
-    rsi: (values: number[], len: number) => number[];
-    atr: (candles: Array<{ high: number; low: number; close: number }>, len: number) => number[];
-    stdev: (values: number[], len: number) => number[];
+    ema: (values: number[], len: number) => (number | null)[];
+    sma: (values: number[], len: number) => (number | null)[];
+    rsi: (values: number[], len: number) => (number | null)[];
+    atr: (candles: Array<{ high: number; low: number; close: number }>, len: number) => (number | null)[];
+    stdev: (values: number[], len: number) => (number | null)[];
   };
 };
 
@@ -68,12 +68,12 @@ function ema(values: number[], len: number): number[] {
   return out;
 }
 
-function sma(values: number[], len: number): number[] {
+function sma(values: number[], len: number): (number | null)[] {
   const n = Math.max(1, Math.round(len || 1));
-  const out: number[] = [];
+  const out: (number | null)[] = [];
   for (let i = 0; i < values.length; i++) {
     if (i < n - 1) {
-      out.push(0);
+      out.push(null);
       continue;
     }
     let sum = 0;
@@ -83,12 +83,12 @@ function sma(values: number[], len: number): number[] {
   return out;
 }
 
-function rsi(values: number[], len: number): number[] {
+function rsi(values: number[], len: number): (number | null)[] {
   const n = Math.max(1, Math.round(len || 14));
-  const out: number[] = [];
+  const out: (number | null)[] = [];
   for (let i = 0; i < values.length; i++) {
     if (i < n) {
-      out.push(50);
+      out.push(null);
       continue;
     }
     let avgGain = 0;
@@ -105,9 +105,9 @@ function rsi(values: number[], len: number): number[] {
   return out;
 }
 
-function atr(candles: Array<{ high: number; low: number; close: number }>, len: number): number[] {
+function atr(candles: Array<{ high: number; low: number; close: number }>, len: number): (number | null)[] {
   const n = Math.max(1, Math.round(len || 14));
-  const out: number[] = [];
+  const out: (number | null)[] = [];
   const trs: number[] = [];
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
@@ -118,7 +118,7 @@ function atr(candles: Array<{ high: number; low: number; close: number }>, len: 
     }
     trs.push(tr);
     if (i < n) {
-      out.push(0);
+      out.push(null);
       continue;
     }
     let sum = 0;
@@ -128,12 +128,12 @@ function atr(candles: Array<{ high: number; low: number; close: number }>, len: 
   return out;
 }
 
-function stdev(values: number[], len: number): number[] {
+function stdev(values: number[], len: number): (number | null)[] {
   const n = Math.max(1, Math.round(len || 20));
-  const out: number[] = [];
+  const out: (number | null)[] = [];
   for (let i = 0; i < values.length; i++) {
     if (i < n - 1) {
-      out.push(0);
+      out.push(null);
       continue;
     }
     let sum = 0;
@@ -231,7 +231,7 @@ export function injectCtx(
   // ctx.ta — pure TA helper functions (QuickJS passes variadic args)
   const taObj = context.newObject();
 
-  const wrapSeriesTA = (fn: (values: number[], len: number) => number[]) =>
+  const wrapSeriesTA = (fn: (values: number[], len: number) => (number | null)[]) =>
     context.newFunction("ta_fn", (valuesHandle: QuickJSHandle, lenHandle: QuickJSHandle) => {
       const len = valuesHandle ? (context.getLength(valuesHandle) ?? 0) : 0;
       const values: number[] = [];
@@ -244,13 +244,18 @@ export function injectCtx(
       const result = fn(values, n);
       const arr = context.newArray();
       for (let i = 0; i < result.length; i++) {
-        setPropAndDispose(context, arr, i, context.newNumber(result[i]));
+        const val = result[i];
+        if (val === null || val === undefined || !Number.isFinite(val)) {
+          context.setProp(arr, i, context.null);
+        } else {
+          setPropAndDispose(context, arr, i, context.newNumber(val));
+        }
       }
       return arr;
     });
 
   const wrapAtr = (
-    fn: (candles: Array<{ high: number; low: number; close: number }>, len: number) => number[]
+    fn: (candles: Array<{ high: number; low: number; close: number }>, len: number) => (number | null)[]
   ) =>
     context.newFunction("ta_fn", (candlesHandle: QuickJSHandle, lenHandle: QuickJSHandle) => {
       const len = candlesHandle ? (context.getLength(candlesHandle) ?? 0) : 0;
@@ -274,7 +279,12 @@ export function injectCtx(
       const result = fn(cs, n);
       const arr = context.newArray();
       for (let i = 0; i < result.length; i++) {
-        setPropAndDispose(context, arr, i, context.newNumber(result[i]));
+        const val = result[i];
+        if (val === null || val === undefined || !Number.isFinite(val)) {
+          context.setProp(arr, i, context.null);
+        } else {
+          setPropAndDispose(context, arr, i, context.newNumber(val));
+        }
       }
       return arr;
     });

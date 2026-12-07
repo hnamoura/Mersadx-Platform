@@ -6,51 +6,51 @@ import { useLocale } from "@/lib/locale";
 const FEATURES = [
   {
     icon: "📈",
-    titleAr: "الرسم البياني المتقدم",
-    titleEn: "Advanced Charting",
+    titleAr: "الرسم البياني المتقدم وإعدادات المظهر",
+    titleEn: "Advanced Charting & Appearance",
     descAr:
-      "KLineChart v10 مع شموع، خطوط، مؤشرات أصلية، وأدوات رسم كاملة (فيبوناتشي، موجات إليوت، قنوات).",
+      "KLineChart v10 مع شموع مخصصة الألوان، شبكات، علامة مائية، شاشات مقسمة 4x، ونافذة بيانات مع تصدير CSV.",
     descEn:
-      "KLineChart v10 candles, native indicators, and full drawing tools (Fibonacci, Elliott Wave, channels).",
+      "KLineChart v10 with custom candle colors, grid styles, watermark, 4x split layouts, and Data Window + CSV export.",
   },
   {
     icon: "🧮",
-    titleAr: "منصة الفرص (Screener)",
-    titleEn: "Screener",
-    descAr: "فلترة الأزواج حسب الحجم، الارتفاع، الانخفاض، والسيولة مع حفظ الفلاتر في الرابط.",
-    descEn: "Filter pairs by volume, gainers, losers, and liquidity with URL query-param persistence.",
+    titleAr: "منصة الفرص (Screener) والقطاعات",
+    titleEn: "Multi-Sector Screener",
+    descAr: "فلترة الأزواج حسب الحجم، الصاعدين، القريب من القمة/القاع، والقطاعات (L1/DeFi/AI/Meme) مع شريط مدى اليوم.",
+    descEn: "Filter pairs by volume, gainers, near high/low, and crypto sectors with live 24h day-range bars.",
   },
   {
     icon: "🗺️",
-    titleAr: "خريطة الحرارة (Heatmap)",
-    titleEn: "Heatmap",
-    descAr: "Treemap مباشر حيث مساحة البلاطة = حجم التداول 24س واللون = التغير من -8% إلى +8%.",
-    descEn: "Live treemap where tile area reflects 24h quote volume and color maps change from -8% to +8%.",
+    titleAr: "خريطة الحرارة بالقطاعات",
+    titleEn: "Sector Heatmap",
+    descAr: "Treemap مباشر بالقطاعات حيث مساحة البلاطة = حجم 24س واللون = التغير من -8% إلى +8% مع مؤقت تحديث.",
+    descEn: "Live sector-filtered treemap where tile area equals 24h volume and color scales from -8% to +8%.",
   },
   {
     icon: "🛠️",
-    titleAr: "مؤشرات قابلة للتخصيص",
-    titleEn: "Custom Indicators",
+    titleAr: "40 مؤشراً وقوالب + محرر مرصاد",
+    titleEn: "40 Indicators, Templates & MersadScript",
     descAr:
-      "نظام مؤشرات بـ 6 تصنيفات و40 مؤشراً مدمجاً مع محرر معاملات ولوحات سعرية منفصلة ومحرك MersadScript + WASM.",
+      "6 تصنيفات بـ 40 مؤشراً (تشمل Delta الفعلي وSAR وأنماط الشموع) وقوالب جاهزة ومحرر MersadScript + Pro JS WASM.",
     descEn:
-      "6 categories and 40 built-in indicators with a live parameter editor, separate panels, and MersadScript + WASM.",
+      "40 indicators across 6 categories (real volume delta, SAR, candlestick tags), saved templates, and MersadScript + QuickJS WASM.",
   },
   {
     icon: "✍️",
-    titleAr: "أدوات الرسم",
-    titleEn: "Drawing Tools",
+    titleAr: "أدوات الرسم وإدارة الخصائص",
+    titleEn: "Precision Drawing Tools",
     descAr:
-      "خط اتجاه، شعاع، قناة، فيبوناتشي، إليوت، فرشاة، نص، نطاق سعري، لونغ/شورت، مغناطيس، مع تراجع وإعادة.",
+      "13 أداة رسم مع شريط خصائص فوري، وضع الرسم المستمر، أنماط الخطوط، القفل والنسخ، وشجرة العناصر وتراجع/إعادة.",
     descEn:
-      "Trendline, ray, channel, Fibonacci, Elliott Wave, brush, text, price range, long/short, magnet, with undo/redo.",
+      "13 drawing tools with instant floating properties bar, stay-in-drawing mode, dashed styles, lock/clone, and Objects tree.",
   },
   {
     icon: "🔄",
-    titleAr: "بث مباشر لحظي",
-    titleEn: "Live Streaming",
-    descAr: "بث مباشر من باينانس فيجن عبر WebSocket مع تحليل بالذكاء الاصطناعي وتنبيهات فورية.",
-    descEn: "Live WebSocket ticks from Binance Vision paired with AI chart analysis and real-time alerts.",
+    titleAr: "العقود الدائمة، المحفظة، والتنبيهات",
+    titleEn: "Perp Data, Portfolio & Smart Alerts",
+    descAr: "تمويل وعقود Binance Futures، محفظة ربح وخسارة، جلسات الأسواق العالمية، وتنبيهات بالمسافة % والاختراق.",
+    descEn: "Live Binance Futures funding & OI, live portfolio PnL tracker, global session lights, and %-offset/crossing alerts.",
   },
 ];
 

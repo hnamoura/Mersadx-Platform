@@ -43,7 +43,7 @@ export type IndicatorCategory =
 
 export type IndicatorSource = "built-in" | "my-scripts" | "store";
 
-export type AlertCondition = "priceAbove" | "priceBelow" | "changeAbove" | "changeBelow";
+export type AlertCondition = "priceAbove" | "priceBelow" | "cross" | "changeAbove" | "changeBelow";
 
 export interface Alert {
   id: string;
@@ -124,6 +124,7 @@ export interface Drawing {
   locked?: boolean;
   label?: string;
   lineWidth?: number;
+  lineStyle?: "solid" | "dashed";
 }
 
 export type DrawingTool =
@@ -160,6 +161,13 @@ export interface AIZone {
   color: string;
 }
 
+export interface ChartSnapshot {
+  symbol: string;
+  timeframe: string;
+  bars: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }>;
+  indicators: Array<{ id: string; name: string; latest: Record<string, number | undefined> }>;
+}
+
 export interface ChartControllerActions {
   zoomIn: () => void;
   zoomOut: () => void;
@@ -168,6 +176,7 @@ export interface ChartControllerActions {
   resetView: () => void;
   exportImage: () => void;
   clearOverlays: () => void;
+  getSnapshot?: () => ChartSnapshot | null;
 }
 
 export interface ChartState {
@@ -192,6 +201,22 @@ export interface ChartState {
   candleDownColor: string | null;
   setCandleColors: (up: string | null, down: string | null) => void;
   resetCandleColors: () => void;
+  gridStyle: "solid" | "dashed";
+  setGridStyle: (style: "solid" | "dashed") => void;
+  gridOpacity: number;
+  setGridOpacity: (opacity: number) => void;
+  crosshairVisible: boolean;
+  setCrosshairVisible: (visible: boolean) => void;
+  watermarkVisible: boolean;
+  setWatermarkVisible: (visible: boolean) => void;
+  countdownVisible: boolean;
+  setCountdownVisible: (visible: boolean) => void;
+  drawingRailCollapsed: boolean;
+  setDrawingRailCollapsed: (collapsed: boolean) => void;
+  stayInDrawingMode: boolean;
+  setStayInDrawingMode: (stay: boolean) => void;
+  resetChartSettings: () => void;
+  applyIndicatorTemplate: (items: Array<Omit<ActiveIndicator, "id">>) => void;
 
   // indicators
   indicatorDefs: IndicatorDef[];
@@ -339,6 +364,8 @@ function conditionToDb(
       return { condition_type: "price_above", message: `priceAbove${suffix}` };
     case "priceBelow":
       return { condition_type: "price_below", message: `priceBelow${suffix}` };
+    case "cross":
+      return { condition_type: "cross_up", message: `cross${suffix}` };
     case "changeAbove":
       return { condition_type: "cross_up", message: `changeAbove${suffix}` };
     case "changeBelow":
@@ -348,6 +375,7 @@ function conditionToDb(
 
 function conditionFromDb(conditionType: string, message?: string | null): AlertCondition {
   const base = (message ?? "").split(":")[0];
+  if (base === "cross") return "cross";
   if (base === "changeAbove" || conditionType === "cross_up") return "changeAbove";
   if (base === "changeBelow" || conditionType === "cross_down") return "changeBelow";
   if (conditionType === "price_below" || base === "priceBelow") return "priceBelow";
@@ -387,6 +415,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [priceScaleMode, setPriceScaleMode] = React.useState<PriceScaleMode>("normal");
   const [candleUpColor, setCandleUpColor] = React.useState<string | null>(null);
   const [candleDownColor, setCandleDownColor] = React.useState<string | null>(null);
+  const [gridStyle, setGridStyle] = React.useState<"solid" | "dashed">("solid");
+  const [gridOpacity, setGridOpacity] = React.useState<number>(1);
+  const [crosshairVisible, setCrosshairVisible] = React.useState(true);
+  const [watermarkVisible, setWatermarkVisible] = React.useState(true);
+  const [countdownVisible, setCountdownVisible] = React.useState(true);
+  const [drawingRailCollapsed, setDrawingRailCollapsed] = React.useState(false);
+  const [stayInDrawingMode, setStayInDrawingMode] = React.useState(false);
+  const prevAlertPriceRef = React.useRef<Record<string, number>>({});
   const [customScripts, setCustomScripts] = React.useState<CustomChartScript[]>([]);
 
   // drawings
@@ -485,6 +521,15 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
         if (typeof p.candleUpColor === "string") setCandleUpColor(p.candleUpColor);
         if (typeof p.candleDownColor === "string") setCandleDownColor(p.candleDownColor);
+        if (p.gridStyle === "solid" || p.gridStyle === "dashed") setGridStyle(p.gridStyle);
+        if (typeof p.gridOpacity === "number" && p.gridOpacity >= 0.1 && p.gridOpacity <= 1) {
+          setGridOpacity(p.gridOpacity);
+        }
+        if (typeof p.crosshairVisible === "boolean") setCrosshairVisible(p.crosshairVisible);
+        if (typeof p.watermarkVisible === "boolean") setWatermarkVisible(p.watermarkVisible);
+        if (typeof p.countdownVisible === "boolean") setCountdownVisible(p.countdownVisible);
+        if (typeof p.drawingRailCollapsed === "boolean") setDrawingRailCollapsed(p.drawingRailCollapsed);
+        if (typeof p.stayInDrawingMode === "boolean") setStayInDrawingMode(p.stayInDrawingMode);
       }
     } catch {
       // ignore
@@ -580,12 +625,33 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           replaySpeed,
           candleUpColor,
           candleDownColor,
+          gridStyle,
+          gridOpacity,
+          crosshairVisible,
+          watermarkVisible,
+          countdownVisible,
+          drawingRailCollapsed,
+          stayInDrawingMode,
         })
       );
     } catch {
       // ignore
     }
-  }, [gridVisible, legendVisible, priceScaleMode, replaySpeed, candleUpColor, candleDownColor]);
+  }, [
+    gridVisible,
+    legendVisible,
+    priceScaleMode,
+    replaySpeed,
+    candleUpColor,
+    candleDownColor,
+    gridStyle,
+    gridOpacity,
+    crosshairVisible,
+    watermarkVisible,
+    countdownVisible,
+    drawingRailCollapsed,
+    stayInDrawingMode,
+  ]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -853,6 +919,40 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       resetCandleColors: () => {
         setCandleUpColor(null);
         setCandleDownColor(null);
+      },
+      gridStyle,
+      setGridStyle,
+      gridOpacity,
+      setGridOpacity,
+      crosshairVisible,
+      setCrosshairVisible,
+      watermarkVisible,
+      setWatermarkVisible,
+      countdownVisible,
+      setCountdownVisible,
+      drawingRailCollapsed,
+      setDrawingRailCollapsed,
+      stayInDrawingMode,
+      setStayInDrawingMode,
+      resetChartSettings: () => {
+        setCandleUpColor(null);
+        setCandleDownColor(null);
+        setGridVisible(true);
+        setGridStyle("solid");
+        setGridOpacity(1);
+        setCrosshairVisible(true);
+        setWatermarkVisible(true);
+        setCountdownVisible(true);
+        setLegendVisible(true);
+        setPriceScaleMode("normal");
+      },
+      applyIndicatorTemplate: (items) => {
+        setActiveIndicators(
+          items.map((item, idx) => ({
+            ...item,
+            id: `${item.defId}-tpl-${Date.now()}-${idx}`,
+          }))
+        );
       },
       activeIndicators,
       favoriteIndicatorIds,
@@ -1391,6 +1491,15 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               case "priceBelow":
                 fired = t.lastPrice <= a.value;
                 break;
+              case "cross": {
+                const prevPrice = prevAlertPriceRef.current[a.symbol];
+                fired =
+                  (prevPrice !== undefined &&
+                    ((prevPrice < a.value && t.lastPrice >= a.value) ||
+                      (prevPrice > a.value && t.lastPrice <= a.value))) ||
+                  t.lastPrice === a.value;
+                break;
+              }
               case "changeAbove":
                 fired = t.priceChangePercent >= a.value;
                 break;
@@ -1418,6 +1527,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           });
           return changed ? next : prev;
         });
+        for (const [sym, tick] of Object.entries(tickers)) {
+          prevAlertPriceRef.current[sym] = tick.lastPrice;
+        }
       },
       indicatorsModalOpen,
       setIndicatorsModalOpen: setIndicatorsModalOpenState,
@@ -1457,6 +1569,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       legendVisible,
       candleUpColor,
       candleDownColor,
+      gridStyle,
+      gridOpacity,
+      crosshairVisible,
+      watermarkVisible,
+      countdownVisible,
+      drawingRailCollapsed,
+      stayInDrawingMode,
       customScripts,
       drawings,
       drawingsVisible,

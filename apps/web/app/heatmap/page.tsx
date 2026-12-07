@@ -6,41 +6,13 @@ import { useRouter } from "next/navigation";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { SECTOR_OPTIONS, SECTOR_SYMBOLS, type SectorKey } from "@mersadx/shared";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { ArrowRight, Sun, Moon } from "lucide-react";
 
 const COLOR_UP = "#22c55e";
 const COLOR_DOWN = "#ef4444";
 const SCALE = 8;
-
-type SectorKey = "all" | "l1" | "defi" | "ai" | "meme";
-
-const SECTOR_OPTIONS: { key: SectorKey; ar: string; en: string }[] = [
-  { key: "all", ar: "الكل", en: "All" },
-  { key: "l1", ar: "الطبقة الأولى L1", en: "Layer 1" },
-  { key: "defi", ar: "تمويل لا مركزي DeFi", en: "DeFi" },
-  { key: "ai", ar: "الذكاء الاصطناعي AI", en: "AI" },
-  { key: "meme", ar: "عملات الميم Meme", en: "Meme" },
-];
-
-const SECTOR_SYMBOLS: Record<Exclude<SectorKey, "all">, Set<string>> = {
-  l1: new Set([
-    "BTC", "ETH", "SOL", "BNB", "ADA", "AVAX", "TRX", "TON", "DOT",
-    "NEAR", "SUI", "APT", "ATOM", "ALGO", "SEI", "INJ", "KAS", "FTM", "XRP",
-  ]),
-  defi: new Set([
-    "UNI", "AAVE", "LINK", "MKR", "LDO", "CRV", "SNX", "COMP", "DYDX",
-    "GMX", "PENDLE", "JUP", "RUNE", "CAKE", "SUSHI", "1INCH", "ENA",
-  ]),
-  ai: new Set([
-    "TAO", "FET", "RENDER", "RNDR", "NEAR", "WLD", "ARKM", "AKT",
-    "GRT", "THETA", "IO", "PHB", "NFP",
-  ]),
-  meme: new Set([
-    "DOGE", "SHIB", "PEPE", "WIF", "BONK", "FLOKI", "BOME", "MEME",
-    "TURBO", "PEOPLE", "NEIRO", "POPCAT", "NOT",
-  ]),
-};
 
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace("#", "");

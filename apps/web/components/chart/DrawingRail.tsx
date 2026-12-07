@@ -24,6 +24,9 @@ import {
   Square,
   ArrowRight,
   MoveVertical,
+  Repeat,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 
 type DrawingToolEntry = {
@@ -64,12 +67,30 @@ export const DrawingRail: React.FC = () => {
     canUndo,
     canRedo,
     clearDrawings,
+    stayInDrawingMode,
+    setStayInDrawingMode,
+    drawingRailCollapsed,
+    setDrawingRailCollapsed,
   } = useChartStore();
   const { tx } = useLocale();
   const count = drawings.length;
 
   const isActive = (tool: DrawingTool) =>
     tool === "magnet" ? magnetEnabled : selectedTool === tool;
+
+  if (drawingRailCollapsed) {
+    return (
+      <button
+        type="button"
+        onClick={() => setDrawingRailCollapsed(false)}
+        className="absolute start-1.5 top-1/2 -translate-y-1/2 z-30 w-7 h-12 rounded-md border border-border bg-surface/95 backdrop-blur flex items-center justify-center text-muted hover:text-text shadow-md transition-colors"
+        title={tx("إظهار أدوات الرسم", "Show drawing tools")}
+        aria-label={tx("إظهار أدوات الرسم", "Show drawing tools")}
+      >
+        <PanelLeftOpen className="w-4 h-4 rtl:rotate-180" />
+      </button>
+    );
+  }
 
   return (
     <aside
@@ -100,6 +121,20 @@ export const DrawingRail: React.FC = () => {
 
       <div className="mt-auto flex flex-col items-center gap-1 w-full pt-2 border-t border-border">
         <button
+          type="button"
+          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+            stayInDrawingMode
+              ? "border-accent bg-accent/15 text-accent"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={tx("البقاء في وضع الرسم", "Stay in drawing mode")}
+          aria-label={tx("البقاء في وضع الرسم", "Stay in drawing mode")}
+          onClick={() => setStayInDrawingMode(!stayInDrawingMode)}
+        >
+          <Repeat className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
           className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
             !drawingsVisible
               ? "border-accent/60 bg-accent/15 text-accent"
@@ -144,6 +179,15 @@ export const DrawingRail: React.FC = () => {
         >
           {count}
         </div>
+        <button
+          type="button"
+          onClick={() => setDrawingRailCollapsed(true)}
+          className="w-8 h-7 rounded-md border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center transition-colors"
+          title={tx("طي شريط الرسم", "Collapse drawing bar")}
+          aria-label={tx("طي شريط الرسم", "Collapse drawing bar")}
+        >
+          <PanelLeftClose className="w-3.5 h-3.5 rtl:rotate-180" />
+        </button>
       </div>
     </aside>
   );

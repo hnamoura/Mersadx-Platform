@@ -73,6 +73,31 @@ function Consumer() {
       <span data-testid="candle-down">{store.candleDownColor ?? "default"}</span>
       <button data-testid="open-script-editor" onClick={() => store.setScriptEditorOpen(true)} />
       <span data-testid="script-editor-open">{String(store.scriptEditorOpen)}</span>
+      <button
+        data-testid="toggle-chart-prefs"
+        onClick={() => {
+          store.setGridStyle("dashed");
+          store.setGridOpacity(0.25);
+          store.setWatermarkVisible(false);
+          store.setStayInDrawingMode(true);
+        }}
+      />
+      <button data-testid="reset-chart-settings" onClick={() => store.resetChartSettings()} />
+      <span data-testid="grid-style">{store.gridStyle}</span>
+      <span data-testid="watermark">{String(store.watermarkVisible)}</span>
+      <button
+        data-testid="add-cross-alert"
+        onClick={() => store.addAlert({ symbol: "BTCUSDT", condition: "cross", value: 50000, active: true })}
+      />
+      <button
+        data-testid="tick-49000"
+        onClick={() => store.checkAlerts({ BTCUSDT: { symbol: "BTCUSDT", lastPrice: 49000, priceChange: 0, priceChangePercent: 0, highPrice: 49500, lowPrice: 48500, volume: 100, quoteVolume: 100 } })}
+      />
+      <button
+        data-testid="tick-50100"
+        onClick={() => store.checkAlerts({ BTCUSDT: { symbol: "BTCUSDT", lastPrice: 50100, priceChange: 0, priceChangePercent: 0, highPrice: 50200, lowPrice: 48500, volume: 100, quoteVolume: 100 } })}
+      />
+      <span data-testid="alert-triggered">{String(store.alerts[0]?.triggered ?? false)}</span>
     </div>
   );
 }
@@ -234,5 +259,28 @@ describe("ChartStore", () => {
     expect(getByTestId("script-editor-open").textContent).toBe("false");
     fireEvent.click(getByTestId("open-script-editor"));
     expect(getByTestId("script-editor-open").textContent).toBe("true");
+  });
+
+  it("resets chart settings and triggers crossing price alerts cleanly", () => {
+    const { getByTestId } = render(
+      <TestWrapper>
+        <Consumer />
+      </TestWrapper>
+    );
+
+    fireEvent.click(getByTestId("toggle-chart-prefs"));
+    expect(getByTestId("grid-style").textContent).toBe("dashed");
+    expect(getByTestId("watermark").textContent).toBe("false");
+
+    fireEvent.click(getByTestId("reset-chart-settings"));
+    expect(getByTestId("grid-style").textContent).toBe("solid");
+    expect(getByTestId("watermark").textContent).toBe("true");
+
+    fireEvent.click(getByTestId("add-cross-alert"));
+    expect(getByTestId("alert-triggered").textContent).toBe("false");
+    fireEvent.click(getByTestId("tick-49000"));
+    expect(getByTestId("alert-triggered").textContent).toBe("false");
+    fireEvent.click(getByTestId("tick-50100"));
+    expect(getByTestId("alert-triggered").textContent).toBe("true");
   });
 });

@@ -32,6 +32,15 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
   const configured = isSupabaseConfigured();
 
   React.useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [open, onClose]);
+
+  React.useEffect(() => {
     if (!open) {
       setError(null);
       setNotice(null);
@@ -180,7 +189,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
             className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
             onClick={onClose}
             title={tx("إغلاق", "Close")}
-            aria-label="Close auth modal"
+            aria-label={tx("إغلاق نافذة الدخول", "Close auth modal")}
           >
             <X className="w-4 h-4" />
           </button>

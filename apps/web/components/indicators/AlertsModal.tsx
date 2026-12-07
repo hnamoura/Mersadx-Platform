@@ -4,11 +4,13 @@ import * as React from "react";
 import { useChartStore } from "@/lib/store";
 import type { Alert, AlertCondition } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle } from "lucide-react";
+import { useBinanceTickers } from "@/lib/use-binance-tickers";
+import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle, Bell } from "lucide-react";
 
 const CONDITION_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر أعلى من", en: "Price above" },
   priceBelow: { ar: "السعر أقل من", en: "Price below" },
+  cross: { ar: "اختراق السعر", en: "Crossing" },
   changeAbove: { ar: "التغيير أعلى من", en: "Change above" },
   changeBelow: { ar: "التغيير أقل من", en: "Change below" },
 };
@@ -27,12 +29,32 @@ export const AlertsModal: React.FC = () => {
     setPrefillSymbol,
   } = useChartStore();
   const { locale, tx } = useLocale();
+  const { tickers } = useBinanceTickers();
 
   const [symbol, setSymbol] = React.useState(activeSymbol);
   const [condition, setCondition] = React.useState<AlertCondition>("priceAbove");
   const [value, setValue] = React.useState("");
   const [repeat, setRepeat] = React.useState(false);
   const [editingId, setEditingId] = React.useState<string | null>(null);
+  const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">("unsupported");
+
+  React.useEffect(() => {
+    if (typeof window !== "undefined" && "Notification" in window) {
+      setNotifPerm(Notification.permission);
+    }
+  }, [alertsModalOpen]);
+
+  const livePrice = React.useMemo(() => {
+    const clean = symbol.trim().toUpperCase();
+    return tickers.find((t) => t.symbol === clean)?.lastPrice ?? null;
+  }, [tickers, symbol]);
+
+  const numericVal = Number(value);
+  const pctAway =
+    livePrice && Number.isFinite(numericVal) && value !== "" &&
+    (condition === "priceAbove" || condition === "priceBelow" || condition === "cross")
+      ? ((numericVal - livePrice) / livePrice) * 100
+      : null;
 
   React.useEffect(() => {
     if (prefillSymbol) {
@@ -135,12 +157,24 @@ export const AlertsModal: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="text-xs text-muted block mb-1">{tx("القيمة", "Value")}</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-xs text-muted">{tx("القيمة", "Value")}</label>
+                  {pctAway !== null && (
+                    <span
+                      className={`text-[10px] font-mono ${
+                        pctAway >= 0 ? "text-up" : "text-down"
+                      }`}
+                    >
+                      {pctAway >= 0 ? "+" : ""}
+                      {pctAway.toFixed(2)}%
+                    </span>
+                  )}
+                </div>
                 <input
                   type="number"
                   step="any"
                   className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
-                  placeholder="95000"
+                  placeholder={livePrice ? String(livePrice) : "95000"}
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
                 />
@@ -154,14 +188,46 @@ export const AlertsModal: React.FC = () => {
                 </button>
               </div>
             </div>
-            <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
-              <input
-                type="checkbox"
-                checked={repeat}
-                onChange={(e) => setRepeat(e.target.checked)}
-              />
-              <span>{tx("تكرار التنبيه عند تحقق الشرط مجدداً", "Repeat alert every time condition crosses")}</span>
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={repeat}
+                  onChange={(e) => setRepeat(e.target.checked)}
+                />
+                <span>{tx("تكرار التنبيه عند تحقق الشرط مجدداً", "Repeat alert every time condition crosses")}</span>
+              </label>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {livePrice &&
+                  [-2, -1, 1, 2].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => {
+                        const target = Number((livePrice * (1 + pct / 100)).toPrecision(6));
+                        setValue(String(target));
+                        setCondition(pct > 0 ? "priceAbove" : "priceBelow");
+                      }}
+                      className="px-2 py-0.5 rounded border border-border bg-surface-2 text-[11px] font-mono text-muted hover:text-text hover:border-accent"
+                    >
+                      {pct > 0 ? `+${pct}%` : `${pct}%`}
+                    </button>
+                  ))}
+                {notifPerm === "default" && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await Notification.requestPermission();
+                      setNotifPerm(res);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-accent/50 bg-accent/10 text-[11px] text-accent hover:bg-accent/20"
+                  >
+                    <Bell className="w-3 h-3" />
+                    <span>{tx("تفعيل إشعارات المتصفح", "Enable Push")}</span>
+                  </button>
+                )}
+              </div>
+            </div>
           </form>
 
           {alerts.length === 0 ? (

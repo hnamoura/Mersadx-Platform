@@ -4,6 +4,7 @@ export type TokenType =
   | "SOLID" | "DASHED" | "HISTOGRAM"
   | "MARK" | "ABOVE" | "BELOW" | "ALERT"
   | "IF" | "THEN" | "END"
+  | "AND" | "OR"
   | "CROSSUP" | "CROSSDOWN"
   | "IDENT" | "NUMBER" | "STRING"
   | "EQ" | "PLUS" | "MINUS" | "STAR" | "SLASH"
@@ -39,6 +40,8 @@ const KEYWORDS: Record<string, TokenType> = {
   if: "IF",
   then: "THEN",
   end: "END",
+  and: "AND",
+  or: "OR",
 };
 
 const BUILTIN_SERIES: Record<string, TokenType> = {
@@ -182,6 +185,12 @@ export class Lexer {
 
       if (ch === '"' || ch === "'") {
         tokens.push(this.readString());
+      } else if (ch === "#" && /[0-9a-fA-F]/.test(this.input[this.pos + 1] ?? "")) {
+        let hex = this.next();
+        while (this.pos < this.input.length && /[0-9a-fA-F]/.test(this.peek()) && hex.length < 9) {
+          hex += this.next();
+        }
+        tokens.push({ type: "STRING", value: hex, line: startLine, col: startCol });
       } else if (/[\d]/.test(ch)) {
         tokens.push(this.readNumber());
       } else if (/[a-zA-Z_]/.test(ch)) {

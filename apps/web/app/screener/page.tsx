@@ -8,7 +8,14 @@ import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { fetchMarketQuotes } from "@/lib/market-data";
-import { ASSET_CLASSES, type AssetClass } from "@mersadx/shared";
+import {
+  ASSET_CLASSES,
+  SECTOR_OPTIONS,
+  SECTOR_SYMBOLS,
+  getCryptoSector,
+  type AssetClass,
+  type SectorKey,
+} from "@mersadx/shared";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { ArrowRight, TrendingUp, TrendingDown, Bell, Search, Sun, Moon } from "lucide-react";
@@ -26,6 +33,7 @@ const FILTER_OPTIONS = [
   { labelAr: "الهابطون", labelEn: "Losers", value: "losers" },
   { labelAr: "سيولة عالية", labelEn: "High Liquidity", value: "high-liquidity" },
   { labelAr: "قريب من القمة", labelEn: "Near High", value: "near-high" },
+  { labelAr: "قريب من القاع", labelEn: "Near Low", value: "near-low" },
 ];
 
 type SortKey = "change" | "volume" | "price" | "symbol";
@@ -75,6 +83,7 @@ export default function ScreenerPage() {
   const [sort, setSort] = React.useState<SortKey>(initialSort.sort);
   const [order, setOrder] = React.useState<"asc" | "desc">(initialSort.order);
   const [filter, setFilter] = React.useState(() => readSearchParam("filter", "all"));
+  const [sector, setSector] = React.useState<SectorKey>(() => (readSearchParam("sector", "all") as SectorKey));
   const [queryText, setQueryText] = React.useState("");
   const [queryDisplay, setQueryDisplay] = React.useState("");
   const [lastUpdatedAt, setLastUpdatedAt] = React.useState<number>(Date.now());
@@ -103,23 +112,34 @@ export default function ScreenerPage() {
 
   React.useEffect(() => {
     setQueryDisplay(window.location.search);
-  }, [minVolStr, sort, order, filter]);
+  }, [minVolStr, sort, order, filter, sector]);
 
   const minVol = Number(minVolStr || "0");
 
   const syncUrl = React.useCallback(
-    (updates: Partial<{ minVol: string; sort: SortKey; order: "asc" | "desc"; filter: string }>) => {
+    (updates: Partial<{ minVol: string; sort: SortKey; order: "asc" | "desc"; filter: string; sector: SectorKey }>) => {
       const params = new URLSearchParams(window.location.search);
       if (updates.minVol !== undefined) params.set("minVol", updates.minVol);
       if (updates.sort !== undefined) params.set("sort", updates.sort);
       if (updates.order !== undefined) params.set("order", updates.order);
       if (updates.filter !== undefined) params.set("filter", updates.filter);
+      if (updates.sector !== undefined) params.set("sector", updates.sector);
       const nextUrl = `${pathname}?${params.toString()}`;
       setQueryDisplay(`?${params.toString()}`);
       router.replace(nextUrl);
     },
     [router, pathname]
   );
+
+  const clearAllFilters = () => {
+    setMinVolStr("0");
+    setFilter("all");
+    setSector("all");
+    setSort("change");
+    setOrder("desc");
+    setQueryText("");
+    syncUrl({ minVol: "0", filter: "all", sector: "all", sort: "change", order: "desc" });
+  };
 
   const toggleSort = (key: SortKey) => {
     const nextOrder = sort === key && order === "desc" ? "asc" : "desc";
@@ -143,6 +163,10 @@ export default function ScreenerPage() {
         }));
     let list = sourceRows.filter((t) => (isCrypto ? t.quoteVolume >= minVol : true));
 
+    if (isCrypto && sector !== "all") {
+      list = list.filter((t) => SECTOR_SYMBOLS[sector].has(t.symbol.replace(/USDT$/, "")));
+    }
+
     if (queryText.trim()) {
       const q = queryText.trim().toLowerCase();
       list = list.filter((t) => t.symbol.toLowerCase().includes(q));
@@ -158,6 +182,11 @@ export default function ScreenerPage() {
       list = list.filter((t) => {
         if (!t.highPrice) return false;
         return t.lastPrice / t.highPrice >= 0.95 && t.priceChangePercent > 0;
+      });
+    } else if (filter === "near-low") {
+      list = list.filter((t) => {
+        if (!t.lowPrice || t.lowPrice <= 0) return false;
+        return t.lastPrice / t.lowPrice <= 1.05 && t.priceChangePercent < 0;
       });
     }
 
@@ -177,7 +206,7 @@ export default function ScreenerPage() {
       return (va - vb) * dir;
     });
     return list;
-  }, [isCrypto, tickers, quotesQuery.data, minVol, queryText, sort, order, filter]);
+  }, [isCrypto, tickers, quotesQuery.data, minVol, sector, queryText, sort, order, filter]);
 
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
@@ -301,6 +330,37 @@ export default function ScreenerPage() {
         <span className="text-[11px] font-mono text-muted ms-auto shrink-0">{data.length}</span>
       </div>
 
+      {isCrypto && (
+        <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border bg-surface-2/50 overflow-x-auto shrink-0">
+          {SECTOR_OPTIONS.map((opt) => (
+            <button
+              key={opt.key}
+              type="button"
+              onClick={() => {
+                setSector(opt.key);
+                syncUrl({ sector: opt.key });
+              }}
+              className={`whitespace-nowrap px-2.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
+                sector === opt.key
+                  ? "bg-accent text-white"
+                  : "bg-surface border border-border text-muted hover:text-text"
+              }`}
+            >
+              {locale === "ar" ? opt.ar : opt.en}
+            </button>
+          ))}
+          {(minVolStr !== "0" || filter !== "all" || sector !== "all" || queryText.trim() !== "") && (
+            <button
+              type="button"
+              onClick={clearAllFilters}
+              className="ms-auto whitespace-nowrap px-2 py-0.5 rounded border border-border bg-surface text-[11px] text-accent hover:bg-accent/10"
+            >
+              {tx("مسح الفلاتر", "Clear Filters")}
+            </button>
+          )}
+        </div>
+      )}
+
       <div className="flex-1 flex overflow-hidden">
         <aside className="hidden md:flex w-64 border-e border-border bg-surface-2 shrink-0 flex-col p-3 overflow-y-auto">
           <div className="space-y-4">
@@ -391,9 +451,20 @@ export default function ScreenerPage() {
             </div>
           </div>
 
-          <div className="mt-4 p-2.5 rounded border border-border bg-surface text-xs text-muted">
-            <p className="mb-1">{tx("النتائج", "Results")}</p>
-            <p className="font-medium text-text font-mono">{data.length}</p>
+          <div className="mt-4 p-2.5 rounded border border-border bg-surface text-xs text-muted space-y-2">
+            <div>
+              <p className="mb-1">{tx("النتائج", "Results")}</p>
+              <p className="font-medium text-text font-mono">{data.length}</p>
+            </div>
+            {(minVolStr !== "0" || filter !== "all" || sector !== "all" || queryText.trim() !== "") && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="w-full py-1 px-2 rounded border border-border bg-surface-2 text-[11px] text-accent hover:bg-accent/10"
+              >
+                {tx("مسح الفلاتر", "Clear Filters")}
+              </button>
+            )}
           </div>
         </aside>
 
@@ -420,6 +491,9 @@ export default function ScreenerPage() {
                   >
                     {tx("التغيير", "Change")}
                   </th>
+                  <th className="p-2 font-normal text-center hidden md:table-cell">
+                    {tx("مدى اليوم", "Day Range")}
+                  </th>
                   <th
                     className="p-2 font-normal text-end cursor-pointer hover:text-text hidden sm:table-cell"
                     onClick={() => toggleSort("volume")}
@@ -435,15 +509,39 @@ export default function ScreenerPage() {
                   const volStr = t.quoteVolume.toLocaleString(undefined, {
                     maximumFractionDigits: 0,
                   });
+                  const rangeSpan = (t.highPrice ?? 0) - (t.lowPrice ?? 0);
+                  const rangePct =
+                    rangeSpan > 0
+                      ? Math.min(100, Math.max(4, ((t.lastPrice - (t.lowPrice ?? 0)) / rangeSpan) * 100))
+                      : 50;
+                  const secKey = isCrypto ? getCryptoSector(t.symbol) : null;
+                  const secOpt = secKey ? SECTOR_OPTIONS.find((o) => o.key === secKey) : null;
                   return (
                     <tr key={t.symbol} className="hover:bg-surface-2/50 transition-colors">
-                      <td className="p-2 font-mono text-text">{t.symbol}</td>
+                      <td className="p-2 font-mono text-text">
+                        <span>{t.symbol}</span>
+                        {secOpt && (
+                          <span className="ms-1.5 text-[9px] px-1 py-0.5 rounded bg-surface-2 border border-border text-muted">
+                            {secOpt.en}
+                          </span>
+                        )}
+                      </td>
                       <td className="p-2 font-mono text-text text-end">
                         {t.lastPrice.toFixed(t.lastPrice >= 1 ? 2 : 5)}
                       </td>
                       <td className={`p-2 font-mono text-end ${up ? "text-up" : "text-down"}`}>
                         {up ? "+" : ""}
                         {t.priceChangePercent.toFixed(2)}%
+                      </td>
+                      <td className="p-2 hidden md:table-cell">
+                        <div className="w-24 mx-auto">
+                          <div className="h-1.5 rounded-full bg-surface-2 border border-border overflow-hidden">
+                            <div
+                              className="h-full bg-accent rounded-full"
+                              style={{ width: `${rangePct}%` }}
+                            />
+                          </div>
+                        </div>
                       </td>
                       <td className="p-2 font-mono text-muted text-end hidden sm:table-cell">
                         {isCrypto ? `${volStr} USDT` : volStr}
@@ -474,7 +572,7 @@ export default function ScreenerPage() {
                 })}
                 {data.length === 0 && (
                   <tr>
-                    <td colSpan={5} className="py-8 text-center text-xs text-muted">
+                    <td colSpan={6} className="py-8 text-center text-xs text-muted">
                       {(isCrypto ? isLoading : quotesQuery.isLoading)
                         ? tx("يتم تحميل البيانات الحية…", "Loading live pairs…")
                         : !isCrypto && quotesQuery.isError

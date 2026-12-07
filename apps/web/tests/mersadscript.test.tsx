@@ -256,4 +256,56 @@ draw avg name "Avg"
     const result = evaluate(def, candles);
     expect(result.series[0].values[0]).toBe(102);
   });
+
+  it("supports unparenthesized input ranges, #hex colors, negative defaults, and and/or", () => {
+    const source = `
+indicator "Spec Parity" pane
+input len = 3 "Len" 1..100
+input thresh = -5 "Offset" -20..20
+let above50 = close > 105 and volume > 1100
+draw ema(close, len) + thresh name "Shifted" color #3b82f6
+if above50 then
+  mark below "▲" color #22c55e
+end
+`;
+    const def = parse(source);
+    expect(def.inputs[0]).toMatchObject({ key: "len", min: 1, max: 100 });
+    expect(def.inputs[1]).toMatchObject({ key: "thresh", default: -5, min: -20, max: 20 });
+    const result = evaluate(def, candles);
+    expect(result.series[0].color).toBe("#3b82f6");
+    expect(result.series[0].values[0]).toBeCloseTo(99, 5);
+    // Markers appear ONLY at bars where close > 105 and volume > 1100 (bars index 2..9 -> time 3..10, 8 bars)
+    expect(result.markers.length).toBe(8);
+    expect(result.markers[0].time).toBe(3);
+    expect(result.markers[result.markers.length - 1].time).toBe(10);
+  });
+
+  it("broadcasts scalars in crossup and fires conditional alerts only on active latest bar", () => {
+    const swingCandles: Candle[] = [
+      { time: 1, open: 100, high: 101, low: 99, close: 100, volume: 100 },
+      { time: 2, open: 100, high: 112, low: 100, close: 111, volume: 100 }, // crossup 105 at time=2
+      { time: 3, open: 111, high: 113, low: 109, close: 112, volume: 100 },
+      { time: 4, open: 112, high: 112, low: 102, close: 103, volume: 100 }, // crossdown 105 at time=4 (last bar)
+    ];
+    const source = `
+indicator "Cross Broadcast" overlay
+if crossup(close, 105) then
+  mark below "▲" color blue
+  alert "Crossed up at {close}"
+end
+if crossdown(close, 105) then
+  mark above "▼" color red
+  alert "Crossed down at {close}"
+end
+`;
+    const def = parse(source);
+    const result = evaluate(def, swingCandles);
+    expect(result.markers.map((m) => [m.time, m.symbol])).toEqual([
+      [2, "▲"],
+      [4, "▼"],
+    ]);
+    // Only the crossdown occurred on the active final bar (time=4)
+    expect(result.alerts).toHaveLength(1);
+    expect(result.alerts[0].message).toContain("Crossed down");
+  });
 });

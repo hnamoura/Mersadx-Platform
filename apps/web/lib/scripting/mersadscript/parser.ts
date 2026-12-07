@@ -157,17 +157,28 @@ export class Parser {
     return this.tokens[this.pos - 1];
   }
 
+  private readSignedNumber(): number {
+    const neg = this.match("MINUS");
+    const num = this.consume("NUMBER", "Expected number").value as number;
+    return neg ? -num : num;
+  }
+
   private parseInput(): InputDef {
     const keyTok = this.consume("IDENT", "Expected input variable name");
     const key = keyTok.value as string;
     this.consume("EQ", "Expected '=' after input name");
-    const defTok = this.advance();
     let defaultValue: number | string | boolean;
-    if (defTok.type === "NUMBER") defaultValue = defTok.value as number;
-    else if (defTok.type === "STRING") defaultValue = defTok.value as string;
-    else if (defTok.type === "IDENT" && defTok.value === "true") defaultValue = true;
-    else if (defTok.type === "IDENT" && defTok.value === "false") defaultValue = false;
-    else defaultValue = defTok.value;
+    if (this.match("MINUS")) {
+      const n = this.consume("NUMBER", "Expected numeric value after '-'").value as number;
+      defaultValue = -n;
+    } else {
+      const defTok = this.advance();
+      if (defTok.type === "NUMBER") defaultValue = defTok.value as number;
+      else if (defTok.type === "STRING") defaultValue = defTok.value as string;
+      else if (defTok.type === "IDENT" && defTok.value === "true") defaultValue = true;
+      else if (defTok.type === "IDENT" && defTok.value === "false") defaultValue = false;
+      else defaultValue = defTok.value;
+    }
 
     const labelTok = this.consume("STRING", "Expected input label string");
     const label = labelTok.value as string;
@@ -175,10 +186,14 @@ export class Parser {
     let min: number | undefined;
     let max: number | undefined;
     if (this.match("LPAREN")) {
-      if (this.check("NUMBER")) min = this.advance().value as number;
+      if (this.check("NUMBER") || this.check("MINUS")) min = this.readSignedNumber();
       this.consume("RANGE", "Expected '..' between min and max");
-      if (this.check("NUMBER")) max = this.advance().value as number;
+      if (this.check("NUMBER") || this.check("MINUS")) max = this.readSignedNumber();
       this.consume("RPAREN", "Expected ')' after input range");
+    } else if (this.check("NUMBER") || this.check("MINUS")) {
+      min = this.readSignedNumber();
+      this.consume("RANGE", "Expected '..' between min and max");
+      max = this.readSignedNumber();
     }
 
     return { key, label, default: defaultValue, min, max };
@@ -286,16 +301,30 @@ export class Parser {
 
   private parseLogicalOr(): Expr {
     let left = this.parseLogicalAnd();
-    while (this.match("GT", "LT", "GTE", "LTE", "EQEQ", "NOTEQ")) {
-      const op = this.previous().value as string;
+    while (this.match("OR")) {
       const right = this.parseLogicalAnd();
-      left = { kind: "binary", op, left, right };
+      left = { kind: "binary", op: "or", left, right };
     }
     return left;
   }
 
   private parseLogicalAnd(): Expr {
-    return this.parseAdditive();
+    let left = this.parseComparison();
+    while (this.match("AND")) {
+      const right = this.parseComparison();
+      left = { kind: "binary", op: "and", left, right };
+    }
+    return left;
+  }
+
+  private parseComparison(): Expr {
+    let left = this.parseAdditive();
+    while (this.match("GT", "LT", "GTE", "LTE", "EQEQ", "NOTEQ")) {
+      const op = this.previous().value as string;
+      const right = this.parseAdditive();
+      left = { kind: "binary", op, left, right };
+    }
+    return left;
   }
 
   private parseAdditive(): Expr {

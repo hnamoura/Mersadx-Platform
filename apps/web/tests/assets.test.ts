@@ -6,6 +6,8 @@ import {
   isCryptoSymbol,
   getCuratedAssets,
   CURATED_ASSETS,
+  getCryptoSector,
+  SECTOR_SYMBOLS,
 } from "@mersadx/shared";
 
 describe("asset directory", () => {
@@ -44,5 +46,17 @@ describe("asset directory", () => {
       expect(getCuratedAssets(def.value).length).toBeGreaterThan(0);
       expect(CURATED_ASSETS[def.value]).toBe(getCuratedAssets(def.value));
     }
+  });
+
+  it("exposes crypto sectors and common search aliases", () => {
+    expect(getCryptoSector("BTCUSDT")).toBe("l1");
+    expect(getCryptoSector("UNIUSDT")).toBe("defi");
+    expect(getCryptoSector("TAOUSDT")).toBe("ai");
+    expect(getCryptoSector("DOGEUSDT")).toBe("meme");
+    expect(SECTOR_SYMBOLS.defi.has("AAVE")).toBe(true);
+    const nasdaq = getCuratedAssets("indices").find((a) => a.symbol === "^IXIC");
+    expect(nasdaq?.aliases).toContain("us100");
+    const gold = getCuratedAssets("metals").find((a) => a.symbol === "GC=F");
+    expect(gold?.aliases).toContain("xau");
   });
 });

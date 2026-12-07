@@ -5,6 +5,42 @@ import { useLocale } from "@/lib/locale";
 
 const RELEASES = [
   {
+    version: "v0.4.0",
+    date: "2026-12-07",
+    titleAr: "المرحلة 4 — محرك السكربت الدقيق، نافذة البيانات، المحفظة، وجلسات السوق",
+    titleEn: "Phase 4 — Precise Scripting Engine, Data CSV, Portfolio & Market Sessions",
+    highlightsAr: [
+      "إصلاح محرك MersadScript (بث القيم الأحادية، العلامات على الشموع الفعلية، #hex، والعمليات المنطقية and/or)",
+      "محاذاة QuickJS WASM لقيم البداية (null) وعلامات السكربت النقطية على الشارت",
+      "اختصارات الأدوات والمقاييس (Alt+T/H/J/V/F/L/P/S) ومرادفات البحث (Gold, US100, CIB)",
+      "نافذة البيانات وتصدير CSV، متتبع المحفظة بالربح والخسارة الحية، وجلسات الأسواق العالمية",
+      "ترقية الفرص (قريب من القاع، القطاعات، شريط مدى اليوم) وملاحظات العملة والعملات المرتبطة وحاسبة R:R",
+    ],
+    highlightsEn: [
+      "Fixed MersadScript evaluator/parser (bar-accurate markers, scalar broadcasting, unquoted #hex, and/or)",
+      "Aligned QuickJS WASM warmup padding (null) and crisp point-positioned mxScriptMarker overlays",
+      "Full keyboard shortcuts (Alt+T/H/J/V/F/L/P/S), modal Escape closing, and multi-market search aliases",
+      "Live Data Window & CSV Export, Portfolio PnL tracker, and UTC Trading Sessions indicators",
+      "Screener Near-Low/Sector/Day-Range bars, Symbol notes & related coins, and instant Ask-the-Chart Q&A + R:R",
+    ],
+  },
+  {
+    version: "v0.3.0",
+    date: "2026-12-06",
+    titleAr: "المرحلة 3 — دلتا الحجم الفعلية، SAR المخصص، وأنماط الشموع وبيانات العقود الدائمة",
+    titleEn: "Phase 3 — Real Orderflow Delta, Custom SAR, Candle Patterns & Futures Details",
+    highlightsAr: [
+      "إصلاح التوسيط RTL للهاتف وشريط خصائص الرسم مع النسخ والوسوم المباشرة",
+      "مؤشر MX_DELTA باستخدام حجم الشراء الفعلي وMX_SAR بالألوان المخصصة و5 أنماط شموع مرقمة",
+      "ألوان الشموع المخصصة، تعديل وحذف السكربتات، تمويل Binance Futures وقطاعات الخريطة الحرارية",
+    ],
+    highlightsEn: [
+      "Fixed mobile RTL overlay centering and added interactive DrawingPropertiesBar with cloning and badges",
+      "Upgraded MX_DELTA using Binance takerBuyBaseVolume, customizable MX_SAR, and 5 labeled candlestick patterns",
+      "Custom candle color pickers, My Scripts editing/deletion/inputs, Futures funding & OI, and Heatmap sectors",
+    ],
+  },
+  {
     version: "v0.2.0",
     date: "2026-12-02",
     titleAr: "المرحلة 2 — المؤشرات وأدوات الرسم والمراقبة",

@@ -88,6 +88,72 @@ export default function AIPage() {
   const [loading, setLoading] = React.useState(false);
   const [quotaRemaining, setQuotaRemaining] = React.useState<number | null>(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [qaAnswer, setQaAnswer] = React.useState<string | null>(null);
+  const [qaLoading, setQaLoading] = React.useState(false);
+  const [calcEntry, setCalcEntry] = React.useState("47000");
+  const [calcStop, setCalcStop] = React.useState("46200");
+  const [calcTarget, setCalcTarget] = React.useState("49000");
+  const [calcRisk, setCalcRisk] = React.useState("100");
+
+  const runQuickQA = async (question: "trend" | "sr" | "momentum") => {
+    setQaLoading(true);
+    try {
+      const klines = await fetchKlines(symbol, timeframe, 100);
+      if (klines.length < 20) {
+        setQaAnswer(tx("لا توجد شموع كافية للقراءة الفورية.", "Not enough candles for quick read."));
+        return;
+      }
+      const last = klines[klines.length - 1];
+      const closes = klines.map((k) => k.close);
+      const sma20 = closes.slice(-20).reduce((s, v) => s + v, 0) / 20;
+      const sma50 =
+        closes.slice(-Math.min(50, closes.length)).reduce((s, v) => s + v, 0) /
+        Math.min(50, closes.length);
+      const recent30 = klines.slice(-30);
+      const support = Math.min(...recent30.map((k) => k.low));
+      const resistance = Math.max(...recent30.map((k) => k.high));
+      let gains = 0;
+      let losses = 0;
+      for (let i = Math.max(1, klines.length - 14); i < klines.length; i++) {
+        const diff = klines[i].close - klines[i - 1].close;
+        if (diff > 0) gains += diff;
+        else losses -= diff;
+      }
+      const rsi14 = losses === 0 ? 100 : 100 - 100 / (1 + gains / losses);
+      if (question === "trend") {
+        const bull = last.close >= sma20 && sma20 >= sma50;
+        const bear = last.close < sma20 && sma20 < sma50;
+        setQaAnswer(
+          tx(
+            `الاتجاه (${symbol} ${timeframe}): ${bull ? "صاعد" : bear ? "هابط" : "عرضي"} — الإغلاق ${last.close.toFixed(2)}، المتوسط 20: ${sma20.toFixed(2)}، المتوسط 50: ${sma50.toFixed(2)}.`,
+            `Trend (${symbol} ${timeframe}): ${bull ? "Bullish" : bear ? "Bearish" : "Consolidating"} — Close ${last.close.toFixed(2)}, SMA20 ${sma20.toFixed(2)}, SMA50 ${sma50.toFixed(2)}.`
+          )
+        );
+      } else if (question === "sr") {
+        setQaAnswer(
+          tx(
+            `أقرب دعم (30 شمعة): ${support.toFixed(2)} | أقرب مقاومة: ${resistance.toFixed(2)} (الإغلاق الحالي: ${last.close.toFixed(2)}).`,
+            `30-bar Support: ${support.toFixed(2)} | Resistance: ${resistance.toFixed(2)} (Current close: ${last.close.toFixed(2)}).`
+          )
+        );
+      } else {
+        const zone =
+          rsi14 >= 70
+            ? tx("تشبع شرائي", "Overbought")
+            : rsi14 <= 30
+              ? tx("تشبع بيعي", "Oversold")
+              : tx("زخم متوازن", "Balanced");
+        setQaAnswer(
+          tx(
+            `قراءة الزخم (RSI 14): ${rsi14.toFixed(1)} — ${zone}.`,
+            `Momentum read (RSI 14): ${rsi14.toFixed(1)} — ${zone}.`
+          )
+        );
+      }
+    } finally {
+      setQaLoading(false);
+    }
+  };
 
   const biasColors: Record<string, string> = {
     bullish: "#22c55e",
@@ -425,6 +491,121 @@ export default function AIPage() {
               ))}
             </div>
           )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-surface-2/60 border border-border rounded-xl p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-text">
+              {tx("اسأل الشارت مباشرة (تحليل فوري مجاني)", "Ask the Chart (Instant Client Read)")}
+            </h3>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={qaLoading}
+                onClick={() => void runQuickQA("trend")}
+                className="px-3 py-1.5 rounded border border-border bg-surface text-xs text-text hover:border-accent"
+              >
+                {tx("ما هو الاتجاه؟", "Trend direction?")}
+              </button>
+              <button
+                type="button"
+                disabled={qaLoading}
+                onClick={() => void runQuickQA("sr")}
+                className="px-3 py-1.5 rounded border border-border bg-surface text-xs text-text hover:border-accent"
+              >
+                {tx("أهم الدعوم والمقاومات؟", "Key S/R levels?")}
+              </button>
+              <button
+                type="button"
+                disabled={qaLoading}
+                onClick={() => void runQuickQA("momentum")}
+                className="px-3 py-1.5 rounded border border-border bg-surface text-xs text-text hover:border-accent"
+              >
+                {tx("كيف الزخم (RSI)؟", "How is momentum?")}
+              </button>
+            </div>
+            {qaAnswer && (
+              <p className="text-xs text-text p-3 rounded border border-accent/40 bg-accent/10 font-mono leading-relaxed">
+                {qaAnswer}
+              </p>
+            )}
+          </div>
+
+          <div className="bg-surface-2/60 border border-border rounded-xl p-4 space-y-3">
+            <h3 className="text-sm font-semibold text-text">
+              {tx("حاسبة العائد للمخاطرة (R:R)", "Position Risk / Reward Calculator")}
+            </h3>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+              <label className="space-y-1">
+                <span className="text-muted block">{tx("الدخول", "Entry")}</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={calcEntry}
+                  onChange={(e) => setCalcEntry(e.target.value)}
+                  className="w-full rounded border border-border bg-surface px-2 py-1 font-mono outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-muted block">{tx("الوقف", "Stop")}</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={calcStop}
+                  onChange={(e) => setCalcStop(e.target.value)}
+                  className="w-full rounded border border-border bg-surface px-2 py-1 font-mono outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-muted block">{tx("الهدف", "Target")}</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={calcTarget}
+                  onChange={(e) => setCalcTarget(e.target.value)}
+                  className="w-full rounded border border-border bg-surface px-2 py-1 font-mono outline-none"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-muted block">{tx("المخاطرة $", "Risk $")}</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={calcRisk}
+                  onChange={(e) => setCalcRisk(e.target.value)}
+                  className="w-full rounded border border-border bg-surface px-2 py-1 font-mono outline-none"
+                />
+              </label>
+            </div>
+            {(() => {
+              const e = Number(calcEntry);
+              const s = Number(calcStop);
+              const t = Number(calcTarget);
+              const r = Number(calcRisk);
+              const riskDist = Math.abs(e - s);
+              const rewardDist = Math.abs(t - e);
+              const rr = riskDist > 0 ? rewardDist / riskDist : 0;
+              const stopPct = e > 0 ? (riskDist / e) * 100 : 0;
+              const qty = riskDist > 0 ? r / riskDist : 0;
+              const expProfit = qty * rewardDist;
+              return (
+                <div className="grid grid-cols-3 gap-2 p-2.5 rounded border border-border bg-surface text-xs font-mono">
+                  <div>
+                    <div className="text-muted text-[10px]">{tx("النسبة R:R", "R:R")}</div>
+                    <div className="text-accent font-semibold">{rr.toFixed(2)}:1</div>
+                  </div>
+                  <div>
+                    <div className="text-muted text-[10px]">{tx("بُعد الوقف", "Stop Dist")}</div>
+                    <div className="text-text">{stopPct.toFixed(2)}%</div>
+                  </div>
+                  <div>
+                    <div className="text-muted text-[10px]">{tx("الربح المتوقع", "Target P/L")}</div>
+                    <div className="text-up">+${expProfit.toFixed(2)}</div>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
         </div>
 
         {aiHistory.length > 0 && (

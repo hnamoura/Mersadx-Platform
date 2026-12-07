@@ -182,22 +182,45 @@ function lowest(values: (number | null)[], len: number): (number | null)[] {
   return out;
 }
 
-function crossup(a: (number | null)[], b: (number | null)[]): boolean[] {
+function evalCross(
+  a: (number | null)[] | number,
+  b: (number | null)[] | number,
+  direction: "up" | "down"
+): boolean[] {
+  const isArrA = Array.isArray(a);
+  const isArrB = Array.isArray(b);
+  const la = isArrA ? a : [a];
+  const lb = isArrB ? b : [b];
+  const len = Math.max(la.length, lb.length);
+  const valAt = (arr: (number | null)[], isArr: boolean, idx: number) =>
+    isArr ? (arr[idx] ?? null) : (arr[0] ?? null);
   const out: boolean[] = [];
-  for (let i = 0; i < a.length; i++) {
-    out.push(i > 0 && a[i] !== null && b[i] !== null && a[i - 1] !== null && b[i - 1] !== null
-      && a[i - 1]! <= b[i - 1]! && a[i]! > b[i]!);
+  for (let i = 0; i < len; i++) {
+    if (i === 0) {
+      out.push(false);
+      continue;
+    }
+    const ca = valAt(la, isArrA, i);
+    const cb = valAt(lb, isArrB, i);
+    const pa = valAt(la, isArrA, i - 1);
+    const pb = valAt(lb, isArrB, i - 1);
+    if (ca === null || cb === null || pa === null || pb === null) {
+      out.push(false);
+    } else if (direction === "up") {
+      out.push(pa <= pb && ca > cb);
+    } else {
+      out.push(pa >= pb && ca < cb);
+    }
   }
   return out;
 }
 
-function crossdown(a: (number | null)[], b: (number | null)[]): boolean[] {
-  const out: boolean[] = [];
-  for (let i = 0; i < a.length; i++) {
-    out.push(i > 0 && a[i] !== null && b[i] !== null && a[i - 1] !== null && b[i - 1] !== null
-      && a[i - 1]! >= b[i - 1]! && a[i]! < b[i]!);
-  }
-  return out;
+function crossup(a: (number | null)[] | number, b: (number | null)[] | number): boolean[] {
+  return evalCross(a, b, "up");
+}
+
+function crossdown(a: (number | null)[] | number, b: (number | null)[] | number): boolean[] {
+  return evalCross(a, b, "down");
 }
 
 const TA_FUNCS: Record<string, (...args: any[]) => any> = {
@@ -252,14 +275,18 @@ function evalExpr(expr: Expr, ctx: EvalCtx): string | number | boolean | (number
 }
 
 function evalVectorBinary(op: string, a: any, b: any): boolean[] | (number | null)[] {
-  const la = Array.isArray(a) ? a : [a];
-  const lb = Array.isArray(b) ? b : [b];
+  const isArrA = Array.isArray(a);
+  const isArrB = Array.isArray(b);
+  const la = isArrA ? a : [a];
+  const lb = isArrB ? b : [b];
   const len = Math.max(la.length, lb.length);
   const out: any[] = [];
   for (let i = 0; i < len; i++) {
-    const va = la[i] ?? null;
-    const vb = lb[i] ?? null;
+    const va = isArrA ? (la[i] ?? null) : (la[0] ?? null);
+    const vb = isArrB ? (lb[i] ?? null) : (lb[0] ?? null);
     if (op === "=") { out.push(va); continue; }
+    if (op === "and") { out.push(Boolean(va) && Boolean(vb)); continue; }
+    if (op === "or") { out.push(Boolean(va) || Boolean(vb)); continue; }
     if (va === null || vb === null) { out.push(op === "=" ? null : false); continue; }
     switch (op) {
       case "+": out.push(va + vb); break;
@@ -279,6 +306,8 @@ function evalVectorBinary(op: string, a: any, b: any): boolean[] | (number | nul
 }
 
 function evalScalarBinary(op: string, a: any, b: any): any {
+  if (op === "and") return Boolean(a) && Boolean(b);
+  if (op === "or") return Boolean(a) || Boolean(b);
   if (op === "+") return a + b;
   if (op === "-") return a - b;
   if (op === "*") return a * b;
@@ -318,7 +347,7 @@ export function evaluate(def: IndicatorDef, candles: Candle[], inputs: Record<st
   const markers: MarkerResult[] = [];
   const alerts: AlertResult[] = [];
 
-  const executeStatements = (stmts: Statement[]) => {
+  const executeStatements = (stmts: Statement[], activeMask?: boolean[]) => {
     for (const stmt of stmts) {
       if (stmt.kind === "draw") {
         const values = evalExpr(stmt.expr, ctx);
@@ -331,29 +360,52 @@ export function evaluate(def: IndicatorDef, candles: Candle[], inputs: Record<st
           values: arr,
         });
       } else if (stmt.kind === "mark") {
-        // markers need condition context; handled via if-blocks or directly on last bar
-        const last = candles[candles.length - 1];
-        markers.push({
-          time: last.time,
-          price: last.close,
-          symbol: stmt.symbol,
-          color: resolveColor(stmt.color),
-          position: stmt.position,
-        });
+        if (candles.length === 0) continue;
+        if (activeMask) {
+          for (let i = 0; i < candles.length; i++) {
+            if (!activeMask[i]) continue;
+            const bar = candles[i];
+            markers.push({
+              time: bar.time,
+              price: stmt.position === "below" ? bar.low : bar.high,
+              symbol: stmt.symbol,
+              color: resolveColor(stmt.color),
+              position: stmt.position,
+            });
+          }
+        } else {
+          const last = candles[candles.length - 1];
+          markers.push({
+            time: last.time,
+            price: stmt.position === "below" ? last.low : last.high,
+            symbol: stmt.symbol,
+            color: resolveColor(stmt.color),
+            position: stmt.position,
+          });
+        }
       } else if (stmt.kind === "alert") {
-        const last = candles[candles.length - 1];
-        alerts.push({
-          time: last.time,
-          price: last.close,
-          message: stmt.template.replace(/\{close\}/g, String(last.close))
-            .replace(/\{high\}/g, String(last.high))
-            .replace(/\{low\}/g, String(last.low)),
-        });
+        if (candles.length === 0) continue;
+        const lastIdx = candles.length - 1;
+        if (!activeMask || activeMask[lastIdx]) {
+          const last = candles[lastIdx];
+          alerts.push({
+            time: last.time,
+            price: last.close,
+            message: stmt.template
+              .replace(/\{close\}/g, String(last.close))
+              .replace(/\{high\}/g, String(last.high))
+              .replace(/\{low\}/g, String(last.low)),
+          });
+        }
       } else if (stmt.kind === "if") {
         const cond = evalExpr(stmt.condition, ctx);
-        const condArr = Array.isArray(cond) ? cond : [cond];
-        if (condArr.some(c => c === true)) {
-          executeStatements(stmt.body);
+        const condIsArr = Array.isArray(cond);
+        const nextMask = Array.from({ length: candles.length }, (_, i) => {
+          const cur = condIsArr ? Boolean(cond[i]) : Boolean(cond);
+          return activeMask ? Boolean(activeMask[i] && cur) : cur;
+        });
+        if (nextMask.some(Boolean)) {
+          executeStatements(stmt.body, nextMask);
         }
       } else if (stmt.kind === "let") {
         const values = evalExpr(stmt.value, ctx);

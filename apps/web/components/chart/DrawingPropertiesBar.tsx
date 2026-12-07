@@ -73,6 +73,24 @@ export const DrawingPropertiesBar: React.FC = () => {
         <option value={3}>3px</option>
       </select>
 
+      <button
+        type="button"
+        onClick={() =>
+          updateDrawing(drawing.id, {
+            lineStyle: drawing.lineStyle === "dashed" ? "solid" : "dashed",
+          })
+        }
+        className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+          drawing.lineStyle === "dashed"
+            ? "border-accent bg-accent/15 text-accent"
+            : "border-border bg-surface-2 text-muted hover:text-text"
+        }`}
+        title={tx("نمط الخط", "Line style")}
+        aria-label={tx("نمط الخط", "Line style")}
+      >
+        {drawing.lineStyle === "dashed" ? "---" : "───"}
+      </button>
+
       <input
         type="text"
         value={drawing.label ?? ""}

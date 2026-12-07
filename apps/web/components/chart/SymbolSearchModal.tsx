@@ -47,6 +47,22 @@ export const SymbolSearchModal: React.FC = () => {
   const items = React.useMemo(() => {
     const curated = getCuratedAssets(activeClass);
     const q = query.trim().toLowerCase();
+    const qRaw = query.trim();
+
+    const matchesAsset = (a: {
+      symbol: string;
+      nameEn: string;
+      nameAr: string;
+      aliases?: string[];
+    }) => {
+      if (!q) return true;
+      return (
+        a.symbol.toLowerCase().includes(q) ||
+        a.nameEn.toLowerCase().includes(q) ||
+        a.nameAr.includes(qRaw) ||
+        Boolean(a.aliases?.some((al) => al.toLowerCase().includes(q) || al.includes(qRaw)))
+      );
+    };
 
     if (activeClass === "crypto") {
       const curatedMap = new Map(curated.map((c) => [c.symbol, c]));
@@ -59,6 +75,7 @@ export const SymbolSearchModal: React.FC = () => {
                 symbol: t.symbol,
                 nameEn: c?.nameEn ?? t.symbol.replace(/USDT$/, " / USDT"),
                 nameAr: c?.nameAr ?? t.symbol.replace(/USDT$/, ""),
+                aliases: c?.aliases,
                 price: t.lastPrice,
                 pct: t.priceChangePercent,
               };
@@ -67,38 +84,53 @@ export const SymbolSearchModal: React.FC = () => {
             symbol: c.symbol,
             nameEn: c.nameEn,
             nameAr: c.nameAr,
+            aliases: c.aliases,
             price: undefined as number | undefined,
             pct: undefined as number | undefined,
           }));
 
-      const filtered = q
-        ? list.filter(
-            (a) =>
-              a.symbol.toLowerCase().includes(q) ||
-              a.nameEn.toLowerCase().includes(q) ||
-              a.nameAr.includes(query.trim())
-          )
-        : list;
+      const filtered = q ? list.filter(matchesAsset) : list;
+      if (filtered.length > 0 || !q) return filtered.slice(0, 80);
 
-      return filtered.slice(0, 80);
+      // Cross-market fallback so aliases like "US100", "gold", or "cib" match from any tab
+      return ASSET_CLASSES.flatMap((cls) =>
+        getCuratedAssets(cls.value)
+          .filter(matchesAsset)
+          .map((c) => ({
+            symbol: c.symbol,
+            nameEn: c.nameEn,
+            nameAr: c.nameAr,
+            aliases: c.aliases,
+            price: undefined as number | undefined,
+            pct: undefined as number | undefined,
+          }))
+      ).slice(0, 40);
     }
 
-    const filtered = q
-      ? curated.filter(
-          (a) =>
-            a.symbol.toLowerCase().includes(q) ||
-            a.nameEn.toLowerCase().includes(q) ||
-            a.nameAr.includes(query.trim())
-        )
-      : curated;
+    const filtered = q ? curated.filter(matchesAsset) : curated;
+    if (filtered.length > 0 || !q) {
+      return filtered.map((c) => ({
+        symbol: c.symbol,
+        nameEn: c.nameEn,
+        nameAr: c.nameAr,
+        aliases: c.aliases,
+        price: undefined as number | undefined,
+        pct: undefined as number | undefined,
+      }));
+    }
 
-    return filtered.map((c) => ({
-      symbol: c.symbol,
-      nameEn: c.nameEn,
-      nameAr: c.nameAr,
-      price: undefined as number | undefined,
-      pct: undefined as number | undefined,
-    }));
+    return ASSET_CLASSES.flatMap((cls) =>
+      getCuratedAssets(cls.value)
+        .filter(matchesAsset)
+        .map((c) => ({
+          symbol: c.symbol,
+          nameEn: c.nameEn,
+          nameAr: c.nameAr,
+          aliases: c.aliases,
+          price: undefined as number | undefined,
+          pct: undefined as number | undefined,
+        }))
+    ).slice(0, 40);
   }, [activeClass, query, tickers]);
 
   if (!symbolSearchOpen) return null;
@@ -125,7 +157,7 @@ export const SymbolSearchModal: React.FC = () => {
           <input
             autoFocus
             className="flex-1 bg-transparent text-sm text-text outline-none placeholder:text-muted"
-            placeholder={tx("ابحث عن رمز…", "Search symbol…")}
+            placeholder={tx("ابحث عن رمز أو اسم شائع (مثل الذهب، US100)…", "Search symbol or alias (e.g. Gold, US100, BTC)…")}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {

@@ -266,6 +266,16 @@ export const ChartSettingsGear: React.FC = () => {
     setReplayMode,
     gridVisible,
     setGridVisible,
+    gridStyle,
+    setGridStyle,
+    gridOpacity,
+    setGridOpacity,
+    crosshairVisible,
+    setCrosshairVisible,
+    watermarkVisible,
+    setWatermarkVisible,
+    countdownVisible,
+    setCountdownVisible,
     legendVisible,
     setLegendVisible,
     priceScaleMode,
@@ -274,6 +284,7 @@ export const ChartSettingsGear: React.FC = () => {
     candleDownColor,
     setCandleColors,
     resetCandleColors,
+    resetChartSettings,
     clearDrawings,
     drawings,
     chartActionsRef,
@@ -301,6 +312,54 @@ export const ChartSettingsGear: React.FC = () => {
             <span>{tx("خطوط الشبكة", "Grid lines")}</span>
             <span className={gridVisible ? "text-accent font-mono" : "text-muted font-mono"}>
               {gridVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          {gridVisible && (
+            <div className="flex items-center justify-between px-2 py-1 text-text gap-2">
+              <button
+                type="button"
+                onClick={() => setGridStyle(gridStyle === "solid" ? "dashed" : "solid")}
+                className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-mono hover:border-accent"
+              >
+                {gridStyle === "solid" ? tx("متصل", "Solid") : tx("متقطع", "Dashed")}
+              </button>
+              <select
+                value={String(gridOpacity)}
+                onChange={(e) => setGridOpacity(Number(e.target.value))}
+                aria-label={tx("شفافية الشبكة", "Grid opacity")}
+                className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-mono outline-none"
+              >
+                <option value="0.25">25%</option>
+                <option value="0.5">50%</option>
+                <option value="1">100%</option>
+              </select>
+            </div>
+          )}
+          <button
+            onClick={() => setCrosshairVisible(!crosshairVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("المؤشر المتقاطع", "Crosshair")}</span>
+            <span className={crosshairVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {crosshairVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <button
+            onClick={() => setWatermarkVisible(!watermarkVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("العلامة المائية للرمز", "Watermark")}</span>
+            <span className={watermarkVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {watermarkVisible ? tx("ظاهر", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <button
+            onClick={() => setCountdownVisible(!countdownVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("مؤقت إغلاق الشمعة", "Bar Countdown")}</span>
+            <span className={countdownVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {countdownVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
             </span>
           </button>
           <button
@@ -386,6 +445,15 @@ export const ChartSettingsGear: React.FC = () => {
           >
             <span>{tx("إعادة ضبط العرض", "Reset View")}</span>
             <RefreshCw className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={() => {
+              resetChartSettings();
+              setOpen(false);
+            }}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-muted hover:text-text border-t border-border mt-1 pt-1.5"
+          >
+            <span>{tx("استعادة الإعدادات الافتراضية", "Reset Defaults")}</span>
           </button>
         </div>
       )}
