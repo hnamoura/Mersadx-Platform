@@ -5,6 +5,28 @@ import { useLocale } from "@/lib/locale";
 
 const RELEASES = [
   {
+    version: "v0.6.0",
+    date: "2026-12-07",
+    titleAr: "المرحلة 6 — خريطة الحرارة الجديدة، مطابقة شارتاڤيا، وإصلاحات الاستقرار الشاملة",
+    titleEn: "Phase 6 — Squarified Heatmap, Full UI Collision Fixes & Chartavia Parity",
+    highlightsAr: [
+      "إعادة بناء خريطة الحرارة بخوارزمية Squarified Treemap متوافقة مع العربية RTL، مع عرض السعر، اسم العملة، ومفتاح التدرج (-8%..+8%)",
+      "فصل شريط أدوات الشارت العلوي والسفلي لمنع أي تداخل مع شريط OHLC، وإضافة أزرار/عجلة تمرير الشريط وتصحيح شعار MersadX في RTL",
+      "إغلاق WebSocket تلقائياً عند الخروج من الشارتات المقسمة، حفظ جلسة الزائر والسكربتات في localStorage، والتراجع Ctrl+Z عند تعديل الرسومات",
+      "دعم النسخ المتعددة من نفس المؤشر (EMA 9 + EMA 50) مع تحكم مباشر على الشارت و4 مؤشرات جديدة (45 إجمالاً) و10 أنواع شارت",
+      "عكس المقياس Alt+I، محور يسار/يمين، تحجيم السعر فقط، خطوط Bid/Ask الحية، حجم السعر الرئيسي، لوحة أوامر Ctrl+K (> )، وتحديث محرك MersadScript بـ while",
+      "توسيع الأصول متعددة الأسواق (90 أصلاً غير رقمي + أخبار RSS في FastAPI + تحليل AI لكامل الشموع) وأعلام المراقبة، ملاحظات الرموز، والمفكرة الاقتصادية",
+    ],
+    highlightsEn: [
+      "Rebuilt Heatmap with an RTL-safe Squarified Treemap showing prices, coin names, mobile layout fixes, and a -8%..+8% color gradient legend",
+      "Moved FoldChip, AI Region, and CompareBar into a non-overlapping Chart HUD bar; fixed DateRangeBar 1024px collision, LTR brand wordmark, and TopBar edge scroll arrows + wheel slide",
+      "Fixed 2x2 split WebSocket cleanup leak, guest session/script persistence across reloads, Escape tool cancellation, Undo on drawing edits, Screener debug text leak, and mobile ScriptEditor responsiveness",
+      "Enabled multi-instance duplicate indicators (e.g. EMA 9 + EMA 50) with inline eye/settings/move-pane/remove chips plus 4 new indicators (HMA, StochRSI, Chandelier, Key Levels — 45 total)",
+      "Added 10 chart types (Hollow Up/Down), Alt+I invert scale, Left/Right axis, Scale Price Only, live crypto Bid/Ask lines, main-pane Volume overlay, Ctrl+K command palette (>), Replay bar-pick, and while loops in MersadScript",
+      "Expanded multi-market assets (90+ Forex/US/Metals/Indices/EGX), upgraded FastAPI AI window sampling & RSS news, Watchlist rename/7-color flags/notes, and Economic Calendar",
+    ],
+  },
+  {
     version: "v0.5.0",
     date: "2026-12-07",
     titleAr: "المرحلة 5 — محاذاة التوقيت والمقارنة، التخطيطات المحفوظة، والتداول الورقي",

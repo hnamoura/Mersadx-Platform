@@ -72,6 +72,8 @@ export const IndicatorsModal: React.FC = () => {
     setIndicatorCategory,
     selectedIndicator,
     setSelectedIndicator,
+    selectedIndicatorInstanceId,
+    setSelectedIndicatorInstanceId,
     addIndicator,
     removeIndicator,
     toggleIndicator,
@@ -351,7 +353,15 @@ export const IndicatorsModal: React.FC = () => {
   };
 
   const isActive = (defId: string) => activeIndicators.some((i) => i.defId === defId);
-  const activeInstance = (defId: string) => activeIndicators.find((i) => i.defId === defId);
+  const matchingInstances = (defId: string) => activeIndicators.filter((i) => i.defId === defId);
+  const activeInstance = (defId: string) => {
+    const list = matchingInstances(defId);
+    if (selectedIndicatorInstanceId) {
+      const exact = list.find((i) => i.id === selectedIndicatorInstanceId);
+      if (exact) return exact;
+    }
+    return list[list.length - 1];
+  };
 
   if (!indicatorsModalOpen) return null;
 
@@ -359,7 +369,12 @@ export const IndicatorsModal: React.FC = () => {
   const detailDir = dir === "rtl" ? "border-s" : "border-s";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4" aria-label="Indicators Modal">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Indicators Modal"
+    >
       <div
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
         onClick={() => setIndicatorsModalOpen(false)}
@@ -647,6 +662,7 @@ export const IndicatorsModal: React.FC = () => {
                 <>
                   {filteredDefs.map((def) => {
                     const active = isActive(def.id);
+                    const copies = matchingInstances(def.id);
                     const fav = favoriteIndicatorIds.includes(def.id);
                     return (
                       <div
@@ -659,6 +675,7 @@ export const IndicatorsModal: React.FC = () => {
                         onClick={() => {
                           setSelectedCustomId(null);
                           setSelectedIndicator(def);
+                          setSelectedIndicatorInstanceId(copies[copies.length - 1]?.id ?? null);
                         }}
                       >
                         <div className="flex-1 min-w-0">
@@ -697,34 +714,39 @@ export const IndicatorsModal: React.FC = () => {
                           >
                             <Star className="w-3.5 h-3.5" fill={fav ? "currentColor" : "none"} />
                           </button>
-                          {active ? (
+                          {copies.length > 0 && (
                             <button
-                              className="w-7 h-7 rounded border border-accent bg-accent/15 text-accent flex items-center justify-center"
+                              className="h-7 px-1.5 rounded border border-accent bg-accent/15 text-accent text-[10px] font-mono flex items-center gap-0.5 hover:bg-down/15 hover:text-down hover:border-down/40 transition-colors"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                const inst = activeInstance(def.id);
-                                if (inst) removeIndicator(inst.id);
+                                const target = copies[copies.length - 1];
+                                if (target) removeIndicator(target.id);
                               }}
-                              title={tx("إزالة", "Remove")}
+                              title={tx("إزالة نسخة", "Remove latest copy")}
                               aria-label="Remove indicator"
                             >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          ) : (
-                            <button
-                              className="w-7 h-7 rounded border border-border bg-surface text-muted hover:bg-accent hover:text-white flex items-center justify-center"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleAddWithDraft(def);
-                                setSelectedCustomId(null);
-                                setSelectedIndicator(def);
-                              }}
-                              title={tx("إضافة", "Add")}
-                              aria-label="Add indicator"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
+                              <span>{copies.length}</span>
+                              <X className="w-3 h-3" />
                             </button>
                           )}
+                          <button
+                            className="w-7 h-7 rounded border border-border bg-surface text-muted hover:bg-accent hover:text-white flex items-center justify-center transition-colors"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedIndicatorInstanceId(null);
+                              handleAddWithDraft(def);
+                              setSelectedCustomId(null);
+                              setSelectedIndicator(def);
+                            }}
+                            title={
+                              active
+                                ? tx("إضافة نسخة أخرى", "Add another copy")
+                                : tx("إضافة للشارت", "Add indicator")
+                            }
+                            aria-label="Add indicator"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
                     );
@@ -1076,6 +1098,30 @@ export const IndicatorsModal: React.FC = () => {
                       {selectedIndicator.formula}
                     </div>
                   )}
+                  {matchingInstances(selectedIndicator.id).length > 0 && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1">
+                      {matchingInstances(selectedIndicator.id).map((copy, idx) => {
+                        const firstNum = selectedIndicator.params.find((p) => p.type === "number");
+                        const pVal = firstNum ? copy.params[firstNum.key] ?? firstNum.default : "";
+                        const currentSelected = activeInstance(selectedIndicator.id)?.id === copy.id;
+                        return (
+                          <button
+                            key={copy.id}
+                            type="button"
+                            onClick={() => setSelectedIndicatorInstanceId(copy.id)}
+                            className={`px-2 py-0.5 rounded border text-[10px] font-mono transition-colors ${
+                              currentSelected
+                                ? "border-accent bg-accent text-white"
+                                : "border-border bg-surface-2 text-muted hover:text-text"
+                            }`}
+                          >
+                            #{idx + 1}
+                            {pVal !== "" ? ` (${pVal})` : ""}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 <div className="p-3 overflow-y-auto flex-1">
                   <h4 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
@@ -1207,19 +1253,34 @@ export const IndicatorsModal: React.FC = () => {
                         </div>
                       );
                     })()}
-                    <button
-                      className="w-full py-2 rounded bg-accent text-white text-sm font-medium mt-4 hover:bg-accent-hover transition-colors"
-                      onClick={() => {
-                        if (!isActive(selectedIndicator.id)) {
+                    <div className="flex flex-col gap-2 mt-4">
+                      <button
+                        type="button"
+                        className="w-full py-2 rounded border border-accent/60 bg-accent/15 text-accent text-xs font-medium hover:bg-accent hover:text-white transition-colors"
+                        onClick={() => {
+                          setSelectedIndicatorInstanceId(null);
                           handleAddWithDraft(selectedIndicator);
-                        }
-                        setIndicatorsModalOpen(false);
-                      }}
-                    >
-                      {isActive(selectedIndicator.id)
-                        ? tx("تطبيق", "Apply")
-                        : tx("إضافة إلى الشارت", "Add to Chart")}
-                    </button>
+                        }}
+                      >
+                        {isActive(selectedIndicator.id)
+                          ? tx("+ إضافة نسخة جديدة على الشارت", "+ Add Copy to Chart")
+                          : tx("+ إضافة إلى الشارت", "+ Add to Chart")}
+                      </button>
+                      <button
+                        type="button"
+                        className="w-full py-2 rounded bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
+                        onClick={() => {
+                          if (!isActive(selectedIndicator.id)) {
+                            handleAddWithDraft(selectedIndicator);
+                          }
+                          setIndicatorsModalOpen(false);
+                        }}
+                      >
+                        {isActive(selectedIndicator.id)
+                          ? tx("تطبيق وإغلاق", "Apply & Done")
+                          : tx("إضافة وإغلاق", "Add & Close")}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </>

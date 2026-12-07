@@ -65,6 +65,18 @@ CURATED: Dict[str, List[Tuple[str, str, str]]] = {
         ("USDCHF=X", "USD/CHF", "دولار / فرنك"),
         ("NZDUSD=X", "NZD/USD", "نيوزيلندي / دولار"),
         ("EURGBP=X", "EUR/GBP", "يورو / إسترليني"),
+        ("EURJPY=X", "EUR/JPY", "يورو / ين"),
+        ("GBPJPY=X", "GBP/JPY", "إسترليني / ين"),
+        ("AUDJPY=X", "AUD/JPY", "أسترالي / ين"),
+        ("EURCHF=X", "EUR/CHF", "يورو / فرنك"),
+        ("EURCAD=X", "EUR/CAD", "يورو / كندي"),
+        ("GBPAUD=X", "GBP/AUD", "إسترليني / أسترالي"),
+        ("EURAUD=X", "EUR/AUD", "يورو / أسترالي"),
+        ("CHFJPY=X", "CHF/JPY", "فرنك / ين"),
+        ("USDTRY=X", "USD/TRY", "دولار / ليرة تركية"),
+        ("USDSAR=X", "USD/SAR", "دولار / ريال سعودي"),
+        ("USDAED=X", "USD/AED", "دولار / درهم إماراتي"),
+        ("USDEGP=X", "USD/EGP", "دولار / جنيه مصري"),
     ],
     "us": [
         ("AAPL", "Apple", "أبل"),
@@ -77,33 +89,72 @@ CURATED: Dict[str, List[Tuple[str, str, str]]] = {
         ("AMD", "AMD", "إيه إم دي"),
         ("NFLX", "Netflix", "نتفليكس"),
         ("JPM", "JPMorgan", "جيه بي مورغان"),
+        ("QQQ", "Invesco QQQ", "صندوق ناسداك QQQ"),
+        ("SPY", "SPDR S&P 500", "صندوق SPY"),
+        ("AVGO", "Broadcom", "برودكوم"),
+        ("ORCL", "Oracle", "أوراكل"),
+        ("CRM", "Salesforce", "سيلزفورس"),
+        ("PLTR", "Palantir", "بالانتير"),
+        ("COIN", "Coinbase", "كوين بيس"),
+        ("MSTR", "Strategy (MSTR)", "مايكروستراتيجي"),
+        ("ARM", "Arm Holdings", "آرم هولدينغز"),
+        ("INTC", "Intel", "إنتل"),
+        ("MU", "Micron Technology", "مايكرون"),
+        ("COST", "Costco", "كوستكو"),
+        ("WMT", "Walmart", "وول مارت"),
+        ("V", "Visa", "فيزا"),
+        ("MA", "Mastercard", "ماستركارد"),
+        ("DIS", "Walt Disney", "ديزني"),
+        ("UBER", "Uber", "أوبر"),
+        ("BRK-B", "Berkshire Hathaway", "بيركشاير هاثاواي"),
     ],
     "metals": [
         ("GC=F", "Gold", "الذهب"),
         ("SI=F", "Silver", "الفضة"),
-        ("CL=F", "Crude Oil", "النفط الخام"),
+        ("CL=F", "Crude Oil WTI", "النفط الخام WTI"),
+        ("BZ=F", "Brent Crude Oil", "نفط برنت"),
         ("NG=F", "Natural Gas", "الغاز الطبيعي"),
         ("HG=F", "Copper", "النحاس"),
         ("PL=F", "Platinum", "البلاتين"),
+        ("PA=F", "Palladium", "البلاديوم"),
     ],
     "indices": [
         ("^GSPC", "S&P 500", "إس آند بي 500"),
-        ("^IXIC", "Nasdaq", "ناسداك"),
+        ("^IXIC", "Nasdaq Composite", "ناسداك المركب"),
+        ("^NDX", "Nasdaq 100", "ناسداك 100"),
         ("^DJI", "Dow Jones", "داو جونز"),
         ("^RUT", "Russell 2000", "راسل 2000"),
-        ("^VIX", "VIX", "مؤشر التقلب"),
+        ("^VIX", "VIX Volatility", "مؤشر التقلب"),
+        ("^FTSE", "FTSE 100", "فوتسي 100 البريطاني"),
+        ("^GDAXI", "DAX Germany", "داكس الألماني"),
+        ("^N225", "Nikkei 225", "نيكاي 225 الياباني"),
+        ("^CASE30", "EGX 30", "المؤشر المصري الثلاثيني"),
     ],
     "egx": [
         ("COMI.CA", "Commercial International Bank", "البنك التجاري الدولي"),
         ("TMGH.CA", "Talaat Moustafa Group", "طلعت مصطفى"),
-        ("EAST.CA", "Eastern Company", "الشرقية"),
-        ("HRHO.CA", "EFG Hermes", "إي إف جي هيرميس"),
+        ("EAST.CA", "Eastern Company", "الشرقية للدخان"),
+        ("HRHO.CA", "EFG Holding", "إي إف جي القابضة"),
         ("SWDY.CA", "Suez Cement", "سويس للأسمنت"),
         ("ABUK.CA", "Abu Qir Fertilizer", "أبو قير للأسمدة"),
-        ("MFPC.CA", "Misr Fertilizers (MOPCO)", "مصر للأسمدة"),
+        ("MFPC.CA", "Misr Fertilizers (MOPCO)", "موبكو للأسمدة"),
         ("ORWE.CA", "Oriental Weavers", "النساجون الشرقيون"),
-        ("ESRS.CA", "Elsewedy Electric", "السويدي إليكتريك"),
+        ("ESRS.CA", "Ezz Steel", "حديد عز"),
         ("SKPC.CA", "Sidi Kerir Petrochemicals", "سيدي كرير للبتروكيماويات"),
+        ("FWRY.CA", "Fawry", "فوري"),
+        ("EFIH.CA", "e-finance", "إي فاينانس"),
+        ("ETEL.CA", "Telecom Egypt", "المصرية للاتصالات"),
+        ("EKHO.CA", "Egypt Kuwait Holding", "القابضة المصرية الكويتية"),
+        ("ORAS.CA", "Orascom Construction", "أوراسكوم للإنشاءات"),
+        ("CIEB.CA", "Credit Agricole Egypt", "كريدي أجريكول مصر"),
+        ("ADIB.CA", "Abu Dhabi Islamic Bank Egypt", "مصرف أبوظبي الإسلامي مصر"),
+        ("HDBK.CA", "Housing & Dev Bank", "بنك التعمير والإسكان"),
+        ("JUFO.CA", "Juhayna Food", "جهينة للصناعات الغذائية"),
+        ("PHDC.CA", "Palm Hills", "بالم هيلز"),
+        ("OCDI.CA", "SODIC", "سوديك"),
+        ("ISPH.CA", "Ibnsina Pharma", "ابن سينا فارما"),
+        ("HELI.CA", "Heliopolis Housing", "مصر الجديدة للإسكان"),
+        ("AMOC.CA", "Alexandria Mineral Oils", "أموك للزيوت المعدنية"),
     ],
 }
 
@@ -278,9 +329,15 @@ async def fetch_quotes(asset_class: str) -> Dict[str, Any]:
         return cached
 
     symbols = CURATED.get(asset_class, [])
+    sem = asyncio.Semaphore(10)
+
+    async def _bounded_quote(client: httpx.AsyncClient, s: str, n_en: str, n_ar: str):
+        async with sem:
+            return await _fetch_quote(client, s, n_en, n_ar)
+
     async with httpx.AsyncClient(timeout=15.0, headers={"User-Agent": USER_AGENT}) as client:
         results = await asyncio.gather(
-            *[_fetch_quote(client, s, n_en, n_ar) for (s, n_en, n_ar) in symbols]
+            *[_bounded_quote(client, s, n_en, n_ar) for (s, n_en, n_ar) in symbols]
         )
 
     quotes = [q for q in results if q is not None]
@@ -352,32 +409,53 @@ async def fetch_global_crypto() -> Dict[str, Any]:
     return payload
 
 
-async def fetch_market_news(query: str = "crypto OR bitcoin OR forex OR gold") -> Dict[str, Any]:
-    clean_q = (query or "crypto OR forex OR gold").strip()[:80]
-    cache_key = f"news:{clean_q.lower()}"
+def _to_yahoo_news_tickers(query: str) -> str:
+    clean = (query or "").strip().upper().split()[0] if (query or "").strip() else ""
+    if not clean or clean == "CRYPTO":
+        return "BTC-USD,ETH-USD,EURUSD=X,GC=F,^GSPC"
+    if clean.endswith("USDT") and len(clean) > 4:
+        return f"{clean[:-4]}-USD,BTC-USD"
+    if clean in ("BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE"):
+        return f"{clean}-USD,BTC-USD"
+    return clean
+
+
+async def fetch_market_news(query: str = "BTCUSDT") -> Dict[str, Any]:
+    yahoo_syms = _to_yahoo_news_tickers(query)
+    cache_key = f"news:{yahoo_syms}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
     import urllib.parse
-    encoded_q = urllib.parse.quote(clean_q)
-    url = f"https://api.gdeltproject.org/api/v2/doc/doc?query={encoded_q}&mode=ArtList&maxrecords=12&format=json&sort=datedesc"
-    async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
-        data = await _fetch_json_url(client, url)
+    import xml.etree.ElementTree as ET
+
+    url = (
+        f"https://feeds.finance.yahoo.com/rss/2.0/headline"
+        f"?s={urllib.parse.quote(yahoo_syms)}&region=US&lang=en-US"
+    )
     articles = []
-    for item in (data.get("articles") or [])[:12]:
-        title = item.get("title")
-        link = item.get("url")
-        if not title or not link:
-            continue
-        articles.append(
-            {
-                "title": str(title),
-                "url": str(link),
-                "source": str(item.get("domain") or item.get("sourcecountry") or "Market Wire"),
-                "seendate": str(item.get("seendate") or ""),
-            }
-        )
-    payload = {"query": clean_q, "articles": articles}
+    try:
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+            resp = await client.get(url)
+        if resp.status_code == 200 and resp.text:
+            root = ET.fromstring(resp.text)
+            for item in root.findall(".//item")[:12]:
+                title = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                if not title or not link:
+                    continue
+                articles.append(
+                    {
+                        "title": title,
+                        "url": link,
+                        "source": (item.findtext("source") or "Yahoo Finance").strip(),
+                        "seendate": (item.findtext("pubDate") or "").strip(),
+                    }
+                )
+    except Exception:
+        articles = []
+
+    payload = {"query": yahoo_syms, "articles": articles}
     _cache_set(cache_key, payload, SLOW_TTL)
     return payload
 

@@ -9,7 +9,16 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { Sparkline } from "@/components/markets/Sparkline";
 import { fetchMarketQuotes, fetchGlobalCrypto, fetchMarketNews, type MarketQuote } from "@/lib/market-data";
-import { ASSET_CLASSES, type AssetClass } from "@mersadx/shared";
+import {
+  ASSET_CLASSES,
+  CURATED_ASSETS,
+  formatAssetPrice,
+  formatCompactUsd,
+  formatSignedPercent,
+  getAssetDisplayName,
+  getAssetBadgeInfo,
+  type AssetClass,
+} from "@mersadx/shared";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { Sun, Moon, RotateCw } from "lucide-react";
 
@@ -116,9 +125,11 @@ export default function MarketsPage() {
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
       <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
         <div className="flex items-center gap-4 min-w-0">
-          <Link href="/" className="flex items-center gap-2 font-bold tracking-tight text-accent shrink-0">
-            <span className="text-xl">M</span>
-            <span className="text-sm font-medium hidden sm:inline">ersadX</span>
+          <Link href="/" className="flex items-center font-bold tracking-tight text-accent shrink-0">
+            <span dir="ltr" className="inline-flex items-baseline">
+              <span className="text-xl">M</span>
+              <span className="text-sm font-medium hidden sm:inline">ersadX</span>
+            </span>
           </Link>
           <div className="hidden sm:flex items-center gap-3 text-xs text-muted">
             <Link href="/chart" className="hover:text-text">
@@ -285,40 +296,86 @@ export default function MarketsPage() {
         </aside>
 
         <main className="flex-1 min-w-0 overflow-hidden flex flex-col">
-          <div className="overflow-y-auto p-3 flex-1">
+          <div className="overflow-y-auto p-3 flex-1 space-y-3">
+            {/* Multi-market asset overview strip */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+              {ASSET_CLASSES.map((cls) => {
+                const count =
+                  cls.value === "crypto"
+                    ? Math.max(tickers.length, CURATED_ASSETS.crypto.length)
+                    : CURATED_ASSETS[cls.value].length;
+                const active = activeClass === cls.value;
+                return (
+                  <button
+                    key={cls.value}
+                    type="button"
+                    onClick={() => setActiveClass(cls.value)}
+                    className={`p-2.5 rounded-lg border text-start transition-colors ${
+                      active
+                        ? "border-accent bg-accent/10"
+                        : "border-border bg-surface-2/70 hover:border-border/80 hover:bg-surface-2"
+                    }`}
+                  >
+                    <div className="font-mono font-bold text-base text-text" dir="ltr">
+                      {count}
+                    </div>
+                    <div className="text-[11px] text-muted truncate">
+                      {locale === "ar" ? cls.labelAr : cls.labelEn}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
             {isCrypto ? (
               <table className="w-full text-start border-collapse">
                 <thead>
                   <tr className="border-b border-border text-xs text-muted bg-surface-2">
                     <th className="p-2 text-start">{tx("الرمز", "Symbol")}</th>
-                    <th className="p-2 text-start">{tx("السعر", "Price")}</th>
-                    <th className="p-2 text-start">{tx("التغيير 24س", "24h Change")}</th>
-                    <th className="p-2 text-start hidden sm:table-cell">{tx("الحجم", "Volume")}</th>
+                    <th className="p-2 text-end">{tx("السعر", "Price")}</th>
+                    <th className="p-2 text-end">{tx("التغيير 24س", "24h Change")}</th>
+                    <th className="p-2 text-end hidden sm:table-cell">{tx("الحجم", "Volume")}</th>
                     <th className="p-2 text-start">{tx("الرسم البياني", "Chart")}</th>
                   </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-border">
                   {sorted.slice(0, 100).map((t) => {
-                    const volStr = t.quoteVolume.toLocaleString(undefined, {
-                      maximumFractionDigits: 0,
-                    });
+                    const volStr = formatCompactUsd(t.quoteVolume);
                     const up = t.priceChangePercent >= 0;
+                    const badge = getAssetBadgeInfo(t.symbol);
+                    const name = getAssetDisplayName(t.symbol, locale);
                     return (
                       <tr key={t.symbol} className="hover:bg-surface-2/50 transition-colors">
-                        <td className="p-2 font-mono text-text">
-                          <Link href={`/market/${t.symbol}`} className="hover:text-accent">
-                            {t.symbol}
+                        <td className="p-2 text-text">
+                          <Link
+                            href={`/market/${t.symbol}`}
+                            className="flex items-center gap-2 hover:text-accent min-w-0"
+                          >
+                            <span
+                              className="w-6 h-6 rounded-full text-white text-[9px] font-bold flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: badge.bg }}
+                              aria-hidden="true"
+                            >
+                              {badge.label}
+                            </span>
+                            <span className="flex flex-col min-w-0">
+                              <span className="font-mono font-semibold text-xs sm:text-sm truncate">
+                                {t.symbol}
+                              </span>
+                              <span className="text-[11px] text-muted truncate max-w-[130px]">
+                                {name}
+                              </span>
+                            </span>
                           </Link>
                         </td>
-                        <td className="p-2 font-mono text-text">
-                          {t.lastPrice.toFixed(t.lastPrice >= 1 ? 2 : 5)}
+                        <td dir="ltr" className="p-2 font-mono text-text text-end">
+                          {formatAssetPrice(t.lastPrice, t.symbol)}
                         </td>
-                        <td className={`p-2 font-mono ${up ? "text-up" : "text-down"}`}>
-                          {up ? "+" : ""}
-                          {t.priceChangePercent.toFixed(2)}%
+                        <td dir="ltr" className={`p-2 font-mono text-end ${up ? "text-up" : "text-down"}`}>
+                          {formatSignedPercent(t.priceChangePercent)}
                         </td>
-                        <td className="p-2 font-mono text-muted hidden sm:table-cell">
-                          {volStr} USDT
+                        <td dir="ltr" className="p-2 font-mono text-muted text-end hidden sm:table-cell">
+                          {volStr}
                         </td>
                         <td className="p-2">
                           <Sparkline symbol={t.symbol} />
@@ -346,34 +403,47 @@ export default function MarketsPage() {
                 <thead>
                   <tr className="border-b border-border text-xs text-muted bg-surface-2">
                     <th className="p-2 text-start">{tx("الرمز", "Symbol")}</th>
-                    <th className="p-2 text-start">{tx("السعر", "Price")}</th>
-                    <th className="p-2 text-start">{tx("التغيير", "Change")}</th>
-                    <th className="p-2 text-start hidden sm:table-cell">{tx("الحجم", "Volume")}</th>
+                    <th className="p-2 text-end">{tx("السعر", "Price")}</th>
+                    <th className="p-2 text-end">{tx("التغيير", "Change")}</th>
+                    <th className="p-2 text-end hidden sm:table-cell">{tx("الحجم", "Volume")}</th>
                     <th className="p-2 text-start">{tx("الرسم البياني", "Chart")}</th>
                   </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-border">
                   {quotes.map((q: MarketQuote) => {
                     const up = q.changePercent >= 0;
+                    const badge = getAssetBadgeInfo(q.symbol);
                     return (
                       <tr key={q.symbol} className="hover:bg-surface-2/50 transition-colors">
                         <td className="p-2">
                           <Link
                             href={`/market/${encodeURIComponent(q.symbol)}`}
-                            className="flex flex-col hover:text-accent"
+                            className="flex items-center gap-2 hover:text-accent"
                           >
-                            <span className="font-mono text-text">{q.symbol}</span>
-                            <span className="text-xs text-muted">
-                              {locale === "ar" ? q.nameAr : q.nameEn}
+                            <span
+                              className="w-6 h-6 rounded-full text-white text-[9px] font-bold flex items-center justify-center shrink-0"
+                              style={{ backgroundColor: badge.bg }}
+                              aria-hidden="true"
+                            >
+                              {badge.label}
+                            </span>
+                            <span className="flex flex-col min-w-0">
+                              <span className="font-mono text-text font-semibold text-xs sm:text-sm">
+                                {q.symbol}
+                              </span>
+                              <span className="text-xs text-muted truncate">
+                                {locale === "ar" ? q.nameAr : q.nameEn}
+                              </span>
                             </span>
                           </Link>
                         </td>
-                        <td className="p-2 font-mono text-text">{q.price.toFixed(4)}</td>
-                        <td className={`p-2 font-mono ${up ? "text-up" : "text-down"}`}>
-                          {up ? "+" : ""}
-                          {q.changePercent.toFixed(2)}%
+                        <td dir="ltr" className="p-2 font-mono text-text text-end">
+                          {formatAssetPrice(q.price, q.symbol)}
                         </td>
-                        <td className="p-2 font-mono text-muted hidden sm:table-cell">
+                        <td dir="ltr" className={`p-2 font-mono text-end ${up ? "text-up" : "text-down"}`}>
+                          {formatSignedPercent(q.changePercent)}
+                        </td>
+                        <td dir="ltr" className="p-2 font-mono text-muted text-end hidden sm:table-cell">
                           {q.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                         </td>
                         <td className="p-2">

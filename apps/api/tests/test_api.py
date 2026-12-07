@@ -294,27 +294,39 @@ async def test_market_global_and_news(monkeypatch):
     market._cache.clear()
 
     async def _fake_json(_client, url):
-        if "coingecko.com" in url:
-            return {
-                "data": {
-                    "market_cap_percentage": {"btc": 56.42, "eth": 12.18},
-                    "total_market_cap": {"usd": 3100000000000},
-                    "market_cap_change_percentage_24h_usd": 2.45,
-                    "active_cryptocurrencies": 14000,
-                }
-            }
         return {
-            "articles": [
-                {
-                    "title": "Bitcoin holds key resistance level",
-                    "url": "https://example.com/btc",
-                    "domain": "example.com",
-                    "seendate": "20261207T120000Z",
-                }
-            ]
+            "data": {
+                "market_cap_percentage": {"btc": 56.42, "eth": 12.18},
+                "total_market_cap": {"usd": 3100000000000},
+                "market_cap_change_percentage_24h_usd": 2.45,
+                "active_cryptocurrencies": 14000,
+            }
         }
 
+    rss_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss><channel><item>
+      <title>Bitcoin holds key resistance level</title>
+      <link>https://example.com/btc</link>
+      <source>example.com</source>
+      <pubDate>20261207T120000Z</pubDate>
+    </item></channel></rss>"""
+
+    class _FakeRssResp:
+        status_code = 200
+        text = rss_xml
+
+    class _FakeRssClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def get(self, *args, **kwargs):
+            return _FakeRssResp()
+
     monkeypatch.setattr(market, "_fetch_json_url", _fake_json)
+    monkeypatch.setattr(market.httpx, "AsyncClient", _FakeRssClient)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         g_resp = await client.get("/api/v1/market/global")
         n_resp = await client.get("/api/v1/market/news?q=bitcoin")
@@ -564,3 +576,60 @@ async def test_execute_private_mersadscript_with_supabase_lookup(auth_override, 
     assert len(data["series"]) == 1
     assert data["series"][0]["name"] == "SMA2"
     assert data["series"][0]["values"] == [None, 12.0]
+
+
+@pytest.mark.asyncio
+async def test_chart_analyze_passes_sampled_window_and_swings(auth_override, mock_llm):
+    import main
+
+    candles = [
+        {"timestamp": 1733000000000 + i * 3600000, "open": 100 + i, "high": 105 + i, "low": 98 + i, "close": 102 + i, "volume": 500}
+        for i in range(60)
+    ]
+    with patch("main.get_llm_provider", return_value=mock_llm):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chart-analyze",
+                json={"symbol": "BTCUSDT", "timeframe": "1h", "school": "smc", "locale": "en", "candles": candles},
+                headers={"Authorization": "Bearer fake-token"},
+            )
+    assert resp.status_code == 200
+    call_args = mock_llm.generate.call_args
+    prompt_text = call_args.args[1]
+    assert "Total bars analyzed: 60" in prompt_text
+    assert str(candles[0]["timestamp"]) in prompt_text
+    assert str(candles[-1]["timestamp"]) in prompt_text
+
+
+@pytest.mark.asyncio
+async def test_market_news_rss_parser(monkeypatch):
+    market._cache.clear()
+    rss_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss><channel><item>
+      <title>Bitcoin Rallies Above Key Level</title>
+      <link>https://finance.yahoo.com/news/btc-rally</link>
+      <source>Yahoo Finance</source>
+      <pubDate>Mon, 07 Dec 2026 12:00:00 GMT</pubDate>
+    </item></channel></rss>"""
+
+    class _FakeResp:
+        status_code = 200
+        text = rss_xml
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def get(self, *args, **kwargs):
+            return _FakeResp()
+
+    monkeypatch.setattr(market.httpx, "AsyncClient", _FakeClient)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/api/v1/market/news?q=BTCUSDT")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert len(data["articles"]) == 1
+    assert data["articles"][0]["title"] == "Bitcoin Rallies Above Key Level"

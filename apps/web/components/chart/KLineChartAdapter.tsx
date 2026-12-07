@@ -44,6 +44,8 @@ type CandleType =
 const CANDLE_TYPE_MAP: Record<ChartType, CandleType> = {
   candles: "candle_solid",
   "hollow-candles": "candle_stroke",
+  "hollow-up": "candle_up_stroke",
+  "hollow-down": "candle_down_stroke",
   ohlc: "ohlc",
   area: "area",
   line: "area",
@@ -157,11 +159,14 @@ function connectWithBackoff(
     active = false;
     if (reconnectTimer) clearTimeout(reconnectTimer);
     if (ws) {
+      ws.onmessage = null;
+      ws.onclose = null;
+      ws.onerror = null;
       if (ws.readyState === WebSocket.CONNECTING) {
         const connectingWs = ws;
-        connectingWs.onopen = () => connectingWs.close();
+        connectingWs.onopen = () => connectingWs.close(1000, "cleanup");
       } else if (ws.readyState === WebSocket.OPEN) {
-        ws.close();
+        ws.close(1000, "cleanup");
       }
     }
   };
@@ -383,6 +388,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     prevCloseVisible,
     priceScaleMode,
     setPriceScaleMode,
+    priceInverted,
+    priceAxisPosition,
+    scalePriceOnly,
+    bidAskVisible,
+    volumeOverlay,
     candleUpColor,
     candleDownColor,
     stayInDrawingMode,
@@ -409,6 +419,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     magnetEnabled,
     replayMode,
     replayVisibleCount,
+    setReplayVisibleCount,
+    replayPickingBar,
+    setReplayPickingBar,
     setConnectionStatus,
     chartActionsRef,
   } = useChartStore();
@@ -483,7 +496,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         locale: locale === "ar" ? "ar" : "en-US",
         layout: {
           yAxis: {
-            position: "right",
+            position: priceAxisPosition,
           },
         },
         styles: buildChartStyles(
@@ -690,7 +703,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           }
         },
         subscribeBar: (params: any) => {
-          if (delayed || replayModeRef.current) return;
+          if (disposed || delayed || replayModeRef.current) return;
           const prevCleanup = (chart as any).__wsCleanup;
           if (prevCleanup) prevCleanup();
           const { callback } = params;
@@ -790,6 +803,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       if (isPrimary) chartActionsRef.current = null;
       if (chart) {
         try {
+          (chart as any)?.__wsCleanup?.();
+          (chart as any).__wsCleanup = null;
+        } catch {
+          // ignore
+        }
+        try {
           disposeRef.current?.();
         } catch {
           // ignore
@@ -813,12 +832,52 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     chart.setLocale(locale === "ar" ? "ar" : "en-US");
   }, [locale, chartReadyTick]);
 
-  // Update price scale mode (normal | percentage | logarithm)
+  // Update price scale mode, inversion, axis side, and price-only scaling
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    chart.overrideYAxis({ paneId: "candle_pane", name: priceScaleMode });
-  }, [priceScaleMode, chartReadyTick]);
+    chart.setLayoutOptions?.({ yAxis: { position: priceAxisPosition } });
+    chart.overrideYAxis({
+      paneId: "candle_pane",
+      name: priceScaleMode,
+      reverse: priceInverted,
+      position: priceAxisPosition,
+      createRange: ({ chart: kc, defaultRange }: any) => {
+        if (!scalePriceOnly) return defaultRange;
+        const vr = kc.getVisibleRange?.();
+        const bars = kc.getDataList?.() ?? [];
+        if (!vr || bars.length === 0) return defaultRange;
+        const from = Math.max(0, Math.floor(vr.from));
+        const to = Math.min(bars.length - 1, Math.ceil(vr.to));
+        let minP = Infinity;
+        let maxP = -Infinity;
+        for (let i = from; i <= to; i++) {
+          const b = bars[i];
+          if (!b) continue;
+          if (b.low < minP) minP = b.low;
+          if (b.high > maxP) maxP = b.high;
+        }
+        if (!Number.isFinite(minP) || !Number.isFinite(maxP) || maxP <= minP) {
+          return defaultRange;
+        }
+        const span = maxP - minP;
+        const lo = minP - span * 0.06;
+        const hi = maxP + span * 0.06;
+        return {
+          ...defaultRange,
+          from: lo,
+          to: hi,
+          range: hi - lo,
+          realFrom: lo,
+          realTo: hi,
+          realRange: hi - lo,
+          displayFrom: lo,
+          displayTo: hi,
+          displayRange: hi - lo,
+        };
+      },
+    });
+  }, [priceScaleMode, priceInverted, priceAxisPosition, scalePriceOnly, chartReadyTick]);
 
   // Transform bars live when switching chartType (e.g. Heikin-Ashi) or Replay steps
   React.useEffect(() => {
@@ -920,7 +979,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     for (const inst of visibleActive) {
       const def = indicatorDefs.find((d) => d.id === inst.defId);
       const reg = resolveIndicatorRegistration(inst.defId);
-      const targetPaneId = inst.panel === "price" ? "candle_pane" : `pane_${inst.id}`;
+      const targetPaneId =
+        inst.panel === "price" || (inst.defId === "vol" && volumeOverlay)
+          ? "candle_pane"
+          : `pane_${inst.id}`;
       const rawNumericParams = (def?.params ?? [])
         .filter((p) => p.type === "number")
         .map((p) => Number(inst.params[p.key] ?? p.default));
@@ -983,7 +1045,95 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
     }
-  }, [activeIndicators, indicatorDefs, chartReadyTick]);
+  }, [activeIndicators, indicatorDefs, volumeOverlay, chartReadyTick]);
+
+  // Auto main-pane Volume overlay when enabled without explicit VOL indicator
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const hasExplicitVol = activeIndicators.some((i) => i.defId === "vol" && i.visible);
+    chart.removeIndicator({ id: "auto_vol_overlay" });
+    if (volumeOverlay && !hasExplicitVol) {
+      chart.createIndicator(
+        {
+          id: "auto_vol_overlay",
+          name: "VOL",
+          paneId: "candle_pane",
+          styles: {
+            bars: [
+              {
+                upColor: "rgba(34, 197, 94, 0.28)",
+                downColor: "rgba(239, 68, 68, 0.28)",
+                noChangeColor: "rgba(138, 138, 144, 0.28)",
+              },
+            ],
+          },
+        },
+        true
+      );
+    }
+  }, [volumeOverlay, activeIndicators, chartReadyTick]);
+
+  // Live best Bid/Ask price lines for crypto symbols (Binance bookTicker)
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.removeOverlay({ groupId: "bid-ask" });
+    if (!bidAskVisible || delayed || !isPrimary) return;
+
+    let active = true;
+    const fetchBook = async () => {
+      try {
+        const res = await fetch(
+          `https://data-api.binance.vision/api/v3/ticker/bookTicker?symbol=${encodeURIComponent(
+            symbol.toUpperCase()
+          )}`
+        );
+        if (!res.ok || !active) return;
+        const data = await res.json();
+        const bid = Number(data?.bidPrice);
+        const ask = Number(data?.askPrice);
+        const ts = allKlinesRef.current[0]?.openTime ?? Date.now();
+        if (!active || !chartRef.current) return;
+        chartRef.current.removeOverlay({ groupId: "bid-ask" });
+        if (Number.isFinite(bid) && bid > 0) {
+          chartRef.current.createOverlay({
+            name: "priceLine",
+            groupId: "bid-ask",
+            lock: true,
+            points: [{ timestamp: ts, value: bid }],
+            extendData: "Bid",
+            styles: {
+              line: { color: "rgba(34, 197, 94, 0.65)", style: "dashed", dashedValue: [3, 3], size: 1 },
+              text: { color: "#ffffff", backgroundColor: "#15803d" },
+            },
+          });
+        }
+        if (Number.isFinite(ask) && ask > 0) {
+          chartRef.current.createOverlay({
+            name: "priceLine",
+            groupId: "bid-ask",
+            lock: true,
+            points: [{ timestamp: ts, value: ask }],
+            extendData: "Ask",
+            styles: {
+              line: { color: "rgba(239, 68, 68, 0.65)", style: "dashed", dashedValue: [3, 3], size: 1 },
+              text: { color: "#ffffff", backgroundColor: "#b91c1c" },
+            },
+          });
+        }
+      } catch {
+        // ignore offline bookTicker failure
+      }
+    };
+    void fetchBook();
+    const id = setInterval(() => void fetchBook(), 5000);
+    return () => {
+      active = false;
+      clearInterval(id);
+      chartRef.current?.removeOverlay({ groupId: "bid-ask" });
+    };
+  }, [bidAskVisible, delayed, isPrimary, symbol, chartReadyTick]);
 
   // Re-evaluate custom scripts automatically when candles reload OR script inputs change
   React.useEffect(() => {
@@ -1241,17 +1391,26 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }
     }
     if (!prevBar) return;
+    const isDark = theme === "dark";
     chart.createOverlay({
       name: "priceLine",
       groupId: "prev-close",
       lock: true,
-      points: [{ timestamp: prevBar.openTime, value: prevBar.close }],
+      points: [{ timestamp: raw[0].openTime, value: prevBar.close }],
       styles: {
-        line: { color: "#6b7280", style: "dashed", dashedValue: [3, 3], size: 1 },
-        text: { color: "#eaeaea", backgroundColor: "#374151" },
+        line: {
+          color: isDark ? "rgba(148, 163, 184, 0.45)" : "rgba(100, 116, 139, 0.45)",
+          style: "dashed",
+          dashedValue: [4, 4],
+          size: 1,
+        },
+        text: {
+          color: isDark ? "#cbd5e1" : "#334155",
+          backgroundColor: isDark ? "rgba(30, 41, 59, 0.85)" : "rgba(241, 245, 249, 0.92)",
+        },
       },
     });
-  }, [prevCloseVisible, symbol, interval, isPrimary, chartReadyTick]);
+  }, [prevCloseVisible, theme, symbol, interval, isPrimary, chartReadyTick]);
 
   // Sync AI Analysis Zones (editable & scoped to matching symbol pane)
   React.useEffect(() => {
@@ -1283,6 +1442,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
     for (const d of drawings) {
       if (!d.visible) continue;
+      if (d.visibilityTf === "current" && d.timeframe && d.timeframe !== interval) continue;
       const overlayName = TOOL_TO_OVERLAY[d.tool];
       if (!overlayName || !Array.isArray(d.points) || d.points.length === 0) continue;
       if (typeof d.points[0] === "number") continue;
@@ -1331,7 +1491,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         });
       }
     }
-  }, [drawings, drawingsVisible, isMatchingPrimary, chartReadyTick, setSelectedDrawingId, updateDrawing]);
+  }, [drawings, drawingsVisible, interval, isMatchingPrimary, chartReadyTick, setSelectedDrawingId, updateDrawing]);
 
   // Interactive drawing
   React.useEffect(() => {
@@ -1375,6 +1535,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             points: pts,
             color: "#7c3aed",
             visible: true,
+            timeframe: interval,
             ...(selectedTool === "text"
               ? { label: localeRef.current === "ar" ? "ملاحظة" : "Note" }
               : {}),
@@ -1391,12 +1552,36 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     if (typeof created === "string") {
       activeDrawIdRef.current = created;
     }
-  }, [selectedTool, magnetEnabled, isPrimary, drawCycle, addDrawing, setSelectedTool, setSelectedDrawingId]);
+  }, [selectedTool, magnetEnabled, isPrimary, drawCycle, interval, addDrawing, setSelectedTool, setSelectedDrawingId]);
 
   return (
     <div
-      className="relative w-full h-full min-h-[280px] bg-surface"
-      onClick={() => contextMenu && setContextMenu(null)}
+      className={`relative w-full h-full min-h-[280px] bg-surface ${
+        replayMode && replayPickingBar && isPrimary ? "cursor-crosshair" : ""
+      }`}
+      onClick={(e) => {
+        if (contextMenu) setContextMenu(null);
+        if (replayMode && replayPickingBar && isPrimary && chartRef.current) {
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = e.clientX - rect.left;
+          const relY = e.clientY - rect.top;
+          try {
+            const converted = chartRef.current.convertFromPixel?.(
+              [{ x: relX, y: relY }],
+              { paneId: "candle_pane" }
+            );
+            const pt = Array.isArray(converted) ? converted[0] : converted;
+            const total = allKlinesRef.current.length;
+            if (typeof pt?.dataIndex === "number" && Number.isFinite(pt.dataIndex) && total > 0) {
+              const targetIdx = Math.min(total - 1, Math.max(9, Math.round(pt.dataIndex)));
+              setReplayVisibleCount(targetIdx + 1);
+              setReplayPickingBar(false);
+            }
+          } catch {
+            // ignore bar-pick conversion miss
+          }
+        }
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         const rect = e.currentTarget.getBoundingClientRect();
@@ -1496,6 +1681,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     points: [{ timestamp: lastTs, value: contextMenu.price! }],
                     color: "#7c3aed",
                     visible: true,
+                    timeframe: interval,
                   });
                   setContextMenu(null);
                 }}

@@ -104,6 +104,24 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
 
       <button
         type="button"
+        onClick={() =>
+          updateDrawing(drawing.id, {
+            visibilityTf: drawing.visibilityTf === "current" ? "all" : "current",
+          })
+        }
+        className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+          drawing.visibilityTf === "current"
+            ? "border-accent bg-accent/15 text-accent"
+            : "border-border bg-surface-2 text-muted hover:text-text"
+        }`}
+        title={tx("ظهور الرسم حسب الإطار الزمني", "Timeframe visibility")}
+        aria-label={tx("ظهور الرسم حسب الإطار", "Timeframe visibility")}
+      >
+        {drawing.visibilityTf === "current" ? tx("الإطار الحالي", "Curr TF") : tx("كل الأطر", "All TF")}
+      </button>
+
+      <button
+        type="button"
         onClick={() => updateDrawing(drawing.id, { locked: !drawing.locked })}
         className={`p-1 rounded border ${
           drawing.locked

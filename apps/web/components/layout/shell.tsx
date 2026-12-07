@@ -43,6 +43,8 @@ import {
   Unlock,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Star,
   PictureInPicture2,
@@ -51,12 +53,18 @@ import {
   Minimize2,
   Upload,
   Newspaper,
+  Pencil,
+  Calendar,
+  Flag,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
   isDelayedSymbol,
   getAssetClassDef,
   detectAssetClass,
+  formatAssetPrice,
+  formatSignedPercent,
+  formatCompactUsd,
 } from "@mersadx/shared";
 
 interface TopBarProps {
@@ -70,6 +78,8 @@ interface TopBarProps {
 const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
   candles: { ar: "شموع", en: "Candles" },
   "hollow-candles": { ar: "مجوفة", en: "Hollow Candles" },
+  "hollow-up": { ar: "مجوفة صاعد", en: "Hollow Up" },
+  "hollow-down": { ar: "مجوفة هابط", en: "Hollow Down" },
   ohlc: { ar: "أعمدة OHLC", en: "OHLC Bars" },
   area: { ar: "مساحة", en: "Area" },
   line: { ar: "خط", en: "Line" },
@@ -77,6 +87,87 @@ const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
   baseline: { ar: "خط الأساس", en: "Baseline" },
   "step-line": { ar: "خط متدرج", en: "Step Line" },
 };
+
+interface MacroEventItem {
+  id: string;
+  currency: "USD" | "EUR" | "GBP";
+  titleEn: string;
+  titleAr: string;
+  impact: "high" | "medium";
+  dateMs: number;
+}
+
+function getUpcomingMacroEvents(nowMs: number): MacroEventItem[] {
+  const now = new Date(nowMs);
+  const year = now.getUTCFullYear();
+  const month = now.getUTCMonth();
+  const events: MacroEventItem[] = [];
+
+  for (let offset = 0; offset <= 1; offset++) {
+    const mDate = new Date(Date.UTC(year, month + offset, 1));
+    const y = mDate.getUTCFullYear();
+    const m = mDate.getUTCMonth();
+
+    // First Friday of month -> US Nonfarm Payrolls (13:30 UTC)
+    const firstDay = new Date(Date.UTC(y, m, 1)).getUTCDay();
+    const firstFriday = 1 + ((5 - firstDay + 7) % 7);
+    events.push({
+      id: `nfp-${y}-${m}`,
+      currency: "USD",
+      titleEn: "US Nonfarm Payrolls (NFP)",
+      titleAr: "الوظائف غير الزراعية الأمريكية",
+      impact: "high",
+      dateMs: Date.UTC(y, m, firstFriday, 13, 30),
+    });
+
+    // Mid-month US CPI (~12th 13:30 UTC)
+    events.push({
+      id: `cpi-${y}-${m}`,
+      currency: "USD",
+      titleEn: "US CPI Inflation (YoY)",
+      titleAr: "مؤشر أسعار المستهلك الأمريكي",
+      impact: "high",
+      dateMs: Date.UTC(y, m, 12, 13, 30),
+    });
+
+    // FOMC Policy Release (3rd Wednesday window, 19:00 UTC)
+    const firstWed = 1 + ((3 - firstDay + 7) % 7);
+    events.push({
+      id: `fomc-${y}-${m}`,
+      currency: "USD",
+      titleEn: "FOMC Rate & Statement",
+      titleAr: "قرار الفائدة الفيدرالي الأمريكي",
+      impact: "high",
+      dateMs: Date.UTC(y, m, firstWed + 14, 19, 0),
+    });
+
+    // ECB Policy Rate Decision (~1st/2nd Thursday, 13:15 UTC)
+    const firstThu = 1 + ((4 - firstDay + 7) % 7);
+    events.push({
+      id: `ecb-${y}-${m}`,
+      currency: "EUR",
+      titleEn: "ECB Monetary Policy Decision",
+      titleAr: "قرار الفائدة الأوروبي",
+      impact: "high",
+      dateMs: Date.UTC(y, m, firstThu + 7, 13, 15),
+    });
+
+    // Bank of England Rate Decision (~3rd Thursday, 12:00 UTC)
+    events.push({
+      id: `boe-${y}-${m}`,
+      currency: "GBP",
+      titleEn: "BoE Bank Rate Summary",
+      titleAr: "ملخص الفائدة لبنك إنجلترا",
+      impact: "medium",
+      dateMs: Date.UTC(y, m, firstThu + 14, 12, 0),
+    });
+  }
+
+  return events
+    .filter((ev) => ev.dateMs >= nowMs - 86_400_000)
+    .sort((a, b) => a.dateMs - b.dateMs)
+    .slice(0, 8);
+}
 
 const CONDITION_SHORT_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر >", en: "Price >" },
@@ -152,7 +243,44 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [delayedQuote, setDelayedQuote] = React.useState<{ price: number; pct: number } | null>(null);
   const [layoutsOpen, setLayoutsOpen] = React.useState(false);
   const [layoutName, setLayoutName] = React.useState("");
+  const layoutsRef = React.useRef<HTMLDivElement>(null);
+  const headerScrollRef = React.useRef<HTMLDivElement>(null);
+  const [hasOverflow, setHasOverflow] = React.useState(false);
   const router = useRouter();
+
+  React.useEffect(() => {
+    const el = headerScrollRef.current;
+    if (!el) return;
+    const check = () => {
+      setHasOverflow(el.scrollWidth > el.clientWidth + 4);
+    };
+    check();
+    const obs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(check) : null;
+    obs?.observe(el);
+    window.addEventListener("resize", check);
+    return () => {
+      obs?.disconnect();
+      window.removeEventListener("resize", check);
+    };
+  }, [locale, symbol, profile, replayMode, aiZones.length]);
+
+  React.useEffect(() => {
+    if (!layoutsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setLayoutsOpen(false);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (layoutsRef.current && !layoutsRef.current.contains(e.target as Node)) {
+        setLayoutsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [layoutsOpen]);
 
   React.useEffect(() => {
     if (!isDelayedSymbol(symbol)) {
@@ -215,19 +343,41 @@ export const TopBar: React.FC<TopBarProps> = ({
       />
       <ShortcutsModal />
 
-      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-3 gap-2 shrink-0 no-select overflow-x-auto">
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="relative h-12 border-b border-border bg-surface flex items-center shrink-0 no-select">
+        {hasOverflow && (
+          <button
+            type="button"
+            onClick={() => headerScrollRef.current?.scrollBy({ left: locale === "ar" ? 180 : -180, behavior: "smooth" })}
+            className="hidden sm:flex w-6 h-full items-center justify-center border-e border-border bg-surface/95 text-muted hover:text-text shrink-0 z-10"
+            aria-label={tx("تمرير الشريط", "Scroll bar")}
+            title={tx("تمرير الشريط", "Scroll bar")}
+          >
+            <ChevronRight className="w-3.5 h-3.5 ltr:rotate-180" />
+          </button>
+        )}
+        <header
+          ref={headerScrollRef}
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && headerScrollRef.current) {
+              headerScrollRef.current.scrollLeft += e.deltaY;
+            }
+          }}
+          className="flex-1 min-w-0 h-12 flex items-center justify-between px-3 gap-1.5 overflow-x-auto no-scrollbar"
+        >
+        <div className="flex items-center gap-1.5 shrink-0">
           <Link
             href="/"
-            className="flex items-center gap-1.5 font-bold tracking-tight text-accent me-1"
+            className="flex items-center font-bold tracking-tight text-accent me-1"
             title={tx("الرئيسية", "Home")}
           >
-            <span className="text-xl">M</span>
-            <span className="text-sm font-medium hidden sm:inline">ersadX</span>
+            <span dir="ltr" className="inline-flex items-baseline">
+              <span className="text-xl">M</span>
+              <span className="text-sm font-medium hidden sm:inline">ersadX</span>
+            </span>
           </Link>
 
           <button
-            className="flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2.5 py-1 text-xs text-text hover:border-accent transition-colors"
+            className="flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text hover:border-accent transition-colors"
             aria-label="Symbol search"
             onClick={() => setSymbolSearchOpen(true)}
             title={tx("بحث عن رمز (Ctrl+K)", "Symbol Search (Ctrl+K)")}
@@ -237,13 +387,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           {headerQuote && (
-            <div className="hidden md:flex items-center gap-1.5 rounded border border-border bg-surface-2/80 px-2 py-0.5 font-mono text-xs shrink-0">
+            <div
+              dir="ltr"
+              className="hidden md:flex items-center gap-1.5 rounded border border-border bg-surface-2/80 px-2 py-0.5 font-mono text-xs shrink-0"
+            >
               <span className="text-text font-semibold">
-                {headerQuote.price >= 100
-                  ? headerQuote.price.toFixed(2)
-                  : headerQuote.price >= 1
-                  ? headerQuote.price.toFixed(4)
-                  : headerQuote.price.toFixed(5)}
+                {formatAssetPrice(headerQuote.price, symbol)}
               </span>
               <span
                 className={`px-1 py-0.2 rounded text-[10px] font-semibold ${
@@ -252,8 +401,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     : "bg-down/15 text-down"
                 }`}
               >
-                {headerQuote.pct >= 0 ? "+" : ""}
-                {headerQuote.pct.toFixed(2)}%
+                {formatSignedPercent(headerQuote.pct)}
               </span>
             </div>
           )}
@@ -377,7 +525,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <option value="2x2">2x2</option>
           </select>
 
-          <div className="relative hidden md:block">
+          <div ref={layoutsRef} className="relative hidden md:block">
             <button
               type="button"
               onClick={() => setLayoutsOpen((p) => !p)}
@@ -386,13 +534,13 @@ export const TopBar: React.FC<TopBarProps> = ({
               aria-label={tx("المساحات المحفوظة", "Saved Layouts")}
             >
               <Bookmark className="w-3.5 h-3.5" />
-              <span className="hidden xl:inline">{tx("تخطيطات", "Layouts")}</span>
+              <span className="hidden 2xl:inline">{tx("تخطيطات", "Layouts")}</span>
               {savedLayouts.length > 0 && (
                 <span className="font-mono text-[10px] text-accent">{savedLayouts.length}</span>
               )}
             </button>
             {layoutsOpen && (
-              <div className="fixed top-12 start-auto z-[90] w-64 rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl space-y-2 text-xs">
+              <div className="fixed top-12 start-auto z-[90] w-64 max-h-[70vh] overflow-y-auto rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl space-y-2 text-xs">
                 <div className="flex items-center justify-between font-semibold text-text">
                   <span>{tx("تخطيطات مساحة العمل", "Workspace Layouts")}</span>
                   <button
@@ -667,6 +815,18 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
         </div>
       </header>
+        {hasOverflow && (
+          <button
+            type="button"
+            onClick={() => headerScrollRef.current?.scrollBy({ left: locale === "ar" ? -180 : 180, behavior: "smooth" })}
+            className="hidden sm:flex w-6 h-full items-center justify-center border-s border-border bg-surface/95 text-muted hover:text-text shrink-0 z-10"
+            aria-label={tx("تمرير الشريط للنهاية", "Scroll bar forward")}
+            title={tx("تمرير الشريط", "Scroll bar")}
+          >
+            <ChevronLeft className="w-3.5 h-3.5 ltr:rotate-180" />
+          </button>
+        )}
+      </div>
     </>
   );
 };
@@ -734,10 +894,13 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     activeWatchlistId,
     setActiveWatchlistId,
     createWatchlist,
+    renameWatchlist,
     deleteWatchlist,
     importWatchlistSymbols,
     removeFromWatchlist,
     reorderWatchlist,
+    symbolFlags,
+    toggleSymbolFlag,
     setSymbolSearchOpen,
     alerts,
     toggleAlert,
@@ -755,13 +918,16 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
-  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai" | "objects" | "data" | "portfolio" | "news">("watchlist");
+  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai" | "objects" | "data" | "portfolio" | "news" | "calendar">("watchlist");
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
   const [detailsOpen, setDetailsOpen] = React.useState(true);
   const [futuresInfo, setFuturesInfo] = React.useState<PerpFuturesInfo | null>(null);
   const [snapshot, setSnapshot] = React.useState<ChartSnapshot | null>(null);
   const [newListPrompt, setNewListPrompt] = React.useState(false);
   const [newListName, setNewListName] = React.useState("");
+  const [renamePrompt, setRenamePrompt] = React.useState(false);
+  const [renameName, setRenameName] = React.useState("");
+  const [symbolNote, setSymbolNote] = React.useState("");
   const importInputRef = React.useRef<HTMLInputElement>(null);
   const [newsArticles, setNewsArticles] = React.useState<MarketNewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = React.useState(false);
@@ -782,6 +948,28 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const [delayedQuotesMap, setDelayedQuotesMap] = React.useState<
     Record<string, { lastPrice: number; priceChangePercent: number }>
   >({});
+
+  React.useEffect(() => {
+    try {
+      const raw = localStorage.getItem("mersadx:notes");
+      const map = raw ? JSON.parse(raw) : {};
+      setSymbolNote(typeof map[activeSymbol] === "string" ? map[activeSymbol] : "");
+    } catch {
+      setSymbolNote("");
+    }
+  }, [activeSymbol]);
+
+  const handleNoteChange = (val: string) => {
+    setSymbolNote(val);
+    try {
+      const raw = localStorage.getItem("mersadx:notes");
+      const map = raw ? JSON.parse(raw) : {};
+      map[activeSymbol] = val;
+      localStorage.setItem("mersadx:notes", JSON.stringify(map));
+    } catch {
+      // ignore storage quota
+    }
+  };
 
   React.useEffect(() => {
     try {
@@ -912,10 +1100,10 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
       tabIndex={0}
       onKeyDown={handleKeyDown}
     >
-      <div className="flex items-center gap-1 mb-2 border-b border-border pb-1.5 text-[10px] overflow-x-auto">
+      <div className="flex flex-wrap items-center gap-1 mb-2 border-b border-border pb-1.5 text-[10px]">
         <button
           onClick={() => setTab("watchlist")}
-          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "watchlist"
               ? "bg-accent/15 text-accent"
               : "text-muted hover:text-text"
@@ -925,7 +1113,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </button>
         <button
           onClick={() => setTab("alerts")}
-          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "alerts" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
           }`}
         >
@@ -933,7 +1121,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </button>
         <button
           onClick={() => setTab("objects")}
-          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "objects" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
           }`}
         >
@@ -941,23 +1129,23 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </button>
         <button
           onClick={() => setTab("data")}
-          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "data" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
           }`}
         >
-          {tx("البيانات", "Data")}
+          {tx("بيانات", "Data")}
         </button>
         <button
           onClick={() => setTab("portfolio")}
-          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "portfolio" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
           }`}
         >
-          {tx("المحفظة", "Portfolio")}
+          {tx("محفظة", "Portfolio")}
         </button>
         <button
           onClick={() => setTab("ai")}
-          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "ai" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
           }`}
         >
@@ -965,11 +1153,19 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </button>
         <button
           onClick={() => setTab("news")}
-          className={`px-1.5 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
             tab === "news" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
           }`}
         >
           {tx("أخبار", "News")}
+        </button>
+        <button
+          onClick={() => setTab("calendar")}
+          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
+            tab === "calendar" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
+          }`}
+        >
+          {tx("تقويم", "Calendar")}
         </button>
         {mobileOpen && onCloseMobile && (
           <button
@@ -999,7 +1195,24 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             </select>
             <button
               type="button"
-              onClick={() => setNewListPrompt((p) => !p)}
+              onClick={() => {
+                const cur = watchlists.find((w) => w.id === activeWatchlistId);
+                setRenameName(cur?.name ?? "");
+                setRenamePrompt((p) => !p);
+                setNewListPrompt(false);
+              }}
+              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
+              title={tx("إعادة تسمية القائمة", "Rename Watchlist")}
+              aria-label={tx("إعادة تسمية القائمة", "Rename Watchlist")}
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNewListPrompt((p) => !p);
+                setRenamePrompt(false);
+              }}
               className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
               title={tx("قائمة جديدة", "New Watchlist")}
               aria-label={tx("قائمة جديدة", "New Watchlist")}
@@ -1095,6 +1308,33 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               </button>
             </form>
           )}
+          {renamePrompt && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!renameName.trim()) return;
+                renameWatchlist(activeWatchlistId, renameName);
+                setRenameName("");
+                setRenamePrompt(false);
+              }}
+              className="flex items-center gap-1 mb-2 px-1"
+            >
+              <input
+                type="text"
+                value={renameName}
+                onChange={(e) => setRenameName(e.target.value)}
+                placeholder={tx("الاسم الجديد…", "New name…")}
+                className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-[11px] text-text outline-none focus:border-accent"
+                autoFocus
+              />
+              <button
+                type="submit"
+                className="px-2 py-1 rounded bg-accent text-white text-[10px] font-medium"
+              >
+                {tx("حفظ", "Save")}
+              </button>
+            </form>
+          )}
           <div
             className="flex-1 overflow-y-auto space-y-1"
             role="grid"
@@ -1129,23 +1369,43 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                       : "border-transparent hover:border-border hover:bg-surface-2"
                   }`}
                 >
-                  <div className="flex flex-col min-w-0">
-                    <span className="text-text font-mono font-semibold truncate">
-                      {item.symbol}
-                    </span>
-                    <span className="text-[10px] text-muted">
-                      {isDelayedSymbol(item.symbol) ? tx("متأخر", "Delayed") : "Binance"}
-                    </span>
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleSymbolFlag(item.symbol);
+                      }}
+                      title={tx("تمييز الرمز بلون", "Toggle color flag")}
+                      aria-label={tx(`تمييز ${item.symbol}`, `Flag ${item.symbol}`)}
+                      className="w-4 h-4 rounded flex items-center justify-center shrink-0 text-muted hover:text-text"
+                    >
+                      <Flag
+                        className="w-3 h-3"
+                        style={
+                          symbolFlags[item.symbol]
+                            ? { color: symbolFlags[item.symbol], fill: symbolFlags[item.symbol] }
+                            : undefined
+                        }
+                      />
+                    </button>
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-text font-mono font-semibold truncate">
+                        {item.symbol}
+                      </span>
+                      <span className="text-[10px] text-muted">
+                        {isDelayedSymbol(item.symbol) ? tx("متأخر", "Delayed") : "Binance"}
+                      </span>
+                    </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {t ? (
-                      <div className="flex flex-col items-end font-mono">
+                      <div className="flex flex-col items-end font-mono" dir="ltr">
                         <span className="text-text">
-                          {t.lastPrice.toFixed(t.lastPrice >= 1 ? 2 : 5)}
+                          {formatAssetPrice(t.lastPrice, item.symbol)}
                         </span>
                         <span className={`text-[10px] ${up ? "text-up" : "text-down"}`}>
-                          {up ? "+" : ""}
-                          {t.priceChangePercent.toFixed(2)}%
+                          {formatSignedPercent(t.priceChangePercent)}
                         </span>
                       </div>
                     ) : (
@@ -1232,27 +1492,35 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-muted">{tx("التمويل", "Funding")}</span>
                       <span
+                        dir="ltr"
                         className={`font-mono ${
                           futuresInfo.fundingRate >= 0 ? "text-up" : "text-down"
                         }`}
                       >
-                        {futuresInfo.fundingRate >= 0 ? "+" : ""}
-                        {(futuresInfo.fundingRate * 100).toFixed(4)}%
+                        {formatSignedPercent(futuresInfo.fundingRate * 100).replace("%", "")}%
                       </span>
                     </div>
                   )}
                   {futuresInfo?.openInterest !== null && futuresInfo?.openInterest !== undefined && (
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-muted">{tx("العقود المفتوحة", "Open Interest")}</span>
-                      <span className="font-mono text-text">
-                        {futuresInfo.openInterest >= 1e6
-                          ? `${(futuresInfo.openInterest / 1e6).toFixed(2)}M`
-                          : futuresInfo.openInterest.toLocaleString(undefined, {
-                              maximumFractionDigits: 1,
-                            })}
+                      <span className="font-mono text-text" dir="ltr">
+                        {formatCompactUsd(futuresInfo.openInterest).replace("$", "")}
                       </span>
                     </div>
                   )}
+                  <div className="pt-1 border-t border-border/60">
+                    <label className="block text-[10px] text-muted mb-1">
+                      {tx("ملاحظاتي على الرمز", "My Notes")}
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={symbolNote}
+                      onChange={(e) => handleNoteChange(e.target.value)}
+                      placeholder={tx("أضف ملاحظة خاصة…", "Private note for this symbol…")}
+                      className="w-full rounded border border-border bg-surface px-1.5 py-1 text-[11px] text-text placeholder:text-muted outline-none focus:border-accent resize-none"
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -1274,8 +1542,16 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           </div>
           <div className="flex-1 overflow-y-auto space-y-1">
             {alerts.length === 0 ? (
-              <div className="py-8 text-center text-xs text-muted">
-                {tx("لا توجد تنبيهات", "No alerts")}
+              <div className="py-8 text-center text-xs text-muted space-y-2">
+                <div>{tx("لا توجد تنبيهات", "No alerts")}</div>
+                <button
+                  type="button"
+                  onClick={() => setAlertsModalOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-accent text-white text-[11px] font-medium hover:bg-accent-hover transition-colors"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{tx("إنشاء تنبيه", "Create Alert")}</span>
+                </button>
               </div>
             ) : (
               alerts.map((a) => (
@@ -1367,7 +1643,13 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               return (
                 <div
                   key={d.id}
-                  onClick={() => setSelectedDrawingId(d.id)}
+                  onClick={() => {
+                    setSelectedDrawingId(d.id);
+                    const firstPt = d.points?.[0];
+                    if (firstPt && typeof firstPt === "object" && Number.isFinite(firstPt.timestamp)) {
+                      chartActionsRef.current?.scrollToTimestamp?.(firstPt.timestamp);
+                    }
+                  }}
                   className={`flex items-center justify-between p-2 rounded border text-xs cursor-pointer ${
                     isSelected
                       ? "border-accent bg-accent/10"
@@ -1558,6 +1840,55 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               </a>
             ))
           )}
+        </div>
+      )}
+
+      {tab === "calendar" && (
+        <div className="flex-1 overflow-y-auto space-y-1.5 text-xs">
+          <div className="flex items-center justify-between px-1 pb-1">
+            <span className="font-semibold text-muted flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5 text-accent" />
+              {tx("المفكرة الاقتصادية", "Economic Calendar")}
+            </span>
+            <span className="text-[10px] font-mono text-muted">
+              {Intl.DateTimeFormat().resolvedOptions().timeZone}
+            </span>
+          </div>
+          {getUpcomingMacroEvents(Date.now()).map((ev) => {
+            const dt = new Date(ev.dateMs);
+            const dateStr = dt.toLocaleDateString(locale === "ar" ? "ar-EG" : "en-US", {
+              month: "short",
+              day: "numeric",
+            });
+            const timeStr = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            return (
+              <div
+                key={ev.id}
+                className="p-2 rounded border border-border/60 bg-surface-2/80 space-y-1"
+              >
+                <div className="flex items-center justify-between text-[10px] font-mono">
+                  <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-text font-semibold">
+                    {ev.currency}
+                  </span>
+                  <span
+                    className={`px-1.5 py-0.5 rounded font-semibold ${
+                      ev.impact === "high"
+                        ? "bg-down/15 text-down"
+                        : "bg-amber-500/15 text-amber-400"
+                    }`}
+                  >
+                    {ev.impact === "high" ? tx("تأثير مرتفع", "High") : tx("متوسط", "Medium")}
+                  </span>
+                </div>
+                <div className="font-medium text-text text-[11px]">
+                  {locale === "ar" ? ev.titleAr : ev.titleEn}
+                </div>
+                <div className="text-[10px] font-mono text-muted" dir="ltr">
+                  {dateStr} · {timeStr}
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
 

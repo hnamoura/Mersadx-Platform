@@ -3,7 +3,7 @@ export type TokenType =
   | "INPUT" | "LET" | "DRAW" | "NAME" | "COLOR" | "WIDTH" | "STYLE"
   | "SOLID" | "DASHED" | "HISTOGRAM"
   | "MARK" | "ABOVE" | "BELOW" | "ALERT"
-  | "IF" | "THEN" | "END"
+  | "IF" | "THEN" | "WHILE" | "DO" | "BREAK" | "CONTINUE" | "END"
   | "AND" | "OR"
   | "CROSSUP" | "CROSSDOWN"
   | "IDENT" | "NUMBER" | "STRING"
@@ -39,6 +39,10 @@ const KEYWORDS: Record<string, TokenType> = {
   alert: "ALERT",
   if: "IF",
   then: "THEN",
+  while: "WHILE",
+  do: "DO",
+  break: "BREAK",
+  continue: "CONTINUE",
   end: "END",
   and: "AND",
   or: "OR",
@@ -56,6 +60,9 @@ const BUILTIN_SERIES: Record<string, TokenType> = {
   sma: "IDENT",
   ema: "IDENT",
   wma: "IDENT",
+  hma: "IDENT",
+  change: "IDENT",
+  roc: "IDENT",
   rsi: "IDENT",
   atr: "IDENT",
   stdev: "IDENT",

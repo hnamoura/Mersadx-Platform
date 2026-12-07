@@ -27,6 +27,23 @@ function calcSMA(values: number[], period: number): Array<number | undefined> {
   });
 }
 
+function calcWMA(values: Array<number | undefined>, period: number): Array<number | undefined> {
+  const n = Math.max(1, Math.round(period));
+  return values.map((_, i) => {
+    if (i < n - 1) return undefined;
+    let sum = 0;
+    let wsum = 0;
+    for (let j = 0; j < n; j++) {
+      const v = values[i - j];
+      if (v === undefined || !Number.isFinite(v)) return undefined;
+      const w = n - j;
+      sum += v * w;
+      wsum += w;
+    }
+    return wsum > 0 ? sum / wsum : undefined;
+  });
+}
+
 function calcEMA(values: number[], period: number): number[] {
   const n = Math.max(1, Math.round(period));
   const k = 2 / (n + 1);
@@ -111,16 +128,151 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     figures: [{ key: "wma", title: "WMA: ", type: "line" }],
     calc: (dataList, indicator) => {
       const period = Math.max(1, Number(indicator.calcParams[0]) || 20);
-      return dataList.map((_, i) => {
-        if (i < period - 1) return {};
-        let sum = 0;
-        let wsum = 0;
-        for (let j = 0; j < period; j++) {
-          const w = period - j;
-          sum += dataList[i - j].close * w;
-          wsum += w;
+      const vals = calcWMA(
+        dataList.map((d) => d.close),
+        period
+      );
+      return vals.map((wma) => (wma === undefined ? {} : { wma }));
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_HMA",
+    shortName: "HMA",
+    series: "price",
+    calcParams: [16],
+    figures: [{ key: "hma", title: "HMA: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const period = Math.max(2, Math.round(Number(indicator.calcParams[0]) || 16));
+      const closes = dataList.map((d) => d.close);
+      const half = calcWMA(closes, Math.max(1, Math.floor(period / 2)));
+      const full = calcWMA(closes, period);
+      const diff = closes.map((_, i) =>
+        half[i] !== undefined && full[i] !== undefined ? 2 * half[i]! - full[i]! : undefined
+      );
+      const hull = calcWMA(diff, Math.max(1, Math.round(Math.sqrt(period))));
+      return hull.map((hma) => (hma === undefined ? {} : { hma }));
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_STOCHRSI",
+    shortName: "SRSI",
+    calcParams: [14, 14, 3, 3],
+    figures: [
+      { key: "k", title: "%K: ", type: "line" },
+      { key: "d", title: "%D: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const rsiP = Math.max(2, Math.round(Number(indicator.calcParams[0]) || 14));
+      const stochP = Math.max(2, Math.round(Number(indicator.calcParams[1]) || 14));
+      const kP = Math.max(1, Math.round(Number(indicator.calcParams[2]) || 3));
+      const dP = Math.max(1, Math.round(Number(indicator.calcParams[3]) || 3));
+
+      // Compute RSI series cleanly
+      const rsiVals: Array<number | undefined> = new Array(dataList.length).fill(undefined);
+      let avgG = 0;
+      let avgL = 0;
+      for (let i = 1; i < dataList.length; i++) {
+        const diff = dataList[i].close - dataList[i - 1].close;
+        const gain = diff > 0 ? diff : 0;
+        const loss = diff < 0 ? -diff : 0;
+        if (i <= rsiP) {
+          avgG += gain / rsiP;
+          avgL += loss / rsiP;
+          if (i === rsiP) {
+            rsiVals[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
+          }
+        } else {
+          avgG = (avgG * (rsiP - 1) + gain) / rsiP;
+          avgL = (avgL * (rsiP - 1) + loss) / rsiP;
+          rsiVals[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
         }
-        return { wma: sum / wsum };
+      }
+
+      const rawK: Array<number | undefined> = rsiVals.map((r, i) => {
+        if (r === undefined || i < rsiP + stochP - 1) return undefined;
+        let minR = Infinity;
+        let maxR = -Infinity;
+        for (let j = 0; j < stochP; j++) {
+          const rv = rsiVals[i - j];
+          if (rv === undefined) return undefined;
+          if (rv < minR) minR = rv;
+          if (rv > maxR) maxR = rv;
+        }
+        return maxR === minR ? 50 : ((r - minR) / (maxR - minR)) * 100;
+      });
+
+      const smooth = (arr: Array<number | undefined>, n: number) =>
+        arr.map((_, i) => {
+          let sum = 0;
+          let cnt = 0;
+          for (let j = 0; j < n && i - j >= 0; j++) {
+            const v = arr[i - j];
+            if (v !== undefined) {
+              sum += v;
+              cnt++;
+            }
+          }
+          return cnt === n ? sum / cnt : undefined;
+        });
+
+      const kVals = smooth(rawK, kP);
+      const dVals = smooth(kVals, dP);
+      return dataList.map((_, i) => ({ k: kVals[i], d: dVals[i] }));
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_CHANDELIER",
+    shortName: "CE",
+    series: "price",
+    calcParams: [22, 3],
+    figures: [
+      { key: "longStop", title: "Long Exit: ", type: "line" },
+      { key: "shortStop", title: "Short Exit: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const period = Math.max(2, Math.round(Number(indicator.calcParams[0]) || 22));
+      const mult = Number(indicator.calcParams[1]) || 3;
+      const atrs = calcATR(dataList, period);
+      return dataList.map((_, i) => {
+        const a = atrs[i];
+        if (a === undefined || i < period - 1) return {};
+        let hi = -Infinity;
+        let lo = Infinity;
+        for (let j = 0; j < period; j++) {
+          if (dataList[i - j].high > hi) hi = dataList[i - j].high;
+          if (dataList[i - j].low < lo) lo = dataList[i - j].low;
+        }
+        return {
+          longStop: hi - mult * a,
+          shortStop: lo + mult * a,
+        };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_KEY_LEVELS",
+    shortName: "KEY",
+    series: "price",
+    calcParams: [20],
+    figures: [
+      { key: "resistance", title: "Resistance: ", type: "line" },
+      { key: "support", title: "Support: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const n = Math.max(5, Math.round(Number(indicator.calcParams[0]) || 20));
+      return dataList.map((_, i) => {
+        const winStart = Math.max(0, i - n + 1);
+        let res = -Infinity;
+        let sup = Infinity;
+        for (let k = winStart; k <= i; k++) {
+          if (dataList[k].high > res) res = dataList[k].high;
+          if (dataList[k].low < sup) sup = dataList[k].low;
+        }
+        return i < 2 ? {} : { resistance: res, support: sup };
       });
     },
   });
@@ -1518,6 +1670,10 @@ export function resolveIndicatorRegistration(defId: string): {
     delta: "MX_DELTA",
     pivot: "MX_PIVOT",
     "pivot-hl": "MX_PIVOT_HL",
+    hma: "MX_HMA",
+    "stoch-rsi": "MX_STOCHRSI",
+    chandelier: "MX_CHANDELIER",
+    "key-levels": "MX_KEY_LEVELS",
     candlestick: "MX_CANDLE_PATTERNS",
     "volume-profile": "MX_VOLUME_PROFILE",
     vrp: "MX_VOLUME_PROFILE",

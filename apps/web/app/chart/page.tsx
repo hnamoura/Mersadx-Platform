@@ -20,7 +20,8 @@ import {
   CRYPTO_ASSETS,
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
-import { Play, Pause, SkipForward, SkipBack, X, Shuffle, Minimize2 } from "lucide-react";
+import { Play, Pause, SkipForward, SkipBack, X, Shuffle, Minimize2, Scissors, Link2, Unlink } from "lucide-react";
+import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 
 const SPAN_MAP: Record<string, { cols: number; rows: number }> = {
   "1x1": { cols: 1, rows: 1 },
@@ -64,7 +65,12 @@ export default function ChartPage() {
     setDrawingsVisible,
     addToWatchlist,
     selectedDrawingId,
+    setSelectedDrawingId,
     removeDrawing,
+    priceInverted,
+    setPriceInverted,
+    linkPaneTimeframe,
+    setLinkPaneTimeframe,
     undo,
     redo,
     watchlist,
@@ -78,6 +84,8 @@ export default function ChartPage() {
     setReplayPlaying,
     replaySpeed,
     setReplaySpeed,
+    replayPickingBar,
+    setReplayPickingBar,
     zenMode,
     setZenMode,
     chartActionsRef,
@@ -111,6 +119,12 @@ export default function ChartPage() {
     "ETHUSDT",
     "SOLUSDT",
     "BNBUSDT",
+  ]);
+  const [paneTimeframes, setPaneTimeframes] = React.useState<Timeframe[]>([
+    "1h",
+    "15m",
+    "4h",
+    "1d",
   ]);
 
   React.useEffect(() => {
@@ -146,6 +160,9 @@ export default function ChartPage() {
         target?.isContentEditable;
 
       if (e.key === "Escape") {
+        setSelectedTool(null);
+        setSelectedDrawingId(null);
+        setReplayPickingBar(false);
         setIndicatorsModalOpen(false);
         setSymbolSearchOpen(false);
         setAlertsModalOpen(false);
@@ -252,6 +269,11 @@ export default function ChartPage() {
           setPriceScaleMode(priceScaleMode === "percentage" ? "normal" : "percentage");
           return;
         }
+        if (lowKey === "i") {
+          e.preventDefault();
+          setPriceInverted(!priceInverted);
+          return;
+        }
         if (lowKey === "w") {
           e.preventDefault();
           addToWatchlist(symbol);
@@ -309,8 +331,12 @@ export default function ChartPage() {
     setScriptEditorOpen,
     setAuthModalOpen,
     setSelectedTool,
+    setSelectedDrawingId,
+    setReplayPickingBar,
     priceScaleMode,
     setPriceScaleMode,
+    priceInverted,
+    setPriceInverted,
     drawingsVisible,
     setDrawingsVisible,
     addToWatchlist,
@@ -520,12 +546,40 @@ export default function ChartPage() {
       )}
       <div className="flex-1 flex overflow-hidden relative">
         {!zenMode && <DrawingRail />}
-        <main className="flex-1 min-w-0 relative bg-surface overflow-hidden">
+        <main className="flex-1 min-w-0 relative bg-surface overflow-hidden flex flex-col">
+          {/* Non-overlapping Chart HUD Bar above KLineChart's OHLC Legend */}
+          <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-border/70 bg-surface-2/80 backdrop-blur text-xs shrink-0 z-20">
+            <FoldChip inline />
+            <div className="hidden xl:flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface text-[10px] text-muted shrink-0">
+              <span>{tx("نطاق AI:", "AI Region:")}</span>
+              {([30, 60, 120] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setAiBarsLimit(n)}
+                  className={`px-1.5 py-0.5 rounded font-mono ${
+                    aiBarsLimit === n ? "bg-accent text-white" : "hover:text-text"
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+            <CompareBar
+              inline
+              symbols={compareSymbols}
+              onAdd={(s) => addCompareSymbol(s)}
+              onRemove={(s) => removeCompareSymbol(s)}
+              maxSymbols={3}
+            />
+          </div>
+
+          <div className="flex-1 min-h-0 relative overflow-hidden">
           {zenMode && (
             <button
               type="button"
               onClick={() => setZenMode(false)}
-              className="absolute top-12 start-2 z-40 flex items-center gap-1 rounded-lg border border-accent bg-surface/95 backdrop-blur px-2.5 py-1 text-xs text-accent shadow-lg hover:bg-accent hover:text-white transition-colors"
+              className="absolute top-3 start-2 z-40 flex items-center gap-1 rounded-lg border border-accent bg-surface/95 backdrop-blur px-2.5 py-1 text-xs text-accent shadow-lg hover:bg-accent hover:text-white transition-colors"
             >
               <Minimize2 className="w-3.5 h-3.5" />
               <span>{tx("خروج من ملء الشاشة", "Exit Fullscreen")}</span>
@@ -543,13 +597,14 @@ export default function ChartPage() {
           >
             {Array.from({ length: count }).map((_, i) => {
               const paneSym = i === 0 ? symbol : paneSymbols[i] || symbol;
+              const paneTf = i === 0 || linkPaneTimeframe ? timeframe : paneTimeframes[i] || timeframe;
               return (
                 <div
                   key={i}
                   className="relative bg-surface min-w-0 min-h-0 overflow-hidden"
                 >
                   {count > 1 && i > 0 && (
-                    <div className="absolute top-2 start-2 z-20 flex items-center gap-1 bg-surface-2/90 border border-border rounded px-2 py-0.5 text-xs">
+                    <div className="absolute top-8 start-2 z-20 flex items-center gap-1 bg-surface-2/95 border border-border rounded px-1.5 py-0.5 text-[11px] shadow">
                       <select
                         value={paneSym}
                         onChange={(e) => {
@@ -557,6 +612,7 @@ export default function ChartPage() {
                           setPaneSymbols((prev) => prev.map((s, idx) => (idx === i ? val : s)));
                         }}
                         className="bg-transparent text-text outline-none font-mono"
+                        aria-label={`Pane ${i + 1} symbol`}
                       >
                         {Array.from(
                           new Set([
@@ -571,13 +627,45 @@ export default function ChartPage() {
                             </option>
                           ))}
                       </select>
+                      {!linkPaneTimeframe && (
+                        <select
+                          value={paneTf}
+                          onChange={(e) => {
+                            const val = e.target.value as Timeframe;
+                            setPaneTimeframes((prev) => prev.map((tf, idx) => (idx === i ? val : tf)));
+                          }}
+                          className="bg-transparent text-muted outline-none font-mono border-s border-border ps-1"
+                          aria-label={`Pane ${i + 1} timeframe`}
+                        >
+                          {BINANCE_INTERVALS.map((iv) => (
+                            <option key={iv.value} value={iv.value}>
+                              {iv.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setLinkPaneTimeframe(!linkPaneTimeframe)}
+                        className={`p-0.5 rounded ${
+                          linkPaneTimeframe ? "text-accent" : "text-muted hover:text-text"
+                        }`}
+                        title={
+                          linkPaneTimeframe
+                            ? tx("الإطار الزمني مربوط بالرئيسي", "Timeframe linked")
+                            : tx("إطار زمني مستقل", "Independent timeframe")
+                        }
+                        aria-label={tx("ربط الإطار الزمني", "Link timeframe")}
+                      >
+                        {linkPaneTimeframe ? <Link2 className="w-3 h-3" /> : <Unlink className="w-3 h-3" />}
+                      </button>
                     </div>
                   )}
                   <KLineChartAdapter
                     paneId={i === 0 ? "mersadx-chart" : `mersadx-chart-${i}`}
                     isPrimary={i === 0}
                     symbol={paneSym}
-                    interval={timeframe}
+                    interval={paneTf}
                     chartType={chartType}
                   />
                 </div>
@@ -585,7 +673,7 @@ export default function ChartPage() {
             })}
           </div>
 
-          <div className="pointer-events-none absolute top-12 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[calc(100%-1rem)]">
+          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[calc(100%-1rem)]">
             {aiAnalysisLoading && (
               <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">
                 <span className="animate-spin w-3.5 h-3.5 border-2 border-accent rounded-full border-t-transparent" />
@@ -634,6 +722,20 @@ export default function ChartPage() {
                     </button>
                   ))}
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setReplayPickingBar(!replayPickingBar)}
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
+                    replayPickingBar
+                      ? "border-accent bg-accent text-white"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                  title={tx("اضغط على أي شمعة بالشارت للبدء منها", "Click any historical bar on chart to start")}
+                  aria-label={tx("اختيار شمعة البداية", "Pick start bar")}
+                >
+                  <Scissors className="w-3 h-3" />
+                  <span className="hidden sm:inline">{tx("اختر شمعة", "Pick Bar")}</span>
+                </button>
                 <button
                   onClick={() => {
                     const total = chartActionsRef.current?.getReplayState?.().totalBars ?? 250;
@@ -715,31 +817,12 @@ export default function ChartPage() {
               <DrawingPropertiesBar inline />
             </div>
           </div>
-          <div className="hidden xl:flex items-center gap-1 absolute top-2 left-1/2 -translate-x-1/2 z-20 px-2 py-0.5 rounded border border-border bg-surface-2/85 text-[10px] text-muted">
-            <span>{tx("نطاق AI:", "AI Region:")}</span>
-            {([30, 60, 120] as const).map((n) => (
-              <button
-                key={n}
-                onClick={() => setAiBarsLimit(n)}
-                className={`px-1.5 py-0.5 rounded font-mono ${
-                  aiBarsLimit === n ? "bg-accent text-white" : "hover:text-text"
-                }`}
-              >
-                {n}
-              </button>
-            ))}
-          </div>
           <AIAnalysisBanner />
-          <ChartNav />
-          <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
-          <FoldChip />
-          <CompareBar
-            symbols={compareSymbols}
-            onAdd={(s) => addCompareSymbol(s)}
-            onRemove={(s) => removeCompareSymbol(s)}
-            maxSymbols={3}
-          />
-          <ChartSettingsGear />
+          <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 flex items-center justify-between gap-2">
+            <ChartSettingsGear />
+            <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
+            <ChartNav onOpenGoToDate={() => setGoToDateOpen(true)} />
+          </div>
 
           {justTypeTf && (
             <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent bg-surface/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg flex items-center gap-2">
@@ -822,6 +905,7 @@ export default function ChartPage() {
               </form>
             </div>
           )}
+          </div>
         </main>
         {!zenMode && (
           <Watchlist

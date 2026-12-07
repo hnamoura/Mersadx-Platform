@@ -65,7 +65,7 @@ export const Sparkline: React.FC<{ symbol: string }> = ({ symbol }) => {
           className="opacity-60"
         />
       </svg>
-      <span className={`text-[10px] font-mono ${direction}`}>
+      <span dir="ltr" className={`text-[10px] font-mono ${direction}`}>
         {((last - first) / first) * 100 >= 0 ? "+" : ""}{(((last - first) / first) * 100).toFixed(1)}%
       </span>
     </div>

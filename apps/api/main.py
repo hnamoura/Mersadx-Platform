@@ -497,23 +497,36 @@ async def chart_analyze(
     closes = [c.close for c in candles]
     highs = [c.high for c in candles]
     lows = [c.low for c in candles]
-    opens = [c.open for c in candles]
 
     price_change = ((closes[-1] - closes[0]) / closes[0]) * 100
     bias = "bullish" if price_change > 0 else "bearish" if price_change < 0 else "neutral"
 
+    # Sample up to 40 uniformly spaced candles so Groq/Gemini receives full-window structure + timestamps
+    step = max(1, len(candles) // 40)
+    sampled = [
+        [c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6)]
+        for c in candles[::step]
+    ]
+    if candles[-1].timestamp != sampled[-1][0]:
+        c = candles[-1]
+        sampled.append([c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6)])
+
+    swing_high_candle = max(candles, key=lambda c: c.high)
+    swing_low_candle = min(candles, key=lambda c: c.low)
+
     system_prompt = f"""You are an expert technical analyst specializing in {req.school.upper()} analysis.
 Return ONLY valid JSON with keys: bias, zones (array of {{type, label, price_high, price_low, time_start, time_end, color}}), summary_ar, summary_en.
 Zone types: OB (Order Block), FVG (Fair Value Gap), OTE (Optimal Trade Entry), SR (Support/Resistance).
+Use UNIX ms timestamps within [{candles[0].timestamp}, {candles[-1].timestamp}] for time_start and time_end.
 Colors: #22c55e (bullish/green), #ef4444 (bearish/red), #f59e0b (neutral)."""
 
     user_prompt = f"""Analyze {req.symbol} on {req.timeframe} timeframe using {req.school.upper()} methodology.
-Locale: {req.locale}.
-Recent closes: {closes[-10:]}
-Recent highs: {highs[-10:]}
-Recent lows: {lows[-10:]}
-Price change: {price_change:.2f}%
-Provide structured zones and a summary in {req.locale}."""
+Locale: {req.locale}. Total bars analyzed: {len(candles)}.
+Window range ms: {candles[0].timestamp} to {candles[-1].timestamp}.
+Swing High: {swing_high_candle.high} @ {swing_high_candle.timestamp}, Swing Low: {swing_low_candle.low} @ {swing_low_candle.timestamp}.
+Price change over window: {price_change:.2f}%.
+Sampled OHLC [ts, o, h, l, c]: {sampled}
+Provide structured zones aligned to the real timestamps and a summary in {req.locale}."""
 
     try:
         llm_response = await provider.generate(system_prompt, user_prompt)

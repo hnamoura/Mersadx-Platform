@@ -8,6 +8,11 @@ import {
   CURATED_ASSETS,
   getCryptoSector,
   SECTOR_SYMBOLS,
+  formatAssetPrice,
+  formatCompactUsd,
+  formatSignedPercent,
+  squarifyTreemap,
+  getAssetDisplayName,
 } from "@mersadx/shared";
 
 describe("asset directory", () => {
@@ -58,5 +63,29 @@ describe("asset directory", () => {
     expect(nasdaq?.aliases).toContain("us100");
     const gold = getCuratedAssets("metals").find((a) => a.symbol === "GC=F");
     expect(gold?.aliases).toContain("xau");
+    expect(getCryptoSector("BNBUSDT")).toBe("exchange");
+    expect(getCryptoSector("ARBUSDT")).toBe("infra");
+  });
+
+  it("formats prices, volumes, percentages, names, and squarified treemaps accurately", () => {
+    expect(formatAssetPrice(46337.73, "BTCUSDT")).toBe("46,337.73");
+    expect(formatAssetPrice(1.08647, "EURUSD=X")).toBe("1.08647");
+    expect(formatAssetPrice(0.000000363, "PEPEUSDT")).toBe("0.000000363");
+    expect(formatCompactUsd(2210000000)).toBe("$2.21B");
+    expect(formatCompactUsd(857730000)).toBe("$857.73M");
+    expect(formatSignedPercent(1.224)).toBe("+1.22%");
+    expect(formatSignedPercent(-0.18)).toBe("-0.18%");
+    expect(getAssetDisplayName("PEPEUSDT", "en")).toBe("Pepe");
+
+    const tiles = squarifyTreemap(
+      [{ area: 100, sym: "BTC" }, { area: 50, sym: "ETH" }, { area: 25, sym: "SOL" }],
+      0,
+      0,
+      400,
+      200
+    );
+    expect(tiles).toHaveLength(3);
+    const totalArea = tiles.reduce((s, t) => s + t.w * t.h, 0);
+    expect(totalArea).toBeCloseTo(400 * 200, 1);
   });
 });

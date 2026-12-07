@@ -223,8 +223,34 @@ function crossdown(a: (number | null)[] | number, b: (number | null)[] | number)
   return evalCross(a, b, "down");
 }
 
+function hma(values: (number | null)[], len: number): (number | null)[] {
+  const n = Math.max(2, Math.round(len));
+  const half = wma(values, Math.max(1, Math.floor(n / 2)));
+  const full = wma(values, n);
+  const diff = values.map((_, i) =>
+    half[i] !== null && full[i] !== null ? 2 * half[i]! - full[i]! : null
+  );
+  return wma(diff, Math.max(1, Math.round(Math.sqrt(n))));
+}
+
+function change(values: (number | null)[], len = 1): (number | null)[] {
+  const n = Math.max(1, Math.round(len));
+  return values.map((v, i) =>
+    i >= n && v !== null && values[i - n] !== null ? v - values[i - n]! : null
+  );
+}
+
+function roc(values: (number | null)[], len = 12): (number | null)[] {
+  const n = Math.max(1, Math.round(len));
+  return values.map((v, i) => {
+    const prev = i >= n ? values[i - n] : null;
+    if (v === null || prev === null || prev === 0) return null;
+    return ((v - prev) / prev) * 100;
+  });
+}
+
 const TA_FUNCS: Record<string, (...args: any[]) => any> = {
-  sma, ema, wma, rsi, atr, stdev, highest, lowest, crossup, crossdown,
+  sma, ema, wma, hma, change, roc, rsi, atr, stdev, highest, lowest, crossup, crossdown,
 };
 
 const BUILTIN_SERIES_MAP: Record<string, (candles: Candle[]) => (number | null)[]> = {
@@ -243,6 +269,7 @@ const BUILTIN_SERIES_MAP: Record<string, (candles: Candle[]) => (number | null)[
 function evalExpr(expr: Expr, ctx: EvalCtx): string | number | boolean | (number | null)[] | boolean[] | null {
   if (expr.kind === "literal") return expr.value;
   if (expr.kind === "ident") {
+    if (ctx.scalars.has(expr.name)) return ctx.scalars.get(expr.name)!;
     const series = ctx.seriesCache.get(expr.name);
     if (series !== undefined) return series;
     const builtin = BUILTIN_SERIES_MAP[expr.name];
@@ -325,14 +352,18 @@ interface EvalCtx {
   candles: Candle[];
   inputs: Record<string, number | string | boolean>;
   seriesCache: Map<string, (number | null)[]>;
+  scalars: Map<string, string | number | boolean>;
   colorIndex: number;
 }
+
+const MAX_WHILE_ITERATIONS = 500;
 
 export function evaluate(def: IndicatorDef, candles: Candle[], inputs: Record<string, number | string | boolean> = {}): EvalResult {
   const ctx: EvalCtx = {
     candles,
     inputs,
     seriesCache: new Map(),
+    scalars: new Map(),
     colorIndex: 0,
   };
 
@@ -347,8 +378,10 @@ export function evaluate(def: IndicatorDef, candles: Candle[], inputs: Record<st
   const markers: MarkerResult[] = [];
   const alerts: AlertResult[] = [];
 
-  const executeStatements = (stmts: Statement[], activeMask?: boolean[]) => {
+  const executeStatements = (stmts: Statement[], activeMask?: boolean[]): "break" | "continue" | void => {
     for (const stmt of stmts) {
+      if (stmt.kind === "break") return "break";
+      if (stmt.kind === "continue") return "continue";
       if (stmt.kind === "draw") {
         const values = evalExpr(stmt.expr, ctx);
         const arr = (Array.isArray(values) ? values : [values]) as (number | null)[];
@@ -405,12 +438,28 @@ export function evaluate(def: IndicatorDef, candles: Candle[], inputs: Record<st
           return activeMask ? Boolean(activeMask[i] && cur) : cur;
         });
         if (nextMask.some(Boolean)) {
-          executeStatements(stmt.body, nextMask);
+          const signal = executeStatements(stmt.body, nextMask);
+          if (signal) return signal;
+        }
+      } else if (stmt.kind === "while") {
+        let iter = 0;
+        while (iter < MAX_WHILE_ITERATIONS) {
+          const cond = evalExpr(stmt.condition, ctx);
+          const ok = Array.isArray(cond) ? Boolean(cond[cond.length - 1]) : Boolean(cond);
+          if (!ok) break;
+          iter++;
+          const signal = executeStatements(stmt.body, activeMask);
+          if (signal === "break") break;
         }
       } else if (stmt.kind === "let") {
         const values = evalExpr(stmt.value, ctx);
-        const arr = Array.isArray(values) ? values : [values];
-        ctx.seriesCache.set(stmt.name, arr as (number | null)[]);
+        if (Array.isArray(values)) {
+          ctx.scalars.delete(stmt.name);
+          ctx.seriesCache.set(stmt.name, values as (number | null)[]);
+        } else if (values !== null) {
+          ctx.seriesCache.delete(stmt.name);
+          ctx.scalars.set(stmt.name, values);
+        }
       }
     }
   };

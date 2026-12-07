@@ -38,10 +38,12 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
         <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full gap-4">
           <Link
             href="/"
-            className="flex items-center gap-2 font-bold tracking-tight text-accent shrink-0"
+            className="flex items-center font-bold tracking-tight text-accent shrink-0"
           >
-            <span className="text-2xl">M</span>
-            <span className="text-sm">ersadX</span>
+            <span dir="ltr" className="inline-flex items-baseline">
+              <span className="text-2xl">M</span>
+              <span className="text-sm">ersadX</span>
+            </span>
           </Link>
 
           <div className="hidden lg:flex items-center gap-5 text-sm text-muted">

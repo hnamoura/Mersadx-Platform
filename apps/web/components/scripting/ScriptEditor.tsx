@@ -502,15 +502,15 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     >
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
 
-      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl bg-surface border border-border rounded-xl shadow-2xl overflow-hidden text-text">
-        <header className="h-14 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
+      <div className="relative z-10 flex flex-col h-[92vh] sm:h-[90vh] w-full max-w-5xl bg-surface border border-border rounded-xl shadow-2xl overflow-hidden text-text">
+        <header className="min-h-14 border-b border-border bg-surface flex flex-wrap items-center justify-between px-3 sm:px-4 py-2 shrink-0 gap-2">
           <div className="flex items-center gap-2 shrink-0">
             <span className="font-bold text-text hidden sm:inline">
               {tx("محرر مرصاد", "MersadScript Editor")}
             </span>
             <div className="flex gap-1">
               <button
-                className={`px-2.5 py-1 rounded text-xs border transition-colors ${
+                className={`px-2 sm:px-2.5 py-1 rounded text-[11px] sm:text-xs border transition-colors ${
                   language === "mersadscript"
                     ? "bg-accent text-white border-accent"
                     : "bg-surface-2 text-muted border-border hover:text-text"
@@ -520,7 +520,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                 {tx("MersadScript (سهل)", "MersadScript (Easy)")}
               </button>
               <button
-                className={`px-2.5 py-1 rounded text-xs border transition-colors ${
+                className={`px-2 sm:px-2.5 py-1 rounded text-[11px] sm:text-xs border transition-colors ${
                   language === "js_wasm"
                     ? "bg-accent text-white border-accent"
                     : "bg-surface-2 text-muted border-border hover:text-text"
@@ -532,7 +532,16 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
             </div>
           </div>
 
-          <div className="flex-1 flex items-center gap-2 min-w-0">
+          <button
+            className="sm:hidden w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text shrink-0 ms-auto"
+            onClick={onClose}
+            title={tx("إغلاق", "Close")}
+            aria-label={tx("إغلاق المحرر", "Close editor")}
+          >
+            <X className="w-4 h-4" />
+          </button>
+
+          <div className="w-full sm:w-auto sm:flex-1 flex items-center gap-2 min-w-0">
             <input
               className="flex-1 min-w-0 py-1.5 px-2.5 rounded border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent"
               placeholder={tx(
@@ -556,7 +565,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
           </div>
 
           <button
-            className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text shrink-0"
+            className="hidden sm:flex w-8 h-8 rounded border border-border bg-surface items-center justify-center text-muted hover:text-text shrink-0"
             onClick={onClose}
             title={tx("إغلاق", "Close")}
             aria-label={tx("إغلاق المحرر", "Close editor")}
@@ -565,20 +574,20 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
           </button>
         </header>
 
-        <div className="flex-1 flex overflow-hidden relative">
-          <div className="flex-1 min-w-0 flex flex-col border-e border-border bg-surface-2/50">
-            <div className="h-10 border-b border-border bg-surface-2 flex items-center justify-between px-3 shrink-0 gap-2">
-              <div className="flex items-center gap-2 text-xs text-muted min-w-0">
+        <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative min-h-0">
+          <div className="flex-1 min-w-0 min-h-0 flex flex-col md:border-e border-border bg-surface-2/50">
+            <div className="min-h-10 border-b border-border bg-surface-2 flex flex-wrap items-center justify-between px-2.5 sm:px-3 py-1.5 shrink-0 gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-text w-32 sm:w-36 outline-none focus:border-accent"
+                  className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-text w-28 sm:w-36 outline-none focus:border-accent"
                   aria-label="Script title"
                 />
                 <button
                   type="button"
                   onClick={() => setIsOverlay((p) => !p)}
-                  className={`px-2 py-0.5 rounded border text-[11px] transition-colors ${
+                  className={`px-2 py-0.5 rounded border text-[11px] shrink-0 transition-colors ${
                     isOverlay
                       ? "border-accent/60 bg-accent/15 text-accent"
                       : "border-border bg-surface text-muted hover:text-text"
@@ -781,7 +790,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
           </div>
 
           {result && (
-            <div className="w-80 bg-surface flex flex-col shrink-0">
+            <div className="w-full md:w-80 max-h-[45%] md:max-h-none border-t md:border-t-0 bg-surface flex flex-col shrink-0">
               <div className="h-10 border-b border-border bg-surface-2 flex items-center justify-between px-3 shrink-0">
                 <span className="text-xs font-semibold text-text">{tx("النتيجة", "Result")}</span>
                 <Activity className="w-4 h-4 text-muted" />

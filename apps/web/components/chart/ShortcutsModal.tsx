@@ -7,7 +7,7 @@ import { X, Keyboard } from "lucide-react";
 
 const SHORTCUT_ITEMS: Array<{ keys: string; ar: string; en: string }> = [
   { keys: "/", ar: "فتح نافذة المؤشرات", en: "Open Indicators Modal" },
-  { keys: "Ctrl + K", ar: "البحث السريع عن رمز", en: "Quick Symbol Search" },
+  { keys: "Ctrl + K", ar: "البحث السريع ولوحة الأوامر (>)", en: "Symbol Search & Command Palette (>)" },
   { keys: "Alt + T", ar: "أداة خط الاتجاه", en: "Trendline Tool" },
   { keys: "Alt + H", ar: "أداة الخط الأفقي", en: "Horizontal Line Tool" },
   { keys: "Alt + J", ar: "أداة الشعاع الأفقي", en: "Horizontal Ray Tool" },
@@ -16,6 +16,7 @@ const SHORTCUT_ITEMS: Array<{ keys: string; ar: string; en: string }> = [
   { keys: "Alt + Shift + R", ar: "أداة المستطيل", en: "Rectangle Tool" },
   { keys: "Alt + A", ar: "إضافة تنبيه سعر", en: "Open Price Alerts" },
   { keys: "Alt + L / Alt + P", ar: "تبديل المقياس اللوغاريتمي / النسبة %", en: "Toggle Log / Percent Scale" },
+  { keys: "Alt + I", ar: "عكس محور السعر عمودياً", en: "Invert Price Scale" },
   { keys: "Alt + W", ar: "إضافة الرمز لقائمة المراقبة", en: "Add Symbol to Watchlist" },
   { keys: "Alt + S", ar: "حفظ صورة الرسم البياني", en: "Export Chart Snapshot" },
   { keys: "Alt + G", ar: "الانتقال إلى تاريخ محدد", en: "Go to Date" },
@@ -26,7 +27,7 @@ const SHORTCUT_ITEMS: Array<{ keys: string; ar: string; en: string }> = [
   { keys: "Ctrl + Enter", ar: "تشغيل السكربت في المحرر", en: "Run Script in Editor" },
   { keys: "↑ / ↓", ar: "التنقل في قائمة المراقبة", en: "Navigate Watchlist" },
   { keys: "?", ar: "عرض قائمة الاختصارات", en: "Show Keyboard Shortcuts" },
-  { keys: "Esc", ar: "إغلاق النوافذ المفتوحة", en: "Close Active Modal" },
+  { keys: "Esc", ar: "إلغاء الأداة وإغلاق النوافذ", en: "Cancel Tool & Close Modals" },
 ];
 
 export const ShortcutsModal: React.FC = () => {

@@ -43,13 +43,27 @@ export interface IfStmt {
   body: Statement[];
 }
 
+export interface WhileStmt {
+  kind: "while";
+  condition: Expr;
+  body: Statement[];
+}
+
+export interface BreakStmt {
+  kind: "break";
+}
+
+export interface ContinueStmt {
+  kind: "continue";
+}
+
 export interface LetStmt {
   kind: "let";
   name: string;
   value: Expr;
 }
 
-export type Statement = DrawStmt | MarkStmt | AlertStmt | IfStmt | LetStmt;
+export type Statement = DrawStmt | MarkStmt | AlertStmt | IfStmt | WhileStmt | BreakStmt | ContinueStmt | LetStmt;
 
 export interface ExprBinary {
   kind: "binary";
@@ -135,22 +149,24 @@ export class Parser {
     while (!this.check("EOF")) {
       if (this.match("INPUT")) {
         inputs.push(this.parseInput());
-      } else if (this.match("DRAW")) {
-        statements.push(this.parseDraw());
-      } else if (this.match("MARK")) {
-        statements.push(this.parseMark());
-      } else if (this.match("ALERT")) {
-        statements.push(this.parseAlert());
-      } else if (this.match("IF")) {
-        statements.push(this.parseIf());
-      } else if (this.match("LET")) {
-        statements.push(this.parseLet());
       } else {
-        this.error(`Unexpected token ${this.peek().type}`);
+        statements.push(this.parseStatement());
       }
     }
 
     return { title, overlay, inputs, statements };
+  }
+
+  private parseStatement(insideBlock = false): Statement {
+    if (this.match("DRAW")) return this.parseDraw();
+    if (this.match("MARK")) return this.parseMark();
+    if (this.match("ALERT")) return this.parseAlert();
+    if (this.match("IF")) return this.parseIf();
+    if (this.match("WHILE")) return this.parseWhile();
+    if (this.match("BREAK")) return { kind: "break" };
+    if (this.match("CONTINUE")) return { kind: "continue" };
+    if (this.match("LET")) return this.parseLet();
+    this.error(insideBlock ? `Unexpected token ${this.peek().type} inside block` : `Unexpected token ${this.peek().type}`);
   }
 
   private previous(): Token {
@@ -261,18 +277,23 @@ export class Parser {
     this.consume("THEN", "Expected 'then' after if condition");
     const body: Statement[] = [];
     while (!this.check("EOF") && !this.check("END")) {
-      if (this.match("DRAW")) body.push(this.parseDraw());
-      else if (this.match("MARK")) body.push(this.parseMark());
-      else if (this.match("ALERT")) body.push(this.parseAlert());
-      else if (this.match("IF")) body.push(this.parseIf());
-      else if (this.match("LET")) {
-        body.push(this.parseLet());
-      } else {
-        this.error(`Unexpected token ${this.peek().type} inside if block`);
-      }
+      body.push(this.parseStatement(true));
     }
     this.consume("END", "Expected 'end' to close if block");
     return { kind: "if", condition, body };
+  }
+
+  private parseWhile(): WhileStmt {
+    const condition = this.parseExpression();
+    if (!this.match("DO") && !this.match("THEN")) {
+      this.error("Expected 'do' or 'then' after while condition");
+    }
+    const body: Statement[] = [];
+    while (!this.check("EOF") && !this.check("END")) {
+      body.push(this.parseStatement(true));
+    }
+    this.consume("END", "Expected 'end' to close while block");
+    return { kind: "while", condition, body };
   }
 
   private parseLet(): LetStmt {

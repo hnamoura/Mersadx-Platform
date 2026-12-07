@@ -107,6 +107,25 @@ function Consumer() {
         data-testid="tick-50100"
         onClick={() => store.checkAlerts({ BTCUSDT: { symbol: "BTCUSDT", lastPrice: 50100, priceChange: 0, priceChangePercent: 0, highPrice: 50200, lowPrice: 48500, volume: 100, quoteVolume: 100 } })}
       />
+      <button
+        data-testid="add-ema"
+        onClick={() => store.addIndicator("ema")}
+      />
+      <button
+        data-testid="update-drawing"
+        onClick={() => store.updateDrawing("d1", { color: "#22c55e" })}
+      />
+      <button
+        data-testid="set-4h-baseline"
+        onClick={() => {
+          store.setSymbol("ETHUSDT");
+          store.setTimeframe("4h");
+          store.setChartType("baseline");
+        }}
+      />
+      <span data-testid="drawing-color">{store.drawings[0]?.color ?? "none"}</span>
+      <span data-testid="timeframe">{store.timeframe}</span>
+      <span data-testid="chart-type">{store.chartType}</span>
       <span data-testid="alert-triggered">{String(store.alerts[0]?.triggered ?? false)}</span>
     </div>
   );
@@ -130,8 +149,8 @@ describe("ChartStore", () => {
     expect(getByTestId("tool").textContent).toBe("none");
   });
 
-  it("has 41 indicator definitions across 6 categories", () => {
-    expect(INDICATOR_DEFS.length).toBe(41);
+  it("has 45 indicator definitions across 6 categories", () => {
+    expect(INDICATOR_DEFS.length).toBe(45);
     const cats = new Set(INDICATOR_DEFS.map((d) => d.category));
     expect(cats.size).toBe(6);
   });
@@ -306,5 +325,38 @@ describe("ChartStore", () => {
     expect(getByTestId("alert-triggered").textContent).toBe("false");
     fireEvent.click(getByTestId("tick-50100"));
     expect(getByTestId("alert-triggered").textContent).toBe("true");
+  });
+
+  it("allows duplicate indicator copies, pushes undo on drawing edit, and saves session", () => {
+    const storeMap: Record<string, string> = {};
+    localStorageMock.getItem.mockImplementation((k: string) => storeMap[k] ?? null);
+    localStorageMock.setItem.mockImplementation((k: string, v: string) => {
+      storeMap[k] = v;
+    });
+
+    const { getByTestId } = render(
+      <TestWrapper>
+        <Consumer />
+      </TestWrapper>
+    );
+
+    fireEvent.click(getByTestId("add-ema"));
+    fireEvent.click(getByTestId("add-ema"));
+    expect(getByTestId("active-count").textContent).toBe("2");
+
+    fireEvent.click(getByTestId("add-drawing"));
+    expect(getByTestId("drawing-color").textContent).toBe("#7c3aed");
+    fireEvent.click(getByTestId("update-drawing"));
+    expect(getByTestId("drawing-color").textContent).toBe("#22c55e");
+    fireEvent.click(getByTestId("undo"));
+    expect(getByTestId("drawing-color").textContent).toBe("#7c3aed");
+
+    fireEvent.click(getByTestId("set-4h-baseline"));
+    expect(getByTestId("timeframe").textContent).toBe("4h");
+    expect(getByTestId("chart-type").textContent).toBe("baseline");
+    const saved = JSON.parse(storeMap["mersadx:session"]);
+    expect(saved.symbol).toBe("ETHUSDT");
+    expect(saved.timeframe).toBe("4h");
+    expect(saved.chartType).toBe("baseline");
   });
 });

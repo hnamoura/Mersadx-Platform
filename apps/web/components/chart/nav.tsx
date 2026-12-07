@@ -19,14 +19,39 @@ import {
   Play,
   Calendar,
   X,
+  ArrowUpDown,
 } from "lucide-react";
 
-export const ChartNav: React.FC = () => {
+function useDismissOnEscapeAndOutside(
+  open: boolean,
+  onClose: () => void,
+  containerRef: React.RefObject<HTMLElement | null>
+) {
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [open, onClose, containerRef]);
+}
+
+export const ChartNav: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpenGoToDate }) => {
   const { splitLayout, setSplitLayout, chartActionsRef } = useChartStore();
   const { tx } = useLocale();
 
   return (
-    <div className="absolute bottom-2 end-2 flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-lg z-20">
+    <div className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-lg">
       <button
         onClick={() => chartActionsRef.current?.zoomOut()}
         className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
@@ -78,11 +103,22 @@ export const ChartNav: React.FC = () => {
         <option value="2x1">2x1</option>
         <option value="2x2">2x2</option>
       </select>
+      {onOpenGoToDate && (
+        <button
+          type="button"
+          onClick={onOpenGoToDate}
+          className="xl:hidden w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
+          title={tx("الانتقال إلى تاريخ (Alt+G)", "Go to date (Alt+G)")}
+          aria-label={tx("الانتقال إلى تاريخ", "Go to date")}
+        >
+          <Calendar className="w-3.5 h-3.5" />
+        </button>
+      )}
     </div>
   );
 };
 
-export const FoldChip: React.FC = () => {
+export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => {
   const {
     activeIndicators,
     customScripts,
@@ -90,40 +126,134 @@ export const FoldChip: React.FC = () => {
     setLegendVisible,
     toggleIndicator,
     removeIndicator,
+    setIndicatorPanel,
+    setSelectedIndicator,
+    setSelectedIndicatorInstanceId,
+    setIndicatorsModalOpen,
     toggleCustomScript,
     removeCustomScriptFromChart,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const [expanded, setExpanded] = React.useState(false);
+  const popRef = React.useRef<HTMLDivElement>(null);
+  const closeExpanded = React.useCallback(() => setExpanded(false), []);
+  useDismissOnEscapeAndOutside(expanded, closeExpanded, popRef);
 
   const totalCount = activeIndicators.length + customScripts.length;
 
   return (
     <div
-      className="absolute top-2 start-2 flex flex-col gap-1 z-20 max-w-xs"
+      ref={popRef}
+      className={
+        inline
+          ? "relative flex items-center gap-1 min-w-0 z-20"
+          : "absolute top-2 start-2 flex flex-col gap-1 z-20 max-w-xs"
+      }
       aria-label={tx("دليل المؤشرات", "Indicators legend")}
     >
-      <div className="flex items-center gap-1.5 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-md">
+      <div className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-surface-2/95 text-[11px] text-muted shrink-0">
         <button
+          type="button"
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex items-center gap-1.5 hover:text-text transition-colors"
+          className="flex items-center gap-1 hover:text-text transition-colors"
         >
-          <span className="font-semibold">{tx("مؤشرات نشطة", "Active Indicators")}</span>
+          <span className="font-semibold">{tx("مؤشرات", "Indicators")}</span>
           <span className="font-medium font-mono text-accent">{totalCount}</span>
         </button>
         <button
+          type="button"
           onClick={() => setLegendVisible(!legendVisible)}
-          className="ms-1 w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
+          className="ms-0.5 w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
           title={tx("إظهار/إخفاء القيم", "Toggle legend")}
           aria-label={tx("إظهار/إخفاء القيم", "Toggle legend")}
         >
           {legendVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
         </button>
       </div>
+      {inline && totalCount > 0 && (
+        <div className="hidden lg:flex items-center gap-1 overflow-x-auto no-scrollbar max-w-md">
+          {activeIndicators.slice(0, 4).map((inst) => {
+            const def = INDICATOR_DEFS.find((d) => d.id === inst.defId);
+            const firstNum = def?.params.find((p) => p.type === "number");
+            const paramVal = firstNum ? inst.params[firstNum.key] ?? firstNum.default : undefined;
+            const title = def ? getIndicatorName(def, locale) : inst.defId;
+            return (
+              <div
+                key={inst.id}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] shrink-0 ${
+                  inst.visible
+                    ? "bg-surface border-border text-text"
+                    : "bg-surface/50 border-border/50 text-muted opacity-60"
+                }`}
+                title={title}
+              >
+                <button
+                  type="button"
+                  onClick={() => toggleIndicator(inst.id)}
+                  className="text-muted hover:text-text"
+                  aria-label={tx("تبديل ظهور المؤشر", "Toggle indicator visibility")}
+                >
+                  {inst.visible ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (def) {
+                      setSelectedIndicator(def);
+                      setSelectedIndicatorInstanceId(inst.id);
+                      setIndicatorsModalOpen(true);
+                    }
+                  }}
+                  onDoubleClick={() => {
+                    if (def) {
+                      setSelectedIndicator(def);
+                      setSelectedIndicatorInstanceId(inst.id);
+                      setIndicatorsModalOpen(true);
+                    }
+                  }}
+                  className="font-mono hover:text-accent"
+                >
+                  {def?.abbr ?? inst.defId}
+                  {paramVal !== undefined ? `(${paramVal})` : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setIndicatorPanel(inst.id, inst.panel === "price" ? "separate" : "price")
+                  }
+                  className="text-muted hover:text-accent"
+                  title={
+                    inst.panel === "price"
+                      ? tx("نقل للوحة مستقلة", "Move to separate pane")
+                      : tx("نقل على السعر", "Move onto price chart")
+                  }
+                  aria-label={tx("تبديل لوحة المؤشر", "Move indicator pane")}
+                >
+                  <ArrowUpDown className="w-2.5 h-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeIndicator(inst.id)}
+                  className="text-muted hover:text-down"
+                  aria-label={tx("إزالة المؤشر", "Remove indicator")}
+                >
+                  <X className="w-2.5 h-2.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
       {expanded && totalCount > 0 && (
-        <div className="flex flex-wrap gap-1 p-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg">
+        <div
+          className={`${
+            inline ? "absolute top-full start-0 mt-1 w-72 z-30" : ""
+          } flex flex-wrap gap-1 p-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg`}
+        >
           {activeIndicators.map((inst) => {
             const def = INDICATOR_DEFS.find((d) => d.id === inst.defId);
+            const firstNum = def?.params.find((p) => p.type === "number");
+            const paramVal = firstNum ? inst.params[firstNum.key] ?? firstNum.default : undefined;
             const title = def ? getIndicatorName(def, locale) : inst.defId;
             return (
               <div
@@ -132,14 +262,44 @@ export const FoldChip: React.FC = () => {
                 title={title}
               >
                 <button
+                  type="button"
                   onClick={() => toggleIndicator(inst.id)}
                   className="text-muted hover:text-text"
                   aria-label={tx("تبديل ظهور المؤشر", "Toggle indicator visibility")}
                 >
                   {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
                 </button>
-                <span className="text-text font-mono">{def?.abbr ?? inst.defId}</span>
                 <button
+                  type="button"
+                  onClick={() => {
+                    if (def) {
+                      setSelectedIndicator(def);
+                      setSelectedIndicatorInstanceId(inst.id);
+                      setIndicatorsModalOpen(true);
+                      setExpanded(false);
+                    }
+                  }}
+                  className="text-text font-mono hover:text-accent"
+                >
+                  {def?.abbr ?? inst.defId}
+                  {paramVal !== undefined ? ` (${paramVal})` : ""}
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setIndicatorPanel(inst.id, inst.panel === "price" ? "separate" : "price")
+                  }
+                  className="text-muted hover:text-accent"
+                  title={
+                    inst.panel === "price"
+                      ? tx("نقل للوحة مستقلة", "Move to separate pane")
+                      : tx("نقل على السعر", "Move onto price chart")
+                  }
+                >
+                  <ArrowUpDown className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => removeIndicator(inst.id)}
                   className="text-muted hover:text-down"
                   aria-label={tx("إزالة المؤشر", "Remove indicator")}
@@ -156,6 +316,7 @@ export const FoldChip: React.FC = () => {
               title={scr.title}
             >
               <button
+                type="button"
                 onClick={() => toggleCustomScript(scr.id)}
                 className="text-accent hover:text-text"
                 aria-label={tx("تبديل ظهور السكربت", "Toggle script visibility")}
@@ -164,6 +325,7 @@ export const FoldChip: React.FC = () => {
               </button>
               <span className="text-text font-mono truncate max-w-24">{scr.title}</span>
               <button
+                type="button"
                 onClick={() => removeCustomScriptFromChart(scr.id)}
                 className="text-muted hover:text-down"
                 aria-label={tx("إزالة السكربت", "Remove script")}
@@ -185,10 +347,14 @@ export const CompareBar: React.FC<{
   onAdd: (symbol: string) => void;
   onRemove: (symbol: string) => void;
   maxSymbols?: number;
-}> = ({ symbols, onAdd, onRemove, maxSymbols = 3 }) => {
+  inline?: boolean;
+}> = ({ symbols, onAdd, onRemove, maxSymbols = 3, inline = false }) => {
   const { tx } = useLocale();
   const [expanded, setExpanded] = React.useState(false);
   const [newSymbol, setNewSymbol] = React.useState("");
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const closeExpanded = React.useCallback(() => setExpanded(false), []);
+  useDismissOnEscapeAndOutside(expanded, closeExpanded, containerRef);
 
   const handleAdd = (candidate?: string) => {
     const s = (candidate ?? newSymbol).trim().toUpperCase();
@@ -200,8 +366,15 @@ export const CompareBar: React.FC<{
   };
 
   return (
-    <div className="absolute top-2 end-2 flex flex-col items-end gap-1 z-20">
-      <div className="flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-md">
+    <div
+      ref={containerRef}
+      className={
+        inline
+          ? "relative flex flex-col items-end gap-1 z-20 shrink-0"
+          : "absolute top-2 end-2 flex flex-col items-end gap-1 z-20"
+      }
+    >
+      <div className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-surface-2/95 text-[11px] text-muted">
         <span>{tx("مقارنة", "Compare")}</span>
         {symbols.map((s) => (
           <span
@@ -266,7 +439,11 @@ export const CompareBar: React.FC<{
         )}
       </div>
       {expanded && symbols.length < (maxSymbols || 3) && (
-        <div className="flex flex-wrap items-center gap-1 max-w-xs px-2 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg">
+        <div
+          className={`${
+            inline ? "absolute top-full end-0 mt-1 z-30" : ""
+          } flex flex-wrap items-center gap-1 w-56 px-2 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg`}
+        >
           {COMPARE_SUGGESTIONS.filter((s) => !symbols.includes(s)).map((s) => (
             <button
               key={s}
@@ -303,6 +480,16 @@ export const ChartSettingsGear: React.FC = () => {
     setCountdownVisible,
     prevCloseVisible,
     setPrevCloseVisible,
+    priceInverted,
+    setPriceInverted,
+    priceAxisPosition,
+    setPriceAxisPosition,
+    scalePriceOnly,
+    setScalePriceOnly,
+    bidAskVisible,
+    setBidAskVisible,
+    volumeOverlay,
+    setVolumeOverlay,
     legendVisible,
     setLegendVisible,
     priceScaleMode,
@@ -318,11 +505,14 @@ export const ChartSettingsGear: React.FC = () => {
   } = useChartStore();
   const { tx } = useLocale();
   const [open, setOpen] = React.useState(false);
+  const gearRef = React.useRef<HTMLDivElement>(null);
+  const closeGear = React.useCallback(() => setOpen(false), []);
+  useDismissOnEscapeAndOutside(open, closeGear, gearRef);
 
   return (
-    <div className="absolute bottom-2 start-2 z-20">
+    <div ref={gearRef} className="pointer-events-auto relative z-20">
       {open && (
-        <div className="mb-2 w-60 rounded-lg border border-border bg-surface/95 backdrop-blur p-2 shadow-xl space-y-1 text-xs">
+        <div className="absolute bottom-full start-0 mb-2 w-64 max-h-[75vh] overflow-y-auto rounded-lg border border-border bg-surface/95 backdrop-blur p-2 shadow-xl space-y-1 text-xs z-30">
           <button
             onClick={() => {
               setTheme(theme === "dark" ? "light" : "dark");
@@ -433,6 +623,65 @@ export const ChartSettingsGear: React.FC = () => {
               ))}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setPriceInverted(!priceInverted)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("عكس مقياس السعر (Alt+I)", "Invert Scale (Alt+I)")}</span>
+            <span className={priceInverted ? "text-accent font-mono" : "text-muted font-mono"}>
+              {priceInverted ? tx("معكوس", "On") : tx("عادي", "Off")}
+            </span>
+          </button>
+          <div className="flex items-center justify-between px-2 py-1 text-text gap-1">
+            <span>{tx("موقع محور السعر", "Price Axis")}</span>
+            <div className="flex items-center gap-1">
+              {(["right", "left"] as const).map((pos) => (
+                <button
+                  key={pos}
+                  type="button"
+                  onClick={() => setPriceAxisPosition(pos)}
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-medium ${
+                    priceAxisPosition === pos
+                      ? "bg-accent border-accent text-white"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                >
+                  {pos === "right" ? tx("يمين", "Right") : tx("يسار", "Left")}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setScalePriceOnly(!scalePriceOnly)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("تحجيم السعر فقط", "Scale Price Only")}</span>
+            <span className={scalePriceOnly ? "text-accent font-mono" : "text-muted font-mono"}>
+              {scalePriceOnly ? tx("مفعّل", "On") : tx("كامل", "Off")}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setBidAskVisible(!bidAskVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("خطوط العرض والطلب Bid/Ask", "Bid / Ask Lines")}</span>
+            <span className={bidAskVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {bidAskVisible ? tx("ظاهر", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setVolumeOverlay(!volumeOverlay)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("الحجم على الشارت الرئيسي", "Volume on Price Chart")}</span>
+            <span className={volumeOverlay ? "text-accent font-mono" : "text-muted font-mono"}>
+              {volumeOverlay ? tx("مفعّل", "On") : tx("منفصل", "Off")}
+            </span>
+          </button>
           <div className="flex items-center justify-between px-2 py-1 text-text">
             <span>{tx("ألوان الشموع", "Candles")}</span>
             <div className="flex items-center gap-1.5">
@@ -547,7 +796,7 @@ export const DateRangeBar: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpen
 
   return (
     <div
-      className="hidden lg:flex items-center gap-0.5 absolute bottom-2 left-1/2 -translate-x-1/2 z-20 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-[10px] text-muted shadow-md"
+      className="pointer-events-auto hidden xl:flex items-center gap-0.5 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-[10px] text-muted shadow-md"
       aria-label={tx("نطاق التاريخ السريع", "Quick date range")}
     >
       {DATE_RANGES.map((r) => (

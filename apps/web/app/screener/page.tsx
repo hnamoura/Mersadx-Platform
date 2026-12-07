@@ -13,6 +13,11 @@ import {
   SECTOR_OPTIONS,
   SECTOR_SYMBOLS,
   getCryptoSector,
+  formatAssetPrice,
+  formatCompactUsd,
+  formatSignedPercent,
+  getAssetDisplayName,
+  getAssetBadgeInfo,
   type AssetClass,
   type SectorKey,
 } from "@mersadx/shared";
@@ -85,7 +90,6 @@ export default function ScreenerPage() {
   const [filter, setFilter] = React.useState(() => readSearchParam("filter", "all"));
   const [sector, setSector] = React.useState<SectorKey>(() => (readSearchParam("sector", "all") as SectorKey));
   const [queryText, setQueryText] = React.useState("");
-  const [queryDisplay, setQueryDisplay] = React.useState("");
   const [lastUpdatedAt, setLastUpdatedAt] = React.useState<number>(Date.now());
   const [secsAgo, setSecsAgo] = React.useState(0);
 
@@ -110,10 +114,6 @@ export default function ScreenerPage() {
     return () => clearInterval(id);
   }, [lastUpdatedAt]);
 
-  React.useEffect(() => {
-    setQueryDisplay(window.location.search);
-  }, [minVolStr, sort, order, filter, sector]);
-
   const minVol = Number(minVolStr || "0");
 
   const syncUrl = React.useCallback(
@@ -125,7 +125,6 @@ export default function ScreenerPage() {
       if (updates.filter !== undefined) params.set("filter", updates.filter);
       if (updates.sector !== undefined) params.set("sector", updates.sector);
       const nextUrl = `${pathname}?${params.toString()}`;
-      setQueryDisplay(`?${params.toString()}`);
       router.replace(nextUrl);
     },
     [router, pathname]
@@ -500,15 +499,18 @@ export default function ScreenerPage() {
                   >
                     {tx("الحجم", "Volume")}
                   </th>
+                  <th className="p-2 text-start font-normal hidden lg:table-cell">
+                    {tx("القطاع", "Sector")}
+                  </th>
                   <th className="p-2 text-start font-normal">{tx("الإجراء", "Action")}</th>
                 </tr>
               </thead>
               <tbody className="text-sm divide-y divide-border">
                 {data.slice(0, 200).map((t) => {
                   const up = t.priceChangePercent >= 0;
-                  const volStr = t.quoteVolume.toLocaleString(undefined, {
-                    maximumFractionDigits: 0,
-                  });
+                  const volStr = isCrypto
+                    ? formatCompactUsd(t.quoteVolume)
+                    : t.quoteVolume.toLocaleString(undefined, { maximumFractionDigits: 0 });
                   const rangeSpan = (t.highPrice ?? 0) - (t.lowPrice ?? 0);
                   const rangePct =
                     rangeSpan > 0
@@ -516,22 +518,37 @@ export default function ScreenerPage() {
                       : 50;
                   const secKey = isCrypto ? getCryptoSector(t.symbol) : null;
                   const secOpt = secKey ? SECTOR_OPTIONS.find((o) => o.key === secKey) : null;
+                  const badge = getAssetBadgeInfo(t.symbol);
+                  const displayName = getAssetDisplayName(t.symbol, locale);
                   return (
                     <tr key={t.symbol} className="hover:bg-surface-2/50 transition-colors">
-                      <td className="p-2 font-mono text-text">
-                        <span>{t.symbol}</span>
-                        {secOpt && (
-                          <span className="ms-1.5 text-[9px] px-1 py-0.5 rounded bg-surface-2 border border-border text-muted">
-                            {secOpt.en}
+                      <td className="p-2 text-text">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="w-6 h-6 rounded-full text-white text-[9px] font-bold flex items-center justify-center shrink-0"
+                            style={{ backgroundColor: badge.bg }}
+                            aria-hidden="true"
+                          >
+                            {badge.label}
                           </span>
-                        )}
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-mono font-semibold text-xs sm:text-sm truncate">
+                              {t.symbol}
+                            </span>
+                            <span className="text-[11px] text-muted truncate max-w-[140px]">
+                              {displayName}
+                            </span>
+                          </div>
+                        </div>
                       </td>
-                      <td className="p-2 font-mono text-text text-end">
-                        {t.lastPrice.toFixed(t.lastPrice >= 1 ? 2 : 5)}
+                      <td dir="ltr" className="p-2 font-mono text-text text-end">
+                        {formatAssetPrice(t.lastPrice, t.symbol)}
                       </td>
-                      <td className={`p-2 font-mono text-end ${up ? "text-up" : "text-down"}`}>
-                        {up ? "+" : ""}
-                        {t.priceChangePercent.toFixed(2)}%
+                      <td
+                        dir="ltr"
+                        className={`p-2 font-mono text-end ${up ? "text-up" : "text-down"}`}
+                      >
+                        {formatSignedPercent(t.priceChangePercent)}
                       </td>
                       <td className="p-2 hidden md:table-cell">
                         <div className="w-24 mx-auto">
@@ -543,8 +560,17 @@ export default function ScreenerPage() {
                           </div>
                         </div>
                       </td>
-                      <td className="p-2 font-mono text-muted text-end hidden sm:table-cell">
-                        {isCrypto ? `${volStr} USDT` : volStr}
+                      <td dir="ltr" className="p-2 font-mono text-muted text-end hidden sm:table-cell">
+                        {volStr}
+                      </td>
+                      <td className="p-2 text-xs text-muted hidden lg:table-cell">
+                        {secOpt ? (
+                          <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border text-[10px]">
+                            {locale === "ar" ? secOpt.ar : secOpt.en}
+                          </span>
+                        ) : (
+                          <span>—</span>
+                        )}
                       </td>
                       <td className="p-2">
                         <div className="flex gap-1">
@@ -572,7 +598,7 @@ export default function ScreenerPage() {
                 })}
                 {data.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-xs text-muted">
+                    <td colSpan={7} className="py-8 text-center text-xs text-muted">
                       {(isCrypto ? isLoading : quotesQuery.isLoading)
                         ? tx("يتم تحميل البيانات الحية…", "Loading live pairs…")
                         : !isCrypto && quotesQuery.isError
@@ -584,8 +610,15 @@ export default function ScreenerPage() {
               </tbody>
             </table>
           </div>
-          <div className="px-3 py-2 text-xs text-muted border-t border-border font-mono truncate">
-            <span>{queryDisplay || "?minVol=0&sort=change&order=desc"}</span>
+          <div className="px-3 py-2 text-[11px] text-muted border-t border-border flex items-center justify-between gap-2">
+            <span>
+              {isCrypto
+                ? tx("بيانات مباشرة من Binance Vision لأزواج USDT · للأغراض التعليمية فقط.", "Live Binance Vision USDT spot data · For information & learning only.")
+                : tx("بيانات الأسواق العالمية عبر Yahoo Finance (متأخرة) · للأغراض التعليمية فقط.", "Global market quotes via Yahoo Finance (delayed) · For information & learning only.")}
+            </span>
+            <span className="font-mono shrink-0" dir="ltr">
+              {data.length} {tx("زوج", "pairs")}
+            </span>
           </div>
         </main>
       </div>

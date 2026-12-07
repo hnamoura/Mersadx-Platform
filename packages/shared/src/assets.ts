@@ -51,6 +51,18 @@ export const FOREX_ASSETS: AssetEntry[] = [
   { symbol: "USDCHF=X", nameEn: "USD/CHF", nameAr: "دولار / فرنك", aliases: ["usdchf", "swissie"] },
   { symbol: "NZDUSD=X", nameEn: "NZD/USD", nameAr: "نيوزيلندي / دولار", aliases: ["nzdusd", "kiwi"] },
   { symbol: "EURGBP=X", nameEn: "EUR/GBP", nameAr: "يورو / إسترليني", aliases: ["eurgbp"] },
+  { symbol: "EURJPY=X", nameEn: "EUR/JPY", nameAr: "يورو / ين", aliases: ["eurjpy"] },
+  { symbol: "GBPJPY=X", nameEn: "GBP/JPY", nameAr: "إسترليني / ين", aliases: ["gbpjpy", "geppy"] },
+  { symbol: "AUDJPY=X", nameEn: "AUD/JPY", nameAr: "أسترالي / ين", aliases: ["audjpy"] },
+  { symbol: "EURCHF=X", nameEn: "EUR/CHF", nameAr: "يورو / فرنك", aliases: ["eurchf"] },
+  { symbol: "EURCAD=X", nameEn: "EUR/CAD", nameAr: "يورو / كندي", aliases: ["eurcad"] },
+  { symbol: "GBPAUD=X", nameEn: "GBP/AUD", nameAr: "إسترليني / أسترالي", aliases: ["gbpaud"] },
+  { symbol: "EURAUD=X", nameEn: "EUR/AUD", nameAr: "يورو / أسترالي", aliases: ["euraud"] },
+  { symbol: "CHFJPY=X", nameEn: "CHF/JPY", nameAr: "فرنك / ين", aliases: ["chfjpy"] },
+  { symbol: "USDTRY=X", nameEn: "USD/TRY", nameAr: "دولار / ليرة تركية", aliases: ["usdtry", "lira"] },
+  { symbol: "USDSAR=X", nameEn: "USD/SAR", nameAr: "دولار / ريال سعودي", aliases: ["usdsar", "riyal", "ريال"] },
+  { symbol: "USDAED=X", nameEn: "USD/AED", nameAr: "دولار / درهم إماراتي", aliases: ["usdaed", "dirham"] },
+  { symbol: "USDEGP=X", nameEn: "USD/EGP", nameAr: "دولار / جنيه مصري", aliases: ["usdegp", "egp", "جنيه مصري"] },
 ];
 
 export const US_ASSETS: AssetEntry[] = [
@@ -64,36 +76,75 @@ export const US_ASSETS: AssetEntry[] = [
   { symbol: "AMD", nameEn: "AMD", nameAr: "إيه إم دي", aliases: ["amd"] },
   { symbol: "NFLX", nameEn: "Netflix", nameAr: "نتفليكس", aliases: ["netflix"] },
   { symbol: "JPM", nameEn: "JPMorgan", nameAr: "جيه بي مورغان", aliases: ["jpmorgan", "chase"] },
+  { symbol: "QQQ", nameEn: "Invesco QQQ", nameAr: "صندوق ناسداك QQQ", aliases: ["qqq", "nasdaq etf"] },
+  { symbol: "SPY", nameEn: "SPDR S&P 500", nameAr: "صندوق SPY", aliases: ["spy", "sp500 etf"] },
+  { symbol: "AVGO", nameEn: "Broadcom", nameAr: "برودكوم", aliases: ["broadcom", "avgo"] },
+  { symbol: "ORCL", nameEn: "Oracle", nameAr: "أوراكل", aliases: ["oracle"] },
+  { symbol: "CRM", nameEn: "Salesforce", nameAr: "سيلزفورس", aliases: ["salesforce"] },
+  { symbol: "PLTR", nameEn: "Palantir", nameAr: "بالانتير", aliases: ["palantir"] },
+  { symbol: "COIN", nameEn: "Coinbase", nameAr: "كوين بيس", aliases: ["coinbase"] },
+  { symbol: "MSTR", nameEn: "Strategy (MSTR)", nameAr: "مايكروستراتيجي", aliases: ["microstrategy", "strategy"] },
+  { symbol: "ARM", nameEn: "Arm Holdings", nameAr: "آرم هولدينغز", aliases: ["arm"] },
+  { symbol: "INTC", nameEn: "Intel", nameAr: "إنتل", aliases: ["intel"] },
+  { symbol: "MU", nameEn: "Micron Technology", nameAr: "مايكرون", aliases: ["micron"] },
+  { symbol: "COST", nameEn: "Costco", nameAr: "كوستكو", aliases: ["costco"] },
+  { symbol: "WMT", nameEn: "Walmart", nameAr: "وول مارت", aliases: ["walmart"] },
+  { symbol: "V", nameEn: "Visa", nameAr: "فيزا", aliases: ["visa"] },
+  { symbol: "MA", nameEn: "Mastercard", nameAr: "ماستركارد", aliases: ["mastercard"] },
+  { symbol: "DIS", nameEn: "Walt Disney", nameAr: "ديزني", aliases: ["disney"] },
+  { symbol: "UBER", nameEn: "Uber", nameAr: "أوبر", aliases: ["uber"] },
+  { symbol: "BRK-B", nameEn: "Berkshire Hathaway", nameAr: "بيركشاير هاثاواي", aliases: ["berkshire", "buffett"] },
 ];
 
 export const METALS_ASSETS: AssetEntry[] = [
   { symbol: "GC=F", nameEn: "Gold", nameAr: "الذهب", aliases: ["gold", "xau", "xauusd", "ذهب"] },
   { symbol: "SI=F", nameEn: "Silver", nameAr: "الفضة", aliases: ["silver", "xag", "xagusd", "فضة"] },
-  { symbol: "CL=F", nameEn: "Crude Oil", nameAr: "النفط الخام", aliases: ["oil", "wti", "crude", "usoil", "نفط", "بترول"] },
+  { symbol: "CL=F", nameEn: "Crude Oil WTI", nameAr: "النفط الخام WTI", aliases: ["oil", "wti", "crude", "usoil", "نفط", "بترول"] },
+  { symbol: "BZ=F", nameEn: "Brent Crude Oil", nameAr: "نفط برنت", aliases: ["brent", "ukoil", "برنت"] },
   { symbol: "NG=F", nameEn: "Natural Gas", nameAr: "الغاز الطبيعي", aliases: ["natgas", "gas", "غاز"] },
   { symbol: "HG=F", nameEn: "Copper", nameAr: "النحاس", aliases: ["copper", "نحاس"] },
   { symbol: "PL=F", nameEn: "Platinum", nameAr: "البلاتين", aliases: ["platinum", "بلاتين"] },
+  { symbol: "PA=F", nameEn: "Palladium", nameAr: "البلاديوم", aliases: ["palladium", "بلاديوم"] },
 ];
 
 export const INDICES_ASSETS: AssetEntry[] = [
   { symbol: "^GSPC", nameEn: "S&P 500", nameAr: "إس آند بي 500", aliases: ["spx", "sp500", "us500", "es"] },
-  { symbol: "^IXIC", nameEn: "Nasdaq", nameAr: "ناسداك", aliases: ["nasdaq", "us100", "nas100", "qqq", "ناسداك"] },
+  { symbol: "^IXIC", nameEn: "Nasdaq Composite", nameAr: "ناسداك المركب", aliases: ["nasdaq", "us100", "nas100", "qqq", "ناسداك"] },
+  { symbol: "^NDX", nameEn: "Nasdaq 100", nameAr: "ناسداك 100", aliases: ["ndx", "us100", "nas100"] },
   { symbol: "^DJI", nameEn: "Dow Jones", nameAr: "داو جونز", aliases: ["dow", "us30", "djia", "داو"] },
   { symbol: "^RUT", nameEn: "Russell 2000", nameAr: "راسل 2000", aliases: ["russell", "us2000"] },
-  { symbol: "^VIX", nameEn: "VIX", nameAr: "مؤشر التقلب", aliases: ["vix", "volatility", "fear"] },
+  { symbol: "^VIX", nameEn: "VIX Volatility", nameAr: "مؤشر التقلب", aliases: ["vix", "volatility", "fear"] },
+  { symbol: "^FTSE", nameEn: "FTSE 100", nameAr: "فوتسي 100 البريطاني", aliases: ["ftse", "uk100"] },
+  { symbol: "^GDAXI", nameEn: "DAX Germany", nameAr: "داكس الألماني", aliases: ["dax", "de40", "ger40"] },
+  { symbol: "^N225", nameEn: "Nikkei 225", nameAr: "نيكاي 225 الياباني", aliases: ["nikkei", "jp225"] },
+  { symbol: "^CASE30", nameEn: "EGX 30", nameAr: "المؤشر المصري الثلاثيني", aliases: ["egx30", "case30", "مصر 30"] },
 ];
 
 export const EGX_ASSETS: AssetEntry[] = [
   { symbol: "COMI.CA", nameEn: "Commercial International Bank", nameAr: "البنك التجاري الدولي", aliases: ["cib", "comi", "التجاري الدولي"] },
   { symbol: "TMGH.CA", nameEn: "Talaat Moustafa Group", nameAr: "طلعت مصطفى", aliases: ["tmgh", "talaat moustafa"] },
-  { symbol: "EAST.CA", nameEn: "Eastern Company", nameAr: "الشرقية", aliases: ["east", "eastern tobacco"] },
-  { symbol: "HRHO.CA", nameEn: "EFG Hermes", nameAr: "إي إف جي هيرميس", aliases: ["hrho", "efg", "hermes"] },
+  { symbol: "EAST.CA", nameEn: "Eastern Company", nameAr: "الشرقية للدخان", aliases: ["east", "eastern tobacco"] },
+  { symbol: "HRHO.CA", nameEn: "EFG Holding", nameAr: "إي إف جي القابضة", aliases: ["hrho", "efg", "hermes"] },
   { symbol: "SWDY.CA", nameEn: "Suez Cement", nameAr: "سويس للأسمنت", aliases: ["swdy"] },
   { symbol: "ABUK.CA", nameEn: "Abu Qir Fertilizer", nameAr: "أبو قير للأسمدة", aliases: ["abuk"] },
-  { symbol: "MFPC.CA", nameEn: "Misr Fertilizers (MOPCO)", nameAr: "مصر للأسمدة", aliases: ["mfpc", "mopco"] },
+  { symbol: "MFPC.CA", nameEn: "Misr Fertilizers (MOPCO)", nameAr: "موبكو للأسمدة", aliases: ["mfpc", "mopco"] },
   { symbol: "ORWE.CA", nameEn: "Oriental Weavers", nameAr: "النساجون الشرقيون", aliases: ["orwe"] },
-  { symbol: "ESRS.CA", nameEn: "Elsewedy Electric", nameAr: "السويدي إليكتريك", aliases: ["esrs", "elsewedy"] },
+  { symbol: "ESRS.CA", nameEn: "Ezz Steel", nameAr: "حديد عز", aliases: ["esrs", "ezz"] },
   { symbol: "SKPC.CA", nameEn: "Sidi Kerir Petrochemicals", nameAr: "سيدي كرير للبتروكيماويات", aliases: ["skpc"] },
+  { symbol: "FWRY.CA", nameEn: "Fawry", nameAr: "فوري", aliases: ["fwry", "fawry", "فوري"] },
+  { symbol: "EFIH.CA", nameEn: "e-finance", nameAr: "إي فاينانس", aliases: ["efih", "efinance"] },
+  { symbol: "ETEL.CA", nameEn: "Telecom Egypt", nameAr: "المصرية للاتصالات", aliases: ["etel", "we"] },
+  { symbol: "EKHO.CA", nameEn: "Egypt Kuwait Holding", nameAr: "القابضة المصرية الكويتية", aliases: ["ekho"] },
+  { symbol: "ORAS.CA", nameEn: "Orascom Construction", nameAr: "أوراسكوم للإنشاءات", aliases: ["oras"] },
+  { symbol: "CIEB.CA", nameEn: "Credit Agricole Egypt", nameAr: "كريدي أجريكول مصر", aliases: ["cieb"] },
+  { symbol: "ADIB.CA", nameEn: "Abu Dhabi Islamic Bank Egypt", nameAr: "مصرف أبوظبي الإسلامي مصر", aliases: ["adib"] },
+  { symbol: "HDBK.CA", nameEn: "Housing & Dev Bank", nameAr: "بنك التعمير والإسكان", aliases: ["hdbk"] },
+  { symbol: "JUFO.CA", nameEn: "Juhayna Food", nameAr: "جهينة للصناعات الغذائية", aliases: ["jufo", "juhayna"] },
+  { symbol: "PHDC.CA", nameEn: "Palm Hills", nameAr: "بالم هيلز", aliases: ["phdc", "palm hills"] },
+  { symbol: "OCDI.CA", nameEn: "SODIC", nameAr: "سوديك", aliases: ["ocdi", "sodic"] },
+  { symbol: "ISPH.CA", nameEn: "Ibnsina Pharma", nameAr: "ابن سينا فارما", aliases: ["isph"] },
+  { symbol: "HELI.CA", nameEn: "Heliopolis Housing", nameAr: "مصر الجديدة للإسكان", aliases: ["heli"] },
+  { symbol: "AMOC.CA", nameEn: "Alexandria Mineral Oils", nameAr: "أموك للزيوت المعدنية", aliases: ["amoc"] },
 ];
 
 export const CURATED_ASSETS: Record<AssetClass, AssetEntry[]> = {
@@ -145,24 +196,32 @@ export function isDelayedSymbol(symbol: string): boolean {
   return delayedAssetClass(symbol) !== null;
 }
 
-export type SectorKey = "all" | "l1" | "defi" | "ai" | "meme";
+export type SectorKey = "all" | "l1" | "defi" | "ai" | "exchange" | "infra" | "meme";
 
 export const SECTOR_OPTIONS: { key: SectorKey; ar: string; en: string }[] = [
   { key: "all", ar: "الكل", en: "All" },
   { key: "l1", ar: "الطبقة الأولى L1", en: "Layer 1" },
   { key: "defi", ar: "تمويل لا مركزي DeFi", en: "DeFi" },
+  { key: "exchange", ar: "منصات التداول", en: "Exchange" },
+  { key: "infra", ar: "البنية التحتية", en: "Infrastructure" },
   { key: "ai", ar: "الذكاء الاصطناعي AI", en: "AI" },
   { key: "meme", ar: "عملات الميم Meme", en: "Meme" },
 ];
 
 export const SECTOR_SYMBOLS: Record<Exclude<SectorKey, "all">, Set<string>> = {
   l1: new Set([
-    "BTC", "ETH", "SOL", "BNB", "ADA", "AVAX", "TRX", "TON", "DOT",
-    "NEAR", "SUI", "APT", "ATOM", "ALGO", "SEI", "INJ", "KAS", "FTM", "XRP",
+    "BTC", "ETH", "SOL", "ADA", "AVAX", "TRX", "TON", "DOT", "NEAR",
+    "SUI", "APT", "ATOM", "ALGO", "SEI", "INJ", "KAS", "FTM", "XRP", "LTC", "BCH", "HBAR", "XLM",
   ]),
   defi: new Set([
     "UNI", "AAVE", "LINK", "MKR", "LDO", "CRV", "SNX", "COMP", "DYDX",
-    "GMX", "PENDLE", "JUP", "RUNE", "CAKE", "SUSHI", "1INCH", "ENA",
+    "GMX", "PENDLE", "JUP", "RUNE", "CAKE", "SUSHI", "1INCH", "ENA", "ONDO",
+  ]),
+  exchange: new Set([
+    "BNB", "OKB", "CRO", "KCS", "GT", "MX", "LEO", "WOO", "BGB",
+  ]),
+  infra: new Set([
+    "ARB", "OP", "MATIC", "POL", "STRK", "ZK", "FIL", "AR", "PYTH", "TIA", "EIGEN", "GRT", "QNT",
   ]),
   ai: new Set([
     "TAO", "FET", "RENDER", "RNDR", "NEAR", "WLD", "ARKM", "AKT",
@@ -170,14 +229,115 @@ export const SECTOR_SYMBOLS: Record<Exclude<SectorKey, "all">, Set<string>> = {
   ]),
   meme: new Set([
     "DOGE", "SHIB", "PEPE", "WIF", "BONK", "FLOKI", "BOME", "MEME",
-    "TURBO", "PEOPLE", "NEIRO", "POPCAT", "NOT",
+    "TURBO", "PEOPLE", "NEIRO", "POPCAT", "NOT", "MUBARAK",
   ]),
 };
 
 export function getCryptoSector(symbol: string): Exclude<SectorKey, "all"> | null {
   const base = symbol.toUpperCase().replace(/USDT$/, "");
-  for (const key of ["l1", "defi", "ai", "meme"] as const) {
+  for (const key of ["l1", "defi", "exchange", "infra", "ai", "meme"] as const) {
     if (SECTOR_SYMBOLS[key].has(base)) return key;
   }
   return null;
+}
+
+const CRYPTO_NAME_MAP: Record<string, { en: string; ar: string }> = {
+  BTC: { en: "Bitcoin", ar: "بيتكوين" },
+  ETH: { en: "Ethereum", ar: "إيثريوم" },
+  SOL: { en: "Solana", ar: "سولانا" },
+  BNB: { en: "BNB", ar: "بي إن بي" },
+  XRP: { en: "XRP", ar: "ريبل" },
+  USDC: { en: "USD Coin", ar: "يو إس دي كوين" },
+  FDUSD: { en: "First Digital USD", ar: "فيرست ديجيتال" },
+  ADA: { en: "Cardano", ar: "كاردانو" },
+  DOGE: { en: "Dogecoin", ar: "دوجكوين" },
+  AVAX: { en: "Avalanche", ar: "أفالانش" },
+  TRX: { en: "TRON", ar: "ترون" },
+  LINK: { en: "Chainlink", ar: "تشين لينك" },
+  DOT: { en: "Polkadot", ar: "بولكادوت" },
+  TON: { en: "Toncoin", ar: "تونكوين" },
+  NEAR: { en: "NEAR Protocol", ar: "نير" },
+  SUI: { en: "Sui", ar: "سوي" },
+  PEPE: { en: "Pepe", ar: "بيبي" },
+  SHIB: { en: "Shiba Inu", ar: "شيبا إينو" },
+  WIF: { en: "dogwifhat", ar: "دوج ويف هات" },
+  BONK: { en: "Bonk", ar: "بونك" },
+  FLOKI: { en: "Floki", ar: "فلوكي" },
+  UNI: { en: "Uniswap", ar: "يونيسواب" },
+  AAVE: { en: "Aave", ar: "آفي" },
+  APT: { en: "Aptos", ar: "أبتوس" },
+  ARB: { en: "Arbitrum", ar: "أربيتروم" },
+  OP: { en: "Optimism", ar: "أوبتيميزم" },
+  STRK: { en: "Starknet", ar: "ستاركنت" },
+  ZEC: { en: "Zcash", ar: "زكاش" },
+  LTC: { en: "Litecoin", ar: "لايتكوين" },
+  BCH: { en: "Bitcoin Cash", ar: "بيتكوين كاش" },
+  TAO: { en: "Bittensor", ar: "بيتنسور" },
+  FET: { en: "Fetch.ai", ar: "فيتش" },
+  RENDER: { en: "Render", ar: "ريندر" },
+  INJ: { en: "Injective", ar: "إنجكتيف" },
+  SEI: { en: "Sei", ar: "سي" },
+  TIA: { en: "Celestia", ar: "سيلستيا" },
+  ENA: { en: "Ethena", ar: "إيثينا" },
+  ONDO: { en: "Ondo", ar: "أوندو" },
+  FIL: { en: "Filecoin", ar: "فايل كوين" },
+  ATOM: { en: "Cosmos", ar: "كوزموس" },
+  XLM: { en: "Stellar", ar: "ستيلار" },
+  HBAR: { en: "Hedera", ar: "هيديرا" },
+  PAXG: { en: "PAX Gold", ar: "باكس جولد" },
+  POL: { en: "Polygon", ar: "بوليجون" },
+  WLD: { en: "Worldcoin", ar: "وورلدكوين" },
+  PENDLE: { en: "Pendle", ar: "بندل" },
+  JUP: { en: "Jupiter", ar: "جوبيتر" },
+};
+
+const ASSET_BRAND_COLORS: Record<string, string> = {
+  BTC: "#f7931a",
+  ETH: "#627eea",
+  SOL: "#14b8a6",
+  BNB: "#f3ba2f",
+  XRP: "#334155",
+  USDC: "#2775ca",
+  ADA: "#0033ad",
+  DOGE: "#c2a633",
+  AVAX: "#e84142",
+  TRX: "#eb0029",
+  PEPE: "#22c55e",
+  ZEC: "#eab308",
+  SHIB: "#f97316",
+  LINK: "#2a5ada",
+  UNI: "#ff007a",
+  AAVE: "#b6509e",
+  NEAR: "#16a34a",
+  SUI: "#38bdf8",
+  TON: "#0098ea",
+};
+
+const FALLBACK_PALETTE = [
+  "#6366f1", "#0ea5e9", "#10b981", "#f59e0b", "#ec4899", "#8b5cf6", "#14b8a6", "#f43f5e",
+];
+
+/** Look up localized friendly name for crypto or curated multi-market symbols. */
+export function getAssetDisplayName(symbol: string, locale: "ar" | "en" = "en"): string {
+  const upper = symbol.toUpperCase();
+  for (const list of Object.values(CURATED_ASSETS)) {
+    const found = list.find((a) => a.symbol === upper);
+    if (found) return locale === "ar" ? found.nameAr : found.nameEn;
+  }
+  const base = upper.replace(/USDT$/, "");
+  const crypto = CRYPTO_NAME_MAP[base];
+  if (crypto) return locale === "ar" ? crypto.ar : crypto.en;
+  return base;
+}
+
+/** Deterministic avatar badge color & short label for any trading symbol. */
+export function getAssetBadgeInfo(symbol: string): { label: string; bg: string } {
+  const upper = symbol.toUpperCase();
+  const base = upper.replace(/USDT$|=X$|=F$|\.CA$/g, "").replace(/^\^/, "");
+  const bg = ASSET_BRAND_COLORS[base] ?? (() => {
+    let h = 0;
+    for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) >>> 0;
+    return FALLBACK_PALETTE[h % FALLBACK_PALETTE.length];
+  })();
+  return { label: base.slice(0, 3) || upper.slice(0, 2), bg };
 }

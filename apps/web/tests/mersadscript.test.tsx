@@ -308,4 +308,25 @@ end
     expect(result.alerts).toHaveLength(1);
     expect(result.alerts[0].message).toContain("Crossed down");
   });
+
+  it("supports while/do/break loops, hma, change, and roc built-ins", () => {
+    const source = `
+indicator "Loop + HMA" overlay
+let h = hma(close, 4)
+let chg = change(close, 1)
+let mom = roc(close, 2)
+draw h name "HMA4" color cyan width 2
+let cnt = 0
+while cnt < 5 do
+  let cnt = cnt + 1
+  if cnt == 3 then
+    break
+  end
+end
+`;
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    expect(result.series[0].name).toBe("HMA4");
+    expect(result.series[0].values).toHaveLength(candles.length);
+  });
 });
