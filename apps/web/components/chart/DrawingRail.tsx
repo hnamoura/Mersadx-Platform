@@ -21,6 +21,9 @@ import {
   Trash2,
   Undo,
   Redo,
+  Square,
+  ArrowRight,
+  MoveVertical,
 } from "lucide-react";
 
 type DrawingToolEntry = {
@@ -33,9 +36,12 @@ type DrawingToolEntry = {
 const DRAWING_TOOLS: DrawingToolEntry[] = [
   { tool: "crosshair", ar: "المؤشر المتقاطع", en: "Crosshair", icon: Crosshair },
   { tool: "trendline", ar: "خط اتجاه", en: "Trendline", icon: TrendingUp },
-  { tool: "horizontal-ray", ar: "شعاع أفقي", en: "Horizontal Ray", icon: Minus },
+  { tool: "horizontal-line", ar: "خط أفقي", en: "Horizontal Line", icon: Minus },
+  { tool: "vertical-line", ar: "خط عمودي", en: "Vertical Line", icon: MoveVertical },
+  { tool: "horizontal-ray", ar: "شعاع أفقي", en: "Horizontal Ray", icon: ArrowRight },
   { tool: "vertical-ray", ar: "شعاع عمودي", en: "Vertical Ray", icon: SeparatorVertical },
   { tool: "parallel-channel", ar: "قناة متوازية", en: "Parallel Channel", icon: Columns2 },
+  { tool: "rectangle", ar: "مستطيل", en: "Rectangle", icon: Square },
   { tool: "fib-retracement", ar: "فيبوناتشي", en: "Fibonacci", icon: SlidersHorizontal },
   { tool: "elliott-wave", ar: "موجات إليوت", en: "Elliott Wave", icon: Activity },
   { tool: "brush", ar: "فرشاة", en: "Brush", icon: Brush },

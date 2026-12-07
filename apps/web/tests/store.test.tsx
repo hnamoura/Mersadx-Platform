@@ -49,6 +49,21 @@ function Consumer() {
       <span data-testid="tool">{store.selectedTool ?? "none"}</span>
       <button data-testid="open-modal" onClick={() => store.setIndicatorsModalOpen(true)} />
       <span data-testid="modal-open">{String(store.indicatorsModalOpen)}</span>
+      <button
+        data-testid="add-drawing"
+        onClick={() =>
+          store.addDrawing({
+            id: "d1",
+            tool: "trendline",
+            points: [{ timestamp: 1, value: 100 }],
+            color: "#7c3aed",
+            visible: true,
+          })
+        }
+      />
+      <button data-testid="switch-eth" onClick={() => store.setSymbol("ETHUSDT")} />
+      <button data-testid="switch-btc" onClick={() => store.setSymbol("BTCUSDT")} />
+      <span data-testid="drawings-count">{store.drawings.length}</span>
     </div>
   );
 }
@@ -159,5 +174,28 @@ describe("ChartStore", () => {
       </TestWrapper>
     );
     expect(getByTestId("watchlist-count").textContent).toBe("1");
+  });
+
+  it("isolates guest drawings per symbol and timeframe", () => {
+    const storeMap: Record<string, string> = {};
+    localStorageMock.getItem.mockImplementation((k: string) => storeMap[k] ?? null);
+    localStorageMock.setItem.mockImplementation((k: string, v: string) => {
+      storeMap[k] = v;
+    });
+
+    const { getByTestId } = render(
+      <TestWrapper>
+        <Consumer />
+      </TestWrapper>
+    );
+
+    fireEvent.click(getByTestId("add-drawing"));
+    expect(getByTestId("drawings-count").textContent).toBe("1");
+
+    fireEvent.click(getByTestId("switch-eth"));
+    expect(getByTestId("drawings-count").textContent).toBe("0");
+
+    fireEvent.click(getByTestId("switch-btc"));
+    expect(getByTestId("drawings-count").textContent).toBe("1");
   });
 });

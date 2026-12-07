@@ -49,6 +49,8 @@ export interface Alert {
   symbol: string;
   condition: AlertCondition;
   value: number;
+  timeframe?: string;
+  repeat?: boolean;
   active: boolean;
   triggered: boolean;
   createdAt: number;
@@ -91,12 +93,25 @@ export interface ActiveIndicator {
   color?: string;
 }
 
+export interface ScriptInputDef {
+  key: string;
+  label: string;
+  default: number | string | boolean;
+  min?: number;
+  max?: number;
+}
+
 export interface CustomChartScript {
   id: string;
   title: string;
   overlay: boolean;
   visible: boolean;
   result: EvalResult;
+  source?: string;
+  language?: "mersadscript" | "js_wasm";
+  inputs?: Record<string, number | string | boolean>;
+  inputDefs?: ScriptInputDef[];
+  timestamps?: number[];
 }
 
 export interface Drawing {
@@ -105,14 +120,20 @@ export interface Drawing {
   points: Array<{ timestamp: number; value: number; dataIndex?: number }> | number[];
   color: string;
   visible: boolean;
+  locked?: boolean;
+  label?: string;
+  lineWidth?: number;
 }
 
 export type DrawingTool =
   | "crosshair"
   | "trendline"
+  | "horizontal-line"
+  | "vertical-line"
   | "horizontal-ray"
   | "vertical-ray"
   | "parallel-channel"
+  | "rectangle"
   | "fib-retracement"
   | "elliott-wave"
   | "brush"
@@ -190,6 +211,9 @@ export interface ChartState {
   addCustomScriptToChart: (script: Omit<CustomChartScript, "id" | "visible">) => void;
   removeCustomScriptFromChart: (id: string) => void;
   toggleCustomScript: (id: string) => void;
+  updateCustomScriptInputs: (id: string, inputs: Record<string, number | string | boolean>) => void;
+  updateCustomScriptResult: (id: string, result: EvalResult, timestamps?: number[]) => void;
+  toggleCustomScriptOverlay: (id: string) => void;
 
   // drawings
   drawings: Drawing[];
@@ -199,6 +223,8 @@ export interface ChartState {
   setMagnetEnabled: (enabled: boolean) => void;
   selectedTool: DrawingTool | null;
   setSelectedTool: (tool: DrawingTool | null) => void;
+  selectedDrawingId: string | null;
+  setSelectedDrawingId: (id: string | null) => void;
   addDrawing: (drawing: Drawing) => void;
   updateDrawing: (id: string, partial: Partial<Drawing>) => void;
   removeDrawing: (id: string) => void;
@@ -216,6 +242,8 @@ export interface ChartState {
   setReplayVisibleCount: React.Dispatch<React.SetStateAction<number>>;
   replayPlaying: boolean;
   setReplayPlaying: (playing: boolean) => void;
+  replaySpeed: 1 | 2 | 5;
+  setReplaySpeed: (speed: 1 | 2 | 5) => void;
 
   // watchlist
   watchlist: WatchlistItem[];
@@ -236,6 +264,8 @@ export interface ChartState {
   setSymbolSearchOpen: (open: boolean) => void;
   authModalOpen: boolean;
   setAuthModalOpen: (open: boolean) => void;
+  shortcutsModalOpen: boolean;
+  setShortcutsModalOpen: (open: boolean) => void;
   indicatorView: IndicatorView;
   setIndicatorView: (view: IndicatorView) => void;
   indicatorSource: IndicatorSource;
@@ -267,6 +297,8 @@ export interface ChartState {
   aiSchool: AISchool;
   setAISchool: (school: AISchool) => void;
   aiAnalysisLoading: boolean;
+  aiBannerVisible: boolean;
+  setAIBannerVisible: (visible: boolean) => void;
   aiHistory: AIAnalysis[];
   refreshAIHistory: () => Promise<void>;
   setAIAnalysis: (zones: AIZone[], bias: string, summaryAr?: string, summaryEn?: string) => void;
@@ -287,23 +319,28 @@ const DEFAULT_SYMBOL = "BTCUSDT";
 
 const ChartContext = React.createContext<ChartState | null>(null);
 
-function conditionToDb(c: AlertCondition): { condition_type: string; message: string } {
+function conditionToDb(
+  c: AlertCondition,
+  repeat = false
+): { condition_type: string; message: string } {
+  const suffix = repeat ? ":repeat" : "";
   switch (c) {
     case "priceAbove":
-      return { condition_type: "price_above", message: "priceAbove" };
+      return { condition_type: "price_above", message: `priceAbove${suffix}` };
     case "priceBelow":
-      return { condition_type: "price_below", message: "priceBelow" };
+      return { condition_type: "price_below", message: `priceBelow${suffix}` };
     case "changeAbove":
-      return { condition_type: "cross_up", message: "changeAbove" };
+      return { condition_type: "cross_up", message: `changeAbove${suffix}` };
     case "changeBelow":
-      return { condition_type: "cross_down", message: "changeBelow" };
+      return { condition_type: "cross_down", message: `changeBelow${suffix}` };
   }
 }
 
 function conditionFromDb(conditionType: string, message?: string | null): AlertCondition {
-  if (message === "changeAbove" || conditionType === "cross_up") return "changeAbove";
-  if (message === "changeBelow" || conditionType === "cross_down") return "changeBelow";
-  if (conditionType === "price_below") return "priceBelow";
+  const base = (message ?? "").split(":")[0];
+  if (base === "changeAbove" || conditionType === "cross_up") return "changeAbove";
+  if (base === "changeBelow" || conditionType === "cross_down") return "changeBelow";
+  if (conditionType === "price_below" || base === "priceBelow") return "priceBelow";
   return "priceAbove";
 }
 
@@ -328,6 +365,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     },
     [localeCtx]
   );
+  const setLocaleRef = React.useRef(setLocale);
+  setLocaleRef.current = setLocale;
 
   // indicators
   const [indicatorDefs] = React.useState<IndicatorDef[]>(INDICATOR_DEFS);
@@ -345,11 +384,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [undoStack, setUndoStack] = React.useState<Drawing[][]>([]);
   const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
   const [selectedTool, setSelectedToolState] = React.useState<DrawingTool | null>(null);
+  const [selectedDrawingId, setSelectedDrawingId] = React.useState<string | null>(null);
 
   // replay mode
   const [replayMode, setReplayMode] = React.useState(false);
   const [replayVisibleCount, setReplayVisibleCount] = React.useState(50);
   const [replayPlaying, setReplayPlaying] = React.useState(false);
+  const [replaySpeed, setReplaySpeed] = React.useState<1 | 2 | 5>(1);
 
   // watchlist
   const [watchlist, setWatchlist] = React.useState<WatchlistItem[]>([
@@ -380,12 +421,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [aiSummaryEn, setAISummaryEn] = React.useState("");
   const [aiSchool, setAISchool] = React.useState<AISchool>("smc");
   const [aiAnalysisLoading, setAIAnalysisLoadingState] = React.useState(false);
+  const [aiBannerVisible, setAIBannerVisible] = React.useState(true);
   const [aiHistory, setAIHistory] = React.useState<AIAnalysis[]>([]);
 
   // modals
   const [indicatorsModalOpen, setIndicatorsModalOpenState] = React.useState(false);
   const [symbolSearchOpen, setSymbolSearchOpenState] = React.useState(false);
   const [authModalOpen, setAuthModalOpenState] = React.useState(false);
+  const [shortcutsModalOpen, setShortcutsModalOpenState] = React.useState(false);
   const [indicatorView, setIndicatorViewState] = React.useState<IndicatorView>("all");
   const [indicatorSource, setIndicatorSourceState] = React.useState<IndicatorSource>("built-in");
   const [indicatorCategory, setIndicatorCategoryState] = React.useState<IndicatorCategory | null>(null);
@@ -409,8 +452,37 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       // ignore
     }
     try {
-      const raw = localStorage.getItem("mersadx:drawings");
+      const raw = localStorage.getItem("mersadx:drawings:BTCUSDT:1h") ?? localStorage.getItem("mersadx:drawings");
       if (raw) setDrawings(JSON.parse(raw));
+    } catch {
+      // ignore
+    }
+    try {
+      const raw = localStorage.getItem("mersadx:prefs");
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (typeof p.gridVisible === "boolean") setGridVisible(p.gridVisible);
+        if (typeof p.legendVisible === "boolean") setLegendVisible(p.legendVisible);
+        if (p.priceScaleMode === "normal" || p.priceScaleMode === "percentage" || p.priceScaleMode === "logarithm") {
+          setPriceScaleMode(p.priceScaleMode);
+        }
+        if (p.replaySpeed === 1 || p.replaySpeed === 2 || p.replaySpeed === 5) {
+          setReplaySpeed(p.replaySpeed);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const raw = localStorage.getItem("mersadx:lastAI");
+      if (raw) {
+        const last = JSON.parse(raw);
+        if (Array.isArray(last.zones)) setAIZonesState(last.zones);
+        if (typeof last.bias === "string") setAIBiasState(last.bias);
+        if (typeof last.summaryAr === "string") setAISummaryAr(last.summaryAr);
+        if (typeof last.summaryEn === "string") setAISummaryEn(last.summaryEn);
+        setAIBannerVisible(false);
+      }
     } catch {
       // ignore
     }
@@ -447,14 +519,50 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [favoriteIndicatorIds]);
 
+  // Reload guest drawings per (symbol, timeframe) cleanly so drawings do not bleed across pairs
+  const guestScopeHydratedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (typeof window === "undefined" || profile) return;
+    if (!guestScopeHydratedRef.current) {
+      guestScopeHydratedRef.current = true;
+      return;
+    }
+    try {
+      const scopedKey = `mersadx:drawings:${symbol}:${timeframe}`;
+      const raw = localStorage.getItem(scopedKey);
+      setDrawings(raw ? JSON.parse(raw) : []);
+      setSelectedDrawingId(null);
+      setUndoStack([]);
+      setRedoStack([]);
+    } catch {
+      setDrawings([]);
+    }
+  }, [symbol, timeframe, profile]);
+
   React.useEffect(() => {
     if (typeof window === "undefined") return;
     try {
-      localStorage.setItem("mersadx:drawings", JSON.stringify(drawings));
+      const scopedKey = `mersadx:drawings:${symbol}:${timeframe}`;
+      localStorage.setItem(scopedKey, JSON.stringify(drawings));
+      if (symbol === DEFAULT_SYMBOL && timeframe === DEFAULT_TIMEFRAME) {
+        localStorage.setItem("mersadx:drawings", JSON.stringify(drawings));
+      }
     } catch {
       // ignore
     }
-  }, [drawings]);
+  }, [drawings, symbol, timeframe]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem(
+        "mersadx:prefs",
+        JSON.stringify({ gridVisible, legendVisible, priceScaleMode, replaySpeed })
+      );
+    } catch {
+      // ignore
+    }
+  }, [gridVisible, legendVisible, priceScaleMode, replaySpeed]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -510,7 +618,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     const hydrateUserCloud = async (user: any) => {
       const prof = await ensureUserProfile(supabase, user);
       if (!active) return;
-      if (prof) setProfileState(prof);
+      if (prof) {
+        setProfileState(prof);
+        try {
+          if (!localStorage.getItem("mersadx:theme") && (prof.theme === "dark" || prof.theme === "light")) {
+            setThemeState(prof.theme);
+          }
+          if (!localStorage.getItem("mersadx:locale") && (prof.locale === "ar" || prof.locale === "en")) {
+            setLocaleRef.current(prof.locale);
+          }
+        } catch {
+          // ignore
+        }
+      }
 
       // Load default workspace
       const ws = await fetchDefaultWorkspace(supabase, user.id);
@@ -545,6 +665,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             symbol: row.symbol,
             condition: conditionFromDb(row.condition_type, row.message),
             value: Number(row.target_value ?? 0),
+            timeframe: row.timeframe ?? "1h",
+            repeat: row.message?.endsWith(":repeat") ?? false,
             active: row.status === "active",
             triggered: row.status === "triggered",
             createdAt: new Date(row.created_at).getTime(),
@@ -616,6 +738,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           points: Array.isArray(d.points_json) ? d.points_json : [],
           color: d.styles_json?.color || "#7c3aed",
           visible: d.styles_json?.visible !== false,
+          locked: Boolean(d.styles_json?.locked),
+          label: typeof d.styles_json?.label === "string" ? d.styles_json.label : undefined,
+          lineWidth: typeof d.styles_json?.lineWidth === "number" ? d.styles_json.lineWidth : undefined,
         }))
       );
     })();
@@ -651,6 +776,20 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }, 1500);
     return () => clearTimeout(timer);
   }, [profile, splitLayout, symbol, timeframe, chartType, activeIndicators, watchlist]);
+
+  // Persist theme & locale changes to Supabase profile when signed in
+  React.useEffect(() => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !profile || !cloudHydratedRef.current) return;
+    if (profile.theme === theme && profile.locale === locale) return;
+    const timer = setTimeout(() => {
+      void supabase
+        .from("profiles")
+        .update({ theme, locale, updated_at: new Date().toISOString() })
+        .eq("id", profile.id);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [profile, theme, locale]);
 
   const signOut = React.useCallback(async () => {
     const supabase = getSupabaseClient();
@@ -765,6 +904,21 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           prev.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
         );
       },
+      updateCustomScriptInputs: (id, inputs) => {
+        setCustomScripts((prev) =>
+          prev.map((s) => (s.id === id ? { ...s, inputs: { ...(s.inputs ?? {}), ...inputs } } : s))
+        );
+      },
+      updateCustomScriptResult: (id, result, timestamps) => {
+        setCustomScripts((prev) =>
+          prev.map((s) => (s.id === id ? { ...s, result, ...(timestamps ? { timestamps } : {}) } : s))
+        );
+      },
+      toggleCustomScriptOverlay: (id) => {
+        setCustomScripts((prev) =>
+          prev.map((s) => (s.id === id ? { ...s, overlay: !s.overlay } : s))
+        );
+      },
       drawings,
       drawingsVisible,
       setDrawingsVisible,
@@ -778,6 +932,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
         setSelectedToolState(tool);
       },
+      selectedDrawingId,
+      setSelectedDrawingId,
       addDrawing: (drawing) => {
         setUndoStack((prev) => [...prev, drawings]);
         setRedoStack([]);
@@ -791,21 +947,45 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             timeframe,
             overlay_type: drawing.tool,
             points_json: drawing.points,
-            styles_json: { color: drawing.color, visible: drawing.visible },
+            styles_json: {
+              color: drawing.color,
+              visible: drawing.visible,
+              locked: Boolean(drawing.locked),
+              label: drawing.label,
+              lineWidth: drawing.lineWidth,
+            },
           });
         }
       },
       updateDrawing: (id, partial) => {
-        setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, ...partial } : d)));
+        let mergedStyles: Record<string, any> | null = null;
+        setDrawings((prev) =>
+          prev.map((d) => {
+            if (d.id !== id) return d;
+            const updated = { ...d, ...partial };
+            mergedStyles = {
+              color: updated.color,
+              visible: updated.visible,
+              locked: Boolean(updated.locked),
+              label: updated.label,
+              lineWidth: updated.lineWidth,
+            };
+            return updated;
+          })
+        );
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const updatePayload: Record<string, any> = {};
           if (partial.points !== undefined) updatePayload.points_json = partial.points;
-          if (partial.color !== undefined || partial.visible !== undefined) {
-            updatePayload.styles_json = {
-              color: partial.color ?? "#7c3aed",
-              visible: partial.visible ?? true,
-            };
+          if (
+            mergedStyles &&
+            (partial.color !== undefined ||
+              partial.visible !== undefined ||
+              partial.locked !== undefined ||
+              partial.label !== undefined ||
+              partial.lineWidth !== undefined)
+          ) {
+            updatePayload.styles_json = mergedStyles;
           }
           if (Object.keys(updatePayload).length > 0) {
             void supabase
@@ -820,20 +1000,42 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setUndoStack((prev) => [...prev, drawings]);
         setRedoStack([]);
         setDrawings((prev) => prev.filter((d) => d.id !== id));
+        if (selectedDrawingId === id) setSelectedDrawingId(null);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("drawings").delete().eq("id", id).eq("user_id", profile.id);
         }
       },
       toggleDrawing: (id) => {
+        let nextStyles: Record<string, any> | null = null;
         setDrawings((prev) =>
-          prev.map((d) => (d.id === id ? { ...d, visible: !d.visible } : d))
+          prev.map((d) => {
+            if (d.id !== id) return d;
+            const updated = { ...d, visible: !d.visible };
+            nextStyles = {
+              color: updated.color,
+              visible: updated.visible,
+              locked: Boolean(updated.locked),
+              label: updated.label,
+              lineWidth: updated.lineWidth,
+            };
+            return updated;
+          })
         );
+        const supabase = getSupabaseClient();
+        if (supabase && profile && nextStyles) {
+          void supabase
+            .from("drawings")
+            .update({ styles_json: nextStyles })
+            .eq("id", id)
+            .eq("user_id", profile.id);
+        }
       },
       clearDrawings: () => {
         setUndoStack((prev) => [...prev, drawings]);
         setRedoStack([]);
         setDrawings([]);
+        setSelectedDrawingId(null);
         chartActionsRef.current?.clearOverlays();
         const supabase = getSupabaseClient();
         if (supabase && profile) {
@@ -851,6 +1053,33 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setRedoStack((prev) => [...prev, drawings]);
         setUndoStack((prev) => prev.slice(0, -1));
         setDrawings(previous);
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          const prevIds = new Set(previous.map((d) => d.id));
+          const toDelete = drawings.filter((d) => !prevIds.has(d.id)).map((d) => d.id);
+          if (toDelete.length > 0) {
+            void supabase.from("drawings").delete().eq("user_id", profile.id).in("id", toDelete);
+          }
+          if (previous.length > 0) {
+            void supabase.from("drawings").upsert(
+              previous.map((d) => ({
+                id: d.id,
+                user_id: profile.id,
+                symbol,
+                timeframe,
+                overlay_type: d.tool,
+                points_json: d.points,
+                styles_json: {
+                  color: d.color,
+                  visible: d.visible,
+                  locked: Boolean(d.locked),
+                  label: d.label,
+                  lineWidth: d.lineWidth,
+                },
+              }))
+            );
+          }
+        }
       },
       redo: () => {
         if (redoStack.length === 0) return;
@@ -858,6 +1087,33 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setUndoStack((prev) => [...prev, drawings]);
         setRedoStack((prev) => prev.slice(0, -1));
         setDrawings(next);
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          const nextIds = new Set(next.map((d) => d.id));
+          const toDelete = drawings.filter((d) => !nextIds.has(d.id)).map((d) => d.id);
+          if (toDelete.length > 0) {
+            void supabase.from("drawings").delete().eq("user_id", profile.id).in("id", toDelete);
+          }
+          if (next.length > 0) {
+            void supabase.from("drawings").upsert(
+              next.map((d) => ({
+                id: d.id,
+                user_id: profile.id,
+                symbol,
+                timeframe,
+                overlay_type: d.tool,
+                points_json: d.points,
+                styles_json: {
+                  color: d.color,
+                  visible: d.visible,
+                  locked: Boolean(d.locked),
+                  label: d.label,
+                  lineWidth: d.lineWidth,
+                },
+              }))
+            );
+          }
+        }
       },
       canUndo: undoStack.length > 0,
       canRedo: redoStack.length > 0,
@@ -871,6 +1127,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setReplayVisibleCount,
       replayPlaying,
       setReplayPlaying,
+      replaySpeed,
+      setReplaySpeed,
 
       watchlist,
       addToWatchlist: (sym) => {
@@ -924,6 +1182,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       aiSchool,
       setAISchool,
       aiAnalysisLoading,
+      aiBannerVisible,
+      setAIBannerVisible,
       aiHistory,
       refreshAIHistory,
       setAIAnalysis: (zones, bias, summaryAr = "", summaryEn = "") => {
@@ -931,6 +1191,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setAIBiasState(bias);
         setAISummaryAr(summaryAr);
         setAISummaryEn(summaryEn);
+        setAIBannerVisible(true);
+        if (typeof window !== "undefined" && (zones.length > 0 || summaryAr || summaryEn)) {
+          try {
+            localStorage.setItem(
+              "mersadx:lastAI",
+              JSON.stringify({ zones, bias, summaryAr, summaryEn })
+            );
+          } catch {
+            // ignore
+          }
+        }
       },
       setAIAnalysisLoading: setAIAnalysisLoadingState,
 
@@ -939,17 +1210,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           typeof crypto !== "undefined" && crypto.randomUUID
             ? crypto.randomUUID()
             : `alert-${Date.now()}`;
-        const next: Alert = { ...alert, id, createdAt: Date.now(), triggered: false };
+        const alertTf = alert.timeframe ?? timeframe;
+        const next: Alert = { ...alert, timeframe: alertTf, id, createdAt: Date.now(), triggered: false };
         setAlerts((prev) => [next, ...prev]);
 
         const supabase = getSupabaseClient();
         if (supabase && profile) {
-          const mapped = conditionToDb(alert.condition);
+          const mapped = conditionToDb(alert.condition, Boolean(alert.repeat));
           void supabase.from("alerts").insert({
             id,
             user_id: profile.id,
             symbol: alert.symbol,
-            timeframe,
+            timeframe: alertTf,
             condition_type: mapped.condition_type,
             target_value: alert.value,
             message: mapped.message,
@@ -984,33 +1256,42 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       updateAlert: (id, partial) => {
         const shouldResetTrigger =
-          partial.condition !== undefined || partial.value !== undefined || partial.symbol !== undefined;
-        let nextStatus: string | null = null;
+          partial.condition !== undefined ||
+          partial.value !== undefined ||
+          partial.symbol !== undefined ||
+          partial.repeat !== undefined;
+        const existing = alerts.find((a) => a.id === id);
+        const nextTriggered = existing
+          ? partial.triggered !== undefined
+            ? partial.triggered
+            : shouldResetTrigger
+              ? false
+              : existing.triggered
+          : false;
+        const nextActive = existing
+          ? partial.active !== undefined
+            ? partial.active
+            : existing.active
+          : true;
+        const nextStatus = nextTriggered ? "triggered" : nextActive ? "active" : "paused";
+
         setAlerts((prev) =>
-          prev.map((a) => {
-            if (a.id !== id) return a;
-            const nextTriggered =
-              partial.triggered !== undefined
-                ? partial.triggered
-                : shouldResetTrigger
-                  ? false
-                  : a.triggered;
-            const nextActive = partial.active !== undefined ? partial.active : a.active;
-            nextStatus = nextTriggered ? "triggered" : nextActive ? "active" : "paused";
-            return { ...a, ...partial, triggered: nextTriggered };
-          })
+          prev.map((a) => (a.id === id ? { ...a, ...partial, triggered: nextTriggered } : a))
         );
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const patch: Record<string, any> = {};
           if (partial.symbol !== undefined) patch.symbol = partial.symbol;
           if (partial.value !== undefined) patch.target_value = partial.value;
-          if (partial.condition !== undefined) {
-            const mapped = conditionToDb(partial.condition);
+          if (partial.timeframe !== undefined) patch.timeframe = partial.timeframe;
+          if (partial.condition !== undefined || partial.repeat !== undefined) {
+            const cond = partial.condition ?? existing?.condition ?? "priceAbove";
+            const rep = partial.repeat ?? Boolean(existing?.repeat);
+            const mapped = conditionToDb(cond, rep);
             patch.condition_type = mapped.condition_type;
             patch.message = mapped.message;
           }
-          if (nextStatus && (partial.active !== undefined || partial.triggered !== undefined || shouldResetTrigger)) {
+          if (partial.active !== undefined || partial.triggered !== undefined || shouldResetTrigger) {
             patch.status = nextStatus;
           }
           if (Object.keys(patch).length > 0) {
@@ -1022,7 +1303,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setAlerts((prev) => {
           let changed = false;
           const next = prev.map((a) => {
-            if (!a.active || a.triggered) return a;
+            if (!a.active || (a.triggered && !a.repeat)) return a;
             const t = tickers[a.symbol];
             if (!t) return a;
             let fired = false;
@@ -1040,7 +1321,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 fired = t.priceChangePercent <= a.value;
                 break;
             }
-            if (fired) {
+            if (fired && !a.triggered) {
               changed = true;
               const supabase = getSupabaseClient();
               if (supabase && profile) {
@@ -1051,6 +1332,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   .eq("user_id", profile.id);
               }
               return { ...a, triggered: true };
+            }
+            if (!fired && a.triggered && a.repeat) {
+              changed = true;
+              return { ...a, triggered: false };
             }
             return a;
           });
@@ -1063,6 +1348,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setSymbolSearchOpen: setSymbolSearchOpenState,
       authModalOpen,
       setAuthModalOpen: setAuthModalOpenState,
+      shortcutsModalOpen,
+      setShortcutsModalOpen: setShortcutsModalOpenState,
       indicatorView,
       setIndicatorView: setIndicatorViewState,
       indicatorSource,
@@ -1092,9 +1379,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       drawingsVisible,
       magnetEnabled,
       selectedTool,
+      selectedDrawingId,
       replayMode,
       replayVisibleCount,
       replayPlaying,
+      replaySpeed,
       watchlist,
       compareSymbols,
       indicatorsModalOpen,
@@ -1106,6 +1395,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       alertsModalOpen,
       symbolSearchOpen,
       authModalOpen,
+      shortcutsModalOpen,
       prefillSymbol,
       profile,
       authLoading,
@@ -1117,6 +1407,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       aiSummaryEn,
       aiSchool,
       aiAnalysisLoading,
+      aiBannerVisible,
       aiHistory,
       refreshAIHistory,
       undoStack,

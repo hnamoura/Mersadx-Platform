@@ -35,8 +35,16 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     if (!open) {
       setError(null);
       setNotice(null);
+      return;
     }
-  }, [open]);
+    if (typeof window !== "undefined") {
+      const invParam = new URLSearchParams(window.location.search).get("invite");
+      if (invParam && !inviteCode) {
+        setInviteCode(invParam.trim());
+        setMode("signup");
+      }
+    }
+  }, [open, inviteCode]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -71,6 +79,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
       } else {
         // Optional invite code check if supplied
         const trimmedInvite = inviteCode.trim();
+        let validatedInviteCount: number | null = null;
         if (trimmedInvite) {
           const { data: inv, error: invErr } = await supabase
             .from("invite_codes")
@@ -86,6 +95,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           if (inv.expires_at && new Date(inv.expires_at).getTime() < Date.now()) {
             throw new Error(tx("انتهت صلاحية رمز الدعوة", "Invite code expired"));
           }
+          validatedInviteCount = Number(inv.used_count ?? 0);
         }
 
         const { data, error: err } = await supabase.auth.signUp({
@@ -97,6 +107,13 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           },
         });
         if (err) throw err;
+
+        if (trimmedInvite && validatedInviteCount !== null && data.user) {
+          void supabase
+            .from("invite_codes")
+            .update({ used_count: validatedInviteCount + 1 })
+            .eq("code", trimmedInvite);
+        }
 
         if (data.user && data.session) {
           const profile = await ensureUserProfile(supabase, data.user, displayName);

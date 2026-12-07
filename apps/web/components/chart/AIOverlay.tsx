@@ -10,10 +10,18 @@ export function AIOverlay() {
 }
 
 export function AIAnalysisBanner() {
-  const { aiZones, aiBias, aiSummaryAr, aiSummaryEn, setAIAnalysis } = useChartStore();
+  const {
+    aiZones,
+    aiBias,
+    aiSummaryAr,
+    aiSummaryEn,
+    aiBannerVisible,
+    setAIBannerVisible,
+    setAIAnalysis,
+  } = useChartStore();
   const { locale, tx } = useLocale();
 
-  if (aiZones.length === 0 && !aiSummaryAr && !aiSummaryEn) return null;
+  if (!aiBannerVisible || (aiZones.length === 0 && !aiSummaryAr && !aiSummaryEn)) return null;
 
   const biasColors: Record<string, string> = {
     bullish: "#22c55e",
@@ -36,14 +44,23 @@ export function AIAnalysisBanner() {
           </span>
           <span className="text-muted">({aiZones.length})</span>
         </div>
-        <button
-          onClick={() => setAIAnalysis([], "neutral", "", "")}
-          className="text-muted hover:text-text"
-          aria-label={tx("إخفاء التحليل", "Clear AI overlay")}
-          title={tx("إخفاء", "Clear")}
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setAIAnalysis([], "neutral", "", "")}
+            className="text-[10px] text-muted hover:text-down px-1 rounded border border-border/60"
+            title={tx("مسح المناطق", "Clear zones")}
+          >
+            {tx("مسح", "Clear")}
+          </button>
+          <button
+            onClick={() => setAIBannerVisible(false)}
+            className="text-muted hover:text-text"
+            aria-label={tx("إخفاء التحليل", "Hide AI banner")}
+            title={tx("طي", "Hide")}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
       {summary && <p className="text-muted leading-relaxed line-clamp-3">{summary}</p>}
     </div>

@@ -5,8 +5,6 @@ let registered = false;
 export const NATIVE_INDICATOR_MAP: Record<string, string> = {
   ma: "MA",
   ema: "EMA",
-  sma: "SMA",
-  bbi: "BBI",
   sar: "SAR",
   psar: "SAR",
   macd: "MACD",
@@ -66,6 +64,47 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
   registered = true;
 
   // ── 1. Custom Indicators ─────────────────────────────────────────────────
+  kc.registerIndicator({
+    name: "MX_SMA",
+    shortName: "SMA",
+    series: "price",
+    calcParams: [50],
+    figures: [{ key: "sma", title: "SMA: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const period = Math.max(1, Math.round(Number(indicator.calcParams[0]) || 50));
+      const vals = calcSMA(
+        dataList.map((d) => d.close),
+        period
+      );
+      return vals.map((sma) => (sma === undefined ? {} : { sma }));
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_BBI",
+    shortName: "BBI",
+    series: "price",
+    calcParams: [10],
+    figures: [{ key: "bbi", title: "BBI: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const period = Math.max(1, Math.round(Number(indicator.calcParams[0]) || 10));
+      const periods = [
+        Math.max(1, Math.round(period * 0.3)),
+        Math.max(2, Math.round(period * 0.6)),
+        Math.max(4, Math.round(period * 1.2)),
+        Math.max(8, Math.round(period * 2.4)),
+      ];
+      const closes = dataList.map((d) => d.close);
+      const mas = periods.map((p) => calcSMA(closes, p));
+      return dataList.map((_, i) => {
+        const vals = mas.map((m) => m[i]);
+        if (vals.some((v) => v === undefined)) return {};
+        const avg = vals.reduce((acc: number, v) => acc + Number(v), 0) / 4;
+        return { bbi: avg };
+      });
+    },
+  });
+
   kc.registerIndicator({
     name: "MX_WMA",
     shortName: "WMA",
@@ -618,21 +657,44 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     regenerateFigures: (_params: unknown[]) => [],
     calc: (dataList, indicator) => {
       const ext = indicator.extendData as
-        | { series?: Array<{ name: string; color: string; width: number; values: Array<number | null> }> }
+        | {
+            series?: Array<{
+              name: string;
+              color: string;
+              width: number;
+              style?: "solid" | "dashed" | "histogram";
+              values: Array<number | null>;
+            }>;
+            timestamps?: number[];
+          }
         | undefined;
       const seriesList = ext?.series ?? [];
+      const tsList = ext?.timestamps;
       if (seriesList.length > 0) {
         indicator.figures = seriesList.map((s, idx) => ({
           key: `s${idx}`,
           title: `${s.name}: `,
-          type: "line",
-          styles: () => ({ color: s.color || "#7c3aed", size: s.width || 2 }),
+          type: s.style === "histogram" ? "bar" : "line",
+          baseValue: s.style === "histogram" ? 0 : undefined,
+          styles: () => ({
+            style: s.style === "dashed" ? "dashed" : "solid",
+            dashedValue: [6, 4],
+            color: s.color || "#7c3aed",
+            size: s.width || 2,
+          }),
         }));
       }
-      return dataList.map((_, idx) => {
+      const timeIndexMap =
+        Array.isArray(tsList) && tsList.length > 0
+          ? new Map<number, number>(tsList.map((t, i) => [t, i]))
+          : null;
+      return dataList.map((d, idx) => {
         const row: Record<string, number | undefined> = {};
         seriesList.forEach((s, sIdx) => {
-          const v = s.values[idx];
+          const mappedIdx = timeIndexMap?.get(d.timestamp);
+          const fallbackIdx = idx - (dataList.length - s.values.length);
+          const srcIdx = mappedIdx !== undefined ? mappedIdx : fallbackIdx;
+          const v = srcIdx >= 0 && srcIdx < s.values.length ? s.values[srcIdx] : undefined;
           if (v !== null && v !== undefined && Number.isFinite(v)) {
             row[`s${sIdx}`] = v;
           }
@@ -821,6 +883,36 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
   });
 
   kc.registerOverlay({
+    name: "rectZone",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const color = (overlay.styles as { line?: { color?: string } } | undefined)?.line?.color || "#7c3aed";
+      return [
+        {
+          type: "rect",
+          attrs: {
+            x: Math.min(p1.x, p2.x),
+            y: Math.min(p1.y, p2.y),
+            width: Math.max(2, Math.abs(p2.x - p1.x)),
+            height: Math.max(2, Math.abs(p2.y - p1.y)),
+          },
+          styles: {
+            style: "stroke_fill",
+            color: `${color}24`,
+            borderColor: color,
+            borderSize: 1,
+          },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
     name: "elliottWave",
     totalStep: 6,
     needDefaultPointFigure: true,
@@ -855,6 +947,8 @@ export function resolveIndicatorRegistration(defId: string): {
     return { kcName: NATIVE_INDICATOR_MAP[defId], calcParams: [] };
   }
   const map: Record<string, string> = {
+    sma: "MX_SMA",
+    bbi: "MX_BBI",
     rsi: "MX_RSI",
     wma: "MX_WMA",
     ichimoku: "MX_ICHIMOKU",
@@ -881,4 +975,28 @@ export function resolveIndicatorRegistration(defId: string): {
     "session-vp": "MX_SESSION_VP",
   };
   return { kcName: map[defId] ?? "MA", calcParams: [] };
+}
+
+export function resolveCalcParams(
+  defId: string,
+  rawNumericParams: number[],
+  paramsMap?: Record<string, number | string | boolean>
+): number[] {
+  if (defId === "sar" || defId === "psar") {
+    const step = Number(paramsMap?.step ?? rawNumericParams[0] ?? 2);
+    const max = Number(paramsMap?.max ?? rawNumericParams[1] ?? 20);
+    return [step, step, max];
+  }
+  if (defId === "roc" || defId === "mom") {
+    const period = Math.max(1, Number(paramsMap?.period ?? rawNumericParams[0] ?? 12));
+    return [period, Math.max(2, Math.round(period / 2))];
+  }
+  if (defId === "obv") {
+    return [Math.max(1, Number(paramsMap?.maPeriod ?? rawNumericParams[0] ?? 30))];
+  }
+  if (defId === "volume-profile") {
+    const period = Math.max(5, Number(paramsMap?.period ?? rawNumericParams[0] ?? 50));
+    return [period, 24];
+  }
+  return rawNumericParams;
 }

@@ -116,17 +116,25 @@ function rsi(values: (number | null)[], len: number): (number | null)[] {
   return out;
 }
 
-function atr(values: (number | null)[], len: number): (number | null)[] {
+function atr(candles: Candle[], len: number): (number | null)[] {
+  const n = Math.max(1, Math.round(len || 14));
   const out: (number | null)[] = [];
-  for (let i = 0; i < values.length; i++) {
-    if (i === 0) { out.push(null); continue; }
-    if (i < len) { out.push(null); continue; }
-    let sum = 0; let count = 0;
-    for (let j = 1; j <= len; j++) {
-      const v = values[i - j + 1]; const pv = values[i - j];
-      if (v !== null && pv !== null) { sum += Math.abs(v - pv); count++; }
+  const trs: number[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    let tr = c.high - c.low;
+    if (i > 0) {
+      const pc = candles[i - 1].close;
+      tr = Math.max(tr, Math.abs(c.high - pc), Math.abs(c.low - pc));
     }
-    out.push(count > 0 ? sum / count : null);
+    trs.push(tr);
+    if (i < n) {
+      out.push(null);
+      continue;
+    }
+    let sum = 0;
+    for (let j = 0; j < n; j++) sum += trs[i - j];
+    out.push(sum / n);
   }
   return out;
 }
@@ -224,8 +232,7 @@ function evalExpr(expr: Expr, ctx: EvalCtx): string | number | boolean | (number
     if (expr.callee === "atr") {
       const lenArg = evalExpr(expr.args[0], ctx);
       const len = typeof lenArg === "number" ? lenArg : 14;
-      const closePrices = BUILTIN_SERIES_MAP["close"](ctx.candles);
-      return atr(closePrices, len);
+      return atr(ctx.candles, len);
     }
     const fn = TA_FUNCS[expr.callee];
     if (!fn) throw new Error(`Unknown function: ${expr.callee}`);

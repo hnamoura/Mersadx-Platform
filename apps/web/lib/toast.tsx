@@ -19,12 +19,15 @@ interface ToastState {
 
 const ToastContext = React.createContext<ToastState | null>(null);
 
+let toastSeq = 0;
+
 export function ToastProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = React.useState<Toast[]>([]);
 
   const add = React.useCallback((toast: Omit<Toast, "id">) => {
-    const id = `toast-${Date.now()}`;
-    setToasts((prev) => [...prev, { ...toast, id }]);
+    toastSeq += 1;
+    const id = `toast-${Date.now()}-${toastSeq}`;
+    setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
     if (toast.duration !== 0) {
       const ms = toast.duration ?? 5000;
       setTimeout(() => {

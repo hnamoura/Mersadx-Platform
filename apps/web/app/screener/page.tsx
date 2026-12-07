@@ -3,9 +3,12 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { fetchMarketQuotes } from "@/lib/market-data";
+import { ASSET_CLASSES, type AssetClass } from "@mersadx/shared";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { ArrowRight, TrendingUp, TrendingDown, Bell, Search, Sun, Moon } from "lucide-react";
@@ -67,12 +70,36 @@ export default function ScreenerPage() {
   const { locale, setLocale, tx } = useLocale();
 
   const initialSort = React.useMemo(() => parseInitialSort(), []);
+  const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
   const [minVolStr, setMinVolStr] = React.useState(() => readSearchParam("minVol", "0"));
   const [sort, setSort] = React.useState<SortKey>(initialSort.sort);
   const [order, setOrder] = React.useState<"asc" | "desc">(initialSort.order);
   const [filter, setFilter] = React.useState(() => readSearchParam("filter", "all"));
   const [queryText, setQueryText] = React.useState("");
   const [queryDisplay, setQueryDisplay] = React.useState("");
+  const [lastUpdatedAt, setLastUpdatedAt] = React.useState<number>(Date.now());
+  const [secsAgo, setSecsAgo] = React.useState(0);
+
+  const isCrypto = activeClass === "crypto";
+  const quotesQuery = useQuery({
+    queryKey: ["screener-quotes", activeClass],
+    queryFn: () => fetchMarketQuotes(activeClass as Exclude<AssetClass, "crypto">),
+    enabled: !isCrypto,
+    refetchInterval: 60000,
+    retry: 1,
+  });
+
+  React.useEffect(() => {
+    if (isCrypto && tickers.length > 0) setLastUpdatedAt(Date.now());
+    else if (!isCrypto && quotesQuery.dataUpdatedAt > 0) setLastUpdatedAt(quotesQuery.dataUpdatedAt);
+  }, [isCrypto, tickers, quotesQuery.dataUpdatedAt]);
+
+  React.useEffect(() => {
+    const id = setInterval(() => {
+      setSecsAgo(Math.max(0, Math.floor((Date.now() - lastUpdatedAt) / 1000)));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [lastUpdatedAt]);
 
   React.useEffect(() => {
     setQueryDisplay(window.location.search);
@@ -102,7 +129,19 @@ export default function ScreenerPage() {
   };
 
   const data = React.useMemo(() => {
-    let list = tickers.filter((t) => t.quoteVolume >= minVol);
+    const sourceRows = isCrypto
+      ? tickers
+      : (quotesQuery.data ?? []).map((q) => ({
+          symbol: q.symbol,
+          lastPrice: q.price,
+          priceChange: q.change,
+          priceChangePercent: q.changePercent,
+          highPrice: q.high,
+          lowPrice: q.low,
+          volume: q.volume,
+          quoteVolume: q.volume,
+        }));
+    let list = sourceRows.filter((t) => (isCrypto ? t.quoteVolume >= minVol : true));
 
     if (queryText.trim()) {
       const q = queryText.trim().toLowerCase();
@@ -138,7 +177,7 @@ export default function ScreenerPage() {
       return (va - vb) * dir;
     });
     return list;
-  }, [tickers, minVol, queryText, sort, order, filter]);
+  }, [isCrypto, tickers, quotesQuery.data, minVol, queryText, sort, order, filter]);
 
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
@@ -158,7 +197,10 @@ export default function ScreenerPage() {
               {tx("منصة الفرص", "Screener")}
             </span>
             <span className="text-[11px] text-muted hidden sm:block truncate">
-              {tx("مرشحات مباشرة على باينانس فيجن", "Live Binance Vision filters")}
+              {tx(
+                `مباشر · حُدّث منذ ${secsAgo} ث`,
+                `Live · Updated ${secsAgo}s ago`
+              )}
             </span>
           </div>
         </div>
@@ -191,6 +233,26 @@ export default function ScreenerPage() {
           </button>
         </div>
       </header>
+
+      <div className="flex gap-1 px-3 py-2 overflow-x-auto border-b border-border bg-surface shrink-0">
+        {ASSET_CLASSES.map((c) => {
+          const active = activeClass === c.value;
+          return (
+            <button
+              key={c.value}
+              onClick={() => setActiveClass(c.value)}
+              className={`whitespace-nowrap px-3 py-1 rounded text-xs font-medium transition-colors ${
+                active
+                  ? "bg-accent/15 text-accent border border-accent"
+                  : "bg-surface-2 text-muted border border-transparent hover:text-text"
+              }`}
+            >
+              {locale === "ar" ? c.labelAr : c.labelEn}
+              {c.delayed && <span className="ms-1 text-[9px] text-amber-500">•</span>}
+            </button>
+          );
+        })}
+      </div>
 
       {/* Mobile filters bar */}
       <div className="flex md:hidden items-center gap-2 px-3 py-2 border-b border-border bg-surface-2 overflow-x-auto shrink-0">
@@ -384,7 +446,7 @@ export default function ScreenerPage() {
                         {t.priceChangePercent.toFixed(2)}%
                       </td>
                       <td className="p-2 font-mono text-muted text-end hidden sm:table-cell">
-                        {volStr} USDT
+                        {isCrypto ? `${volStr} USDT` : volStr}
                       </td>
                       <td className="p-2">
                         <div className="flex gap-1">
@@ -413,9 +475,11 @@ export default function ScreenerPage() {
                 {data.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-xs text-muted">
-                      {isLoading
-                        ? tx("يتم تحميل أزواج باينانس فيجن…", "Loading live pairs…")
-                        : tx("لا توجد نتائج", "No results")}
+                      {(isCrypto ? isLoading : quotesQuery.isLoading)
+                        ? tx("يتم تحميل البيانات الحية…", "Loading live pairs…")
+                        : !isCrypto && quotesQuery.isError
+                          ? tx("تعذر تحميل الأسعار المتأخرة من الخادم.", "Failed to load delayed market quotes.")
+                          : tx("لا توجد نتائج", "No results")}
                     </td>
                   </tr>
                 )}

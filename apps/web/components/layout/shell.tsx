@@ -12,6 +12,8 @@ import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
 import { DrawingRail } from "@/components/chart/DrawingRail";
 import { ScriptEditor } from "@/components/scripting/ScriptEditor";
 import { AuthModal } from "@/components/auth/AuthModal";
+import { ShortcutsModal } from "@/components/chart/ShortcutsModal";
+import { fetchMarketQuotes } from "@/lib/market-data";
 import {
   Sun,
   Moon,
@@ -31,13 +33,18 @@ import {
   Bell,
   X,
   List,
+  BookOpen,
+  Keyboard,
+  Eye,
+  EyeOff,
+  Trash2,
+  Unlock,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
   isDelayedSymbol,
   getAssetClassDef,
   detectAssetClass,
-  type TickerView,
 } from "@mersadx/shared";
 
 interface TopBarProps {
@@ -98,6 +105,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     addCustomScriptToChart,
     aiSchool,
     setAISchool,
+    aiZones,
+    aiSummaryAr,
+    aiSummaryEn,
+    aiBannerVisible,
+    setAIBannerVisible,
+    setShortcutsModalOpen,
     replayMode,
     setReplayMode,
     undo,
@@ -134,6 +147,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           setAuthModalOpen(false);
         }}
       />
+      <ShortcutsModal />
 
       <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-3 gap-2 shrink-0 no-select overflow-x-auto">
         <div className="flex items-center gap-2 shrink-0">
@@ -271,6 +285,18 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Sparkles className="w-3.5 h-3.5" />
           </button>
 
+          {!aiBannerVisible && (aiZones.length > 0 || aiSummaryAr || aiSummaryEn) && (
+            <button
+              onClick={() => setAIBannerVisible(true)}
+              className="hidden md:flex items-center gap-1 rounded border border-accent/40 bg-accent/10 px-2 py-1 text-[11px] text-accent hover:bg-accent/20 transition-colors"
+              aria-label={tx("اقرأ آخر تحليل", "Read last analysis")}
+              title={tx("اقرأ آخر تحليل", "Read last analysis")}
+            >
+              <BookOpen className="w-3 h-3" />
+              <span className="hidden lg:inline">{tx("آخر تحليل", "Last AI")}</span>
+            </button>
+          )}
+
           <button
             onClick={() => setReplayMode(!replayMode)}
             className={`rounded border p-1.5 transition-colors ${
@@ -340,6 +366,15 @@ export const TopBar: React.FC<TopBarProps> = ({
               <List className="w-3.5 h-3.5" />
             </button>
           )}
+
+          <button
+            onClick={() => setShortcutsModalOpen(true)}
+            className="hidden md:flex rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
+            aria-label={tx("الاختصارات", "Keyboard shortcuts")}
+            title={tx("الاختصارات (?)", "Shortcuts (?)")}
+          >
+            <Keyboard className="w-3.5 h-3.5" />
+          </button>
 
           <button
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
@@ -465,19 +500,66 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     toggleAlert,
     removeAlert,
     setAlertsModalOpen,
+    drawings,
+    selectedDrawingId,
+    setSelectedDrawingId,
+    toggleDrawing,
+    updateDrawing,
+    removeDrawing,
     aiHistory,
     setAIAnalysis,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
-  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai">("watchlist");
+  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai" | "objects">("watchlist");
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
+  const [delayedQuotesMap, setDelayedQuotesMap] = React.useState<
+    Record<string, { lastPrice: number; priceChangePercent: number }>
+  >({});
+
+  React.useEffect(() => {
+    const delayedClasses = Array.from(
+      new Set(
+        watchlist
+          .filter((w) => isDelayedSymbol(w.symbol))
+          .map((w) => detectAssetClass(w.symbol))
+          .filter((cls): cls is Exclude<ReturnType<typeof detectAssetClass>, "crypto"> => cls !== "crypto")
+      )
+    );
+    if (delayedClasses.length === 0) return;
+    let active = true;
+    const loadDelayed = async () => {
+      const next: Record<string, { lastPrice: number; priceChangePercent: number }> = {};
+      for (const cls of delayedClasses) {
+        try {
+          const rows = await fetchMarketQuotes(cls);
+          for (const q of rows) {
+            next[q.symbol] = { lastPrice: q.price, priceChangePercent: q.changePercent };
+          }
+        } catch {
+          // ignore offline API cleanly
+        }
+      }
+      if (active && Object.keys(next).length > 0) {
+        setDelayedQuotesMap(next);
+      }
+    };
+    void loadDelayed();
+    const id = setInterval(() => void loadDelayed(), 60000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [watchlist]);
 
   const tickerMap = React.useMemo(() => {
-    const m = new Map<string, TickerView>();
+    const m = new Map<string, { lastPrice: number; priceChangePercent: number }>();
     for (const t of tickers) m.set(t.symbol, t);
+    for (const [sym, q] of Object.entries(delayedQuotesMap)) {
+      if (!m.has(sym)) m.set(sym, q);
+    }
     return m;
-  }, [tickers]);
+  }, [tickers, delayedQuotesMap]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (tab !== "watchlist" || watchlist.length === 0) return;
@@ -530,6 +612,14 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           }`}
         >
           {tx("سجل AI", "AI Log")}
+        </button>
+        <button
+          onClick={() => setTab("objects")}
+          className={`flex-1 py-1 rounded font-medium transition-colors ${
+            tab === "objects" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
+          }`}
+        >
+          {tx(`الرسومات (${drawings.length})`, `Objects (${drawings.length})`)}
         </button>
         {mobileOpen && onCloseMobile && (
           <button
@@ -726,13 +816,123 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           )}
         </div>
       )}
+      {tab === "objects" && (
+        <div className="flex-1 overflow-y-auto space-y-1">
+          {drawings.length === 0 ? (
+            <div className="py-8 text-center text-xs text-muted px-2">
+              {tx("لا توجد رسومات على هذا الشارت", "No drawings on this chart")}
+            </div>
+          ) : (
+            drawings.map((d) => {
+              const isSelected = selectedDrawingId === d.id;
+              return (
+                <div
+                  key={d.id}
+                  onClick={() => setSelectedDrawingId(d.id)}
+                  className={`flex items-center justify-between p-2 rounded border text-xs cursor-pointer ${
+                    isSelected
+                      ? "border-accent bg-accent/10"
+                      : "border-border/50 bg-surface-2 hover:border-border"
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: d.color || "#7c3aed" }}
+                    />
+                    <span className="truncate font-mono text-text">
+                      {d.label || d.tool}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        updateDrawing(d.id, { locked: !d.locked });
+                      }}
+                      className="p-1 text-muted hover:text-text"
+                      aria-label={d.locked ? tx("فتح القفل", "Unlock") : tx("قفل", "Lock")}
+                    >
+                      {d.locked ? <Lock className="w-3 h-3 text-accent" /> : <Unlock className="w-3 h-3" />}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleDrawing(d.id);
+                      }}
+                      className="p-1 text-muted hover:text-text"
+                      aria-label={d.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
+                    >
+                      {d.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                    </button>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeDrawing(d.id);
+                      }}
+                      className="p-1 text-muted hover:text-down"
+                      aria-label={tx("حذف", "Delete")}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      )}
     </aside>
   );
 };
 
+const INTERVAL_MS_MAP: Record<string, number> = {
+  "1m": 60_000,
+  "3m": 180_000,
+  "5m": 300_000,
+  "15m": 900_000,
+  "30m": 1_800_000,
+  "1h": 3_600_000,
+  "2h": 7_200_000,
+  "4h": 14_400_000,
+  "6h": 21_600_000,
+  "8h": 28_800_000,
+  "12h": 43_200_000,
+  "1d": 86_400_000,
+  "3d": 259_200_000,
+  "1w": 604_800_000,
+};
+
+function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
 export const Footer: React.FC = () => {
   const { symbol, timeframe } = useChartStore();
   const { tx } = useLocale();
+  const [countdown, setCountdown] = React.useState("");
+
+  React.useEffect(() => {
+    const stepMs = INTERVAL_MS_MAP[timeframe];
+    if (!stepMs) {
+      setCountdown("");
+      return;
+    }
+    const tick = () => {
+      const now = Date.now();
+      const rem = stepMs - (now % stepMs);
+      setCountdown(formatCountdown(rem));
+    };
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [timeframe]);
+
   return (
     <footer className="h-7 border-t border-border bg-surface shrink-0 flex items-center justify-between px-4 text-xs text-muted">
       <div className="flex items-center gap-3">
@@ -740,6 +940,11 @@ export const Footer: React.FC = () => {
         <span className="hidden sm:inline font-mono">
           {symbol} ({timeframe})
         </span>
+        {countdown && (
+          <span className="hidden md:inline font-mono text-[11px] text-accent" title={tx("إغلاق الشمعة", "Bar close")}>
+            ⏱ {countdown}
+          </span>
+        )}
       </div>
       <div className="flex items-center gap-3">
         <Link href="/markets" className="hover:text-text hidden sm:inline">

@@ -7,6 +7,7 @@ import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear } from "@/components/chart/nav";
 import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
+import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
 import { AlertsChecker } from "@/components/chart/AlertsChecker";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
@@ -16,6 +17,7 @@ import {
   fetchKlines,
   detectAssetClass,
   isDelayedSymbol,
+  CRYPTO_ASSETS,
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
 import { Play, Pause, SkipForward, SkipBack, X } from "lucide-react";
@@ -50,6 +52,12 @@ export default function ChartPage() {
     setIndicatorsModalOpen,
     setSymbolSearchOpen,
     setAlertsModalOpen,
+    setShortcutsModalOpen,
+    selectedDrawingId,
+    removeDrawing,
+    undo,
+    redo,
+    watchlist,
     refreshProfile,
     refreshAIHistory,
     replayMode,
@@ -58,11 +66,14 @@ export default function ChartPage() {
     setReplayVisibleCount,
     replayPlaying,
     setReplayPlaying,
+    replaySpeed,
+    setReplaySpeed,
     chartActionsRef,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { add } = useToast();
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = React.useState(false);
+  const [aiBarsLimit, setAiBarsLimit] = React.useState<30 | 60 | 120>(120);
 
   // Extra panes state when splitLayout > 1x1
   const [paneSymbols, setPaneSymbols] = React.useState<string[]>([
@@ -79,7 +90,7 @@ export default function ChartPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Global keyboard shortcuts (/ for Indicators Modal, Ctrl+K for Symbol Search, Escape)
+  // Global keyboard shortcuts (/, Ctrl+K, ?, Ctrl+Z/Y, Delete, Escape)
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -94,6 +105,7 @@ export default function ChartPage() {
         setIndicatorsModalOpen(false);
         setSymbolSearchOpen(false);
         setAlertsModalOpen(false);
+        setShortcutsModalOpen(false);
         return;
       }
 
@@ -102,23 +114,48 @@ export default function ChartPage() {
       if (e.key === "/") {
         e.preventDefault();
         setIndicatorsModalOpen(true);
+      } else if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsModalOpen(true);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSymbolSearchOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+        e.preventDefault();
+        undo();
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        (e.key.toLowerCase() === "y" || (e.key.toLowerCase() === "z" && e.shiftKey))
+      ) {
+        e.preventDefault();
+        redo();
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedDrawingId) {
+        e.preventDefault();
+        removeDrawing(selectedDrawingId);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setIndicatorsModalOpen, setSymbolSearchOpen, setAlertsModalOpen]);
+  }, [
+    setIndicatorsModalOpen,
+    setSymbolSearchOpen,
+    setAlertsModalOpen,
+    setShortcutsModalOpen,
+    undo,
+    redo,
+    selectedDrawingId,
+    removeDrawing,
+  ]);
 
-  // Auto-advance replay bar timer
+  // Auto-advance replay bar timer scaled by speed (1x / 2x / 5x)
   React.useEffect(() => {
     if (!replayMode || !replayPlaying) return;
+    const ms = Math.round(600 / replaySpeed);
     const timer = setInterval(() => {
-      setReplayVisibleCount((n) => Math.min(500, n + 1));
-    }, 600);
+      setReplayVisibleCount((n) => n + 1);
+    }, ms);
     return () => clearInterval(timer);
-  }, [replayMode, replayPlaying, setReplayVisibleCount]);
+  }, [replayMode, replayPlaying, replaySpeed, setReplayVisibleCount]);
 
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
@@ -155,12 +192,14 @@ export default function ChartPage() {
     try {
       const delayed = isDelayedSymbol(symbol);
       const candles = delayed
-        ? await fetchMarketOhlcv(
-            symbol,
-            timeframe,
-            detectAssetClass(symbol) as NonCryptoAssetClass
-          )
-        : (await fetchKlines(symbol, timeframe, 120)).map((k) => ({
+        ? (
+            await fetchMarketOhlcv(
+              symbol,
+              timeframe,
+              detectAssetClass(symbol) as NonCryptoAssetClass
+            )
+          ).slice(-aiBarsLimit)
+        : (await fetchKlines(symbol, timeframe, aiBarsLimit)).map((k) => ({
             timestamp: k.openTime,
             open: k.open,
             high: k.high,
@@ -272,13 +311,18 @@ export default function ChartPage() {
                         }}
                         className="bg-transparent text-text outline-none font-mono"
                       >
-                        {["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "ADAUSDT"].map(
-                          (s) => (
+                        {Array.from(
+                          new Set([
+                            ...watchlist.map((w) => w.symbol),
+                            ...CRYPTO_ASSETS.map((a) => a.symbol),
+                          ])
+                        )
+                          .slice(0, 30)
+                          .map((s) => (
                             <option key={s} value={s}>
                               {s}
                             </option>
-                          )
-                        )}
+                          ))}
                       </select>
                     </div>
                   )}
@@ -321,12 +365,27 @@ export default function ChartPage() {
                 {replayPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
               </button>
               <button
-                onClick={() => setReplayVisibleCount((n) => Math.min(500, n + 1))}
+                onClick={() => setReplayVisibleCount((n) => n + 1)}
                 className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
                 title={tx("خطوة للأمام", "Step forward")}
               >
                 <SkipForward className="w-3.5 h-3.5" />
               </button>
+              <div className="flex items-center gap-0.5 border-s border-border ps-1.5">
+                {([1, 2, 5] as const).map((sp) => (
+                  <button
+                    key={sp}
+                    onClick={() => setReplaySpeed(sp)}
+                    className={`px-1.5 py-0.5 rounded font-mono text-[10px] ${
+                      replaySpeed === sp
+                        ? "bg-accent text-white"
+                        : "text-muted hover:text-text"
+                    }`}
+                  >
+                    {sp}x
+                  </button>
+                ))}
+              </div>
               <button
                 onClick={() => setReplayMode(false)}
                 className="p-1 rounded hover:bg-surface-2 text-muted hover:text-down"
@@ -337,6 +396,21 @@ export default function ChartPage() {
             </div>
           )}
 
+          <DrawingPropertiesBar />
+          <div className="hidden xl:flex items-center gap-1 absolute top-2 start-1/2 -translate-x-1/2 z-20 px-2 py-0.5 rounded border border-border bg-surface-2/85 text-[10px] text-muted">
+            <span>{tx("نطاق AI:", "AI Region:")}</span>
+            {([30, 60, 120] as const).map((n) => (
+              <button
+                key={n}
+                onClick={() => setAiBarsLimit(n)}
+                className={`px-1.5 py-0.5 rounded font-mono ${
+                  aiBarsLimit === n ? "bg-accent text-white" : "hover:text-text"
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
           <AIAnalysisBanner />
           <ChartNav />
           <FoldChip />

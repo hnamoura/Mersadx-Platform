@@ -51,7 +51,6 @@ function ZoneCard({ zone }: ZoneCardProps) {
         {new Date(zone.time_start).toLocaleDateString()} –{" "}
         {new Date(zone.time_end).toLocaleDateString()}
       </div>
-      <MobileNav />
     </div>
   );
 }

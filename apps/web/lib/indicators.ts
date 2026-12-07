@@ -467,7 +467,9 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     descriptionEn: "Cumulative volume flow tracking buying vs selling pressure",
     native: false,
     overlay: false,
-    params: [],
+    params: [
+      { key: "maPeriod", label: "فترة المتوسط", labelEn: "MA Period", type: "number", default: 30, min: 1, max: 200, step: 1 },
+    ],
   },
   {
     id: "vwap",

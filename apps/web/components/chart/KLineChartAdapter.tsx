@@ -15,7 +15,10 @@ import { useLocale } from "@/lib/locale";
 import {
   ensureCustomChartRegistrations,
   resolveIndicatorRegistration,
+  resolveCalcParams,
 } from "@/lib/chart-indicators";
+import { scriptEngine } from "@/lib/scripting/engine";
+import { useToast } from "@/lib/toast";
 
 const PRIMARY_CHART_ID = "mersadx-chart";
 
@@ -49,9 +52,12 @@ const CANDLE_TYPE_MAP: Record<ChartType, CandleType> = {
 
 const TOOL_TO_OVERLAY: Partial<Record<DrawingTool, string>> = {
   trendline: "segment",
+  "horizontal-line": "horizontalStraightLine",
+  "vertical-line": "verticalStraightLine",
   "horizontal-ray": "horizontalRayLine",
   "vertical-ray": "verticalRayLine",
   "parallel-channel": "parallelStraightLine",
+  rectangle: "rectZone",
   "fib-retracement": "fibonacciLine",
   "elliott-wave": "elliottWave",
   brush: "brush",
@@ -147,7 +153,14 @@ function connectWithBackoff(
   return () => {
     active = false;
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    if (ws) ws.close();
+    if (ws) {
+      if (ws.readyState === WebSocket.CONNECTING) {
+        const connectingWs = ws;
+        connectingWs.onopen = () => connectingWs.close();
+      } else if (ws.readyState === WebSocket.OPEN) {
+        ws.close();
+      }
+    }
   };
 }
 
@@ -310,10 +323,20 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const renderedIndMapRef = React.useRef<
     Map<string, { kcId: string; paneId: string; selectKey: string }>
   >(new Map());
-  const renderedScriptMapRef = React.useRef<Map<string, string>>(new Map());
+  const renderedScriptMapRef = React.useRef<
+    Map<string, { kcId: string; overlay: boolean; seriesSig: string }>
+  >(new Map());
   const renderedCompareMapRef = React.useRef<Map<string, string>>(new Map());
+  const wsSubscribeRef = React.useRef<{
+    subscribeBar: (params: any) => void;
+    unsubscribeBar: () => void;
+  } | null>(null);
+  const lastScriptEvalKeyRef = React.useRef<string>("");
+  const barsLoadSeqRef = React.useRef<number>(0);
+  const notifiedScriptAlertsRef = React.useRef<Set<string>>(new Set());
 
   const {
+    symbol: storeSymbol,
     theme,
     legendVisible,
     gridVisible,
@@ -321,19 +344,29 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     activeIndicators,
     indicatorDefs,
     customScripts,
+    updateCustomScriptResult,
     compareSymbols,
     aiZones,
+    alerts,
+    setPrefillSymbol,
+    setAlertsModalOpen,
     drawings,
     drawingsVisible,
+    setDrawingsVisible,
     selectedTool,
     setSelectedTool,
+    setSelectedDrawingId,
     addDrawing,
+    updateDrawing,
     magnetEnabled,
     replayMode,
     replayVisibleCount,
     chartActionsRef,
   } = useChartStore();
   const { locale, tx } = useLocale();
+  const { add: addToast } = useToast();
+  const [contextMenu, setContextMenu] = React.useState<{ x: number; y: number } | null>(null);
+  const isMatchingPrimary = isPrimary || symbol === storeSymbol;
   const chartTypeRef = React.useRef<ChartType>(chartType);
   chartTypeRef.current = chartType;
   const replayModeRef = React.useRef(replayMode);
@@ -482,7 +515,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         connEl.textContent = tx("● متأخر", "● Delayed");
       }
 
-      chart.setDataLoader({
+      const dataHandlers = {
         getBars: async (params: any) => {
           const { type, timestamp, callback } = params;
           try {
@@ -491,6 +524,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               if (disposed) return;
               setLoadError(null);
               allKlinesRef.current = klines;
+              barsLoadSeqRef.current += 1;
               const slice = replayModeRef.current
                 ? klines.slice(0, Math.min(klines.length, Math.max(10, replayVisibleCount)))
                 : klines;
@@ -536,6 +570,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         },
         subscribeBar: (params: any) => {
           if (delayed || replayModeRef.current) return;
+          const prevCleanup = (chart as any).__wsCleanup;
+          if (prevCleanup) prevCleanup();
           const { callback } = params;
           const wsUrl = klineWsUrl(symbol, interval);
 
@@ -603,9 +639,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         },
         unsubscribeBar: () => {
           const cleanup = (chart as any).__wsCleanup;
-          if (cleanup) cleanup();
+          if (cleanup) {
+            cleanup();
+            (chart as any).__wsCleanup = null;
+          }
         },
-      });
+      };
+
+      wsSubscribeRef.current = {
+        subscribeBar: dataHandlers.subscribeBar,
+        unsubscribeBar: dataHandlers.unsubscribeBar,
+      };
+      chart.setDataLoader(dataHandlers);
 
       if (typeof ResizeObserver !== "undefined") {
         resizeObs = new ResizeObserver(() => {
@@ -631,6 +676,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
       loadKlinesRef.current = null;
+      allKlinesRef.current = [];
+      lastScriptEvalKeyRef.current = "";
       chartRef.current = null;
       indMap.clear();
       scriptMap.clear();
@@ -688,6 +735,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           callback([], { forward: false, backward: false });
         }
       },
+      subscribeBar: wsSubscribeRef.current?.subscribeBar,
+      unsubscribeBar: wsSubscribeRef.current?.unsubscribeBar,
     });
   }, [chartType, replayMode, replayVisibleCount, delayed]);
 
@@ -717,19 +766,20 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       const def = indicatorDefs.find((d) => d.id === inst.defId);
       const reg = resolveIndicatorRegistration(inst.defId);
       const targetPaneId = inst.panel === "price" ? "candle_pane" : `pane_${inst.id}`;
-      const calcParams = (def?.params ?? [])
+      const rawNumericParams = (def?.params ?? [])
         .filter((p) => p.type === "number")
         .map((p) => Number(inst.params[p.key] ?? p.default));
+      const calcParams = resolveCalcParams(inst.defId, rawNumericParams, inst.params);
 
       const selectEntries = (def?.params ?? [])
-        .filter((p) => p.type === "select")
+        .filter((p) => p.type === "select" || p.type === "boolean")
         .map((p) => [p.key, inst.params[p.key] ?? p.default] as const);
       const extendData = selectEntries.length > 0 ? Object.fromEntries(selectEntries) : undefined;
       const selectKey = JSON.stringify(extendData ?? {});
 
       const styles = inst.color
         ? {
-            lines: [{ color: inst.color }],
+            lines: Array.from({ length: 4 }, () => ({ color: inst.color })),
             bars: [{ upColor: inst.color, downColor: inst.color, noChangeColor: inst.color }],
             circles: [{ color: inst.color }],
           }
@@ -773,17 +823,49 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     }
   }, [activeIndicators, indicatorDefs, chartReadyTick]);
 
-  // Sync Custom Scripts onto the chart
+  // Re-evaluate custom scripts automatically when fresh symbol/interval candles load
+  React.useEffect(() => {
+    if (!isPrimary || allKlinesRef.current.length === 0 || customScripts.length === 0) return;
+    const evalKey = `${symbol}:${interval}:${barsLoadSeqRef.current}:${customScripts.length}`;
+    if (lastScriptEvalKeyRef.current === evalKey) return;
+    lastScriptEvalKeyRef.current = evalKey;
+
+    const candleSlice = allKlinesRef.current.slice(-500).map((k) => ({
+      time: k.openTime,
+      open: k.open,
+      high: k.high,
+      low: k.low,
+      close: k.close,
+      volume: k.volume,
+    }));
+    const timestamps = candleSlice.map((c) => c.time);
+
+    for (const scr of customScripts) {
+      if (!scr.source || !scr.language) continue;
+      void scriptEngine
+        .run(scr.language, scr.source, {
+          candles: candleSlice,
+          inputs: scr.inputs ?? {},
+        })
+        .then((res) => {
+          if (res.ok && res.result) {
+            updateCustomScriptResult(scr.id, res.result, timestamps);
+          }
+        });
+    }
+  }, [isPrimary, symbol, interval, chartReadyTick, customScripts, updateCustomScriptResult]);
+
+  // Sync Custom Scripts onto the chart (only on matching primary symbol pane)
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
 
-    const visibleScripts = customScripts.filter((s) => s.visible);
+    const visibleScripts = isMatchingPrimary ? customScripts.filter((s) => s.visible) : [];
     const wanted = new Set(visibleScripts.map((s) => s.id));
 
-    for (const [sId, kcId] of renderedScriptMapRef.current.entries()) {
+    for (const [sId, meta] of renderedScriptMapRef.current.entries()) {
       if (!wanted.has(sId)) {
-        chart.removeIndicator({ id: kcId });
+        chart.removeIndicator({ id: meta.kcId });
         renderedScriptMapRef.current.delete(sId);
       }
     }
@@ -791,6 +873,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     chart.removeOverlay({ groupId: "script-markers" });
 
     for (const s of visibleScripts) {
+      const seriesSig = JSON.stringify(s.result.series.map((x) => [x.name, x.values.length, x.values[x.values.length - 1]]));
+      const existing = renderedScriptMapRef.current.get(s.id);
+      if (existing && (existing.overlay !== s.overlay || existing.seriesSig !== seriesSig)) {
+        chart.removeIndicator({ id: existing.kcId });
+        renderedScriptMapRef.current.delete(s.id);
+      }
+
       if (!renderedScriptMapRef.current.has(s.id)) {
         const createdId = chart.createIndicator(
           {
@@ -798,12 +887,16 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             name: "MX_CUSTOM_SCRIPT",
             shortName: s.title || "SCRIPT",
             paneId: s.overlay ? "candle_pane" : `pane_scr_${s.id}`,
-            extendData: { series: s.result.series },
+            extendData: { series: s.result.series, timestamps: s.timestamps },
           },
           true
         );
         if (createdId) {
-          renderedScriptMapRef.current.set(s.id, createdId);
+          renderedScriptMapRef.current.set(s.id, {
+            kcId: createdId,
+            overlay: s.overlay,
+            seriesSig,
+          });
         }
       }
 
@@ -814,17 +907,38 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           lock: true,
           points: [{ timestamp: m.time, value: m.price }],
           extendData: m.symbol,
+          styles: m.color
+            ? {
+                rect: { color: m.color, borderColor: m.color },
+                text: { color: "#ffffff", backgroundColor: m.color },
+              }
+            : undefined,
         });
       }
+
+      if (isPrimary) {
+        for (const a of (s.result.alerts ?? []).slice(0, 2)) {
+          const alertKey = `${s.id}:${symbol}:${a.message}`;
+          if (!notifiedScriptAlertsRef.current.has(alertKey)) {
+            notifiedScriptAlertsRef.current.add(alertKey);
+            addToast({
+              title: s.title || tx("تنبيه سكربت", "Script Alert"),
+              description: a.message,
+              type: "info",
+              duration: 4000,
+            });
+          }
+        }
+      }
     }
-  }, [customScripts, chartReadyTick]);
+  }, [customScripts, isMatchingPrimary, isPrimary, symbol, chartReadyTick, addToast, tx]);
 
   // Sync Compare Symbols onto the chart
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
 
-    const wanted = new Set(compareSymbols);
+    const wanted = isMatchingPrimary ? new Set(compareSymbols) : new Set<string>();
     for (const [sym, kcId] of renderedCompareMapRef.current.entries()) {
       if (!wanted.has(sym)) {
         chart.removeIndicator({ id: kcId });
@@ -871,20 +985,49 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       })();
     });
-  }, [compareSymbols, interval, chartReadyTick]);
+  }, [compareSymbols, interval, isMatchingPrimary, chartReadyTick]);
 
-  // Sync AI Analysis Zones
+  // Sync Active Price Alert Lines onto KLineChart
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.removeOverlay({ groupId: "alert-lines" });
+    const symAlerts = alerts.filter(
+      (a) =>
+        a.active &&
+        a.symbol === symbol &&
+        (a.condition === "priceAbove" || a.condition === "priceBelow")
+    );
+    const lastBar = allKlinesRef.current[allKlinesRef.current.length - 1];
+    if (!lastBar || symAlerts.length === 0) return;
+
+    for (const a of symAlerts) {
+      const color = a.condition === "priceAbove" ? "#22c55e" : "#ef4444";
+      chart.createOverlay({
+        name: "priceLine",
+        groupId: "alert-lines",
+        lock: true,
+        points: [{ timestamp: lastBar.openTime, value: a.value }],
+        styles: {
+          line: { color, style: "dashed", dashedValue: [6, 4], size: 1 },
+          text: { color: "#ffffff", backgroundColor: color },
+        },
+      });
+    }
+  }, [alerts, symbol, chartReadyTick]);
+
+  // Sync AI Analysis Zones (editable & scoped to matching symbol pane)
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
     chart.removeOverlay({ groupId: "ai-zones" });
-    if (aiZones.length === 0) return;
+    if (!isMatchingPrimary || aiZones.length === 0) return;
 
     aiZones.forEach((z) => {
       chart.createOverlay({
         name: "aiZone",
         groupId: "ai-zones",
-        lock: true,
+        lock: false,
         points: [
           { timestamp: z.time_start, value: z.price_high },
           { timestamp: z.time_end, value: z.price_low },
@@ -892,14 +1035,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         extendData: z,
       });
     });
-  }, [aiZones, chartReadyTick]);
+  }, [aiZones, isMatchingPrimary, chartReadyTick]);
 
-  // Sync persisted Drawings
+  // Sync persisted Drawings (scoped to matching symbol pane with drag-sync & properties)
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
     chart.removeOverlay({ groupId: "user-drawings" });
-    if (!drawingsVisible) return;
+    if (!drawingsVisible || !isMatchingPrimary) return;
 
     for (const d of drawings) {
       if (!d.visible) continue;
@@ -910,13 +1053,28 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         id: d.id,
         name: overlayName,
         groupId: "user-drawings",
+        lock: Boolean(d.locked),
         points: d.points as Array<{ timestamp: number; value: number }>,
+        extendData: d.label,
         styles: {
-          line: { color: d.color || "#7c3aed" },
+          line: { color: d.color || "#7c3aed", size: d.lineWidth || 1.5 },
+        },
+        onClick: () => {
+          setSelectedDrawingId(d.id);
+        },
+        onPressedMoveEnd: (event: any) => {
+          const pts = (event?.overlay?.points ?? []).map((p: any) => ({
+            timestamp: Number(p.timestamp),
+            value: Number(p.value),
+            dataIndex: p.dataIndex,
+          }));
+          if (pts.length > 0) {
+            updateDrawing(d.id, { points: pts });
+          }
         },
       });
     }
-  }, [drawings, drawingsVisible, chartReadyTick]);
+  }, [drawings, drawingsVisible, isMatchingPrimary, chartReadyTick, setSelectedDrawingId, updateDrawing]);
 
   // Interactive drawing
   React.useEffect(() => {
@@ -970,7 +1128,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   }, [selectedTool, magnetEnabled, isPrimary, addDrawing, setSelectedTool]);
 
   return (
-    <div className="relative w-full h-full min-h-[280px] bg-surface">
+    <div
+      className="relative w-full h-full min-h-[280px] bg-surface"
+      onClick={() => contextMenu && setContextMenu(null)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        const rect = e.currentTarget.getBoundingClientRect();
+        setContextMenu({
+          x: Math.min(rect.width - 170, Math.max(8, e.clientX - rect.left)),
+          y: Math.min(rect.height - 140, Math.max(8, e.clientY - rect.top)),
+        });
+      }}
+    >
       <div
         ref={containerRef}
         id={paneId}
@@ -978,6 +1147,55 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         style={{ width, height }}
         dir="ltr"
       />
+      {contextMenu && (
+        <div
+          className="absolute z-30 w-44 rounded-lg border border-border bg-surface/95 backdrop-blur py-1 shadow-xl text-xs"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+            onClick={() => {
+              setPrefillSymbol(symbol);
+              setAlertsModalOpen(true);
+              setContextMenu(null);
+            }}
+          >
+            {tx(`إضافة تنبيه على ${symbol}`, `Add Alert for ${symbol}`)}
+          </button>
+          <button
+            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+            onClick={() => {
+              const lastPrice = allKlinesRef.current[allKlinesRef.current.length - 1]?.close;
+              if (lastPrice !== undefined && navigator.clipboard) {
+                void navigator.clipboard.writeText(String(lastPrice));
+                addToast({ title: tx("تم نسخ السعر", "Price copied"), description: String(lastPrice), type: "info", duration: 2000 });
+              }
+              setContextMenu(null);
+            }}
+          >
+            {tx("نسخ آخر سعر", "Copy Last Price")}
+          </button>
+          <button
+            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+            onClick={() => {
+              setDrawingsVisible(!drawingsVisible);
+              setContextMenu(null);
+            }}
+          >
+            {drawingsVisible ? tx("إخفاء الرسومات", "Hide Drawings") : tx("إظهار الرسومات", "Show Drawings")}
+          </button>
+          <button
+            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+            onClick={() => {
+              chartRef.current?.scrollToRealTime(200);
+              setContextMenu(null);
+            }}
+          >
+            {tx("إعادة ضبط العرض", "Reset Chart View")}
+          </button>
+        </div>
+      )}
       {loadError && (
         <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-none">
           <div className="pointer-events-auto max-w-sm rounded-xl border border-red-500/40 bg-surface/95 backdrop-blur px-4 py-3 text-center text-xs text-red-400 shadow-lg">

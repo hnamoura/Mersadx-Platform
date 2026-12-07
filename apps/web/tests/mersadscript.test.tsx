@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { Lexer } from "@/lib/scripting/mersadscript/lexer";
 import { parse } from "@/lib/scripting/mersadscript/parser";
 import { evaluate, type Candle } from "@/lib/scripting/mersadscript/evaluator";
+import { parseScriptInputDefs } from "@/lib/scripting/inputs";
 
 const candles: Candle[] = [
   { time: 1, open: 100, high: 105, low: 99, close: 104, volume: 1000 },
@@ -176,16 +177,39 @@ end
     expect(result.series[1].values[2]).toBe(104);
   });
 
-  it("computes ATR", () => {
+  it("computes ATR using true range (high/low/prevClose)", () => {
+    const volatileCandles: Candle[] = [
+      { time: 1, open: 100, high: 110, low: 90, close: 100, volume: 1000 },
+      { time: 2, open: 100, high: 110, low: 90, close: 100, volume: 1000 },
+      { time: 3, open: 100, high: 110, low: 90, close: 100, volume: 1000 },
+      { time: 4, open: 100, high: 110, low: 90, close: 100, volume: 1000 },
+    ];
     const source = 'indicator "ATR Test" pane\ndraw atr(3) name "ATR3"';
     const def = parse(source);
-    const result = evaluate(def, candles);
+    const result = evaluate(def, volatileCandles);
     const atrSeries = result.series[0];
     expect(atrSeries.values[0]).toBeNull();
     expect(atrSeries.values[1]).toBeNull();
     expect(atrSeries.values[2]).toBeNull();
-    expect(atrSeries.values[3]).not.toBeNull();
-    expect(atrSeries.values[3]!).toBeGreaterThan(0);
+    expect(atrSeries.values[3]).toBeCloseTo(20, 5);
+  });
+
+  it("extracts script input definitions for both MersadScript and Pro JS", () => {
+    const msInputs = parseScriptInputDefs(
+      "mersadscript",
+      'indicator "X" overlay\ninput len = 14 "Length" (2..100)\ndraw ema(close, len) name "E"'
+    );
+    expect(msInputs).toHaveLength(1);
+    expect(msInputs[0]).toMatchObject({ key: "len", label: "Length", default: 14, min: 2, max: 100 });
+
+    const jsInputs = parseScriptInputDefs(
+      "js_wasm",
+      "function calculate(ctx) { const a = ctx.inputs.fast ?? 9; const b = ctx.inputs.slow || 21; return { series: [] }; }"
+    );
+    expect(jsInputs.map((x) => [x.key, x.default])).toEqual([
+      ["fast", 9],
+      ["slow", 21],
+    ]);
   });
 });
 

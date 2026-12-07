@@ -16,6 +16,7 @@ import {
 import { getSupabaseClient, type Script } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { scriptEngine } from "@/lib/scripting/engine";
+import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { fetchKlineChartPoints, detectAssetClass, isDelayedSymbol, type NonCryptoAssetClass } from "@mersadx/shared";
 import { fetchMarketOhlcv } from "@/lib/market-data";
 import { useToast } from "@/lib/toast";
@@ -74,6 +75,12 @@ export const IndicatorsModal: React.FC = () => {
     updateIndicatorParams,
     setIndicatorPanel,
     setIndicatorColor,
+    customScripts,
+    toggleCustomScript,
+    removeCustomScriptFromChart,
+    updateCustomScriptInputs,
+    updateCustomScriptResult,
+    toggleCustomScriptOverlay,
     indicatorsModalOpen,
     setIndicatorsModalOpen,
     profile,
@@ -81,6 +88,12 @@ export const IndicatorsModal: React.FC = () => {
   } = useChartStore();
   const { dir, locale, tx } = useLocale();
   const { add } = useToast();
+
+  const [selectedCustomId, setSelectedCustomId] = React.useState<string | null>(null);
+  const selectedCustomScript = React.useMemo(
+    () => customScripts.find((s) => s.id === selectedCustomId) ?? null,
+    [customScripts, selectedCustomId]
+  );
 
   const [search, setSearch] = React.useState("");
   const [draftById, setDraftById] = React.useState<
@@ -260,11 +273,10 @@ export const IndicatorsModal: React.FC = () => {
           result,
         });
       } else {
-        const res = await scriptEngine.run(
-          script.language === "js_wasm" ? "js_wasm" : "mersadscript",
-          script.source_code,
-          { candles, inputs: {} }
-        );
+        const lang = script.language === "js_wasm" ? "js_wasm" : "mersadscript";
+        const inputDefs = parseScriptInputDefs(lang, script.source_code);
+        const inputs = resolveScriptInputValues(inputDefs);
+        const res = await scriptEngine.run(lang, script.source_code, { candles, inputs });
         if (!res.ok || !res.result) {
           throw new Error(res.error || "Script execution error");
         }
@@ -272,6 +284,11 @@ export const IndicatorsModal: React.FC = () => {
           title: script.title,
           overlay: script.is_overlay,
           result: res.result,
+          source: script.source_code,
+          language: lang,
+          inputs,
+          inputDefs,
+          timestamps: candles.map((c) => c.time),
         });
       }
 
@@ -526,7 +543,10 @@ export const IndicatorsModal: React.FC = () => {
                             ? "border-accent/40 bg-accent/10"
                             : "border-transparent hover:border-border hover:bg-surface-2"
                         }`}
-                        onClick={() => setSelectedIndicator(def)}
+                        onClick={() => {
+                          setSelectedCustomId(null);
+                          setSelectedIndicator(def);
+                        }}
                       >
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2">
@@ -583,6 +603,7 @@ export const IndicatorsModal: React.FC = () => {
                               onClick={(e) => {
                                 e.stopPropagation();
                                 handleAddWithDraft(def);
+                                setSelectedCustomId(null);
                                 setSelectedIndicator(def);
                               }}
                               title={tx("إضافة", "Add")}
@@ -595,7 +616,51 @@ export const IndicatorsModal: React.FC = () => {
                       </div>
                     );
                   })}
-                  {filteredDefs.length === 0 && (
+                  {indicatorView === "on-chart" && customScripts.length > 0 && (
+                    <div className="pt-2 mt-2 border-t border-border/60 space-y-1">
+                      <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+                        {tx("سكربتات على الشارت", "Scripts on Chart")}
+                      </div>
+                      {customScripts.map((scr) => (
+                        <div
+                          key={scr.id}
+                          onClick={() => {
+                            setSelectedIndicator(null);
+                            setSelectedCustomId(scr.id);
+                          }}
+                          className={`flex items-center justify-between px-3 py-2 rounded border cursor-pointer ${
+                            selectedCustomId === scr.id
+                              ? "border-accent/40 bg-accent/10"
+                              : "border-transparent hover:border-border hover:bg-surface-2"
+                          }`}
+                        >
+                          <span className="text-sm font-medium text-accent truncate">{scr.title}</span>
+                          <div className="flex items-center gap-1">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleCustomScript(scr.id);
+                              }}
+                              className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
+                            >
+                              {scr.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeCustomScriptFromChart(scr.id);
+                                if (selectedCustomId === scr.id) setSelectedCustomId(null);
+                              }}
+                              className="w-7 h-7 rounded border border-accent bg-accent/15 text-accent flex items-center justify-center"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {filteredDefs.length === 0 && !(indicatorView === "on-chart" && customScripts.length > 0) && (
                     <div className="py-8 text-center text-xs text-muted">
                       {tx("لا توجد نتائج", "No matching indicators")}
                     </div>
@@ -646,11 +711,111 @@ export const IndicatorsModal: React.FC = () => {
 
           <div
             className={`${
-              selectedIndicator ? "flex flex-1 lg:flex-none lg:w-72" : "hidden lg:flex lg:w-72"
+              selectedIndicator || selectedCustomScript
+                ? "flex flex-1 lg:flex-none lg:w-72"
+                : "hidden lg:flex lg:w-72"
             } ${detailDir} border-border shrink-0 flex-col bg-surface-2`}
             aria-label="Indicator details"
           >
-            {selectedIndicator ? (
+            {selectedCustomScript && !selectedIndicator ? (
+              <div className="p-3 overflow-y-auto flex-1 space-y-3">
+                <div className="flex items-center justify-between pb-2 border-b border-border">
+                  <span className="text-xs font-semibold text-text truncate">
+                    {selectedCustomScript.title}
+                  </span>
+                  <button
+                    className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
+                    onClick={() => setSelectedCustomId(null)}
+                    title={tx("رجوع", "Back")}
+                  >
+                    <ChevronLeft className="w-3 h-3" />
+                  </button>
+                </div>
+                <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={selectedCustomScript.overlay}
+                    onChange={() => toggleCustomScriptOverlay(selectedCustomScript.id)}
+                  />
+                  <span>{tx("لوحة السعر", "Price panel")}</span>
+                </label>
+                {(selectedCustomScript.inputDefs ?? []).map((inp) => {
+                  const curVal = selectedCustomScript.inputs?.[inp.key] ?? inp.default;
+                  return (
+                    <div key={inp.key}>
+                      <label className="block text-xs text-text mb-1">{inp.label}</label>
+                      {typeof inp.default === "number" ? (
+                        <input
+                          type="number"
+                          min={inp.min}
+                          max={inp.max}
+                          value={Number(curVal)}
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            if (!Number.isNaN(n)) {
+                              updateCustomScriptInputs(selectedCustomScript.id, { [inp.key]: n });
+                            }
+                          }}
+                          className="w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-text"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={String(curVal)}
+                          onChange={(e) =>
+                            updateCustomScriptInputs(selectedCustomScript.id, { [inp.key]: e.target.value })
+                          }
+                          className="w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-text"
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+                {selectedCustomScript.source && selectedCustomScript.language && (
+                  <button
+                    onClick={async () => {
+                      try {
+                        const delayed = isDelayedSymbol(symbol);
+                        const candles = delayed
+                          ? (
+                              await fetchMarketOhlcv(
+                                symbol,
+                                timeframe,
+                                detectAssetClass(symbol) as NonCryptoAssetClass
+                              )
+                            ).map((c) => ({
+                              time: c.timestamp,
+                              open: c.open,
+                              high: c.high,
+                              low: c.low,
+                              close: c.close,
+                              volume: c.volume,
+                            }))
+                          : await fetchKlineChartPoints(symbol, timeframe, 300);
+                        const res = await scriptEngine.run(
+                          selectedCustomScript.language!,
+                          selectedCustomScript.source!,
+                          { candles, inputs: selectedCustomScript.inputs ?? {} }
+                        );
+                        if (res.ok && res.result) {
+                          updateCustomScriptResult(
+                            selectedCustomScript.id,
+                            res.result,
+                            candles.map((c) => c.time)
+                          );
+                          add({ title: tx("تم التحديث", "Script Updated"), type: "success", duration: 2000 });
+                        }
+                      } catch {
+                        // handled gracefully
+                      }
+                    }}
+                    className="w-full py-2 rounded bg-accent text-white text-xs font-medium"
+                  >
+                    {tx("إعادة التشغيل والتطبيق", "Re-run & Apply")}
+                  </button>
+                )}
+              </div>
+            ) : selectedIndicator ? (
               <>
                 <div className="p-3 border-b border-border bg-surface">
                   <div className="flex items-center justify-between mb-2">
@@ -743,10 +908,37 @@ export const IndicatorsModal: React.FC = () => {
                               value={String(val)}
                               onChange={(e) => setParam(e.target.value)}
                             />
+                          ) : p.type === "boolean" ? (
+                            <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
+                              <input
+                                type="checkbox"
+                                className="rounded border-border text-accent"
+                                checked={Boolean(val)}
+                                onChange={(e) => setParam(e.target.checked)}
+                              />
+                              <span>{getParamLabel(p, locale)}</span>
+                            </label>
                           ) : null}
                         </div>
                       );
                     })}
+                    {!selectedIndicator.params.some((p) => p.type === "color") &&
+                      activeInstance(selectedIndicator.id) && (
+                        <div>
+                          <label className="block text-xs text-text mb-1">
+                            {tx("لون المؤشر", "Indicator color")}
+                          </label>
+                          <input
+                            type="color"
+                            className="w-10 h-8 rounded border border-border bg-surface cursor-pointer"
+                            value={activeInstance(selectedIndicator.id)?.color || "#7c3aed"}
+                            onChange={(e) => {
+                              const inst = activeInstance(selectedIndicator.id);
+                              if (inst) setIndicatorColor(inst.id, e.target.value);
+                            }}
+                          />
+                        </div>
+                      )}
                     {(() => {
                       const inst = activeInstance(selectedIndicator.id);
                       const panelVal = inst ? inst.panel : getDraft(selectedIndicator).panel;

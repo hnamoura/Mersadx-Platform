@@ -31,6 +31,7 @@ export const AlertsModal: React.FC = () => {
   const [symbol, setSymbol] = React.useState(activeSymbol);
   const [condition, setCondition] = React.useState<AlertCondition>("priceAbove");
   const [value, setValue] = React.useState("");
+  const [repeat, setRepeat] = React.useState(false);
   const [editingId, setEditingId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -49,6 +50,7 @@ export const AlertsModal: React.FC = () => {
       setEditingId(null);
       setValue("");
       setCondition("priceAbove");
+      setRepeat(false);
     }
   }, [alertsModalOpen, editingId, prefillSymbol, activeSymbol]);
 
@@ -60,6 +62,7 @@ export const AlertsModal: React.FC = () => {
       symbol: symbol.trim().toUpperCase(),
       condition,
       value: num,
+      repeat,
       active: true,
     };
     if (editingId) {
@@ -71,12 +74,14 @@ export const AlertsModal: React.FC = () => {
     setSymbol(activeSymbol);
     setValue("");
     setCondition("priceAbove");
+    setRepeat(false);
   };
 
   const handleEdit = (a: Alert) => {
     setSymbol(a.symbol);
     setCondition(a.condition);
     setValue(String(a.value));
+    setRepeat(Boolean(a.repeat));
     setEditingId(a.id);
     setAlertsModalOpen(true);
   };
@@ -149,6 +154,14 @@ export const AlertsModal: React.FC = () => {
                 </button>
               </div>
             </div>
+            <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={repeat}
+                onChange={(e) => setRepeat(e.target.checked)}
+              />
+              <span>{tx("تكرار التنبيه عند تحقق الشرط مجدداً", "Repeat alert every time condition crosses")}</span>
+            </label>
           </form>
 
           {alerts.length === 0 ? (
@@ -188,6 +201,12 @@ export const AlertsModal: React.FC = () => {
                       <div className="flex items-center gap-1 text-xs text-muted">
                         <span>{CONDITION_LABELS[a.condition][locale]}</span>
                         <span className="font-mono">{a.value}</span>
+                        {a.timeframe && <span className="font-mono">({a.timeframe})</span>}
+                        {a.repeat && (
+                          <span className="text-[10px] px-1 rounded bg-surface-2 border border-border text-accent">
+                            {tx("متكرر", "Repeat")}
+                          </span>
+                        )}
                         <span>·</span>
                         <span>{isActive ? tx("فعال", "Active") : tx("معطل", "Paused")}</span>
                       </div>

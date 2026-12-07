@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { scriptEngine, type ScriptLanguage } from "@/lib/scripting/engine";
+import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import type { Candle } from "@/lib/scripting/mersadscript/evaluator";
 import {
   X,
@@ -74,6 +75,17 @@ interface ScriptEditorProps {
     title: string;
     overlay: boolean;
     result: any;
+    source?: string;
+    language?: ScriptLanguage;
+    inputs?: Record<string, number | string | boolean>;
+    inputDefs?: Array<{
+      key: string;
+      label: string;
+      default: number | string | boolean;
+      min?: number;
+      max?: number;
+    }>;
+    timestamps?: number[];
   }) => void;
 }
 
@@ -96,6 +108,16 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   const [consoleOpen, setConsoleOpen] = React.useState(true);
   const [consoleLogs, setConsoleLogs] = React.useState<string[]>([]);
   const [candles, setCandles] = React.useState<Candle[]>([]);
+  const [inputOverrides, setInputOverrides] = React.useState<Record<string, number | string | boolean>>({});
+
+  const parsedInputDefs = React.useMemo(
+    () => parseScriptInputDefs(language, source),
+    [language, source]
+  );
+  const resolvedInputs = React.useMemo(
+    () => resolveScriptInputValues(parsedInputDefs, inputOverrides),
+    [parsedInputDefs, inputOverrides]
+  );
 
   const [aiPrompt, setAiPrompt] = React.useState("");
   const [aiGenerating, setAiGenerating] = React.useState(false);
@@ -206,7 +228,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
       }
       const res = await scriptEngine.run(language, source, {
         candles: runCandles,
-        inputs: {},
+        inputs: resolvedInputs,
       });
       setEvalTime(res.evalTimeMs);
       if (res.ok && res.result) {
@@ -402,7 +424,16 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
 
   const handleAddToChart = () => {
     if (!result) return;
-    onAddToChart?.({ title, overlay: isOverlay, result });
+    onAddToChart?.({
+      title,
+      overlay: isOverlay,
+      result,
+      source,
+      language,
+      inputs: resolvedInputs,
+      inputDefs: parsedInputDefs,
+      timestamps: candles.map((c) => c.time),
+    });
     onClose();
   };
 
@@ -597,6 +628,54 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
             >
               <div ref={editorContainerRef} className="h-full w-full text-sm" dir="ltr" />
             </div>
+
+            {parsedInputDefs.length > 0 && (
+              <div className="px-3 py-2 border-t border-border bg-surface-2/80 flex flex-wrap items-center gap-3 text-xs">
+                <span className="text-[11px] font-semibold text-muted">
+                  {tx("المدخلات:", "Inputs:")}
+                </span>
+                {parsedInputDefs.map((inp) => {
+                  const val = resolvedInputs[inp.key] ?? inp.default;
+                  return (
+                    <label key={inp.key} className="flex items-center gap-1.5 text-text">
+                      <span className="text-muted">{inp.label}</span>
+                      {typeof inp.default === "boolean" ? (
+                        <input
+                          type="checkbox"
+                          checked={Boolean(val)}
+                          onChange={(e) =>
+                            setInputOverrides((prev) => ({ ...prev, [inp.key]: e.target.checked }))
+                          }
+                        />
+                      ) : typeof inp.default === "number" ? (
+                        <input
+                          type="number"
+                          min={inp.min}
+                          max={inp.max}
+                          value={Number(val)}
+                          onChange={(e) => {
+                            const n = Number(e.target.value);
+                            if (!Number.isNaN(n)) {
+                              setInputOverrides((prev) => ({ ...prev, [inp.key]: n }));
+                            }
+                          }}
+                          className="w-16 px-1.5 py-0.5 rounded border border-border bg-surface font-mono text-xs text-text outline-none focus:border-accent"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={String(val)}
+                          onChange={(e) =>
+                            setInputOverrides((prev) => ({ ...prev, [inp.key]: e.target.value }))
+                          }
+                          className="w-24 px-1.5 py-0.5 rounded border border-border bg-surface text-xs text-text outline-none focus:border-accent"
+                        />
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            )}
 
             {error && (
               <div className="p-3 bg-down/10 border-t border-down/30">
