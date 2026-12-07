@@ -26,10 +26,16 @@ export default function MarketsPage() {
   const router = useRouter();
   const { setSymbol, theme, setTheme } = useChartStore();
   const { locale, setLocale, tx } = useLocale();
-  const { tickers, isLoading } = useBinanceTickers();
+  const { tickers, isLoading, dataUpdatedAt } = useBinanceTickers();
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
   const [category, setCategory] = React.useState<Category>("all");
   const [search, setSearch] = React.useState("");
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+
+  React.useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
 
   const isCrypto = activeClass === "crypto";
 
@@ -40,6 +46,9 @@ export default function MarketsPage() {
     refetchInterval: 60000,
     retry: 1,
   });
+
+  const lastUpdatedAt = isCrypto ? dataUpdatedAt : quotesQuery.dataUpdatedAt;
+  const secsAgo = lastUpdatedAt ? Math.max(0, Math.floor((nowMs - lastUpdatedAt) / 1000)) : null;
 
   const openInChart = (symbol: string) => {
     setSymbol(symbol);
@@ -160,7 +169,7 @@ export default function MarketsPage() {
       </div>
 
       {/* Mobile category filter chips */}
-      <div className="flex md:hidden gap-1 px-3 py-1.5 overflow-x-auto border-b border-border bg-surface-2 shrink-0">
+      <div className="flex md:hidden items-center gap-1 px-3 py-1.5 overflow-x-auto border-b border-border bg-surface-2 shrink-0">
         {Object.entries(CATEGORY_LABELS).map(([key, label]) => {
           const active = category === key;
           return (
@@ -177,6 +186,11 @@ export default function MarketsPage() {
             </button>
           );
         })}
+        {secsAgo !== null && (
+          <span className="ms-auto whitespace-nowrap px-1.5 text-[10px] font-mono text-muted">
+            {tx(`${secsAgo}ث`, `${secsAgo}s ago`)}
+          </span>
+        )}
       </div>
 
       <div className="flex-1 flex overflow-hidden">
@@ -202,11 +216,16 @@ export default function MarketsPage() {
               );
             })}
           </div>
-          <div className="mt-6 p-2.5 rounded border border-border bg-surface text-xs text-muted">
-            <p className="mb-1">{tx("إجمالي الرموز", "Total Pairs")}</p>
+          <div className="mt-6 p-2.5 rounded border border-border bg-surface text-xs text-muted space-y-1">
+            <p>{tx("إجمالي الرموز", "Total Pairs")}</p>
             <p className="font-medium text-text font-mono">
               {isCrypto ? sorted.length : quotes.length}
             </p>
+            {secsAgo !== null && (
+              <p className="text-[11px] font-mono text-muted">
+                {tx(`محدّث منذ ${secsAgo}ث`, `Updated ${secsAgo}s ago`)}
+              </p>
+            )}
           </div>
         </aside>
 

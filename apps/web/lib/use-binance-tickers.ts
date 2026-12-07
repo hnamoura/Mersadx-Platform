@@ -119,6 +119,7 @@ export function useBinanceTickers() {
     data: restData = [],
     isLoading,
     error,
+    dataUpdatedAt,
   } = useQuery({
     queryKey: TICKER_QUERY_KEY,
     queryFn: async () => {
@@ -157,5 +158,6 @@ export function useBinanceTickers() {
     tickers,
     isLoading,
     error,
+    dataUpdatedAt,
   };
 }

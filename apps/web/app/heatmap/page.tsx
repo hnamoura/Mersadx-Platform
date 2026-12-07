@@ -13,6 +13,35 @@ const COLOR_UP = "#22c55e";
 const COLOR_DOWN = "#ef4444";
 const SCALE = 8;
 
+type SectorKey = "all" | "l1" | "defi" | "ai" | "meme";
+
+const SECTOR_OPTIONS: { key: SectorKey; ar: string; en: string }[] = [
+  { key: "all", ar: "الكل", en: "All" },
+  { key: "l1", ar: "الطبقة الأولى L1", en: "Layer 1" },
+  { key: "defi", ar: "تمويل لا مركزي DeFi", en: "DeFi" },
+  { key: "ai", ar: "الذكاء الاصطناعي AI", en: "AI" },
+  { key: "meme", ar: "عملات الميم Meme", en: "Meme" },
+];
+
+const SECTOR_SYMBOLS: Record<Exclude<SectorKey, "all">, Set<string>> = {
+  l1: new Set([
+    "BTC", "ETH", "SOL", "BNB", "ADA", "AVAX", "TRX", "TON", "DOT",
+    "NEAR", "SUI", "APT", "ATOM", "ALGO", "SEI", "INJ", "KAS", "FTM", "XRP",
+  ]),
+  defi: new Set([
+    "UNI", "AAVE", "LINK", "MKR", "LDO", "CRV", "SNX", "COMP", "DYDX",
+    "GMX", "PENDLE", "JUP", "RUNE", "CAKE", "SUSHI", "1INCH", "ENA",
+  ]),
+  ai: new Set([
+    "TAO", "FET", "RENDER", "RNDR", "NEAR", "WLD", "ARKM", "AKT",
+    "GRT", "THETA", "IO", "PHB", "NFP",
+  ]),
+  meme: new Set([
+    "DOGE", "SHIB", "PEPE", "WIF", "BONK", "FLOKI", "BOME", "MEME",
+    "TURBO", "PEOPLE", "NEIRO", "POPCAT", "NOT",
+  ]),
+};
+
 function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace("#", "");
   return [
@@ -92,21 +121,35 @@ function layoutTreemap(
 
 export default function HeatmapPage() {
   const router = useRouter();
-  const { tickers, isLoading } = useBinanceTickers();
+  const { tickers, isLoading, dataUpdatedAt } = useBinanceTickers();
   const { theme, setTheme } = useChartStore();
   const { locale, setLocale, tx } = useLocale();
   const [topN, setTopN] = React.useState<50 | 100 | 200>(50);
+  const [sector, setSector] = React.useState<SectorKey>("all");
   const [hovered, setHovered] = React.useState<TreeRect | null>(null);
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+
+  React.useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const secsAgo = dataUpdatedAt ? Math.max(0, Math.floor((nowMs - dataUpdatedAt) / 1000)) : null;
 
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const rectsRef = React.useRef<TreeRect[]>([]);
 
   const topTickers = React.useMemo(() => {
     return [...tickers]
-      .filter((t) => t.quoteVolume > 0)
+      .filter((t) => {
+        if (t.quoteVolume <= 0) return false;
+        if (sector === "all") return true;
+        const base = t.symbol.replace(/USDT$/, "");
+        return SECTOR_SYMBOLS[sector].has(base);
+      })
       .sort((a, b) => b.quoteVolume - a.quoteVolume)
       .slice(0, topN);
-  }, [tickers, topN]);
+  }, [tickers, topN, sector]);
 
   React.useEffect(() => {
     const canvas = canvasRef.current;
@@ -234,6 +277,28 @@ export default function HeatmapPage() {
           </button>
         </div>
       </header>
+
+      <div className="flex items-center gap-1.5 px-4 py-1.5 border-b border-border bg-surface-2/60 overflow-x-auto shrink-0">
+        {SECTOR_OPTIONS.map((opt) => (
+          <button
+            key={opt.key}
+            type="button"
+            onClick={() => setSector(opt.key)}
+            className={`whitespace-nowrap px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+              sector === opt.key
+                ? "bg-accent text-white"
+                : "bg-surface border border-border text-muted hover:text-text"
+            }`}
+          >
+            {locale === "ar" ? opt.ar : opt.en}
+          </button>
+        ))}
+        {secsAgo !== null && (
+          <span className="ms-auto text-[11px] font-mono text-muted whitespace-nowrap">
+            {tx(`محدّث منذ ${secsAgo}ث`, `Updated ${secsAgo}s ago`)}
+          </span>
+        )}
+      </div>
 
       <div className="flex-1 flex overflow-hidden">
         <main className="flex-1 min-w-0 bg-surface relative">

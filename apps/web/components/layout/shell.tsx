@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useChartStore, type AlertCondition, type AISchool } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
+import type { TickerView } from "@mersadx/shared";
 import { IndicatorsModal } from "@/components/indicators/IndicatorsModal";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
 import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
@@ -39,6 +40,8 @@ import {
   EyeOff,
   Trash2,
   Unlock,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
@@ -113,6 +116,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     setShortcutsModalOpen,
     replayMode,
     setReplayMode,
+    scriptEditorOpen,
+    setScriptEditorOpen,
+    setScriptToEdit,
     undo,
     redo,
     canUndo,
@@ -121,8 +127,6 @@ export const TopBar: React.FC<TopBarProps> = ({
   } = useChartStore();
   const { locale, setLocale, tx } = useLocale();
   const router = useRouter();
-
-  const [scriptEditorOpen, setScriptEditorOpen] = React.useState(false);
 
   const isAdmin = profile?.role === "admin";
   const activeAlertsCount = alerts.filter((a) => a.active).length;
@@ -136,7 +140,10 @@ export const TopBar: React.FC<TopBarProps> = ({
       <SymbolSearchModal />
       <ScriptEditor
         open={scriptEditorOpen}
-        onClose={() => setScriptEditorOpen(false)}
+        onClose={() => {
+          setScriptEditorOpen(false);
+          setScriptToEdit(null);
+        }}
         onAddToChart={(payload) => addCustomScriptToChart(payload)}
       />
       <AuthModal
@@ -513,9 +520,63 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const { tickers } = useBinanceTickers();
   const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai" | "objects">("watchlist");
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
+  const [detailsOpen, setDetailsOpen] = React.useState(true);
+  const [futuresInfo, setFuturesInfo] = React.useState<{
+    fundingRate: number | null;
+    openInterest: number | null;
+  } | null>(null);
   const [delayedQuotesMap, setDelayedQuotesMap] = React.useState<
     Record<string, { lastPrice: number; priceChangePercent: number }>
   >({});
+
+  React.useEffect(() => {
+    if (isDelayedSymbol(activeSymbol) || !activeSymbol) {
+      setFuturesInfo(null);
+      return;
+    }
+    const ctrl = new AbortController();
+    let active = true;
+    setFuturesInfo(null);
+    (async () => {
+      try {
+        const [premRes, oiRes] = await Promise.all([
+          fetch(
+            `https://fapi.binance.com/fapi/v1/premiumIndex?symbol=${encodeURIComponent(activeSymbol)}`,
+            { signal: ctrl.signal }
+          ).catch(() => null),
+          fetch(
+            `https://fapi.binance.com/fapi/v1/openInterest?symbol=${encodeURIComponent(activeSymbol)}`,
+            { signal: ctrl.signal }
+          ).catch(() => null),
+        ]);
+        let fundingRate: number | null = null;
+        let openInterest: number | null = null;
+        if (premRes && premRes.ok) {
+          const d = await premRes.json().catch(() => null);
+          if (d && d.lastFundingRate !== undefined) {
+            const val = Number(d.lastFundingRate);
+            if (Number.isFinite(val)) fundingRate = val;
+          }
+        }
+        if (oiRes && oiRes.ok) {
+          const d = await oiRes.json().catch(() => null);
+          if (d && d.openInterest !== undefined) {
+            const val = Number(d.openInterest);
+            if (Number.isFinite(val)) openInterest = val;
+          }
+        }
+        if (active && (fundingRate !== null || openInterest !== null)) {
+          setFuturesInfo({ fundingRate, openInterest });
+        }
+      } catch {
+        // non-perpetual or aborted
+      }
+    })();
+    return () => {
+      active = false;
+      ctrl.abort();
+    };
+  }, [activeSymbol]);
 
   React.useEffect(() => {
     const delayedClasses = Array.from(
@@ -560,6 +621,13 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     }
     return m;
   }, [tickers, delayedQuotesMap]);
+
+  const fullTickerMap = React.useMemo(() => {
+    const m = new Map<string, TickerView>();
+    for (const t of tickers) m.set(t.symbol, t);
+    return m;
+  }, [tickers]);
+  const activeFullTicker = fullTickerMap.get(activeSymbol);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (tab !== "watchlist" || watchlist.length === 0) return;
@@ -718,6 +786,95 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               );
             })}
           </div>
+          {activeFullTicker && (
+            <div className="mt-2 pt-2 border-t border-border shrink-0 text-xs">
+              <button
+                type="button"
+                onClick={() => setDetailsOpen((p) => !p)}
+                className="w-full flex items-center justify-between px-1 py-1 text-muted hover:text-text"
+              >
+                <span className="font-semibold text-[11px] font-mono text-text">
+                  {activeSymbol} · {tx("تفاصيل الرمز", "Details")}
+                </span>
+                {detailsOpen ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                )}
+              </button>
+              {detailsOpen && (
+                <div className="mt-1 p-2 rounded border border-border bg-surface-2/60 space-y-2 text-[11px]">
+                  <div>
+                    <div className="flex justify-between font-mono text-[10px] text-muted mb-1">
+                      <span>
+                        L: {activeFullTicker.lowPrice.toFixed(activeFullTicker.lowPrice >= 1 ? 2 : 5)}
+                      </span>
+                      <span>
+                        H: {activeFullTicker.highPrice.toFixed(activeFullTicker.highPrice >= 1 ? 2 : 5)}
+                      </span>
+                    </div>
+                    <div className="h-1.5 rounded-full bg-surface border border-border overflow-hidden relative">
+                      <div
+                        className="h-full bg-accent rounded-full"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            Math.max(
+                              4,
+                              ((activeFullTicker.lastPrice - activeFullTicker.lowPrice) /
+                                Math.max(
+                                  1e-9,
+                                  activeFullTicker.highPrice - activeFullTicker.lowPrice
+                                )) *
+                                100
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-muted">{tx("حجم 24س", "24h Vol")}</span>
+                    <span className="font-mono text-text">
+                      $
+                      {activeFullTicker.quoteVolume >= 1e9
+                        ? `${(activeFullTicker.quoteVolume / 1e9).toFixed(2)}B`
+                        : activeFullTicker.quoteVolume >= 1e6
+                        ? `${(activeFullTicker.quoteVolume / 1e6).toFixed(1)}M`
+                        : activeFullTicker.quoteVolume.toLocaleString(undefined, {
+                            maximumFractionDigits: 0,
+                          })}
+                    </span>
+                  </div>
+                  {futuresInfo?.fundingRate !== null && futuresInfo?.fundingRate !== undefined && (
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-muted">{tx("التمويل", "Funding")}</span>
+                      <span
+                        className={`font-mono ${
+                          futuresInfo.fundingRate >= 0 ? "text-up" : "text-down"
+                        }`}
+                      >
+                        {futuresInfo.fundingRate >= 0 ? "+" : ""}
+                        {(futuresInfo.fundingRate * 100).toFixed(4)}%
+                      </span>
+                    </div>
+                  )}
+                  {futuresInfo?.openInterest !== null && futuresInfo?.openInterest !== undefined && (
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-muted">{tx("العقود المفتوحة", "Open Interest")}</span>
+                      <span className="font-mono text-text">
+                        {futuresInfo.openInterest >= 1e6
+                          ? `${(futuresInfo.openInterest / 1e6).toFixed(2)}M`
+                          : futuresInfo.openInterest.toLocaleString(undefined, {
+                              maximumFractionDigits: 1,
+                            })}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
 
@@ -941,7 +1098,10 @@ export const Footer: React.FC = () => {
           {symbol} ({timeframe})
         </span>
         {countdown && (
-          <span className="hidden md:inline font-mono text-[11px] text-accent" title={tx("إغلاق الشمعة", "Bar close")}>
+          <span
+            className="font-mono text-[10px] sm:text-[11px] text-accent"
+            title={tx("إغلاق الشمعة", "Bar close")}
+          >
             ⏱ {countdown}
           </span>
         )}

@@ -11,6 +11,7 @@ import {
   saveDefaultWorkspace,
   type Profile,
   type AIAnalysis,
+  type Script,
 } from "@/lib/supabase";
 import { LocaleContext } from "@/lib/locale";
 import type { EvalResult } from "@/lib/scripting/mersadscript/evaluator";
@@ -187,6 +188,10 @@ export interface ChartState {
   setGridVisible: (visible: boolean) => void;
   priceScaleMode: PriceScaleMode;
   setPriceScaleMode: (mode: PriceScaleMode) => void;
+  candleUpColor: string | null;
+  candleDownColor: string | null;
+  setCandleColors: (up: string | null, down: string | null) => void;
+  resetCandleColors: () => void;
 
   // indicators
   indicatorDefs: IndicatorDef[];
@@ -226,6 +231,7 @@ export interface ChartState {
   selectedDrawingId: string | null;
   setSelectedDrawingId: (id: string | null) => void;
   addDrawing: (drawing: Drawing) => void;
+  cloneDrawing: (id: string) => string | null;
   updateDrawing: (id: string, partial: Partial<Drawing>) => void;
   removeDrawing: (id: string) => void;
   toggleDrawing: (id: string) => void;
@@ -266,6 +272,10 @@ export interface ChartState {
   setAuthModalOpen: (open: boolean) => void;
   shortcutsModalOpen: boolean;
   setShortcutsModalOpen: (open: boolean) => void;
+  scriptEditorOpen: boolean;
+  setScriptEditorOpen: (open: boolean) => void;
+  scriptToEdit: Script | null;
+  setScriptToEdit: (script: Script | null) => void;
   indicatorView: IndicatorView;
   setIndicatorView: (view: IndicatorView) => void;
   indicatorSource: IndicatorSource;
@@ -375,6 +385,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [legendVisible, setLegendVisible] = React.useState(true);
   const [gridVisible, setGridVisible] = React.useState(true);
   const [priceScaleMode, setPriceScaleMode] = React.useState<PriceScaleMode>("normal");
+  const [candleUpColor, setCandleUpColor] = React.useState<string | null>(null);
+  const [candleDownColor, setCandleDownColor] = React.useState<string | null>(null);
   const [customScripts, setCustomScripts] = React.useState<CustomChartScript[]>([]);
 
   // drawings
@@ -429,6 +441,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [symbolSearchOpen, setSymbolSearchOpenState] = React.useState(false);
   const [authModalOpen, setAuthModalOpenState] = React.useState(false);
   const [shortcutsModalOpen, setShortcutsModalOpenState] = React.useState(false);
+  const [scriptEditorOpen, setScriptEditorOpenState] = React.useState(false);
+  const [scriptToEdit, setScriptToEdit] = React.useState<Script | null>(null);
   const [indicatorView, setIndicatorViewState] = React.useState<IndicatorView>("all");
   const [indicatorSource, setIndicatorSourceState] = React.useState<IndicatorSource>("built-in");
   const [indicatorCategory, setIndicatorCategoryState] = React.useState<IndicatorCategory | null>(null);
@@ -469,6 +483,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (p.replaySpeed === 1 || p.replaySpeed === 2 || p.replaySpeed === 5) {
           setReplaySpeed(p.replaySpeed);
         }
+        if (typeof p.candleUpColor === "string") setCandleUpColor(p.candleUpColor);
+        if (typeof p.candleDownColor === "string") setCandleDownColor(p.candleDownColor);
       }
     } catch {
       // ignore
@@ -557,12 +573,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       localStorage.setItem(
         "mersadx:prefs",
-        JSON.stringify({ gridVisible, legendVisible, priceScaleMode, replaySpeed })
+        JSON.stringify({
+          gridVisible,
+          legendVisible,
+          priceScaleMode,
+          replaySpeed,
+          candleUpColor,
+          candleDownColor,
+        })
       );
     } catch {
       // ignore
     }
-  }, [gridVisible, legendVisible, priceScaleMode, replaySpeed]);
+  }, [gridVisible, legendVisible, priceScaleMode, replaySpeed, candleUpColor, candleDownColor]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -821,6 +844,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setGridVisible,
       priceScaleMode,
       setPriceScaleMode,
+      candleUpColor,
+      candleDownColor,
+      setCandleColors: (up, down) => {
+        setCandleUpColor(up);
+        setCandleDownColor(down);
+      },
+      resetCandleColors: () => {
+        setCandleUpColor(null);
+        setCandleDownColor(null);
+      },
       activeIndicators,
       favoriteIndicatorIds,
       toggleFavoriteIndicator: (defId: string) => {
@@ -956,6 +989,50 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             },
           });
         }
+      },
+      cloneDrawing: (id) => {
+        const target = drawings.find((d) => d.id === id);
+        if (!target) return null;
+        const cloneId =
+          typeof crypto !== "undefined" && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `draw-${Date.now()}`;
+        const clonedPoints: Drawing["points"] = Array.isArray(target.points)
+          ? typeof target.points[0] === "number"
+            ? (target.points as number[]).map((n) => Number((n * 1.005).toPrecision(8)))
+            : (target.points as { timestamp: number; value: number; dataIndex?: number }[]).map(
+                (pt) => ({ ...pt, value: Number((pt.value * 1.005).toPrecision(8)) })
+              )
+          : [];
+        const cloned: Drawing = {
+          ...target,
+          id: cloneId,
+          points: clonedPoints,
+          locked: false,
+        };
+        setUndoStack((prev) => [...prev, drawings]);
+        setRedoStack([]);
+        setDrawings((prev) => [...prev, cloned]);
+        setSelectedDrawingId(cloneId);
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void supabase.from("drawings").upsert({
+            id: cloned.id,
+            user_id: profile.id,
+            symbol,
+            timeframe,
+            overlay_type: cloned.tool,
+            points_json: cloned.points,
+            styles_json: {
+              color: cloned.color,
+              visible: cloned.visible,
+              locked: false,
+              label: cloned.label,
+              lineWidth: cloned.lineWidth,
+            },
+          });
+        }
+        return cloneId;
       },
       updateDrawing: (id, partial) => {
         let mergedStyles: Record<string, any> | null = null;
@@ -1350,6 +1427,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setAuthModalOpen: setAuthModalOpenState,
       shortcutsModalOpen,
       setShortcutsModalOpen: setShortcutsModalOpenState,
+      scriptEditorOpen,
+      setScriptEditorOpen: setScriptEditorOpenState,
+      scriptToEdit,
+      setScriptToEdit,
       indicatorView,
       setIndicatorView: setIndicatorViewState,
       indicatorSource,
@@ -1374,6 +1455,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       activeIndicators,
       favoriteIndicatorIds,
       legendVisible,
+      candleUpColor,
+      candleDownColor,
       customScripts,
       drawings,
       drawingsVisible,
@@ -1396,6 +1479,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       symbolSearchOpen,
       authModalOpen,
       shortcutsModalOpen,
+      scriptEditorOpen,
+      scriptToEdit,
       prefillSymbol,
       profile,
       authLoading,

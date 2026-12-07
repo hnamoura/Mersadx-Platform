@@ -91,7 +91,8 @@ interface ScriptEditorProps {
 
 export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps) {
   const { add } = useToast();
-  const { symbol, timeframe, theme, profile, setAuthModalOpen } = useChartStore();
+  const { symbol, timeframe, theme, profile, setAuthModalOpen, scriptToEdit, setScriptToEdit } =
+    useChartStore();
   const { locale, tx } = useLocale();
 
   const [language, setLanguage] = React.useState<ScriptLanguage>("mersadscript");
@@ -201,6 +202,21 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   React.useEffect(() => {
     if (open) void loadMyScripts();
   }, [open, loadMyScripts]);
+
+  React.useEffect(() => {
+    if (!open || !scriptToEdit) return;
+    const lang: ScriptLanguage =
+      scriptToEdit.language === "js_wasm" ? "js_wasm" : "mersadscript";
+    setEditingScriptId(scriptToEdit.id);
+    setTitle(scriptToEdit.title);
+    setLanguage(lang);
+    setSource(scriptToEdit.source_code);
+    setIsOverlay(scriptToEdit.is_overlay);
+    setError(null);
+    setResult(null);
+    setInputOverrides({});
+    setScriptToEdit(null);
+  }, [open, scriptToEdit, setScriptToEdit]);
 
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();

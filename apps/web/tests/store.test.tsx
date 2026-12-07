@@ -64,6 +64,15 @@ function Consumer() {
       <button data-testid="switch-eth" onClick={() => store.setSymbol("ETHUSDT")} />
       <button data-testid="switch-btc" onClick={() => store.setSymbol("BTCUSDT")} />
       <span data-testid="drawings-count">{store.drawings.length}</span>
+      <button
+        data-testid="set-candle-colors"
+        onClick={() => store.setCandleColors("#00ff88", "#ff0055")}
+      />
+      <button data-testid="reset-candle-colors" onClick={() => store.resetCandleColors()} />
+      <span data-testid="candle-up">{store.candleUpColor ?? "default"}</span>
+      <span data-testid="candle-down">{store.candleDownColor ?? "default"}</span>
+      <button data-testid="open-script-editor" onClick={() => store.setScriptEditorOpen(true)} />
+      <span data-testid="script-editor-open">{String(store.scriptEditorOpen)}</span>
     </div>
   );
 }
@@ -197,5 +206,33 @@ describe("ChartStore", () => {
 
     fireEvent.click(getByTestId("switch-btc"));
     expect(getByTestId("drawings-count").textContent).toBe("1");
+  });
+
+  it("persists and resets custom candle colors and opens script editor", () => {
+    const storeMap: Record<string, string> = {};
+    localStorageMock.getItem.mockImplementation((k: string) => storeMap[k] ?? null);
+    localStorageMock.setItem.mockImplementation((k: string, v: string) => {
+      storeMap[k] = v;
+    });
+
+    const { getByTestId } = render(
+      <TestWrapper>
+        <Consumer />
+      </TestWrapper>
+    );
+
+    expect(getByTestId("candle-up").textContent).toBe("default");
+    fireEvent.click(getByTestId("set-candle-colors"));
+    expect(getByTestId("candle-up").textContent).toBe("#00ff88");
+    expect(getByTestId("candle-down").textContent).toBe("#ff0055");
+    expect(JSON.parse(storeMap["mersadx:prefs"]).candleUpColor).toBe("#00ff88");
+
+    fireEvent.click(getByTestId("reset-candle-colors"));
+    expect(getByTestId("candle-up").textContent).toBe("default");
+    expect(getByTestId("candle-down").textContent).toBe("default");
+
+    expect(getByTestId("script-editor-open").textContent).toBe("false");
+    fireEvent.click(getByTestId("open-script-editor"));
+    expect(getByTestId("script-editor-open").textContent).toBe("true");
   });
 });

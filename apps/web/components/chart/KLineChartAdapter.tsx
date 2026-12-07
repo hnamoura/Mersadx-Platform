@@ -102,6 +102,7 @@ function toChartData(klines: Kline[]) {
     low: k.low,
     close: k.close,
     volume: k.volume,
+    ...(k.takerBuyBaseVolume !== undefined ? { takerBuyBaseVolume: k.takerBuyBaseVolume } : {}),
   }));
 }
 
@@ -168,7 +169,9 @@ function buildChartStyles(
   chartType: ChartType,
   theme: "dark" | "light",
   legendVisible: boolean,
-  gridVisible: boolean
+  gridVisible: boolean,
+  candleUpColor?: string | null,
+  candleDownColor?: string | null
 ) {
   const isDark = theme === "dark";
   const textColor = isDark ? "#8a8a90" : "#52525b";
@@ -177,8 +180,8 @@ function buildChartStyles(
   const bgSurface = isDark ? "#131315" : "#ffffff";
   const bgSurface2 = isDark ? "#1c1c1f" : "#f4f4f5";
   const accentColor = isDark ? "#7c3aed" : "#6d28d9";
-  const upColor = isDark ? "#22c55e" : "#15803d";
-  const downColor = isDark ? "#ef4444" : "#b91c1c";
+  const upColor = candleUpColor || (isDark ? "#22c55e" : "#15803d");
+  const downColor = candleDownColor || (isDark ? "#ef4444" : "#b91c1c");
 
   return {
     grid: {
@@ -341,6 +344,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     legendVisible,
     gridVisible,
     priceScaleMode,
+    candleUpColor,
+    candleDownColor,
     activeIndicators,
     indicatorDefs,
     customScripts,
@@ -355,8 +360,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     setDrawingsVisible,
     selectedTool,
     setSelectedTool,
+    selectedDrawingId,
     setSelectedDrawingId,
     addDrawing,
+    cloneDrawing,
     updateDrawing,
     magnetEnabled,
     replayMode,
@@ -364,6 +371,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     chartActionsRef,
   } = useChartStore();
   const { locale, tx } = useLocale();
+  const localeRef = React.useRef(locale);
+  localeRef.current = locale;
   const { add: addToast } = useToast();
   const [contextMenu, setContextMenu] = React.useState<{ x: number; y: number } | null>(null);
   const isMatchingPrimary = isPrimary || symbol === storeSymbol;
@@ -426,7 +435,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             position: "right",
           },
         },
-        styles: buildChartStyles(chartType, theme, legendVisible, gridVisible) as any,
+        styles: buildChartStyles(
+          chartType,
+          theme,
+          legendVisible,
+          gridVisible,
+          candleUpColor,
+          candleDownColor
+        ) as any,
       });
       if (!chart) return;
 
@@ -611,6 +627,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     low: haTick.low,
                     close: haTick.close,
                     volume: haTick.volume,
+                    takerBuyBaseVolume: rawBar.takerBuyBaseVolume,
                   });
                 }
                 return;
@@ -622,6 +639,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 low: rawBar.low,
                 close: rawBar.close,
                 volume: rawBar.volume,
+                takerBuyBaseVolume: rawBar.takerBuyBaseVolume,
               });
             },
             (status) => {
@@ -740,12 +758,21 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     });
   }, [chartType, replayMode, replayVisibleCount, delayed]);
 
-  // Update chart styles when chartType, theme, legendVisible, or gridVisible changes
+  // Update chart styles when chartType, theme, legendVisible, gridVisible, or candle colors change
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    chart.setStyles(buildChartStyles(chartType, theme, legendVisible, gridVisible) as any);
-  }, [chartType, theme, legendVisible, gridVisible, chartReadyTick]);
+    chart.setStyles(
+      buildChartStyles(
+        chartType,
+        theme,
+        legendVisible,
+        gridVisible,
+        candleUpColor,
+        candleDownColor
+      ) as any
+    );
+  }, [chartType, theme, legendVisible, gridVisible, candleUpColor, candleDownColor, chartReadyTick]);
 
   // Sync active indicators onto the chart (recreate cleanly when panel or select params change)
   React.useEffect(() => {
@@ -779,9 +806,16 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
       const styles = inst.color
         ? {
-            lines: Array.from({ length: 4 }, () => ({ color: inst.color })),
+            lines: [{ color: inst.color }],
             bars: [{ upColor: inst.color, downColor: inst.color, noChangeColor: inst.color }],
-            circles: [{ color: inst.color }],
+            circles: [
+              {
+                color: inst.color,
+                upColor: inst.color,
+                downColor: inst.color,
+                noChangeColor: inst.color,
+              },
+            ],
           }
         : undefined;
 
@@ -1073,6 +1107,21 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           }
         },
       });
+      if (
+        d.label &&
+        d.label.trim() &&
+        !["text", "rectangle", "elliott-wave", "price-range", "long-short"].includes(d.tool)
+      ) {
+        chart.createOverlay({
+          id: `${d.id}-lbl`,
+          name: "mxTextBadge",
+          groupId: "user-drawings",
+          lock: true,
+          points: [d.points[0] as { timestamp: number; value: number }],
+          extendData: d.label.trim(),
+          styles: { line: { color: d.color || "#7c3aed" } },
+        });
+      }
     }
   }, [drawings, drawingsVisible, isMatchingPrimary, chartReadyTick, setSelectedDrawingId, updateDrawing]);
 
@@ -1108,16 +1157,21 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }));
         chart.removeOverlay({ id: draftId });
         if (pts.length > 0) {
+          const newId =
+            typeof crypto !== "undefined" && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `draw-${Date.now()}`;
           addDrawing({
-            id:
-              typeof crypto !== "undefined" && crypto.randomUUID
-                ? crypto.randomUUID()
-                : `draw-${Date.now()}`,
+            id: newId,
             tool: selectedTool,
             points: pts,
             color: "#7c3aed",
             visible: true,
+            ...(selectedTool === "text"
+              ? { label: localeRef.current === "ar" ? "ملاحظة" : "Note" }
+              : {}),
           });
+          setSelectedDrawingId(newId);
         }
         setSelectedTool(null);
       },
@@ -1125,7 +1179,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     if (typeof created === "string") {
       activeDrawIdRef.current = created;
     }
-  }, [selectedTool, magnetEnabled, isPrimary, addDrawing, setSelectedTool]);
+  }, [selectedTool, magnetEnabled, isPrimary, addDrawing, setSelectedTool, setSelectedDrawingId]);
 
   return (
     <div
@@ -1153,6 +1207,17 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
+          {selectedDrawingId && drawings.some((d) => d.id === selectedDrawingId) && (
+            <button
+              className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-accent font-medium"
+              onClick={() => {
+                cloneDrawing(selectedDrawingId);
+                setContextMenu(null);
+              }}
+            >
+              {tx("نسخ الرسم المحدد", "Clone Drawing")}
+            </button>
+          )}
           <button
             className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
             onClick={() => {

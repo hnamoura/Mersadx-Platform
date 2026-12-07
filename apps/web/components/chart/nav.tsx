@@ -270,6 +270,10 @@ export const ChartSettingsGear: React.FC = () => {
     setLegendVisible,
     priceScaleMode,
     setPriceScaleMode,
+    candleUpColor,
+    candleDownColor,
+    setCandleColors,
+    resetCandleColors,
     clearDrawings,
     drawings,
     chartActionsRef,
@@ -280,7 +284,7 @@ export const ChartSettingsGear: React.FC = () => {
   return (
     <div className="absolute bottom-2 start-2 z-20">
       {open && (
-        <div className="mb-2 w-56 rounded-lg border border-border bg-surface/95 backdrop-blur p-2 shadow-xl space-y-1 text-xs">
+        <div className="mb-2 w-60 rounded-lg border border-border bg-surface/95 backdrop-blur p-2 shadow-xl space-y-1 text-xs">
           <button
             onClick={() => {
               setTheme(theme === "dark" ? "light" : "dark");
@@ -320,6 +324,36 @@ export const ChartSettingsGear: React.FC = () => {
               <option value="logarithm">{tx("لوغاريتمي", "Log")}</option>
               <option value="percentage">{tx("نسبة %", "Percent")}</option>
             </select>
+          </div>
+          <div className="flex items-center justify-between px-2 py-1 text-text">
+            <span>{tx("ألوان الشموع", "Candles")}</span>
+            <div className="flex items-center gap-1.5">
+              <input
+                type="color"
+                value={candleUpColor || (theme === "dark" ? "#22c55e" : "#15803d")}
+                onChange={(e) => setCandleColors(e.target.value, candleDownColor)}
+                className="w-5 h-5 rounded border border-border bg-surface-2 cursor-pointer"
+                title={tx("شمعة صاعدة", "Bullish candle")}
+                aria-label={tx("لون الشمعة الصاعدة", "Bullish candle color")}
+              />
+              <input
+                type="color"
+                value={candleDownColor || (theme === "dark" ? "#ef4444" : "#b91c1c")}
+                onChange={(e) => setCandleColors(candleUpColor, e.target.value)}
+                className="w-5 h-5 rounded border border-border bg-surface-2 cursor-pointer"
+                title={tx("شمعة هابطة", "Bearish candle")}
+                aria-label={tx("لون الشمعة الهابطة", "Bearish candle color")}
+              />
+              {(candleUpColor || candleDownColor) && (
+                <button
+                  type="button"
+                  onClick={() => resetCandleColors()}
+                  className="text-[10px] text-accent hover:underline"
+                >
+                  {tx("إعادة", "Reset")}
+                </button>
+              )}
+            </div>
           </div>
           <button
             onClick={() => {

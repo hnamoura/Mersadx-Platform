@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { Eye, EyeOff, Lock, Unlock, Trash2, X } from "lucide-react";
+import { Eye, EyeOff, Lock, Unlock, Trash2, Copy, X } from "lucide-react";
 
 const QUICK_COLORS = ["#7c3aed", "#3b82f6", "#22c55e", "#ef4444", "#f59e0b"];
 
@@ -12,6 +12,7 @@ export const DrawingPropertiesBar: React.FC = () => {
     drawings,
     selectedDrawingId,
     setSelectedDrawingId,
+    cloneDrawing,
     updateDrawing,
     removeDrawing,
     toggleDrawing,
@@ -25,9 +26,13 @@ export const DrawingPropertiesBar: React.FC = () => {
 
   if (!drawing) return null;
 
+  const handleClone = () => {
+    cloneDrawing(drawing.id);
+  };
+
   return (
     <div
-      className="absolute top-12 start-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-xl text-xs"
+      className="absolute top-12 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] px-2.5 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-xl text-xs"
       aria-label="Drawing properties"
     >
       <span className="font-mono text-[11px] text-accent px-1.5 py-0.5 rounded bg-accent/10">
@@ -99,6 +104,16 @@ export const DrawingPropertiesBar: React.FC = () => {
         aria-label={drawing.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
       >
         {drawing.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+      </button>
+
+      <button
+        type="button"
+        onClick={handleClone}
+        className="p-1 rounded border border-border bg-surface-2 text-muted hover:text-text"
+        title={tx("نسخ", "Clone")}
+        aria-label={tx("نسخ الرسم", "Clone drawing")}
+      >
+        <Copy className="w-3.5 h-3.5" />
       </button>
 
       <button

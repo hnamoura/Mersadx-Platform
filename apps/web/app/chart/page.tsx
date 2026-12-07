@@ -339,14 +339,14 @@ export default function ChartPage() {
           </div>
 
           {aiAnalysisLoading && (
-            <div className="absolute top-12 start-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">
+            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-2 max-w-[calc(100%-1rem)] px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">
               <span className="animate-spin w-3.5 h-3.5 border-2 border-accent rounded-full border-t-transparent" />
               <span>{tx("تحليل الذكاء الاصطناعي…", "AI Analyzing…")}</span>
             </div>
           )}
 
           {replayMode && (
-            <div className="absolute top-12 start-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 backdrop-blur text-xs shadow-lg">
+            <div className="absolute top-12 left-1/2 -translate-x-1/2 z-30 flex flex-wrap items-center gap-2 max-w-[calc(100%-1rem)] px-3 py-1.5 rounded-lg border border-accent bg-surface/95 backdrop-blur text-xs shadow-lg">
               <span className="font-mono text-accent font-semibold">
                 {tx(`الإعادة (${replayVisibleCount} شمعة)`, `Replay (${replayVisibleCount} bars)`)}
               </span>
@@ -397,7 +397,7 @@ export default function ChartPage() {
           )}
 
           <DrawingPropertiesBar />
-          <div className="hidden xl:flex items-center gap-1 absolute top-2 start-1/2 -translate-x-1/2 z-20 px-2 py-0.5 rounded border border-border bg-surface-2/85 text-[10px] text-muted">
+          <div className="hidden xl:flex items-center gap-1 absolute top-2 left-1/2 -translate-x-1/2 z-20 px-2 py-0.5 rounded border border-border bg-surface-2/85 text-[10px] text-muted">
             <span>{tx("نطاق AI:", "AI Region:")}</span>
             {([30, 60, 120] as const).map((n) => (
               <button

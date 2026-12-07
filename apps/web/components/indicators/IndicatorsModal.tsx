@@ -35,6 +35,9 @@ import {
   PieChart,
   Play,
   Lock,
+  Pencil,
+  Trash2,
+  Settings2,
 } from "lucide-react";
 
 const ICON_BY_CATEGORY: Record<string, React.ElementType> = {
@@ -83,6 +86,8 @@ export const IndicatorsModal: React.FC = () => {
     toggleCustomScriptOverlay,
     indicatorsModalOpen,
     setIndicatorsModalOpen,
+    setScriptEditorOpen,
+    setScriptToEdit,
     profile,
     addCustomScriptToChart,
   } = useChartStore();
@@ -142,6 +147,10 @@ export const IndicatorsModal: React.FC = () => {
   );
   const [loadingScripts, setLoadingScripts] = React.useState(false);
   const [runningScriptId, setRunningScriptId] = React.useState<string | null>(null);
+  const [expandedScriptParamsId, setExpandedScriptParamsId] = React.useState<string | null>(null);
+  const [scriptInputDrafts, setScriptInputDrafts] = React.useState<
+    Record<string, Record<string, number | string | boolean>>
+  >({});
 
   React.useEffect(() => {
     if (!indicatorsModalOpen || indicatorSource === "built-in") return;
@@ -275,7 +284,7 @@ export const IndicatorsModal: React.FC = () => {
       } else {
         const lang = script.language === "js_wasm" ? "js_wasm" : "mersadscript";
         const inputDefs = parseScriptInputDefs(lang, script.source_code);
-        const inputs = resolveScriptInputValues(inputDefs);
+        const inputs = resolveScriptInputValues(inputDefs, scriptInputDrafts[script.id]);
         const res = await scriptEngine.run(lang, script.source_code, { candles, inputs });
         if (!res.ok || !res.result) {
           throw new Error(res.error || "Script execution error");
@@ -677,34 +686,143 @@ export const IndicatorsModal: React.FC = () => {
                     : tx("لا توجد سكربتات", "No scripts found")}
                 </div>
               ) : (
-                filteredScripts.map((script) => (
-                  <div
-                    key={script.id}
-                    className="flex items-center justify-between px-3 py-2 rounded border border-border/50 bg-surface-2/60"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-text truncate">
-                          {script.title}
-                        </span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface border border-border text-muted">
-                          {script.language}
-                        </span>
-                        {script.is_private_runtime && (
-                          <Lock className="w-3 h-3 text-amber-400" />
-                        )}
-                      </div>
-                    </div>
-                    <button
-                      disabled={runningScriptId === script.id}
-                      onClick={() => void runAndAttachScript(script)}
-                      className="px-2.5 py-1 rounded bg-accent text-white text-xs font-medium flex items-center gap-1 disabled:opacity-50"
+                filteredScripts.map((script) => {
+                  const lang = script.language === "js_wasm" ? "js_wasm" : "mersadscript";
+                  const inputDefs = !script.is_private_runtime
+                    ? parseScriptInputDefs(lang, script.source_code)
+                    : [];
+                  const expandedParams = expandedScriptParamsId === script.id;
+                  const drafts = scriptInputDrafts[script.id] ?? {};
+                  return (
+                    <div
+                      key={script.id}
+                      className="px-3 py-2 rounded border border-border/50 bg-surface-2/60 space-y-2"
                     >
-                      <Play className="w-3 h-3" />
-                      {runningScriptId === script.id ? "…" : tx("تشغيل", "Run")}
-                    </button>
-                  </div>
-                ))
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-medium text-text truncate">
+                              {script.title}
+                            </span>
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-surface border border-border text-muted">
+                              {script.language}
+                            </span>
+                            {script.is_private_runtime && (
+                              <Lock className="w-3 h-3 text-amber-400" />
+                            )}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          {inputDefs.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedScriptParamsId((prev) =>
+                                  prev === script.id ? null : script.id
+                                )
+                              }
+                              className={`p-1.5 rounded border text-xs ${
+                                expandedParams
+                                  ? "border-accent bg-accent/15 text-accent"
+                                  : "border-border bg-surface text-muted hover:text-text"
+                              }`}
+                              title={tx("مدخلات السكربت", "Script Inputs")}
+                              aria-label={tx("مدخلات السكربت", "Script Inputs")}
+                            >
+                              <Settings2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          {indicatorSource === "my-scripts" && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setScriptToEdit(script);
+                                  setIndicatorsModalOpen(false);
+                                  setScriptEditorOpen(true);
+                                }}
+                                className="p-1.5 rounded border border-border bg-surface text-muted hover:text-text"
+                                title={tx("تعديل في المحرر", "Edit in Editor")}
+                                aria-label={tx("تعديل في المحرر", "Edit in Editor")}
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const supabase = getSupabaseClient();
+                                  if (!supabase || !profile) return;
+                                  const { error } = await supabase
+                                    .from("scripts")
+                                    .delete()
+                                    .eq("id", script.id)
+                                    .eq("owner_id", profile.id);
+                                  if (error) {
+                                    add({
+                                      title: tx("فشل الحذف", "Delete failed"),
+                                      description: error.message,
+                                      type: "error",
+                                    });
+                                    return;
+                                  }
+                                  setRemoteScripts((prev) => prev.filter((s) => s.id !== script.id));
+                                  add({
+                                    title: tx("تم حذف السكربت", "Script deleted"),
+                                    description: script.title,
+                                    type: "info",
+                                    duration: 2000,
+                                  });
+                                }}
+                                className="p-1.5 rounded border border-border bg-surface text-muted hover:text-down"
+                                title={tx("حذف", "Delete")}
+                                aria-label={tx("حذف السكربت", "Delete script")}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </>
+                          )}
+                          <button
+                            disabled={runningScriptId === script.id}
+                            onClick={() => void runAndAttachScript(script)}
+                            className="px-2.5 py-1 rounded bg-accent text-white text-xs font-medium flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Play className="w-3 h-3" />
+                            {runningScriptId === script.id ? "…" : tx("تشغيل", "Run")}
+                          </button>
+                        </div>
+                      </div>
+                      {expandedParams && inputDefs.length > 0 && (
+                        <div className="pt-2 border-t border-border/50 grid grid-cols-2 gap-2">
+                          {inputDefs.map((inp) => {
+                            const val = drafts[inp.key] ?? inp.default;
+                            return (
+                              <label key={inp.key} className="flex flex-col gap-0.5 text-[11px] text-muted">
+                                <span>{inp.label}</span>
+                                <input
+                                  type="number"
+                                  value={Number(val)}
+                                  min={inp.min}
+                                  max={inp.max}
+                                  onChange={(e) => {
+                                    const num = Number(e.target.value);
+                                    setScriptInputDrafts((prev) => ({
+                                      ...prev,
+                                      [script.id]: {
+                                        ...(prev[script.id] ?? {}),
+                                        [inp.key]: Number.isNaN(num) ? inp.default : num,
+                                      },
+                                    }));
+                                  }}
+                                  className="w-full rounded border border-border bg-surface px-2 py-1 text-xs font-mono text-text outline-none focus:border-accent"
+                                />
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               )}
             </div>
           </div>
