@@ -7,7 +7,7 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
-import { fetchKlines, CRYPTO_ASSETS } from "@mersadx/shared";
+import { fetchKlines, CRYPTO_ASSETS, type Kline } from "@mersadx/shared";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { MobileNav } from "@/components/layout/MobileNav";
 import {
@@ -94,6 +94,65 @@ export default function AIPage() {
   const [calcStop, setCalcStop] = React.useState("46200");
   const [calcTarget, setCalcTarget] = React.useState("49000");
   const [calcRisk, setCalcRisk] = React.useState("100");
+  const [demoCandles, setDemoCandles] = React.useState<Kline[]>([]);
+  const [dragMode, setDragMode] = React.useState(false);
+  const [dragStartIdx, setDragStartIdx] = React.useState<number | null>(null);
+  const [selectedRange, setSelectedRange] = React.useState<[number, number] | null>(null);
+
+  React.useEffect(() => {
+    let active = true;
+    void fetchKlines(symbol, timeframe, 80)
+      .then((rows) => {
+        if (active) {
+          setDemoCandles(rows);
+          setSelectedRange(null);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [symbol, timeframe]);
+
+  const computeZoneFromRange = React.useCallback(
+    (range: [number, number], chosenSchool = school) => {
+      if (demoCandles.length < 10) return;
+      const i0 = Math.max(0, Math.min(range[0], range[1]));
+      const i1 = Math.min(demoCandles.length - 1, Math.max(range[0], range[1]));
+      const slice = demoCandles.slice(i0, Math.max(i0 + 4, i1 + 1));
+      const hi = Math.max(...slice.map((k) => k.high));
+      const lo = Math.min(...slice.map((k) => k.low));
+      const mid = lo + (hi - lo) * 0.5;
+      const bull = slice[slice.length - 1].close >= slice[0].open;
+      const t0 = slice[0].openTime;
+      const t1 = slice[slice.length - 1].openTime;
+
+      const zones =
+        chosenSchool === "smc" || chosenSchool === "ict"
+          ? [
+              { type: "OB", label: bull ? "Bullish Order Block" : "Bearish Order Block", price_low: lo, price_high: lo + (hi - lo) * 0.25, time_start: t0, time_end: t1, color: "#22c55e" },
+              { type: "FVG", label: "Fair Value Gap", price_low: mid - (hi - lo) * 0.12, price_high: mid + (hi - lo) * 0.12, time_start: t0, time_end: t1, color: "#7c3aed" },
+              { type: "LIQ", label: "Buy-Side Liquidity Sweep", price_low: hi - (hi - lo) * 0.15, price_high: hi, time_start: t0, time_end: t1, color: "#f59e0b" },
+            ]
+          : chosenSchool === "fibonacci"
+          ? [
+              { type: "FIB 0.618", label: "Golden Pocket 0.618", price_low: hi - (hi - lo) * 0.65, price_high: hi - (hi - lo) * 0.618, time_start: t0, time_end: t1, color: "#f59e0b" },
+              { type: "FIB 0.5", label: "Equilibrium 0.50", price_low: mid, price_high: mid + (hi - lo) * 0.03, time_start: t0, time_end: t1, color: "#3b82f6" },
+            ]
+          : [
+              { type: "RES", label: "Key Zone Resistance", price_low: hi - (hi - lo) * 0.1, price_high: hi, time_start: t0, time_end: t1, color: "#ef4444" },
+              { type: "SUP", label: "Key Zone Support", price_low: lo, price_high: lo + (hi - lo) * 0.1, time_start: t0, time_end: t1, color: "#22c55e" },
+            ];
+
+      setAIAnalysis(
+        zones,
+        bull ? "bullish" : "bearish",
+        `تحليل تفاعلي على المنطقة المحددة (${slice.length} شمعة، مدرسة ${chosenSchool.toUpperCase()}): النطاق من ${lo.toFixed(2)} إلى ${hi.toFixed(2)} مع تمركز السيولة والهيكل السعري.`,
+        `Interactive Zone Read (${slice.length} bars, ${chosenSchool.toUpperCase()}): Range ${lo.toFixed(2)} – ${hi.toFixed(2)} highlighting structural imbalance & liquidity zones.`
+      );
+    },
+    [demoCandles, school, setAIAnalysis]
+  );
 
   const runQuickQA = async (question: "trend" | "sr" | "momentum") => {
     setQaLoading(true);
@@ -367,6 +426,138 @@ export default function AIPage() {
             </button>
           </div>
         )}
+
+        {/* Interactive Zone-Drag Canvas Demo */}
+        <section className="rounded-xl border border-border bg-surface-2/60 p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-text">
+                {tx("حلّل أي منطقة على الشارت مباشرة", "Interactive Chart Zone Selection")}
+              </h2>
+              <p className="text-[11px] text-muted">
+                {tx(
+                  "اضغط «حلّل منطقة» واسحب فوق الشموع، أو اضغط «شغّل مثال» لرؤية OB وFVG وهيكل السوق.",
+                  "Click 'Analyze Zone' and drag across candles, or click 'Run Example' to project OB / FVG / Liquidity zones."
+                )}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (demoCandles.length >= 25) {
+                    const rng: [number, number] = [demoCandles.length - 28, demoCandles.length - 5];
+                    setSelectedRange(rng);
+                    computeZoneFromRange(rng, school);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs font-medium hover:border-accent"
+              >
+                {tx("شغّل مثال", "Run Example")}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDragMode((p) => !p)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                  dragMode ? "bg-accent text-white border-accent" : "border-accent/50 bg-accent/10 text-accent"
+                }`}
+              >
+                {dragMode ? tx("اسحب الآن على الشموع…", "Dragging Enabled…") : tx("حلّل منطقة", "Analyze Zone")}
+              </button>
+            </div>
+          </div>
+
+          <div
+            className={`relative h-56 rounded-xl border border-border bg-surface p-2 select-none overflow-hidden ${
+              dragMode ? "cursor-crosshair" : "cursor-default"
+            }`}
+            onMouseDown={(e) => {
+              if (!dragMode || demoCandles.length === 0) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const idx = Math.floor(((e.clientX - rect.left) / rect.width) * demoCandles.length);
+              setDragStartIdx(idx);
+              setSelectedRange([idx, idx]);
+            }}
+            onMouseMove={(e) => {
+              if (!dragMode || dragStartIdx === null || demoCandles.length === 0) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              const idx = Math.floor(((e.clientX - rect.left) / rect.width) * demoCandles.length);
+              setSelectedRange([dragStartIdx, idx]);
+            }}
+            onMouseUp={() => {
+              if (dragMode && selectedRange) {
+                computeZoneFromRange(selectedRange, school);
+              }
+              setDragStartIdx(null);
+            }}
+          >
+            {demoCandles.length > 0 ? (() => {
+              const mn = Math.min(...demoCandles.map((k) => k.low));
+              const mx = Math.max(...demoCandles.map((k) => k.high));
+              const sp = Math.max(0.0001, mx - mn);
+              return (
+                <svg viewBox="0 0 800 200" style={{ direction: "ltr" }} className="w-full h-full">
+                  {selectedRange && (() => {
+                    const r0 = Math.max(0, Math.min(selectedRange[0], selectedRange[1]));
+                    const r1 = Math.min(demoCandles.length - 1, Math.max(selectedRange[0], selectedRange[1]));
+                    const x0 = (r0 / demoCandles.length) * 800;
+                    const x1 = ((r1 + 1) / demoCandles.length) * 800;
+                    return (
+                      <rect
+                        x={x0}
+                        y="4"
+                        width={Math.max(8, x1 - x0)}
+                        height="192"
+                        fill="rgba(124, 58, 237, 0.14)"
+                        stroke="#7c3aed"
+                        strokeWidth="1.2"
+                      />
+                    );
+                  })()}
+                  {aiZones.map((z, idx) => {
+                    const yTop = 190 - ((z.price_high - mn) / sp) * 180;
+                    const yBot = 190 - ((z.price_low - mn) / sp) * 180;
+                    return (
+                      <g key={idx}>
+                        <rect
+                          x="4"
+                          y={Math.min(yTop, yBot)}
+                          width="792"
+                          height={Math.max(4, Math.abs(yBot - yTop))}
+                          fill={`${z.color}24`}
+                          stroke={z.color}
+                          strokeDasharray="4 3"
+                        />
+                        <text x="12" y={Math.min(yTop, yBot) + 12} textAnchor="start" fill={z.color} fontSize="10" fontFamily="monospace">
+                          {z.type}: {z.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {demoCandles.map((b, i) => {
+                    const x = ((i + 0.5) / demoCandles.length) * 800;
+                    const yH = 190 - ((b.high - mn) / sp) * 180;
+                    const yL = 190 - ((b.low - mn) / sp) * 180;
+                    const yO = 190 - ((b.open - mn) / sp) * 180;
+                    const yC = 190 - ((b.close - mn) / sp) * 180;
+                    const up = b.close >= b.open;
+                    const col = up ? "#22c55e" : "#ef4444";
+                    return (
+                      <g key={b.openTime}>
+                        <line x1={x} y1={yH} x2={x} y2={yL} stroke={col} strokeWidth="1.2" />
+                        <rect x={x - 3} y={Math.min(yO, yC)} width="6" height={Math.max(2, Math.abs(yC - yO))} fill={col} />
+                      </g>
+                    );
+                  })}
+                </svg>
+              );
+            })() : (
+              <div className="h-full flex items-center justify-center text-xs text-muted">
+                {tx("جاري تحميل شموع السوق…", "Loading live candles…")}
+              </div>
+            )}
+          </div>
+        </section>
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div>

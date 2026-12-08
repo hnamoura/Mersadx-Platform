@@ -11,6 +11,7 @@ export interface InputDef {
 
 export interface IndicatorDef {
   title: string;
+  kind?: "indicator" | "strategy";
   overlay: boolean;
   inputs: InputDef[];
   statements: Statement[];
@@ -63,7 +64,35 @@ export interface LetStmt {
   value: Expr;
 }
 
-export type Statement = DrawStmt | MarkStmt | AlertStmt | IfStmt | WhileStmt | BreakStmt | ContinueStmt | LetStmt;
+export interface FnStmt {
+  kind: "fn";
+  name: string;
+  params: string[];
+  body: Statement[];
+}
+
+export interface ReturnStmt {
+  kind: "return";
+  value: Expr;
+}
+
+export interface TradeStmt {
+  kind: "trade";
+  action: "buy" | "sell" | "close";
+}
+
+export type Statement =
+  | DrawStmt
+  | MarkStmt
+  | AlertStmt
+  | IfStmt
+  | WhileStmt
+  | BreakStmt
+  | ContinueStmt
+  | LetStmt
+  | FnStmt
+  | ReturnStmt
+  | TradeStmt;
 
 export interface ExprBinary {
   kind: "binary";
@@ -132,8 +161,13 @@ export class Parser {
   }
 
   parse(): IndicatorDef {
-    this.consume("INDICATOR", "Expected 'indicator' keyword");
-    this.consume("STRING", "Expected indicator title string");
+    let kind: "indicator" | "strategy" = "indicator";
+    if (this.match("STRATEGY")) {
+      kind = "strategy";
+    } else {
+      this.consume("INDICATOR", "Expected 'indicator' or 'strategy' keyword");
+    }
+    this.consume("STRING", "Expected title string");
     const title = this.previous().value as string;
 
     let overlay = true;
@@ -154,7 +188,7 @@ export class Parser {
       }
     }
 
-    return { title, overlay, inputs, statements };
+    return { title, kind, overlay, inputs, statements };
   }
 
   private parseStatement(insideBlock = false): Statement {
@@ -163,10 +197,34 @@ export class Parser {
     if (this.match("ALERT")) return this.parseAlert();
     if (this.match("IF")) return this.parseIf();
     if (this.match("WHILE")) return this.parseWhile();
+    if (this.match("FN")) return this.parseFn();
+    if (this.match("RETURN")) return { kind: "return", value: this.parseExpression() };
+    if (this.match("BUY")) return { kind: "trade", action: "buy" };
+    if (this.match("SELL")) return { kind: "trade", action: "sell" };
+    if (this.match("CLOSE_POS")) return { kind: "trade", action: "close" };
     if (this.match("BREAK")) return { kind: "break" };
     if (this.match("CONTINUE")) return { kind: "continue" };
     if (this.match("LET")) return this.parseLet();
     this.error(insideBlock ? `Unexpected token ${this.peek().type} inside block` : `Unexpected token ${this.peek().type}`);
+  }
+
+  private parseFn(): FnStmt {
+    const nameTok = this.consume("IDENT", "Expected function name after 'fn'");
+    const name = nameTok.value as string;
+    this.consume("LPAREN", "Expected '(' after function name");
+    const params: string[] = [];
+    if (!this.check("RPAREN")) {
+      do {
+        params.push(this.consume("IDENT", "Expected parameter name").value as string);
+      } while (this.match("COMMA"));
+    }
+    this.consume("RPAREN", "Expected ')' after function parameters");
+    const body: Statement[] = [];
+    while (!this.check("EOF") && !this.check("END")) {
+      body.push(this.parseStatement(true));
+    }
+    this.consume("END", "Expected 'end' to close fn block");
+    return { kind: "fn", name, params, body };
   }
 
   private previous(): Token {

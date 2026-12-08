@@ -28,6 +28,10 @@ export function isSupabaseConfigured(): boolean {
 export type Profile = {
   id: string;
   display_name?: string | null;
+  username?: string | null;
+  bio?: string | null;
+  timezone?: string;
+  default_chart_type?: string;
   locale: string;
   theme: string;
   plan_tier: string;
@@ -35,6 +39,19 @@ export type Profile = {
   ai_daily_used: number;
   ai_quota_reset_at: string;
   invite_quota: number;
+};
+
+export type UserPreferencesRow = {
+  user_id: string;
+  watchlists_json: any;
+  symbol_flags_json: Record<string, string>;
+  custom_colors_json: { candleUpColor?: string | null; candleDownColor?: string | null };
+  chart_settings_json: Record<string, any>;
+  favorite_tools_json: string[];
+  drawing_templates_json: any[];
+  indicator_templates_json: any[];
+  replay_progress_json: Record<string, any>;
+  updated_at?: string;
 };
 
 export type Workspace = {
@@ -199,4 +216,35 @@ export async function saveDefaultWorkspace(
     .select("*")
     .single();
   return error ? null : (data as Workspace);
+}
+
+export async function fetchUserPreferences(
+  supabase: SupabaseClient,
+  userId: string
+): Promise<UserPreferencesRow | null> {
+  const { data, error } = await supabase
+    .from("user_preferences")
+    .select("*")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (error || !data) return null;
+  return data as UserPreferencesRow;
+}
+
+export async function saveUserPreferences(
+  supabase: SupabaseClient,
+  userId: string,
+  payload: Partial<Omit<UserPreferencesRow, "user_id" | "updated_at">>
+): Promise<boolean> {
+  const { error } = await supabase
+    .from("user_preferences")
+    .upsert(
+      {
+        user_id: userId,
+        ...payload,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    );
+  return !error;
 }

@@ -1,0 +1,189 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { MarketingNav } from "@/components/layout/MarketingNav";
+import { useLocale } from "@/lib/locale";
+import { Copy, Check, Code2, ArrowUpRight } from "lucide-react";
+
+const LIBRARY_STUDIES = [
+  {
+    id: "ema-ribbon",
+    titleAr: "شريط المتوسطات الأسي (EMA Ribbon)",
+    titleEn: "Multi-EMA Trend Ribbon",
+    category: "Trend",
+    author: "MersadX Core",
+    descAr: "يرسم 4 متوسطات أسية متدرجة لكشف زخم الاتجاه الصاعد والهابط بوضوح.",
+    descEn: "Plots 4 stacked exponential moving averages to visualize directional expansion.",
+    code: `indicator "EMA Ribbon" overlay
+input fast = 9 "Fast EMA" (2..100)
+input mid = 21 "Mid EMA" (5..200)
+input slow = 55 "Slow EMA" (10..300)
+draw ema(close, fast) name "EMA Fast" color blue width 2
+draw ema(close, mid) name "EMA Mid" color yellow width 2
+draw ema(close, slow) name "EMA Slow" color purple width 2`,
+  },
+  {
+    id: "rsi-momentum-alert",
+    titleAr: "مؤشر القوة النسبية مع تنبيه التشبع",
+    titleEn: "RSI Extremes & Crossover Alert",
+    category: "Momentum",
+    author: "Dr. Mahdy Lab",
+    descAr: "يحسب مؤشر RSI(14) ويرسل تنبيهات وإشارات تلقائية عند اختراق مستويات التشبع.",
+    descEn: "Computes RSI(14) and triggers signals on overbought/oversold crossovers.",
+    code: `indicator "RSI Extremes" pane
+input len = 14 "Length" (2..100)
+let r = rsi(close, len)
+draw r name "RSI" color purple width 2
+if crossup(r, 30) then
+  mark below "▲" color green
+  alert "RSI Bullish Reversal at {close}"
+end`,
+  },
+  {
+    id: "btc-relative-strength",
+    titleAr: "القوة النسبية مقابل البيتكوين (Cross-Symbol)",
+    titleEn: "Altcoin vs BTC Relative Strength",
+    category: "Multi-Asset",
+    author: "Quant Desk",
+    descAr: "يستخدم دالة other() لمقارنة أداء العملة الحالية مقابل إغلاقات BTCUSDT مباشرة.",
+    descEn: "Uses cross-symbol other() to measure ratio strength against BTCUSDT.",
+    code: `indicator "Alt / BTC Strength" pane
+let btc = other("BTCUSDT", "close")
+let ratio = close / btc * 1000
+draw ratio name "Ratio" color blue width 2
+draw ema(ratio, 20) name "Ratio EMA" color orange width 1`,
+  },
+  {
+    id: "lunar-cycle-filter",
+    titleAr: "مؤشر دورات القمر (Astronomy Signal)",
+    titleEn: "Lunar Phase Trend Filter",
+    category: "Astronomy",
+    author: "Cycle Research",
+    descAr: "يحسب الطور الفلكي للقمر لكل شمعة باستخدام دالة moon_phase() المدمجة.",
+    descEn: "Computes astronomical lunar phase [0..1] on every bar with moon_phase().",
+    code: `indicator "Moon Phase Cycle" pane
+let m = moon_phase()
+draw m name "Moon Phase" color yellow width 2
+if m > 0.48 and m < 0.52 then
+  mark above "🌕" color yellow
+end`,
+  },
+  {
+    id: "ema-expert-strategy",
+    titleAr: "استراتيجية تقاطع المتوسطات (Expert Backtest)",
+    titleEn: "EMA Dual Crossover Strategy",
+    category: "Strategy / Expert",
+    author: "MersadX Strategy",
+    descAr: "استراتيجية تداول متكاملة مع تقارير الأرباح ومنحنى حقوق الملكية.",
+    descEn: "Automated long/short crossover strategy producing full trade & equity report.",
+    code: `strategy "EMA Dual Crossover" overlay
+input fast = 9 "Fast Period" (2..100)
+input slow = 21 "Slow Period" (5..300)
+let a = ema(close, fast)
+let b = ema(close, slow)
+draw a name "Fast" color blue width 2
+draw b name "Slow" color orange width 2
+if crossup(a, b) then
+  buy
+end
+if crossdown(a, b) then
+  sell
+end`,
+  },
+];
+
+export default function LibraryPage() {
+  const { tx } = useLocale();
+  const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [filterCat, setFilterCat] = React.useState("all");
+
+  const categories = ["all", ...Array.from(new Set(LIBRARY_STUDIES.map((s) => s.category)))];
+  const visible = LIBRARY_STUDIES.filter((s) => filterCat === "all" || s.category === filterCat);
+
+  const copyCode = (id: string, code: string) => {
+    void navigator.clipboard?.writeText(code);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  return (
+    <div className="min-h-screen bg-surface text-text">
+      <MarketingNav activePath="/library" />
+      <main className="max-w-6xl mx-auto px-6 py-10 space-y-8">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold tracking-tight mb-2">
+              {tx("مكتبة المؤشرات المفتوحة (MersadScript)", "Open Indicator & Strategy Library")}
+            </h1>
+            <p className="text-sm text-muted">
+              {tx(
+                "مجموعة مؤشرات واستراتيجيات مفتوحة المصدر بلغة MersadScript جاهزة للنسخ والتشغيل.",
+                "Community-contributed open-source indicators and strategies ready to copy and run."
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {categories.map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => setFilterCat(c)}
+                className={`px-3 py-1.5 rounded-lg border text-xs transition-colors ${
+                  filterCat === c ? "border-accent bg-accent text-white" : "border-border bg-surface-2 text-muted hover:text-text"
+                }`}
+              >
+                {c === "all" ? tx("الكل", "All") : c}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid md:grid-cols-2 gap-6">
+          {visible.map((study) => (
+            <div key={study.id} className="rounded-xl border border-border bg-surface-2/60 p-5 flex flex-col gap-3">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-accent/15 text-accent">
+                    {study.category}
+                  </span>
+                  <h2 className="text-lg font-bold text-text mt-1.5">{tx(study.titleAr, study.titleEn)}</h2>
+                  <p className="text-xs text-muted mt-1">{tx(study.descAr, study.descEn)}</p>
+                </div>
+              </div>
+              <pre
+                dir="ltr"
+                className="rounded-lg border border-border bg-surface p-3 text-xs font-mono text-text/90 overflow-x-auto leading-relaxed"
+              >
+                {study.code}
+              </pre>
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-[11px] text-muted">
+                  <Code2 className="w-3.5 h-3.5 inline me-1" />
+                  {study.author}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => copyCode(study.id, study.code)}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded border border-border bg-surface hover:border-accent text-xs"
+                  >
+                    {copiedId === study.id ? <Check className="w-3.5 h-3.5 text-up" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedId === study.id ? tx("تم النسخ", "Copied") : tx("نسخ الكود", "Copy Code")}</span>
+                  </button>
+                  <Link
+                    href="/chart"
+                    className="flex items-center gap-1 px-3 py-1.5 rounded bg-accent text-white text-xs hover:bg-accent-hover"
+                  >
+                    <span>{tx("جربه على الشارت", "Try on Chart")}</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </Link>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </main>
+    </div>
+  );
+}

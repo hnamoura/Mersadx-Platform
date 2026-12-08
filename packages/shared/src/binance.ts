@@ -54,12 +54,38 @@ export interface KlineChartPoint {
 }
 
 export interface BinanceInterval {
-  value: "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "6h" | "8h" | "12h" | "1d" | "3d" | "1w" | "1M";
+  value:
+    | "1s"
+    | "5s"
+    | "10s"
+    | "15s"
+    | "30s"
+    | "1m"
+    | "3m"
+    | "5m"
+    | "15m"
+    | "30m"
+    | "1h"
+    | "2h"
+    | "4h"
+    | "6h"
+    | "8h"
+    | "12h"
+    | "1d"
+    | "3d"
+    | "1w"
+    | "1M"
+    | "1Y";
   label: string;
   seconds: number;
 }
 
 export const BINANCE_INTERVALS: BinanceInterval[] = [
+  { value: "1s", label: "1s", seconds: 1 },
+  { value: "5s", label: "5s", seconds: 5 },
+  { value: "10s", label: "10s", seconds: 10 },
+  { value: "15s", label: "15s", seconds: 15 },
+  { value: "30s", label: "30s", seconds: 30 },
   { value: "1m", label: "1m", seconds: 60 },
   { value: "3m", label: "3m", seconds: 180 },
   { value: "5m", label: "5m", seconds: 300 },
@@ -75,6 +101,7 @@ export const BINANCE_INTERVALS: BinanceInterval[] = [
   { value: "3d", label: "3D", seconds: 259200 },
   { value: "1w", label: "1W", seconds: 604800 },
   { value: "1M", label: "1M", seconds: 2592000 },
+  { value: "1Y", label: "1Y", seconds: 31536000 },
 ];
 
 export const DEFAULT_INTERVAL: BinanceInterval = BINANCE_INTERVALS.find((i) => i.value === "1h") ?? BINANCE_INTERVALS[0];

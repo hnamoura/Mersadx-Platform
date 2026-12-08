@@ -108,6 +108,7 @@ export const METALS_ASSETS: AssetEntry[] = [
 ];
 
 export const INDICES_ASSETS: AssetEntry[] = [
+  { symbol: "DX-Y.NYB", nameEn: "US Dollar Index (DXY)", nameAr: "مؤشر الدولار الأمريكي DXY", aliases: ["dxy", "dollar", "usd index", "الدولار"] },
   { symbol: "^GSPC", nameEn: "S&P 500", nameAr: "إس آند بي 500", aliases: ["spx", "sp500", "us500", "es"] },
   { symbol: "^IXIC", nameEn: "Nasdaq Composite", nameAr: "ناسداك المركب", aliases: ["nasdaq", "us100", "nas100", "qqq", "ناسداك"] },
   { symbol: "^NDX", nameEn: "Nasdaq 100", nameAr: "ناسداك 100", aliases: ["ndx", "us100", "nas100"] },

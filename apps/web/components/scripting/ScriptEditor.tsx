@@ -16,6 +16,7 @@ import {
   ChevronUp,
   Save,
   FilePlus,
+  Download,
 } from "lucide-react";
 import { useToast } from "@/lib/toast";
 import { getSupabaseClient, isSupabaseConfigured, type Script } from "@/lib/supabase";
@@ -277,12 +278,29 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     try {
       let runCandles = candles;
       if (runCandles.length === 0) {
-        runCandles = await fetchKlineChartPoints(symbol, timeframe, 300);
+        runCandles = await fetchKlineChartPoints(symbol, timeframe, 500);
         setCandles(runCandles);
       }
+
+      // Preload any cross-symbol references: other("BTCUSDT", "close")
+      const otherCandles: Record<string, Candle[]> = {};
+      const otherMatches = Array.from(source.matchAll(/other\(\s*["']([^"']+)["']/g));
+      for (const m of otherMatches) {
+        const refSym = m[1].trim().toUpperCase();
+        if (refSym && !otherCandles[refSym]) {
+          try {
+            otherCandles[refSym] = await fetchKlineChartPoints(refSym, timeframe, 500);
+          } catch {
+            // tolerate missing cross-symbol feed
+          }
+        }
+      }
+
       const res = await scriptEngine.run(language, source, {
         candles: runCandles,
         inputs: resolvedInputs,
+        symbol,
+        otherCandles,
       });
       setEvalTime(res.evalTimeMs);
       if (res.ok && res.result) {
@@ -655,6 +673,53 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                   <span className="hidden md:inline">{tx("حفظ", "Save")}</span>
                 </button>
                 <button
+                  type="button"
+                  onClick={() => {
+                    setLanguage("mersadscript");
+                    setTitle("EMA Crossover Strategy");
+                    setSource(`strategy "EMA Trend Expert" overlay
+
+input fast = 9 "Fast EMA" (2..100)
+input slow = 21 "Slow EMA" (5..300)
+
+let f = ema(close, fast)
+let s = ema(close, slow)
+
+draw f name "Fast" color blue width 2
+draw s name "Slow" color orange width 2
+
+if crossup(f, s) then
+  buy
+end
+
+if crossdown(f, s) then
+  sell
+end`);
+                  }}
+                  className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-accent hover:border-accent"
+                  title={tx("قالب استراتيجية تداول آلي", "Load Strategy Backtest Example")}
+                >
+                  {tx("استراتيجية", "Strategy")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const spec = `# MersadScript (Via 0.5 Compatible) Reference for AI\n\n- Header: indicator "Name" [overlay|pane] OR strategy "Name" overlay\n- Inputs: input len = 14 "Length" (2..200)\n- Functions: fn myFn(x, n) ... return res end\n- Cross-Symbol: other("BTCUSDT", "close")\n- Helpers: symbol(), symbol_has("BTC"), moon_phase(), sma/ema/wma/hma/rsi/atr/stdev/highest/lowest/change/roc/crossup/crossdown\n- Loops/Branch: if <cond> then ... end, while <cond> do ... break/continue ... end\n- Outputs: draw expr name "Label" color blue width 2, mark below "▲" color green, alert "msg", buy, sell, close_pos\n- Arabic aliases supported: مؤشر، استراتيجية، متغير، مدخل، ارسم، دالة، ارجع، شراء، بيع، اذا، طالما، نهاية.`;
+                    const blob = new Blob([spec], { type: "text/markdown" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = "mersadscript-ai-spec.md";
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-muted hover:text-text flex items-center gap-1"
+                  title={tx("تحميل ملف مواصفة اللغة للذكاء الاصطناعي", "Download AI Reference Spec")}
+                >
+                  <Download className="w-3 h-3" />
+                  <span className="hidden lg:inline">AI Spec</span>
+                </button>
+                <button
                   className="px-2.5 h-7 rounded border border-accent bg-accent text-white text-xs flex items-center gap-1 disabled:opacity-50 hover:bg-accent-hover transition-colors"
                   onClick={() => void handleRun()}
                   disabled={isRunning}
@@ -810,6 +875,65 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                     <span className="font-mono text-text">{result.alerts?.length ?? 0}</span>
                   </div>
                 </div>
+                {result.strategy && (
+                  <div className="p-2.5 rounded-lg border border-accent/40 bg-surface-2 space-y-2 text-xs">
+                    <div className="font-semibold text-accent flex items-center justify-between">
+                      <span>{tx("تقرير الاختبار الخلفي (Backtest)", "Strategy Backtest Report")}</span>
+                      <span className={result.strategy.netProfitPct >= 0 ? "text-up font-mono" : "text-down font-mono"}>
+                        {result.strategy.netProfitPct >= 0 ? "+" : ""}{result.strategy.netProfitPct}%
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                      <div className="p-1.5 rounded bg-surface border border-border">
+                        <div className="text-[9px] text-muted font-sans">{tx("الصفقات", "Trades")}</div>
+                        <div>{result.strategy.totalTrades}</div>
+                      </div>
+                      <div className="p-1.5 rounded bg-surface border border-border">
+                        <div className="text-[9px] text-muted font-sans">{tx("النجاح", "Win Rate")}</div>
+                        <div>{result.strategy.winRate.toFixed(1)}%</div>
+                      </div>
+                      <div className="p-1.5 rounded bg-surface border border-border">
+                        <div className="text-[9px] text-muted font-sans">{tx("معامل الربح", "Profit Factor")}</div>
+                        <div>{result.strategy.profitFactor.toFixed(2)}</div>
+                      </div>
+                      <div className="p-1.5 rounded bg-surface border border-border">
+                        <div className="text-[9px] text-muted font-sans">{tx("أقصى تراجع", "Max DD")}</div>
+                        <div className="text-down">{result.strategy.maxDrawdownPct.toFixed(2)}%</div>
+                      </div>
+                    </div>
+                    {result.strategy.equityCurve.length > 1 && (
+                      <svg viewBox="0 0 240 48" className="w-full h-12 bg-surface rounded border border-border/50 p-1">
+                        <polyline
+                          fill="none"
+                          stroke="#22c55e"
+                          strokeWidth="1.8"
+                          points={(() => {
+                            const pts: number[] = result.strategy.equityCurve;
+                            const mn = Math.min(...pts);
+                            const mx = Math.max(...pts);
+                            const sp = Math.max(1, mx - mn);
+                            return pts.map((v: number, idx: number) => `${((idx / (pts.length - 1)) * 232 + 4).toFixed(1)},${(42 - ((v - mn) / sp) * 36).toFixed(1)}`).join(" ");
+                          })()}
+                        />
+                      </svg>
+                    )}
+                    {result.strategy.trades.length > 0 && (
+                      <div className="max-h-28 overflow-y-auto divide-y divide-border/50 text-[10px] font-mono">
+                        {result.strategy.trades.slice(-10).reverse().map((tr: any, idx: number) => (
+                          <div key={idx} className="py-1 flex items-center justify-between">
+                            <span className={tr.side === "buy" ? "text-up" : "text-down"}>
+                              {tr.side.toUpperCase()} {tr.entryPrice.toFixed(2)} → {tr.exitPrice.toFixed(2)}
+                            </span>
+                            <span className={tr.pnl >= 0 ? "text-up font-semibold" : "text-down font-semibold"}>
+                              {tr.pnl >= 0 ? "+" : ""}{tr.pnlPct.toFixed(2)}%
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {result.series?.slice(0, 5).map((s: any, i: number) => (
                   <div key={i} className="p-2 rounded bg-surface-2 border border-border/50">
                     <div className="flex items-center gap-2 text-xs mb-1">

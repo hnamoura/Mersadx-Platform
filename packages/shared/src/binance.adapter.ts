@@ -21,15 +21,62 @@ const fetchJson = async (path: string): Promise<unknown> => {
   return res.json();
 };
 
+const SUB_MINUTE_MS: Record<string, number> = {
+  "5s": 5_000,
+  "10s": 10_000,
+  "15s": 15_000,
+  "30s": 30_000,
+};
+
+function aggregateKlinesByBucket(klines: Kline[], bucketKeyFn: (openTime: number) => number, bucketDurationMs: number): Kline[] {
+  const buckets = new Map<number, Kline>();
+  for (const k of klines) {
+    const key = bucketKeyFn(k.openTime);
+    const existing = buckets.get(key);
+    if (!existing) {
+      buckets.set(key, {
+        ...k,
+        openTime: key,
+        closeTime: key + bucketDurationMs - 1,
+      });
+    } else {
+      existing.high = Math.max(existing.high, k.high);
+      existing.low = Math.min(existing.low, k.low);
+      existing.close = k.close;
+      existing.volume += k.volume;
+      existing.quoteVolume += k.quoteVolume;
+      existing.trades += k.trades;
+      existing.takerBuyBaseVolume += k.takerBuyBaseVolume;
+      existing.takerBuyQuoteVolume += k.takerBuyQuoteVolume;
+    }
+  }
+  return Array.from(buckets.values()).sort((a, b) => a.openTime - b.openTime);
+}
+
 export const fetchKlines = async (
   symbol: string,
   interval: string,
   limit = 500,
   endTime?: number
 ): Promise<Kline[]> => {
+  const norm = normalizeIntervalForBinance(interval);
+  if (SUB_MINUTE_MS[norm]) {
+    const stepMs = SUB_MINUTE_MS[norm];
+    const mult = Math.round(stepMs / 1000);
+    const raw1s = await fetchKlines(symbol, "1s", Math.min(1000, Math.max(limit, 240) * Math.min(4, mult)), endTime);
+    return aggregateKlinesByBucket(raw1s, (t) => Math.floor(t / stepMs) * stepMs, stepMs).slice(-limit);
+  }
+  if (norm === "1Y") {
+    const raw1M = await fetchKlines(symbol, "1M", 240, endTime);
+    return aggregateKlinesByBucket(
+      raw1M,
+      (t) => Date.UTC(new Date(t).getUTCFullYear(), 0, 1),
+      31_536_000_000
+    );
+  }
   const qs = new URLSearchParams({
     symbol,
-    interval: normalizeIntervalForBinance(interval),
+    interval: norm,
     limit: String(limit),
   });
   if (endTime) qs.set("endTime", String(endTime));
@@ -84,7 +131,8 @@ export const fetch24hTicker = async (symbol?: string): Promise<Ticker24h[]> => {
 
 export const klineWsUrl = (symbol: string, interval: string): string => {
   const norm = normalizeIntervalForBinance(interval);
-  return `${BINANCE_WS_HOST}/ws/${symbol.toLowerCase()}@kline_${norm}`;
+  const wsInterval = SUB_MINUTE_MS[norm] ? "1s" : norm === "1Y" ? "1M" : norm;
+  return `${BINANCE_WS_HOST}/ws/${symbol.toLowerCase()}@kline_${wsInterval}`;
 };
 
 export const combinedMiniTickerWsUrl = (symbols: string[]): string => {

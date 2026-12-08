@@ -8,14 +8,17 @@ import { AuthModal } from "@/components/auth/AuthModal";
 import { Sun, Moon, Lock, LogOut, Menu, X } from "lucide-react";
 
 const NAV_ITEMS = [
-  { href: "/intro", ar: "المقدمة", en: "Intro" },
-  { href: "/features", ar: "الميزات", en: "Features" },
-  { href: "/plans", ar: "الباقات", en: "Plans" },
-  { href: "/changelog", ar: "سجل التحديثات", en: "Changelog" },
   { href: "/markets", ar: "الأسواق", en: "Markets" },
   { href: "/screener", ar: "الفرص", en: "Screener" },
   { href: "/heatmap", ar: "الحرارة", en: "Heatmap" },
   { href: "/ai", ar: "الذكاء الاصطناعي", en: "AI" },
+  { href: "/challenges", ar: "التحديات", en: "Challenges" },
+  { href: "/store", ar: "المتجر", en: "Store" },
+  { href: "/library", ar: "المكتبة", en: "Library" },
+  { href: "/docs", ar: "التوثيق", en: "Docs" },
+  { href: "/features", ar: "الميزات", en: "Features" },
+  { href: "/plans", ar: "الباقات", en: "Plans" },
+  { href: "/changelog", ar: "الجديد", en: "Changelog" },
 ];
 
 export function MarketingNav({ activePath = "/" }: { activePath?: string }) {

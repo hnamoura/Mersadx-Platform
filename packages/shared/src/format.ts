@@ -50,6 +50,41 @@ export function formatCompactUsd(value: number): string {
   return `$${value.toFixed(0)}`;
 }
 
+/** Interval step duration in milliseconds across sub-minute, intraday, and macro timeframes. */
+export const INTERVAL_MS_MAP: Record<string, number> = {
+  "1s": 1_000,
+  "5s": 5_000,
+  "10s": 10_000,
+  "15s": 15_000,
+  "30s": 30_000,
+  "1m": 60_000,
+  "3m": 180_000,
+  "5m": 300_000,
+  "15m": 900_000,
+  "30m": 1_800_000,
+  "1h": 3_600_000,
+  "2h": 7_200_000,
+  "4h": 14_400_000,
+  "6h": 21_600_000,
+  "8h": 28_800_000,
+  "12h": 43_200_000,
+  "1d": 86_400_000,
+  "3d": 259_200_000,
+  "1w": 604_800_000,
+  "1M": 2_592_000_000,
+  "1Y": 31_536_000_000,
+};
+
+/** Format remaining milliseconds as HH:MM:SS or MM:SS. */
+export function formatCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
+  const s = totalSec % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+}
+
 /** Format signed percentage change cleanly with explicit + or - prefix (+1.22%, -0.18%). */
 export function formatSignedPercent(pct: number): string {
   if (!Number.isFinite(pct)) return "0.00%";

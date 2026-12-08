@@ -31,10 +31,37 @@ export interface AlertResult {
   message: string;
 }
 
+export interface StrategyTrade {
+  side: "buy" | "sell";
+  entryTime: number;
+  entryPrice: number;
+  exitTime: number;
+  exitPrice: number;
+  pnl: number;
+  pnlPct: number;
+}
+
+export interface StrategyReport {
+  trades: StrategyTrade[];
+  totalTrades: number;
+  winRate: number;
+  profitFactor: number;
+  netProfit: number;
+  netProfitPct: number;
+  maxDrawdownPct: number;
+  equityCurve: number[];
+}
+
 export interface EvalResult {
   series: SeriesResult[];
   markers: MarkerResult[];
   alerts: AlertResult[];
+  strategy?: StrategyReport;
+}
+
+export interface EvaluateOptions {
+  symbol?: string;
+  otherCandles?: Record<string, Candle[]>;
 }
 
 const DEFAULT_COLORS = ["#3b82f6", "#ffffff", "#22c55e", "#ef4444", "#f59e0b", "#a855f7"];
@@ -284,6 +311,53 @@ function evalExpr(expr: Expr, ctx: EvalCtx): string | number | boolean | (number
       const len = typeof lenArg === "number" ? lenArg : 14;
       return atr(ctx.candles, len);
     }
+    if (expr.callee === "symbol") {
+      return ctx.symbol ?? "BTCUSDT";
+    }
+    if (expr.callee === "symbol_has") {
+      const needle = String(evalExpr(expr.args[0], ctx) ?? "").toUpperCase();
+      return (ctx.symbol ?? "").toUpperCase().includes(needle);
+    }
+    if (expr.callee === "moon_phase") {
+      const SYNODIC = 2551442.896;
+      const EPOCH_NEW = 947182440;
+      return ctx.candles.map((c) => {
+        const sec = c.time > 1e11 ? c.time / 1000 : c.time;
+        const p = ((sec - EPOCH_NEW) / SYNODIC) % 1;
+        return Number((p < 0 ? p + 1 : p).toFixed(4));
+      });
+    }
+    if (expr.callee === "other") {
+      const rawSym = String(evalExpr(expr.args[0], ctx) ?? "").toUpperCase();
+      const field = String(evalExpr(expr.args[1] ?? { kind: "literal", value: "close" }, ctx) ?? "close") as "open" | "high" | "low" | "close" | "volume";
+      const src = ctx.otherCandles?.[rawSym];
+      if (!src || src.length === 0) return ctx.candles.map(() => null);
+      return ctx.candles.map((c, idx) => {
+        const match = src.find((x) => x.time >= c.time) ?? src[Math.min(idx, src.length - 1)];
+        return match ? (match[field] ?? match.close) : null;
+      });
+    }
+    const userFn = ctx.userFns.get(expr.callee);
+    if (userFn) {
+      if (ctx.callDepth >= 16) throw new Error("Max function recursion depth exceeded");
+      const argVals = expr.args.map((a) => evalExpr(a, ctx));
+      const prevScalars = new Map(ctx.scalars);
+      const prevSeries = new Map(ctx.seriesCache);
+      userFn.params.forEach((p, idx) => {
+        const v = argVals[idx];
+        if (Array.isArray(v)) ctx.seriesCache.set(p, v as (number | null)[]);
+        else if (v !== null && v !== undefined) ctx.scalars.set(p, v as any);
+      });
+      ctx.callDepth += 1;
+      try {
+        const sig = ctx.execFnBody(userFn.body);
+        return sig?.kind === "return" ? sig.value : null;
+      } finally {
+        ctx.callDepth -= 1;
+        ctx.scalars = prevScalars;
+        ctx.seriesCache = prevSeries;
+      }
+    }
     const fn = TA_FUNCS[expr.callee];
     if (!fn) throw new Error(`Unknown function: ${expr.callee}`);
     const args = expr.args.map(a => evalExpr(a, ctx));
@@ -353,17 +427,32 @@ interface EvalCtx {
   inputs: Record<string, number | string | boolean>;
   seriesCache: Map<string, (number | null)[]>;
   scalars: Map<string, string | number | boolean>;
+  userFns: Map<string, { params: string[]; body: Statement[] }>;
+  execFnBody: (stmts: Statement[]) => { kind: "return"; value: any } | void;
+  callDepth: number;
+  symbol?: string;
+  otherCandles?: Record<string, Candle[]>;
   colorIndex: number;
 }
 
 const MAX_WHILE_ITERATIONS = 500;
 
-export function evaluate(def: IndicatorDef, candles: Candle[], inputs: Record<string, number | string | boolean> = {}): EvalResult {
+export function evaluate(
+  def: IndicatorDef,
+  candles: Candle[],
+  inputs: Record<string, number | string | boolean> = {},
+  options?: EvaluateOptions
+): EvalResult {
   const ctx: EvalCtx = {
     candles,
     inputs,
     seriesCache: new Map(),
     scalars: new Map(),
+    userFns: new Map(),
+    execFnBody: () => undefined,
+    callDepth: 0,
+    symbol: options?.symbol,
+    otherCandles: options?.otherCandles,
     colorIndex: 0,
   };
 
@@ -377,11 +466,25 @@ export function evaluate(def: IndicatorDef, candles: Candle[], inputs: Record<st
   const series: SeriesResult[] = [];
   const markers: MarkerResult[] = [];
   const alerts: AlertResult[] = [];
+  const tradeSignals: Array<{ bar: number; action: "buy" | "sell" | "close" }> = [];
 
-  const executeStatements = (stmts: Statement[], activeMask?: boolean[]): "break" | "continue" | void => {
+  const executeStatements = (stmts: Statement[], activeMask?: boolean[]): any => {
     for (const stmt of stmts) {
       if (stmt.kind === "break") return "break";
       if (stmt.kind === "continue") return "continue";
+      if (stmt.kind === "return") return { kind: "return", value: evalExpr(stmt.value, ctx) };
+      if (stmt.kind === "fn") {
+        ctx.userFns.set(stmt.name, { params: stmt.params, body: stmt.body });
+        continue;
+      }
+      if (stmt.kind === "trade") {
+        for (let i = 0; i < candles.length; i++) {
+          if (!activeMask || activeMask[i]) {
+            tradeSignals.push({ bar: i, action: stmt.action });
+          }
+        }
+        continue;
+      }
       if (stmt.kind === "draw") {
         const values = evalExpr(stmt.expr, ctx);
         const arr = (Array.isArray(values) ? values : [values]) as (number | null)[];
@@ -449,6 +552,7 @@ export function evaluate(def: IndicatorDef, candles: Candle[], inputs: Record<st
           if (!ok) break;
           iter++;
           const signal = executeStatements(stmt.body, activeMask);
+          if (signal?.kind === "return") return signal;
           if (signal === "break") break;
         }
       } else if (stmt.kind === "let") {
@@ -464,6 +568,77 @@ export function evaluate(def: IndicatorDef, candles: Candle[], inputs: Record<st
     }
   };
 
+  ctx.execFnBody = (body) => executeStatements(body);
   executeStatements(def.statements);
-  return { series, markers, alerts };
+
+  // Strategy Backtester Simulation
+  let strategy: StrategyReport | undefined;
+  if (def.kind === "strategy" || tradeSignals.length > 0) {
+    tradeSignals.sort((a, b) => a.bar - b.bar);
+    const byBar = new Map<number, "buy" | "sell" | "close">();
+    for (const s of tradeSignals) byBar.set(s.bar, s.action);
+
+    const initialCap = 10000;
+    let equity = initialCap;
+    let peak = initialCap;
+    let maxDd = 0;
+    let openPos: { side: "buy" | "sell"; entryPrice: number; entryTime: number } | null = null;
+    const trades: StrategyTrade[] = [];
+    const equityCurve: number[] = [initialCap];
+
+    for (let i = 0; i < candles.length; i++) {
+      const bar = candles[i];
+      const act = byBar.get(i);
+      if (!act) continue;
+      if (openPos && ((act === "close") || (act === "buy" && openPos.side === "sell") || (act === "sell" && openPos.side === "buy"))) {
+        const rawPct =
+          openPos.side === "buy"
+            ? (bar.close - openPos.entryPrice) / openPos.entryPrice
+            : (openPos.entryPrice - bar.close) / openPos.entryPrice;
+        const pnl = equity * rawPct;
+        equity = Math.max(0, equity + pnl);
+        if (equity > peak) peak = equity;
+        const dd = peak > 0 ? ((peak - equity) / peak) * 100 : 0;
+        if (dd > maxDd) maxDd = dd;
+        equityCurve.push(Number(equity.toFixed(2)));
+        trades.push({
+          side: openPos.side,
+          entryTime: openPos.entryTime,
+          entryPrice: openPos.entryPrice,
+          exitTime: bar.time,
+          exitPrice: bar.close,
+          pnl: Number(pnl.toFixed(2)),
+          pnlPct: Number((rawPct * 100).toFixed(2)),
+        });
+        openPos = null;
+      }
+      if (!openPos && (act === "buy" || act === "sell")) {
+        openPos = { side: act, entryPrice: bar.close, entryTime: bar.time };
+        markers.push({
+          time: bar.time,
+          price: act === "buy" ? bar.low : bar.high,
+          symbol: act === "buy" ? "▲" : "▼",
+          color: act === "buy" ? "#22c55e" : "#ef4444",
+          position: act === "buy" ? "below" : "above",
+        });
+      }
+    }
+
+    const wins = trades.filter((t) => t.pnl > 0);
+    const losses = trades.filter((t) => t.pnl < 0);
+    const grossW = wins.reduce((s, t) => s + t.pnl, 0);
+    const grossL = Math.abs(losses.reduce((s, t) => s + t.pnl, 0));
+    strategy = {
+      trades,
+      totalTrades: trades.length,
+      winRate: trades.length > 0 ? (wins.length / trades.length) * 100 : 0,
+      profitFactor: grossL > 0 ? grossW / grossL : grossW > 0 ? 99 : 0,
+      netProfit: Number((equity - initialCap).toFixed(2)),
+      netProfitPct: Number((((equity - initialCap) / initialCap) * 100).toFixed(2)),
+      maxDrawdownPct: Number(maxDd.toFixed(2)),
+      equityCurve,
+    };
+  }
+
+  return { series, markers, alerts, strategy };
 }

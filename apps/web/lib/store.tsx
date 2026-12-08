@@ -9,15 +9,42 @@ import {
   ensureUserProfile,
   fetchDefaultWorkspace,
   saveDefaultWorkspace,
+  fetchUserPreferences,
+  saveUserPreferences,
   type Profile,
   type AIAnalysis,
   type Script,
 } from "@/lib/supabase";
+import type {
+  PaperOrder,
+  PaperOrderSide,
+  PaperOrderType,
+  PaperAccount,
+} from "@/lib/paper-trading";
 import { LocaleContext } from "@/lib/locale";
 import type { EvalResult } from "@/lib/scripting/mersadscript/evaluator";
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
+export type TimeZoneOption =
+  | "UTC"
+  | "Africa/Cairo"
+  | "America/New_York"
+  | "Europe/London"
+  | "Asia/Tokyo"
+  | "Asia/Riyadh"
+  | "local";
+export const TIMEZONE_OPTIONS: Array<{ id: TimeZoneOption; ar: string; en: string }> = [
+  { id: "UTC", ar: "التوقيت العالمي UTC", en: "UTC" },
+  { id: "Africa/Cairo", ar: "القاهرة", en: "Cairo" },
+  { id: "Asia/Riyadh", ar: "الرياض", en: "Riyadh" },
+  { id: "Europe/London", ar: "لندن", en: "London" },
+  { id: "America/New_York", ar: "نيويورك", en: "New York" },
+  { id: "Asia/Tokyo", ar: "طوكيو", en: "Tokyo" },
+  { id: "local", ar: "توقيت الجهاز", en: "Local" },
+];
+export type SyncStatus = "idle" | "syncing" | "saved" | "offline" | "error";
+export type PaperTerminalTab = "order" | "open" | "pending" | "history" | "stats";
 export type ChartType =
   | "candles"
   | "hollow-candles"
@@ -26,10 +53,41 @@ export type ChartType =
   | "ohlc"
   | "area"
   | "line"
+  | "line-markers"
+  | "hlc-area"
+  | "columns"
   | "heikin-ashi"
+  | "hollow-heikin"
   | "baseline"
-  | "step-line";
-export type Timeframe = "1m" | "3m" | "5m" | "15m" | "30m" | "1h" | "2h" | "4h" | "6h" | "8h" | "12h" | "1d" | "3d" | "1w" | "1M";
+  | "step-line"
+  | "smooth-line"
+  | "histogram-bar"
+  | "range-bar"
+  | "kagi-style"
+  | "renko-style"
+  | "line-break";
+export type Timeframe =
+  | "1s"
+  | "5s"
+  | "10s"
+  | "15s"
+  | "30s"
+  | "1m"
+  | "3m"
+  | "5m"
+  | "15m"
+  | "30m"
+  | "1h"
+  | "2h"
+  | "4h"
+  | "6h"
+  | "8h"
+  | "12h"
+  | "1d"
+  | "3d"
+  | "1w"
+  | "1M"
+  | "1Y";
 export type SplitLayout = "1x1" | "1x2" | "2x1" | "2x2";
 export type AISchool = "smc" | "ict" | "sr" | "fibonacci";
 export type PriceScaleMode = "normal" | "percentage" | "logarithm";
@@ -126,6 +184,41 @@ export interface CustomChartScript {
   timestamps?: number[];
 }
 
+export interface DrawingTemplate {
+  id: string;
+  name: string;
+  tool: DrawingTool;
+  color: string;
+  lineWidth?: number;
+  lineStyle?: "solid" | "dashed";
+  degree?: string;
+}
+
+export interface DrawingGroup {
+  id: string;
+  name: string;
+  visible: boolean;
+  locked: boolean;
+}
+
+export const ELLIOTT_DEGREES = [
+  "Grand Supercycle",
+  "Supercycle",
+  "Cycle",
+  "Primary",
+  "Intermediate",
+  "Minor",
+  "Minute",
+  "Minuette",
+  "Subminuette",
+  "Micro",
+  "Submicro",
+  "Miniscule",
+  "Supermillennium",
+  "Millennium",
+  "Submillennium",
+] as const;
+
 export interface Drawing {
   id: string;
   tool: DrawingTool;
@@ -139,6 +232,10 @@ export interface Drawing {
   timeframe?: string;
   visibilityTf?: "all" | "current";
   textAlign?: "start" | "center" | "end";
+  extendLeft?: boolean;
+  extendRight?: boolean;
+  degree?: string;
+  groupId?: string;
 }
 
 export type DrawingTool =
@@ -148,13 +245,38 @@ export type DrawingTool =
   | "vertical-line"
   | "horizontal-ray"
   | "vertical-ray"
+  | "cross-line"
+  | "extended-line"
+  | "info-line"
   | "parallel-channel"
+  | "price-channel"
+  | "regression-channel"
+  | "flat-channel"
+  | "disjoint-channel"
   | "rectangle"
+  | "circle"
+  | "ellipse"
+  | "triangle"
+  | "arc"
   | "fib-retracement"
+  | "fib-extension"
+  | "fib-time"
+  | "pitchfork"
+  | "gann-box"
   | "elliott-wave"
+  | "elliott-abc"
+  | "elliott-wxy"
+  | "xabcd"
+  | "abcd"
+  | "head-shoulders"
   | "brush"
+  | "highlighter"
   | "text"
+  | "callout"
   | "price-range"
+  | "date-range"
+  | "bars-pattern"
+  | "ghost-feed"
   | "long-short"
   | "magnet";
 
@@ -304,10 +426,23 @@ export interface ChartState {
   updateCustomScriptResult: (id: string, result: EvalResult, timestamps?: number[]) => void;
   toggleCustomScriptOverlay: (id: string) => void;
 
-  // drawings
+  // drawings & favorites & groups
   drawings: Drawing[];
   drawingsVisible: boolean;
   setDrawingsVisible: (visible: boolean) => void;
+  allDrawingsLocked: boolean;
+  toggleLockAllDrawings: () => void;
+  favoriteDrawingTools: DrawingTool[];
+  toggleFavoriteDrawingTool: (tool: DrawingTool) => void;
+  favoritesBarOpen: boolean;
+  setFavoritesBarOpen: (open: boolean) => void;
+  drawingTemplates: DrawingTemplate[];
+  saveDrawingTemplate: (name: string, drawing: Drawing) => void;
+  deleteDrawingTemplate: (id: string) => void;
+  selectedDrawingIds: string[];
+  toggleSelectDrawing: (id: string) => void;
+  drawingGroups: DrawingGroup[];
+  groupSelectedDrawings: (name: string) => void;
   magnetEnabled: boolean;
   setMagnetEnabled: (enabled: boolean) => void;
   selectedTool: DrawingTool | null;
@@ -419,9 +554,47 @@ export interface ChartState {
   updateAlert: (id: string, partial: Partial<Alert>) => void;
   checkAlerts: (tickers: Record<string, TickerView>) => void;
 
-  // connection state
+  // connection & sync state
   connectionStatus: ConnectionStatus;
   setConnectionStatus: (status: ConnectionStatus) => void;
+  timeZone: TimeZoneOption;
+  setTimeZone: (tz: TimeZoneOption) => void;
+  workspaceName: string;
+  setWorkspaceName: (name: string) => void;
+  paneSymbols: string[];
+  setPaneSymbols: React.Dispatch<React.SetStateAction<string[]>>;
+  paneTimeframes: Timeframe[];
+  setPaneTimeframes: React.Dispatch<React.SetStateAction<Timeframe[]>>;
+  syncStatus: SyncStatus;
+  lastSyncedAt: number | null;
+  forceCloudSync: () => Promise<void>;
+
+  // paper trading terminal
+  paperTerminalOpen: boolean;
+  setPaperTerminalOpen: (open: boolean) => void;
+  paperTerminalTab: PaperTerminalTab;
+  setPaperTerminalTab: (tab: PaperTerminalTab) => void;
+  quickTradeVisible: boolean;
+  setQuickTradeVisible: (visible: boolean) => void;
+  paperAccount: PaperAccount;
+  paperOrders: PaperOrder[];
+  placePaperOrder: (params: {
+    symbol: string;
+    side: PaperOrderSide;
+    orderType: PaperOrderType;
+    qty: number;
+    marketPrice: number;
+    limitPrice?: number;
+    sl?: number;
+    tp?: number;
+    trailingStop?: boolean;
+    note?: string;
+  }) => string | null;
+  updatePaperOrder: (id: string, patch: Partial<Pick<PaperOrder, "sl" | "tp" | "entryPrice" | "limitPrice" | "note">>) => void;
+  closePaperOrder: (id: string, exitPrice: number) => void;
+  cancelPaperOrder: (id: string) => void;
+  resetPaperAccount: (initialBalance?: number) => void;
+  evaluatePaperTick: (symbol: string, lastPrice: number, high?: number, low?: number) => void;
 
   // chart instance controller
   chartActionsRef: React.MutableRefObject<ChartControllerActions | null>;
@@ -519,6 +692,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   // drawings
   const [drawings, setDrawings] = React.useState<Drawing[]>([]);
   const [drawingsVisible, setDrawingsVisible] = React.useState(true);
+  const [allDrawingsLocked, setAllDrawingsLocked] = React.useState(false);
+  const [favoriteDrawingTools, setFavoriteDrawingTools] = React.useState<DrawingTool[]>([
+    "trendline",
+    "horizontal-line",
+    "parallel-channel",
+    "fib-retracement",
+    "rectangle",
+    "long-short",
+  ]);
+  const [favoritesBarOpen, setFavoritesBarOpen] = React.useState(false);
+  const [drawingTemplates, setDrawingTemplates] = React.useState<DrawingTemplate[]>([]);
+  const [selectedDrawingIds, setSelectedDrawingIds] = React.useState<string[]>([]);
+  const [drawingGroups, setDrawingGroups] = React.useState<DrawingGroup[]>([]);
   const [magnetEnabled, setMagnetEnabled] = React.useState(false);
   const [undoStack, setUndoStack] = React.useState<Drawing[][]>([]);
   const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
@@ -587,6 +773,33 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [aiBannerVisible, setAIBannerVisible] = React.useState(true);
   const [aiHistory, setAIHistory] = React.useState<AIAnalysis[]>([]);
   const [connectionStatus, setConnectionStatus] = React.useState<ConnectionStatus>("live");
+  const [timeZone, setTimeZoneState] = React.useState<TimeZoneOption>("UTC");
+  const [workspaceName, setWorkspaceNameState] = React.useState("تحليلي الرئيسي");
+  const [paneSymbols, setPaneSymbols] = React.useState<string[]>([
+    "BTCUSDT",
+    "ETHUSDT",
+    "SOLUSDT",
+    "BNBUSDT",
+  ]);
+  const [paneTimeframes, setPaneTimeframes] = React.useState<Timeframe[]>([
+    "1h",
+    "1h",
+    "1h",
+    "1h",
+  ]);
+  const [syncStatus, setSyncStatus] = React.useState<SyncStatus>("idle");
+  const [lastSyncedAt, setLastSyncedAt] = React.useState<number | null>(null);
+
+  // paper trading
+  const [paperTerminalOpen, setPaperTerminalOpenState] = React.useState(false);
+  const [paperTerminalTab, setPaperTerminalTab] = React.useState<PaperTerminalTab>("order");
+  const [quickTradeVisible, setQuickTradeVisibleState] = React.useState(true);
+  const [paperAccount, setPaperAccount] = React.useState<PaperAccount>({
+    balance: 10000,
+    initialBalance: 10000,
+  });
+  const [paperOrders, setPaperOrders] = React.useState<PaperOrder[]>([]);
+  const paperHydratedRef = React.useRef(false);
 
   // modals
   const [indicatorsModalOpen, setIndicatorsModalOpenState] = React.useState(false);
@@ -657,16 +870,36 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof p.volumeOverlay === "boolean") setVolumeOverlay(p.volumeOverlay);
         if (typeof p.linkPaneTimeframe === "boolean") setLinkPaneTimeframe(p.linkPaneTimeframe);
         if (typeof p.simpleChartMode === "boolean") setSimpleChartMode(p.simpleChartMode);
-        if (Array.isArray(p.pinnedTimeframes)) setPinnedTimeframes(p.pinnedTimeframes.slice(0, 3));
+        if (typeof p.pinnedTimeframes !== "undefined" && Array.isArray(p.pinnedTimeframes)) {
+          setPinnedTimeframes(p.pinnedTimeframes.slice(0, 3));
+        }
         if (typeof p.drawingRailCollapsed === "boolean") setDrawingRailCollapsed(p.drawingRailCollapsed);
         if (typeof p.stayInDrawingMode === "boolean") setStayInDrawingMode(p.stayInDrawingMode);
+        if (typeof p.timeZone === "string") setTimeZoneState(p.timeZone as TimeZoneOption);
+        if (typeof p.quickTradeVisible === "boolean") setQuickTradeVisibleState(p.quickTradeVisible);
+        if (typeof p.paperTerminalOpen === "boolean") setPaperTerminalOpenState(p.paperTerminalOpen);
+        if (typeof p.favoritesBarOpen === "boolean") setFavoritesBarOpen(p.favoritesBarOpen);
       }
     } catch {
       // ignore
     }
     try {
-      const sp = new URLSearchParams(window.location.search);
+      const rawFavTools = localStorage.getItem("mersadx:favTools");
+      if (rawFavTools) {
+        const parsed = JSON.parse(rawFavTools);
+        if (Array.isArray(parsed) && parsed.length > 0) setFavoriteDrawingTools(parsed);
+      }
+      const rawTpl = localStorage.getItem("mersadx:drawTemplates");
+      if (rawTpl) {
+        const parsed = JSON.parse(rawTpl);
+        if (Array.isArray(parsed)) setDrawingTemplates(parsed);
+      }
+    } catch {
+      // ignore
+    }
+    try {
       const rawSession = localStorage.getItem("mersadx:session");
+      const sp = new URLSearchParams(window.location.search);
       if (rawSession) {
         const s = JSON.parse(rawSession);
         if (!sp.get("symbol") && typeof s.symbol === "string" && s.symbol.trim()) {
@@ -684,10 +917,37 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (Array.isArray(s.compareSymbols)) {
           setCompareSymbolsState(s.compareSymbols.slice(0, 3));
         }
+        if (Array.isArray(s.paneSymbols) && s.paneSymbols.length >= 4) {
+          setPaneSymbols(s.paneSymbols.slice(0, 4));
+        }
+        if (Array.isArray(s.paneTimeframes) && s.paneTimeframes.length >= 4) {
+          setPaneTimeframes(s.paneTimeframes.slice(0, 4));
+        }
+        if (typeof s.workspaceName === "string" && s.workspaceName.trim()) {
+          setWorkspaceNameState(s.workspaceName);
+        }
       }
     } catch {
       // ignore
     }
+    try {
+      const rawPaper = localStorage.getItem("mersadx:paper");
+      if (rawPaper) {
+        const parsed = JSON.parse(rawPaper);
+        if (parsed?.account && typeof parsed.account.balance === "number") {
+          setPaperAccount({
+            balance: parsed.account.balance,
+            initialBalance: Number(parsed.account.initialBalance || 10000),
+          });
+        }
+        if (Array.isArray(parsed?.orders)) {
+          setPaperOrders(parsed.orders.slice(0, 200));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    paperHydratedRef.current = true;
     sessionHydratedRef.current = true;
     try {
       const rawScripts = localStorage.getItem("mersadx:customScripts");
@@ -852,6 +1112,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           pinnedTimeframes,
           drawingRailCollapsed,
           stayInDrawingMode,
+          timeZone,
+          quickTradeVisible,
+          paperTerminalOpen,
         })
       );
     } catch {
@@ -880,6 +1143,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     pinnedTimeframes,
     drawingRailCollapsed,
     stayInDrawingMode,
+    timeZone,
+    quickTradeVisible,
+    paperTerminalOpen,
   ]);
 
   React.useEffect(() => {
@@ -887,12 +1153,43 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       localStorage.setItem(
         "mersadx:session",
-        JSON.stringify({ symbol, timeframe, chartType, splitLayout, compareSymbols })
+        JSON.stringify({
+          symbol,
+          timeframe,
+          chartType,
+          splitLayout,
+          compareSymbols,
+          paneSymbols,
+          paneTimeframes,
+          workspaceName,
+        })
       );
     } catch {
       // ignore
     }
-  }, [symbol, timeframe, chartType, splitLayout, compareSymbols]);
+  }, [symbol, timeframe, chartType, splitLayout, compareSymbols, paneSymbols, paneTimeframes, workspaceName]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:favTools", JSON.stringify(favoriteDrawingTools));
+      localStorage.setItem("mersadx:drawTemplates", JSON.stringify(drawingTemplates));
+    } catch {
+      // ignore
+    }
+  }, [favoriteDrawingTools, drawingTemplates]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined" || !paperHydratedRef.current) return;
+    try {
+      localStorage.setItem(
+        "mersadx:paper",
+        JSON.stringify({ account: paperAccount, orders: paperOrders.slice(0, 200) })
+      );
+    } catch {
+      // ignore
+    }
+  }, [paperAccount, paperOrders]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1028,11 +1325,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       }
 
-      // Load default workspace
+      // Load default workspace (multi-pane aware)
       const ws = await fetchDefaultWorkspace(supabase, user.id);
       if (!active) return;
       if (ws) {
         workspaceIdRef.current = ws.id;
+        if (ws.name) setWorkspaceNameState(ws.name);
         if (Array.isArray(ws.watchlist_json) && ws.watchlist_json.length > 0) {
           setWatchlistRef.current(ws.watchlist_json.map((s, order) => ({ symbol: s, order })));
         }
@@ -1045,7 +1343,71 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (p0?.timeframe) setTimeframeState(p0.timeframe);
           if (p0?.chartType) setChartTypeState(p0.chartType);
           if (Array.isArray(p0?.indicators)) setActiveIndicators(p0.indicators);
+          setPaneSymbols((prev) => [0, 1, 2, 3].map((idx) => ws.panes_json[idx]?.symbol || prev[idx] || p0?.symbol || "BTCUSDT"));
+          setPaneTimeframes((prev) => [0, 1, 2, 3].map((idx) => ws.panes_json[idx]?.timeframe || prev[idx] || p0?.timeframe || "1h"));
         }
+      }
+
+      // Load extended cloud preferences, paper account & paper orders (graceful if migration pending)
+      try {
+        const prefs = await fetchUserPreferences(supabase, user.id);
+        if (active && prefs) {
+          if (Array.isArray(prefs.watchlists_json) && prefs.watchlists_json.length > 0) {
+            setWatchlists(prefs.watchlists_json);
+          }
+          if (prefs.symbol_flags_json && typeof prefs.symbol_flags_json === "object") {
+            setSymbolFlags(prefs.symbol_flags_json);
+          }
+          if (prefs.custom_colors_json) {
+            if (prefs.custom_colors_json.candleUpColor !== undefined) setCandleUpColor(prefs.custom_colors_json.candleUpColor ?? null);
+            if (prefs.custom_colors_json.candleDownColor !== undefined) setCandleDownColor(prefs.custom_colors_json.candleDownColor ?? null);
+          }
+          if (prefs.chart_settings_json?.timeZone) {
+            setTimeZoneState(prefs.chart_settings_json.timeZone);
+          }
+          if (Array.isArray(prefs.favorite_tools_json) && prefs.favorite_tools_json.length > 0) {
+            setFavoriteDrawingTools(prefs.favorite_tools_json as DrawingTool[]);
+          }
+          if (Array.isArray(prefs.drawing_templates_json)) {
+            setDrawingTemplates(prefs.drawing_templates_json);
+          }
+        }
+        const { data: pa } = await supabase.from("paper_accounts").select("*").eq("user_id", user.id).maybeSingle();
+        if (active && pa) {
+          setPaperAccount({ balance: Number(pa.balance), initialBalance: Number(pa.initial_balance) });
+        }
+        const { data: po } = await supabase
+          .from("paper_orders")
+          .select("*")
+          .eq("user_id", user.id)
+          .order("created_at", { ascending: false })
+          .limit(150);
+        if (active && Array.isArray(po) && po.length > 0) {
+          setPaperOrders(
+            po.map((r: any) => ({
+              id: r.id,
+              symbol: r.symbol,
+              side: r.side,
+              orderType: r.order_type,
+              qty: Number(r.qty),
+              entryPrice: Number(r.entry_price),
+              limitPrice: r.limit_price ? Number(r.limit_price) : undefined,
+              sl: r.sl ? Number(r.sl) : undefined,
+              tp: r.tp ? Number(r.tp) : undefined,
+              trailingStop: Boolean(r.trailing_stop),
+              trailingDistance: r.trailing_distance ? Number(r.trailing_distance) : undefined,
+              note: r.note ?? undefined,
+              status: r.status,
+              exitPrice: r.exit_price ? Number(r.exit_price) : undefined,
+              realizedPnl: r.realized_pnl !== null && r.realized_pnl !== undefined ? Number(r.realized_pnl) : undefined,
+              rMultiple: r.r_multiple !== null && r.r_multiple !== undefined ? Number(r.r_multiple) : undefined,
+              createdAt: new Date(r.created_at).getTime(),
+              closedAt: r.closed_at ? new Date(r.closed_at).getTime() : undefined,
+            }))
+          );
+        }
+      } catch {
+        // tolerate environments prior to migration execution
       }
 
       // Load user alerts
@@ -1145,47 +1507,91 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     };
   }, [profile, symbol, timeframe]);
 
-  // Debounced workspace persistence (1500ms) when authenticated
-  React.useEffect(() => {
+  const forceCloudSync = React.useCallback(async () => {
     const supabase = getSupabaseClient();
-    if (!supabase || !profile || !cloudHydratedRef.current) return;
-    const timer = setTimeout(() => {
-      void saveDefaultWorkspace(
+    if (!supabase || !profile) {
+      setSyncStatus(typeof navigator !== "undefined" && !navigator.onLine ? "offline" : "idle");
+      return;
+    }
+    setSyncStatus("syncing");
+    try {
+      const panesPayload = [0, 1, 2, 3].map((idx) => ({
+        symbol: idx === 0 ? symbol : paneSymbols[idx] || symbol,
+        timeframe: idx === 0 || linkPaneTimeframe ? timeframe : paneTimeframes[idx] || timeframe,
+        chartType,
+        indicators: idx === 0 ? activeIndicators : [],
+      }));
+      const ws = await saveDefaultWorkspace(
         supabase,
         profile.id,
         {
           layout_mode: splitLayout,
-          panes_json: [
-            {
-              symbol,
-              timeframe,
-              chartType,
-              indicators: activeIndicators,
-            },
-          ],
+          panes_json: panesPayload,
           watchlist_json: watchlist.map((w) => w.symbol),
         },
         workspaceIdRef.current
-      ).then((ws) => {
-        if (ws) workspaceIdRef.current = ws.id;
+      );
+      if (ws) workspaceIdRef.current = ws.id;
+      await saveUserPreferences(supabase, profile.id, {
+        watchlists_json: watchlists,
+        symbol_flags_json: symbolFlags,
+        custom_colors_json: { candleUpColor, candleDownColor },
+        chart_settings_json: { timeZone, workspaceName, gridVisible, gridStyle, gridOpacity, priceAxisPosition },
+        favorite_tools_json: favoriteDrawingTools,
+        drawing_templates_json: drawingTemplates,
       });
+      setSyncStatus("saved");
+      setLastSyncedAt(Date.now());
+    } catch {
+      setSyncStatus("error");
+    }
+  }, [
+    profile,
+    symbol,
+    timeframe,
+    chartType,
+    activeIndicators,
+    splitLayout,
+    watchlist,
+    paneSymbols,
+    paneTimeframes,
+    linkPaneTimeframe,
+    watchlists,
+    symbolFlags,
+    candleUpColor,
+    candleDownColor,
+    timeZone,
+    workspaceName,
+    gridVisible,
+    gridStyle,
+    gridOpacity,
+    priceAxisPosition,
+    favoriteDrawingTools,
+    drawingTemplates,
+  ]);
+
+  // Debounced workspace & preference persistence (1500ms) when authenticated
+  React.useEffect(() => {
+    if (!profile || !cloudHydratedRef.current) return;
+    const timer = setTimeout(() => {
+      void forceCloudSync();
     }, 1500);
     return () => clearTimeout(timer);
-  }, [profile, splitLayout, symbol, timeframe, chartType, activeIndicators, watchlist]);
+  }, [profile, forceCloudSync]);
 
-  // Persist theme & locale changes to Supabase profile when signed in
+  // Persist theme, locale & timezone changes to Supabase profile when signed in
   React.useEffect(() => {
     const supabase = getSupabaseClient();
     if (!supabase || !profile || !cloudHydratedRef.current) return;
-    if (profile.theme === theme && profile.locale === locale) return;
+    if (profile.theme === theme && profile.locale === locale && profile.timezone === timeZone) return;
     const timer = setTimeout(() => {
       void supabase
         .from("profiles")
-        .update({ theme, locale, updated_at: new Date().toISOString() })
+        .update({ theme, locale, timezone: timeZone, updated_at: new Date().toISOString() })
         .eq("id", profile.id);
     }, 600);
     return () => clearTimeout(timer);
-  }, [profile, theme, locale]);
+  }, [profile, theme, locale, timeZone]);
 
   const signOut = React.useCallback(async () => {
     const supabase = getSupabaseClient();
@@ -1429,6 +1835,54 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       drawings,
       drawingsVisible,
       setDrawingsVisible,
+      allDrawingsLocked,
+      toggleLockAllDrawings: () => {
+        const next = !allDrawingsLocked;
+        setAllDrawingsLocked(next);
+        setDrawings((prev) => prev.map((d) => ({ ...d, locked: next })));
+      },
+      favoriteDrawingTools,
+      toggleFavoriteDrawingTool: (tool) => {
+        setFavoriteDrawingTools((prev) =>
+          prev.includes(tool) ? prev.filter((t) => t !== tool) : [...prev, tool]
+        );
+      },
+      favoritesBarOpen,
+      setFavoritesBarOpen,
+      drawingTemplates,
+      saveDrawingTemplate: (name, d) => {
+        const clean = name.trim();
+        if (!clean) return;
+        const tpl: DrawingTemplate = {
+          id: `dtpl-${Date.now()}`,
+          name: clean,
+          tool: d.tool,
+          color: d.color,
+          lineWidth: d.lineWidth,
+          lineStyle: d.lineStyle,
+          degree: d.degree,
+        };
+        setDrawingTemplates((prev) => [tpl, ...prev.slice(0, 19)]);
+      },
+      deleteDrawingTemplate: (id) => {
+        setDrawingTemplates((prev) => prev.filter((t) => t.id !== id));
+      },
+      selectedDrawingIds,
+      toggleSelectDrawing: (id) => {
+        setSelectedDrawingIds((prev) =>
+          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+        );
+      },
+      drawingGroups,
+      groupSelectedDrawings: (name) => {
+        if (selectedDrawingIds.length < 2) return;
+        const grpId = `grp-${Date.now()}`;
+        setDrawingGroups((prev) => [...prev, { id: grpId, name: name.trim() || "Group", visible: true, locked: false }]);
+        setDrawings((prev) =>
+          prev.map((d) => (selectedDrawingIds.includes(d.id) ? { ...d, groupId: grpId } : d))
+        );
+        setSelectedDrawingIds([]);
+      },
       magnetEnabled,
       setMagnetEnabled,
       selectedTool,
@@ -2026,6 +2480,234 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setSelectedIndicatorInstanceId,
       connectionStatus,
       setConnectionStatus,
+      timeZone,
+      setTimeZone: setTimeZoneState,
+      workspaceName,
+      setWorkspaceName: setWorkspaceNameState,
+      paneSymbols,
+      setPaneSymbols,
+      paneTimeframes,
+      setPaneTimeframes,
+      syncStatus,
+      lastSyncedAt,
+      forceCloudSync,
+
+      paperTerminalOpen,
+      setPaperTerminalOpen: setPaperTerminalOpenState,
+      paperTerminalTab,
+      setPaperTerminalTab,
+      quickTradeVisible,
+      setQuickTradeVisible: setQuickTradeVisibleState,
+      paperAccount,
+      paperOrders,
+      placePaperOrder: ({ symbol: sym, side, orderType, qty, marketPrice, limitPrice, sl, tp, trailingStop, note }) => {
+        if (!Number.isFinite(qty) || qty <= 0) return null;
+        const cleanSym = sym.trim().toUpperCase();
+        const isImmediate = orderType === "market";
+        const execPrice = isImmediate ? marketPrice : Number(limitPrice || marketPrice);
+        if (!Number.isFinite(execPrice) || execPrice <= 0) return null;
+        const slDist = typeof sl === "number" && Number.isFinite(sl) && sl > 0 ? Math.abs(execPrice - sl) : undefined;
+        const id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `po-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const nextOrder: PaperOrder = {
+          id,
+          symbol: cleanSym,
+          side,
+          orderType,
+          qty,
+          entryPrice: execPrice,
+          limitPrice: isImmediate ? undefined : execPrice,
+          sl: typeof sl === "number" && Number.isFinite(sl) && sl > 0 ? sl : undefined,
+          tp: typeof tp === "number" && Number.isFinite(tp) && tp > 0 ? tp : undefined,
+          trailingStop: Boolean(trailingStop),
+          trailingDistance: trailingStop && slDist ? slDist : undefined,
+          note: note?.trim() || undefined,
+          status: isImmediate ? "open" : "pending",
+          createdAt: Date.now(),
+        };
+        setPaperOrders((prev) => [nextOrder, ...prev]);
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void supabase.from("paper_orders").insert({
+            id,
+            user_id: profile.id,
+            symbol: cleanSym,
+            side,
+            order_type: orderType,
+            qty,
+            entry_price: execPrice,
+            limit_price: nextOrder.limitPrice ?? null,
+            sl: nextOrder.sl ?? null,
+            tp: nextOrder.tp ?? null,
+            trailing_stop: Boolean(nextOrder.trailingStop),
+            trailing_distance: nextOrder.trailingDistance ?? null,
+            note: nextOrder.note ?? null,
+            status: nextOrder.status,
+          });
+        }
+        return id;
+      },
+      updatePaperOrder: (id, patch) => {
+        setPaperOrders((prev) =>
+          prev.map((o) => {
+            if (o.id !== id) return o;
+            const nextSl = patch.sl !== undefined ? (patch.sl > 0 ? patch.sl : undefined) : o.sl;
+            const nextTp = patch.tp !== undefined ? (patch.tp > 0 ? patch.tp : undefined) : o.tp;
+            return {
+              ...o,
+              ...patch,
+              sl: nextSl,
+              tp: nextTp,
+              trailingDistance:
+                o.trailingStop && nextSl ? Math.abs((patch.entryPrice ?? o.entryPrice) - nextSl) : o.trailingDistance,
+            };
+          })
+        );
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          const dbPatch: Record<string, any> = {};
+          if (patch.sl !== undefined) dbPatch.sl = patch.sl > 0 ? patch.sl : null;
+          if (patch.tp !== undefined) dbPatch.tp = patch.tp > 0 ? patch.tp : null;
+          if (patch.entryPrice !== undefined) dbPatch.entry_price = patch.entryPrice;
+          if (patch.limitPrice !== undefined) dbPatch.limit_price = patch.limitPrice;
+          if (patch.note !== undefined) dbPatch.note = patch.note;
+          if (Object.keys(dbPatch).length > 0) {
+            void supabase.from("paper_orders").update(dbPatch).eq("id", id).eq("user_id", profile.id);
+          }
+        }
+      },
+      closePaperOrder: (id, exitPrice) => {
+        if (!Number.isFinite(exitPrice) || exitPrice <= 0) return;
+        const target = paperOrders.find((o) => o.id === id && o.status === "open");
+        if (!target) return;
+        const pnl = (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) * target.qty;
+        const slDist = target.sl ? Math.abs(target.entryPrice - target.sl) : 0;
+        const rMult = slDist > 0 ? (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) / slDist : undefined;
+        const closedAt = Date.now();
+        const rRounded = rMult !== undefined ? Number(rMult.toFixed(2)) : undefined;
+
+        setPaperOrders((prev) =>
+          prev.map((o) =>
+            o.id === id && o.status === "open"
+              ? { ...o, status: "closed", exitPrice, realizedPnl: pnl, rMultiple: rRounded, closedAt }
+              : o
+          )
+        );
+        const nextBal = Math.max(0, paperAccount.balance + pnl);
+        setPaperAccount((prev) => ({ ...prev, balance: Math.max(0, prev.balance + pnl) }));
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void supabase
+            .from("paper_orders")
+            .update({
+              status: "closed",
+              exit_price: exitPrice,
+              realized_pnl: pnl,
+              r_multiple: rRounded ?? null,
+              closed_at: new Date(closedAt).toISOString(),
+            })
+            .eq("id", id)
+            .eq("user_id", profile.id);
+          void supabase
+            .from("paper_accounts")
+            .upsert(
+              {
+                user_id: profile.id,
+                balance: nextBal,
+                initial_balance: paperAccount.initialBalance,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: "user_id" }
+            );
+        }
+      },
+      cancelPaperOrder: (id) => {
+        setPaperOrders((prev) =>
+          prev.map((o) => (o.id === id && o.status === "pending" ? { ...o, status: "cancelled" } : o))
+        );
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void supabase.from("paper_orders").update({ status: "cancelled" }).eq("id", id).eq("user_id", profile.id);
+        }
+      },
+      resetPaperAccount: (initialBalance = 10000) => {
+        const cap = Math.max(100, initialBalance);
+        setPaperAccount({ balance: cap, initialBalance: cap });
+        setPaperOrders([]);
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void supabase.from("paper_accounts").upsert({ user_id: profile.id, balance: cap, initial_balance: cap, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+          void supabase.from("paper_orders").delete().eq("user_id", profile.id);
+        }
+      },
+      evaluatePaperTick: (sym, lastPrice, high, low) => {
+        const clean = sym.trim().toUpperCase();
+        if (!Number.isFinite(lastPrice) || lastPrice <= 0) return;
+        const hi = high && Number.isFinite(high) ? Math.max(high, lastPrice) : lastPrice;
+        const lo = low && Number.isFinite(low) ? Math.min(low, lastPrice) : lastPrice;
+        let balanceDelta = 0;
+        let mutated = false;
+        setPaperOrders((prev) => {
+          const next = prev.map((o) => {
+            if (o.symbol !== clean) return o;
+            if (o.status === "pending") {
+              const trigger = o.limitPrice ?? o.entryPrice;
+              const fillHit =
+                o.orderType === "limit"
+                  ? o.side === "buy" ? lo <= trigger : hi >= trigger
+                  : o.side === "buy" ? hi >= trigger : lo <= trigger;
+              if (fillHit) {
+                mutated = true;
+                return { ...o, status: "open" as const, entryPrice: trigger };
+              }
+              return o;
+            }
+            if (o.status === "open") {
+              let nextSl = o.sl;
+              if (o.trailingStop && o.trailingDistance && o.trailingDistance > 0) {
+                if (o.side === "buy") {
+                  const candidate = lastPrice - o.trailingDistance;
+                  if (!nextSl || candidate > nextSl) {
+                    nextSl = candidate;
+                    mutated = true;
+                  }
+                } else {
+                  const candidate = lastPrice + o.trailingDistance;
+                  if (!nextSl || candidate < nextSl) {
+                    nextSl = candidate;
+                    mutated = true;
+                  }
+                }
+              }
+              const slHit = nextSl !== undefined && (o.side === "buy" ? lo <= nextSl : hi >= nextSl);
+              const tpHit = o.tp !== undefined && (o.side === "buy" ? hi >= o.tp : lo <= o.tp);
+              if (slHit || tpHit) {
+                const exitP = slHit ? nextSl! : o.tp!;
+                const pnl = (o.side === "buy" ? exitP - o.entryPrice : o.entryPrice - exitP) * o.qty;
+                const slDist = o.sl ? Math.abs(o.entryPrice - o.sl) : 0;
+                const rMult = slDist > 0 ? (o.side === "buy" ? exitP - o.entryPrice : o.entryPrice - exitP) / slDist : undefined;
+                balanceDelta += pnl;
+                mutated = true;
+                return {
+                  ...o,
+                  sl: nextSl,
+                  status: "closed" as const,
+                  exitPrice: exitP,
+                  realizedPnl: pnl,
+                  rMultiple: rMult !== undefined ? Number(rMult.toFixed(2)) : undefined,
+                  closedAt: Date.now(),
+                };
+              }
+              if (nextSl !== o.sl) return { ...o, sl: nextSl };
+            }
+            return o;
+          });
+          return mutated ? next : prev;
+        });
+        if (balanceDelta !== 0) {
+          setPaperAccount((prev) => ({ ...prev, balance: Math.max(0, prev.balance + balanceDelta) }));
+        }
+      },
+
       chartActionsRef,
     }),
     [
@@ -2110,6 +2792,24 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       undoStack,
       redoStack,
       connectionStatus,
+      timeZone,
+      workspaceName,
+      paneSymbols,
+      paneTimeframes,
+      syncStatus,
+      lastSyncedAt,
+      forceCloudSync,
+      paperTerminalOpen,
+      paperTerminalTab,
+      quickTradeVisible,
+      paperAccount,
+      paperOrders,
+      allDrawingsLocked,
+      favoriteDrawingTools,
+      favoritesBarOpen,
+      drawingTemplates,
+      selectedDrawingIds,
+      drawingGroups,
     ]
   );
 

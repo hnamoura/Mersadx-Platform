@@ -329,4 +329,30 @@ end
     expect(result.series[0].name).toBe("HMA4");
     expect(result.series[0].values).toHaveLength(candles.length);
   });
+
+  it("supports user fn with return, other(), symbol(), moon_phase(), strategy backtesting, and Arabic keywords", () => {
+    const otherBars: Candle[] = candles.map((c) => ({ ...c, close: c.close * 2 }));
+    const stratSource = `
+استراتيجية "اختبار" overlay
+دالة dbl(x)
+  ارجع x * 2
+نهاية
+متغير fast = ema(close, 2)
+متغير ref = other("BTCUSDT", "close")
+متغير ph = moon_phase()
+draw dbl(fast) name "Scaled" color blue
+اذا crossup(close, fast) ثم
+  شراء
+نهاية
+اذا crossdown(close, fast) ثم
+  بيع
+نهاية
+`;
+    const def = parse(stratSource);
+    expect(def.kind).toBe("strategy");
+    const result = evaluate(def, candles, {}, { symbol: "SOLUSDT", otherCandles: { BTCUSDT: otherBars } });
+    expect(result.series[0].name).toBe("Scaled");
+    expect(result.strategy).toBeDefined();
+    expect(Array.isArray(result.strategy?.equityCurve)).toBe(true);
+  });
 });

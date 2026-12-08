@@ -1,9 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { useChartStore } from "@/lib/store";
+import { useChartStore, ELLIOTT_DEGREES } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { Eye, EyeOff, Lock, Unlock, Trash2, Copy, X } from "lucide-react";
+import { Eye, EyeOff, Lock, Unlock, Trash2, Copy, X, Bookmark, ArrowLeftRight } from "lucide-react";
 
 const QUICK_COLORS = ["#7c3aed", "#3b82f6", "#22c55e", "#ef4444", "#f59e0b"];
 
@@ -16,8 +16,12 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     updateDrawing,
     removeDrawing,
     toggleDrawing,
+    drawingTemplates,
+    saveDrawingTemplate,
   } = useChartStore();
   const { tx } = useLocale();
+  const [tplOpen, setTplOpen] = React.useState(false);
+  const [tplName, setTplName] = React.useState("");
 
   const drawing = React.useMemo(
     () => drawings.find((d) => d.id === selectedDrawingId) ?? null,
@@ -97,10 +101,94 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         type="text"
         value={drawing.label ?? ""}
         onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
-        placeholder={tx("تسمية…", "Label…")}
-        className="w-20 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] text-text outline-none focus:border-accent"
+        placeholder={tx("تسمية / BOS…", "Label / BOS…")}
+        className="w-24 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] text-text outline-none focus:border-accent"
         aria-label={tx("تسمية الرسم", "Drawing label")}
       />
+
+      {drawing.tool.startsWith("elliott") && (
+        <select
+          value={drawing.degree ?? "Primary"}
+          onChange={(e) => updateDrawing(drawing.id, { degree: e.target.value })}
+          className="rounded border border-border bg-surface-2 px-1 py-0.5 text-[10px] text-text outline-none"
+          title={tx("درجة الموجة", "Wave Degree")}
+        >
+          {ELLIOTT_DEGREES.map((deg) => (
+            <option key={deg} value={deg}>
+              {deg}
+            </option>
+          ))}
+        </select>
+      )}
+
+      {drawing.tool === "rectangle" && (
+        <button
+          type="button"
+          onClick={() => updateDrawing(drawing.id, { extendRight: !drawing.extendRight })}
+          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono flex items-center gap-0.5 ${
+            drawing.extendRight
+              ? "border-accent bg-accent/15 text-accent"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={tx("تمديد المستطيل يميناً", "Extend Rectangle Right")}
+        >
+          <ArrowLeftRight className="w-3 h-3" />
+        </button>
+      )}
+
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setTplOpen((p) => !p)}
+          className="p-1 rounded border border-border bg-surface-2 text-muted hover:text-text"
+          title={tx("حفظ أو تطبيق قالب", "Templates")}
+        >
+          <Bookmark className="w-3.5 h-3.5" />
+        </button>
+        {tplOpen && (
+          <div className="absolute top-8 end-0 z-50 w-52 rounded-lg border border-border bg-surface p-2 shadow-xl space-y-1.5">
+            <div className="flex gap-1">
+              <input
+                type="text"
+                value={tplName}
+                onChange={(e) => setTplName(e.target.value)}
+                placeholder={tx("اسم القالب…", "Template name…")}
+                className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (!tplName.trim()) return;
+                  saveDrawingTemplate(tplName, drawing);
+                  setTplName("");
+                }}
+                className="px-2 py-0.5 rounded bg-accent text-white text-[10px]"
+              >
+                {tx("حفظ", "Save")}
+              </button>
+            </div>
+            {drawingTemplates.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => {
+                  updateDrawing(drawing.id, {
+                    color: t.color,
+                    lineWidth: t.lineWidth,
+                    lineStyle: t.lineStyle,
+                    degree: t.degree,
+                  });
+                  setTplOpen(false);
+                }}
+                className="w-full text-start px-2 py-1 rounded hover:bg-surface-2 flex items-center justify-between text-[11px]"
+              >
+                <span className="truncate">{t.name}</span>
+                <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
 
       <button
         type="button"

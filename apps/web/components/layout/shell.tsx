@@ -3,7 +3,9 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useChartStore, type AlertCondition, type AISchool, type ChartSnapshot } from "@/lib/store";
+import { useChartStore, TIMEZONE_OPTIONS, type AlertCondition, type AISchool, type ChartSnapshot, type TimeZoneOption } from "@/lib/store";
+import { getSupabaseClient } from "@/lib/supabase";
+import { findSimilarMoments, type SimilarMomentMatch } from "@/lib/similar-moments";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
@@ -56,6 +58,17 @@ import {
   Pencil,
   Calendar,
   Flag,
+  Wallet,
+  RefreshCw,
+  Clock,
+  Cloud,
+  Radio,
+  History,
+  Filter,
+  Table2,
+  Briefcase,
+  Layers,
+  HelpCircle,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
@@ -65,6 +78,8 @@ import {
   formatAssetPrice,
   formatSignedPercent,
   formatCompactUsd,
+  INTERVAL_MS_MAP,
+  formatCountdown,
 } from "@mersadx/shared";
 
 interface TopBarProps {
@@ -76,16 +91,26 @@ interface TopBarProps {
 }
 
 const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
-  candles: { ar: "شموع", en: "Candles" },
-  "hollow-candles": { ar: "مجوفة", en: "Hollow Candles" },
+  candles: { ar: "شموع يابانية", en: "Candles" },
+  "hollow-candles": { ar: "شموع مجوفة", en: "Hollow Candles" },
   "hollow-up": { ar: "مجوفة صاعد", en: "Hollow Up" },
   "hollow-down": { ar: "مجوفة هابط", en: "Hollow Down" },
   ohlc: { ar: "أعمدة OHLC", en: "OHLC Bars" },
   area: { ar: "مساحة", en: "Area" },
   line: { ar: "خط", en: "Line" },
+  "line-markers": { ar: "خط بنقاط", en: "Line with Markers" },
+  "hlc-area": { ar: "مساحة HLC", en: "HLC Area" },
+  columns: { ar: "أعمدة", en: "Columns" },
   "heikin-ashi": { ar: "هايكن آشي", en: "Heikin Ashi" },
+  "hollow-heikin": { ar: "هايكن آشي مجوف", en: "Hollow Heikin Ashi" },
   baseline: { ar: "خط الأساس", en: "Baseline" },
   "step-line": { ar: "خط متدرج", en: "Step Line" },
+  "smooth-line": { ar: "خط انسيابي", en: "Smooth Line" },
+  "histogram-bar": { ar: "هيستوجرام", en: "Histogram" },
+  "range-bar": { ar: "أعمدة المدى", en: "Range Bars" },
+  "kagi-style": { ar: "كاجي", en: "Kagi" },
+  "renko-style": { ar: "رينكو", en: "Renko" },
+  "line-break": { ar: "فاصل الخطوط", en: "Line Break" },
 };
 
 interface MacroEventItem {
@@ -236,6 +261,10 @@ export const TopBar: React.FC<TopBarProps> = ({
     saveWorkspaceLayout,
     loadWorkspaceLayout,
     deleteWorkspaceLayout,
+    syncStatus,
+    forceCloudSync,
+    paperTerminalOpen,
+    setPaperTerminalOpen,
     chartActionsRef,
   } = useChartStore();
   const { locale, setLocale, tx } = useLocale();
@@ -246,7 +275,42 @@ export const TopBar: React.FC<TopBarProps> = ({
   const layoutsRef = React.useRef<HTMLDivElement>(null);
   const headerScrollRef = React.useRef<HTMLDivElement>(null);
   const [hasOverflow, setHasOverflow] = React.useState(false);
+  const [similarOpen, setSimilarOpen] = React.useState(false);
+  const [similarMatches, setSimilarMatches] = React.useState<SimilarMomentMatch[]>([]);
+  const [liveRoomId, setLiveRoomId] = React.useState<string | null>(null);
   const router = useRouter();
+
+  const handleFindSimilarMoments = () => {
+    const snap = chartActionsRef.current?.getSnapshot?.();
+    const bars = snap?.bars ?? [];
+    const found = findSimilarMoments(bars, 20, 3);
+    setSimilarMatches(found);
+    setSimilarOpen(true);
+  };
+
+  const handleToggleBroadcast = () => {
+    if (liveRoomId) {
+      setLiveRoomId(null);
+      return;
+    }
+    const id = Math.random().toString(36).slice(2, 8).toUpperCase();
+    setLiveRoomId(id);
+    try {
+      const url = `${window.location.origin}/chart?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&live=${id}`;
+      void navigator.clipboard?.writeText(url);
+      const sb = getSupabaseClient();
+      if (sb) {
+        const ch = sb.channel(`mersadx-live-${id}`);
+        ch.subscribe((st) => {
+          if (st === "SUBSCRIBED") {
+            void ch.send({ type: "broadcast", event: "state", payload: { symbol, timeframe, room: id } });
+          }
+        });
+      }
+    } catch {
+      // ignore offline broadcast setup
+    }
+  };
 
   React.useEffect(() => {
     const el = headerScrollRef.current;
@@ -382,8 +446,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => setSymbolSearchOpen(true)}
             title={tx("بحث عن رمز (Ctrl+K)", "Symbol Search (Ctrl+K)")}
           >
-            <Search className="w-3.5 h-3.5 text-muted" />
+            <span
+              className="w-4 h-4 rounded-full bg-accent/20 text-accent font-mono text-[9px] font-bold flex items-center justify-center shrink-0"
+              aria-hidden="true"
+            >
+              {symbol.slice(0, 1)}
+            </span>
             <span className="font-mono font-semibold">{symbol}</span>
+            <Search className="w-3 h-3 text-muted" />
           </button>
 
           {headerQuote && (
@@ -616,6 +686,36 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={handleFindSimilarMoments}
+            className="hidden lg:flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-text hover:border-accent transition-colors"
+            title={tx("البحث عن لحظات مشابهة تاريخياً", "Similar Historical Moments")}
+            aria-label={tx("لحظات مشابهة", "Similar Moments")}
+          >
+            <History className="w-3.5 h-3.5 text-accent" />
+            <span>{tx("لحظات مشابهة", "Similar")}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleBroadcast}
+            className={`hidden md:flex items-center gap-1 rounded border px-2 py-1 text-xs transition-colors ${
+              liveRoomId
+                ? "border-down bg-down/15 text-down animate-pulse"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            title={
+              liveRoomId
+                ? tx(`بث مباشر نشط (${liveRoomId}) - تم نسخ الرابط`, `Live (${liveRoomId}) - URL copied`)
+                : tx("بدء بث مباشر للشارت", "Go Live Broadcast")
+            }
+            aria-label={tx("بث مباشر", "Live Broadcast")}
+          >
+            <Radio className="w-3.5 h-3.5" />
+            <span>{liveRoomId ? `${tx("مباشر", "LIVE")} · ${liveRoomId}` : tx("بث مباشر", "Go Live")}</span>
+          </button>
+
           <div className="hidden xl:flex items-center rounded border border-border bg-surface-2 overflow-hidden">
             <select
               value={aiSchool}
@@ -706,6 +806,40 @@ export const TopBar: React.FC<TopBarProps> = ({
             title={tx("إعادة", "Redo")}
           >
             <Redo className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={() => setPaperTerminalOpen(!paperTerminalOpen)}
+            className={`hidden sm:flex items-center gap-1 rounded border px-2 py-1 text-xs transition-colors ${
+              paperTerminalOpen
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            aria-label={tx("التداول التجريبي", "Toggle Paper Trading")}
+            title={tx("منصة التداول التجريبي", "Paper Trading Terminal")}
+          >
+            <Wallet className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void forceCloudSync()}
+            className={`hidden sm:flex items-center gap-1 rounded border px-2 py-1 text-xs transition-colors ${
+              syncStatus === "error"
+                ? "border-down bg-down/15 text-down"
+                : syncStatus === "saved"
+                ? "border-border bg-surface-2 text-up hover:border-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            aria-label={tx("مزامنة السحابة", "Cloud Sync")}
+            title={tx("مزامنة الإعدادات مع السحابة", "Sync workspace & preferences to cloud")}
+          >
+            {syncStatus === "syncing" ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-accent" />
+            ) : (
+              <Cloud className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden lg:inline">{tx("مزامنة", "Sync")}</span>
           </button>
 
           {onFloatingPrice && (
@@ -827,6 +961,64 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
         )}
       </div>
+
+      {similarOpen && (
+        <div className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => setSimilarOpen(false)}>
+          <div
+            className="w-full max-w-md rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border pb-2">
+              <div className="flex items-center gap-2 font-bold text-sm text-text">
+                <History className="w-4 h-4 text-accent" />
+                <span>{tx(`لحظات مشابهة — ${symbol} (${timeframe})`, `Similar Moments — ${symbol} (${timeframe})`)}</span>
+              </div>
+              <button type="button" onClick={() => setSimilarOpen(false)} className="text-muted hover:text-text">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {similarMatches.length === 0 ? (
+              <div className="py-6 text-center text-muted">
+                {tx(
+                  "لم يتم العور على تطابقات تاريخية قوية ضمن الشموع المحملة.",
+                  "No strong fractal shape matches found in loaded candle history."
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {similarMatches.map((m, idx) => (
+                  <div key={idx} className="p-2.5 rounded-lg border border-border bg-surface-2 flex items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="font-mono font-semibold text-text">
+                        #{idx + 1} · {new Date(m.startTime).toLocaleDateString()} → {new Date(m.endTime).toLocaleDateString()}
+                      </div>
+                      <div className="text-[11px] font-mono text-muted flex items-center gap-2">
+                        <span className="text-accent font-bold">{m.similarityPct.toFixed(1)}% match</span>
+                        <span className={m.forwardReturn5Pct >= 0 ? "text-up" : "text-down"}>
+                          +5b: {m.forwardReturn5Pct >= 0 ? "+" : ""}{m.forwardReturn5Pct.toFixed(2)}%
+                        </span>
+                        <span className={m.forwardReturn12Pct >= 0 ? "text-up" : "text-down"}>
+                          +12b: {m.forwardReturn12Pct >= 0 ? "+" : ""}{m.forwardReturn12Pct.toFixed(2)}%
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        chartActionsRef.current?.scrollToTimestamp?.(m.startTime);
+                        setSimilarOpen(false);
+                      }}
+                      className="px-2.5 py-1 rounded bg-accent text-white text-[11px] font-medium hover:bg-accent-hover shrink-0"
+                    >
+                      {tx("الانتقال", "Jump")}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </>
   );
 };
@@ -918,7 +1110,13 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
-  const [tab, setTab] = React.useState<"watchlist" | "alerts" | "ai" | "objects" | "data" | "portfolio" | "news" | "calendar">("watchlist");
+  const [tab, setTab] = React.useState<
+    "watchlist" | "screener" | "qa" | "alerts" | "ai" | "objects" | "data" | "portfolio" | "news" | "calendar"
+  >("watchlist");
+  const [drawerOpen, setDrawerOpen] = React.useState(true);
+  const [screenerFilter, setScreenerFilter] = React.useState<"all" | "gainers" | "losers">("all");
+  const [screenerQuery, setScreenerQuery] = React.useState("");
+  const [qaOutput, setQaOutput] = React.useState<string>("");
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
   const [detailsOpen, setDetailsOpen] = React.useState(true);
   const [futuresInfo, setFuturesInfo] = React.useState<PerpFuturesInfo | null>(null);
@@ -1089,94 +1287,112 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     }
   };
 
+  const RAIL_BUTTONS: Array<{
+    id: typeof tab;
+    icon: React.ElementType;
+    ar: string;
+    en: string;
+    badge?: number;
+  }> = [
+    { id: "watchlist", icon: List, ar: "قائمة المراقبة", en: "Watchlist" },
+    { id: "screener", icon: Filter, ar: "فرز السوق المباشر", en: "In-Chart Screener" },
+    { id: "qa", icon: HelpCircle, ar: "اسأل الشارت", en: "Ask the Chart" },
+    { id: "objects", icon: Layers, ar: "شجرة الرسومات", en: "Object Tree", badge: drawings.length },
+    { id: "alerts", icon: Bell, ar: "التنبيهات", en: "Alerts", badge: alerts.length },
+    { id: "data", icon: Table2, ar: "نافذة البيانات", en: "Data Window" },
+    { id: "portfolio", icon: Briefcase, ar: "محفظتي", en: "Portfolio" },
+    { id: "calendar", icon: Calendar, ar: "المفكرة الاقتصادية", en: "Macro Calendar" },
+    { id: "news", icon: Newspaper, ar: "الأخبار", en: "News" },
+    { id: "ai", icon: Sparkles, ar: "سجل AI", en: "AI History" },
+  ];
+
+  const runInChartQA = (mode: "trend" | "sr" | "rsi" | "plan") => {
+    const snap = chartActionsRef.current?.getSnapshot?.();
+    const bars = snap?.bars ?? [];
+    if (bars.length < 15) {
+      setQaOutput(tx("يتم تحميل الشموع الكافية للقراءة...", "Waiting for enough bars to read..."));
+      return;
+    }
+    const last = bars[bars.length - 1];
+    const closes = bars.map((b) => b.close);
+    const sma20 = closes.slice(-20).reduce((s, v) => s + v, 0) / Math.min(20, closes.length);
+    const sma50 = closes.slice(-50).reduce((s, v) => s + v, 0) / Math.min(50, closes.length);
+    const recent = bars.slice(-30);
+    const sup = Math.min(...recent.map((b) => b.low));
+    const res = Math.max(...recent.map((b) => b.high));
+    let gains = 0;
+    let losses = 0;
+    for (let i = Math.max(1, bars.length - 14); i < bars.length; i++) {
+      const d = bars[i].close - bars[i - 1].close;
+      if (d > 0) gains += d;
+      else losses -= d;
+    }
+    const rsi = losses === 0 ? 100 : 100 - 100 / (1 + gains / losses);
+    if (mode === "trend") {
+      const st = last.close >= sma20 && sma20 >= sma50 ? tx("صاعد", "Bullish") : last.close < sma20 && sma20 < sma50 ? tx("هابط", "Bearish") : tx("عرضي", "Range");
+      setQaOutput(
+        tx(
+          `الاتجاه (${activeSymbol}): ${st} | الإغلاق ${formatAssetPrice(last.close, activeSymbol)} | SMA20 ${formatAssetPrice(sma20, activeSymbol)} | SMA50 ${formatAssetPrice(sma50, activeSymbol)}`,
+          `Trend (${activeSymbol}): ${st} | Close ${formatAssetPrice(last.close, activeSymbol)} | SMA20 ${formatAssetPrice(sma20, activeSymbol)} | SMA50 ${formatAssetPrice(sma50, activeSymbol)}`
+        )
+      );
+    } else if (mode === "sr") {
+      setQaOutput(
+        tx(
+          `الدعم (30 شمعة): ${formatAssetPrice(sup, activeSymbol)} | المقاومة: ${formatAssetPrice(res, activeSymbol)}`,
+          `30-bar Support: ${formatAssetPrice(sup, activeSymbol)} | Resistance: ${formatAssetPrice(res, activeSymbol)}`
+        )
+      );
+    } else if (mode === "rsi") {
+      setQaOutput(`RSI(14) = ${rsi.toFixed(1)} (${rsi >= 70 ? tx("تشبع شرائي", "Overbought") : rsi <= 30 ? tx("تشبع بيعي", "Oversold") : tx("متوازن", "Neutral")})`);
+    } else {
+      const sl = sup;
+      const tp = res + (res - last.close) * 0.5;
+      const risk = Math.max(0.0001, Math.abs(last.close - sl));
+      const rew = Math.abs(tp - last.close);
+      setQaOutput(
+        tx(
+          `خطة دخول: سعر ${formatAssetPrice(last.close, activeSymbol)} | وقف مقترح ${formatAssetPrice(sl, activeSymbol)} | هدف ${formatAssetPrice(tp, activeSymbol)} (R:R ${(rew / risk).toFixed(2)}:1)`,
+          `Entry Idea: ${formatAssetPrice(last.close, activeSymbol)} | Stop ${formatAssetPrice(sl, activeSymbol)} | Target ${formatAssetPrice(tp, activeSymbol)} (${(rew / risk).toFixed(2)}:1 R:R)`
+        )
+      );
+    }
+  };
+
   return (
-    <aside
+    <div
       className={`${
         mobileOpen
-          ? "fixed inset-y-12 end-0 z-40 flex w-[280px] shadow-2xl md:static md:inset-auto md:shadow-none"
-          : "hidden md:flex md:w-[280px] lg:w-[300px]"
-      } border-s border-border bg-surface shrink-0 flex-col p-2 overflow-hidden`}
-      aria-label="Watchlist"
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
+          ? "fixed inset-y-12 end-0 z-40 flex shadow-2xl md:static md:inset-auto md:shadow-none"
+          : "hidden md:flex"
+      } shrink-0 h-full bg-surface`}
     >
-      <div className="flex flex-wrap items-center gap-1 mb-2 border-b border-border pb-1.5 text-[10px]">
-        <button
-          onClick={() => setTab("watchlist")}
-          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
-            tab === "watchlist"
-              ? "bg-accent/15 text-accent"
-              : "text-muted hover:text-text"
-          }`}
+      {(drawerOpen || mobileOpen) && (
+        <aside
+          className="w-[260px] lg:w-[276px] border-s border-border bg-surface shrink-0 flex flex-col p-2 overflow-hidden"
+          aria-label="Watchlist"
+          tabIndex={0}
+          onKeyDown={handleKeyDown}
         >
-          {tx("المراقبة", "Watchlist")}
-        </button>
-        <button
-          onClick={() => setTab("alerts")}
-          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
-            tab === "alerts" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
-          }`}
-        >
-          {tx(`تنبيهات (${alerts.length})`, `Alerts (${alerts.length})`)}
-        </button>
-        <button
-          onClick={() => setTab("objects")}
-          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
-            tab === "objects" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
-          }`}
-        >
-          {tx(`رسومات (${drawings.length})`, `Objects (${drawings.length})`)}
-        </button>
-        <button
-          onClick={() => setTab("data")}
-          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
-            tab === "data" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
-          }`}
-        >
-          {tx("بيانات", "Data")}
-        </button>
-        <button
-          onClick={() => setTab("portfolio")}
-          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
-            tab === "portfolio" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
-          }`}
-        >
-          {tx("محفظة", "Portfolio")}
-        </button>
-        <button
-          onClick={() => setTab("ai")}
-          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
-            tab === "ai" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
-          }`}
-        >
-          {tx("AI", "AI")}
-        </button>
-        <button
-          onClick={() => setTab("news")}
-          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
-            tab === "news" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
-          }`}
-        >
-          {tx("أخبار", "News")}
-        </button>
-        <button
-          onClick={() => setTab("calendar")}
-          className={`px-1.5 py-0.5 rounded font-medium whitespace-nowrap transition-colors ${
-            tab === "calendar" ? "bg-accent/15 text-accent" : "text-muted hover:text-text"
-          }`}
-        >
-          {tx("تقويم", "Calendar")}
-        </button>
-        {mobileOpen && onCloseMobile && (
-          <button
-            onClick={onCloseMobile}
-            className="md:hidden w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
-            aria-label={tx("إغلاق", "Close")}
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
+          <div className="flex items-center justify-between gap-2 mb-2 border-b border-border pb-1.5 text-xs">
+            <span className="font-semibold text-text">
+              {tx(
+                RAIL_BUTTONS.find((b) => b.id === tab)?.ar ?? "",
+                RAIL_BUTTONS.find((b) => b.id === tab)?.en ?? ""
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                if (mobileOpen && onCloseMobile) onCloseMobile();
+                else setDrawerOpen(false);
+              }}
+              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
+              aria-label={tx("إغلاق", "Close")}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
 
       {tab === "watchlist" && (
         <>
@@ -1704,6 +1920,124 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </div>
       )}
 
+      {tab === "screener" && (
+        <div className="flex-1 flex flex-col overflow-hidden text-xs space-y-2">
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { id: "all", ar: "الأكثر تداولاً", en: "Volume" },
+                { id: "gainers", ar: "رابحون", en: "Gainers" },
+                { id: "losers", ar: "خاسرون", en: "Losers" },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setScreenerFilter(f.id)}
+                className={`flex-1 py-1 rounded border text-[11px] ${
+                  screenerFilter === f.id
+                    ? "border-accent bg-accent/15 text-accent font-medium"
+                    : "border-border bg-surface-2 text-muted hover:text-text"
+                }`}
+              >
+                {tx(f.ar, f.en)}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            value={screenerQuery}
+            onChange={(e) => setScreenerQuery(e.target.value)}
+            placeholder={tx("تصفية الرمز…", "Filter symbol…")}
+            className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-xs outline-none focus:border-accent"
+          />
+          <div className="flex-1 overflow-y-auto divide-y divide-border/50">
+            {tickers
+              .filter((t) => !screenerQuery || t.symbol.toLowerCase().includes(screenerQuery.toLowerCase()))
+              .filter((t) =>
+                screenerFilter === "gainers"
+                  ? t.priceChangePercent > 0
+                  : screenerFilter === "losers"
+                  ? t.priceChangePercent < 0
+                  : true
+              )
+              .sort((a, b) =>
+                screenerFilter === "gainers"
+                  ? b.priceChangePercent - a.priceChangePercent
+                  : screenerFilter === "losers"
+                  ? a.priceChangePercent - b.priceChangePercent
+                  : b.quoteVolume - a.quoteVolume
+              )
+              .slice(0, 40)
+              .map((t) => (
+                <button
+                  key={t.symbol}
+                  type="button"
+                  onClick={() => {
+                    setSymbol(t.symbol);
+                    onCloseMobile?.();
+                  }}
+                  className={`w-full py-1.5 px-1.5 flex items-center justify-between hover:bg-surface-2 text-[11px] font-mono ${
+                    t.symbol === activeSymbol ? "bg-accent/10 text-accent" : "text-text"
+                  }`}
+                >
+                  <span className="font-semibold">{t.symbol}</span>
+                  <span className="text-muted">{formatAssetPrice(t.lastPrice, t.symbol)}</span>
+                  <span className={t.priceChangePercent >= 0 ? "text-up" : "text-down"}>
+                    {formatSignedPercent(t.priceChangePercent)}
+                  </span>
+                </button>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {tab === "qa" && (
+        <div className="flex-1 overflow-y-auto space-y-2 text-xs">
+          <div className="p-2 rounded border border-border bg-surface-2 space-y-1.5">
+            <div className="font-semibold text-text">{tx("اسأل الشارت مجاناً", "Ask the Chart Q&A")}</div>
+            <p className="text-[11px] text-muted">
+              {tx("تحليل فوري مباشر من الشموع المعروضة على الشارت.", "Instant technical read directly from visible bars.")}
+            </p>
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => runInChartQA("trend")}
+                className="p-1.5 rounded border border-border bg-surface hover:border-accent text-[11px]"
+              >
+                {tx("ما هو الاتجاه؟", "Trend Direction?")}
+              </button>
+              <button
+                type="button"
+                onClick={() => runInChartQA("sr")}
+                className="p-1.5 rounded border border-border bg-surface hover:border-accent text-[11px]"
+              >
+                {tx("الدعوم والمقاومات", "Key S/R Levels")}
+              </button>
+              <button
+                type="button"
+                onClick={() => runInChartQA("rsi")}
+                className="p-1.5 rounded border border-border bg-surface hover:border-accent text-[11px]"
+              >
+                {tx("قراءة الزخم RSI", "RSI Momentum")}
+              </button>
+              <button
+                type="button"
+                onClick={() => runInChartQA("plan")}
+                className="p-1.5 rounded border border-border bg-surface hover:border-accent text-[11px]"
+              >
+                {tx("خطة الدخول والهدف", "Entry Plan (R:R)")}
+              </button>
+            </div>
+          </div>
+          {qaOutput && (
+            <div className="p-2.5 rounded border border-accent/40 bg-accent/10 font-mono text-[11px] text-text leading-relaxed">
+              {qaOutput}
+            </div>
+          )}
+        </div>
+      )}
+
       {tab === "data" && (
         <div className="flex-1 flex flex-col overflow-hidden text-xs">
           <div className="flex items-center justify-between mb-2 px-1">
@@ -2044,46 +2378,74 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           })()}
         </div>
       )}
-    </aside>
+        </aside>
+      )}
+
+      {/* Right Vertical 10-Icon Edge Rail */}
+      <nav
+        className="w-10 border-s border-border bg-surface shrink-0 flex flex-col items-center py-1.5 gap-1 no-select"
+        aria-label={tx("شريط الأدوات الجانبي", "Right Icon Rail")}
+      >
+        {RAIL_BUTTONS.map((btn) => {
+          const Icon = btn.icon;
+          const active = drawerOpen && tab === btn.id;
+          return (
+            <button
+              key={btn.id}
+              type="button"
+              onClick={() => {
+                if (tab === btn.id) {
+                  setDrawerOpen((o) => !o);
+                } else {
+                  setTab(btn.id);
+                  setDrawerOpen(true);
+                }
+              }}
+              className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
+                active
+                  ? "bg-accent/15 text-accent border border-accent/40"
+                  : "text-muted hover:text-text hover:bg-surface-2"
+              }`}
+              title={tx(btn.ar, btn.en)}
+              aria-label={tx(btn.ar, btn.en)}
+            >
+              <Icon className="w-4 h-4" />
+              {typeof btn.badge === "number" && btn.badge > 0 && (
+                <span className="absolute -top-0.5 -end-0.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-accent text-white text-[8px] font-mono flex items-center justify-center">
+                  {btn.badge > 99 ? "99+" : btn.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+    </div>
   );
 };
 
-const INTERVAL_MS_MAP: Record<string, number> = {
-  "1m": 60_000,
-  "3m": 180_000,
-  "5m": 300_000,
-  "15m": 900_000,
-  "30m": 1_800_000,
-  "1h": 3_600_000,
-  "2h": 7_200_000,
-  "4h": 14_400_000,
-  "6h": 21_600_000,
-  "8h": 28_800_000,
-  "12h": 43_200_000,
-  "1d": 86_400_000,
-  "3d": 259_200_000,
-  "1w": 604_800_000,
-};
-
-function formatCountdown(ms: number): string {
-  const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
-}
-
 export const Footer: React.FC = () => {
-  const { symbol, timeframe, countdownVisible, connectionStatus } = useChartStore();
+  const {
+    symbol,
+    timeframe,
+    countdownVisible,
+    connectionStatus,
+    timeZone,
+    setTimeZone,
+    workspaceName,
+    setWorkspaceName,
+    syncStatus,
+  } = useChartStore();
   const { locale, tx } = useLocale();
   const [countdown, setCountdown] = React.useState("");
   const [sessions, setSessions] = React.useState<Array<{ key: string; open: boolean }>>([]);
+  const [sessionStatusText, setSessionStatusText] = React.useState("");
+  const [clockText, setClockText] = React.useState("");
+  const [editingWs, setEditingWs] = React.useState(false);
 
   const delayed = isDelayedSymbol(symbol);
   const assetClassDef = getAssetClassDef(detectAssetClass(symbol));
   const sourceLabel = delayed
-    ? `${locale === "ar" ? assetClassDef.labelAr : assetClassDef.labelEn} · Yahoo Finance`
+    ? `${locale === "ar" ? assetClassDef.labelAr : assetClassDef.labelEn} · Yahoo`
     : "Binance Vision";
 
   const connLabel =
@@ -2115,6 +2477,36 @@ export const Footer: React.FC = () => {
         { key: "LDN", open: inRange(8, 17) },
         { key: "NYC", open: inRange(13, 22) },
       ]);
+      const secNow = now.getUTCHours() * 3600 + now.getUTCMinutes() * 60 + now.getUTCSeconds();
+      if (!isWeekendClosed && inRange(8, 17)) {
+        const rem = 17 * 3600 - secNow;
+        setSessionStatusText(
+          `${tx("لندن تغلق بعد", "LDN closes in")} ${formatCountdown(rem * 1000)}`
+        );
+      } else if (!isWeekendClosed && inRange(13, 22)) {
+        const rem = 22 * 3600 - secNow;
+        setSessionStatusText(
+          `${tx("نيويورك تغلق بعد", "NYC closes in")} ${formatCountdown(rem * 1000)}`
+        );
+      } else {
+        setSessionStatusText(
+          delayed ? tx("السوق العالمي", "Global Session") : tx("العملات الرقمية مفتوح 24/7", "Crypto Open 24/7")
+        );
+      }
+      try {
+        const targetTz =
+          timeZone === "local" ? Intl.DateTimeFormat().resolvedOptions().timeZone : timeZone;
+        const formatted = now.toLocaleTimeString("en-GB", {
+          timeZone: targetTz,
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        });
+        setClockText(formatted);
+      } catch {
+        setClockText(now.toISOString().slice(11, 19));
+      }
     };
     const tick = () => {
       if (stepMs) {
@@ -2129,26 +2521,59 @@ export const Footer: React.FC = () => {
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [timeframe]);
+  }, [timeframe, timeZone, delayed, tx]);
 
   return (
-    <footer className="h-7 border-t border-border bg-surface shrink-0 flex items-center justify-between px-4 text-xs text-muted">
-      <div className="flex items-center gap-3">
-        <span>
-          {tx("مرصاد إكس", "MersadX")} &middot; {sourceLabel}
+    <footer className="h-7 border-t border-border bg-surface shrink-0 flex items-center justify-between px-3 text-[11px] text-muted overflow-x-auto no-scrollbar">
+      <div className="flex items-center gap-2.5 shrink-0">
+        <span id="mersadx-connection" className={`font-medium ${connClass}`}>
+          {connLabel}
         </span>
-        <span className="hidden sm:inline font-mono">
-          {symbol} ({timeframe})
+        <span className="hidden sm:inline-flex items-center gap-1 text-[10px] text-muted">
+          <Cloud className="w-3 h-3 text-accent" />
+          {syncStatus === "error"
+            ? tx("فشل المزامنة", "Sync error")
+            : tx("محفوظ تلقائياً", "Auto-saved")}
+        </span>
+        {editingWs ? (
+          <input
+            type="text"
+            value={workspaceName}
+            onChange={(e) => setWorkspaceName(e.target.value)}
+            onBlur={() => setEditingWs(false)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === "Escape") setEditingWs(false);
+            }}
+            className="w-28 rounded border border-accent bg-surface-2 px-1.5 py-0.5 text-[10px] text-text outline-none"
+            autoFocus
+          />
+        ) : (
+          <button
+            type="button"
+            onClick={() => setEditingWs(true)}
+            className="hidden md:inline-flex items-center gap-1 hover:text-text transition-colors"
+            title={tx("تغيير اسم مساحة العمل", "Rename workspace")}
+          >
+            <Pencil className="w-2.5 h-2.5" />
+            <span>{workspaceName}</span>
+          </button>
+        )}
+        <span className="hidden lg:inline">
+          {sourceLabel} · {symbol} ({timeframe})
         </span>
         {countdown && countdownVisible && (
           <span
-            className="font-mono text-[10px] sm:text-[11px] text-accent"
+            className="font-mono text-[10px] text-accent"
             title={tx("إغلاق الشمعة", "Bar close")}
           >
             ⏱ {countdown}
           </span>
         )}
+      </div>
+
+      <div className="flex items-center gap-2.5 shrink-0">
         <div className="hidden lg:flex items-center gap-2 text-[10px] font-mono">
+          <span className="text-muted">{sessionStatusText}</span>
           {sessions.map((s) => (
             <span key={s.key} className="inline-flex items-center gap-1">
               <span className={`w-1.5 h-1.5 rounded-full ${s.open ? "bg-up" : "bg-border"}`} />
@@ -2156,20 +2581,28 @@ export const Footer: React.FC = () => {
             </span>
           ))}
         </div>
-      </div>
-      <div className="flex items-center gap-3">
-        <Link href="/markets" className="hover:text-text hidden sm:inline">
-          {tx("الأسواق", "Markets")}
+        <Link href="/features" className="hover:text-text hidden xl:inline">
+          {tx("الميزات", "Features")}
         </Link>
-        <Link href="/screener" className="hover:text-text hidden sm:inline">
-          {tx("الفرص", "Screener")}
+        <Link href="/changelog" className="hover:text-text hidden xl:inline">
+          {tx("الجديد", "New")}
         </Link>
-        <Link href="/heatmap" className="hover:text-text hidden sm:inline">
-          {tx("الحرارة", "Heatmap")}
-        </Link>
-        <span id="mersadx-connection" className={connClass}>
-          {connLabel}
-        </span>
+        <div className="flex items-center gap-1 border-s border-border ps-2 font-mono text-[11px] text-text">
+          <Clock className="w-3 h-3 text-muted" />
+          <select
+            value={timeZone}
+            onChange={(e) => setTimeZone(e.target.value as TimeZoneOption)}
+            className="bg-transparent text-text outline-none cursor-pointer text-[11px]"
+            aria-label={tx("اختيار المنطقة الزمنية", "Select timezone")}
+          >
+            {TIMEZONE_OPTIONS.map((tz) => (
+              <option key={tz.id} value={tz.id} className="bg-surface text-text">
+                {locale === "ar" ? tz.ar : tz.en}
+              </option>
+            ))}
+          </select>
+          <span className="text-muted">{clockText}</span>
+        </div>
       </div>
     </footer>
   );

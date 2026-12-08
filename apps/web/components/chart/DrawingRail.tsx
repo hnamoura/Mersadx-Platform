@@ -3,56 +3,38 @@
 import * as React from "react";
 import { useChartStore, type DrawingTool } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { DRAWING_CATEGORIES } from "@/lib/drawing-catalog";
 import {
   Crosshair,
   TrendingUp,
-  Minus,
-  SeparatorVertical,
   Columns2,
   SlidersHorizontal,
   Activity,
-  Brush,
-  Type,
+  Square,
   Ruler,
-  ArrowUpDown,
   Magnet,
   Eye,
   EyeOff,
   Trash2,
   Undo,
   Redo,
-  Square,
-  ArrowRight,
-  MoveVertical,
   Repeat,
   PanelLeftClose,
   PanelLeftOpen,
+  Star,
+  Lock,
+  Unlock,
+  ChevronRight,
 } from "lucide-react";
 
-type DrawingToolEntry = {
-  tool: DrawingTool;
-  ar: string;
-  en: string;
-  icon: React.ElementType;
+const CATEGORY_ICONS: Record<string, React.ElementType> = {
+  lines: TrendingUp,
+  channels: Columns2,
+  "fib-gann": SlidersHorizontal,
+  "elliott-harmonics": Activity,
+  shapes: Square,
+  forecast: Ruler,
 };
-
-const DRAWING_TOOLS: DrawingToolEntry[] = [
-  { tool: "crosshair", ar: "المؤشر المتقاطع", en: "Crosshair", icon: Crosshair },
-  { tool: "trendline", ar: "خط اتجاه", en: "Trendline", icon: TrendingUp },
-  { tool: "horizontal-line", ar: "خط أفقي", en: "Horizontal Line", icon: Minus },
-  { tool: "vertical-line", ar: "خط عمودي", en: "Vertical Line", icon: MoveVertical },
-  { tool: "horizontal-ray", ar: "شعاع أفقي", en: "Horizontal Ray", icon: ArrowRight },
-  { tool: "vertical-ray", ar: "شعاع عمودي", en: "Vertical Ray", icon: SeparatorVertical },
-  { tool: "parallel-channel", ar: "قناة متوازية", en: "Parallel Channel", icon: Columns2 },
-  { tool: "rectangle", ar: "مستطيل", en: "Rectangle", icon: Square },
-  { tool: "fib-retracement", ar: "فيبوناتشي", en: "Fibonacci", icon: SlidersHorizontal },
-  { tool: "elliott-wave", ar: "موجات إليوت", en: "Elliott Wave", icon: Activity },
-  { tool: "brush", ar: "فرشاة", en: "Brush", icon: Brush },
-  { tool: "text", ar: "نص", en: "Text", icon: Type },
-  { tool: "price-range", ar: "نطاق سعري", en: "Price Range", icon: Ruler },
-  { tool: "long-short", ar: "صفقة شراء/بيع", en: "Long/Short", icon: ArrowUpDown },
-  { tool: "magnet", ar: "مغناطيس", en: "Magnet", icon: Magnet },
-];
 
 export const DrawingRail: React.FC = () => {
   const {
@@ -61,7 +43,14 @@ export const DrawingRail: React.FC = () => {
     drawings,
     drawingsVisible,
     setDrawingsVisible,
+    allDrawingsLocked,
+    toggleLockAllDrawings,
+    favoriteDrawingTools,
+    toggleFavoriteDrawingTool,
+    favoritesBarOpen,
+    setFavoritesBarOpen,
     magnetEnabled,
+    setMagnetEnabled,
     undo,
     redo,
     canUndo,
@@ -73,10 +62,35 @@ export const DrawingRail: React.FC = () => {
     setDrawingRailCollapsed,
   } = useChartStore();
   const { tx } = useLocale();
+  const [openCategoryId, setOpenCategoryId] = React.useState<string | null>(null);
+  const [activeToolPerCat, setActiveToolPerCat] = React.useState<Record<string, DrawingTool>>({
+    lines: "trendline",
+    channels: "parallel-channel",
+    "fib-gann": "fib-retracement",
+    "elliott-harmonics": "elliott-wave",
+    shapes: "rectangle",
+    forecast: "long-short",
+  });
+  const railRef = React.useRef<HTMLElement>(null);
   const count = drawings.length;
 
-  const isActive = (tool: DrawingTool) =>
-    tool === "magnet" ? magnetEnabled : selectedTool === tool;
+  React.useEffect(() => {
+    if (!openCategoryId) return;
+    const onDown = (e: MouseEvent) => {
+      if (railRef.current && !railRef.current.contains(e.target as Node)) {
+        setOpenCategoryId(null);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpenCategoryId(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [openCategoryId]);
 
   if (drawingRailCollapsed) {
     return (
@@ -92,34 +106,154 @@ export const DrawingRail: React.FC = () => {
     );
   }
 
+  const openCat = DRAWING_CATEGORIES.find((c) => c.id === openCategoryId) ?? null;
+
   return (
     <aside
-      className="w-11 md:w-12 border-e border-border bg-surface shrink-0 flex flex-col items-center gap-1 p-1.5 overflow-y-auto no-select"
+      ref={railRef}
+      className="relative w-11 md:w-12 border-e border-border bg-surface shrink-0 flex flex-col items-center justify-between py-1.5 px-1 no-select z-30"
       aria-label="Drawing tools"
     >
-      <div className="flex flex-col items-center gap-1.5 w-full">
-        {DRAWING_TOOLS.map((entry) => {
-          const label = tx(entry.ar, entry.en);
-          const active = isActive(entry.tool);
+      {/* Top Scrollable Tool Categories */}
+      <div className="flex flex-col items-center gap-1.5 w-full overflow-y-auto no-scrollbar">
+        <button
+          type="button"
+          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+            selectedTool === "crosshair"
+              ? "bg-accent text-white border-accent shadow-sm"
+              : "border-border bg-surface-2 text-muted hover:text-text hover:border-accent/50"
+          }`}
+          onClick={() => setSelectedTool(selectedTool === "crosshair" ? null : "crosshair")}
+          title={tx("المؤشر المتقاطع", "Crosshair")}
+          aria-label={tx("المؤشر المتقاطع", "Crosshair")}
+        >
+          <Crosshair className="w-4 h-4" />
+        </button>
+
+        {DRAWING_CATEGORIES.map((cat) => {
+          const Icon = CATEGORY_ICONS[cat.id] ?? TrendingUp;
+          const catActiveTool = activeToolPerCat[cat.id] ?? cat.tools[0].tool;
+          const isCatSelected = cat.tools.some((t) => t.tool === selectedTool);
+          const isMenuOpen = openCategoryId === cat.id;
+
           return (
-            <button
-              key={entry.tool}
-              className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
-                active
-                  ? "bg-accent text-white border-accent shadow-sm"
-                  : "border-border bg-surface-2 text-muted hover:text-text hover:border-accent/50"
-              }`}
-              onClick={() => setSelectedTool(selectedTool === entry.tool ? null : entry.tool)}
-              title={label}
-              aria-label={label}
-            >
-              <entry.icon className="w-4 h-4" />
-            </button>
+            <div key={cat.id} className="relative flex items-center justify-center w-full">
+              <button
+                type="button"
+                className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+                  isCatSelected || isMenuOpen
+                    ? "bg-accent text-white border-accent shadow-sm"
+                    : "border-border bg-surface-2 text-muted hover:text-text hover:border-accent/50"
+                }`}
+                onClick={() => {
+                  if (isMenuOpen) {
+                    setOpenCategoryId(null);
+                  } else {
+                    setOpenCategoryId(cat.id);
+                    setSelectedTool(catActiveTool);
+                  }
+                }}
+                title={`${tx(cat.ar, cat.en)} (${cat.tools.length})`}
+                aria-label={tx(cat.ar, cat.en)}
+              >
+                <Icon className="w-4 h-4" />
+                <ChevronRight className="w-2.5 h-2.5 absolute bottom-0.5 end-0.5 opacity-70 rtl:rotate-180" />
+              </button>
+            </div>
           );
         })}
       </div>
 
-      <div className="mt-auto flex flex-col items-center gap-1 w-full pt-2 border-t border-border">
+      {/* Category Flyout Drawer (Matches Chartavia Flyout Layout) */}
+      {openCat && (
+        <div
+          className="absolute top-2 start-full ms-1.5 z-50 w-60 rounded-xl border border-border bg-surface/95 backdrop-blur p-2 shadow-2xl text-xs space-y-1.5"
+          role="menu"
+          aria-label={tx(openCat.ar, openCat.en)}
+        >
+          <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
+            <span className="font-semibold text-text">{tx(openCat.ar, openCat.en)}</span>
+            <span className="text-[11px] font-mono text-muted">
+              {openCat.tools.length} {tx("أداة", "tools")}
+            </span>
+          </div>
+          <div className="max-h-72 overflow-y-auto space-y-0.5">
+            {openCat.tools.map((item) => {
+              const active = selectedTool === item.tool;
+              const isFav = favoriteDrawingTools.includes(item.tool);
+              return (
+                <div
+                  key={item.tool}
+                  className={`flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors ${
+                    active ? "bg-accent/15 text-accent" : "hover:bg-surface-2 text-text"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveToolPerCat((prev) => ({ ...prev, [openCat.id]: item.tool }));
+                      setSelectedTool(item.tool);
+                      setOpenCategoryId(null);
+                    }}
+                    className="flex-1 text-start flex items-center justify-between gap-2"
+                  >
+                    <span className="font-medium">{tx(item.ar, item.en)}</span>
+                    {item.shortcut && (
+                      <kbd className="text-[9px] font-mono text-muted border border-border px-1 rounded">
+                        {item.shortcut}
+                      </kbd>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleFavoriteDrawingTool(item.tool);
+                    }}
+                    className={`ms-1.5 p-0.5 rounded transition-colors ${
+                      isFav ? "text-amber-400" : "text-muted hover:text-amber-300"
+                    }`}
+                    title={isFav ? tx("إزالة من المفضلة", "Remove favorite") : tx("إضافة للمفضلة", "Favorite tool")}
+                  >
+                    <Star className={`w-3.5 h-3.5 ${isFav ? "fill-amber-400" : ""}`} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Fixed Controls (Never Scroll Away) */}
+      <div className="mt-2 flex flex-col items-center gap-1 w-full pt-2 border-t border-border shrink-0">
+        <button
+          type="button"
+          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+            favoritesBarOpen
+              ? "border-amber-400 bg-amber-400/15 text-amber-400"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={tx("شريط الأدوات المفضلة", "Favorites floating bar")}
+          aria-label={tx("شريط الأدوات المفضلة", "Favorites floating bar")}
+          onClick={() => setFavoritesBarOpen(!favoritesBarOpen)}
+        >
+          <Star className={`w-4 h-4 ${favoritesBarOpen ? "fill-amber-400" : ""}`} />
+        </button>
+
+        <button
+          type="button"
+          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+            magnetEnabled
+              ? "border-accent bg-accent/15 text-accent"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={tx("مغناطيس الالتقاط بالشموع", "Candle OHLC Magnet")}
+          aria-label={tx("مغناطيس", "Magnet")}
+          onClick={() => setMagnetEnabled(!magnetEnabled)}
+        >
+          <Magnet className="w-4 h-4" />
+        </button>
+
         <button
           type="button"
           className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
@@ -133,6 +267,21 @@ export const DrawingRail: React.FC = () => {
         >
           <Repeat className="w-4 h-4" />
         </button>
+
+        <button
+          type="button"
+          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+            allDrawingsLocked
+              ? "border-accent bg-accent/15 text-accent"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={allDrawingsLocked ? tx("فك قفل كل الرسومات", "Unlock all drawings") : tx("قفل كل الرسومات", "Lock all drawings")}
+          aria-label={tx("قفل كل الرسومات", "Lock all drawings")}
+          onClick={toggleLockAllDrawings}
+        >
+          {allDrawingsLocked ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
+        </button>
+
         <button
           type="button"
           className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
@@ -146,43 +295,42 @@ export const DrawingRail: React.FC = () => {
         >
           {drawingsVisible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
         </button>
+
+        <div className="flex items-center gap-0.5 w-full justify-center">
+          <button
+            className="w-4 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-35 flex items-center justify-center"
+            title={tx("تراجع", "Undo")}
+            aria-label={tx("تراجع", "Undo")}
+            disabled={!canUndo}
+            onClick={undo}
+          >
+            <Undo className="w-3 h-3" />
+          </button>
+          <button
+            className="w-4 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-35 flex items-center justify-center"
+            title={tx("إعادة", "Redo")}
+            aria-label={tx("إعادة", "Redo")}
+            disabled={!canRedo}
+            onClick={redo}
+          >
+            <Redo className="w-3 h-3" />
+          </button>
+        </div>
+
         <button
-          className="w-8 h-8 rounded-md border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
-          title={tx("تراجع", "Undo")}
-          aria-label={tx("تراجع", "Undo")}
-          disabled={!canUndo}
-          onClick={undo}
-        >
-          <Undo className="w-4 h-4" />
-        </button>
-        <button
-          className="w-8 h-8 rounded-md border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
-          title={tx("إعادة", "Redo")}
-          aria-label={tx("إعادة", "Redo")}
-          disabled={!canRedo}
-          onClick={redo}
-        >
-          <Redo className="w-4 h-4" />
-        </button>
-        <button
-          className="w-8 h-8 rounded-md border border-border bg-surface-2 text-muted hover:text-down disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
-          title={tx("حذف الكل", "Clear all drawings")}
+          className="w-8 h-7 rounded-md border border-border bg-surface-2 text-muted hover:text-down disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
+          title={tx("حذف كل الرسومات", "Clear all drawings")}
           aria-label={tx("حذف كل الرسومات", "Clear all drawings")}
           disabled={count === 0}
           onClick={clearDrawings}
         >
-          <Trash2 className="w-4 h-4" />
+          <Trash2 className="w-3.5 h-3.5" />
         </button>
-        <div
-          className="w-7 h-6 rounded border border-border bg-surface-2 flex items-center justify-center text-[11px] text-muted font-mono"
-          title={tx("عدد الرسومات", "Drawings count")}
-        >
-          {count}
-        </div>
+
         <button
           type="button"
           onClick={() => setDrawingRailCollapsed(true)}
-          className="w-8 h-7 rounded-md border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center transition-colors"
+          className="w-8 h-6 rounded-md border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center transition-colors"
           title={tx("طي شريط الرسم", "Collapse drawing bar")}
           aria-label={tx("طي شريط الرسم", "Collapse drawing bar")}
         >

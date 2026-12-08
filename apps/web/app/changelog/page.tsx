@@ -5,6 +5,28 @@ import { useLocale } from "@/lib/locale";
 
 const RELEASES = [
   {
+    version: "v0.7.0",
+    date: "2026-12-08",
+    titleAr: "المرحلة 7 — منصة التداول التجريبي الكاملة، مطابقة شارتاڤيا الشاملة (Full Stack)، وبيئة البناء والمجتمع",
+    titleEn: "Phase 7 — Complete Docked Paper Trading Terminal, Full-Stack Chartavia Parity & Ecosystem",
+    highlightsAr: [
+      "لوحة التداول التجريبي السفلية القابلة للتوسيع مع تذكرة أوامر Market/Limit/Stop، تحجيم المخاطرة %، أزرار 1:1..1:3 R:R، سحب خطوط SL/TP مباشرة على الشارت، أزرار Buy/Sell العائمة، والمدرب التلقائي + مونت كارلو (1,000 سيناريو) وشبكة ماذا لو؟",
+      "أدوات المحور التفاعلية: زر + السريع على محور السعر، العد التنازلي المدمج للشمعة، علامات الأحداث الاقتصادية على خط الزمن، منحنيات MA5/10/20 للحجم، واختيار المنطقة الزمنية العالمي (Cairo/UTC/NY/London/Tokyo)",
+      "شريط الرسم المجمّع بالفئات (خطوط، قنوات 5 أدوات، فيبو وجان، إليوت بـ 15 درجة، هارمونيك، أنماط الشموع) + شريط الأدوات المفضلة العائم + قفل الكل + قوالب الرسم",
+      "شريط الأيقونات الجانبي (10 أدوات) متضمناً مرشّح السوق المباشر داخل الشارت، اسأل الشارت الفوري، اللحظات المشابهة تاريخياً، والبث المباشر",
+      "ترقية لغة MersadScript بدعم العربية/الإنجليزية، دوال fn وother() متعددة العملات، أطوار القمر، ومحرك الاختبار الخلفي للاستراتيجيات + 66 مؤشراً فنياً و20 نوع شارت و21 إطاراً زمنياً (تشمل 1s–30s و1Y)",
+      "إضافة الصفحات الجديدة (/store، /challenges وCrowd Trade، /library، /docs، /privacy، /terms، /support) ولوحة التحليل التفاعلي بالسحب على /ai + توسيع FastAPI (DXY وبيانات الشركات وWebhooks) وهجرة Supabase الشاملة",
+    ],
+    highlightsEn: [
+      "Full expandable Bottom Paper Trading Terminal with Market/Limit/Stop tickets, % Risk sizing, 1:1..1:3 R:R presets, draggable canvas SL/TP/Entry brackets, floating 1-Click Buy/Sell pills, Equity Curve, Automatic Coach, 1,000-run Monte Carlo & What-If grid",
+      "Interactive canvas & axis controls: Y-axis crosshair (+) quick-action pill, Y-axis stacked bar countdown, X-axis Macro Calendar event pins, Volume MA5/10/20 overlay curves, and clickable global Timezone Picker syncing clock & candle axis",
+      "Categorized Drawing Rail flyout menus (Lines, Channels, Fib/Gann, Elliott 15-Degree, Harmonics, Shapes, Bars Pattern/Date Range), per-tool Star favorites floating toolbar, Lock All, and Named Drawing Templates",
+      "Slim 10-icon Right Edge Rail with In-Chart Live Screener & Ask-the-Chart Q&A alongside Similar Historical Moments pattern matcher, Live Broadcast sharing, and Cloud Sync pill",
+      "Bilingual MersadScript (Via 0.5 parity) adding multi-line fn/return, cross-symbol other(), moon_phase(), Strategy/Expert Backtester report & equity curve, plus 66 indicators, 20 chart types & 21 timeframes (1s–30s & 1Y)",
+      "Launched interactive drag-zone canvas on /ai plus /store, /challenges (Crowd Trade & Blind Candle Game), /library, /docs, /privacy, /terms, /support, FastAPI DXY + US Fundamentals + HTTPS Webhooks, and full multi-pane Supabase cloud sync",
+    ],
+  },
+  {
     version: "v0.6.0",
     date: "2026-12-07",
     titleAr: "المرحلة 6 — خريطة الحرارة الجديدة، مطابقة شارتاڤيا، وإصلاحات الاستقرار الشاملة",

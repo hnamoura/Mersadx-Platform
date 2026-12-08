@@ -8,6 +8,7 @@ import { TopBar, DrawingRail, Watchlist, Footer, MobileNav } from "@/components/
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar } from "@/components/chart/nav";
 import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
 import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
+import { PaperTradingPanel } from "@/components/chart/PaperTradingPanel";
 import { AlertsChecker } from "@/components/chart/AlertsChecker";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
@@ -88,6 +89,10 @@ export default function ChartPage() {
     setReplayPickingBar,
     zenMode,
     setZenMode,
+    paneSymbols,
+    setPaneSymbols,
+    paneTimeframes,
+    setPaneTimeframes,
     chartActionsRef,
   } = useChartStore();
   const { locale, tx } = useLocale();
@@ -112,20 +117,6 @@ export default function ChartPage() {
     wins: number;
     realizedPnl: number;
   }>({ trades: 0, wins: 0, realizedPnl: 0 });
-
-  // Extra panes state when splitLayout > 1x1
-  const [paneSymbols, setPaneSymbols] = React.useState<string[]>([
-    "BTCUSDT",
-    "ETHUSDT",
-    "SOLUSDT",
-    "BNBUSDT",
-  ]);
-  const [paneTimeframes, setPaneTimeframes] = React.useState<Timeframe[]>([
-    "1h",
-    "15m",
-    "4h",
-    "1d",
-  ]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -906,6 +897,7 @@ export default function ChartPage() {
             </div>
           )}
           </div>
+          {!zenMode && <PaperTradingPanel livePriceHint={replayPrice} />}
         </main>
         {!zenMode && (
           <Watchlist

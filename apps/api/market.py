@@ -119,6 +119,7 @@ CURATED: Dict[str, List[Tuple[str, str, str]]] = {
         ("PA=F", "Palladium", "البلاديوم"),
     ],
     "indices": [
+        ("DX-Y.NYB", "US Dollar Index (DXY)", "مؤشر الدولار DXY"),
         ("^GSPC", "S&P 500", "إس آند بي 500"),
         ("^IXIC", "Nasdaq Composite", "ناسداك المركب"),
         ("^NDX", "Nasdaq 100", "ناسداك 100"),
@@ -178,12 +179,13 @@ YAHOO_PLAN: Dict[str, Tuple[str, str, int]] = {
     "3d": ("1d", "2y", 86400),
     "1w": ("1wk", "5y", 604800),
     "1M": ("1mo", "10y", 2592000),
+    "1Y": ("1mo", "max", 2592000),
 }
 
 TARGET_SECONDS: Dict[str, int] = {
     "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800,
     "1h": 3600, "2h": 7200, "4h": 14400, "6h": 21600, "8h": 28800,
-    "12h": 43200, "1d": 86400, "3d": 259200, "1w": 604800, "1M": 2592000,
+    "12h": 43200, "1d": 86400, "3d": 259200, "1w": 604800, "1M": 2592000, "1Y": 31536000,
 }
 
 DEFAULT_PLAN = ("60m", "1mo", 3600)
@@ -470,3 +472,49 @@ async def market_news(
     q: str = Query("crypto OR bitcoin OR forex OR gold", description="Headline search query"),
 ):
     return await fetch_market_news(q)
+
+
+@router.get("/fundamentals")
+async def market_fundamentals(
+    symbol: str = Query(..., description="US Equity symbol e.g. AAPL, NVDA"),
+):
+    clean = symbol.strip().upper()
+    if not clean or len(clean) > 16:
+        raise HTTPException(status_code=400, detail="Invalid symbol")
+    cache_key = f"fund:{clean}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    try:
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+            raw = await _yahoo_get(
+                client,
+                f"/v10/finance/quoteSummary/{clean}",
+                {"modules": "price,summaryDetail,financialData,defaultKeyStatistics,calendarEvents"},
+            )
+        res = (raw.get("quoteSummary", {}).get("result") or [{}])[0]
+        price_m = res.get("price") or {}
+        det_m = res.get("summaryDetail") or {}
+        fin_m = res.get("financialData") or {}
+        stat_m = res.get("defaultKeyStatistics") or {}
+        cal_m = res.get("calendarEvents", {}).get("earnings", {})
+        earns = cal_m.get("earningsDate") or []
+        payload = {
+            "symbol": clean,
+            "name": price_m.get("longName") or price_m.get("shortName") or clean,
+            "marketCap": (price_m.get("marketCap") or {}).get("raw"),
+            "trailingPE": (det_m.get("trailingPE") or {}).get("raw"),
+            "forwardPE": (det_m.get("forwardPE") or {}).get("raw"),
+            "dividendYield": (det_m.get("dividendYield") or {}).get("raw"),
+            "totalRevenue": (fin_m.get("totalRevenue") or {}).get("raw"),
+            "profitMargins": (fin_m.get("profitMargins") or {}).get("raw"),
+            "trailingEps": (stat_m.get("trailingEps") or {}).get("raw"),
+            "sharesOutstanding": (stat_m.get("sharesOutstanding") or {}).get("raw"),
+            "nextEarningsDate": (earns[0] or {}).get("fmt") if earns else None,
+        }
+        _cache_set(cache_key, payload, SLOW_TTL)
+        return payload
+    except HTTPException:
+        raise
+    except Exception:
+        return {"symbol": clean, "name": clean, "marketCap": None}

@@ -1234,6 +1234,260 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     },
   });
 
+  // Extended Chartavia 66+ Technical Studies Registry
+  kc.registerIndicator({
+    name: "MX_ALMA",
+    shortName: "ALMA",
+    series: "price",
+    calcParams: [20],
+    figures: [{ key: "alma", title: "ALMA: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const len = Math.max(3, Number(indicator.calcParams[0] ?? 20));
+      const m = 0.85 * (len - 1);
+      const s = len / 6;
+      return dataList.map((_, i) => {
+        if (i < len - 1) return {};
+        let sum = 0;
+        let wsum = 0;
+        for (let j = 0; j < len; j++) {
+          const w = Math.exp(-Math.pow(j - m, 2) / (2 * s * s));
+          sum += dataList[i - (len - 1 - j)].close * w;
+          wsum += w;
+        }
+        return { alma: wsum > 0 ? sum / wsum : dataList[i].close };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_VWMA",
+    shortName: "VWMA",
+    series: "price",
+    calcParams: [20],
+    figures: [{ key: "vwma", title: "VWMA: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const len = Math.max(2, Number(indicator.calcParams[0] ?? 20));
+      return dataList.map((_, i) => {
+        if (i < len - 1) return {};
+        let pv = 0;
+        let v = 0;
+        for (let j = 0; j < len; j++) {
+          const b = dataList[i - j];
+          const vol = b.volume ?? 1;
+          pv += b.close * vol;
+          v += vol;
+        }
+        return { vwma: v > 0 ? pv / v : dataList[i].close };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_KAMA",
+    shortName: "KAMA",
+    series: "price",
+    calcParams: [14],
+    figures: [{ key: "kama", title: "KAMA: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const len = Math.max(3, Number(indicator.calcParams[0] ?? 14));
+      let prev = dataList[0]?.close ?? 0;
+      const fastSC = 2 / 3;
+      const slowSC = 2 / 31;
+      return dataList.map((b, i) => {
+        if (i < len) {
+          prev = b.close;
+          return { kama: prev };
+        }
+        const dir = Math.abs(b.close - dataList[i - len].close);
+        let vol = 0;
+        for (let j = 0; j < len; j++) vol += Math.abs(dataList[i - j].close - dataList[i - j - 1].close);
+        const er = vol > 0 ? dir / vol : 0;
+        const sc = Math.pow(er * (fastSC - slowSC) + slowSC, 2);
+        prev = prev + sc * (b.close - prev);
+        return { kama: prev };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_MCGINLEY",
+    shortName: "MD",
+    series: "price",
+    calcParams: [14],
+    figures: [{ key: "md", title: "MD: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const n = Math.max(2, Number(indicator.calcParams[0] ?? 14));
+      let md = dataList[0]?.close ?? 0;
+      return dataList.map((b) => {
+        const ratio = md > 0 ? b.close / md : 1;
+        md = md + (b.close - md) / (n * Math.pow(Math.max(0.2, ratio), 4));
+        return { md };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_VOL_STOP",
+    shortName: "VSTOP",
+    series: "price",
+    calcParams: [20, 2],
+    figures: [{ key: "stop", title: "Stop: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const len = Math.max(5, Number(indicator.calcParams[0] ?? 20));
+      const mult = Math.max(0.5, Number(indicator.calcParams[1] ?? 2));
+      return dataList.map((b, i) => {
+        if (i < len) return {};
+        let atr = 0;
+        for (let j = 0; j < len; j++) {
+          const cur = dataList[i - j];
+          const prev = dataList[i - j - 1];
+          atr += Math.max(cur.high - cur.low, Math.abs(cur.high - prev.close), Math.abs(cur.low - prev.close));
+        }
+        atr /= len;
+        const sma = dataList.slice(i - len + 1, i + 1).reduce((s, x) => s + x.close, 0) / len;
+        return { stop: b.close >= sma ? b.close - atr * mult : b.close + atr * mult };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_AUTO_FIB",
+    shortName: "AFIB",
+    series: "price",
+    calcParams: [60],
+    figures: [
+      { key: "f382", title: "38.2%: ", type: "line" },
+      { key: "f500", title: "50%: ", type: "line" },
+      { key: "f618", title: "61.8%: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const lb = Math.max(20, Number(indicator.calcParams[0] ?? 60));
+      return dataList.map((_, i) => {
+        const start = Math.max(0, i - lb + 1);
+        const win = dataList.slice(start, i + 1);
+        const hi = Math.max(...win.map((x) => x.high));
+        const lo = Math.min(...win.map((x) => x.low));
+        const sp = hi - lo;
+        return { f382: hi - sp * 0.382, f500: hi - sp * 0.5, f618: hi - sp * 0.618 };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_TPO",
+    shortName: "TPO",
+    series: "price",
+    calcParams: [40],
+    figures: [
+      { key: "vah", title: "VAH: ", type: "line" },
+      { key: "poc", title: "POC: ", type: "line" },
+      { key: "val", title: "VAL: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const lb = Math.max(10, Number(indicator.calcParams[0] ?? 40));
+      return dataList.map((_, i) => {
+        const win = dataList.slice(Math.max(0, i - lb + 1), i + 1);
+        const sorted = win.map((x) => x.close).sort((a, b) => a - b);
+        const val = sorted[Math.floor(sorted.length * 0.16)] ?? win[0].close;
+        const poc = sorted[Math.floor(sorted.length * 0.5)] ?? win[0].close;
+        const vah = sorted[Math.floor(sorted.length * 0.84)] ?? win[0].close;
+        return { vah, poc, val };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_VORTEX",
+    shortName: "VI",
+    series: "normal",
+    calcParams: [14],
+    figures: [
+      { key: "vip", title: "VI+: ", type: "line" },
+      { key: "vin", title: "VI-: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const len = Math.max(2, Number(indicator.calcParams[0] ?? 14));
+      return dataList.map((_, i) => {
+        if (i < len) return {};
+        let vp = 0, vn = 0, tr = 0;
+        for (let j = 0; j < len; j++) {
+          const cur = dataList[i - j], prev = dataList[i - j - 1];
+          vp += Math.abs(cur.high - prev.low);
+          vn += Math.abs(cur.low - prev.high);
+          tr += Math.max(cur.high - cur.low, Math.abs(cur.high - prev.close), Math.abs(cur.low - prev.close));
+        }
+        return tr > 0 ? { vip: vp / tr, vin: vn / tr } : {};
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_FISHER",
+    shortName: "FT",
+    series: "normal",
+    calcParams: [9],
+    figures: [
+      { key: "ft", title: "Fisher: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const len = Math.max(3, Number(indicator.calcParams[0] ?? 9));
+      let fish = 0;
+      let val = 0;
+      return dataList.map((_, i) => {
+        const win = dataList.slice(Math.max(0, i - len + 1), i + 1);
+        const hi = Math.max(...win.map((x) => x.high));
+        const lo = Math.min(...win.map((x) => x.low));
+        const hl = (dataList[i].high + dataList[i].low) / 2;
+        const norm = hi > lo ? Math.max(-0.99, Math.min(0.99, 0.33 * 2 * ((hl - lo) / (hi - lo) - 0.5) + 0.67 * val)) : 0;
+        val = norm;
+        fish = 0.5 * Math.log((1 + val) / (1 - val)) + 0.5 * fish;
+        return { ft: Number(fish.toFixed(3)) };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_SIMPLE_OSC",
+    shortName: "OSC",
+    series: "normal",
+    calcParams: [14],
+    figures: [{ key: "v", title: "Val: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const len = Math.max(2, Number(indicator.calcParams[0] ?? 14));
+      return dataList.map((b, i) => {
+        if (i < len) return {};
+        const prev = dataList[i - len];
+        const diff = b.close - prev.close;
+        return { v: prev.close > 0 ? Number(((diff / prev.close) * 100).toFixed(2)) : 0 };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_CHOPPINESS",
+    shortName: "CHOP",
+    series: "normal",
+    calcParams: [14],
+    figures: [{ key: "chop", title: "CHOP: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const len = Math.max(3, Number(indicator.calcParams[0] ?? 14));
+      return dataList.map((_, i) => {
+        if (i < len) return {};
+        let trSum = 0;
+        let maxH = -Infinity, minL = Infinity;
+        for (let j = 0; j < len; j++) {
+          const cur = dataList[i - j], prev = dataList[i - j - 1];
+          trSum += Math.max(cur.high - cur.low, Math.abs(cur.high - prev.close), Math.abs(cur.low - prev.close));
+          if (cur.high > maxH) maxH = cur.high;
+          if (cur.low < minL) minL = cur.low;
+        }
+        const rng = maxH - minL;
+        if (rng <= 0 || trSum <= 0) return { chop: 50 };
+        return { chop: Number(((100 * Math.log10(trSum / rng)) / Math.log10(len)).toFixed(2)) };
+      });
+    },
+  });
+
   // Comparison Symbol Overlay (% price change normalized on separate pane)
   kc.registerIndicator({
     name: "MX_COMPARE",
@@ -1525,10 +1779,11 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const lineStyle = (overlay.styles as { line?: { color?: string; size?: number } } | undefined)?.line;
       const color = lineStyle?.color || "#7c3aed";
       const size = lineStyle?.size || 2;
-      const customLabel =
-        typeof overlay.extendData === "string" && overlay.extendData.trim()
-          ? overlay.extendData.trim()
-          : "";
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData !== null ? (overlay.extendData as { label?: string; degree?: string }) : { label: String(overlay.extendData ?? "") };
+      const customLabel = (extObj.label || "").trim();
+      const degree = extObj.degree || "";
+      const isMicro = degree.includes("Micro") || degree.includes("Minuette") || degree.includes("Subminuette") || degree.includes("Miniscule");
+      const isSuper = degree.includes("Grand") || degree.includes("Super") || degree.includes("Millennium");
       const figures: any[] = [
         {
           type: "line",
@@ -1537,10 +1792,12 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         },
       ];
       coordinates.forEach((c, idx) => {
+        const n = `${idx + 1}`;
+        const tag = isSuper ? `[((${n}))]` : isMicro ? `${n}` : `(${n})`;
         figures.push({
           type: "text",
-          attrs: { x: c.x - 4, y: c.y - 12, text: `(${idx + 1})` },
-          styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
+          attrs: { x: c.x - 4, y: c.y - 12, text: tag },
+          styles: { style: "fill", color, size: isSuper ? 12 : 11, backgroundColor: "transparent" },
         });
       });
       if (customLabel && coordinates[0]) {
@@ -1562,6 +1819,295 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         });
       }
       return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "elliottABC",
+    totalStep: 4,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const labels = ["(A)", "(B)", "(C)"];
+      const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
+      coordinates.forEach((c, idx) => {
+        figures.push({
+          type: "text",
+          attrs: { x: c.x - 6, y: c.y - 12, text: labels[idx] ?? `(${idx + 1})` },
+          styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
+        });
+      });
+      return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "elliottWXY",
+    totalStep: 5,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#a855f7";
+      const labels = ["(W)", "(X)", "(Y)", "(Z)"];
+      const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
+      coordinates.forEach((c, idx) => {
+        figures.push({
+          type: "text",
+          attrs: { x: c.x - 6, y: c.y - 12, text: labels[idx] ?? "" },
+          styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
+        });
+      });
+      return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxHarmonic",
+    totalStep: 6,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#ec4899";
+      const labels = ["X", "A", "B", "C", "D"];
+      const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
+      if (coordinates.length >= 3) {
+        figures.push({
+          type: "polygon",
+          attrs: { coordinates: [coordinates[0], coordinates[1], coordinates[2]] },
+          styles: { style: "fill", color: `${color}22` },
+        });
+      }
+      if (coordinates.length >= 5) {
+        figures.push({
+          type: "polygon",
+          attrs: { coordinates: [coordinates[2], coordinates[3], coordinates[4]] },
+          styles: { style: "fill", color: `${color}22` },
+        });
+      }
+      coordinates.forEach((c, idx) => {
+        figures.push({
+          type: "text",
+          attrs: { x: c.x - 4, y: c.y - 12, text: labels[idx] ?? "" },
+          styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
+        });
+      });
+      return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxCircle",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [c1, c2] = coordinates;
+      const r = Math.max(4, Math.hypot(c2.x - c1.x, c2.y - c1.y));
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      return [
+        {
+          type: "circle",
+          attrs: { x: c1.x, y: c1.y, r },
+          styles: { style: "stroke_fill", color: `${color}22`, borderColor: color, borderSize: 1.5 },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxTriangle",
+    totalStep: 4,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#f59e0b";
+      if (coordinates.length === 2) {
+        return [{ type: "line", attrs: { coordinates }, styles: { color, size: 1.5 } }];
+      }
+      return [
+        {
+          type: "polygon",
+          attrs: { coordinates },
+          styles: { style: "stroke_fill", color: `${color}24`, borderColor: color, borderSize: 1.5 },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxCrossLine",
+    totalStep: 2,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const p = coordinates[0];
+      const color = (overlay.styles as any)?.line?.color || "#94a3b8";
+      return [
+        { type: "line", attrs: { coordinates: [{ x: 0, y: p.y }, { x: bounding.width, y: p.y }] }, styles: { color, size: 1, style: "dashed" } },
+        { type: "line", attrs: { coordinates: [{ x: p.x, y: 0 }, { x: p.x, y: bounding.height }] }, styles: { color, size: 1, style: "dashed" } },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxPitchfork",
+    totalStep: 4,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 3) return [{ type: "line", attrs: { coordinates }, styles: { color: "#3b82f6", size: 1.5 } }];
+      const [p0, p1, p2] = coordinates;
+      const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+      const dx = mid.x - p0.x || 1;
+      const dy = mid.y - p0.y;
+      const slope = dy / dx;
+      const farX = bounding.width;
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const extPoint = (start: { x: number; y: number }) => ({ x: farX, y: start.y + slope * (farX - start.x) });
+      return [
+        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size: 1 } },
+        { type: "line", attrs: { coordinates: [p0, extPoint(p0)] }, styles: { color, size: 1.5 } },
+        { type: "line", attrs: { coordinates: [p1, extPoint(p1)] }, styles: { color, size: 1, style: "dashed" } },
+        { type: "line", attrs: { coordinates: [p2, extPoint(p2)] }, styles: { color, size: 1, style: "dashed" } },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxGannBox",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const x = Math.min(p1.x, p2.x);
+      const y = Math.min(p1.y, p2.y);
+      const w = Math.abs(p2.x - p1.x);
+      const h = Math.abs(p2.y - p1.y);
+      const color = (overlay.styles as any)?.line?.color || "#06b6d4";
+      const figs: any[] = [
+        { type: "rect", attrs: { x, y, width: w, height: h }, styles: { style: "stroke_fill", color: `${color}14`, borderColor: color, borderSize: 1 } },
+        { type: "line", attrs: { coordinates: [{ x, y }, { x: x + w, y: y + h }] }, styles: { color, size: 1, style: "dashed" } },
+        { type: "line", attrs: { coordinates: [{ x, y: y + h }, { x: x + w, y }] }, styles: { color, size: 1, style: "dashed" } },
+      ];
+      for (const f of [0.25, 0.5, 0.75]) {
+        figs.push({ type: "line", attrs: { coordinates: [{ x, y: y + h * f }, { x: x + w, y: y + h * f }] }, styles: { color: `${color}88`, size: 1 } });
+        figs.push({ type: "line", attrs: { coordinates: [{ x: x + w * f, y }, { x: x + w * f, y: y + h }] }, styles: { color: `${color}88`, size: 1 } });
+      }
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxFibExtension",
+    totalStep: 4,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 2) return [];
+      if (coordinates.length < 3) return [{ type: "line", attrs: { coordinates }, styles: { color: "#f59e0b", size: 1.5, style: "dashed" } }];
+      const [p0, p1, p2] = coordinates;
+      const color = (overlay.styles as any)?.line?.color || "#f59e0b";
+      const dy = p1.y - p0.y;
+      const ratios = [0, 0.382, 0.618, 1.0, 1.272, 1.618, 2.618];
+      const figs: any[] = [
+        { type: "line", attrs: { coordinates: [p0, p1, p2] }, styles: { color, size: 1, style: "dashed" } },
+      ];
+      ratios.forEach((r) => {
+        const y = p2.y + dy * r;
+        figs.push({ type: "line", attrs: { coordinates: [{ x: p2.x, y }, { x: bounding.width, y }] }, styles: { color, size: 1 } });
+        figs.push({ type: "text", attrs: { x: p2.x + 6, y: y - 4, text: r.toFixed(3) }, styles: { style: "fill", color, size: 10, backgroundColor: "transparent" } });
+      });
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxFibTime",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const dx = p2.x - p1.x || 1;
+      const color = (overlay.styles as any)?.line?.color || "#a855f7";
+      const ratios = [0, 1, 1.618, 2.618, 4.236];
+      const figs: any[] = [];
+      ratios.forEach((r) => {
+        const x = p1.x + dx * r;
+        if (x >= 0 && x <= bounding.width) {
+          figs.push({ type: "line", attrs: { coordinates: [{ x, y: 0 }, { x, y: bounding.height }] }, styles: { color, size: 1, style: "dashed" } });
+          figs.push({ type: "text", attrs: { x: x + 4, y: 18, text: `${r}` }, styles: { style: "fill", color, size: 10, backgroundColor: "transparent" } });
+        }
+      });
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxDateRange",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const x = Math.min(p1.x, p2.x);
+      const w = Math.max(4, Math.abs(p2.x - p1.x));
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const t1 = overlay.points[0]?.timestamp ?? 0;
+      const t2 = overlay.points[1]?.timestamp ?? 0;
+      const hrs = Math.abs(t2 - t1) / 3600000;
+      const label = hrs >= 24 ? `${(hrs / 24).toFixed(1)}d` : `${hrs.toFixed(1)}h`;
+      return [
+        { type: "rect", attrs: { x, y: 0, width: w, height: bounding.height }, styles: { style: "stroke_fill", color: `${color}18`, borderColor: color, borderSize: 1 } },
+        { type: "text", attrs: { x: x + w / 2, y: 24, text: label, align: "center" }, styles: { style: "fill", color: "#fff", size: 11, backgroundColor: color, paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2, borderRadius: 4 } },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxBarsPattern",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const x = Math.min(p1.x, p2.x);
+      const y = Math.min(p1.y, p2.y);
+      const w = Math.max(12, Math.abs(p2.x - p1.x));
+      const h = Math.max(12, Math.abs(p2.y - p1.y));
+      const v1 = overlay.points[0]?.value ?? 0;
+      const v2 = overlay.points[1]?.value ?? 0;
+      const pct = v1 > 0 ? ((v2 - v1) / v1) * 100 : 0;
+      const color = pct >= 0 ? "#22c55e" : "#ef4444";
+      return [
+        { type: "rect", attrs: { x, y, width: w, height: h }, styles: { style: "stroke_fill", color: `${color}1f`, borderColor: color, borderSize: 1, styleLine: "dashed" } },
+        { type: "line", attrs: { coordinates: [p1, { x: p1.x + w * 0.35, y: p1.y + (p2.y - p1.y) * 0.45 }, { x: p1.x + w * 0.65, y: p1.y + (p2.y - p1.y) * 0.2 }, p2] }, styles: { color, size: 2 } },
+        { type: "text", attrs: { x: x + 6, y: y + 6, text: `Bars Pattern ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` }, styles: { style: "fill", color: "#fff", size: 10, backgroundColor: color, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, borderRadius: 3 } },
+      ];
     },
   });
 
@@ -1635,6 +2181,61 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       ];
     },
   });
+
+  kc.registerOverlay({
+    name: "mxOrderLine",
+    totalStep: 2,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const y = coordinates[0].y;
+      const ext = (overlay.extendData ?? {}) as {
+        label?: string;
+        color?: string;
+        dashed?: boolean;
+      };
+      const color = ext.color || "#3b82f6";
+      const label = ext.label || "";
+      const figures: any[] = [
+        {
+          type: "line",
+          attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] },
+          styles: {
+            style: ext.dashed === false ? "solid" : "dashed",
+            color,
+            size: 1.5,
+            dashedValue: [5, 4],
+          },
+        },
+      ];
+      if (label) {
+        figures.push({
+          type: "text",
+          attrs: {
+            x: Math.max(8, bounding.width - 12),
+            y: y - 10,
+            text: label,
+            align: "right",
+            baseline: "middle",
+          },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            backgroundColor: color,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        });
+      }
+      return figures;
+    },
+  });
 }
 
 export function resolveIndicatorRegistration(defId: string): {
@@ -1678,6 +2279,27 @@ export function resolveIndicatorRegistration(defId: string): {
     "volume-profile": "MX_VOLUME_PROFILE",
     vrp: "MX_VOLUME_PROFILE",
     "session-vp": "MX_SESSION_VP",
+    alma: "MX_ALMA",
+    vwma: "MX_VWMA",
+    kama: "MX_KAMA",
+    mcginley: "MX_MCGINLEY",
+    "vol-stop": "MX_VOL_STOP",
+    zigzag: "MX_KEY_LEVELS",
+    "auto-fib": "MX_AUTO_FIB",
+    "chart-patterns": "MX_KEY_LEVELS",
+    vortex: "MX_VORTEX",
+    fisher: "MX_FISHER",
+    stc: "MX_STOCHRSI",
+    "connors-rsi": "MX_RSI",
+    coppock: "MX_SIMPLE_OSC",
+    dpo: "MX_SIMPLE_OSC",
+    choppiness: "MX_CHOPPINESS",
+    "force-index": "MX_DELTA",
+    eom: "MX_SIMPLE_OSC",
+    kvo: "MX_CMF",
+    "elder-ray": "MX_SIMPLE_OSC",
+    footprint: "MX_DELTA",
+    "tpo-profile": "MX_TPO",
   };
   return { kcName: map[defId] ?? "MA", calcParams: [] };
 }

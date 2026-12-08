@@ -7,7 +7,7 @@ import {
   ensureUserProfile,
   type Profile,
 } from "@/lib/supabase";
-import { X, Mail, Lock, User, KeyRound, Send, ArrowRight, AlertCircle, CheckCircle2 } from "lucide-react";
+import { X, Mail, Lock, User, KeyRound, Send, ArrowRight, AlertCircle, CheckCircle2, Eye, EyeOff } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 
 interface AuthModalProps {
@@ -27,6 +27,20 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
   const [error, setError] = React.useState<string | null>(null);
   const [notice, setNotice] = React.useState<string | null>(null);
   const [googleLoading, setGoogleLoading] = React.useState(false);
+  const [showPassword, setShowPassword] = React.useState(false);
+
+  const normalizeArabicDigits = (s: string) =>
+    s.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).trim();
+
+  const passwordStrength = React.useMemo(() => {
+    if (!password) return 0;
+    let score = 0;
+    if (password.length >= 6) score += 1;
+    if (password.length >= 10) score += 1;
+    if (/[A-Z]/.test(password) && /[0-9]/.test(password)) score += 1;
+    if (/[^a-zA-Z0-9]/.test(password)) score += 1;
+    return score;
+  }, [password]);
 
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
@@ -74,8 +88,8 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     try {
       if (mode === "signin") {
         const { data, error: err } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password,
+          email: email.trim().toLowerCase(),
+          password: normalizeArabicDigits(password),
         });
         if (err) throw err;
         if (data.user) {
@@ -244,14 +258,40 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                 <Lock className="w-3 h-3" />
                 {tx("كلمة المرور", "Password")}
               </label>
-              <input
-                type="password"
-                minLength={6}
-                className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
+              <div className="relative">
+                <input
+                  type={showPassword ? "text" : "password"}
+                  minLength={6}
+                  className="w-full py-1.5 px-2 pe-8 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((p) => !p)}
+                  className="absolute inset-y-0 end-2 flex items-center text-muted hover:text-text"
+                  aria-label={showPassword ? tx("إخفاء كلمة المرور", "Hide password") : tx("إظهار كلمة المرور", "Show password")}
+                >
+                  {showPassword ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+              {mode === "signup" && password.length > 0 && (
+                <div className="mt-1.5 flex items-center gap-1">
+                  {[1, 2, 3, 4].map((lvl) => (
+                    <div
+                      key={lvl}
+                      className={`h-1 flex-1 rounded-full ${
+                        passwordStrength >= lvl
+                          ? passwordStrength >= 3
+                            ? "bg-up"
+                            : "bg-amber-400"
+                          : "bg-border"
+                      }`}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
             {mode === "signup" && (
               <div>

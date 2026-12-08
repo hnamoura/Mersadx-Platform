@@ -633,3 +633,50 @@ async def test_market_news_rss_parser(monkeypatch):
     data = resp.json()
     assert len(data["articles"]) == 1
     assert data["articles"][0]["title"] == "Bitcoin Rallies Above Key Level"
+
+
+@pytest.mark.asyncio
+async def test_market_fundamentals_and_dxy(monkeypatch):
+    market._cache.clear()
+    assert any(sym == "DX-Y.NYB" for sym, _, _ in market.CURATED["indices"])
+
+    async def _fake_summary(_client, _path, _params):
+        return {
+            "quoteSummary": {
+                "result": [
+                    {
+                        "price": {"longName": "Apple Inc.", "marketCap": {"raw": 3500000000000}},
+                        "summaryDetail": {"trailingPE": {"raw": 32.4}},
+                        "financialData": {"totalRevenue": {"raw": 391000000000}, "profitMargins": {"raw": 0.25}},
+                        "defaultKeyStatistics": {"trailingEps": {"raw": 6.4}},
+                        "calendarEvents": {"earnings": {"earningsDate": [{"fmt": "2026-01-30"}]}},
+                    }
+                ]
+            }
+        }
+
+    monkeypatch.setattr(market, "_yahoo_get", _fake_summary)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/api/v1/market/fundamentals?symbol=AAPL")
+    assert resp.status_code == 200
+    d = resp.json()
+    assert d["symbol"] == "AAPL"
+    assert d["trailingPE"] == 32.4
+    assert d["nextEarningsDate"] == "2026-01-30"
+
+
+@pytest.mark.asyncio
+async def test_alert_webhook_blocks_private_hosts(auth_override):
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_http = await client.post(
+            "/api/v1/alerts/dispatch-webhook",
+            json={"webhook_url": "http://example.com/hook", "symbol": "BTCUSDT", "price": 50000, "message": "hit"},
+            headers={"Authorization": "Bearer fake-token"},
+        )
+        r_local = await client.post(
+            "/api/v1/alerts/dispatch-webhook",
+            json={"webhook_url": "https://127.0.0.1/hook", "symbol": "BTCUSDT", "price": 50000, "message": "hit"},
+            headers={"Authorization": "Bearer fake-token"},
+        )
+    assert r_http.status_code == 400
+    assert r_local.status_code == 400

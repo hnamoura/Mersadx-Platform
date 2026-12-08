@@ -6,51 +6,53 @@ import { useLocale } from "@/lib/locale";
 const FEATURES = [
   {
     icon: "📈",
-    titleAr: "10 أنواع شارت ومقاييس متقدمة",
-    titleEn: "10 Chart Types & Precision Scales",
+    titleAr: "20 نوع شارت و21 إطاراً زمنياً",
+    titleEn: "20 Chart Types & 21 Timeframes",
     descAr:
-      "KLineChart v10 بـ 10 أنواع شارت (بما فيها المجوف الصاعد/الهابط، خط الأساس، والمتدرج)، عكس المقياس Alt+I، محور يسار/يمين، وBid/Ask حي.",
+      "من 1 ثانية إلى 1 سنة بـ 20 نوع رسم بياني، عكس المقياس، محور يسار/يمين، منتقي المنطقة الزمنية (Cairo/UTC/NY/London)، وأحداث الاقتصاد على خط الزمن.",
     descEn:
-      "KLineChart v10 with 10 chart types (incl. Hollow Up/Down, Baseline & Step-Line), Alt+I inverted scale, Left/Right Y-axis, and live Bid/Ask.",
+      "From 1s–30s live crypto bars to 1Y across 20 chart styles, selectable timezone axis, Y-axis (+) quick alerts/orders, and timeline macro event pins.",
   },
   {
-    icon: "🧮",
-    titleAr: "90+ أصل عالمي ومرشّح الفرص",
-    titleEn: "Multi-Market Screener & Sectors",
-    descAr: "تغطية العملات الرقمية + 90 أصلاً (فوركس، أسهم أمريكية، معادن، مؤشرات، البورصة المصرية) مع شارات ملونة وقطاعات L1/DeFi/Exchange/Infra/AI/Meme.",
-    descEn: "Live Crypto + 90 curated global assets across Forex, US Stocks, Metals, Indices, and EGX with sector badges and day-range gauges.",
+    icon: "💼",
+    titleAr: "منصة التداول التجريبي + مونت كارلو",
+    titleEn: "Docked Paper Trading & Monte Carlo",
+    descAr: "أوامر سوق ومحددة وإيقاف، تحجيم بالمخاطرة %، سحب الوقف والهدف على الشارت، أزرار شراء/بيع عائمة، المدرب التلقائي، ومحاكاة 1000 سيناريو.",
+    descEn: "Market/Limit/Stop tickets, % risk sizing, draggable canvas SL/TP/Entry brackets, floating 1-click Buy/Sell, Automatic Coach, Monte Carlo & What-If grid.",
   },
   {
-    icon: "🗺️",
-    titleAr: "خريطة حرارة متوازنة Squarified Treemap",
-    titleEn: "Squarified Sector Heatmap",
-    descAr: "بلاطات متوازنة بدعم كامل لـ RTL مع الأسعار اللحظية، الأسماء الكاملة، وتدرج لوني واضح من -8% إلى +8%.",
-    descEn: "RTL-safe squarified treemap displaying centered symbols, live prices, coin names, and a -8% to +8% color gradient legend.",
+    icon: "🎨",
+    titleAr: "35+ أداة رسم في فئات + قوالب والمفضلة",
+    titleEn: "Categorized Drawing Tools & Favorites",
+    descAr:
+      "قوائم منبثقة للقنوات والهارمونيك وفيبوناتشي وجان وموجات إليوت بـ 15 درجة، مع شريط المفضلة العائم وقفل الكل وقوالب الرسم.",
+    descEn:
+      "Flyout groups for Channels, Fib/Gann, 15-degree Elliott waves, Harmonics, Shapes, Bars Pattern, draggable Star Favorites bar, Lock All, and Named Templates.",
   },
   {
     icon: "🛠️",
-    titleAr: "45 مؤشراً بنسخ متعددة + MersadScript",
-    titleEn: "45 Multi-Instance Indicators & Scripts",
+    titleAr: "66 مؤشراً فنياً ولغة MersadScript",
+    titleEn: "66 Indicators & Bilingual Scripting",
     descAr:
-      "إضافة نسخ متعددة من نفس المؤشر (EMA 9 + EMA 50) مع تحكم مباشر على الشارت، إضافة لـ HMA وStochRSI وChandelier وAuto Key Levels، وحلقات while.",
+      "66 مؤشراً مدمجاً (ALMA، VWMA، TPO، Vortex، Fisher، Auto Fib) مع قوالب المؤشرات، دوال fn، قراءة other()، واستراتيجيات الاختبار الخلفي.",
     descEn:
-      "45 built-in indicators with unlimited independent copies (EMA 9 + EMA 50), inline pane controls, HMA/StochRSI/Chandelier, and MersadScript while loops.",
+      "66 built-in technical studies with Indicator Templates plus bilingual Arabic/English MersadScript supporting multi-line fn, other(), moon_phase(), and Strategy Backtesting.",
   },
   {
-    icon: "⌘",
-    titleAr: "لوحة الأوامر Ctrl+K وأدوات الرسم",
-    titleEn: "Ctrl+K Command Palette & Drawings",
+    icon: "🔍",
+    titleAr: "اللحظات المشابهة، البث المباشر والشريط الجانبي",
+    titleEn: "Similar Moments, Live Broadcast & Screener",
     descAr:
-      "اكتب > في البحث السريع لتنفيذ الأوامر والمقاييس فوراً، مع فلترة ظهور الرسومات حسب الإطار الزمني وربط إطارات التقسيم واختيار شمعة الإعادة بالضغط.",
+      "اكتشف التطابقات التاريخية المشابهة لحركة السعر الحالية، شارك بثاً حياً للشارت، واستخدم فرز السوق المباشر واسأل الشارت من الشريط الجانبي.",
     descEn:
-      "Type > inside Ctrl+K to execute chart commands, scope drawings by timeframe, link split-pane timeframes, and click-to-pick bar replay.",
+      "Historical fractal pattern matcher, Go-Live room sharing, 10-icon Right Rail with In-Chart Screener & Ask-Chart Q&A, plus interactive drag-zone /ai canvas.",
   },
   {
-    icon: "📅",
-    titleAr: "المفكرة الاقتصادية، الأعلام والملاحظات",
-    titleEn: "Macro Calendar, Flags & Symbol Notes",
-    descAr: "قوائم مراقبة متعددة مع إعادة التسمية، أعلام بـ 7 ألوان، ملاحظات خاصة مشتركة، المحفظة، والمفكرة الاقتصادية بتوقيتك المحلي.",
-    descEn: "Renameable multi-watchlists, 7-color symbol flags, synced private symbol notes, portfolio PnL, and local-timezone Economic Calendar.",
+    icon: "🏆",
+    titleAr: "المتجر، التحديات، والمكتبة والأسواق",
+    titleEn: "Store, Challenges, Library & Fundamentals",
+    descAr: "متجر المؤشرات، لعبة تصويت Crowd Trade وتحديات الشموع، DXY وبيانات الشركات الأمريكية، الخريطة الحرارية المتوازنة، وتنبيهات Webhook.",
+    descEn: "Community Script Store, Crowd Trade & Blind Chart ELO Arena, Open Library, DXY & US Equity Fundamentals, Squarified Heatmap, and HTTPS Alert Webhooks.",
   },
 ];
 

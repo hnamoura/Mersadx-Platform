@@ -1,16 +1,17 @@
 export type TokenType =
-  | "INDICATOR" | "OVERLAY" | "PANE"
+  | "INDICATOR" | "STRATEGY" | "OVERLAY" | "PANE"
   | "INPUT" | "LET" | "DRAW" | "NAME" | "COLOR" | "WIDTH" | "STYLE"
   | "SOLID" | "DASHED" | "HISTOGRAM"
   | "MARK" | "ABOVE" | "BELOW" | "ALERT"
   | "IF" | "THEN" | "WHILE" | "DO" | "BREAK" | "CONTINUE" | "END"
+  | "FN" | "RETURN" | "BUY" | "SELL" | "CLOSE_POS"
   | "AND" | "OR"
   | "CROSSUP" | "CROSSDOWN"
   | "IDENT" | "NUMBER" | "STRING"
   | "EQ" | "PLUS" | "MINUS" | "STAR" | "SLASH"
   | "GT" | "LT" | "GTE" | "LTE" | "EQEQ" | "NOTEQ"
-| "LPAREN" | "RPAREN" | "COMMA" | "RANGE"
-| "EOF";
+  | "LPAREN" | "RPAREN" | "COMMA" | "RANGE"
+  | "EOF";
 
 export interface Token {
   type: TokenType;
@@ -21,6 +22,7 @@ export interface Token {
 
 const KEYWORDS: Record<string, TokenType> = {
   indicator: "INDICATOR",
+  strategy: "STRATEGY",
   overlay: "OVERLAY",
   pane: "PANE",
   input: "INPUT",
@@ -44,8 +46,33 @@ const KEYWORDS: Record<string, TokenType> = {
   break: "BREAK",
   continue: "CONTINUE",
   end: "END",
+  fn: "FN",
+  return: "RETURN",
+  buy: "BUY",
+  sell: "SELL",
+  close_pos: "CLOSE_POS",
   and: "AND",
   or: "OR",
+  // Arabic bilingual Via keywords
+  "مؤشر": "INDICATOR",
+  "استراتيجية": "STRATEGY",
+  "متغير": "LET",
+  "مدخل": "INPUT",
+  "ارسم": "DRAW",
+  "اسم": "NAME",
+  "لون": "COLOR",
+  "سمك": "WIDTH",
+  "اذا": "IF",
+  "ثم": "THEN",
+  "طالما": "WHILE",
+  "دالة": "FN",
+  "ارجع": "RETURN",
+  "نهاية": "END",
+  "شراء": "BUY",
+  "بيع": "SELL",
+  "اغلاق": "CLOSE_POS",
+  "و": "AND",
+  "او": "OR",
 };
 
 const BUILTIN_SERIES: Record<string, TokenType> = {
@@ -168,7 +195,7 @@ export class Lexer {
     let ident = "";
     while (
       this.pos < this.input.length &&
-      (/[a-zA-Z0-9_]/.test(this.peek()) || this.peek() === ".")
+      (/[\p{L}\p{N}_]/u.test(this.peek()) || this.peek() === ".")
     ) {
       ident += this.next();
     }
@@ -200,7 +227,7 @@ export class Lexer {
         tokens.push({ type: "STRING", value: hex, line: startLine, col: startCol });
       } else if (/[\d]/.test(ch)) {
         tokens.push(this.readNumber());
-      } else if (/[a-zA-Z_]/.test(ch)) {
+      } else if (/[\p{L}_]/u.test(ch)) {
         tokens.push(this.readIdent());
       } else if (ch === "." && this.input[this.pos + 1] === ".") {
         this.next();

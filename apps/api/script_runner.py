@@ -355,7 +355,7 @@ def execute_mersadscript(
         if time.monotonic() > deadline:
             raise TimeoutError("Script execution exceeded 2000ms limit")
         line = raw_line.split("//", 1)[0].strip()
-        if not line or line.startswith("indicator "):
+        if not line or line.startswith("indicator ") or line.startswith("strategy "):
             continue
 
         if line == "end":

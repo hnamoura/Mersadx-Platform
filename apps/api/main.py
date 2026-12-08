@@ -716,6 +716,61 @@ async def execute_private(
         alerts=out["alerts"],
     )
 
+
+class WebhookAlertRequest(BaseModel):
+    webhook_url: str
+    symbol: str
+    price: float
+    message: str
+    alert_id: Optional[str] = None
+
+
+@app.post("/api/v1/alerts/dispatch-webhook")
+async def dispatch_alert_webhook(
+    req: WebhookAlertRequest,
+    token: Dict[str, Any] = Depends(verify_supabase_jwt),
+):
+    """Dispatch a public HTTPS alert webhook with SSRF host validation."""
+    import ipaddress
+    import socket
+    from urllib.parse import urlparse
+
+    url = req.webhook_url.strip()
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        raise HTTPException(status_code=400, detail="Webhook URL must use valid HTTPS")
+
+    host = parsed.hostname.lower()
+    if host in ("localhost", "127.0.0.1", "::1") or host.endswith(".local"):
+        raise HTTPException(status_code=400, detail="Private/loopback webhook hosts are forbidden")
+
+    try:
+        resolved = socket.getaddrinfo(host, None)
+        for entry in resolved:
+            ip = ipaddress.ip_address(entry[4][0])
+            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved:
+                raise HTTPException(status_code=400, detail="Resolved private IP forbidden")
+    except HTTPException:
+        raise
+    except socket.gaierror:
+        raise HTTPException(status_code=400, detail="Unresolvable webhook hostname")
+
+    payload = {
+        "source": "mersadx",
+        "user_id": token.get("sub"),
+        "alert_id": req.alert_id,
+        "symbol": req.symbol,
+        "price": req.price,
+        "message": req.message,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.post(url, json=payload)
+        return {"ok": resp.status_code < 400, "status": resp.status_code}
+    except Exception as exc:
+        return {"ok": False, "status": 0, "error": str(exc)}
+
 # ── Admin Router (imported last to avoid circular import with main helpers) ──
 from admin import router as admin_router  # noqa: E402
 

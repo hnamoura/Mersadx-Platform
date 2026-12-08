@@ -6,6 +6,8 @@ type ScriptRequest = {
   source: string;
   candles: Candle[];
   inputs: Record<string, number | string | boolean>;
+  symbol?: string;
+  otherCandles?: Record<string, Candle[]>;
 };
 
 type ScriptResponse = {
@@ -17,12 +19,12 @@ type ScriptResponse = {
 };
 
 self.onmessage = (e: MessageEvent<ScriptRequest>) => {
-  const { id, source, candles, inputs } = e.data;
+  const { id, source, candles, inputs, symbol, otherCandles } = e.data;
   const start = Date.now();
 
   try {
     const def = parse(source);
-    const result = evaluate(def, candles, inputs);
+    const result = evaluate(def, candles, inputs, { symbol, otherCandles });
     const response: ScriptResponse = {
       id,
       result,

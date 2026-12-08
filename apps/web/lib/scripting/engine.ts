@@ -5,6 +5,8 @@ export type ScriptLanguage = "mersadscript" | "js_wasm";
 export interface ScriptEngineOptions {
   candles: Candle[];
   inputs: Record<string, number | string | boolean>;
+  symbol?: string;
+  otherCandles?: Record<string, Candle[]>;
 }
 
 export interface ScriptRunResult {
@@ -83,7 +85,14 @@ abstract class BaseWorkerEngine {
         resolve({ ok: false, error: "Script worker timed out", evalTimeMs: WORKER_TIMEOUT_MS });
       }, WORKER_TIMEOUT_MS);
       this.pending.set(id, { resolve, timer });
-      worker.postMessage({ id, source, candles: opts.candles, inputs: opts.inputs });
+      worker.postMessage({
+        id,
+        source,
+        candles: opts.candles,
+        inputs: opts.inputs,
+        symbol: opts.symbol,
+        otherCandles: opts.otherCandles,
+      });
     });
   }
 
