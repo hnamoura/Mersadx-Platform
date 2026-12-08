@@ -30,6 +30,7 @@ import {
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
 import { fetchMarketOhlcv } from "@/lib/market-data";
+import { loadCandlesForScript, loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
 import { useCodeMirror } from "@uiw/react-codemirror";
 
 const EXAMPLES: Record<ScriptLanguage, string> = {
@@ -98,7 +99,11 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
 
   const [language, setLanguage] = React.useState<ScriptLanguage>("mersadscript");
   const [title, setTitle] = React.useState("EMA Crossover");
+  const [scriptKind, setScriptKind] = React.useState<"indicator" | "strategy">("indicator");
   const [isOverlay, setIsOverlay] = React.useState(true);
+  const [isPublic, setIsPublic] = React.useState(false);
+  const [isPrivateRuntime, setIsPrivateRuntime] = React.useState(false);
+  const [scriptDescription, setScriptDescription] = React.useState("");
   const [editingScriptId, setEditingScriptId] = React.useState<string | null>(null);
   const [myScripts, setMyScripts] = React.useState<Script[]>([]);
   const [source, setSource] = React.useState(EXAMPLES.mersadscript);
@@ -249,8 +254,12 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     setEditingScriptId(scriptToEdit.id);
     setTitle(scriptToEdit.title);
     setLanguage(lang);
+    setScriptKind(scriptToEdit.kind === "strategy" ? "strategy" : "indicator");
     setSource(scriptToEdit.source_code);
     setIsOverlay(scriptToEdit.is_overlay);
+    setIsPublic(Boolean(scriptToEdit.is_public));
+    setIsPrivateRuntime(Boolean(scriptToEdit.is_private_runtime));
+    setScriptDescription(scriptToEdit.description ?? "");
     setError(null);
     setResult(null);
     setInputOverrides({});
@@ -278,23 +287,11 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     try {
       let runCandles = candles;
       if (runCandles.length === 0) {
-        runCandles = await fetchKlineChartPoints(symbol, timeframe, 500);
+        runCandles = await loadCandlesForScript(symbol, timeframe, 500);
         setCandles(runCandles);
       }
 
-      // Preload any cross-symbol references: other("BTCUSDT", "close")
-      const otherCandles: Record<string, Candle[]> = {};
-      const otherMatches = Array.from(source.matchAll(/other\(\s*["']([^"']+)["']/g));
-      for (const m of otherMatches) {
-        const refSym = m[1].trim().toUpperCase();
-        if (refSym && !otherCandles[refSym]) {
-          try {
-            otherCandles[refSym] = await fetchKlineChartPoints(refSym, timeframe, 500);
-          } catch {
-            // tolerate missing cross-symbol feed
-          }
-        }
-      }
+      const otherCandles = await loadOtherCandlesForScript(source, timeframe);
 
       const res = await scriptEngine.run(language, source, {
         candles: runCandles,
@@ -308,6 +305,9 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
         addConsoleLog(
           `Completed in ${res.evalTimeMs}ms (${res.result.series.length} series, ${res.result.markers.length} markers, ${res.result.alerts.length} alerts)`
         );
+        for (const lg of res.result.logs ?? []) {
+          addConsoleLog(`[LOG] ${lg}`);
+        }
         for (const a of res.result.alerts ?? []) {
           addConsoleLog(`[ALERT] ${a.message}`);
         }
@@ -418,15 +418,25 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
       return;
     }
     setIsSaving(true);
+    const detectedKind =
+      language === "mersadscript" && /^\s*(?:strategy|استراتيجية)\b/im.test(source)
+        ? "strategy"
+        : scriptKind;
     try {
       if (editingScriptId) {
+        const existingVer = myScripts.find((s) => s.id === editingScriptId)?.version ?? 1;
         const { error: updErr } = await supabase
           .from("scripts")
           .update({
             title: title.trim() || "Untitled Script",
+            kind: detectedKind,
             language,
             source_code: source,
             is_overlay: isOverlay,
+            is_public: isPublic,
+            is_private_runtime: isPrivateRuntime,
+            description: scriptDescription.trim() || null,
+            version: existingVer + 1,
           })
           .eq("id", editingScriptId)
           .eq("owner_id", profile.id);
@@ -447,10 +457,13 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
           .insert({
             owner_id: profile.id,
             title: title.trim() || "Untitled Script",
-            kind: "indicator",
+            kind: detectedKind,
             language,
             source_code: source,
             is_overlay: isOverlay,
+            is_public: isPublic,
+            is_private_runtime: isPrivateRuntime,
+            description: scriptDescription.trim() || null,
           })
           .select("*")
           .single();
@@ -485,6 +498,20 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
   };
 
   const handleLanguageChange = (lang: ScriptLanguage) => {
+    if (lang === language) return;
+    const isModified = source.trim() !== EXAMPLES[language].trim();
+    if (
+      isModified &&
+      typeof window !== "undefined" &&
+      !window.confirm(
+        tx(
+          "تغيير اللغة سيستبدل الكود الحالي بمثال افتراضي. هل تريد المتابعة؟",
+          "Switching language will replace current editor code with the starter example. Continue?"
+        )
+      )
+    ) {
+      return;
+    }
     setLanguage(lang);
     setEditingScriptId(null);
     setIsOverlay(true);
@@ -615,6 +642,34 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                 >
                   {isOverlay ? tx("على السعر", "Overlay") : tx("لوحة منفصلة", "Pane")}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setScriptKind((k) => (k === "indicator" ? "strategy" : "indicator"))}
+                  className={`px-2 py-0.5 rounded border text-[11px] shrink-0 transition-colors ${
+                    scriptKind === "strategy"
+                      ? "border-up/60 bg-up/15 text-up"
+                      : "border-border bg-surface text-muted hover:text-text"
+                  }`}
+                  title={tx("نوع السكربت (مؤشر / استراتيجية)", "Script Kind (Indicator / Strategy)")}
+                >
+                  {scriptKind === "strategy" ? tx("استراتيجية", "Strategy") : tx("مؤشر", "Indicator")}
+                </button>
+                <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isPublic}
+                    onChange={(e) => setIsPublic(e.target.checked)}
+                  />
+                  <span>{tx("نشر بالمتجر", "Public Store")}</span>
+                </label>
+                <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isPrivateRuntime}
+                    onChange={(e) => setIsPrivateRuntime(e.target.checked)}
+                  />
+                  <span>{tx("سيرفر خاص", "Private Runtime")}</span>
+                </label>
                 {myScripts.length > 0 && (
                   <select
                     className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-muted outline-none focus:border-accent"

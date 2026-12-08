@@ -14,17 +14,18 @@
 | `/market/[symbol]` | Individual asset detail, fundamentals & quick-chart page |
 | `/screener` | Filterable/sortable multi-pair screener |
 | `/heatmap` | Live volume/performance treemap |
-| `/store` | Scripts & indicators marketplace (claim & one-click chart insert) |
-| `/challenges` | Daily Crowd Trade Sentiment poll & blind historical ELO challenge arena |
-| `/library` | Technical indicators reference (66 built-in studies) & MersadScript specs |
+| `/store` | Scripts & indicators marketplace (curated + Supabase public scripts & one-click chart insert) |
+| `/developers/[id]` | Developer public profile & published scripts portfolio |
+| `/challenges` | Blind candle ELO puzzle, 1v1 Duels (`?duel=`), Funded `$100K` Prop Challenge & Crowd Trade |
+| `/library` | Open-source MersadScript studies with one-click `Try on Chart` launcher |
 | `/docs` | Platform & MersadScript DSL documentation hub |
 | `/features` | Categorized platform capabilities |
-| `/plans` | Free / Pro / Premium feature-gating matrix |
-| `/changelog` | Product release notes (`v0.7.0`) |
-| `/support` | Support & FAQ portal |
+| `/plans` | Free / Pro / Premium feature-gating matrix & plan upgrade ticket requests |
+| `/changelog` | Product changelog route (currently cleared/empty) |
+| `/support` | Support, bug report & feature request ticket submission |
 | `/privacy` | Privacy Policy |
 | `/terms` | Terms of Service |
-| `/admin` | Role-gated Admin Dashboard |
+| `/admin` | Role-gated Admin Dashboard (`plan_tier` & `role` management, script moderation) |
 
 ## Tech Stack
 
@@ -32,7 +33,7 @@
 - **Charting:** [klinecharts](https://github.com/liqiulin0521/klinecharts) v10.x (Canvas)
 - **State:** React Context store + debounced Supabase Cloud Sync
 - **Shared:** `@mersadx/shared` package (Binance Vision types, 21 interval mappings, kline bucketing, multi-asset universe incl. `DX-Y.NYB`)
-- **Backend:** FastAPI (Render Docker — AI chart analysis, market proxy `/api/v1/market/*`, SSRF-safe webhook relay `/api/v1/alerts/dispatch-webhook`), Supabase (PostgreSQL + Auth + RLS)
+- **Backend:** FastAPI (Render Docker — AI chart analysis, market proxy `/api/v1/market/*` incl. `/quote-one` & `/calendar`, private MersadScript runner, SSRF-safe webhook relay `/api/v1/alerts/dispatch-webhook`), Supabase (PostgreSQL + Auth + RLS + SECURITY DEFINER RPCs)
 - **Scripting:** Bilingual AR/EN MersadScript DSL + Strategy Backtester + Pro JS Mode (`quickjs-emscripten` WASM in Web Worker)
 - **Testing:** vitest (`apps/web`) + pytest (`apps/api`) + Playwright smoke/E2E checks
 - **CI/CD:** GitHub Actions (`ci.yml` + `deploy-supabase.yml` automatic DB migration push)
@@ -44,16 +45,16 @@
 3. **RTL/LTR Support** — Native `dir="rtl"` (Arabic default) and `dir="ltr"` (English) with Tailwind logical properties.
 4. **Client-Side Scripting Sandbox** — MersadScript DSL and Pro JS Mode run 100% inside browser Web Workers.
 
-## v0.7.0 Platform Capabilities
+## v0.8.0 Platform Capabilities
 
 - **20 Chart Types:** Filled/hollow candles, hollow up/down, OHLC bars, area, line, line-with-markers, HLC area, columns, Heikin Ashi, hollow Heikin Ashi, baseline, step-line, smooth-line, histogram-bar, range-bar, Kagi, Renko, and Line-Break
-- **21 Timeframes:** Sub-minute (`1s`, `5s`, `10s`, `15s`, `30s`) through `1Y`, including client-side interval aggregation and stacked bar-close + session countdowns
-- **66 Built-In Indicators + Volume MA:** Trend, momentum, volatility, volume, ICT/SMC helpers, plus overlaid Volume MA(5/10/20) curves and chart-synced indicator templates
-- **Docked Paper Trading Terminal:** Account balance/equity header, Risk-% & fixed sizing calculator, draggable on-chart SL/TP brackets, Order Journal/Stats, Monte Carlo risk simulator, and What-If leverage/risk grid
-- **Grouped Drawing Rail & Favorites:** Category flyouts (Channels, Pitchforks, Gann, Fibonacci, Harmonics, Elliott 15 degrees), per-tool star pinning into Floating Favorites toolbar, Lock All, and Drawing Properties bar
-- **10-Icon Right Edge Rail & Chart Intelligence:** Watchlist, Asset Fundamentals, Macro Calendar, Symbol Notes, In-Chart Mini Screener, Ask-the-Chart Q&A (`Similar Moments` pattern matcher & `Go Live` camera overlay), and Multi-Condition Alerts (w/ optional webhook delivery)
-- **Bilingual Scripting & Strategy Backtester:** AR/EN MersadScript keywords, `fn ... return`, `other()` multi-symbol series loader, `symbol()`/`symbol_has()`, `moon_phase()`, strategy metrics (`Win Rate`, `Profit Factor`, `Max DD`), and AI Prompt Spec export
-- **Split Layout & Cloud Sync:** `1x1`, `1x2`, `2x1`, `2x2` resizable panes, Compare Symbols (% overlay), high-res PNG export, and debounced per-user Supabase sync across workspaces, drawings, scripts, alerts, paper trading, store claims, and crowd votes
+- **21 Timeframes:** Sub-minute (`1s`, `5s`, `10s`, `15s`, `30s`) through `1Y` with normalized epoch-ms timestamps, client-side aggregation, and bar-close + session countdowns
+- **66 Built-In Indicators + Volume MA:** Real custom calculations including VRP binned volume-profile histogram (`VAH/POC/VAL`), ZigZag, Chart Patterns, STC, Connors RSI, Coppock, DPO, EOM, Elder Ray, Force Index, KVO, Footprint, plus overlaid Volume MA(5/10/20) and synced Indicator Templates
+- **Unified Paper Trading Terminal:** Single synchronized paper-trading engine (Replay widget + docked drawer) persisted to Supabase `paper_accounts`/`paper_orders`, with Risk-% & fixed sizing, draggable on-chart SL/TP brackets, Coach, Monte Carlo simulator, and What-If grid
+- **Grouped Drawing Rail & Templates:** Flyouts for Channels, Disjoint/Regression Channels, Pitchforks, Gann, Fib, Harmonics (ABCD, Head & Shoulders), Elliott (15 degrees), Ghost Feed, Highlighter, Callout & Info Line, draggable Favorites bar, Grouping & Lock All
+- **Right Rail Intelligence & Live Broadcast:** Watchlist, Fundamentals, live `faireconomy` Macro Calendar (`/api/v1/market/calendar`), synced Symbol Notes & Portfolio, In-Chart Mini Screener, Similar Moments, Ask-the-Chart Q&A, `Go Live` broadcast rooms (`?live=`), and Multi-Condition Alerts (`drawingTouch`, `indicatorCross`, `scriptAlert`) w/ webhook delivery & `alert_logs`
+- **Bilingual MersadScript + Pro JS WASM:** Full tokenizer & AST evaluation supporting `if/elif/else`, `for..to..do`, `while`, `not`/`!`, `?:`, lookback `[n]`, `other()` cross-symbol loader, `abs/min/max/sqrt/round/nz/na/ta.*`, Strategy Backtesting, and Pro JS (`ctx.symbol/other/log`)
+- **Account, Store, Challenges & Cloud Sync:** Profile settings modal + quota-enforced invite code RPCs, Store (curated + Supabase public scripts + developer profiles), Blind ELO Puzzle (`?duel=` 1v1 Duels), `$100K` Funded Challenge simulation, persistent Crowd Trade, `support_tickets`, and multi-pane workspace sync (`1x1`–`2x2`)
 
 ## Project Structure
 
@@ -76,14 +77,14 @@ Mersadx-Platform/
 │   └── tests/                        # vitest unit/integration tests
 ├── apps/api/                         # FastAPI backend (Render Docker)
 │   ├── main.py                       # /health-db, /api/v1/ai/*, /api/v1/scripts/execute-private, /api/v1/alerts/dispatch-webhook
-│   ├── market.py                     # /api/v1/market/{ohlcv,quotes,global,news,fundamentals}
+│   ├── market.py                     # /api/v1/market/{ohlcv,quotes,quote-one,global,news,fundamentals,calendar}
 │   ├── requirements.txt              # Backend deps incl. pytest
 │   └── tests/test_api.py             # Backend API & security test suite
 ├── packages/shared/                  # Shared market types, 21 intervals, countdown formatters & multi-asset catalog
 ├── docs/                             # Full architecture specification
 ├── infra/
 │   ├── docker/Dockerfile.api         # Render FastAPI image
-│   └── supabase/migrations/          # Versioned SQL migrations + RLS policies (0001..0004)
+│   └── supabase/migrations/          # Versioned SQL migrations + RLS policies (0001..0005)
 └── .github/workflows/
     ├── ci.yml                        # Backend pytest + Frontend vitest, tsc, eslint, next build
     └── deploy-supabase.yml           # Automatic `supabase db push` on main when migrations change
@@ -142,6 +143,7 @@ GitHub Actions runs on every push/PR to `main`:
    - `20261201000002_admin_role.sql` — Admin role column on `profiles`
    - `20261207000003_full_sync.sql` — Profile extensions, alert webhook/repeat/logs (`alert_logs`), `paper_accounts`, `paper_orders`, `symbol_notes`, `portfolio_entries`, and `user_preferences`
    - `20261207000004_ecosystem.sql` — `store_claims`, `crowd_votes`, and `challenge_scores` + RLS policies
+   - `20261208000005_fixes.sql` — `scripts` Store metadata (`description`, `downloads`), `support_tickets` table + RLS, `redeem_invite_code` / `create_user_invite_code` / `increment_script_download` / `get_developer_public_profile` / `list_public_script_authors` RPCs, and cloud query indexes
 
 ## Zero Mock Data Policy
 

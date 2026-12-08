@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 import { Copy, Check, Code2, ArrowUpRight } from "lucide-react";
 
@@ -91,9 +92,43 @@ if crossdown(a, b) then
   sell
 end`,
   },
+  {
+    id: "bollinger-squeeze",
+    titleAr: "نطاقات بولنجر وزخم الاختراق",
+    titleEn: "Bollinger Bands & Hull Filter",
+    category: "Volatility",
+    author: "MersadX Volatility",
+    descAr: "يحسب انحراف بولنجر القياسي مع متوسط هال السريع لاكتشاف بداية الانطلاق السعري.",
+    descEn: "Combines 20-period Bollinger envelope with fast Hull MA directional slope.",
+    code: `indicator "Bollinger Hull Band" overlay
+input len = 20 "Length" (5..100)
+let basis = sma(close, len)
+let dev = stdev(close, len) * 2
+draw basis + dev name "BB Upper" color red width 1
+draw basis - dev name "BB Lower" color green width 1
+draw hma(close, 16) name "HMA 16" color blue width 2`,
+  },
+  {
+    id: "roc-momentum-loop",
+    titleAr: "متذبذب معدل التغير والتسارع",
+    titleEn: "Rate of Change & Impulse Signal",
+    category: "Momentum",
+    author: "Quant Desk",
+    descAr: "يقيس نسبة التسارع السعري عبر roc() ويرسم إشارة تنعطف إيجابياً فوق خط الصفر.",
+    descEn: "Tracks percentage price velocity via roc() with zero-line impulse marks.",
+    code: `indicator "ROC Impulse" pane
+input len = 12 "ROC Period" (2..60)
+let r = roc(close, len)
+draw r name "ROC %" color cyan width 2
+draw 0 name "Zero" color gray width 1 style dashed
+if crossup(r, 0) then
+  mark below "▲" color green
+end`,
+  },
 ];
 
 export default function LibraryPage() {
+  const router = useRouter();
   const { tx } = useLocale();
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const [filterCat, setFilterCat] = React.useState("all");
@@ -107,10 +142,28 @@ export default function LibraryPage() {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  const handleTryOnChart = (study: (typeof LIBRARY_STUDIES)[number]) => {
+    try {
+      localStorage.setItem(
+        "mersadx:pendingLibraryScript",
+        JSON.stringify({
+          id: study.id,
+          title: tx(study.titleAr, study.titleEn),
+          overlay: !study.code.includes(" pane"),
+          source: study.code,
+          language: "mersadscript",
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    router.push(`/chart?addLibrary=${encodeURIComponent(study.id)}`);
+  };
+
   return (
-    <div className="min-h-screen bg-surface text-text">
+    <div className="min-h-screen bg-surface text-text flex flex-col">
       <MarketingNav activePath="/library" />
-      <main className="max-w-6xl mx-auto px-6 py-10 space-y-8">
+      <main className="max-w-6xl mx-auto px-6 py-10 space-y-8 flex-1 w-full">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold tracking-tight mb-2">
@@ -171,19 +224,21 @@ export default function LibraryPage() {
                     {copiedId === study.id ? <Check className="w-3.5 h-3.5 text-up" /> : <Copy className="w-3.5 h-3.5" />}
                     <span>{copiedId === study.id ? tx("تم النسخ", "Copied") : tx("نسخ الكود", "Copy Code")}</span>
                   </button>
-                  <Link
-                    href="/chart"
+                  <button
+                    type="button"
+                    onClick={() => handleTryOnChart(study)}
                     className="flex items-center gap-1 px-3 py-1.5 rounded bg-accent text-white text-xs hover:bg-accent-hover"
                   >
                     <span>{tx("جربه على الشارت", "Try on Chart")}</span>
                     <ArrowUpRight className="w-3.5 h-3.5" />
-                  </Link>
+                  </button>
                 </div>
               </div>
             </div>
           ))}
         </div>
       </main>
+      <MobileNav />
     </div>
   );
 }

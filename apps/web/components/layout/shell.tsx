@@ -16,8 +16,18 @@ import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
 import { DrawingRail } from "@/components/chart/DrawingRail";
 import { ScriptEditor } from "@/components/scripting/ScriptEditor";
 import { AuthModal } from "@/components/auth/AuthModal";
+import { ProfileModal } from "@/components/auth/ProfileModal";
 import { ShortcutsModal } from "@/components/chart/ShortcutsModal";
-import { fetchMarketQuotes, fetchMarketNews, type MarketNewsArticle } from "@/lib/market-data";
+import { useToast } from "@/lib/toast";
+import {
+  fetchMarketQuotes,
+  fetchMarketNews,
+  fetchMarketFundamentals,
+  fetchMarketCalendar,
+  type MarketNewsArticle,
+  type MarketFundamentals,
+  type LiveMacroEvent,
+} from "@/lib/market-data";
 import {
   Sun,
   Moon,
@@ -29,7 +39,6 @@ import {
   Plus,
   Cpu,
   Lock,
-  LogOut,
   Sparkles,
   Camera,
   Check,
@@ -69,6 +78,7 @@ import {
   Briefcase,
   Layers,
   HelpCircle,
+  User,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
@@ -113,93 +123,15 @@ const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
   "line-break": { ar: "فاصل الخطوط", en: "Line Break" },
 };
 
-interface MacroEventItem {
-  id: string;
-  currency: "USD" | "EUR" | "GBP";
-  titleEn: string;
-  titleAr: string;
-  impact: "high" | "medium";
-  dateMs: number;
-}
-
-function getUpcomingMacroEvents(nowMs: number): MacroEventItem[] {
-  const now = new Date(nowMs);
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth();
-  const events: MacroEventItem[] = [];
-
-  for (let offset = 0; offset <= 1; offset++) {
-    const mDate = new Date(Date.UTC(year, month + offset, 1));
-    const y = mDate.getUTCFullYear();
-    const m = mDate.getUTCMonth();
-
-    // First Friday of month -> US Nonfarm Payrolls (13:30 UTC)
-    const firstDay = new Date(Date.UTC(y, m, 1)).getUTCDay();
-    const firstFriday = 1 + ((5 - firstDay + 7) % 7);
-    events.push({
-      id: `nfp-${y}-${m}`,
-      currency: "USD",
-      titleEn: "US Nonfarm Payrolls (NFP)",
-      titleAr: "الوظائف غير الزراعية الأمريكية",
-      impact: "high",
-      dateMs: Date.UTC(y, m, firstFriday, 13, 30),
-    });
-
-    // Mid-month US CPI (~12th 13:30 UTC)
-    events.push({
-      id: `cpi-${y}-${m}`,
-      currency: "USD",
-      titleEn: "US CPI Inflation (YoY)",
-      titleAr: "مؤشر أسعار المستهلك الأمريكي",
-      impact: "high",
-      dateMs: Date.UTC(y, m, 12, 13, 30),
-    });
-
-    // FOMC Policy Release (3rd Wednesday window, 19:00 UTC)
-    const firstWed = 1 + ((3 - firstDay + 7) % 7);
-    events.push({
-      id: `fomc-${y}-${m}`,
-      currency: "USD",
-      titleEn: "FOMC Rate & Statement",
-      titleAr: "قرار الفائدة الفيدرالي الأمريكي",
-      impact: "high",
-      dateMs: Date.UTC(y, m, firstWed + 14, 19, 0),
-    });
-
-    // ECB Policy Rate Decision (~1st/2nd Thursday, 13:15 UTC)
-    const firstThu = 1 + ((4 - firstDay + 7) % 7);
-    events.push({
-      id: `ecb-${y}-${m}`,
-      currency: "EUR",
-      titleEn: "ECB Monetary Policy Decision",
-      titleAr: "قرار الفائدة الأوروبي",
-      impact: "high",
-      dateMs: Date.UTC(y, m, firstThu + 7, 13, 15),
-    });
-
-    // Bank of England Rate Decision (~3rd Thursday, 12:00 UTC)
-    events.push({
-      id: `boe-${y}-${m}`,
-      currency: "GBP",
-      titleEn: "BoE Bank Rate Summary",
-      titleAr: "ملخص الفائدة لبنك إنجلترا",
-      impact: "medium",
-      dateMs: Date.UTC(y, m, firstThu + 14, 12, 0),
-    });
-  }
-
-  return events
-    .filter((ev) => ev.dateMs >= nowMs - 86_400_000)
-    .sort((a, b) => a.dateMs - b.dateMs)
-    .slice(0, 8);
-}
-
 const CONDITION_SHORT_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر >", en: "Price >" },
   priceBelow: { ar: "السعر <", en: "Price <" },
   cross: { ar: "اختراق", en: "Cross" },
   changeAbove: { ar: "التغيير >", en: "Change >" },
   changeBelow: { ar: "التغيير <", en: "Change <" },
+  drawingTouch: { ar: "ملامسة خط", en: "Drawing Touch" },
+  indicatorCross: { ar: "تقاطع مؤشر", en: "Indicator Cross" },
+  scriptAlert: { ar: "تنبيه سكربت", en: "Script Alert" },
 };
 
 const PLAN_DAILY_QUOTA: Record<string, string> = {
@@ -233,9 +165,12 @@ export const TopBar: React.FC<TopBarProps> = ({
     alerts,
     profile,
     setProfile,
-    signOut,
+    profileModalOpen,
+    setProfileModalOpen,
     authModalOpen,
     setAuthModalOpen,
+    limitNotice,
+    clearLimitNotice,
     setSymbolSearchOpen,
     addCustomScriptToChart,
     aiSchool,
@@ -268,6 +203,22 @@ export const TopBar: React.FC<TopBarProps> = ({
     chartActionsRef,
   } = useChartStore();
   const { locale, setLocale, tx } = useLocale();
+  const { add: addToast } = useToast();
+
+  React.useEffect(() => {
+    if (!limitNotice) return;
+    const [kind, max] = limitNotice.split(":");
+    addToast({
+      title: tx("تم الوصول لحد الباقة الحالية", "Plan Limit Reached"),
+      description:
+        kind === "split"
+          ? tx(`الحد الأقصى للشارتات المقسمة هو ${max}. يمكنك الترقية من /plans.`, `Max split panes for your plan is ${max}. Upgrade on /plans.`)
+          : tx(`الحد الأقصى للتنبيهات هو ${max}. يمكنك الترقية من /plans.`, `Max alerts for your plan is ${max}. Upgrade on /plans.`),
+      type: "error",
+      duration: 4500,
+    });
+    clearLimitNotice();
+  }, [limitNotice, clearLimitNotice, addToast, tx]);
   const { tickers } = useBinanceTickers();
   const [delayedQuote, setDelayedQuote] = React.useState<{ price: number; pct: number } | null>(null);
   const [layoutsOpen, setLayoutsOpen] = React.useState(false);
@@ -278,6 +229,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [similarOpen, setSimilarOpen] = React.useState(false);
   const [similarMatches, setSimilarMatches] = React.useState<SimilarMomentMatch[]>([]);
   const [liveRoomId, setLiveRoomId] = React.useState<string | null>(null);
+  const liveChannelRef = React.useRef<any>(null);
   const router = useRouter();
 
   const handleFindSimilarMoments = () => {
@@ -288,8 +240,36 @@ export const TopBar: React.FC<TopBarProps> = ({
     setSimilarOpen(true);
   };
 
+  React.useEffect(() => {
+    if (!liveRoomId || !liveChannelRef.current) return;
+    try {
+      void liveChannelRef.current.send({
+        type: "broadcast",
+        event: "state",
+        payload: { symbol, timeframe, chartType, room: liveRoomId, updatedAt: Date.now() },
+      });
+    } catch {
+      // ignore offline
+    }
+  }, [liveRoomId, symbol, timeframe, chartType]);
+
+  React.useEffect(() => {
+    return () => {
+      const sb = getSupabaseClient();
+      if (sb && liveChannelRef.current) {
+        void sb.removeChannel(liveChannelRef.current);
+        liveChannelRef.current = null;
+      }
+    };
+  }, []);
+
   const handleToggleBroadcast = () => {
+    const sb = getSupabaseClient();
     if (liveRoomId) {
+      if (sb && liveChannelRef.current) {
+        void sb.removeChannel(liveChannelRef.current);
+        liveChannelRef.current = null;
+      }
       setLiveRoomId(null);
       return;
     }
@@ -298,12 +278,16 @@ export const TopBar: React.FC<TopBarProps> = ({
     try {
       const url = `${window.location.origin}/chart?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&live=${id}`;
       void navigator.clipboard?.writeText(url);
-      const sb = getSupabaseClient();
       if (sb) {
         const ch = sb.channel(`mersadx-live-${id}`);
+        liveChannelRef.current = ch;
         ch.subscribe((st) => {
           if (st === "SUBSCRIBED") {
-            void ch.send({ type: "broadcast", event: "state", payload: { symbol, timeframe, room: id } });
+            void ch.send({
+              type: "broadcast",
+              event: "state",
+              payload: { symbol, timeframe, chartType, room: id, updatedAt: Date.now() },
+            });
           }
         });
       }
@@ -405,6 +389,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           setAuthModalOpen(false);
         }}
       />
+      <ProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
       <ShortcutsModal />
 
       <div className="relative h-12 border-b border-border bg-surface flex items-center shrink-0 no-select">
@@ -926,15 +911,15 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {profile ? (
             <button
-              onClick={() => void signOut()}
-              className="flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-down transition-colors"
-              aria-label={tx("تسجيل الخروج", "Sign Out")}
-              title={tx("تسجيل الخروج", "Sign Out")}
+              onClick={() => setProfileModalOpen(true)}
+              className="flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-text hover:border-accent transition-colors"
+              aria-label={tx("ملف الحساب والإعدادات", "Profile & Settings")}
+              title={tx("ملف الحساب والإعدادات", "Profile & Settings")}
             >
               <span className="hidden md:inline max-w-20 truncate text-text">
-                {profile.display_name || tx("الحساب", "Account")}
+                {profile.display_name || profile.username || tx("الحساب", "Account")}
               </span>
-              <LogOut className="w-3.5 h-3.5" />
+              <User className="w-3.5 h-3.5 text-accent" />
             </button>
           ) : (
             <button
@@ -1107,6 +1092,11 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     aiHistory,
     setAIAnalysis,
     chartActionsRef,
+    symbolNotes,
+    setSymbolNote,
+    portfolioEntries: portfolio,
+    addPortfolioEntry,
+    removePortfolioEntry,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
@@ -1125,57 +1115,86 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const [newListName, setNewListName] = React.useState("");
   const [renamePrompt, setRenamePrompt] = React.useState(false);
   const [renameName, setRenameName] = React.useState("");
-  const [symbolNote, setSymbolNote] = React.useState("");
+  const symbolNote = symbolNotes[activeSymbol] ?? "";
+  const handleNoteChange = (val: string) => setSymbolNote(activeSymbol, val);
   const importInputRef = React.useRef<HTMLInputElement>(null);
   const [newsArticles, setNewsArticles] = React.useState<MarketNewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = React.useState(false);
-  const [portfolio, setPortfolio] = React.useState<
-    Array<{ id: string; symbol: string; qty: number; buyPrice: number }>
-  >(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = localStorage.getItem("mersadx:portfolio");
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
   const [pfSymbol, setPfSymbol] = React.useState("");
   const [pfQty, setPfQty] = React.useState("");
   const [pfBuy, setPfBuy] = React.useState("");
   const [delayedQuotesMap, setDelayedQuotesMap] = React.useState<
     Record<string, { lastPrice: number; priceChangePercent: number }>
   >({});
+  const [screenerDelayedRows, setScreenerDelayedRows] = React.useState<
+    Array<{ symbol: string; lastPrice: number; priceChangePercent: number; quoteVolume: number; delayed?: boolean }>
+  >([]);
+  const [symbolFundamentals, setSymbolFundamentals] = React.useState<MarketFundamentals | null>(null);
+  const [liveCalendarEvents, setLiveCalendarEvents] = React.useState<LiveMacroEvent[]>([]);
+  const [calendarLoaded, setCalendarLoaded] = React.useState(false);
 
   React.useEffect(() => {
-    try {
-      const raw = localStorage.getItem("mersadx:notes");
-      const map = raw ? JSON.parse(raw) : {};
-      setSymbolNote(typeof map[activeSymbol] === "string" ? map[activeSymbol] : "");
-    } catch {
-      setSymbolNote("");
+    if (tab !== "screener") return;
+    let active = true;
+    void (async () => {
+      const classes = ["forex", "us", "metals", "indices"] as const;
+      const merged: Array<{ symbol: string; lastPrice: number; priceChangePercent: number; quoteVolume: number; delayed: boolean }> = [];
+      for (const cls of classes) {
+        try {
+          const rows = await fetchMarketQuotes(cls);
+          for (const q of rows) {
+            merged.push({
+              symbol: q.symbol,
+              lastPrice: q.price,
+              priceChangePercent: q.changePercent,
+              quoteVolume: q.volume,
+              delayed: true,
+            });
+          }
+        } catch {
+          // ignore offline API
+        }
+      }
+      if (active) setScreenerDelayedRows(merged);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [tab]);
+
+  React.useEffect(() => {
+    if (!isDelayedSymbol(activeSymbol)) {
+      setSymbolFundamentals(null);
+      return;
     }
+    const cls = detectAssetClass(activeSymbol);
+    if (cls !== "us") {
+      setSymbolFundamentals(null);
+      return;
+    }
+    let active = true;
+    void fetchMarketFundamentals(activeSymbol).then((f) => {
+      if (active) setSymbolFundamentals(f);
+    });
+    return () => {
+      active = false;
+    };
   }, [activeSymbol]);
 
-  const handleNoteChange = (val: string) => {
-    setSymbolNote(val);
-    try {
-      const raw = localStorage.getItem("mersadx:notes");
-      const map = raw ? JSON.parse(raw) : {};
-      map[activeSymbol] = val;
-      localStorage.setItem("mersadx:notes", JSON.stringify(map));
-    } catch {
-      // ignore storage quota
-    }
-  };
-
   React.useEffect(() => {
-    try {
-      localStorage.setItem("mersadx:portfolio", JSON.stringify(portfolio));
-    } catch {
-      // ignore
-    }
-  }, [portfolio]);
+    if (tab !== "calendar" || calendarLoaded) return;
+    let active = true;
+    void fetchMarketCalendar()
+      .then((evs) => {
+        if (active) setLiveCalendarEvents(evs);
+      })
+      .finally(() => {
+        if (active) setCalendarLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tab, calendarLoaded]);
 
   React.useEffect(() => {
     if (tab !== "data") return;
@@ -1644,7 +1663,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               );
             })}
           </div>
-          {activeFullTicker && (
+          { (activeFullTicker || tickerMap.get(activeSymbol)) && (
             <div className="mt-2 pt-2 border-t border-border shrink-0 text-xs">
               <button
                 type="button"
@@ -1662,48 +1681,73 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               </button>
               {detailsOpen && (
                 <div className="mt-1 p-2 rounded border border-border bg-surface-2/60 space-y-2 text-[11px]">
-                  <div>
-                    <div className="flex justify-between font-mono text-[10px] text-muted mb-1">
-                      <span>
-                        L: {activeFullTicker.lowPrice.toFixed(activeFullTicker.lowPrice >= 1 ? 2 : 5)}
-                      </span>
-                      <span>
-                        H: {activeFullTicker.highPrice.toFixed(activeFullTicker.highPrice >= 1 ? 2 : 5)}
-                      </span>
-                    </div>
-                    <div className="h-1.5 rounded-full bg-surface border border-border overflow-hidden relative">
-                      <div
-                        className="h-full bg-accent rounded-full"
-                        style={{
-                          width: `${Math.min(
-                            100,
-                            Math.max(
-                              4,
-                              ((activeFullTicker.lastPrice - activeFullTicker.lowPrice) /
+                  {activeFullTicker ? (
+                    <>
+                      <div>
+                        <div className="flex justify-between font-mono text-[10px] text-muted mb-1">
+                          <span>
+                            L: {activeFullTicker.lowPrice.toFixed(activeFullTicker.lowPrice >= 1 ? 2 : 5)}
+                          </span>
+                          <span>
+                            H: {activeFullTicker.highPrice.toFixed(activeFullTicker.highPrice >= 1 ? 2 : 5)}
+                          </span>
+                        </div>
+                        <div className="h-1.5 rounded-full bg-surface border border-border overflow-hidden relative">
+                          <div
+                            className="h-full bg-accent rounded-full"
+                            style={{
+                              width: `${Math.min(
+                                100,
                                 Math.max(
-                                  1e-9,
-                                  activeFullTicker.highPrice - activeFullTicker.lowPrice
-                                )) *
-                                100
-                            )
-                          )}%`,
-                        }}
-                      />
+                                  4,
+                                  ((activeFullTicker.lastPrice - activeFullTicker.lowPrice) /
+                                    Math.max(
+                                      1e-9,
+                                      activeFullTicker.highPrice - activeFullTicker.lowPrice
+                                    )) *
+                                    100
+                                )
+                              )}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-muted">{tx("حجم 24س", "24h Vol")}</span>
+                        <span className="font-mono text-text">
+                          $
+                          {activeFullTicker.quoteVolume >= 1e9
+                            ? `${(activeFullTicker.quoteVolume / 1e9).toFixed(2)}B`
+                            : activeFullTicker.quoteVolume >= 1e6
+                            ? `${(activeFullTicker.quoteVolume / 1e6).toFixed(1)}M`
+                            : activeFullTicker.quoteVolume.toLocaleString(undefined, {
+                                maximumFractionDigits: 0,
+                              })}
+                        </span>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-muted">{tx("آخر سعر متأخر", "Delayed Last")}</span>
+                      <span className="font-mono text-text">
+                        {formatAssetPrice(tickerMap.get(activeSymbol)!.lastPrice, activeSymbol)}
+                      </span>
                     </div>
-                  </div>
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-muted">{tx("حجم 24س", "24h Vol")}</span>
-                    <span className="font-mono text-text">
-                      $
-                      {activeFullTicker.quoteVolume >= 1e9
-                        ? `${(activeFullTicker.quoteVolume / 1e9).toFixed(2)}B`
-                        : activeFullTicker.quoteVolume >= 1e6
-                        ? `${(activeFullTicker.quoteVolume / 1e6).toFixed(1)}M`
-                        : activeFullTicker.quoteVolume.toLocaleString(undefined, {
-                            maximumFractionDigits: 0,
-                          })}
-                    </span>
-                  </div>
+                  )}
+                  {symbolFundamentals?.marketCap && (
+                    <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-border/60 font-mono text-[10px]">
+                      <div className="text-muted">MCap: <span className="text-text">{formatCompactUsd(symbolFundamentals.marketCap)}</span></div>
+                      {symbolFundamentals.trailingPE != null && (
+                        <div className="text-muted">P/E: <span className="text-text">{symbolFundamentals.trailingPE.toFixed(1)}</span></div>
+                      )}
+                      {symbolFundamentals.trailingEps != null && (
+                        <div className="text-muted">EPS: <span className="text-text">${symbolFundamentals.trailingEps.toFixed(2)}</span></div>
+                      )}
+                      {symbolFundamentals.nextEarningsDate && (
+                        <div className="text-muted">Earn: <span className="text-text">{symbolFundamentals.nextEarningsDate}</span></div>
+                      )}
+                    </div>
+                  )}
                   {futuresInfo?.fundingRate !== null && futuresInfo?.fundingRate !== undefined && (
                     <div className="flex items-center justify-between text-[11px]">
                       <span className="text-muted">{tx("التمويل", "Funding")}</span>
@@ -1952,7 +1996,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-xs outline-none focus:border-accent"
           />
           <div className="flex-1 overflow-y-auto divide-y divide-border/50">
-            {tickers
+            {[...tickers, ...screenerDelayedRows]
               .filter((t) => !screenerQuery || t.symbol.toLowerCase().includes(screenerQuery.toLowerCase()))
               .filter((t) =>
                 screenerFilter === "gainers"
@@ -1968,7 +2012,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                   ? a.priceChangePercent - b.priceChangePercent
                   : b.quoteVolume - a.quoteVolume
               )
-              .slice(0, 40)
+              .slice(0, 50)
               .map((t) => (
                 <button
                   key={t.symbol}
@@ -1981,7 +2025,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                     t.symbol === activeSymbol ? "bg-accent/10 text-accent" : "text-text"
                   }`}
                 >
-                  <span className="font-semibold">{t.symbol}</span>
+                  <span className="font-semibold truncate max-w-[90px]">{t.symbol}</span>
                   <span className="text-muted">{formatAssetPrice(t.lastPrice, t.symbol)}</span>
                   <span className={t.priceChangePercent >= 0 ? "text-up" : "text-down"}>
                     {formatSignedPercent(t.priceChangePercent)}
@@ -2049,25 +2093,29 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               disabled={!snapshot || snapshot.bars.length === 0}
               onClick={() => {
                 if (!snapshot) return;
-                const indHeaders = snapshot.indicators.flatMap((ind) =>
-                  Object.keys(ind.latest).map((k) => `${ind.name}_${k}`)
-                );
-                const latestIndVals = snapshot.indicators.flatMap((ind) =>
-                  Object.values(ind.latest).map((v) => (v !== undefined ? String(v) : ""))
+                const indKeysPerInd = snapshot.indicators.map((ind) => Object.keys(ind.latest));
+                const indHeaders = snapshot.indicators.flatMap((ind, i) =>
+                  indKeysPerInd[i].map((k) => `${ind.name}_${k}`)
                 );
                 const rows = [
                   ["time", "open", "high", "low", "close", "volume", ...indHeaders].join(","),
-                  ...snapshot.bars.map((b, idx) =>
-                    [
+                  ...snapshot.bars.map((b, idx) => {
+                    const rowVals = snapshot.indicators.flatMap((ind, i) => {
+                      const rowObj = ind.history?.[idx] ?? (idx === snapshot.bars.length - 1 ? ind.latest : {});
+                      return indKeysPerInd[i].map((k) =>
+                        rowObj[k] !== undefined ? String(rowObj[k]) : ""
+                      );
+                    });
+                    return [
                       new Date(b.time).toISOString(),
                       b.open,
                       b.high,
                       b.low,
                       b.close,
                       b.volume,
-                      ...(idx === snapshot.bars.length - 1 ? latestIndVals : indHeaders.map(() => "")),
-                    ].join(",")
-                  ),
+                      ...rowVals,
+                    ].join(",");
+                  }),
                 ];
                 const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
                 const url = URL.createObjectURL(blob);
@@ -2188,41 +2236,58 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               {Intl.DateTimeFormat().resolvedOptions().timeZone}
             </span>
           </div>
-          {getUpcomingMacroEvents(Date.now()).map((ev) => {
-            const dt = new Date(ev.dateMs);
-            const dateStr = dt.toLocaleDateString(locale === "ar" ? "ar-EG" : "en-US", {
-              month: "short",
-              day: "numeric",
-            });
-            const timeStr = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-            return (
-              <div
-                key={ev.id}
-                className="p-2 rounded border border-border/60 bg-surface-2/80 space-y-1"
-              >
-                <div className="flex items-center justify-between text-[10px] font-mono">
-                  <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-text font-semibold">
-                    {ev.currency}
-                  </span>
-                  <span
-                    className={`px-1.5 py-0.5 rounded font-semibold ${
-                      ev.impact === "high"
-                        ? "bg-down/15 text-down"
-                        : "bg-amber-500/15 text-amber-400"
-                    }`}
-                  >
-                    {ev.impact === "high" ? tx("تأثير مرتفع", "High") : tx("متوسط", "Medium")}
-                  </span>
+          {!calendarLoaded ? (
+            <div className="py-8 text-center text-muted">
+              {tx("جاري تحميل المفكرة الحية…", "Loading live calendar…")}
+            </div>
+          ) : liveCalendarEvents.length === 0 ? (
+            <div className="py-8 text-center text-muted">
+              {tx("لا توجد أحداث اقتصادية مجدولة متاحة حالياً من المزوّد.", "No verified macro calendar events available right now.")}
+            </div>
+          ) : (
+            liveCalendarEvents.map((ev) => {
+              const dt = new Date(ev.dateMs);
+              const dateStr = dt.toLocaleDateString(locale === "ar" ? "ar-EG" : "en-US", {
+                month: "short",
+                day: "numeric",
+              });
+              const timeStr = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+              return (
+                <div
+                  key={ev.id}
+                  className="p-2 rounded border border-border/60 bg-surface-2/80 space-y-1"
+                >
+                  <div className="flex items-center justify-between text-[10px] font-mono">
+                    <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-text font-semibold">
+                      {ev.currency}
+                    </span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded font-semibold ${
+                        ev.impact === "high"
+                          ? "bg-down/15 text-down"
+                          : "bg-amber-500/15 text-amber-400"
+                      }`}
+                    >
+                      {ev.impact === "high" ? tx("تأثير مرتفع", "High") : ev.impact === "medium" ? tx("متوسط", "Medium") : tx("منخفض", "Low")}
+                    </span>
+                  </div>
+                  <div className="font-medium text-text text-[11px]">
+                    {locale === "ar" ? ev.titleAr : ev.titleEn}
+                  </div>
+                  {(ev.forecast || ev.previous || ev.actual) && (
+                    <div className="text-[10px] font-mono text-muted flex gap-2" dir="ltr">
+                      {ev.actual && <span>Act: {ev.actual}</span>}
+                      {ev.forecast && <span>Fcst: {ev.forecast}</span>}
+                      {ev.previous && <span>Prev: {ev.previous}</span>}
+                    </div>
+                  )}
+                  <div className="text-[10px] font-mono text-muted" dir="ltr">
+                    {dateStr} · {timeStr}
+                  </div>
                 </div>
-                <div className="font-medium text-text text-[11px]">
-                  {locale === "ar" ? ev.titleAr : ev.titleEn}
-                </div>
-                <div className="text-[10px] font-mono text-muted" dir="ltr">
-                  {dateStr} · {timeStr}
-                </div>
-              </div>
-            );
-          })}
+              );
+            })
+          )}
         </div>
       )}
 
@@ -2267,10 +2332,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               if (!sym || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(buyPrice) || buyPrice <= 0) {
                 return;
               }
-              setPortfolio((prev) => [
-                { id: `pf-${Date.now()}`, symbol: sym, qty, buyPrice },
-                ...prev,
-              ]);
+              addPortfolioEntry({ symbol: sym, qty, buyPrice });
               setPfQty("");
               setPfBuy("");
             }}
@@ -2360,9 +2422,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                           </div>
                           <button
                             type="button"
-                            onClick={() =>
-                              setPortfolio((prev) => prev.filter((x) => x.id !== h.id))
-                            }
+                            onClick={() => removePortfolioEntry(h.id)}
                             className="p-1 text-muted hover:text-down"
                             aria-label={tx("حذف", "Delete")}
                           >

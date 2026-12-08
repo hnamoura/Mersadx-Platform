@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { fetchKlineChartPoints } from "@mersadx/shared";
+import { fetchKlineChartPoints, detectAssetClass, isDelayedSymbol } from "@mersadx/shared";
+import { fetchMarketOhlcv } from "@/lib/market-data";
 
 const cache = new Map<string, { data: number[]; ts: number }>();
 
@@ -17,9 +18,18 @@ export const Sparkline: React.FC<{ symbol: string }> = ({ symbol }) => {
     }
     (async () => {
       try {
-        const klines = await fetchKlineChartPoints(symbol, "1h", 40);
-        const closes = klines.map((k) => k.close);
-        if (active) {
+        let closes: number[] = [];
+        if (isDelayedSymbol(symbol)) {
+          const assetClass = detectAssetClass(symbol);
+          if (assetClass !== "crypto") {
+            const candles = await fetchMarketOhlcv(symbol, "1d", assetClass);
+            closes = candles.slice(-40).map((c) => c.close);
+          }
+        } else {
+          const klines = await fetchKlineChartPoints(symbol, "1h", 40);
+          closes = klines.map((k) => k.close);
+        }
+        if (active && closes.length >= 2) {
           cache.set(symbol, { data: closes, ts: Date.now() });
           setPoints(closes);
         }

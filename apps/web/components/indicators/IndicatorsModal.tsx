@@ -93,40 +93,13 @@ export const IndicatorsModal: React.FC = () => {
     profile,
     addCustomScriptToChart,
     applyIndicatorTemplate,
+    indicatorTemplates,
+    saveIndicatorTemplate,
+    deleteIndicatorTemplate,
   } = useChartStore();
   const { dir, locale, tx } = useLocale();
   const { add } = useToast();
-
-  type IndTemplate = {
-    id: string;
-    name: string;
-    items: Array<{
-      defId: string;
-      visible: boolean;
-      panel: "price" | "separate";
-      params: Record<string, number | string | boolean>;
-      color?: string;
-    }>;
-  };
-  const [templates, setTemplates] = React.useState<IndTemplate[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const raw = localStorage.getItem("mersadx:ind-templates");
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
   const [tplName, setTplName] = React.useState("");
-
-  const persistTemplates = (next: IndTemplate[]) => {
-    setTemplates(next);
-    try {
-      localStorage.setItem("mersadx:ind-templates", JSON.stringify(next));
-    } catch {
-      // ignore
-    }
-  };
 
   const [selectedCustomId, setSelectedCustomId] = React.useState<string | null>(null);
   const selectedCustomScript = React.useMemo(
@@ -271,6 +244,10 @@ export const IndicatorsModal: React.FC = () => {
           }))
         : await fetchKlineChartPoints(symbol, timeframe, 300);
 
+      const lang = script.language === "js_wasm" ? "js_wasm" : "mersadscript";
+      const inputDefs = parseScriptInputDefs(lang, script.source_code);
+      const inputs = resolveScriptInputValues(inputDefs, scriptInputDrafts[script.id]);
+
       if (script.is_private_runtime) {
         const supabase = getSupabaseClient();
         const { data: sess } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
@@ -302,7 +279,7 @@ export const IndicatorsModal: React.FC = () => {
               close: c.close,
               volume: c.volume,
             })),
-            inputs: {},
+            inputs,
           }),
         });
         if (!resp.ok) {
@@ -314,12 +291,18 @@ export const IndicatorsModal: React.FC = () => {
           title: script.title,
           overlay: script.is_overlay,
           result,
+          source: script.source_code,
+          language: lang,
+          inputs,
+          inputDefs,
+          timestamps: candles.map((c) => c.time),
         });
       } else {
-        const lang = script.language === "js_wasm" ? "js_wasm" : "mersadscript";
-        const inputDefs = parseScriptInputDefs(lang, script.source_code);
-        const inputs = resolveScriptInputValues(inputDefs, scriptInputDrafts[script.id]);
-        const res = await scriptEngine.run(lang, script.source_code, { candles, inputs });
+        const res = await scriptEngine.run(lang, script.source_code, {
+          candles,
+          inputs,
+          symbol,
+        });
         if (!res.ok || !res.result) {
           throw new Error(res.error || "Script execution error");
         }
@@ -567,18 +550,7 @@ export const IndicatorsModal: React.FC = () => {
                     type="button"
                     disabled={activeIndicators.length === 0 || !tplName.trim()}
                     onClick={() => {
-                      const nextTpl: IndTemplate = {
-                        id: `tpl-${Date.now()}`,
-                        name: tplName.trim(),
-                        items: activeIndicators.map((i) => ({
-                          defId: i.defId,
-                          visible: i.visible,
-                          panel: i.panel,
-                          params: i.params,
-                          color: i.color,
-                        })),
-                      };
-                      persistTemplates([nextTpl, ...templates].slice(0, 20));
+                      saveIndicatorTemplate(tplName);
                       setTplName("");
                     }}
                     className="px-2 py-1 rounded bg-accent text-white text-[11px] disabled:opacity-40 shrink-0"
@@ -586,9 +558,9 @@ export const IndicatorsModal: React.FC = () => {
                     {tx("حفظ", "Save")}
                   </button>
                 </div>
-                {templates.length > 0 && (
+                {indicatorTemplates.length > 0 && (
                   <div className="space-y-1">
-                    {templates.map((tpl) => (
+                    {indicatorTemplates.map((tpl) => (
                       <div
                         key={tpl.id}
                         className="flex items-center justify-between gap-1 px-2 py-1 rounded border border-border bg-surface-2 text-[11px]"
@@ -610,9 +582,7 @@ export const IndicatorsModal: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            persistTemplates(templates.filter((t) => t.id !== tpl.id))
-                          }
+                          onClick={() => deleteIndicatorTemplate(tpl.id)}
                           className="text-muted hover:text-down"
                           aria-label={tx("حذف القالب", "Delete template")}
                         >
@@ -921,6 +891,47 @@ export const IndicatorsModal: React.FC = () => {
                         <div className="pt-2 border-t border-border/50 grid grid-cols-2 gap-2">
                           {inputDefs.map((inp) => {
                             const val = drafts[inp.key] ?? inp.default;
+                            if (typeof inp.default === "boolean") {
+                              return (
+                                <label key={inp.key} className="flex items-center gap-1.5 text-[11px] text-muted cursor-pointer pt-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(val)}
+                                    onChange={(e) =>
+                                      setScriptInputDrafts((prev) => ({
+                                        ...prev,
+                                        [script.id]: {
+                                          ...(prev[script.id] ?? {}),
+                                          [inp.key]: e.target.checked,
+                                        },
+                                      }))
+                                    }
+                                  />
+                                  <span>{inp.label}</span>
+                                </label>
+                              );
+                            }
+                            if (typeof inp.default === "string") {
+                              return (
+                                <label key={inp.key} className="flex flex-col gap-0.5 text-[11px] text-muted">
+                                  <span>{inp.label}</span>
+                                  <input
+                                    type="text"
+                                    value={String(val)}
+                                    onChange={(e) =>
+                                      setScriptInputDrafts((prev) => ({
+                                        ...prev,
+                                        [script.id]: {
+                                          ...(prev[script.id] ?? {}),
+                                          [inp.key]: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="w-full rounded border border-border bg-surface px-2 py-1 text-xs font-mono text-text outline-none focus:border-accent"
+                                  />
+                                </label>
+                              );
+                            }
                             return (
                               <label key={inp.key} className="flex flex-col gap-0.5 text-[11px] text-muted">
                                 <span>{inp.label}</span>

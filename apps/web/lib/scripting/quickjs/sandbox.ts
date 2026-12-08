@@ -18,12 +18,22 @@ export type QuickJSCandle = {
 type QuickJSCtx = {
   candles: QuickJSCandle[];
   inputs: Record<string, number | string | boolean>;
+  symbol: string;
+  other: (sym: string, field?: "open" | "high" | "low" | "close" | "volume") => (number | null)[];
   ta: {
-    ema: (values: number[], len: number) => (number | null)[];
-    sma: (values: number[], len: number) => (number | null)[];
-    rsi: (values: number[], len: number) => (number | null)[];
+    ema: (values: (number | null)[], len: number) => (number | null)[];
+    sma: (values: (number | null)[], len: number) => (number | null)[];
+    wma: (values: (number | null)[], len: number) => (number | null)[];
+    hma: (values: (number | null)[], len: number) => (number | null)[];
+    rsi: (values: (number | null)[], len: number) => (number | null)[];
     atr: (candles: Array<{ high: number; low: number; close: number }>, len: number) => (number | null)[];
-    stdev: (values: number[], len: number) => (number | null)[];
+    stdev: (values: (number | null)[], len: number) => (number | null)[];
+    change: (values: (number | null)[], len?: number) => (number | null)[];
+    roc: (values: (number | null)[], len?: number) => (number | null)[];
+    highest: (values: (number | null)[], len: number) => (number | null)[];
+    lowest: (values: (number | null)[], len: number) => (number | null)[];
+    crossup: (a: (number | null)[], b: (number | null)[]) => boolean[];
+    crossdown: (a: (number | null)[], b: (number | null)[]) => boolean[];
   };
 };
 
@@ -32,7 +42,8 @@ export type QuickJSSandboxOutput = {
     name: string;
     color: string;
     width: number;
-    values: number[];
+    style?: "solid" | "dashed" | "histogram";
+    values: (number | null)[];
   }>;
   markers: Array<{
     time: number;
@@ -46,6 +57,25 @@ export type QuickJSSandboxOutput = {
     price: number;
     message: string;
   }>;
+  logs?: string[];
+  strategy?: {
+    trades: Array<{
+      side: "buy" | "sell";
+      entryTime: number;
+      entryPrice: number;
+      exitTime: number;
+      exitPrice: number;
+      pnl: number;
+      pnlPct: number;
+    }>;
+    totalTrades: number;
+    winRate: number;
+    profitFactor: number;
+    netProfit: number;
+    netProfitPct: number;
+    maxDrawdownPct: number;
+    equityCurve: number[];
+  };
 };
 
 export const LIMITS = {
@@ -54,21 +84,25 @@ export const LIMITS = {
   deadlineMs: 1500,
 };
 
-// ── Pure TA helpers (no side effects, no host access) ──────────────────────
+// ── Pure TA helpers (null-safe warmup chaining) ────────────────────────────
 
-function ema(values: number[], len: number): number[] {
+function ema(values: (number | null)[], len: number): (number | null)[] {
   const n = Math.max(1, Math.round(len || 1));
-  const out: number[] = [];
+  const out: (number | null)[] = [];
   const k = 2 / (n + 1);
   let prev: number | null = null;
   for (const v of values) {
+    if (v === null || v === undefined || !Number.isFinite(v)) {
+      out.push(null);
+      continue;
+    }
     prev = prev === null ? v : v * k + prev * (1 - k);
     out.push(prev);
   }
   return out;
 }
 
-function sma(values: number[], len: number): (number | null)[] {
+function sma(values: (number | null)[], len: number): (number | null)[] {
   const n = Math.max(1, Math.round(len || 1));
   const out: (number | null)[] = [];
   for (let i = 0; i < values.length; i++) {
@@ -77,13 +111,54 @@ function sma(values: number[], len: number): (number | null)[] {
       continue;
     }
     let sum = 0;
-    for (let j = 0; j < n; j++) sum += values[i - j];
-    out.push(sum / n);
+    let cnt = 0;
+    for (let j = 0; j < n; j++) {
+      const val = values[i - j];
+      if (val !== null && val !== undefined && Number.isFinite(val)) {
+        sum += val;
+        cnt++;
+      }
+    }
+    out.push(cnt === n ? sum / n : null);
   }
   return out;
 }
 
-function rsi(values: number[], len: number): (number | null)[] {
+function wma(values: (number | null)[], len: number): (number | null)[] {
+  const n = Math.max(1, Math.round(len || 1));
+  const out: (number | null)[] = [];
+  for (let i = 0; i < values.length; i++) {
+    if (i < n - 1) {
+      out.push(null);
+      continue;
+    }
+    let sum = 0;
+    let wsum = 0;
+    let valid = true;
+    for (let j = 0; j < n; j++) {
+      const val = values[i - j];
+      if (val === null || val === undefined || !Number.isFinite(val)) {
+        valid = false;
+        break;
+      }
+      const w = n - j;
+      sum += val * w;
+      wsum += w;
+    }
+    out.push(valid && wsum > 0 ? sum / wsum : null);
+  }
+  return out;
+}
+
+function hma(values: (number | null)[], len: number): (number | null)[] {
+  const n = Math.max(2, Math.round(len || 9));
+  const half = wma(values, Math.max(1, Math.floor(n / 2)));
+  const full = wma(values, n);
+  const diff = half.map((h, i) => (h !== null && full[i] !== null ? 2 * h - full[i]! : null));
+  return wma(diff, Math.max(1, Math.round(Math.sqrt(n))));
+}
+
+function rsi(values: (number | null)[], len: number): (number | null)[] {
   const n = Math.max(1, Math.round(len || 14));
   const out: (number | null)[] = [];
   for (let i = 0; i < values.length; i++) {
@@ -93,10 +168,21 @@ function rsi(values: number[], len: number): (number | null)[] {
     }
     let avgGain = 0;
     let avgLoss = 0;
+    let valid = true;
     for (let j = 1; j <= n; j++) {
-      const c = values[i - j + 1] - values[i - j];
+      const cur = values[i - j + 1];
+      const prev = values[i - j];
+      if (cur === null || prev === null || !Number.isFinite(cur) || !Number.isFinite(prev)) {
+        valid = false;
+        break;
+      }
+      const c = cur - prev;
       avgGain += c > 0 ? c : 0;
       avgLoss += c < 0 ? -c : 0;
+    }
+    if (!valid) {
+      out.push(null);
+      continue;
     }
     avgGain /= n;
     avgLoss /= n;
@@ -128,7 +214,7 @@ function atr(candles: Array<{ high: number; low: number; close: number }>, len: 
   return out;
 }
 
-function stdev(values: number[], len: number): (number | null)[] {
+function stdev(values: (number | null)[], len: number): (number | null)[] {
   const n = Math.max(1, Math.round(len || 20));
   const out: (number | null)[] = [];
   for (let i = 0; i < values.length; i++) {
@@ -136,17 +222,90 @@ function stdev(values: number[], len: number): (number | null)[] {
       out.push(null);
       continue;
     }
-    let sum = 0;
-    for (let j = 0; j < n; j++) sum += values[i - j];
-    const mean = sum / n;
-    let sq = 0;
-    for (let j = 0; j < n; j++) sq += (values[i - j] - mean) ** 2;
+    const win: number[] = [];
+    let valid = true;
+    for (let j = 0; j < n; j++) {
+      const val = values[i - j];
+      if (val === null || val === undefined || !Number.isFinite(val)) {
+        valid = false;
+        break;
+      }
+      win.push(val);
+    }
+    if (!valid) {
+      out.push(null);
+      continue;
+    }
+    const mean = win.reduce((s, x) => s + x, 0) / n;
+    const sq = win.reduce((s, x) => s + (x - mean) ** 2, 0);
     out.push(Math.sqrt(sq / n));
   }
   return out;
 }
 
-export const TA_HELPERS = { ema, sma, rsi, atr, stdev };
+function change(values: (number | null)[], len = 1): (number | null)[] {
+  const n = Math.max(1, Math.round(len || 1));
+  return values.map((v, i) => {
+    const p = i >= n ? values[i - n] : null;
+    return v !== null && p !== null ? v - p : null;
+  });
+}
+
+function roc(values: (number | null)[], len = 9): (number | null)[] {
+  const n = Math.max(1, Math.round(len || 9));
+  return values.map((v, i) => {
+    const p = i >= n ? values[i - n] : null;
+    return v !== null && p !== null && p !== 0 ? ((v - p) / p) * 100 : null;
+  });
+}
+
+function highest(values: (number | null)[], len: number): (number | null)[] {
+  const n = Math.max(1, Math.round(len || 1));
+  return values.map((_, i) => {
+    if (i < n - 1) return null;
+    let hi = -Infinity;
+    for (let j = 0; j < n; j++) {
+      const v = values[i - j];
+      if (v !== null && Number.isFinite(v) && v > hi) hi = v;
+    }
+    return Number.isFinite(hi) ? hi : null;
+  });
+}
+
+function lowest(values: (number | null)[], len: number): (number | null)[] {
+  const n = Math.max(1, Math.round(len || 1));
+  return values.map((_, i) => {
+    if (i < n - 1) return null;
+    let lo = Infinity;
+    for (let j = 0; j < n; j++) {
+      const v = values[i - j];
+      if (v !== null && Number.isFinite(v) && v < lo) lo = v;
+    }
+    return Number.isFinite(lo) ? lo : null;
+  });
+}
+
+function crossup(a: (number | null)[], b: (number | null)[]): boolean[] {
+  return a.map((va, i) => {
+    if (i === 0) return false;
+    const vb = b[i];
+    const pa = a[i - 1];
+    const pb = b[i - 1];
+    return va !== null && vb !== null && pa !== null && pb !== null && pa <= pb && va > vb;
+  });
+}
+
+function crossdown(a: (number | null)[], b: (number | null)[]): boolean[] {
+  return a.map((va, i) => {
+    if (i === 0) return false;
+    const vb = b[i];
+    const pa = a[i - 1];
+    const pb = b[i - 1];
+    return va !== null && vb !== null && pa !== null && pb !== null && pa >= pb && va < vb;
+  });
+}
+
+export const TA_HELPERS = { ema, sma, wma, hma, rsi, atr, stdev, change, roc, highest, lowest, crossup, crossdown };
 
 // ── Static-import QuickJS WASM module init (zero dynamic import splits) ────
 
@@ -196,9 +355,63 @@ function setPropAndDispose(context: QuickJSContext, target: QuickJSHandle, key: 
 export function injectCtx(
   context: QuickJSContext,
   candles: QuickJSCtx["candles"],
-  inputs: Record<string, number | string | boolean>
+  inputs: Record<string, number | string | boolean>,
+  options?: { symbol?: string; otherCandles?: Record<string, QuickJSCandle[]>; logs?: string[] }
 ): QuickJSHandle {
   const ctx = context.newObject();
+
+  setPropAndDispose(context, ctx, "symbol", context.newString(options?.symbol ?? "BTCUSDT"));
+
+  const readNullableSeries = (handle: QuickJSHandle): (number | null)[] => {
+    const len = handle ? (context.getLength(handle) ?? 0) : 0;
+    const out: (number | null)[] = [];
+    for (let i = 0; i < len; i++) {
+      const v = context.getProp(handle, i);
+      const t = context.typeof(v);
+      if (t === "number") {
+        const n = context.getNumber(v);
+        out.push(Number.isFinite(n) ? n : null);
+      } else {
+        out.push(null);
+      }
+      v.dispose();
+    }
+    return out;
+  };
+
+  setPropAndDispose(
+    context,
+    ctx,
+    "log",
+    context.newFunction("log", (msgH: QuickJSHandle) => {
+      if (options?.logs && msgH) {
+        options.logs.push(String(context.dump(msgH)));
+      }
+      return context.undefined;
+    })
+  );
+
+  setPropAndDispose(
+    context,
+    ctx,
+    "other",
+    context.newFunction("other", (symH: QuickJSHandle, fieldH?: QuickJSHandle) => {
+      const sym = String(symH ? context.dump(symH) : "").toUpperCase();
+      const field = (fieldH ? String(context.dump(fieldH)) : "close") as "open" | "high" | "low" | "close" | "volume";
+      const src = options?.otherCandles?.[sym];
+      const arr = context.newArray();
+      for (let i = 0; i < candles.length; i++) {
+        const m = src?.find((x) => x.time >= candles[i].time) ?? src?.[Math.min(i, (src?.length ?? 1) - 1)];
+        const val = m ? m[field] ?? m.close : null;
+        if (val === null || val === undefined || !Number.isFinite(val)) {
+          context.setProp(arr, i, context.null);
+        } else {
+          setPropAndDispose(context, arr, i, context.newNumber(val));
+        }
+      }
+      return arr;
+    })
+  );
 
   // ctx.candles
   const candlesArr = context.newArray();
@@ -231,16 +444,10 @@ export function injectCtx(
   // ctx.ta — pure TA helper functions (QuickJS passes variadic args)
   const taObj = context.newObject();
 
-  const wrapSeriesTA = (fn: (values: number[], len: number) => (number | null)[]) =>
+  const wrapSeriesTA = (fn: (values: (number | null)[], len: number) => (number | null)[]) =>
     context.newFunction("ta_fn", (valuesHandle: QuickJSHandle, lenHandle: QuickJSHandle) => {
-      const len = valuesHandle ? (context.getLength(valuesHandle) ?? 0) : 0;
-      const values: number[] = [];
-      for (let i = 0; i < len; i++) {
-        const v = context.getProp(valuesHandle, i);
-        values.push(context.getNumber(v));
-        v.dispose();
-      }
-      const n = lenHandle ? context.getNumber(lenHandle) : 14;
+      const values = readNullableSeries(valuesHandle);
+      const n = lenHandle && context.typeof(lenHandle) === "number" ? context.getNumber(lenHandle) : 14;
       const result = fn(values, n);
       const arr = context.newArray();
       for (let i = 0; i < result.length; i++) {
@@ -250,6 +457,18 @@ export function injectCtx(
         } else {
           setPropAndDispose(context, arr, i, context.newNumber(val));
         }
+      }
+      return arr;
+    });
+
+  const wrapCrossTA = (fn: (a: (number | null)[], b: (number | null)[]) => boolean[]) =>
+    context.newFunction("ta_cross", (aH: QuickJSHandle, bH: QuickJSHandle) => {
+      const a = readNullableSeries(aH);
+      const b = readNullableSeries(bH);
+      const res = fn(a, b);
+      const arr = context.newArray();
+      for (let i = 0; i < res.length; i++) {
+        context.setProp(arr, i, res[i] ? context.true : context.false);
       }
       return arr;
     });
@@ -291,9 +510,17 @@ export function injectCtx(
 
   setPropAndDispose(context, taObj, "ema", wrapSeriesTA(TA_HELPERS.ema));
   setPropAndDispose(context, taObj, "sma", wrapSeriesTA(TA_HELPERS.sma));
+  setPropAndDispose(context, taObj, "wma", wrapSeriesTA(TA_HELPERS.wma));
+  setPropAndDispose(context, taObj, "hma", wrapSeriesTA(TA_HELPERS.hma));
   setPropAndDispose(context, taObj, "rsi", wrapSeriesTA(TA_HELPERS.rsi));
   setPropAndDispose(context, taObj, "atr", wrapAtr(TA_HELPERS.atr));
   setPropAndDispose(context, taObj, "stdev", wrapSeriesTA(TA_HELPERS.stdev));
+  setPropAndDispose(context, taObj, "change", wrapSeriesTA(TA_HELPERS.change));
+  setPropAndDispose(context, taObj, "roc", wrapSeriesTA(TA_HELPERS.roc));
+  setPropAndDispose(context, taObj, "highest", wrapSeriesTA(TA_HELPERS.highest));
+  setPropAndDispose(context, taObj, "lowest", wrapSeriesTA(TA_HELPERS.lowest));
+  setPropAndDispose(context, taObj, "crossup", wrapCrossTA(TA_HELPERS.crossup));
+  setPropAndDispose(context, taObj, "crossdown", wrapCrossTA(TA_HELPERS.crossdown));
 
   setPropAndDispose(context, ctx, "ta", taObj);
 
@@ -303,7 +530,8 @@ export function injectCtx(
 export async function runQuickJSSandbox(
   source: string,
   candles: QuickJSCtx["candles"],
-  inputs: Record<string, number | string | boolean> = {}
+  inputs: Record<string, number | string | boolean> = {},
+  options?: { symbol?: string; otherCandles?: Record<string, QuickJSCandle[]> }
 ): Promise<QuickJSSandboxOutput> {
   const qjs = await ensureQuickJSModule();
 
@@ -312,6 +540,7 @@ export async function runQuickJSSandbox(
   let ctxHandle: QuickJSHandle | null = null;
   let calculateFn: QuickJSHandle | null = null;
   let resultHandle: QuickJSHandle | null = null;
+  const logs: string[] = [];
 
   try {
     runtime = qjs.newRuntime();
@@ -320,7 +549,7 @@ export async function runQuickJSSandbox(
     runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + LIMITS.deadlineMs));
 
     context = runtime.newContext();
-    ctxHandle = injectCtx(context, candles, inputs);
+    ctxHandle = injectCtx(context, candles, inputs, { ...options, logs });
     context.setProp(context.global, "ctx", ctxHandle);
 
     const wrappedSource = `
@@ -346,9 +575,17 @@ export async function runQuickJSSandbox(
     }
 
     return {
-      series: jsResult.series ?? [],
+      series: (jsResult.series ?? []).map((s: any) => ({
+        name: String(s.name ?? "Series"),
+        color: String(s.color ?? "#3b82f6"),
+        width: Number(s.width ?? 2),
+        ...(s.style === "solid" || s.style === "dashed" || s.style === "histogram" ? { style: s.style } : {}),
+        values: Array.isArray(s.values) ? s.values : [],
+      })),
       markers: Array.isArray(jsResult.markers) ? jsResult.markers : [],
       alerts: Array.isArray(jsResult.alerts) ? jsResult.alerts : [],
+      ...(logs.length > 0 ? { logs } : {}),
+      ...(jsResult.strategy ? { strategy: jsResult.strategy } : {}),
     };
   } catch (err: any) {
     const msg =

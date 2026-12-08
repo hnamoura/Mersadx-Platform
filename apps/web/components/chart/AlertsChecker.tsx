@@ -6,6 +6,8 @@ import { useChartStore, type AlertCondition } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
 import { fetchMarketQuotes } from "@/lib/market-data";
+import { getSupabaseClient } from "@/lib/supabase";
+import { getApiBaseUrl } from "@/lib/api";
 import { detectAssetClass, isDelayedSymbol, type TickerView } from "@mersadx/shared";
 
 const CONDITION_TEXT: Record<AlertCondition, { ar: string; en: string }> = {
@@ -14,6 +16,9 @@ const CONDITION_TEXT: Record<AlertCondition, { ar: string; en: string }> = {
   cross: { ar: "اختراق السعر", en: "Crossing" },
   changeAbove: { ar: "التغيير أعلى من", en: "Change above" },
   changeBelow: { ar: "التغيير أقل من", en: "Change below" },
+  drawingTouch: { ar: "ملامسة خط الرسم", en: "Drawing line touch" },
+  indicatorCross: { ar: "تقاطع المؤشر", en: "Indicator cross" },
+  scriptAlert: { ar: "تنبيه السكربت", en: "Script alert" },
 };
 
 function playAlertChime() {
@@ -39,7 +44,7 @@ function playAlertChime() {
 
 export function AlertsChecker() {
   const { tickers } = useBinanceTickers();
-  const { alerts, checkAlerts } = useChartStore();
+  const { alerts, checkAlerts, recordAlertTrigger } = useChartStore();
   const { locale, tx } = useLocale();
   const { add } = useToast();
   const notifiedIdsRef = React.useRef<Set<string>>(new Set());
@@ -98,10 +103,17 @@ export function AlertsChecker() {
   }, [tickers, delayedMap, alerts.length, checkAlerts]);
 
   React.useEffect(() => {
+    const tickerPriceMap = new Map<string, number>();
+    for (const t of tickers) tickerPriceMap.set(t.symbol, t.lastPrice);
+    for (const [sym, q] of Object.entries(delayedMap)) {
+      if (!tickerPriceMap.has(sym)) tickerPriceMap.set(sym, q.lastPrice);
+    }
+
     for (const a of alerts) {
       if (a.triggered && !notifiedIdsRef.current.has(a.id)) {
         notifiedIdsRef.current.add(a.id);
         const body = `${a.symbol} · ${CONDITION_TEXT[a.condition][locale]} ${a.value}`;
+        const triggerPrice = tickerPriceMap.get(a.symbol) ?? a.value;
         add({
           title: tx("تم تفعيل التنبيه", "Alert Triggered"),
           description: body,
@@ -116,11 +128,55 @@ export function AlertsChecker() {
             // ignore notification errors
           }
         }
+        if (a.webhookUrl) {
+          void (async () => {
+            let status: number | null = null;
+            try {
+              const sb = getSupabaseClient();
+              const session = sb ? (await sb.auth.getSession()).data.session : null;
+              if (session?.access_token) {
+                const res = await fetch(`${getApiBaseUrl()}/api/v1/alerts/dispatch-webhook`, {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization: `Bearer ${session.access_token}`,
+                  },
+                  body: JSON.stringify({
+                    webhook_url: a.webhookUrl,
+                    symbol: a.symbol,
+                    price: triggerPrice,
+                    message: body,
+                    alert_id: a.id,
+                  }),
+                });
+                const json = await res.json().catch(() => null);
+                status = typeof json?.status === "number" ? json.status : res.status;
+              }
+            } catch {
+              status = 0;
+            }
+            recordAlertTrigger({
+              alertId: a.id,
+              symbol: a.symbol,
+              triggerPrice,
+              message: body,
+              webhookStatus: status,
+            });
+          })();
+        } else {
+          recordAlertTrigger({
+            alertId: a.id,
+            symbol: a.symbol,
+            triggerPrice,
+            message: body,
+            webhookStatus: null,
+          });
+        }
       } else if (!a.triggered && notifiedIdsRef.current.has(a.id)) {
         notifiedIdsRef.current.delete(a.id);
       }
     }
-  }, [alerts, add, tx, locale]);
+  }, [alerts, tickers, delayedMap, recordAlertTrigger, add, tx, locale]);
 
   return null;
 }

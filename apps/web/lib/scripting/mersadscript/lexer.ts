@@ -3,14 +3,14 @@ export type TokenType =
   | "INPUT" | "LET" | "DRAW" | "NAME" | "COLOR" | "WIDTH" | "STYLE"
   | "SOLID" | "DASHED" | "HISTOGRAM"
   | "MARK" | "ABOVE" | "BELOW" | "ALERT"
-  | "IF" | "THEN" | "WHILE" | "DO" | "BREAK" | "CONTINUE" | "END"
+  | "IF" | "THEN" | "ELSE" | "ELIF" | "WHILE" | "DO" | "FOR" | "TO" | "BREAK" | "CONTINUE" | "END"
   | "FN" | "RETURN" | "BUY" | "SELL" | "CLOSE_POS"
-  | "AND" | "OR"
+  | "AND" | "OR" | "NOT" | "TRUE" | "FALSE"
   | "CROSSUP" | "CROSSDOWN"
   | "IDENT" | "NUMBER" | "STRING"
-  | "EQ" | "PLUS" | "MINUS" | "STAR" | "SLASH"
+  | "EQ" | "COLONEQ" | "PLUS" | "MINUS" | "STAR" | "SLASH"
   | "GT" | "LT" | "GTE" | "LTE" | "EQEQ" | "NOTEQ"
-  | "LPAREN" | "RPAREN" | "COMMA" | "RANGE"
+  | "LPAREN" | "RPAREN" | "LBRACKET" | "RBRACKET" | "COMMA" | "RANGE" | "QMARK" | "COLON"
   | "EOF";
 
 export interface Token {
@@ -41,8 +41,12 @@ const KEYWORDS: Record<string, TokenType> = {
   alert: "ALERT",
   if: "IF",
   then: "THEN",
+  else: "ELSE",
+  elif: "ELIF",
   while: "WHILE",
   do: "DO",
+  for: "FOR",
+  to: "TO",
   break: "BREAK",
   continue: "CONTINUE",
   end: "END",
@@ -53,18 +57,37 @@ const KEYWORDS: Record<string, TokenType> = {
   close_pos: "CLOSE_POS",
   and: "AND",
   or: "OR",
+  not: "NOT",
+  true: "TRUE",
+  false: "FALSE",
   // Arabic bilingual Via keywords
   "مؤشر": "INDICATOR",
   "استراتيجية": "STRATEGY",
+  "تراكب": "OVERLAY",
+  "نافذة": "PANE",
   "متغير": "LET",
   "مدخل": "INPUT",
   "ارسم": "DRAW",
   "اسم": "NAME",
   "لون": "COLOR",
   "سمك": "WIDTH",
+  "نمط": "STYLE",
+  "متصل": "SOLID",
+  "متقطع": "DASHED",
+  "أعمدة": "HISTOGRAM",
+  "وسم": "MARK",
+  "فوق": "ABOVE",
+  "تحت": "BELOW",
+  "تنبيه": "ALERT",
   "اذا": "IF",
   "ثم": "THEN",
+  "والا": "ELSE",
   "طالما": "WHILE",
+  "نفذ": "DO",
+  "لكل": "FOR",
+  "الى": "TO",
+  "توقف": "BREAK",
+  "تابع": "CONTINUE",
   "دالة": "FN",
   "ارجع": "RETURN",
   "نهاية": "END",
@@ -73,6 +96,9 @@ const KEYWORDS: Record<string, TokenType> = {
   "اغلاق": "CLOSE_POS",
   "و": "AND",
   "او": "OR",
+  "ليس": "NOT",
+  "صحيح": "TRUE",
+  "خطا": "FALSE",
 };
 
 const BUILTIN_SERIES: Record<string, TokenType> = {
@@ -100,6 +126,7 @@ const BUILTIN_SERIES: Record<string, TokenType> = {
 const OPERATORS: Record<string, TokenType> = {
   "==": "EQEQ",
   "!=": "NOTEQ",
+  ":=": "COLONEQ",
   ">=": "GTE",
   "<=": "LTE",
   ">": "GT",
@@ -109,6 +136,9 @@ const OPERATORS: Record<string, TokenType> = {
   "-": "MINUS",
   "*": "STAR",
   "/": "SLASH",
+  "!": "NOT",
+  "?": "QMARK",
+  ":": "COLON",
 };
 
 export class Lexer {
@@ -241,6 +271,12 @@ export class Lexer {
       } else if (ch === ")") {
         this.next();
         tokens.push({ type: "RPAREN", value: ")", line: startLine, col: startCol });
+      } else if (ch === "[") {
+        this.next();
+        tokens.push({ type: "LBRACKET", value: "[", line: startLine, col: startCol });
+      } else if (ch === "]") {
+        this.next();
+        tokens.push({ type: "RBRACKET", value: "]", line: startLine, col: startCol });
       } else if (ch === ",") {
         this.next();
         tokens.push({ type: "COMMA", value: ",", line: startLine, col: startCol });

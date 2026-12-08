@@ -5,6 +5,8 @@ type ScriptRequest = {
   source: string;
   candles: QuickJSCandle[];
   inputs: Record<string, number | string | boolean>;
+  symbol?: string;
+  otherCandles?: Record<string, QuickJSCandle[]>;
 };
 
 type ScriptResponse = {
@@ -15,10 +17,10 @@ type ScriptResponse = {
 };
 
 self.onmessage = async (e: MessageEvent<ScriptRequest>) => {
-  const { id, source, candles, inputs } = e.data;
+  const { id, source, candles, inputs, symbol, otherCandles } = e.data;
   const start = Date.now();
   try {
-    const result = await runQuickJSSandbox(source, candles, inputs ?? {});
+    const result = await runQuickJSSandbox(source, candles, inputs ?? {}, { symbol, otherCandles });
     (self as unknown as { postMessage: (msg: ScriptResponse) => void }).postMessage({
       id,
       result,

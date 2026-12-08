@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient } from "@/lib/supabase";
 import { marketApiBase } from "@/lib/market-data";
+import { MobileNav } from "@/components/layout/MobileNav";
 import {
   Users,
   Crown,
@@ -46,6 +47,7 @@ interface AdminScript {
 }
 
 const PLAN_TIERS = ["free", "pro", "premium"] as const;
+const USER_ROLES = ["user", "admin"] as const;
 
 export default function AdminPage() {
   const router = useRouter();
@@ -183,6 +185,23 @@ export default function AdminPage() {
         prev.map((u) => (u.id === user.id ? { ...u, plan_tier } : u))
       );
       void loadStats();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyRow(null);
+    }
+  };
+
+  const updateRole = async (user: AdminUser, role: string) => {
+    setBusyRow(user.id);
+    try {
+      await apiFetch(`/users/${user.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ role }),
+      });
+      setUsers((prev) =>
+        prev.map((u) => (u.id === user.id ? { ...u, role } : u))
+      );
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -349,15 +368,19 @@ export default function AdminPage() {
                       </select>
                     </td>
                     <td className="py-2 px-2">
-                      <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded border ${
-                          u.role === "admin"
-                            ? "border-accent text-accent"
-                            : "border-border text-muted"
-                        }`}
+                      <select
+                        className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none disabled:opacity-50"
+                        value={u.role}
+                        disabled={busyRow === u.id}
+                        aria-label={isAr ? "تغيير الدور" : "Change role"}
+                        onChange={(e) => void updateRole(u, e.target.value)}
                       >
-                        {u.role}
-                      </span>
+                        {USER_ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
                     </td>
                     <td className="py-2 px-2 font-mono text-muted">{u.ai_daily_used}</td>
                     <td className="py-2 px-2">
@@ -430,6 +453,7 @@ export default function AdminPage() {
           </div>
         )}
       </div>
+      <MobileNav />
     </div>
   );
 }

@@ -42,11 +42,20 @@ export interface IfStmt {
   kind: "if";
   condition: Expr;
   body: Statement[];
+  elseBody?: Statement[];
 }
 
 export interface WhileStmt {
   kind: "while";
   condition: Expr;
+  body: Statement[];
+}
+
+export interface ForStmt {
+  kind: "for";
+  varName: string;
+  startExpr: Expr;
+  endExpr: Expr;
   body: Statement[];
 }
 
@@ -62,6 +71,7 @@ export interface LetStmt {
   kind: "let";
   name: string;
   value: Expr;
+  isReassign?: boolean;
 }
 
 export interface FnStmt {
@@ -87,6 +97,7 @@ export type Statement =
   | AlertStmt
   | IfStmt
   | WhileStmt
+  | ForStmt
   | BreakStmt
   | ContinueStmt
   | LetStmt
@@ -99,6 +110,25 @@ export interface ExprBinary {
   op: string;
   left: Expr;
   right: Expr;
+}
+
+export interface ExprUnary {
+  kind: "unary";
+  op: "not" | "-";
+  operand: Expr;
+}
+
+export interface ExprTernary {
+  kind: "ternary";
+  condition: Expr;
+  thenExpr: Expr;
+  elseExpr: Expr;
+}
+
+export interface ExprIndex {
+  kind: "index";
+  target: Expr;
+  offset: Expr;
 }
 
 export interface ExprCall {
@@ -117,7 +147,7 @@ export interface ExprLiteral {
   value: string | number | boolean;
 }
 
-export type Expr = ExprBinary | ExprCall | ExprIdent | ExprLiteral;
+export type Expr = ExprBinary | ExprUnary | ExprTernary | ExprIndex | ExprCall | ExprIdent | ExprLiteral;
 
 export class Parser {
   private tokens: Token[];
@@ -197,6 +227,7 @@ export class Parser {
     if (this.match("ALERT")) return this.parseAlert();
     if (this.match("IF")) return this.parseIf();
     if (this.match("WHILE")) return this.parseWhile();
+    if (this.match("FOR")) return this.parseFor();
     if (this.match("FN")) return this.parseFn();
     if (this.match("RETURN")) return { kind: "return", value: this.parseExpression() };
     if (this.match("BUY")) return { kind: "trade", action: "buy" };
@@ -205,6 +236,29 @@ export class Parser {
     if (this.match("BREAK")) return { kind: "break" };
     if (this.match("CONTINUE")) return { kind: "continue" };
     if (this.match("LET")) return this.parseLet();
+    if (this.check("IDENT")) {
+      const nxt = this.tokens[this.pos + 1];
+      if (nxt && (nxt.type === "EQ" || nxt.type === "COLONEQ")) {
+        const name = this.advance().value as string;
+        this.advance();
+        return { kind: "let", name, value: this.parseExpression(), isReassign: true };
+      }
+      if (nxt && nxt.type === "LPAREN") {
+        const call = this.parseExpression();
+        if (call.kind === "call" && (call.callee === "plot" || call.callee === "hline")) {
+          const titleArg = call.args[1];
+          const colorArg = call.args[2];
+          return {
+            kind: "draw",
+            expr: call.args[0] ?? { kind: "literal", value: 0 },
+            name: titleArg?.kind === "literal" ? String(titleArg.value) : call.callee === "hline" ? "Level" : "Plot",
+            color: colorArg?.kind === "literal" || colorArg?.kind === "ident" ? String((colorArg as any).value ?? (colorArg as any).name) : undefined,
+            style: call.callee === "hline" ? "dashed" : "solid",
+          };
+        }
+        return { kind: "let", name: "__expr_tmp", value: call };
+      }
+    }
     this.error(insideBlock ? `Unexpected token ${this.peek().type} inside block` : `Unexpected token ${this.peek().type}`);
   }
 
@@ -249,8 +303,8 @@ export class Parser {
       const defTok = this.advance();
       if (defTok.type === "NUMBER") defaultValue = defTok.value as number;
       else if (defTok.type === "STRING") defaultValue = defTok.value as string;
-      else if (defTok.type === "IDENT" && defTok.value === "true") defaultValue = true;
-      else if (defTok.type === "IDENT" && defTok.value === "false") defaultValue = false;
+      else if (defTok.type === "TRUE" || (defTok.type === "IDENT" && defTok.value === "true")) defaultValue = true;
+      else if (defTok.type === "FALSE" || (defTok.type === "IDENT" && defTok.value === "false")) defaultValue = false;
       else defaultValue = defTok.value;
     }
 
@@ -334,11 +388,39 @@ export class Parser {
     const condition = this.parseExpression();
     this.consume("THEN", "Expected 'then' after if condition");
     const body: Statement[] = [];
+    while (!this.check("EOF") && !this.check("END") && !this.check("ELSE") && !this.check("ELIF")) {
+      body.push(this.parseStatement(true));
+    }
+    let elseBody: Statement[] | undefined;
+    if (this.match("ELIF")) {
+      elseBody = [this.parseIf()];
+      return { kind: "if", condition, body, elseBody };
+    }
+    if (this.match("ELSE")) {
+      elseBody = [];
+      while (!this.check("EOF") && !this.check("END")) {
+        elseBody.push(this.parseStatement(true));
+      }
+    }
+    this.consume("END", "Expected 'end' to close if block");
+    return { kind: "if", condition, body, elseBody };
+  }
+
+  private parseFor(): ForStmt {
+    const varName = this.consume("IDENT", "Expected loop variable after 'for'").value as string;
+    this.consume("EQ", "Expected '=' after for variable");
+    const startExpr = this.parseExpression();
+    this.consume("TO", "Expected 'to' in for loop");
+    const endExpr = this.parseExpression();
+    if (!this.match("DO") && !this.match("THEN")) {
+      this.error("Expected 'do' or 'then' after for range");
+    }
+    const body: Statement[] = [];
     while (!this.check("EOF") && !this.check("END")) {
       body.push(this.parseStatement(true));
     }
-    this.consume("END", "Expected 'end' to close if block");
-    return { kind: "if", condition, body };
+    this.consume("END", "Expected 'end' to close for block");
+    return { kind: "for", varName, startExpr, endExpr, body };
   }
 
   private parseWhile(): WhileStmt {
@@ -367,13 +449,24 @@ export class Parser {
   }
 
   private parseAssignment(): Expr {
-    const expr = this.parseLogicalOr();
-    if (this.match("EQ")) {
+    const expr = this.parseTernary();
+    if (this.match("EQ", "COLONEQ")) {
       const value = this.parseExpression();
       if (expr.kind === "ident") {
         return { kind: "binary", op: "=", left: expr, right: value };
       }
       this.error("Invalid assignment target");
+    }
+    return expr;
+  }
+
+  private parseTernary(): Expr {
+    const expr = this.parseLogicalOr();
+    if (this.match("QMARK")) {
+      const thenExpr = this.parseExpression();
+      this.consume("COLON", "Expected ':' in ternary expression");
+      const elseExpr = this.parseExpression();
+      return { kind: "ternary", condition: expr, thenExpr, elseExpr };
     }
     return expr;
   }
@@ -428,14 +521,29 @@ export class Parser {
 
   private parseUnary(): Expr {
     if (this.match("MINUS")) {
-      const op = "-";
       const right = this.parseUnary();
-      return { kind: "binary", op, left: { kind: "literal", value: 0 }, right };
+      return { kind: "unary", op: "-", operand: right };
     }
-    return this.parsePrimary();
+    if (this.match("NOT")) {
+      const right = this.parseUnary();
+      return { kind: "unary", op: "not", operand: right };
+    }
+    return this.parsePostfix();
+  }
+
+  private parsePostfix(): Expr {
+    let expr = this.parsePrimary();
+    while (this.match("LBRACKET")) {
+      const offset = this.parseExpression();
+      this.consume("RBRACKET", "Expected ']' after offset");
+      expr = { kind: "index", target: expr, offset };
+    }
+    return expr;
   }
 
   private parsePrimary(): Expr {
+    if (this.match("TRUE")) return { kind: "literal", value: true };
+    if (this.match("FALSE")) return { kind: "literal", value: false };
     if (this.match("NUMBER")) return { kind: "literal", value: this.previous().value };
     if (this.match("STRING")) return { kind: "literal", value: this.previous().value };
     if (this.match("LPAREN")) {

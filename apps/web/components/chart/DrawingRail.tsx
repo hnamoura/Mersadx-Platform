@@ -60,6 +60,7 @@ export const DrawingRail: React.FC = () => {
     setStayInDrawingMode,
     drawingRailCollapsed,
     setDrawingRailCollapsed,
+    simpleChartMode,
   } = useChartStore();
   const { tx } = useLocale();
   const [openCategoryId, setOpenCategoryId] = React.useState<string | null>(null);
@@ -130,7 +131,10 @@ export const DrawingRail: React.FC = () => {
           <Crosshair className="w-4 h-4" />
         </button>
 
-        {DRAWING_CATEGORIES.map((cat) => {
+        {(simpleChartMode
+          ? DRAWING_CATEGORIES.filter((c) => c.id === "lines" || c.id === "shapes" || c.id === "forecast")
+          : DRAWING_CATEGORIES
+        ).map((cat) => {
           const Icon = CATEGORY_ICONS[cat.id] ?? TrendingUp;
           const catActiveTool = activeToolPerCat[cat.id] ?? cat.tools[0].tool;
           const isCatSelected = cat.tools.some((t) => t.tool === selectedTool);

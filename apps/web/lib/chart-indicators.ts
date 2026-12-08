@@ -27,6 +27,30 @@ function calcSMA(values: number[], period: number): Array<number | undefined> {
   });
 }
 
+function calcRSIValues(values: number[], period: number): Array<number | undefined> {
+  const n = Math.max(2, Math.round(period));
+  const out: Array<number | undefined> = new Array(values.length).fill(undefined);
+  let avgG = 0;
+  let avgL = 0;
+  for (let i = 1; i < values.length; i++) {
+    const diff = values[i] - values[i - 1];
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    if (i <= n) {
+      avgG += gain / n;
+      avgL += loss / n;
+      if (i === n) {
+        out[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
+      }
+    } else {
+      avgG = (avgG * (n - 1) + gain) / n;
+      avgL = (avgL * (n - 1) + loss) / n;
+      out[i] = avgL === 0 ? 100 : 100 - 100 / (1 + avgG / avgL);
+    }
+  }
+  return out;
+}
+
 function calcWMA(values: Array<number | undefined>, period: number): Array<number | undefined> {
   const n = Math.max(1, Math.round(period));
   return values.map((_, i) => {
@@ -1021,6 +1045,221 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     },
   });
 
+  // HLC Area renderer (shaded High-Low band + Close line)
+  kc.registerIndicator({
+    name: "MX_CHART_HLC_AREA",
+    shortName: "",
+    series: "price",
+    calcParams: [],
+    figures: [],
+    calc: (dataList) => dataList.map((d) => ({ high: d.high, low: d.low, close: d.close })),
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as Array<{ high?: number; low?: number; close?: number }>;
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      if (to <= from) return true;
+      ctx.save();
+      ctx.fillStyle = "rgba(124, 58, 237, 0.16)";
+      ctx.beginPath();
+      for (let i = from; i <= to; i++) {
+        const hi = rows[i]?.high;
+        if (hi === undefined) continue;
+        const x = xAxis.convertToPixel(i);
+        const y = yAxis.convertToPixel(hi);
+        if (i === from) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      for (let i = to; i >= from; i--) {
+        const lo = rows[i]?.low;
+        if (lo === undefined) continue;
+        ctx.lineTo(xAxis.convertToPixel(i), yAxis.convertToPixel(lo));
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "rgba(124, 58, 237, 0.45)";
+      ctx.lineWidth = 1;
+      for (const key of ["high", "low"] as const) {
+        ctx.beginPath();
+        for (let i = from; i <= to; i++) {
+          const val = rows[i]?.[key];
+          if (val === undefined) continue;
+          const x = xAxis.convertToPixel(i);
+          const y = yAxis.convertToPixel(val);
+          if (i === from) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+
+      ctx.strokeStyle = "#a78bfa";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = from; i <= to; i++) {
+        const cl = rows[i]?.close;
+        if (cl === undefined) continue;
+        const x = xAxis.convertToPixel(i);
+        const y = yAxis.convertToPixel(cl);
+        if (i === from) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+      return true;
+    },
+  });
+
+  // Columns renderer (vertical bar columns anchored at visible floor)
+  kc.registerIndicator({
+    name: "MX_CHART_COLUMNS",
+    shortName: "",
+    series: "price",
+    calcParams: [],
+    figures: [],
+    calc: (dataList) => dataList.map((d) => ({ open: d.open, close: d.close, low: d.low })),
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as Array<{ open?: number; close?: number; low?: number }>;
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      if (to <= from) return true;
+      let minLow = Infinity;
+      for (let i = from; i <= to; i++) {
+        const lo = rows[i]?.low;
+        if (lo !== undefined && lo < minLow) minLow = lo;
+      }
+      const floorY = yAxis.convertToPixel(Number.isFinite(minLow) ? minLow : 0);
+      const colW = Math.max(2, Math.min(12, Math.abs(xAxis.convertToPixel(Math.min(to, from + 1)) - xAxis.convertToPixel(from)) * 0.6));
+      ctx.save();
+      for (let i = from; i <= to; i++) {
+        const r = rows[i];
+        if (!r || r.close === undefined) continue;
+        const x = xAxis.convertToPixel(i);
+        const topY = yAxis.convertToPixel(r.close);
+        ctx.fillStyle = (r.close ?? 0) >= (r.open ?? r.close) ? "rgba(34, 197, 94, 0.72)" : "rgba(239, 68, 68, 0.72)";
+        ctx.fillRect(x - colW / 2, Math.min(topY, floorY), colW, Math.max(2, floorY - topY));
+      }
+      ctx.restore();
+      return true;
+    },
+  });
+
+  // Histogram Price Equilibrium renderer
+  kc.registerIndicator({
+    name: "MX_CHART_HISTOGRAM",
+    shortName: "",
+    series: "price",
+    calcParams: [],
+    figures: [],
+    calc: (dataList) => dataList.map((d) => ({ close: d.close })),
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as Array<{ close?: number }>;
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      if (to <= from) return true;
+      let sum = 0;
+      let cnt = 0;
+      for (let i = from; i <= to; i++) {
+        if (rows[i]?.close !== undefined) {
+          sum += rows[i].close!;
+          cnt++;
+        }
+      }
+      const midPrice = cnt > 0 ? sum / cnt : rows[from]?.close ?? 0;
+      const midY = yAxis.convertToPixel(midPrice);
+      const barW = Math.max(2, Math.min(10, Math.abs(xAxis.convertToPixel(Math.min(to, from + 1)) - xAxis.convertToPixel(from)) * 0.55));
+      ctx.save();
+      ctx.strokeStyle = "rgba(138, 138, 144, 0.5)";
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(xAxis.convertToPixel(from), midY);
+      ctx.lineTo(xAxis.convertToPixel(to), midY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let i = from; i <= to; i++) {
+        const c = rows[i]?.close;
+        if (c === undefined) continue;
+        const x = xAxis.convertToPixel(i);
+        const y = yAxis.convertToPixel(c);
+        ctx.fillStyle = c >= midPrice ? "rgba(34, 197, 94, 0.8)" : "rgba(239, 68, 68, 0.8)";
+        ctx.fillRect(x - barW / 2, Math.min(y, midY), barW, Math.max(2, Math.abs(y - midY)));
+      }
+      ctx.restore();
+      return true;
+    },
+  });
+
+  // Kagi Reversal Line renderer (thick Yang vs thin Yin)
+  kc.registerIndicator({
+    name: "MX_CHART_KAGI",
+    shortName: "",
+    series: "price",
+    calcParams: [],
+    figures: [],
+    calc: (dataList) => {
+      if (dataList.length === 0) return [];
+      const revPct = 0.008;
+      let dir: 1 | -1 = 1;
+      let extreme = dataList[0].close;
+      let shoulder = extreme;
+      let waist = extreme;
+      let yang = true;
+      return dataList.map((d) => {
+        const c = d.close;
+        if (dir === 1) {
+          if (c > extreme) {
+            extreme = c;
+            if (extreme > shoulder) yang = true;
+          } else if (c <= extreme * (1 - revPct)) {
+            shoulder = extreme;
+            dir = -1;
+            extreme = c;
+            if (extreme < waist) yang = false;
+          }
+        } else {
+          if (c < extreme) {
+            extreme = c;
+            if (extreme < waist) yang = false;
+          } else if (c >= extreme * (1 + revPct)) {
+            waist = extreme;
+            dir = 1;
+            extreme = c;
+            if (extreme > shoulder) yang = true;
+          }
+        }
+        return { close: extreme, yang };
+      });
+    },
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as Array<{ close?: number; yang?: boolean }>;
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      if (to <= from) return true;
+      ctx.save();
+      for (let i = from + 1; i <= to; i++) {
+        const prev = rows[i - 1];
+        const cur = rows[i];
+        if (prev?.close === undefined || cur?.close === undefined) continue;
+        const x1 = xAxis.convertToPixel(i - 1);
+        const y1 = yAxis.convertToPixel(prev.close);
+        const x2 = xAxis.convertToPixel(i);
+        const y2 = yAxis.convertToPixel(cur.close);
+        ctx.strokeStyle = cur.yang ? "#22c55e" : "#ef4444";
+        ctx.lineWidth = cur.yang ? 3 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+      }
+      ctx.restore();
+      return true;
+    },
+  });
+
   kc.registerIndicator({
     name: "MX_CANDLE_PATTERNS",
     shortName: "CANDLE",
@@ -1109,10 +1348,14 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     shortName: "VP",
     series: "price",
     calcParams: [50, 24],
-    figures: [{ key: "poc", title: "POC: ", type: "line" }],
+    figures: [
+      { key: "vah", title: "VAH: ", type: "line" },
+      { key: "poc", title: "POC: ", type: "line" },
+      { key: "val", title: "VAL: ", type: "line" },
+    ],
     calc: (dataList, indicator) => {
       const period = Math.max(5, Number(indicator.calcParams[0]) || 50);
-      const binsCount = Math.max(4, Math.min(200, Number(indicator.calcParams[1]) || 24));
+      const binsCount = Math.max(6, Math.min(120, Number(indicator.calcParams[1]) || 24));
       return dataList.map((_, i) => {
         if (i < period - 1) return {};
         let hi = -Infinity;
@@ -1121,20 +1364,68 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           hi = Math.max(hi, dataList[j].high);
           lo = Math.min(lo, dataList[j].low);
         }
-        if (hi <= lo) return { poc: dataList[i].close };
-        const bins = new Float64Array(binsCount);
+        if (hi <= lo) return { poc: dataList[i].close, vah: dataList[i].close, val: dataList[i].close };
+        const bins = new Array<number>(binsCount).fill(0);
         const step = (hi - lo) / binsCount;
+        let totalVol = 0;
         for (let j = i - period + 1; j <= i; j++) {
           const tp = (dataList[j].high + dataList[j].low + dataList[j].close) / 3;
           const idx = Math.min(binsCount - 1, Math.max(0, Math.floor((tp - lo) / step)));
-          bins[idx] += dataList[j].volume ?? 0;
+          const v = dataList[j].volume ?? 0;
+          bins[idx] += v;
+          totalVol += v;
         }
         let maxIdx = 0;
         for (let b = 1; b < binsCount; b++) {
           if (bins[b] > bins[maxIdx]) maxIdx = b;
         }
-        return { poc: lo + (maxIdx + 0.5) * step };
+        let vaVol = bins[maxIdx];
+        let loIdx = maxIdx;
+        let hiIdx = maxIdx;
+        const target = totalVol * 0.7;
+        while (vaVol < target && (loIdx > 0 || hiIdx < binsCount - 1)) {
+          const downVol = loIdx > 0 ? bins[loIdx - 1] : -1;
+          const upVol = hiIdx < binsCount - 1 ? bins[hiIdx + 1] : -1;
+          if (upVol >= downVol && hiIdx < binsCount - 1) {
+            hiIdx++;
+            vaVol += bins[hiIdx];
+          } else if (loIdx > 0) {
+            loIdx--;
+            vaVol += bins[loIdx];
+          } else {
+            break;
+          }
+        }
+        return {
+          poc: lo + (maxIdx + 0.5) * step,
+          vah: lo + (hiIdx + 1) * step,
+          val: lo + loIdx * step,
+          ...(i === dataList.length - 1 ? { bins, lo, step } : {}),
+        };
       });
+    },
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const rows = (indicator.result ?? []) as Array<{ bins?: number[]; lo?: number; step?: number; poc?: number }>;
+      const last = rows[rows.length - 1];
+      if (!last?.bins || last.lo === undefined || !last.step) return false;
+      const maxBin = Math.max(...last.bins, 1e-9);
+      const range = chart.getVisibleRange();
+      const rightX = xAxis.convertToPixel(Math.max(0, range.to));
+      const barMaxW = Math.max(48, rightX * 0.18);
+      ctx.save();
+      last.bins.forEach((v, idx) => {
+        const pBottom = last.lo! + idx * last.step!;
+        const pTop = pBottom + last.step!;
+        const yTop = yAxis.convertToPixel(pTop);
+        const yBot = yAxis.convertToPixel(pBottom);
+        const h = Math.max(2, Math.abs(yBot - yTop) - 1);
+        const w = (v / maxBin) * barMaxW;
+        const isPoc = Math.abs(v - maxBin) < 1e-9;
+        ctx.fillStyle = isPoc ? "rgba(245, 158, 11, 0.55)" : "rgba(59, 130, 246, 0.25)";
+        ctx.fillRect(rightX - w, Math.min(yTop, yBot), w, h);
+      });
+      ctx.restore();
+      return false;
     },
   });
 
@@ -1488,6 +1779,350 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     },
   });
 
+  // 11 Dedicated Indicators (Replacing Fallbacks)
+  kc.registerIndicator({
+    name: "MX_ZIGZAG",
+    shortName: "ZZ",
+    series: "price",
+    calcParams: [5],
+    figures: [{ key: "zz", title: "ZigZag: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const devPct = Math.max(0.5, Number(indicator.calcParams[0] ?? 5)) / 100;
+      if (dataList.length === 0) return [];
+      const pivots: Array<{ idx: number; price: number }> = [{ idx: 0, price: dataList[0].close }];
+      let dir: 1 | -1 = 1;
+      let extIdx = 0;
+      let extPrice = dataList[0].high;
+      for (let i = 1; i < dataList.length; i++) {
+        const b = dataList[i];
+        if (dir === 1) {
+          if (b.high >= extPrice) {
+            extPrice = b.high;
+            extIdx = i;
+          } else if (b.low <= extPrice * (1 - devPct)) {
+            pivots.push({ idx: extIdx, price: extPrice });
+            dir = -1;
+            extIdx = i;
+            extPrice = b.low;
+          }
+        } else {
+          if (b.low <= extPrice) {
+            extPrice = b.low;
+            extIdx = i;
+          } else if (b.high >= extPrice * (1 + devPct)) {
+            pivots.push({ idx: extIdx, price: extPrice });
+            dir = 1;
+            extIdx = i;
+            extPrice = b.high;
+          }
+        }
+      }
+      pivots.push({ idx: extIdx, price: extPrice });
+      const out: Array<{ zz?: number }> = new Array(dataList.length).fill({});
+      for (let p = 0; p < pivots.length - 1; p++) {
+        const a = pivots[p];
+        const b = pivots[p + 1];
+        const span = Math.max(1, b.idx - a.idx);
+        for (let i = a.idx; i <= b.idx; i++) {
+          const t = (i - a.idx) / span;
+          out[i] = { zz: a.price + (b.price - a.price) * t };
+        }
+      }
+      return out;
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_CHART_PATTERNS",
+    shortName: "PAT",
+    series: "price",
+    calcParams: [40],
+    figures: [{ key: "neck", title: "Neckline: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const lb = Math.max(15, Number(indicator.calcParams[0] ?? 40));
+      const out: Array<{ neck?: number; tag?: string; price?: number; bull?: boolean }> = dataList.map(() => ({}));
+      const highs: Array<{ idx: number; val: number }> = [];
+      const lows: Array<{ idx: number; val: number }> = [];
+      for (let i = 3; i < dataList.length - 3; i++) {
+        const d = dataList[i];
+        if (d.high >= dataList[i - 1].high && d.high >= dataList[i - 2].high && d.high > dataList[i + 1].high && d.high > dataList[i + 2].high) {
+          highs.push({ idx: i, val: d.high });
+        }
+        if (d.low <= dataList[i - 1].low && d.low <= dataList[i - 2].low && d.low < dataList[i + 1].low && d.low < dataList[i + 2].low) {
+          lows.push({ idx: i, val: d.low });
+        }
+      }
+      for (let h = 1; h < highs.length; h++) {
+        const prev = highs[h - 1];
+        const cur = highs[h];
+        if (cur.idx - prev.idx <= lb && Math.abs(cur.val - prev.val) / Math.max(1e-9, prev.val) < 0.015) {
+          const slice = dataList.slice(prev.idx, cur.idx + 1);
+          const neck = Math.min(...slice.map((x) => x.low));
+          for (let j = prev.idx; j <= Math.min(dataList.length - 1, cur.idx + 8); j++) {
+            out[j] = { ...out[j], neck };
+          }
+          out[cur.idx] = { ...out[cur.idx], neck, tag: "DT", price: cur.val, bull: false };
+        }
+      }
+      for (let l = 1; l < lows.length; l++) {
+        const prev = lows[l - 1];
+        const cur = lows[l];
+        if (cur.idx - prev.idx <= lb && Math.abs(cur.val - prev.val) / Math.max(1e-9, prev.val) < 0.015) {
+          const slice = dataList.slice(prev.idx, cur.idx + 1);
+          const neck = Math.max(...slice.map((x) => x.high));
+          for (let j = prev.idx; j <= Math.min(dataList.length - 1, cur.idx + 8); j++) {
+            out[j] = { ...out[j], neck };
+          }
+          out[cur.idx] = { ...out[cur.idx], neck, tag: "DB", price: cur.val, bull: true };
+        }
+      }
+      return out;
+    },
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const result = (indicator.result ?? []) as Array<{ tag?: string; price?: number; bull?: boolean }>;
+      ctx.save();
+      ctx.font = "bold 10px ui-monospace, monospace";
+      ctx.textAlign = "center";
+      for (let i = Math.max(0, range.from); i <= Math.min(result.length - 1, range.to); i++) {
+        const item = result[i];
+        if (!item?.tag || item.price === undefined) continue;
+        const x = xAxis.convertToPixel(i);
+        const y = yAxis.convertToPixel(item.price) + (item.bull ? 14 : -14);
+        ctx.fillStyle = item.bull ? "#22c55e" : "#ef4444";
+        ctx.fillText(item.tag, x, y);
+      }
+      ctx.restore();
+      return false;
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_STC",
+    shortName: "STC",
+    series: "normal",
+    calcParams: [10],
+    figures: [{ key: "stc", title: "STC: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const cycle = Math.max(4, Number(indicator.calcParams[0] ?? 10));
+      const closes = dataList.map((d) => d.close);
+      const emaFast = calcEMA(closes, 23);
+      const emaSlow = calcEMA(closes, 50);
+      const macd = emaFast.map((v, i) => v - emaSlow[i]);
+      const k1: number[] = [];
+      let d1 = 50;
+      const k2: number[] = [];
+      let stc = 50;
+      return macd.map((m, i) => {
+        const w1 = macd.slice(Math.max(0, i - cycle + 1), i + 1);
+        const lo1 = Math.min(...w1);
+        const hi1 = Math.max(...w1);
+        const fk = hi1 > lo1 ? ((m - lo1) / (hi1 - lo1)) * 100 : 50;
+        k1.push(fk);
+        d1 = 0.5 * fk + 0.5 * d1;
+        k2.push(d1);
+        const w2 = k2.slice(Math.max(0, i - cycle + 1), i + 1);
+        const lo2 = Math.min(...w2);
+        const hi2 = Math.max(...w2);
+        const fkk = hi2 > lo2 ? ((d1 - lo2) / (hi2 - lo2)) * 100 : 50;
+        stc = 0.5 * fkk + 0.5 * stc;
+        return i < cycle ? {} : { stc: Number(stc.toFixed(2)) };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_CONNORS_RSI",
+    shortName: "CRSI",
+    series: "normal",
+    calcParams: [14],
+    figures: [{ key: "crsi", title: "CRSI: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const lookback = Math.max(10, Number(indicator.calcParams[0] ?? 14));
+      const closes = dataList.map((d) => d.close);
+      const rsi3 = calcRSIValues(closes, 3);
+      const streaks: number[] = [0];
+      const roc1: number[] = [0];
+      for (let i = 1; i < closes.length; i++) {
+        const prev = streaks[i - 1];
+        if (closes[i] > closes[i - 1]) streaks.push(prev > 0 ? prev + 1 : 1);
+        else if (closes[i] < closes[i - 1]) streaks.push(prev < 0 ? prev - 1 : -1);
+        else streaks.push(0);
+        roc1.push(closes[i - 1] > 0 ? (closes[i] - closes[i - 1]) / closes[i - 1] : 0);
+      }
+      const streakRsi = calcRSIValues(streaks, 2);
+      return dataList.map((_, i) => {
+        if (i < lookback || rsi3[i] === undefined || streakRsi[i] === undefined) return {};
+        const win = roc1.slice(Math.max(1, i - lookback + 1), i + 1);
+        const below = win.filter((x) => x < roc1[i]).length;
+        const pctRank = (below / win.length) * 100;
+        return { crsi: Number(((rsi3[i]! + streakRsi[i]! + pctRank) / 3).toFixed(2)) };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_COPPOCK",
+    shortName: "COPP",
+    series: "normal",
+    calcParams: [14],
+    figures: [{ key: "copp", title: "Coppock: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const len = Math.max(5, Number(indicator.calcParams[0] ?? 14));
+      const len2 = Math.max(3, Math.round(len * 0.78));
+      const rocSum = dataList.map((d, i) => {
+        if (i < len) return undefined;
+        const r1 = dataList[i - len].close > 0 ? ((d.close - dataList[i - len].close) / dataList[i - len].close) * 100 : 0;
+        const r2 = dataList[i - len2].close > 0 ? ((d.close - dataList[i - len2].close) / dataList[i - len2].close) * 100 : 0;
+        return r1 + r2;
+      });
+      const wma = calcWMA(rocSum, 10);
+      return wma.map((v) => (v === undefined ? {} : { copp: Number(v.toFixed(2)) }));
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_DPO",
+    shortName: "DPO",
+    series: "normal",
+    calcParams: [20],
+    figures: [{ key: "dpo", title: "DPO: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const n = Math.max(4, Math.round(Number(indicator.calcParams[0] ?? 20)));
+      const shift = Math.floor(n / 2) + 1;
+      const smas = calcSMA(dataList.map((d) => d.close), n);
+      return dataList.map((d, i) => {
+        const sma = i >= shift ? smas[i - shift] : undefined;
+        return sma === undefined ? {} : { dpo: d.close - sma };
+      });
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_EOM",
+    shortName: "EOM",
+    series: "normal",
+    calcParams: [14],
+    figures: [{ key: "eom", title: "EOM: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const len = Math.max(2, Number(indicator.calcParams[0] ?? 14));
+      const raw: Array<number | undefined> = dataList.map((d, i) => {
+        if (i === 0) return undefined;
+        const prev = dataList[i - 1];
+        const midMove = (d.high + d.low) / 2 - (prev.high + prev.low) / 2;
+        const hl = Math.max(1e-9, d.high - d.low);
+        const boxRatio = Math.max(1e-9, ((d.volume ?? 1) / 1e6) / hl);
+        return midMove / boxRatio;
+      });
+      const sm = calcSMA(raw.map((v) => v ?? 0), len);
+      return sm.map((v, i) => (i < len ? {} : { eom: v }));
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_ELDER_RAY",
+    shortName: "ERAY",
+    series: "normal",
+    calcParams: [13],
+    figures: [
+      { key: "bull", title: "Bull: ", type: "bar" },
+      { key: "bear", title: "Bear: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const len = Math.max(2, Number(indicator.calcParams[0] ?? 13));
+      const ema = calcEMA(dataList.map((d) => d.close), len);
+      return dataList.map((d, i) => (i < len ? {} : { bull: d.high - ema[i], bear: d.low - ema[i] }));
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_FORCE_INDEX",
+    shortName: "FI",
+    series: "normal",
+    calcParams: [13],
+    figures: [{ key: "fi", title: "Force: ", type: "line" }],
+    calc: (dataList, indicator) => {
+      const len = Math.max(2, Number(indicator.calcParams[0] ?? 13));
+      const raw = dataList.map((d, i) => (i === 0 ? 0 : (d.close - dataList[i - 1].close) * (d.volume ?? 0)));
+      const ema = calcEMA(raw, len);
+      return ema.map((fi, i) => (i < len ? {} : { fi }));
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_KVO",
+    shortName: "KVO",
+    series: "normal",
+    calcParams: [34],
+    figures: [
+      { key: "kvo", title: "KVO: ", type: "line" },
+      { key: "sig", title: "Sig: ", type: "line" },
+    ],
+    calc: (dataList, indicator) => {
+      const fastLen = Math.max(5, Number(indicator.calcParams[0] ?? 34));
+      const slowLen = Math.max(fastLen + 5, 55);
+      const vf: number[] = dataList.map((d, i) => {
+        if (i === 0) return 0;
+        const hlc = d.high + d.low + d.close;
+        const phlc = dataList[i - 1].high + dataList[i - 1].low + dataList[i - 1].close;
+        const trend = hlc >= phlc ? 1 : -1;
+        const dm = d.high - d.low;
+        return trend * (d.volume ?? 0) * Math.abs(dm > 0 ? 1 : 0.1);
+      });
+      const emaF = calcEMA(vf, fastLen);
+      const emaS = calcEMA(vf, slowLen);
+      const kvoSeries = emaF.map((f, i) => f - emaS[i]);
+      const sigSeries = calcEMA(kvoSeries, 13);
+      return dataList.map((_, i) => (i < fastLen ? {} : { kvo: kvoSeries[i], sig: sigSeries[i] }));
+    },
+  });
+
+  kc.registerIndicator({
+    name: "MX_FOOTPRINT",
+    shortName: "FP",
+    series: "normal",
+    calcParams: [5],
+    figures: [
+      { key: "buyVol", title: "Buy: ", type: "bar" },
+      { key: "delta", title: "Delta: ", type: "line" },
+    ],
+    calc: (dataList) =>
+      dataList.map((d) => {
+        const v = d.volume ?? 0;
+        const tbv =
+          typeof (d as { takerBuyBaseVolume?: unknown }).takerBuyBaseVolume === "number"
+            ? Number((d as { takerBuyBaseVolume?: number }).takerBuyBaseVolume)
+            : d.close >= d.open ? v * 0.62 : v * 0.38;
+        const sellV = Math.max(0, v - tbv);
+        return { buyVol: tbv, sellVol: sellV, delta: tbv - sellV };
+      }),
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as Array<{ buyVol?: number; sellVol?: number; delta?: number }>;
+      const dataList = chart.getDataList();
+      ctx.save();
+      for (let i = Math.max(0, range.from); i <= Math.min(rows.length - 1, range.to); i++) {
+        const r = rows[i];
+        const bar = dataList[i];
+        if (!r || !bar) continue;
+        const x = xAxis.convertToPixel(i);
+        const zeroY = yAxis.convertToPixel(0);
+        const topY = yAxis.convertToPixel(Math.max(r.buyVol ?? 0, r.delta ?? 0));
+        const h = Math.max(4, Math.abs(zeroY - topY));
+        const levels = 5;
+        const stepH = h / levels;
+        for (let lv = 0; lv < levels; lv++) {
+          const isUpper = lv < 3;
+          ctx.fillStyle = isUpper ? "rgba(34, 197, 94, 0.7)" : "rgba(239, 68, 68, 0.7)";
+          const w = isUpper ? Math.min(10, 4 + (r.buyVol ?? 0) > (r.sellVol ?? 0) ? 6 : 3) : 5;
+          ctx.fillRect(x - w / 2, topY + lv * stepH, w, Math.max(1.5, stepH - 1));
+        }
+      }
+      ctx.restore();
+      return false;
+    },
+  });
+
   // Comparison Symbol Overlay (% price change normalized on separate pane)
   kc.registerIndicator({
     name: "MX_COMPARE",
@@ -1717,13 +2352,21 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: true,
     needDefaultYAxisFigure: true,
-    createPointFigures: ({ coordinates, overlay }) => {
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
       if (coordinates.length < 2) return [];
       const [p1, p2] = coordinates;
       const lineStyle = (overlay.styles as { line?: { color?: string; size?: number } } | undefined)?.line;
       const color = lineStyle?.color || "#7c3aed";
       const borderSize = lineStyle?.size || 1;
-      const x = Math.min(p1.x, p2.x);
+      const extObj =
+        typeof overlay.extendData === "object" && overlay.extendData !== null
+          ? (overlay.extendData as { label?: string; extendLeft?: boolean; extendRight?: boolean; textAlign?: "start" | "center" | "end" })
+          : { label: typeof overlay.extendData === "string" ? overlay.extendData : "" };
+      const rawX1 = Math.min(p1.x, p2.x);
+      const rawX2 = Math.max(p1.x, p2.x);
+      const x = extObj.extendLeft ? 0 : rawX1;
+      const rightEdge = extObj.extendRight ? bounding.width : rawX2;
+      const width = Math.max(2, rightEdge - x);
       const y = Math.min(p1.y, p2.y);
       const figures: any[] = [
         {
@@ -1731,7 +2374,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           attrs: {
             x,
             y,
-            width: Math.max(2, Math.abs(p2.x - p1.x)),
+            width,
             height: Math.max(2, Math.abs(p2.y - p1.y)),
           },
           styles: {
@@ -1742,15 +2385,23 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           },
         },
       ];
-      const customLabel =
-        typeof overlay.extendData === "string" && overlay.extendData.trim()
-          ? overlay.extendData.trim()
-          : "";
+      const customLabel = (extObj.label || "").trim();
       if (customLabel) {
+        const labelX =
+          extObj.textAlign === "center"
+            ? x + width / 2
+            : extObj.textAlign === "end"
+            ? x + width - 6
+            : x + 6;
         figures.push({
           type: "text",
           ignoreEvent: true,
-          attrs: { x: x + 6, y: y + 6, text: customLabel },
+          attrs: {
+            x: labelX,
+            y: y + 6,
+            text: customLabel,
+            align: extObj.textAlign === "center" ? "center" : extObj.textAlign === "end" ? "right" : "left",
+          },
           styles: {
             style: "fill",
             color: "#ffffff",
@@ -1831,12 +2482,18 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
       const color = (overlay.styles as any)?.line?.color || "#3b82f6";
-      const labels = ["(A)", "(B)", "(C)"];
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData !== null ? (overlay.extendData as { degree?: string }) : {};
+      const degree = extObj.degree || "";
+      const isMicro = degree.includes("Micro") || degree.includes("Minuette") || degree.includes("Subminuette") || degree.includes("Miniscule");
+      const isSuper = degree.includes("Grand") || degree.includes("Super") || degree.includes("Millennium");
+      const rawLabels = ["A", "B", "C"];
       const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
       coordinates.forEach((c, idx) => {
+        const sym = rawLabels[idx] ?? `${idx + 1}`;
+        const tag = isSuper ? `[((${sym}))]` : isMicro ? sym.toLowerCase() : `(${sym})`;
         figures.push({
           type: "text",
-          attrs: { x: c.x - 6, y: c.y - 12, text: labels[idx] ?? `(${idx + 1})` },
+          attrs: { x: c.x - 6, y: c.y - 12, text: tag },
           styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
         });
       });
@@ -1853,12 +2510,18 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
       const color = (overlay.styles as any)?.line?.color || "#a855f7";
-      const labels = ["(W)", "(X)", "(Y)", "(Z)"];
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData !== null ? (overlay.extendData as { degree?: string }) : {};
+      const degree = extObj.degree || "";
+      const isMicro = degree.includes("Micro") || degree.includes("Minuette") || degree.includes("Subminuette") || degree.includes("Miniscule");
+      const isSuper = degree.includes("Grand") || degree.includes("Super") || degree.includes("Millennium");
+      const rawLabels = ["W", "X", "Y", "Z"];
       const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
       coordinates.forEach((c, idx) => {
+        const sym = rawLabels[idx] ?? "";
+        const tag = sym ? (isSuper ? `[((${sym}))]` : isMicro ? sym.toLowerCase() : `(${sym})`) : "";
         figures.push({
           type: "text",
-          attrs: { x: c.x - 6, y: c.y - 12, text: labels[idx] ?? "" },
+          attrs: { x: c.x - 6, y: c.y - 12, text: tag },
           styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
         });
       });
@@ -2114,15 +2777,15 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
   kc.registerOverlay({
     name: "mxTextBadge",
     totalStep: 2,
-    needDefaultPointFigure: false,
+    needDefaultPointFigure: true,
     needDefaultXAxisFigure: false,
     needDefaultYAxisFigure: false,
     createPointFigures: ({ coordinates, overlay }) => {
-      if (coordinates.length < 1 || !overlay.extendData) return [];
+      if (coordinates.length < 1) return [];
       const lineStyle = (overlay.styles as { line?: { color?: string } } | undefined)?.line;
       const color = lineStyle?.color || "#7c3aed";
-      const text = String(overlay.extendData).trim();
-      if (!text) return [];
+      const raw = typeof overlay.extendData === "string" ? overlay.extendData : "";
+      const text = raw.trim() || "Note";
       return [
         {
           type: "text",
@@ -2141,6 +2804,298 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           },
         },
       ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxCallout",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const p1 = coordinates[0];
+      const p2 = coordinates[1] ?? { x: p1.x + 28, y: p1.y - 28 };
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const text =
+        (typeof overlay.extendData === "string" && overlay.extendData.trim()) || "Callout";
+      return [
+        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size: 1.5 } },
+        { type: "circle", attrs: { x: p1.x, y: p1.y, r: 3 }, styles: { style: "fill", color } },
+        {
+          type: "text",
+          attrs: { x: p2.x, y: p2.y - 8, text },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 11,
+            backgroundColor: color,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 3,
+            paddingBottom: 3,
+            borderRadius: 4,
+          },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxInfoLine",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const v1 = overlay.points[0]?.value ?? 0;
+      const v2 = overlay.points[1]?.value ?? 0;
+      const diff = v2 - v1;
+      const pct = v1 !== 0 ? (diff / Math.abs(v1)) * 100 : 0;
+      const angle = ((Math.atan2(-(p2.y - p1.y), p2.x - p1.x) * 180) / Math.PI).toFixed(1);
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      const tag = `${diff >= 0 ? "+" : ""}${diff.toPrecision(4)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%) · ${angle}°`;
+      return [
+        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size: 1.5 } },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: midX, y: midY - 10, text: tag, align: "center" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            backgroundColor: color,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 3,
+          },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxRegressionChannel",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const color = (overlay.styles as any)?.line?.color || "#06b6d4";
+      const band = Math.max(18, Math.abs(p2.y - p1.y) * 0.35);
+      return [
+        {
+          type: "polygon",
+          attrs: {
+            coordinates: [
+              { x: p1.x, y: p1.y - band },
+              { x: p2.x, y: p2.y - band },
+              { x: p2.x, y: p2.y + band },
+              { x: p1.x, y: p1.y + band },
+            ],
+          },
+          styles: { style: "fill", color: `${color}1f` },
+        },
+        { type: "line", attrs: { coordinates: [{ x: p1.x, y: p1.y - band }, { x: p2.x, y: p2.y - band }] }, styles: { color, size: 1 } },
+        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size: 1.5, style: "dashed" } },
+        { type: "line", attrs: { coordinates: [{ x: p1.x, y: p1.y + band }, { x: p2.x, y: p2.y + band }] }, styles: { color, size: 1 } },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxDisjointChannel",
+    totalStep: 4,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#a855f7";
+      if (coordinates.length === 2) {
+        return [{ type: "line", attrs: { coordinates }, styles: { color, size: 1.5 } }];
+      }
+      const [p0, p1, p2] = coordinates;
+      const dx = p1.x - p0.x;
+      const p3 = coordinates[3] ?? { x: p2.x + dx, y: p2.y + (p1.y - p0.y) * 0.6 };
+      return [
+        {
+          type: "polygon",
+          attrs: { coordinates: [p0, p1, p3, p2] },
+          styles: { style: "fill", color: `${color}1c` },
+        },
+        { type: "line", attrs: { coordinates: [p0, p1] }, styles: { color, size: 1.5 } },
+        { type: "line", attrs: { coordinates: [p2, p3] }, styles: { color, size: 1.5 } },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxEllipse",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const cx = (p1.x + p2.x) / 2;
+      const cy = (p1.y + p2.y) / 2;
+      const rx = Math.max(6, Math.abs(p2.x - p1.x) / 2);
+      const ry = Math.max(6, Math.abs(p2.y - p1.y) / 2);
+      const pts: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i <= 36; i++) {
+        const th = (i / 36) * Math.PI * 2;
+        pts.push({ x: cx + Math.cos(th) * rx, y: cy + Math.sin(th) * ry });
+      }
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      return [
+        {
+          type: "polygon",
+          attrs: { coordinates: pts },
+          styles: { style: "stroke_fill", color: `${color}22`, borderColor: color, borderSize: 1.5 },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxArc",
+    totalStep: 4,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#f59e0b";
+      if (coordinates.length === 2) {
+        return [{ type: "line", attrs: { coordinates }, styles: { color, size: 1.5, style: "dashed" } }];
+      }
+      const [p0, p1, p2] = coordinates;
+      const pts: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i <= 24; i++) {
+        const t = i / 24;
+        const inv = 1 - t;
+        pts.push({
+          x: inv * inv * p0.x + 2 * inv * t * p2.x + t * t * p1.x,
+          y: inv * inv * p0.y + 2 * inv * t * p2.y + t * t * p1.y,
+        });
+      }
+      return [{ type: "line", attrs: { coordinates: pts }, styles: { color, size: 2 } }];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxABCD",
+    totalStep: 5,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#06b6d4";
+      const labels = ["A", "B", "C", "D"];
+      const figs: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
+      coordinates.forEach((c, idx) => {
+        figs.push({
+          type: "text",
+          attrs: { x: c.x - 4, y: c.y - 12, text: labels[idx] ?? "" },
+          styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
+        });
+      });
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxHeadShoulders",
+    totalStep: 7,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#ef4444";
+      const labels = ["Base", "LS", "NL1", "Head", "NL2", "RS"];
+      const figs: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
+      if (coordinates.length >= 5) {
+        figs.push({
+          type: "line",
+          attrs: { coordinates: [coordinates[2], coordinates[4]] },
+          styles: { color: "#f59e0b", size: 1.5, style: "dashed" },
+        });
+      }
+      coordinates.forEach((c, idx) => {
+        if (!labels[idx]) return;
+        figs.push({
+          type: "text",
+          attrs: { x: c.x, y: c.y - 12, text: labels[idx], align: "center" },
+          styles: { style: "fill", color, size: 10, backgroundColor: "transparent" },
+        });
+      });
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxHighlighter",
+    totalStep: 2,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#f59e0b";
+      return [
+        {
+          type: "line",
+          attrs: { coordinates },
+          styles: { color: `${color}66`, size: 12 },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxGhostFeed",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const steps = 8;
+      const dx = (p2.x - p1.x) / steps;
+      const dy = p2.y - p1.y;
+      const color = (overlay.styles as any)?.line?.color || "#a855f7";
+      const figs: any[] = [];
+      for (let i = 0; i < steps; i++) {
+        const wave = Math.sin(i * 1.15) * 0.22;
+        const t0 = i / steps;
+        const t1 = (i + 1) / steps;
+        const x = p1.x + dx * i;
+        const y0 = p1.y + dy * t0 + dy * wave * 0.25;
+        const y1 = p1.y + dy * t1;
+        const top = Math.min(y0, y1);
+        const h = Math.max(4, Math.abs(y1 - y0));
+        figs.push({
+          type: "rect",
+          attrs: { x, y: top, width: Math.max(3, Math.abs(dx) * 0.6), height: h },
+          styles: { style: "stroke_fill", color: `${color}38`, borderColor: color, borderSize: 1 },
+        });
+      }
+      return figs;
     },
   });
 
@@ -2284,21 +3239,21 @@ export function resolveIndicatorRegistration(defId: string): {
     kama: "MX_KAMA",
     mcginley: "MX_MCGINLEY",
     "vol-stop": "MX_VOL_STOP",
-    zigzag: "MX_KEY_LEVELS",
+    zigzag: "MX_ZIGZAG",
     "auto-fib": "MX_AUTO_FIB",
-    "chart-patterns": "MX_KEY_LEVELS",
+    "chart-patterns": "MX_CHART_PATTERNS",
     vortex: "MX_VORTEX",
     fisher: "MX_FISHER",
-    stc: "MX_STOCHRSI",
-    "connors-rsi": "MX_RSI",
-    coppock: "MX_SIMPLE_OSC",
-    dpo: "MX_SIMPLE_OSC",
+    stc: "MX_STC",
+    "connors-rsi": "MX_CONNORS_RSI",
+    coppock: "MX_COPPOCK",
+    dpo: "MX_DPO",
     choppiness: "MX_CHOPPINESS",
-    "force-index": "MX_DELTA",
-    eom: "MX_SIMPLE_OSC",
-    kvo: "MX_CMF",
-    "elder-ray": "MX_SIMPLE_OSC",
-    footprint: "MX_DELTA",
+    "force-index": "MX_FORCE_INDEX",
+    eom: "MX_EOM",
+    kvo: "MX_KVO",
+    "elder-ray": "MX_ELDER_RAY",
+    footprint: "MX_FOOTPRINT",
     "tpo-profile": "MX_TPO",
   };
   return { kcName: map[defId] ?? "MA", calcParams: [] };
@@ -2321,9 +3276,10 @@ export function resolveCalcParams(
   if (defId === "obv") {
     return [Math.max(1, Number(paramsMap?.maPeriod ?? rawNumericParams[0] ?? 30))];
   }
-  if (defId === "volume-profile") {
+  if (defId === "volume-profile" || defId === "vrp") {
     const period = Math.max(5, Number(paramsMap?.period ?? rawNumericParams[0] ?? 50));
-    return [period, 24];
+    const bins = Math.max(6, Math.min(120, Number(paramsMap?.bins ?? rawNumericParams[1] ?? 24)));
+    return [period, bins];
   }
   return rawNumericParams;
 }

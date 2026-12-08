@@ -680,3 +680,101 @@ async def test_alert_webhook_blocks_private_hosts(auth_override):
         )
     assert r_http.status_code == 400
     assert r_local.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_market_ms_timestamps_1y_ttl_and_quote_one(monkeypatch):
+    market._cache.clear()
+    monkeypatch.setattr(market, "_yahoo_get", _fake_chart({"regularMarketPrice": 215.5, "chartPreviousClose": 210.0}))
+    assert market.cache_ttl("1Y") == 300
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_raw = await client.get("/api/v1/market/ohlcv?symbol=AAPL&interval=1h&asset_class=us")
+        r_yr = await client.get("/api/v1/market/ohlcv?symbol=AAPL&interval=1Y&asset_class=us")
+        r_q1 = await client.get("/api/v1/market/quote-one?symbol=PLTR")
+    assert r_raw.status_code == 200
+    assert r_yr.status_code == 200
+    assert r_q1.status_code == 200
+    # All timestamps normalized to epoch milliseconds (> 1e12)
+    assert r_raw.json()["candles"][0]["timestamp"] > 1_000_000_000_000
+    assert r_yr.json()["candles"][0]["timestamp"] > 1_000_000_000_000
+    q1 = r_q1.json()
+    assert q1["symbol"] == "PLTR"
+    assert q1["price"] == 215.5
+
+
+@pytest.mark.asyncio
+async def test_market_calendar_endpoint(monkeypatch):
+    market._cache.clear()
+    sample_events = [
+        {"title": "US CPI y/y", "country": "USD", "date": "2026-12-10T13:30:00-05:00", "impact": "High", "forecast": "2.9%", "previous": "2.8%"},
+        {"title": "Small Bond Auction", "country": "USD", "date": "2026-12-10T11:00:00-05:00", "impact": "Low"},
+    ]
+
+    class _CalResp:
+        status_code = 200
+        def json(self):
+            return sample_events
+
+    class _CalClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def get(self, *args, **kwargs):
+            return _CalResp()
+
+    monkeypatch.setattr(market.httpx, "AsyncClient", _CalClient)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.get("/api/v1/market/calendar")
+    assert resp.status_code == 200
+    evs = resp.json()["events"]
+    assert len(evs) == 2
+    assert evs[0]["titleEn"] == "US CPI y/y"
+    assert evs[0]["impact"] == "high"
+    assert evs[0]["dateMs"] > 1_000_000_000_000
+
+
+def test_python_script_runner_phase4_parity():
+    from script_runner import execute_mersadscript
+
+    candles = [
+        {"timestamp": (i + 1) * 60000, "open": 100.0 + i, "high": 102.0 + i, "low": 99.0 + i, "close": 101.0 + i * 2, "volume": 1000.0}
+        for i in range(12)
+    ]
+    code = """
+indicator "Runner Parity" overlay
+let v = 0
+if close >= 115 then
+  v = 2
+elif close >= 107 then
+  v = 1
+else
+  v = 0
+end
+let mid = (high + low) / 2
+let h = hma(close, 4)
+draw v name "Regime" color blue width 2
+draw mid name "Mid" color green width 1
+draw h name "HMA" color orange width 1
+"""
+    res = execute_mersadscript(code, candles, {})
+    assert [s["name"] for s in res["series"]] == ["Regime", "Mid", "HMA"]
+    # Bar 0 close=101 -> 0; Bar 3 close=107 -> 1; Bar 7 close=115 -> 2
+    assert res["series"][0]["values"][0] == 0.0
+    assert res["series"][0]["values"][3] == 1.0
+    assert res["series"][0]["values"][7] == 2.0
+    assert res["series"][1]["values"][0] == pytest.approx((102.0 + 99.0) / 2.0)
+
+    ar_code = """
+مؤشر "عربي" overlay
+متغير s = sma(close, 2)
+اذا ليس خطا و close > close[1] ثم
+  وسم تحت "▲" لون green
+نهاية
+ارسم s اسم "المتوسط" لون blue سمك 2
+"""
+    ar_res = execute_mersadscript(ar_code, candles, {})
+    assert len(ar_res["series"]) == 1
+    assert len(ar_res["markers"]) >= 1

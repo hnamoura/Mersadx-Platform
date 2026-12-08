@@ -114,44 +114,130 @@ export default function AIPage() {
     };
   }, [symbol, timeframe]);
 
+  const executeAnalyzeRequest = React.useCallback(
+    async (rawKlines: Kline[], chosenSchool: string, toastPrefix?: string) => {
+      setErrorMsg(null);
+      if (!configured || !supabase) {
+        setErrorMsg(
+          tx(
+            "مصادقة Supabase غير مضبوطة في متغيرات البيئة.",
+            "Supabase authentication is not configured."
+          )
+        );
+        return;
+      }
+
+      const { data: session } = await supabase.auth.getSession();
+      const token = session?.session?.access_token;
+      if (!token) {
+        setAuthModalOpen(true);
+        add({
+          title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
+          description: tx(
+            "سجّل الدخول لتشغيل تحليل الذكاء الاصطناعي المباشر.",
+            "Please sign in to run live AI chart analysis."
+          ),
+          type: "warning",
+        });
+        return;
+      }
+
+      setLoading(true);
+      setAIAnalysisLoading(true);
+      try {
+        const candles = rawKlines.map((k) => ({
+          timestamp: k.openTime,
+          open: k.open,
+          high: k.high,
+          low: k.low,
+          close: k.close,
+          volume: k.volume,
+        }));
+
+        const apiResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            symbol,
+            timeframe,
+            school: chosenSchool,
+            locale,
+            candles,
+          }),
+        });
+
+        if (!apiResp.ok) {
+          const errData = await apiResp.json().catch(() => ({}));
+          throw new Error(errData.detail || `API error (${apiResp.status})`);
+        }
+
+        const data = await apiResp.json();
+        setQuotaRemaining(data.quota_remaining ?? null);
+        setAIAnalysis(
+          (data.zones ?? []).map((z: any) => ({
+            type: z.type,
+            label: z.label,
+            price_high: z.price_high,
+            price_low: z.price_low,
+            time_start: z.time_start,
+            time_end: z.time_end,
+            color: z.color,
+          })),
+          data.bias,
+          data.summary_ar,
+          data.summary_en
+        );
+        add({
+          title: tx("اكتمل التحليل", "Analysis Complete"),
+          description: toastPrefix ? `${toastPrefix} · ${data.bias}` : `${symbol} · ${data.bias}`,
+          type: "success",
+          duration: 3000,
+        });
+        void refreshProfile();
+        void refreshAIHistory();
+      } catch (err: any) {
+        const msg = err?.message || tx("فشل تحليل الذكاء الاصطناعي", "AI analysis failed");
+        setErrorMsg(msg);
+        add({
+          title: tx("فشل التحليل", "Analysis Failed"),
+          description: msg,
+          type: "error",
+          duration: 5000,
+        });
+      } finally {
+        setLoading(false);
+        setAIAnalysisLoading(false);
+      }
+    },
+    [
+      symbol,
+      timeframe,
+      locale,
+      tx,
+      configured,
+      supabase,
+      setAIAnalysis,
+      setAIAnalysisLoading,
+      setAuthModalOpen,
+      add,
+      refreshProfile,
+      refreshAIHistory,
+    ]
+  );
+
   const computeZoneFromRange = React.useCallback(
-    (range: [number, number], chosenSchool = school) => {
+    async (range: [number, number], chosenSchool = school) => {
       if (demoCandles.length < 10) return;
       const i0 = Math.max(0, Math.min(range[0], range[1]));
       const i1 = Math.min(demoCandles.length - 1, Math.max(range[0], range[1]));
-      const slice = demoCandles.slice(i0, Math.max(i0 + 4, i1 + 1));
-      const hi = Math.max(...slice.map((k) => k.high));
-      const lo = Math.min(...slice.map((k) => k.low));
-      const mid = lo + (hi - lo) * 0.5;
-      const bull = slice[slice.length - 1].close >= slice[0].open;
-      const t0 = slice[0].openTime;
-      const t1 = slice[slice.length - 1].openTime;
-
-      const zones =
-        chosenSchool === "smc" || chosenSchool === "ict"
-          ? [
-              { type: "OB", label: bull ? "Bullish Order Block" : "Bearish Order Block", price_low: lo, price_high: lo + (hi - lo) * 0.25, time_start: t0, time_end: t1, color: "#22c55e" },
-              { type: "FVG", label: "Fair Value Gap", price_low: mid - (hi - lo) * 0.12, price_high: mid + (hi - lo) * 0.12, time_start: t0, time_end: t1, color: "#7c3aed" },
-              { type: "LIQ", label: "Buy-Side Liquidity Sweep", price_low: hi - (hi - lo) * 0.15, price_high: hi, time_start: t0, time_end: t1, color: "#f59e0b" },
-            ]
-          : chosenSchool === "fibonacci"
-          ? [
-              { type: "FIB 0.618", label: "Golden Pocket 0.618", price_low: hi - (hi - lo) * 0.65, price_high: hi - (hi - lo) * 0.618, time_start: t0, time_end: t1, color: "#f59e0b" },
-              { type: "FIB 0.5", label: "Equilibrium 0.50", price_low: mid, price_high: mid + (hi - lo) * 0.03, time_start: t0, time_end: t1, color: "#3b82f6" },
-            ]
-          : [
-              { type: "RES", label: "Key Zone Resistance", price_low: hi - (hi - lo) * 0.1, price_high: hi, time_start: t0, time_end: t1, color: "#ef4444" },
-              { type: "SUP", label: "Key Zone Support", price_low: lo, price_high: lo + (hi - lo) * 0.1, time_start: t0, time_end: t1, color: "#22c55e" },
-            ];
-
-      setAIAnalysis(
-        zones,
-        bull ? "bullish" : "bearish",
-        `تحليل تفاعلي على المنطقة المحددة (${slice.length} شمعة، مدرسة ${chosenSchool.toUpperCase()}): النطاق من ${lo.toFixed(2)} إلى ${hi.toFixed(2)} مع تمركز السيولة والهيكل السعري.`,
-        `Interactive Zone Read (${slice.length} bars, ${chosenSchool.toUpperCase()}): Range ${lo.toFixed(2)} – ${hi.toFixed(2)} highlighting structural imbalance & liquidity zones.`
-      );
+      const startIdx = i1 - i0 + 1 < 15 ? Math.max(0, i1 - 19) : i0;
+      const slice = demoCandles.slice(startIdx, Math.max(startIdx + 15, i1 + 1));
+      await executeAnalyzeRequest(slice, chosenSchool, `${symbol} (${slice.length} bars)`);
     },
-    [demoCandles, school, setAIAnalysis]
+    [demoCandles, school, symbol, executeAnalyzeRequest]
   );
 
   const runQuickQA = async (question: "trend" | "sr" | "momentum") => {
@@ -222,117 +308,14 @@ export default function AIPage() {
   const biasColor = biasColors[aiBias] ?? "#f59e0b";
 
   const runAnalysis = React.useCallback(async () => {
-    setErrorMsg(null);
-    if (!configured || !supabase) {
-      setErrorMsg(
-        tx(
-          "مصادقة Supabase غير مضبوطة في متغيرات البيئة.",
-          "Supabase authentication is not configured."
-        )
-      );
-      return;
-    }
-
-    const { data: session } = await supabase.auth.getSession();
-    const token = session?.session?.access_token;
-    if (!token) {
-      setAuthModalOpen(true);
-      add({
-        title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
-        description: tx(
-          "سجّل الدخول لتشغيل تحليل الذكاء الاصطناعي المباشر.",
-          "Please sign in to run live AI chart analysis."
-        ),
-        type: "warning",
-      });
-      return;
-    }
-
-    setLoading(true);
-    setAIAnalysisLoading(true);
     try {
       const rawKlines = await fetchKlines(symbol, timeframe, 120);
-      const candles = rawKlines.map((k) => ({
-        timestamp: k.openTime,
-        open: k.open,
-        high: k.high,
-        low: k.low,
-        close: k.close,
-        volume: k.volume,
-      }));
-
-      const apiResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          symbol,
-          timeframe,
-          school,
-          locale,
-          candles,
-        }),
-      });
-
-      if (!apiResp.ok) {
-        const errData = await apiResp.json().catch(() => ({}));
-        throw new Error(errData.detail || `API error (${apiResp.status})`);
-      }
-
-      const data = await apiResp.json();
-      setQuotaRemaining(data.quota_remaining ?? null);
-      setAIAnalysis(
-        (data.zones ?? []).map((z: any) => ({
-          type: z.type,
-          label: z.label,
-          price_high: z.price_high,
-          price_low: z.price_low,
-          time_start: z.time_start,
-          time_end: z.time_end,
-          color: z.color,
-        })),
-        data.bias,
-        data.summary_ar,
-        data.summary_en
-      );
-      add({
-        title: tx("اكتمل التحليل", "Analysis Complete"),
-        description: `${symbol} · ${data.bias}`,
-        type: "success",
-        duration: 3000,
-      });
-      void refreshProfile();
-      void refreshAIHistory();
+      await executeAnalyzeRequest(rawKlines, school);
     } catch (err: any) {
-      const msg = err?.message || tx("فشل تحليل الذكاء الاصطناعي", "AI analysis failed");
+      const msg = err?.message || tx("فشل جلب بيانات الشموع للتحليل", "Failed to load candles for analysis");
       setErrorMsg(msg);
-      add({
-        title: tx("فشل التحليل", "Analysis Failed"),
-        description: msg,
-        type: "error",
-        duration: 5000,
-      });
-    } finally {
-      setLoading(false);
-      setAIAnalysisLoading(false);
     }
-  }, [
-    symbol,
-    timeframe,
-    school,
-    locale,
-    tx,
-    configured,
-    supabase,
-    setAIAnalysis,
-    setAIAnalysisLoading,
-    setAuthModalOpen,
-    add,
-    refreshProfile,
-    refreshAIHistory,
-  ]);
+  }, [symbol, timeframe, school, executeAnalyzeRequest, tx]);
 
   const summary = locale === "ar" ? aiSummaryAr || aiSummaryEn : aiSummaryEn || aiSummaryAr;
 
@@ -448,7 +431,7 @@ export default function AIPage() {
                   if (demoCandles.length >= 25) {
                     const rng: [number, number] = [demoCandles.length - 28, demoCandles.length - 5];
                     setSelectedRange(rng);
-                    computeZoneFromRange(rng, school);
+                    void computeZoneFromRange(rng, school);
                   }
                 }}
                 className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs font-medium hover:border-accent"
@@ -486,7 +469,7 @@ export default function AIPage() {
             }}
             onMouseUp={() => {
               if (dragMode && selectedRange) {
-                computeZoneFromRange(selectedRange, school);
+                void computeZoneFromRange(selectedRange, school);
               }
               setDragStartIdx(null);
             }}

@@ -56,6 +56,7 @@ export interface EvalResult {
   series: SeriesResult[];
   markers: MarkerResult[];
   alerts: AlertResult[];
+  logs?: string[];
   strategy?: StrategyReport;
 }
 
@@ -277,7 +278,52 @@ function roc(values: (number | null)[], len = 12): (number | null)[] {
 }
 
 const TA_FUNCS: Record<string, (...args: any[]) => any> = {
-  sma, ema, wma, hma, change, roc, rsi, atr, stdev, highest, lowest, crossup, crossdown,
+  sma,
+  ema,
+  wma,
+  hma,
+  rsi,
+  stdev,
+  change,
+  roc,
+  highest,
+  lowest,
+  crossup,
+  crossdown,
+  abs: (v: any) => (Array.isArray(v) ? v.map((x) => (x === null ? null : Math.abs(x))) : Math.abs(Number(v ?? 0))),
+  min: (a: any, b: any) => {
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const la = Array.isArray(a) ? a : [a];
+      const lb = Array.isArray(b) ? b : [b];
+      const n = Math.max(la.length, lb.length);
+      return Array.from({ length: n }, (_, i) => {
+        const va = Array.isArray(a) ? la[i] : la[0];
+        const vb = Array.isArray(b) ? lb[i] : lb[0];
+        return va === null || vb === null ? null : Math.min(va, vb);
+      });
+    }
+    return Math.min(Number(a ?? 0), Number(b ?? 0));
+  },
+  max: (a: any, b: any) => {
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const la = Array.isArray(a) ? a : [a];
+      const lb = Array.isArray(b) ? b : [b];
+      const n = Math.max(la.length, lb.length);
+      return Array.from({ length: n }, (_, i) => {
+        const va = Array.isArray(a) ? la[i] : la[0];
+        const vb = Array.isArray(b) ? lb[i] : lb[0];
+        return va === null || vb === null ? null : Math.max(va, vb);
+      });
+    }
+    return Math.max(Number(a ?? 0), Number(b ?? 0));
+  },
+  sqrt: (v: any) => (Array.isArray(v) ? v.map((x) => (x === null || x < 0 ? null : Math.sqrt(x))) : Math.sqrt(Math.max(0, Number(v ?? 0)))),
+  round: (v: any) => (Array.isArray(v) ? v.map((x) => (x === null ? null : Math.round(x))) : Math.round(Number(v ?? 0))),
+  nz: (v: any, fallback: any = 0) => {
+    const fb = Number(fallback ?? 0);
+    return Array.isArray(v) ? v.map((x) => (x === null || x === undefined || Number.isNaN(x) ? fb : x)) : (v === null || v === undefined ? fb : v);
+  },
+  na: (v: any) => (Array.isArray(v) ? v.map((x) => x === null || x === undefined || Number.isNaN(x)) : v === null || v === undefined),
 };
 
 const BUILTIN_SERIES_MAP: Record<string, (candles: Candle[]) => (number | null)[]> = {
@@ -305,20 +351,50 @@ function evalExpr(expr: Expr, ctx: EvalCtx): string | number | boolean | (number
     if (input !== undefined) return typeof input === "number" ? input : Number(input);
     throw new Error(`Unknown identifier: ${expr.name}`);
   }
+  if (expr.kind === "unary") {
+    const v = evalExpr(expr.operand, ctx);
+    if (expr.op === "-") {
+      return Array.isArray(v) ? v.map((x) => (x === null ? null : -Number(x))) : -Number(v ?? 0);
+    }
+    return Array.isArray(v) ? v.map((x) => !Boolean(x)) : !Boolean(v);
+  }
+  if (expr.kind === "ternary") {
+    const c = evalExpr(expr.condition, ctx);
+    const t = evalExpr(expr.thenExpr, ctx);
+    const e = evalExpr(expr.elseExpr, ctx);
+    if (Array.isArray(c) || Array.isArray(t) || Array.isArray(e)) {
+      const n = ctx.candles.length;
+      return Array.from({ length: n }, (_, i) => {
+        const cv = Array.isArray(c) ? Boolean(c[i]) : Boolean(c);
+        const tv = Array.isArray(t) ? t[i] : t;
+        const ev = Array.isArray(e) ? e[i] : e;
+        return cv ? tv : ev;
+      }) as (number | null)[];
+    }
+    return Boolean(c) ? t : e;
+  }
+  if (expr.kind === "index") {
+    const targetVal = evalExpr(expr.target, ctx);
+    const offRaw = evalExpr(expr.offset, ctx);
+    const off = Math.max(0, Math.round(Number(Array.isArray(offRaw) ? offRaw[offRaw.length - 1] : offRaw) || 0));
+    if (!Array.isArray(targetVal)) return targetVal;
+    return targetVal.map((_, i) => (i - off >= 0 ? targetVal[i - off] : null)) as (number | null)[];
+  }
   if (expr.kind === "call") {
-    if (expr.callee === "atr") {
+    const cleanCallee = expr.callee.replace(/^(ta|math)\./, "");
+    if (cleanCallee === "atr") {
       const lenArg = evalExpr(expr.args[0], ctx);
       const len = typeof lenArg === "number" ? lenArg : 14;
       return atr(ctx.candles, len);
     }
-    if (expr.callee === "symbol") {
+    if (cleanCallee === "symbol") {
       return ctx.symbol ?? "BTCUSDT";
     }
-    if (expr.callee === "symbol_has") {
+    if (cleanCallee === "symbol_has") {
       const needle = String(evalExpr(expr.args[0], ctx) ?? "").toUpperCase();
       return (ctx.symbol ?? "").toUpperCase().includes(needle);
     }
-    if (expr.callee === "moon_phase") {
+    if (cleanCallee === "moon_phase") {
       const SYNODIC = 2551442.896;
       const EPOCH_NEW = 947182440;
       return ctx.candles.map((c) => {
@@ -327,7 +403,7 @@ function evalExpr(expr: Expr, ctx: EvalCtx): string | number | boolean | (number
         return Number((p < 0 ? p + 1 : p).toFixed(4));
       });
     }
-    if (expr.callee === "other") {
+    if (cleanCallee === "other") {
       const rawSym = String(evalExpr(expr.args[0], ctx) ?? "").toUpperCase();
       const field = String(evalExpr(expr.args[1] ?? { kind: "literal", value: "close" }, ctx) ?? "close") as "open" | "high" | "low" | "close" | "volume";
       const src = ctx.otherCandles?.[rawSym];
@@ -337,7 +413,7 @@ function evalExpr(expr: Expr, ctx: EvalCtx): string | number | boolean | (number
         return match ? (match[field] ?? match.close) : null;
       });
     }
-    const userFn = ctx.userFns.get(expr.callee);
+    const userFn = ctx.userFns.get(cleanCallee) ?? ctx.userFns.get(expr.callee);
     if (userFn) {
       if (ctx.callDepth >= 16) throw new Error("Max function recursion depth exceeded");
       const argVals = expr.args.map((a) => evalExpr(a, ctx));
@@ -358,15 +434,25 @@ function evalExpr(expr: Expr, ctx: EvalCtx): string | number | boolean | (number
         ctx.seriesCache = prevSeries;
       }
     }
-    const fn = TA_FUNCS[expr.callee];
+    const fn = TA_FUNCS[cleanCallee];
     if (!fn) throw new Error(`Unknown function: ${expr.callee}`);
     const args = expr.args.map(a => evalExpr(a, ctx));
     return fn(...args);
   }
   if (expr.kind === "binary") {
+    if (expr.op === "=" && expr.left.kind === "ident") {
+      const rhs = evalExpr(expr.right, ctx);
+      if (Array.isArray(rhs)) {
+        ctx.scalars.delete(expr.left.name);
+        ctx.seriesCache.set(expr.left.name, rhs as (number | null)[]);
+      } else if (rhs !== null) {
+        ctx.seriesCache.delete(expr.left.name);
+        ctx.scalars.set(expr.left.name, rhs);
+      }
+      return rhs;
+    }
     const left = evalExpr(expr.left, ctx);
     const right = evalExpr(expr.right, ctx);
-    if (expr.op === "=") return left;
     if (Array.isArray(left) || Array.isArray(right)) {
       return evalVectorBinary(expr.op, left, right);
     }
@@ -487,7 +573,11 @@ export function evaluate(
       }
       if (stmt.kind === "draw") {
         const values = evalExpr(stmt.expr, ctx);
-        const arr = (Array.isArray(values) ? values : [values]) as (number | null)[];
+        const arr = (
+          Array.isArray(values)
+            ? values
+            : candles.map(() => (typeof values === "number" ? values : values === true ? 1 : values === false ? 0 : null))
+        ) as (number | null)[];
         series.push({
           name: stmt.name,
           color: resolveColor(stmt.color, ctx.colorIndex++),
@@ -544,6 +634,30 @@ export function evaluate(
           const signal = executeStatements(stmt.body, nextMask);
           if (signal) return signal;
         }
+        if (stmt.elseBody && stmt.elseBody.length > 0) {
+          const elseMask = Array.from({ length: candles.length }, (_, i) => {
+            const cur = condIsArr ? Boolean(cond[i]) : Boolean(cond);
+            return activeMask ? Boolean(activeMask[i] && !cur) : !cur;
+          });
+          if (elseMask.some(Boolean)) {
+            const signal = executeStatements(stmt.elseBody, elseMask);
+            if (signal) return signal;
+          }
+        }
+      } else if (stmt.kind === "for") {
+        const startRaw = evalExpr(stmt.startExpr, ctx);
+        const endRaw = evalExpr(stmt.endExpr, ctx);
+        const sIdx = Math.round(Number(Array.isArray(startRaw) ? startRaw[startRaw.length - 1] : startRaw) || 0);
+        const eIdx = Math.round(Number(Array.isArray(endRaw) ? endRaw[endRaw.length - 1] : endRaw) || 0);
+        const step = eIdx >= sIdx ? 1 : -1;
+        let guard = 0;
+        for (let k = sIdx; step > 0 ? k <= eIdx : k >= eIdx; k += step) {
+          if (++guard > MAX_WHILE_ITERATIONS) break;
+          ctx.scalars.set(stmt.varName, k);
+          const signal = executeStatements(stmt.body, activeMask);
+          if (signal?.kind === "return") return signal;
+          if (signal === "break") break;
+        }
       } else if (stmt.kind === "while") {
         let iter = 0;
         while (iter < MAX_WHILE_ITERATIONS) {
@@ -557,7 +671,21 @@ export function evaluate(
         }
       } else if (stmt.kind === "let") {
         const values = evalExpr(stmt.value, ctx);
-        if (Array.isArray(values)) {
+        if (stmt.name === "__expr_tmp") continue;
+        if (activeMask && activeMask.some((m) => !m)) {
+          const existingArr = ctx.seriesCache.get(stmt.name);
+          const existingScalar = ctx.scalars.get(stmt.name);
+          const merged: (number | null)[] = Array.from({ length: candles.length }, (_, i) => {
+            if (activeMask[i]) {
+              const v = Array.isArray(values) ? values[i] : values;
+              return typeof v === "number" ? v : null;
+            }
+            if (existingArr) return existingArr[i] ?? null;
+            return typeof existingScalar === "number" ? existingScalar : null;
+          });
+          ctx.scalars.delete(stmt.name);
+          ctx.seriesCache.set(stmt.name, merged);
+        } else if (Array.isArray(values)) {
           ctx.scalars.delete(stmt.name);
           ctx.seriesCache.set(stmt.name, values as (number | null)[]);
         } else if (values !== null) {

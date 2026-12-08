@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { AuthModal } from "@/components/auth/AuthModal";
-import { Sun, Moon, Lock, LogOut, Menu, X } from "lucide-react";
+import { ProfileModal } from "@/components/auth/ProfileModal";
+import { Sun, Moon, Lock, User, Menu, X } from "lucide-react";
 
 const NAV_ITEMS = [
   { href: "/markets", ar: "الأسواق", en: "Markets" },
@@ -22,8 +23,16 @@ const NAV_ITEMS = [
 ];
 
 export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
-  const { theme, setTheme, profile, setProfile, signOut, authModalOpen, setAuthModalOpen } =
-    useChartStore();
+  const {
+    theme,
+    setTheme,
+    profile,
+    setProfile,
+    authModalOpen,
+    setAuthModalOpen,
+    profileModalOpen,
+    setProfileModalOpen,
+  } = useChartStore();
   const { locale, setLocale } = useLocale();
   const [mobileOpen, setMobileOpen] = React.useState(false);
 
@@ -37,6 +46,7 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
           setAuthModalOpen(false);
         }}
       />
+      <ProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
       <nav className="h-16 border-b border-border bg-surface/95 backdrop-blur sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full gap-4">
           <Link
@@ -85,14 +95,14 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
 
             {profile ? (
               <button
-                onClick={() => void signOut()}
-                className="hidden sm:flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2.5 py-1 text-xs text-muted hover:text-down transition-colors"
-                aria-label="Sign Out"
+                onClick={() => setProfileModalOpen(true)}
+                className="hidden sm:flex items-center gap-1.5 rounded border border-border bg-surface-2 px-2.5 py-1 text-xs text-muted hover:text-text hover:border-accent transition-colors"
+                aria-label={locale === "ar" ? "إعدادات الحساب" : "Profile Settings"}
               >
                 <span className="max-w-24 truncate text-text">
                   {profile.display_name || "Account"}
                 </span>
-                <LogOut className="w-3.5 h-3.5" />
+                <User className="w-3.5 h-3.5 text-accent" />
               </button>
             ) : (
               <button

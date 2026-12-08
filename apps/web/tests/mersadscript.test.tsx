@@ -355,4 +355,39 @@ draw dbl(fast) name "Scaled" color blue
     expect(result.strategy).toBeDefined();
     expect(Array.isArray(result.strategy?.equityCurve)).toBe(true);
   });
+
+  it("supports if/elif/else masked writes, reassignment, for..to..do loops, ternary, lookback [n], and scalar draw fill", () => {
+    const source = `
+indicator "Phase 4 Semantics" overlay
+let v = 10
+if close >= 120 then
+  v = 2
+elif close >= 110 then
+  v = 1
+else
+  v = 0
+end
+let acc = 0
+for i = 1 to 3 do
+  acc := acc + i
+end
+let prevClose = close[1]
+let diff = abs(nz(prevClose, close) - close)
+let flag = not false ? acc : 0
+draw 100 name "Level" color gray width 1
+draw v name "Regime" color blue width 2
+draw flag name "Acc" color green width 1
+draw ta.sma(close, 2) + math.round(diff) name "Comb" color orange width 1
+`;
+    const def = parse(source);
+    const result = evaluate(def, candles);
+    // Scalar draw should expand cleanly across every candle
+    expect(result.series[0].values).toHaveLength(candles.length);
+    expect(result.series[0].values.every((x) => x === 100)).toBe(true);
+    // Masked if/elif/else should produce 0 for close < 110 (bar 0..2), 1 for 110..119 (bar 3..6), 2 for >= 120 (bar 7..9)
+    expect(result.series[1].values).toEqual([0, 0, 0, 1, 1, 1, 1, 2, 2, 2]);
+    // for 1 to 3 accumulates 1 + 2 + 3 = 6 on each bar when initialized per-bar or check monotone bar values
+    expect(result.series[2].values[candles.length - 1]).toBe(6);
+    expect(result.series[3].values[1]).not.toBeNull();
+  });
 });

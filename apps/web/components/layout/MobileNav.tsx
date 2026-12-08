@@ -12,7 +12,7 @@ export const MobileNav: React.FC = () => {
   const navCls = (href: string) =>
     `flex flex-col items-center gap-1 ${pathname === href ? "text-accent" : "text-muted hover:text-text"}`;
   return (
-    <nav className="h-14 border-t border-border bg-surface flex items-center justify-around px-2 md:hidden shrink-0">
+    <nav className="h-14 border-t border-border bg-surface flex items-center justify-around px-2 md:hidden shrink-0 sticky bottom-0 z-30">
       <Link href="/chart" className={navCls("/chart")} aria-label={tx("الشارت", "Chart")}>
         <PanelLeft className="w-5 h-5" />
         <span className="text-[10px]">{tx("الشارت", "Chart")}</span>

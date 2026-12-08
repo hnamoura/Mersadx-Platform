@@ -18,11 +18,98 @@ NAMED_COLORS = {
     "orange": "#fb923c",
 }
 
+KEYWORDS: Dict[str, str] = {
+    "indicator": "INDICATOR",
+    "strategy": "STRATEGY",
+    "overlay": "OVERLAY",
+    "pane": "PANE",
+    "input": "INPUT",
+    "let": "LET",
+    "draw": "DRAW",
+    "name": "NAME",
+    "color": "COLOR",
+    "width": "WIDTH",
+    "style": "STYLE",
+    "solid": "SOLID",
+    "dashed": "DASHED",
+    "histogram": "HISTOGRAM",
+    "mark": "MARK",
+    "above": "ABOVE",
+    "below": "BELOW",
+    "alert": "ALERT",
+    "if": "IF",
+    "then": "THEN",
+    "elif": "ELIF",
+    "else": "ELSE",
+    "while": "WHILE",
+    "do": "DO",
+    "for": "FOR",
+    "to": "TO",
+    "break": "BREAK",
+    "continue": "CONTINUE",
+    "end": "END",
+    "fn": "FN",
+    "return": "RETURN",
+    "buy": "BUY",
+    "sell": "SELL",
+    "close_pos": "CLOSE_POS",
+    "and": "AND",
+    "or": "OR",
+    "not": "NOT",
+    "true": "TRUE",
+    "false": "FALSE",
+    # Arabic Via aliases
+    "مؤشر": "INDICATOR",
+    "استراتيجية": "STRATEGY",
+    "تراكب": "OVERLAY",
+    "نافذة": "PANE",
+    "متغير": "LET",
+    "مدخل": "INPUT",
+    "ارسم": "DRAW",
+    "اسم": "NAME",
+    "لون": "COLOR",
+    "سمك": "WIDTH",
+    "نمط": "STYLE",
+    "متصل": "SOLID",
+    "متقطع": "DASHED",
+    "أعمدة": "HISTOGRAM",
+    "وسم": "MARK",
+    "فوق": "ABOVE",
+    "تحت": "BELOW",
+    "تنبيه": "ALERT",
+    "اذا": "IF",
+    "ثم": "THEN",
+    "والا": "ELSE",
+    "طالما": "WHILE",
+    "نفذ": "DO",
+    "لكل": "FOR",
+    "الى": "TO",
+    "توقف": "BREAK",
+    "تابع": "CONTINUE",
+    "دالة": "FN",
+    "ارجع": "RETURN",
+    "نهاية": "END",
+    "شراء": "BUY",
+    "بيع": "SELL",
+    "اغلاق": "CLOSE_POS",
+    "و": "AND",
+    "او": "OR",
+    "ليس": "NOT",
+    "صحيح": "TRUE",
+    "خطا": "FALSE",
+}
+
 
 def _resolve_color(color: Optional[str], idx: int = 0) -> str:
     if color:
         return NAMED_COLORS.get(color.lower(), color)
     return DEFAULT_COLORS[idx % len(DEFAULT_COLORS)]
+
+
+def _to_series(val: Any, length: int) -> List[Optional[float]]:
+    if isinstance(val, list):
+        return val
+    return [val] * length
 
 
 def _sma(values: List[Optional[float]], length: int) -> List[Optional[float]]:
@@ -63,10 +150,42 @@ def _wma(values: List[Optional[float]], length: int) -> List[Optional[float]]:
         for j in range(n):
             v = values[i - j]
             if v is not None:
-                w = float(j + 1)
+                w = float(n - j)
                 total += v * w
                 wsum += w
         out.append(total / wsum if wsum > 0 else None)
+    return out
+
+
+def _hma(values: List[Optional[float]], length: int) -> List[Optional[float]]:
+    n = max(2, int(length))
+    half = _wma(values, max(1, n // 2))
+    full = _wma(values, n)
+    diff: List[Optional[float]] = [
+        (2.0 * h - f) if (h is not None and f is not None) else None
+        for h, f in zip(half, full)
+    ]
+    return _wma(diff, max(1, round(math.sqrt(n))))
+
+
+def _change(values: List[Optional[float]], length: int = 1) -> List[Optional[float]]:
+    n = max(1, int(length))
+    return [
+        (values[i] - values[i - n])
+        if (i >= n and values[i] is not None and values[i - n] is not None)
+        else None
+        for i in range(len(values))
+    ]
+
+
+def _roc(values: List[Optional[float]], length: int = 9) -> List[Optional[float]]:
+    n = max(1, int(length))
+    out: List[Optional[float]] = []
+    for i in range(len(values)):
+        if i >= n and values[i] is not None and values[i - n] not in (None, 0):
+            out.append(((values[i] - values[i - n]) / values[i - n]) * 100.0)  # type: ignore[operator]
+        else:
+            out.append(None)
     return out
 
 
@@ -179,95 +298,87 @@ def _crossdown(a: List[Optional[float]], b: List[Optional[float]]) -> List[bool]
     ]
 
 
-def _eval_expr(
-    expr: str,
-    candles: List[Dict[str, Any]],
-    env: Dict[str, Any],
-    deadline: float,
-) -> Any:
-    if time.monotonic() > deadline:
-        raise TimeoutError("Script execution exceeded 2000ms limit")
-
-    s = expr.strip()
-    # Number literal
-    if re.fullmatch(r"-?\d+(\.\d+)?", s):
-        return float(s) if "." in s else int(s)
-
-    # Function call: fn(arg1, arg2, ...)
-    m = re.fullmatch(r"([a-zA-Z_][a-zA-Z0-9_]*)\((.*)\)", s)
-    if m:
-        fn_name = m.group(1)
-        raw_args = m.group(2).strip()
-        args: List[Any] = []
-        if raw_args:
-            depth = 0
-            cur = []
-            for ch in raw_args:
-                if ch == "(":
-                    depth += 1
-                elif ch == ")":
-                    depth -= 1
-                if ch == "," and depth == 0:
-                    args.append(_eval_expr("".join(cur), candles, env, deadline))
-                    cur = []
-                else:
-                    cur.append(ch)
-            if cur:
-                args.append(_eval_expr("".join(cur), candles, env, deadline))
-
-        if fn_name == "sma":
-            return _sma(args[0], int(args[1]))
-        if fn_name == "ema":
-            return _ema(args[0], int(args[1]))
-        if fn_name == "wma":
-            return _wma(args[0], int(args[1]))
-        if fn_name == "rsi":
-            return _rsi(args[0], int(args[1]))
-        if fn_name == "atr":
-            return _atr(candles, int(args[0]))
-        if fn_name == "stdev":
-            return _stdev(args[0], int(args[1]))
-        if fn_name == "highest":
-            return _highest(args[0], int(args[1]))
-        if fn_name == "lowest":
-            return _lowest(args[0], int(args[1]))
-        if fn_name == "crossup":
-            return _crossup(args[0], args[1])
-        if fn_name == "crossdown":
-            return _crossdown(args[0], args[1])
-        raise ValueError(f"Unknown function: {fn_name}")
-
-    # Identifier
-    if s in env:
-        return env[s]
-
-    # Simple binary ops (comparison or arithmetic)
-    for op in ("==", "!=", ">=", "<=", ">", "<", "+", "-", "*", "/"):
-        # split at top level outside parens
-        depth = 0
-        for idx in range(len(s) - len(op), -1, -1):
-            ch = s[idx]
-            if ch == ")":
-                depth += 1
-            elif ch == "(":
-                depth -= 1
-            elif depth == 0 and s[idx : idx + len(op)] == op:
-                if op == "-" and idx == 0:
-                    continue
-                left = _eval_expr(s[:idx], candles, env, deadline)
-                right = _eval_expr(s[idx + len(op) :], candles, env, deadline)
-                return _apply_op(op, left, right)
-
-    raise ValueError(f"Unable to evaluate expression: {s}")
+def _tokenize(src: str) -> List[Tuple[str, Any]]:
+    tokens: List[Tuple[str, Any]] = []
+    i = 0
+    n = len(src)
+    while i < n:
+        ch = src[i]
+        if ch in " \t\r\n":
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "/":
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        if ch in ('"', "'"):
+            q = ch
+            i += 1
+            buf: List[str] = []
+            while i < n and src[i] != q:
+                buf.append(src[i])
+                i += 1
+            i += 1
+            tokens.append(("STRING", "".join(buf)))
+            continue
+        if ch == "#" and i + 1 < n and src[i + 1] in "0123456789abcdefABCDEF":
+            j = i + 1
+            while j < n and src[j] in "0123456789abcdefABCDEF" and j - i < 9:
+                j += 1
+            tokens.append(("STRING", src[i:j]))
+            i = j
+            continue
+        if ch.isdigit() or (ch == "." and i + 1 < n and src[i + 1].isdigit()):
+            j = i
+            while j < n and (src[j].isdigit() or (src[j] == "." and j + 1 < n and src[j + 1].isdigit())):
+                j += 1
+            num_s = src[i:j]
+            tokens.append(("NUMBER", float(num_s) if "." in num_s else int(num_s)))
+            i = j
+            continue
+        if src[i : i + 2] == "..":
+            tokens.append(("RANGE", ".."))
+            i += 2
+            continue
+        two = src[i : i + 2]
+        if two in ("==", "!=", ":=", ">=", "<="):
+            tok_map = {"==": "EQEQ", "!=": "NOTEQ", ":=": "COLONEQ", ">=": "GTE", "<=": "LTE"}
+            tokens.append((tok_map[two], two))
+            i += 2
+            continue
+        single = {
+            "(": "LPAREN", ")": "RPAREN", "[": "LBRACKET", "]": "RBRACKET",
+            ",": "COMMA", "?": "QMARK", ":": "COLON", "+": "PLUS", "-": "MINUS",
+            "*": "STAR", "/": "SLASH", ">": "GT", "<": "LT", "=": "EQ", "!": "NOT",
+        }
+        if ch in single:
+            tokens.append((single[ch], ch))
+            i += 1
+            continue
+        if ch.isalpha() or ch == "_" or ord(ch) > 127:
+            j = i
+            while j < n and (src[j].isalnum() or src[j] in "._" or ord(src[j]) > 127):
+                j += 1
+            ident = src[i:j]
+            tokens.append((KEYWORDS.get(ident, "IDENT"), ident))
+            i = j
+            continue
+        i += 1
+    tokens.append(("EOF", ""))
+    return tokens
 
 
 def _apply_op(op: str, left: Any, right: Any) -> Any:
     if isinstance(left, list) or isinstance(right, list):
         la = left if isinstance(left, list) else [left] * len(right)
         lb = right if isinstance(right, list) else [right] * len(left)
-        out = []
+        out: List[Any] = []
         for a, b in zip(la, lb):
-            if a is None or b is None:
+            if op == "and":
+                out.append(bool(a) and bool(b))
+            elif op == "or":
+                out.append(bool(a) or bool(b))
+            elif a is None or b is None:
                 out.append(False if op in (">", "<", ">=", "<=", "==", "!=") else None)
             elif op == "+":
                 out.append(a + b)
@@ -291,6 +402,12 @@ def _apply_op(op: str, left: Any, right: Any) -> Any:
                 out.append(a != b)
         return out
 
+    if op == "and":
+        return bool(left) and bool(right)
+    if op == "or":
+        return bool(left) or bool(right)
+    if left is None or right is None:
+        return False if op in (">", "<", ">=", "<=", "==", "!=") else None
     if op == "+":
         return left + right
     if op == "-":
@@ -314,14 +431,279 @@ def _apply_op(op: str, left: Any, right: Any) -> Any:
     return None
 
 
+class _Parser:
+    def __init__(self, tokens: List[Tuple[str, Any]]):
+        self.tokens = tokens
+        self.pos = 0
+
+    def peek(self) -> Tuple[str, Any]:
+        return self.tokens[self.pos]
+
+    def match(self, *kinds: str) -> bool:
+        if self.peek()[0] in kinds:
+            self.pos += 1
+            return True
+        return False
+
+    def prev(self) -> Tuple[str, Any]:
+        return self.tokens[self.pos - 1]
+
+    def consume(self, kind: str, msg: str) -> Tuple[str, Any]:
+        if self.peek()[0] == kind:
+            self.pos += 1
+            return self.tokens[self.pos - 1]
+        raise ValueError(f"{msg} (got {self.peek()[0]})")
+
+    def parse_program(self) -> Dict[str, Any]:
+        is_strategy = False
+        if self.match("STRATEGY"):
+            is_strategy = True
+        else:
+            self.consume("INDICATOR", "Expected 'indicator' or 'strategy'")
+        self.consume("STRING", "Expected title")
+        if not self.match("OVERLAY"):
+            self.match("PANE")
+        stmts: List[Any] = []
+        while self.peek()[0] != "EOF":
+            stmts.append(self.parse_stmt())
+        return {"is_strategy": is_strategy, "stmts": stmts}
+
+    def parse_stmt(self) -> Any:
+        if self.match("INPUT"):
+            key = str(self.consume("IDENT", "Expected input name")[1])
+            self.consume("EQ", "Expected '='")
+            neg = self.match("MINUS")
+            tok = self.tokens[self.pos]
+            self.pos += 1
+            val = -tok[1] if neg else tok[1]
+            if tok[0] == "TRUE":
+                val = True
+            elif tok[0] == "FALSE":
+                val = False
+            self.consume("STRING", "Expected input label")
+            if self.match("LPAREN"):
+                while self.peek()[0] not in ("RPAREN", "EOF"):
+                    self.pos += 1
+                self.match("RPAREN")
+            elif self.peek()[0] in ("NUMBER", "MINUS"):
+                while self.peek()[0] in ("NUMBER", "MINUS", "RANGE"):
+                    self.pos += 1
+            return ("input", key, val)
+
+        if self.match("LET"):
+            name = str(self.consume("IDENT", "Expected var name")[1])
+            self.consume("EQ", "Expected '='")
+            return ("let", name, self.parse_expr())
+
+        if self.match("FN"):
+            name = str(self.consume("IDENT", "Expected fn name")[1])
+            self.consume("LPAREN", "Expected '('")
+            params: List[str] = []
+            if self.peek()[0] != "RPAREN":
+                while True:
+                    params.append(str(self.consume("IDENT", "Expected param")[1]))
+                    if not self.match("COMMA"):
+                        break
+            self.consume("RPAREN", "Expected ')'")
+            body = []
+            while self.peek()[0] not in ("END", "EOF"):
+                body.append(self.parse_stmt())
+            self.consume("END", "Expected 'end'")
+            return ("fn", name, params, body)
+
+        if self.match("RETURN"):
+            return ("return", self.parse_expr())
+        if self.match("BUY"):
+            return ("trade", "buy")
+        if self.match("SELL"):
+            return ("trade", "sell")
+        if self.match("CLOSE_POS"):
+            return ("trade", "close")
+        if self.match("BREAK"):
+            return ("break",)
+        if self.match("CONTINUE"):
+            return ("continue",)
+
+        if self.match("DRAW"):
+            expr = self.parse_expr()
+            self.consume("NAME", "Expected 'name'")
+            label = str(self.consume("STRING", "Expected name string")[1])
+            color = None
+            width = 1
+            style = "solid"
+            while self.peek()[0] in ("COLOR", "WIDTH", "STYLE"):
+                if self.match("COLOR"):
+                    tok = self.tokens[self.pos]
+                    self.pos += 1
+                    color = str(tok[1])
+                elif self.match("WIDTH"):
+                    width = int(self.consume("NUMBER", "Expected width")[1])
+                elif self.match("STYLE"):
+                    tok = self.tokens[self.pos]
+                    self.pos += 1
+                    style = str(tok[1]).lower()
+            return ("draw", expr, label, color, width, style)
+
+        if self.match("MARK"):
+            pos = "above" if self.match("ABOVE") else "below"
+            if pos == "below":
+                self.match("BELOW")
+            sym = str(self.consume("STRING", "Expected mark symbol")[1])
+            color = None
+            if self.match("COLOR"):
+                tok = self.tokens[self.pos]
+                self.pos += 1
+                color = str(tok[1])
+            return ("mark", pos, sym, color)
+
+        if self.match("ALERT"):
+            return ("alert", str(self.consume("STRING", "Expected alert template")[1]))
+
+        if self.match("IF"):
+            return self.parse_if()
+
+        if self.match("WHILE"):
+            cond = self.parse_expr()
+            if not self.match("DO"):
+                self.match("THEN")
+            body = []
+            while self.peek()[0] not in ("END", "EOF"):
+                body.append(self.parse_stmt())
+            self.consume("END", "Expected 'end'")
+            return ("while", cond, body)
+
+        if self.match("FOR"):
+            var = str(self.consume("IDENT", "Expected loop var")[1])
+            self.consume("EQ", "Expected '='")
+            start_e = self.parse_expr()
+            self.consume("TO", "Expected 'to'")
+            end_e = self.parse_expr()
+            if not self.match("DO"):
+                self.match("THEN")
+            body = []
+            while self.peek()[0] not in ("END", "EOF"):
+                body.append(self.parse_stmt())
+            self.consume("END", "Expected 'end'")
+            return ("for", var, start_e, end_e, body)
+
+        if self.peek()[0] == "IDENT" and self.pos + 1 < len(self.tokens) and self.tokens[self.pos + 1][0] in ("EQ", "COLONEQ"):
+            name = str(self.tokens[self.pos][1])
+            self.pos += 2
+            return ("let", name, self.parse_expr())
+
+        raise ValueError(f"Unexpected statement token {self.peek()[0]}")
+
+    def parse_if(self) -> Any:
+        cond = self.parse_expr()
+        self.consume("THEN", "Expected 'then'")
+        body = []
+        while self.peek()[0] not in ("END", "ELSE", "ELIF", "EOF"):
+            body.append(self.parse_stmt())
+        else_body = []
+        if self.match("ELIF"):
+            else_body = [self.parse_if()]
+            return ("if", cond, body, else_body)
+        if self.match("ELSE"):
+            while self.peek()[0] not in ("END", "EOF"):
+                else_body.append(self.parse_stmt())
+        self.consume("END", "Expected 'end'")
+        return ("if", cond, body, else_body)
+
+    def parse_expr(self) -> Any:
+        expr = self.parse_or()
+        if self.match("QMARK"):
+            t = self.parse_expr()
+            self.consume("COLON", "Expected ':'")
+            e = self.parse_expr()
+            return ("ternary", expr, t, e)
+        return expr
+
+    def parse_or(self) -> Any:
+        left = self.parse_and()
+        while self.match("OR"):
+            left = ("bin", "or", left, self.parse_and())
+        return left
+
+    def parse_and(self) -> Any:
+        left = self.parse_cmp()
+        while self.match("AND"):
+            left = ("bin", "and", left, self.parse_cmp())
+        return left
+
+    def parse_cmp(self) -> Any:
+        left = self.parse_add()
+        while self.match("GT", "LT", "GTE", "LTE", "EQEQ", "NOTEQ"):
+            op = str(self.prev()[1])
+            left = ("bin", op, left, self.parse_add())
+        return left
+
+    def parse_add(self) -> Any:
+        left = self.parse_mul()
+        while self.match("PLUS", "MINUS"):
+            op = str(self.prev()[1])
+            left = ("bin", op, left, self.parse_mul())
+        return left
+
+    def parse_mul(self) -> Any:
+        left = self.parse_unary()
+        while self.match("STAR", "SLASH"):
+            op = str(self.prev()[1])
+            left = ("bin", op, left, self.parse_unary())
+        return left
+
+    def parse_unary(self) -> Any:
+        if self.match("MINUS"):
+            return ("unary", "-", self.parse_unary())
+        if self.match("NOT"):
+            return ("unary", "not", self.parse_unary())
+        return self.parse_postfix()
+
+    def parse_postfix(self) -> Any:
+        expr = self.parse_primary()
+        while self.match("LBRACKET"):
+            off = self.parse_expr()
+            self.consume("RBRACKET", "Expected ']'")
+            expr = ("idx", expr, off)
+        return expr
+
+    def parse_primary(self) -> Any:
+        if self.match("TRUE"):
+            return ("lit", True)
+        if self.match("FALSE"):
+            return ("lit", False)
+        if self.match("NUMBER", "STRING"):
+            return ("lit", self.prev()[1])
+        if self.match("LPAREN"):
+            e = self.parse_expr()
+            self.consume("RPAREN", "Expected ')'")
+            return e
+        if self.match("IDENT"):
+            name = str(self.prev()[1])
+            if self.match("LPAREN"):
+                args: List[Any] = []
+                if self.peek()[0] != "RPAREN":
+                    while True:
+                        args.append(self.parse_expr())
+                        if not self.match("COMMA"):
+                            break
+                self.consume("RPAREN", "Expected ')'")
+                return ("call", name, args)
+            return ("ident", name)
+        raise ValueError(f"Expected expression (got {self.peek()[0]})")
+
+
 def execute_mersadscript(
     source_code: str,
     candles: List[Dict[str, Any]],
     inputs: Dict[str, Any],
     timeout_ms: int = 2000,
-) -> Dict[str, List[Dict[str, Any]]]:
+    symbol: str = "BTCUSDT",
+) -> Dict[str, Any]:
     """Execute MersadScript source over candles with a hard deadline."""
     deadline = time.monotonic() + (timeout_ms / 1000.0)
+    prog = _Parser(_tokenize(source_code)).parse_program()
+    n_bars = len(candles)
+
     env: Dict[str, Any] = {
         "open": [float(c["open"]) for c in candles],
         "high": [float(c["high"]) for c in candles],
@@ -329,125 +711,238 @@ def execute_mersadscript(
         "close": [float(c["close"]) for c in candles],
         "volume": [float(c["volume"]) for c in candles],
         "hl2": [(float(c["high"]) + float(c["low"])) / 2.0 for c in candles],
-        "hlc3": [
-            (float(c["high"]) + float(c["low"]) + float(c["close"])) / 3.0
-            for c in candles
-        ],
-        "ohlc4": [
-            (
-                float(c["open"])
-                + float(c["high"])
-                + float(c["low"])
-                + float(c["close"])
-            )
-            / 4.0
-            for c in candles
-        ],
+        "hlc3": [(float(c["high"]) + float(c["low"]) + float(c["close"])) / 3.0 for c in candles],
+        "ohlc4": [(float(c["open"]) + float(c["high"]) + float(c["low"]) + float(c["close"])) / 4.0 for c in candles],
     }
 
+    user_fns: Dict[str, Tuple[List[str], List[Any]]] = {}
     series: List[Dict[str, Any]] = []
     markers: List[Dict[str, Any]] = []
     alerts: List[Dict[str, Any]] = []
-    color_idx = 0
-    if_stack: List[bool] = []
+    trades_signals: List[Tuple[int, str]] = []
+    state = {"color_idx": 0, "call_depth": 0}
 
-    for raw_line in source_code.splitlines():
+    def eval_node(node: Any) -> Any:
         if time.monotonic() > deadline:
             raise TimeoutError("Script execution exceeded 2000ms limit")
-        line = raw_line.split("//", 1)[0].strip()
-        if not line or line.startswith("indicator ") or line.startswith("strategy "):
-            continue
+        k = node[0]
+        if k == "lit":
+            return node[1]
+        if k == "ident":
+            nm = node[1]
+            if nm in env:
+                return env[nm]
+            raise ValueError(f"Unknown identifier: {nm}")
+        if k == "unary":
+            v = eval_node(node[2])
+            if node[1] == "-":
+                return [-x if x is not None else None for x in v] if isinstance(v, list) else -float(v)
+            return [not bool(x) for x in v] if isinstance(v, list) else (not bool(v))
+        if k == "ternary":
+            c, t, e = eval_node(node[1]), eval_node(node[2]), eval_node(node[3])
+            if isinstance(c, list) or isinstance(t, list) or isinstance(e, list):
+                return [
+                    (t[i] if isinstance(t, list) else t) if (c[i] if isinstance(c, list) else c) else (e[i] if isinstance(e, list) else e)
+                    for i in range(n_bars)
+                ]
+            return t if c else e
+        if k == "idx":
+            target = eval_node(node[1])
+            off = int(eval_node(node[2]) or 0)
+            if not isinstance(target, list):
+                return target
+            return [target[i - off] if 0 <= i - off < len(target) else None for i in range(len(target))]
+        if k == "bin":
+            return _apply_op(node[1], eval_node(node[2]), eval_node(node[3]))
+        if k == "call":
+            raw_fn = node[1]
+            fn = re.sub(r"^(ta|math)\.", "", raw_fn)
+            args = [eval_node(a) for a in node[2]]
+            if fn == "sma":
+                return _sma(_to_series(args[0], n_bars), int(args[1]))
+            if fn == "ema":
+                return _ema(_to_series(args[0], n_bars), int(args[1]))
+            if fn == "wma":
+                return _wma(_to_series(args[0], n_bars), int(args[1]))
+            if fn == "hma":
+                return _hma(_to_series(args[0], n_bars), int(args[1]))
+            if fn == "change":
+                return _change(_to_series(args[0], n_bars), int(args[1]) if len(args) > 1 else 1)
+            if fn == "roc":
+                return _roc(_to_series(args[0], n_bars), int(args[1]) if len(args) > 1 else 9)
+            if fn == "rsi":
+                return _rsi(_to_series(args[0], n_bars), int(args[1]))
+            if fn == "atr":
+                return _atr(candles, int(args[0]))
+            if fn == "stdev":
+                return _stdev(_to_series(args[0], n_bars), int(args[1]))
+            if fn == "highest":
+                return _highest(_to_series(args[0], n_bars), int(args[1]))
+            if fn == "lowest":
+                return _lowest(_to_series(args[0], n_bars), int(args[1]))
+            if fn == "crossup":
+                return _crossup(_to_series(args[0], n_bars), _to_series(args[1], n_bars))
+            if fn == "crossdown":
+                return _crossdown(_to_series(args[0], n_bars), _to_series(args[1], n_bars))
+            if fn == "symbol":
+                return symbol
+            if fn == "symbol_has":
+                return str(args[0] or "").upper() in symbol.upper()
+            if fn == "moon_phase":
+                return [
+                    round((((float(c["timestamp"]) / 1000.0 if float(c["timestamp"]) > 1e11 else float(c["timestamp"])) - 947182440.0) / 2551442.896) % 1.0, 4)
+                    for c in candles
+                ]
+            if fn == "other":
+                return [None] * n_bars
+            if fn == "abs":
+                return [abs(x) if x is not None else None for x in args[0]] if isinstance(args[0], list) else abs(float(args[0]))
+            if fn == "nz":
+                fb = args[1] if len(args) > 1 else 0
+                return [fb if x is None else x for x in args[0]] if isinstance(args[0], list) else (fb if args[0] is None else args[0])
+            if fn in user_fns:
+                if state["call_depth"] >= 16:
+                    raise ValueError("Max function recursion depth exceeded")
+                params, body = user_fns[fn]
+                saved = dict(env)
+                for p, v in zip(params, args):
+                    env[p] = v
+                state["call_depth"] += 1
+                try:
+                    sig = run_block(body, None)
+                    return sig[1] if isinstance(sig, tuple) and sig[0] == "return" else None
+                finally:
+                    state["call_depth"] -= 1
+                    env.clear()
+                    env.update(saved)
+            raise ValueError(f"Unknown function: {raw_fn}")
+        raise ValueError(f"Unknown expression {k}")
 
-        if line == "end":
-            if if_stack:
-                if_stack.pop()
-            continue
-
-        if if_stack and not all(if_stack):
-            if line.startswith("if "):
-                if_stack.append(False)
-            continue
-
-        m_input = re.match(
-            r'^input\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*([^\s"]+)', line
-        )
-        if m_input:
-            key, raw_default = m_input.group(1), m_input.group(2)
-            if key in inputs:
-                env[key] = inputs[key]
-            elif re.fullmatch(r"-?\d+(\.\d+)?", raw_default):
-                env[key] = float(raw_default) if "." in raw_default else int(raw_default)
-            else:
-                env[key] = raw_default
-            continue
-
-        m_let = re.match(r"^let\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+)$", line)
-        if m_let:
-            name, expr = m_let.group(1), m_let.group(2)
-            env[name] = _eval_expr(expr, candles, env, deadline)
-            continue
-
-        m_draw = re.match(
-            r'^draw\s+(.+?)\s+name\s+"([^"]+)"(?:\s+color\s+(\S+))?(?:\s+width\s+(\d+))?(?:\s+style\s+(solid|dashed|histogram))?',
-            line,
-        )
-        if m_draw:
-            expr, label, color, width, style = m_draw.groups()
-            vals = _eval_expr(expr, candles, env, deadline)
-            if not isinstance(vals, list):
-                vals = [vals] * len(candles)
-            series.append(
-                {
+    def run_block(stmts: List[Any], mask: Optional[List[bool]]) -> Any:
+        for st in stmts:
+            if time.monotonic() > deadline:
+                raise TimeoutError("Script execution exceeded 2000ms limit")
+            kind = st[0]
+            if kind == "break":
+                return "break"
+            if kind == "continue":
+                return "continue"
+            if kind == "return":
+                return ("return", eval_node(st[1]))
+            if kind == "input":
+                _, key, default_val = st
+                env[key] = inputs[key] if key in inputs else default_val
+            elif kind == "fn":
+                _, name, params, body = st
+                user_fns[name] = (params, body)
+            elif kind == "let":
+                _, name, expr = st
+                val = eval_node(expr)
+                if mask is not None and any(not m for m in mask):
+                    prev = env.get(name)
+                    merged = []
+                    for i in range(n_bars):
+                        if mask[i]:
+                            merged.append(val[i] if isinstance(val, list) else val)
+                        elif isinstance(prev, list) and i < len(prev):
+                            merged.append(prev[i])
+                        else:
+                            merged.append(prev if not isinstance(prev, list) else None)
+                    env[name] = merged
+                else:
+                    env[name] = val
+            elif kind == "draw":
+                _, expr, label, color, width, style = st
+                vals = eval_node(expr)
+                if not isinstance(vals, list):
+                    vals = [vals] * n_bars
+                series.append({
                     "name": label,
-                    "color": _resolve_color(color, color_idx),
-                    "width": int(width) if width else 1,
-                    "style": style or "solid",
+                    "color": _resolve_color(color, state["color_idx"]),
+                    "width": width,
+                    "style": style if style in ("solid", "dashed", "histogram") else "solid",
                     "values": vals,
-                }
-            )
-            color_idx += 1
-            continue
+                })
+                state["color_idx"] += 1
+            elif kind == "mark" and candles:
+                _, pos, sym, color = st
+                if mask is not None:
+                    for i, m in enumerate(mask):
+                        if m:
+                            c = candles[i]
+                            markers.append({
+                                "time": c["timestamp"],
+                                "price": c["low"] if pos == "below" else c["high"],
+                                "symbol": sym,
+                                "color": _resolve_color(color, 0),
+                                "position": pos,
+                            })
+                else:
+                    last = candles[-1]
+                    markers.append({
+                        "time": last["timestamp"],
+                        "price": last["low"] if pos == "below" else last["high"],
+                        "symbol": sym,
+                        "color": _resolve_color(color, 0),
+                        "position": pos,
+                    })
+            elif kind == "alert" and candles:
+                _, tmpl = st
+                if mask is None or (len(mask) > 0 and mask[-1]):
+                    last = candles[-1]
+                    msg = tmpl.replace("{close}", str(last["close"])).replace("{high}", str(last["high"])).replace("{low}", str(last["low"]))
+                    alerts.append({"time": last["timestamp"], "price": last["close"], "message": msg})
+            elif kind == "trade":
+                _, action = st
+                for i in range(n_bars):
+                    if mask is None or mask[i]:
+                        trades_signals.append((i, action))
+            elif kind == "if":
+                _, cond_e, body, else_body = st
+                cond = eval_node(cond_e)
+                cond_list = cond if isinstance(cond, list) else [bool(cond)] * n_bars
+                next_mask = [(mask[i] if mask else True) and bool(cond_list[i]) for i in range(n_bars)]
+                if any(next_mask):
+                    sig = run_block(body, next_mask)
+                    if sig is not None:
+                        return sig
+                if else_body:
+                    else_mask = [(mask[i] if mask else True) and not bool(cond_list[i]) for i in range(n_bars)]
+                    if any(else_mask):
+                        sig = run_block(else_body, else_mask)
+                        if sig is not None:
+                            return sig
+            elif kind == "while":
+                _, cond_e, body = st
+                iters = 0
+                while iters < 500:
+                    c = eval_node(cond_e)
+                    ok = bool(c[-1]) if isinstance(c, list) and c else bool(c)
+                    if not ok:
+                        break
+                    iters += 1
+                    sig = run_block(body, mask)
+                    if isinstance(sig, tuple) and sig[0] == "return":
+                        return sig
+                    if sig == "break":
+                        break
+            elif kind == "for":
+                _, var, s_e, e_e, body = st
+                s_idx = int(eval_node(s_e) or 0)
+                e_idx = int(eval_node(e_e) or 0)
+                step = 1 if e_idx >= s_idx else -1
+                guard = 0
+                cur = s_idx
+                while (cur <= e_idx if step > 0 else cur >= e_idx) and guard < 500:
+                    guard += 1
+                    env[var] = cur
+                    sig = run_block(body, mask)
+                    if isinstance(sig, tuple) and sig[0] == "return":
+                        return sig
+                    if sig == "break":
+                        break
+                    cur += step
+        return None
 
-        m_if = re.match(r"^if\s+(.+?)\s+then$", line)
-        if m_if:
-            cond = _eval_expr(m_if.group(1), candles, env, deadline)
-            cond_true = any(bool(x) for x in cond) if isinstance(cond, list) else bool(cond)
-            if_stack.append(cond_true)
-            continue
-
-        m_mark = re.match(
-            r'^mark\s+(above|below)\s+"([^"]+)"(?:\s+color\s+(\S+))?', line
-        )
-        if m_mark and candles:
-            pos, sym, color = m_mark.groups()
-            last = candles[-1]
-            markers.append(
-                {
-                    "time": last["timestamp"],
-                    "price": last["close"],
-                    "symbol": sym,
-                    "color": _resolve_color(color, 0),
-                    "position": pos,
-                }
-            )
-            continue
-
-        m_alert = re.match(r'^alert\s+"([^"]+)"', line)
-        if m_alert and candles:
-            last = candles[-1]
-            msg = (
-                m_alert.group(1)
-                .replace("{close}", str(last["close"]))
-                .replace("{high}", str(last["high"]))
-                .replace("{low}", str(last["low"]))
-            )
-            alerts.append(
-                {
-                    "time": last["timestamp"],
-                    "price": last["close"],
-                    "message": msg,
-                }
-            )
-            continue
-
+    run_block(prog["stmts"], None)
     return {"series": series, "markers": markers, "alerts": alerts}

@@ -2,16 +2,17 @@
 
 import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 
 export default function IntroPage() {
   const { tx } = useLocale();
 
   return (
-    <div className="min-h-screen bg-surface text-text selection:bg-accent/30">
+    <div className="min-h-screen bg-surface text-text selection:bg-accent/30 flex flex-col">
       <MarketingNav activePath="/intro" />
 
-      <main className="max-w-4xl mx-auto px-6 py-12">
+      <main className="max-w-4xl mx-auto px-6 py-12 flex-1 w-full">
         <h1 className="text-4xl font-bold tracking-tight mb-8">
           {tx("مرحباً في مرصاد إكس", "Welcome to MersadX")}
         </h1>
@@ -67,6 +68,7 @@ export default function IntroPage() {
           </Link>
         </div>
       </main>
+      <MobileNav />
     </div>
   );
 }

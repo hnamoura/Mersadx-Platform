@@ -12,10 +12,12 @@ import {
   type Kline,
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
-import { fetchMarketOhlcv, marketCandleToKline, toEpochMs } from "@/lib/market-data";
+import { fetchMarketOhlcv, fetchMarketCalendar, marketCandleToKline, toEpochMs } from "@/lib/market-data";
+import { getSupabaseClient } from "@/lib/supabase";
+import { getApiBaseUrl } from "@/lib/api";
 import { useChartStore, type ChartType, type DrawingTool } from "@/lib/store";
 import { getDrawingToolMeta } from "@/lib/drawing-catalog";
-import { buildTimelineMacroEvents, type MacroChartEvent } from "@/lib/paper-trading";
+import type { MacroChartEvent } from "@/lib/paper-trading";
 import { useLocale } from "@/lib/locale";
 import {
   ensureCustomChartRegistrations,
@@ -23,6 +25,7 @@ import {
   resolveCalcParams,
 } from "@/lib/chart-indicators";
 import { scriptEngine } from "@/lib/scripting/engine";
+import { loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
 import { useToast } from "@/lib/toast";
 
 const PRIMARY_CHART_ID = "mersadx-chart";
@@ -56,15 +59,15 @@ const CANDLE_TYPE_MAP: Record<ChartType, CandleType> = {
   line: "area",
   "line-markers": "area",
   "hlc-area": "area",
-  columns: "ohlc",
+  columns: "area",
   "heikin-ashi": "candle_solid",
   "hollow-heikin": "candle_stroke",
   baseline: "area",
   "step-line": "area",
   "smooth-line": "area",
-  "histogram-bar": "ohlc",
+  "histogram-bar": "area",
   "range-bar": "candle_solid",
-  "kagi-style": "candle_stroke",
+  "kagi-style": "area",
   "renko-style": "candle_solid",
   "line-break": "candle_up_stroke",
 };
@@ -77,17 +80,17 @@ const TOOL_TO_OVERLAY: Partial<Record<DrawingTool, string>> = {
   "vertical-ray": "verticalRayLine",
   "cross-line": "mxCrossLine",
   "extended-line": "straightLine",
-  "info-line": "segment",
+  "info-line": "mxInfoLine",
   "parallel-channel": "parallelStraightLine",
   "price-channel": "parallelStraightLine",
-  "regression-channel": "parallelStraightLine",
-  "flat-channel": "parallelStraightLine",
-  "disjoint-channel": "parallelStraightLine",
+  "regression-channel": "mxRegressionChannel",
+  "flat-channel": "rectZone",
+  "disjoint-channel": "mxDisjointChannel",
   rectangle: "rectZone",
   circle: "mxCircle",
-  ellipse: "mxCircle",
+  ellipse: "mxEllipse",
   triangle: "mxTriangle",
-  arc: "mxCircle",
+  arc: "mxArc",
   "fib-retracement": "fibonacciLine",
   "fib-extension": "mxFibExtension",
   "fib-time": "mxFibTime",
@@ -97,16 +100,16 @@ const TOOL_TO_OVERLAY: Partial<Record<DrawingTool, string>> = {
   "elliott-abc": "elliottABC",
   "elliott-wxy": "elliottWXY",
   xabcd: "mxHarmonic",
-  abcd: "mxHarmonic",
-  "head-shoulders": "mxHarmonic",
+  abcd: "mxABCD",
+  "head-shoulders": "mxHeadShoulders",
   brush: "brush",
-  highlighter: "brush",
+  highlighter: "mxHighlighter",
   text: "simpleAnnotation",
-  callout: "mxTextBadge",
+  callout: "mxCallout",
   "price-range": "priceRange",
   "date-range": "mxDateRange",
   "bars-pattern": "mxBarsPattern",
-  "ghost-feed": "mxBarsPattern",
+  "ghost-feed": "mxGhostFeed",
   "long-short": "longShortPosition",
 };
 
@@ -136,6 +139,98 @@ function toHeikinAshi(klines: Kline[]): Kline[] {
   });
 
   return result;
+}
+
+function transformChartKlines(klines: Kline[], ct: ChartType): Kline[] {
+  if (klines.length === 0) return klines;
+  if (ct === "heikin-ashi" || ct === "hollow-heikin") {
+    return toHeikinAshi(klines);
+  }
+  if (ct === "renko-style") {
+    const avgRange =
+      klines.slice(-30).reduce((s, k) => s + Math.max(1e-9, k.high - k.low), 0) /
+      Math.max(1, Math.min(30, klines.length));
+    const box = Math.max(klines[klines.length - 1].close * 0.004, avgRange * 0.65);
+    let brickBase = klines[0].close;
+    return klines.map((k) => {
+      const diff = k.close - brickBase;
+      if (Math.abs(diff) >= box) {
+        const steps = Math.trunc(diff / box);
+        const nextTop = brickBase + steps * box;
+        const bar: Kline = {
+          ...k,
+          open: brickBase,
+          close: nextTop,
+          high: Math.max(brickBase, nextTop),
+          low: Math.min(brickBase, nextTop),
+        };
+        brickBase = nextTop;
+        return bar;
+      }
+      return {
+        ...k,
+        open: brickBase,
+        close: brickBase,
+        high: Math.max(brickBase, k.close),
+        low: Math.min(brickBase, k.close),
+      };
+    });
+  }
+  if (ct === "range-bar") {
+    const avgRange =
+      klines.slice(-30).reduce((s, k) => s + Math.max(1e-9, k.high - k.low), 0) /
+      Math.max(1, Math.min(30, klines.length));
+    const step = Math.max(klines[0].close * 0.003, avgRange * 0.75);
+    return klines.map((k) => {
+      const bucketLow = Math.floor(k.close / step) * step;
+      const bucketHigh = bucketLow + step;
+      const bull = k.close >= k.open;
+      return {
+        ...k,
+        open: bull ? bucketLow : bucketHigh,
+        high: bucketHigh,
+        low: bucketLow,
+        close: bull ? bucketHigh : bucketLow,
+      };
+    });
+  }
+  if (ct === "line-break") {
+    const recentCloses: number[] = [klines[0].open, klines[0].close];
+    let dir: 1 | -1 = klines[0].close >= klines[0].open ? 1 : -1;
+    let lastOpen = klines[0].open;
+    let lastClose = klines[0].close;
+    return klines.map((k) => {
+      const hi3 = Math.max(...recentCloses.slice(-3));
+      const lo3 = Math.min(...recentCloses.slice(-3));
+      if (dir === 1 && k.close > lastClose) {
+        lastOpen = lastClose;
+        lastClose = k.close;
+        recentCloses.push(lastClose);
+      } else if (dir === 1 && k.close < lo3) {
+        dir = -1;
+        lastOpen = lastClose;
+        lastClose = k.close;
+        recentCloses.push(lastClose);
+      } else if (dir === -1 && k.close < lastClose) {
+        lastOpen = lastClose;
+        lastClose = k.close;
+        recentCloses.push(lastClose);
+      } else if (dir === -1 && k.close > hi3) {
+        dir = 1;
+        lastOpen = lastClose;
+        lastClose = k.close;
+        recentCloses.push(lastClose);
+      }
+      return {
+        ...k,
+        open: lastOpen,
+        close: lastClose,
+        high: Math.max(lastOpen, lastClose),
+        low: Math.min(lastOpen, lastClose),
+      };
+    });
+  }
+  return klines;
 }
 
 function toChartData(klines: Kline[]) {
@@ -266,7 +361,12 @@ function buildChartStyles(
         noChangeWickColor: textColor,
       },
       area:
-        chartType === "baseline" || chartType === "step-line"
+        chartType === "baseline" ||
+        chartType === "step-line" ||
+        chartType === "hlc-area" ||
+        chartType === "columns" ||
+        chartType === "histogram-bar" ||
+        chartType === "kagi-style"
           ? {
               lineSize: 0,
               lineColor: "transparent",
@@ -657,17 +757,23 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             const kcInds = chart?.getIndicators?.() ?? [];
             const indicators = kcInds.map((ind: any) => {
               const res = ind.result ?? [];
-              const latestRow = res[res.length - 1] ?? {};
-              const numeric: Record<string, number | undefined> = {};
-              for (const [k, v] of Object.entries(latestRow)) {
-                if (!k.startsWith("_") && typeof v === "number" && Number.isFinite(v)) {
-                  numeric[k] = v;
+              const startIdx = Math.max(0, res.length - bars.length);
+              const history: Array<Record<string, number | undefined>> = bars.map((_, bi) => {
+                const row = res[startIdx + bi] ?? {};
+                const numeric: Record<string, number | undefined> = {};
+                for (const [k, v] of Object.entries(row)) {
+                  if (!k.startsWith("_") && typeof v === "number" && Number.isFinite(v)) {
+                    numeric[k] = v;
+                  }
                 }
-              }
+                return numeric;
+              });
+              const latest = history[history.length - 1] ?? {};
               return {
                 id: ind.id ?? ind.name,
                 name: ind.shortName || ind.name,
-                latest: numeric,
+                latest,
+                history,
               };
             });
             return { symbol, timeframe: interval, bars, indicators };
@@ -754,17 +860,33 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 ? klines.slice(0, Math.min(klines.length, Math.max(10, replayVisibleCount)))
                 : klines;
               if (slice.length > 0 && !disposed) {
-                setLiveLastPrice(slice[slice.length - 1].close);
-                macroListRef.current = buildTimelineMacroEvents(
-                  slice[0].openTime,
-                  slice[slice.length - 1].openTime
-                );
+                const lastBar = slice[slice.length - 1];
+                setLiveLastPrice(lastBar.close);
+                if (isPrimary) {
+                  evaluatePaperTick(symbol, lastBar.close, lastBar.high, lastBar.low);
+                  const minT = slice[0].openTime;
+                  const maxT = lastBar.openTime;
+                  void fetchMarketCalendar().then((events) => {
+                    if (disposed) return;
+                    macroListRef.current = events
+                      .filter((ev) => ev.dateMs >= minT && ev.dateMs <= maxT)
+                      .slice(0, 12)
+                      .map((ev) => ({
+                        id: ev.id,
+                        code: ev.titleEn.slice(0, 6).toUpperCase(),
+                        titleAr: ev.titleAr,
+                        titleEn: ev.titleEn,
+                        country: ev.currency === "EUR" ? "EUR" : "USD",
+                        impact: ev.impact === "high" ? "high" : "medium",
+                        timestamp: ev.dateMs,
+                        forecast: ev.forecast,
+                        previous: ev.previous,
+                      }));
+                    recomputeMacroPins();
+                  });
+                }
               }
-              const formatted = toChartData(
-                chartTypeRef.current === "heikin-ashi" || chartTypeRef.current === "hollow-heikin"
-                  ? toHeikinAshi(slice)
-                  : slice
-              );
+              const formatted = toChartData(transformChartKlines(slice, chartTypeRef.current));
               callback(formatted, {
                 forward: !delayed && !replayModeRef.current && klines.length >= 500,
                 backward: false,
@@ -781,9 +903,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               if (klines.length > 0) {
                 allKlinesRef.current = [...klines, ...allKlinesRef.current];
               }
-              const formatted = toChartData(
-                chartTypeRef.current === "heikin-ashi" ? toHeikinAshi(klines) : klines
-              );
+              const formatted = toChartData(transformChartKlines(klines, chartTypeRef.current));
               callback(formatted, { forward: klines.length >= 500 });
             } else {
               callback([], { backward: false });
@@ -1060,9 +1180,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     const slice = replayMode
       ? raw.slice(0, Math.min(raw.length, Math.max(10, replayVisibleCount)))
       : raw;
-    const formatted = toChartData(
-      chartType === "heikin-ashi" ? toHeikinAshi(slice) : slice
-    );
+    const formatted = toChartData(transformChartKlines(slice, chartType));
     chart.setDataLoader({
       getBars: async ({ type, timestamp, callback }: any) => {
         if (type === "init") {
@@ -1076,9 +1194,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             if (older.length > 0) {
               allKlinesRef.current = [...older, ...allKlinesRef.current];
             }
-            const olderFmt = toChartData(
-              chartType === "heikin-ashi" ? toHeikinAshi(older) : older
-            );
+            const olderFmt = toChartData(transformChartKlines(older, chartType));
             callback(olderFmt, { forward: older.length >= 500 });
           } catch {
             callback([], { forward: false });
@@ -1110,14 +1226,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       ) as any
     );
     chart.removeIndicator({ id: "chart_custom_series" });
-    if (chartType === "baseline") {
+    const customChartSeriesMap: Partial<Record<ChartType, string>> = {
+      baseline: "MX_CHART_BASELINE",
+      "step-line": "MX_CHART_STEPLINE",
+      "hlc-area": "MX_CHART_HLC_AREA",
+      columns: "MX_CHART_COLUMNS",
+      "histogram-bar": "MX_CHART_HISTOGRAM",
+      "kagi-style": "MX_CHART_KAGI",
+    };
+    const customSeriesInd = customChartSeriesMap[chartType];
+    if (customSeriesInd) {
       chart.createIndicator(
-        { id: "chart_custom_series", name: "MX_CHART_BASELINE", paneId: "candle_pane" },
-        true
-      );
-    } else if (chartType === "step-line") {
-      chart.createIndicator(
-        { id: "chart_custom_series", name: "MX_CHART_STEPLINE", paneId: "candle_pane" },
+        { id: "chart_custom_series", name: customSeriesInd, paneId: "candle_pane" },
         true
       );
     }
@@ -1258,7 +1378,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     const chart = chartRef.current;
     if (!chart) return;
     chart.removeOverlay({ groupId: "bid-ask" });
-    if (!bidAskVisible || delayed || !isPrimary) return;
+    if (!bidAskVisible || delayed) return;
 
     let active = true;
     const fetchBook = async () => {
@@ -1330,17 +1450,54 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     let cancelled = false;
 
     for (const scr of customScripts) {
+      if (scr.isPrivateRuntime && scr.scriptId) {
+        const evalSig = `${symbol}:${interval}:${barsLoadSeqRef.current}:private:${scr.scriptId}:${JSON.stringify(scr.inputs ?? {})}`;
+        if (renderedEvalSigRef.current.get(scr.id) === evalSig) continue;
+        renderedEvalSigRef.current.set(scr.id, evalSig);
+        void (async () => {
+          try {
+            const sb = getSupabaseClient();
+            const token = (await sb?.auth.getSession())?.data.session?.access_token;
+            if (!token) return;
+            const resp = await fetch(`${getApiBaseUrl()}/api/v1/scripts/execute-private`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+              body: JSON.stringify({
+                script_id: scr.scriptId,
+                inputs: scr.inputs ?? {},
+                candles: candleSlice.map((c) => ({
+                  timestamp: c.time,
+                  open: c.open,
+                  high: c.high,
+                  low: c.low,
+                  close: c.close,
+                  volume: c.volume,
+                })),
+              }),
+            });
+            if (cancelled || !resp.ok) return;
+            const result = await resp.json();
+            updateCustomScriptResult(scr.id, result, timestamps);
+          } catch {
+            // Private runtime requires valid sign-in session
+          }
+        })();
+        continue;
+      }
       if (!scr.source || !scr.language) continue;
       const evalSig = `${symbol}:${interval}:${barsLoadSeqRef.current}:${scr.language}:${scr.source.length}:${JSON.stringify(scr.inputs ?? {})}`;
       if (renderedEvalSigRef.current.get(scr.id) === evalSig) continue;
       renderedEvalSigRef.current.set(scr.id, evalSig);
 
-      void scriptEngine
-        .run(scr.language, scr.source, {
-          candles: candleSlice,
-          inputs: scr.inputs ?? {},
-        })
-        .then((res) => {
+      void (async () => {
+        try {
+          const otherCandles = await loadOtherCandlesForScript(scr.source!, interval);
+          const res = await scriptEngine.run(scr.language!, scr.source!, {
+            candles: candleSlice,
+            inputs: scr.inputs ?? {},
+            symbol,
+            otherCandles,
+          });
           if (cancelled) return;
           if (res.ok && res.result) {
             notifiedScriptErrsRef.current.delete(scr.id);
@@ -1357,8 +1514,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               });
             }
           }
-        })
-        .catch((err: any) => {
+        } catch (err: any) {
           if (cancelled) return;
           const msg = err?.message || tx("تعذر تشغيل السكربت", "Script evaluation failed");
           const prevErr = notifiedScriptErrsRef.current.get(scr.id);
@@ -1371,7 +1527,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               duration: 4000,
             });
           }
-        });
+        }
+      })();
     }
 
     return () => {
@@ -1636,7 +1793,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     const chart = chartRef.current;
     if (!chart) return;
     chart.removeOverlay({ groupId: "prev-close" });
-    if (!prevCloseVisible || !isPrimary) return;
+    if (!prevCloseVisible) return;
     const raw = allKlinesRef.current;
     if (raw.length < 2) return;
     const latestDay = new Date(raw[raw.length - 1].openTime).toISOString().slice(0, 10);
@@ -1711,6 +1868,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         points: d.points as Array<{ timestamp: number; value: number }>,
         extendData: d.tool.startsWith("elliott")
           ? { label: d.label, degree: d.degree }
+          : d.tool === "rectangle" || d.tool === "flat-channel"
+          ? {
+              label: d.label,
+              extendLeft: d.extendLeft,
+              extendRight: d.extendRight,
+              textAlign: d.textAlign,
+            }
           : d.label,
         styles: {
           line: {
@@ -1737,7 +1901,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       if (
         d.label &&
         d.label.trim() &&
-        !["text", "rectangle", "elliott-wave", "price-range", "long-short"].includes(d.tool)
+        !["text", "callout", "rectangle", "flat-channel", "elliott-wave", "price-range", "long-short"].includes(d.tool)
       ) {
         chart.createOverlay({
           id: `${d.id}-lbl`,
@@ -1795,7 +1959,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             color: "#7c3aed",
             visible: true,
             timeframe: interval,
-            ...(selectedTool === "text"
+            ...(selectedTool === "text" || selectedTool === "callout"
               ? { label: localeRef.current === "ar" ? "ملاحظة" : "Note" }
               : {}),
           });

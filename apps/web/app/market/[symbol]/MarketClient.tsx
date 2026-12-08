@@ -8,8 +8,9 @@ import { useChartStore, type Timeframe } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { MobileNav } from "@/components/layout/MobileNav";
-import { fetchMarketQuotes } from "@/lib/market-data";
+import { fetchMarketQuotes, fetchMarketQuoteSingle, fetchMarketFundamentals } from "@/lib/market-data";
 import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
+import { formatCompactUsd } from "@mersadx/shared";
 import {
   detectAssetClass,
   isDelayedSymbol,
@@ -40,35 +41,26 @@ export default function MarketClient({ symbol }: MarketClientProps) {
   const assetClass = detectAssetClass(decodedSymbol);
 
   const { tickers, isLoading: cryptoLoading } = useBinanceTickers();
-  const { chartType, setSymbol, theme, setTheme, watchlist, addToWatchlist, removeFromWatchlist } =
-    useChartStore();
+  const {
+    chartType,
+    setSymbol,
+    theme,
+    setTheme,
+    watchlist,
+    addToWatchlist,
+    removeFromWatchlist,
+    symbolNotes,
+    setSymbolNote,
+  } = useChartStore();
   const { locale, setLocale, tx } = useLocale();
   const [interval, setInterval] = React.useState<Timeframe>("1h");
   const [futuresInfo, setFuturesInfo] = React.useState<PerpFuturesInfo | null>(null);
-  const [note, setNote] = React.useState<string>("");
+  const note = symbolNotes[decodedSymbol] ?? "";
 
   const inWatchlist = watchlist.some((w) => w.symbol === decodedSymbol);
 
-  React.useEffect(() => {
-    try {
-      const raw = localStorage.getItem("mersadx:notes");
-      const map = raw ? JSON.parse(raw) : {};
-      setNote(typeof map[decodedSymbol] === "string" ? map[decodedSymbol] : "");
-    } catch {
-      setNote("");
-    }
-  }, [decodedSymbol]);
-
   const updateNote = (val: string) => {
-    setNote(val);
-    try {
-      const raw = localStorage.getItem("mersadx:notes");
-      const map = raw ? JSON.parse(raw) : {};
-      map[decodedSymbol] = val;
-      localStorage.setItem("mersadx:notes", JSON.stringify(map));
-    } catch {
-      // ignore
-    }
+    setSymbolNote(decodedSymbol, val);
   };
 
   React.useEffect(() => {
@@ -104,14 +96,30 @@ export default function MarketClient({ symbol }: MarketClientProps) {
     retry: 1,
   });
 
+  const singleQuoteQuery = useQuery({
+    queryKey: ["market-quote-single", decodedSymbol],
+    queryFn: () => fetchMarketQuoteSingle(decodedSymbol),
+    enabled: delayed && !quotesQuery.isLoading && !quotesQuery.data?.some((q) => q.symbol.toUpperCase() === decodedSymbol.toUpperCase()),
+    retry: 1,
+  });
+
+  const fundQuery = useQuery({
+    queryKey: ["market-fundamentals", decodedSymbol],
+    queryFn: () => fetchMarketFundamentals(decodedSymbol),
+    enabled: delayed && (assetClass === "us" || /^[A-Z]{1,6}$/.test(decodedSymbol)),
+    retry: 1,
+  });
+
   const cryptoTicker = !delayed
     ? tickers.find((t) => t.symbol === decodedSymbol)
     : undefined;
   const delayedQuote = delayed
-    ? quotesQuery.data?.find((q) => q.symbol.toUpperCase() === decodedSymbol.toUpperCase())
+    ? (quotesQuery.data?.find((q) => q.symbol.toUpperCase() === decodedSymbol.toUpperCase()) ?? singleQuoteQuery.data ?? undefined)
     : undefined;
 
-  const isLoading = delayed ? quotesQuery.isLoading : cryptoLoading && tickers.length === 0;
+  const isLoading = delayed
+    ? quotesQuery.isLoading || (singleQuoteQuery.isLoading && !delayedQuote)
+    : cryptoLoading && tickers.length === 0;
 
   if (isLoading) {
     return (
@@ -324,6 +332,32 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                 className="w-full rounded border border-border bg-surface p-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent resize-none"
               />
             </div>
+
+            {fundQuery.data && fundQuery.data.marketCap && (
+              <div className="pt-3 border-t border-border space-y-2 text-xs">
+                <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">
+                  {tx("البيانات الأساسية للشركة", "Company Fundamentals")}
+                </h3>
+                <div className="grid grid-cols-2 gap-2">
+                  <Stat label={tx("القيمة السوقية", "Market Cap")} value={formatCompactUsd(fundQuery.data.marketCap)} />
+                  {fundQuery.data.trailingPE != null && (
+                    <Stat label="P/E" value={fundQuery.data.trailingPE.toFixed(2)} />
+                  )}
+                  {fundQuery.data.totalRevenue != null && (
+                    <Stat label={tx("الإيرادات", "Revenue")} value={formatCompactUsd(fundQuery.data.totalRevenue)} />
+                  )}
+                  {fundQuery.data.trailingEps != null && (
+                    <Stat label="EPS" value={`$${fundQuery.data.trailingEps.toFixed(2)}`} />
+                  )}
+                  {fundQuery.data.profitMargins != null && (
+                    <Stat label={tx("هامش الربح", "Net Margin")} value={`${(fundQuery.data.profitMargins * 100).toFixed(1)}%`} />
+                  )}
+                  {fundQuery.data.nextEarningsDate && (
+                    <Stat label={tx("الأرباح القادمة", "Next Earnings")} value={fundQuery.data.nextEarningsDate} />
+                  )}
+                </div>
+              </div>
+            )}
 
             {relatedCoins.length > 0 && (
               <div className="pt-3 border-t border-border">

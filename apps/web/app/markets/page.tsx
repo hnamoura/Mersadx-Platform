@@ -405,6 +405,7 @@ export default function MarketsPage() {
                     <th className="p-2 text-start">{tx("الرمز", "Symbol")}</th>
                     <th className="p-2 text-end">{tx("السعر", "Price")}</th>
                     <th className="p-2 text-end">{tx("التغيير", "Change")}</th>
+                    <th className="p-2 text-start hidden md:table-cell">{tx("الاتجاه", "Trend")}</th>
                     <th className="p-2 text-end hidden sm:table-cell">{tx("الحجم", "Volume")}</th>
                     <th className="p-2 text-start">{tx("الرسم البياني", "Chart")}</th>
                   </tr>
@@ -443,6 +444,9 @@ export default function MarketsPage() {
                         <td dir="ltr" className={`p-2 font-mono text-end ${up ? "text-up" : "text-down"}`}>
                           {formatSignedPercent(q.changePercent)}
                         </td>
+                        <td className="p-2 hidden md:table-cell">
+                          <Sparkline symbol={q.symbol} />
+                        </td>
                         <td dir="ltr" className="p-2 font-mono text-muted text-end hidden sm:table-cell">
                           {q.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                         </td>
@@ -462,7 +466,7 @@ export default function MarketsPage() {
                   })}
                   {quotes.length === 0 && !quotesQuery.isLoading && (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-xs text-muted">
+                      <td colSpan={6} className="py-8 text-center text-xs text-muted">
                         {quotesQuery.isError ? (
                           <div className="inline-flex flex-col items-center gap-2 p-4 rounded-lg border border-down/30 bg-down/10 text-down">
                             <span>

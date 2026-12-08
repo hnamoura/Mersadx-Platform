@@ -94,6 +94,65 @@ export async function fetchMarketNews(query?: string): Promise<MarketNewsArticle
   return (data.articles ?? []) as MarketNewsArticle[];
 }
 
+export interface MarketFundamentals {
+  symbol: string;
+  name: string;
+  marketCap?: number | null;
+  trailingPE?: number | null;
+  forwardPE?: number | null;
+  dividendYield?: number | null;
+  totalRevenue?: number | null;
+  profitMargins?: number | null;
+  trailingEps?: number | null;
+  sharesOutstanding?: number | null;
+  nextEarningsDate?: string | null;
+}
+
+export interface LiveMacroEvent {
+  id: string;
+  currency: string;
+  titleEn: string;
+  titleAr: string;
+  impact: "high" | "medium" | "low";
+  dateMs: number;
+  forecast?: string;
+  previous?: string;
+  actual?: string;
+}
+
+export async function fetchMarketFundamentals(symbol: string): Promise<MarketFundamentals | null> {
+  try {
+    const qs = new URLSearchParams({ symbol: symbol.trim().toUpperCase() });
+    const res = await fetch(`${marketApiBase()}/api/v1/market/fundamentals?${qs}`);
+    if (!res.ok) return null;
+    return (await res.json()) as MarketFundamentals;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMarketQuoteSingle(symbol: string): Promise<MarketQuote | null> {
+  try {
+    const qs = new URLSearchParams({ symbol: symbol.trim().toUpperCase() });
+    const res = await fetch(`${marketApiBase()}/api/v1/market/quote-one?${qs}`);
+    if (!res.ok) return null;
+    return (await res.json()) as MarketQuote;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMarketCalendar(): Promise<LiveMacroEvent[]> {
+  try {
+    const res = await fetch(`${marketApiBase()}/api/v1/market/calendar`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.events) ? (data.events as LiveMacroEvent[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 // Adapt a delayed market candle into the Kline shape used by the chart pipeline.
 export function marketCandleToKline(c: MarketCandle): Kline {
   const tsMs = toEpochMs(Number(c.timestamp));

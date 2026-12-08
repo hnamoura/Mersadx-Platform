@@ -1,0 +1,399 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import {
+  X,
+  User,
+  AtSign,
+  Globe,
+  BarChart2,
+  KeyRound,
+  Copy,
+  Check,
+  LogOut,
+  Crown,
+  Sparkles,
+  Loader2,
+} from "lucide-react";
+import { getSupabaseClient, type Profile } from "@/lib/supabase";
+import { TIMEZONE_OPTIONS, type ChartType, type TimeZoneOption, useChartStore } from "@/lib/store";
+import { useLocale } from "@/lib/locale";
+
+interface InviteCodeRow {
+  code: string;
+  max_uses: number;
+  used_count: number;
+  created_at: string;
+}
+
+const DEFAULT_CHART_OPTIONS: Array<{ id: ChartType; ar: string; en: string }> = [
+  { id: "candles", ar: "شموع يابانية", en: "Candles" },
+  { id: "hollow-candles", ar: "شموع مفرغة", en: "Hollow Candles" },
+  { id: "heikin-ashi", ar: "هايكين آشي", en: "Heikin Ashi" },
+  { id: "ohlc", ar: "أعمدة OHLC", en: "OHLC Bars" },
+  { id: "area", ar: "مساحة", en: "Area" },
+  { id: "line", ar: "خط", en: "Line" },
+];
+
+export function ProfileModal({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const { tx } = useLocale();
+  const { profile, setProfile, signOut, setTimeZone, setChartType } = useChartStore();
+
+  const [displayName, setDisplayName] = React.useState("");
+  const [username, setUsername] = React.useState("");
+  const [bio, setBio] = React.useState("");
+  const [timezoneVal, setTimezoneVal] = React.useState<TimeZoneOption>("UTC");
+  const [defaultChartType, setDefaultChartType] = React.useState<ChartType>("candles");
+  const [saving, setSaving] = React.useState(false);
+  const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+  const [invites, setInvites] = React.useState<InviteCodeRow[]>([]);
+  const [generatingInvite, setGeneratingInvite] = React.useState(false);
+  const [copiedCode, setCopiedCode] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!open || !profile) return;
+    setDisplayName(profile.display_name || "");
+    setUsername(profile.username || "");
+    setBio(profile.bio || "");
+    setTimezoneVal((profile.timezone as TimeZoneOption) || "UTC");
+    setDefaultChartType((profile.default_chart_type as ChartType) || "candles");
+    setStatusMsg(null);
+    setErrorMsg(null);
+
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    void sb
+      .from("invite_codes")
+      .select("code, max_uses, used_count, created_at")
+      .eq("creator_id", profile.id)
+      .order("created_at", { ascending: false })
+      .limit(10)
+      .then(({ data }) => {
+        if (Array.isArray(data)) setInvites(data as InviteCodeRow[]);
+      });
+  }, [open, profile]);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open || !profile) return null;
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setStatusMsg(null);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const normalizedHandle = username
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, "");
+    if (normalizedHandle && normalizedHandle.length < 3) {
+      setErrorMsg(tx("اسم المستخدم يجب أن لا يقل عن 3 أحرف", "Username must be at least 3 characters"));
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const updates: Record<string, any> = {
+        display_name: displayName.trim() || profile.display_name,
+        username: normalizedHandle || null,
+        bio: bio.trim() || null,
+        timezone: timezoneVal,
+        default_chart_type: defaultChartType,
+        updated_at: new Date().toISOString(),
+      };
+      const { data, error } = await sb
+        .from("profiles")
+        .update(updates)
+        .eq("id", profile.id)
+        .select("*")
+        .single();
+      if (error) throw error;
+      if (data) {
+        setProfile(data as Profile);
+      } else {
+        setProfile({ ...profile, ...updates });
+      }
+      setTimeZone(timezoneVal);
+      setChartType(defaultChartType);
+      setStatusMsg(tx("تم حفظ إعدادات الحساب والمزامنة.", "Profile settings saved and synced."));
+    } catch (err: any) {
+      setErrorMsg(err?.message || tx("تعذر حفظ البيانات (قد يكون اسم المستخدم محجوزاً).", "Failed to save profile."));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleGenerateInvite = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    setGeneratingInvite(true);
+    try {
+      const { data, error } = await sb.rpc("create_user_invite_code", { p_max_uses: 5 });
+      if (error) throw error;
+      const code = String(data);
+      setInvites((prev) => [
+        { code, max_uses: 5, used_count: 0, created_at: new Date().toISOString() },
+        ...prev,
+      ]);
+      setProfile({ ...profile, invite_quota: Math.max(0, (profile.invite_quota ?? 1) - 1) });
+      setStatusMsg(tx(`تم إنشاء كود الدعوة: ${code}`, `Generated invite code: ${code}`));
+    } catch (err: any) {
+      setErrorMsg(err?.message || tx("تعذر إنشاء كود دعوة.", "Could not create invite code."));
+    } finally {
+      setGeneratingInvite(false);
+    }
+  };
+
+  const handleCopyInvite = (code: string) => {
+    try {
+      const link = `${window.location.origin}/chart?invite=${encodeURIComponent(code)}`;
+      void navigator.clipboard?.writeText(link);
+      setCopiedCode(code);
+      setTimeout(() => setCopiedCode(null), 2000);
+    } catch {
+      // ignore clipboard restriction
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut();
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg rounded-2xl border border-border bg-surface-2 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-4 border-b border-border flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-accent/15 text-accent border border-accent/30 flex items-center justify-center font-bold text-sm uppercase">
+              {(profile.display_name || "M").slice(0, 2)}
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-text">
+                {profile.display_name || tx("حساب المتداول", "Trader Account")}
+              </h2>
+              <div className="flex items-center gap-2 text-[11px] text-muted">
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-accent/15 text-accent font-semibold uppercase">
+                  <Crown className="w-3 h-3" />
+                  {profile.plan_tier || "free"}
+                </span>
+                {profile.username && <span>@{profile.username}</span>}
+              </div>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded hover:bg-surface-3 text-muted hover:text-text"
+            aria-label={tx("إغلاق", "Close")}
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveProfile} className="p-5 overflow-y-auto space-y-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="flex items-center gap-1 text-muted mb-1">
+                <User className="w-3.5 h-3.5" />
+                <span>{tx("الاسم الظاهر", "Display Name")}</span>
+              </label>
+              <input
+                type="text"
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text outline-none focus:border-accent"
+              />
+            </div>
+
+            <div>
+              <label className="flex items-center gap-1 text-muted mb-1">
+                <AtSign className="w-3.5 h-3.5" />
+                <span>{tx("اسم المستخدم", "Username")}</span>
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="trader_handle"
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text outline-none focus:border-accent font-mono"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="text-muted block mb-1">{tx("نبذة قصيرة", "Bio")}</label>
+            <textarea
+              rows={2}
+              value={bio}
+              onChange={(e) => setBio(e.target.value)}
+              placeholder={tx("أسلوب التداول، الأسواق المفضلة...", "Trading style, favorite markets...")}
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text outline-none focus:border-accent resize-none"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="flex items-center gap-1 text-muted mb-1">
+                <Globe className="w-3.5 h-3.5" />
+                <span>{tx("التوقيت الافتراضي", "Default Timezone")}</span>
+              </label>
+              <select
+                value={timezoneVal}
+                onChange={(e) => setTimezoneVal(e.target.value as TimeZoneOption)}
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text outline-none focus:border-accent"
+              >
+                {TIMEZONE_OPTIONS.map((tz) => (
+                  <option key={tz.id} value={tz.id}>
+                    {tx(tz.ar, tz.en)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="flex items-center gap-1 text-muted mb-1">
+                <BarChart2 className="w-3.5 h-3.5" />
+                <span>{tx("نوع الشارت الافتراضي", "Default Chart Type")}</span>
+              </label>
+              <select
+                value={defaultChartType}
+                onChange={(e) => setDefaultChartType(e.target.value as ChartType)}
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text outline-none focus:border-accent"
+              >
+                {DEFAULT_CHART_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {tx(opt.ar, opt.en)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {errorMsg && (
+            <div className="rounded-lg border border-down/30 bg-down/10 px-3 py-2 text-down">
+              {errorMsg}
+            </div>
+          )}
+          {statusMsg && (
+            <div className="rounded-lg border border-up/30 bg-up/10 px-3 py-2 text-up">
+              {statusMsg}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <Link
+              href="/plans"
+              onClick={onClose}
+              className="inline-flex items-center gap-1 text-accent hover:underline font-medium"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              {tx("ترقية الباقة وإدارة المزايا", "Manage Plan & Limits")}
+            </Link>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-4 py-2 rounded-lg bg-accent text-white font-semibold hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-1.5"
+            >
+              {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {tx("حفظ التغييرات", "Save Changes")}
+            </button>
+          </div>
+
+          <div className="border-t border-border pt-4 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 font-semibold text-text">
+                <KeyRound className="w-3.5 h-3.5 text-accent" />
+                <span>{tx("أكواد الدعوة", "Invite Codes")}</span>
+                <span className="text-[10px] text-muted">
+                  ({tx("متاح", "Left")}: {profile.invite_quota ?? 0})
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={generatingInvite || (profile.invite_quota ?? 0) <= 0}
+                onClick={handleGenerateInvite}
+                className="px-2.5 py-1 rounded border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 disabled:opacity-40"
+              >
+                {generatingInvite
+                  ? tx("جارٍ الإنشاء...", "Creating...")
+                  : tx("+ إنشاء كود", "+ Create Invite")}
+              </button>
+            </div>
+
+            {invites.length > 0 ? (
+              <div className="space-y-1.5 max-h-28 overflow-y-auto">
+                {invites.map((inv) => (
+                  <div
+                    key={inv.code}
+                    className="flex items-center justify-between rounded border border-border bg-surface px-2.5 py-1.5 font-mono text-[11px]"
+                  >
+                    <span className="text-text">{inv.code}</span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-muted">
+                        {inv.used_count}/{inv.max_uses}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyInvite(inv.code)}
+                        className="text-accent hover:underline inline-flex items-center gap-0.5"
+                      >
+                        {copiedCode === inv.code ? (
+                          <Check className="w-3 h-3" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="text-[11px] text-muted">
+                {tx("لم تقم بإنشاء أكواد دعوة بعد.", "No personal invite codes generated yet.")}
+              </div>
+            )}
+          </div>
+        </form>
+
+        <div className="px-5 py-3 border-t border-border bg-surface flex items-center justify-between">
+          <span className="text-[11px] text-muted">
+            {tx(`المعرف: ${profile.id.slice(0, 8)}...`, `ID: ${profile.id.slice(0, 8)}...`)}
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-down/30 bg-down/10 text-down text-xs font-semibold hover:bg-down/20"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            {tx("تسجيل الخروج", "Sign Out")}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

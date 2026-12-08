@@ -87,6 +87,8 @@ export type Script = {
   is_overlay: boolean;
   is_public: boolean;
   is_private_runtime: boolean;
+  description?: string | null;
+  downloads?: number;
   version: number;
   created_at: string;
   updated_at: string;
@@ -100,10 +102,43 @@ export type AlertRow = {
   condition_type: string;
   target_value: number | null;
   script_id: string | null;
+  drawing_id?: string | null;
+  indicator_config?: Record<string, any> | null;
+  repeat?: boolean;
+  webhook_url?: string | null;
   message: string | null;
   status: string;
   triggered_at: string | null;
   created_at: string;
+};
+
+export type AlertLogRow = {
+  id: string;
+  alert_id: string | null;
+  user_id: string;
+  symbol: string;
+  trigger_price: number | null;
+  message: string | null;
+  webhook_status: number | null;
+  triggered_at: string;
+};
+
+export type SymbolNoteRow = {
+  id: string;
+  user_id: string;
+  symbol: string;
+  note: string;
+  updated_at: string;
+};
+
+export type PortfolioEntryRow = {
+  id: string;
+  user_id: string;
+  symbol: string;
+  amount: number;
+  avg_buy_price: number;
+  created_at: string;
+  updated_at: string;
 };
 
 export type AIAnalysis = {

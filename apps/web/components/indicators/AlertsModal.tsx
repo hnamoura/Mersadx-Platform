@@ -5,7 +5,9 @@ import { useChartStore } from "@/lib/store";
 import type { Alert, AlertCondition } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
-import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle, Bell } from "lucide-react";
+import { fetchMarketQuoteSingle } from "@/lib/market-data";
+import { isDelayedSymbol } from "@mersadx/shared";
+import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle, Bell, Webhook, History } from "lucide-react";
 
 const CONDITION_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر أعلى من", en: "Price above" },
@@ -13,12 +15,18 @@ const CONDITION_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   cross: { ar: "اختراق السعر", en: "Crossing" },
   changeAbove: { ar: "التغيير أعلى من", en: "Change above" },
   changeBelow: { ar: "التغيير أقل من", en: "Change below" },
+  drawingTouch: { ar: "ملامسة خط رسم", en: "Drawing line touch" },
+  indicatorCross: { ar: "تقاطع مؤشر", en: "Indicator cross" },
+  scriptAlert: { ar: "تنبيه سكربت", en: "Script alert" },
 };
 
 export const AlertsModal: React.FC = () => {
   const {
     symbol: activeSymbol,
     alerts,
+    alertLogs,
+    drawings,
+    customScripts,
     addAlert,
     removeAlert,
     toggleAlert,
@@ -31,10 +39,15 @@ export const AlertsModal: React.FC = () => {
   const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
 
+  const [viewTab, setViewTab] = React.useState<"alerts" | "logs">("alerts");
   const [symbol, setSymbol] = React.useState(activeSymbol);
   const [condition, setCondition] = React.useState<AlertCondition>("priceAbove");
   const [value, setValue] = React.useState("");
   const [repeat, setRepeat] = React.useState(false);
+  const [webhookUrl, setWebhookUrl] = React.useState("");
+  const [selectedDrawingId, setSelectedDrawingId] = React.useState("");
+  const [selectedScriptId, setSelectedScriptId] = React.useState("");
+  const [delayedLivePrice, setDelayedLivePrice] = React.useState<number | null>(null);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">("unsupported");
 
@@ -44,10 +57,25 @@ export const AlertsModal: React.FC = () => {
     }
   }, [alertsModalOpen]);
 
+  React.useEffect(() => {
+    const clean = symbol.trim().toUpperCase();
+    if (!alertsModalOpen || !clean || !isDelayedSymbol(clean)) {
+      setDelayedLivePrice(null);
+      return;
+    }
+    let active = true;
+    void fetchMarketQuoteSingle(clean).then((q) => {
+      if (active) setDelayedLivePrice(q?.price ?? null);
+    });
+    return () => {
+      active = false;
+    };
+  }, [alertsModalOpen, symbol]);
+
   const livePrice = React.useMemo(() => {
     const clean = symbol.trim().toUpperCase();
-    return tickers.find((t) => t.symbol === clean)?.lastPrice ?? null;
-  }, [tickers, symbol]);
+    return tickers.find((t) => t.symbol === clean)?.lastPrice ?? delayedLivePrice;
+  }, [tickers, symbol, delayedLivePrice]);
 
   const numericVal = Number(value);
   const pctAway =
@@ -85,6 +113,9 @@ export const AlertsModal: React.FC = () => {
       condition,
       value: num,
       repeat,
+      webhookUrl: webhookUrl.trim() || undefined,
+      drawingId: condition === "drawingTouch" && selectedDrawingId ? selectedDrawingId : undefined,
+      scriptId: condition === "scriptAlert" && selectedScriptId ? selectedScriptId : undefined,
       active: true,
     };
     if (editingId) {
@@ -97,6 +128,7 @@ export const AlertsModal: React.FC = () => {
     setValue("");
     setCondition("priceAbove");
     setRepeat(false);
+    setWebhookUrl("");
   };
 
   const handleEdit = (a: Alert) => {
@@ -104,7 +136,11 @@ export const AlertsModal: React.FC = () => {
     setCondition(a.condition);
     setValue(String(a.value));
     setRepeat(Boolean(a.repeat));
+    setWebhookUrl(a.webhookUrl ?? "");
+    setSelectedDrawingId(a.drawingId ?? "");
+    setSelectedScriptId(a.scriptId ?? "");
     setEditingId(a.id);
+    setViewTab("alerts");
     setAlertsModalOpen(true);
   };
 
@@ -119,7 +155,26 @@ export const AlertsModal: React.FC = () => {
 
       <div className="relative z-10 flex flex-col max-h-[85vh] w-full max-w-2xl bg-surface border border-border rounded-xl shadow-2xl overflow-hidden">
         <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
-          <span className="font-bold text-text">{tx("تنبيهات السعر", "Price Alerts")}</span>
+          <div className="flex items-center gap-3">
+            <span className="font-bold text-text">{tx("تنبيهات السعر", "Price Alerts")}</span>
+            <div className="flex rounded-lg border border-border bg-surface-2 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setViewTab("alerts")}
+                className={`px-2 py-0.5 rounded ${viewTab === "alerts" ? "bg-accent text-white" : "text-muted hover:text-text"}`}
+              >
+                {tx("التنبيهات", "Alerts")} ({alerts.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewTab("logs")}
+                className={`px-2 py-0.5 rounded inline-flex items-center gap-1 ${viewTab === "logs" ? "bg-accent text-white" : "text-muted hover:text-text"}`}
+              >
+                <History className="w-3 h-3" />
+                {tx("السجل", "Logs")} ({alertLogs.length})
+              </button>
+            </div>
+          </div>
           <button
             className="w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
             onClick={() => setAlertsModalOpen(false)}
@@ -131,6 +186,35 @@ export const AlertsModal: React.FC = () => {
         </header>
 
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          {viewTab === "logs" ? (
+            alertLogs.length === 0 ? (
+              <div className="py-12 text-center text-xs text-muted">
+                {tx("لم يُسجّل تفعيل أي تنبيه بعد.", "No triggered alert history recorded yet.")}
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {alertLogs.map((l) => (
+                  <div key={l.id} className="px-3 py-2 rounded border border-border bg-surface-2 flex items-center justify-between text-xs">
+                    <div>
+                      <div className="font-mono font-semibold text-text">
+                        {l.symbol} {l.triggerPrice ? `@ ${l.triggerPrice}` : ""}
+                      </div>
+                      <div className="text-muted text-[11px]">{l.message}</div>
+                    </div>
+                    <div className="text-end font-mono text-[10px] text-muted space-y-0.5">
+                      <div>{new Date(l.triggeredAt).toLocaleString()}</div>
+                      {l.webhookStatus !== null && (
+                        <span className={`inline-block px-1.5 py-0.2 rounded ${l.webhookStatus >= 200 && l.webhookStatus < 300 ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>
+                          Webhook {l.webhookStatus}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          ) : (
+            <>
           <form onSubmit={handleSubmit} className="space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div>
@@ -187,6 +271,53 @@ export const AlertsModal: React.FC = () => {
                   {editingId ? tx("حفظ", "Save") : tx("إضافة", "Add")}
                 </button>
               </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="relative">
+                <Webhook className="w-3.5 h-3.5 text-muted absolute start-2.5 top-2.5" />
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={webhookUrl}
+                  onChange={(e) => setWebhookUrl(e.target.value)}
+                  placeholder="https://example.com/webhook (optional HTTPS)"
+                  className="w-full py-1.5 ps-8 pe-2 rounded border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent font-mono"
+                />
+              </div>
+              {condition === "drawingTouch" && (
+                <select
+                  value={selectedDrawingId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setSelectedDrawingId(id);
+                    const found = drawings.find((d) => d.id === id);
+                    const pt = found && Array.isArray(found.points) && typeof found.points[0] === "object" ? found.points[0] : null;
+                    if (pt && Number.isFinite(pt.value)) setValue(String(pt.value));
+                  }}
+                  className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
+                >
+                  <option value="">{tx("اختر رسماً على الشارت…", "Pick drawing…")}</option>
+                  {drawings.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.label || d.tool}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {condition === "scriptAlert" && (
+                <select
+                  value={selectedScriptId}
+                  onChange={(e) => setSelectedScriptId(e.target.value)}
+                  className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
+                >
+                  <option value="">{tx("اختر سكربت مخصص…", "Pick custom script…")}</option>
+                  {customScripts.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.title}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
@@ -311,6 +442,8 @@ export const AlertsModal: React.FC = () => {
                 );
               })}
             </div>
+          )}
+            </>
           )}
         </div>
       </div>

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 import { Download, Terminal } from "lucide-react";
 
@@ -30,8 +31,9 @@ Generate valid MersadScript code using this exact syntax:
 - Functions: fn weightedMid(a, b) ... return (a + b) / 2 end
 - Cross-symbol: other("BTCUSDT", "close")
 - Astronomy & Meta: moon_phase(), symbol(), symbol_has("BTC")
-- Loops: while cond do ... break / continue ... end
-- Builtins: open, high, low, close, volume, hl2, hlc3, ohlc4, sma, ema, wma, hma, rsi, atr, stdev, highest, lowest, change, roc, crossup, crossdown
+- Loops: while cond do ... break / continue ... end, for i = 1 to 10 do ... end
+- Control flow & Logic: if ... elif ... else ... end, ternary cond ? a : b, and, or, not / !
+- Builtins: open, high, low, close, volume, hl2, hlc3, ohlc4, sma, ema, wma, hma, rsi, atr, stdev, highest, lowest, change, roc, crossup, crossdown, abs, min, max, sqrt, round, nz, na
 - Plot & Signals: draw x name "EMA" color blue width 2, mark below "▲" color green, alert "Crossed {close}"
 - Strategy orders inside if blocks: buy, sell, close_pos
 - Bilingual Arabic aliases supported: مؤشر، استراتيجية، مدخل، متغير، دالة، ارجع، ارسم، شراء، بيع، اذا، طالما، نهاية.`;
@@ -45,9 +47,9 @@ Generate valid MersadScript code using this exact syntax:
   };
 
   return (
-    <div className="min-h-screen bg-surface text-text">
+    <div className="min-h-screen bg-surface text-text flex flex-col">
       <MarketingNav activePath="/docs" />
-      <main className="max-w-5xl mx-auto px-6 py-10 space-y-8">
+      <main className="max-w-5xl mx-auto px-6 py-10 space-y-8 flex-1 w-full">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-6">
           <div>
             <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
@@ -92,6 +94,7 @@ Generate valid MersadScript code using this exact syntax:
           </table>
         </div>
       </main>
+      <MobileNav />
     </div>
   );
 }

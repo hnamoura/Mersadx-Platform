@@ -132,10 +132,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
         if (err) throw err;
 
         if (trimmedInvite && validatedInviteCount !== null && data.user) {
-          void supabase
-            .from("invite_codes")
-            .update({ used_count: validatedInviteCount + 1 })
-            .eq("code", trimmedInvite);
+          void supabase.rpc("redeem_invite_code", { p_code: trimmedInvite });
         }
 
         if (data.user && data.session) {

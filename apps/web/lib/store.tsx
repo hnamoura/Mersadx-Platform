@@ -112,7 +112,15 @@ export type IndicatorCategory =
 
 export type IndicatorSource = "built-in" | "my-scripts" | "store";
 
-export type AlertCondition = "priceAbove" | "priceBelow" | "cross" | "changeAbove" | "changeBelow";
+export type AlertCondition =
+  | "priceAbove"
+  | "priceBelow"
+  | "cross"
+  | "changeAbove"
+  | "changeBelow"
+  | "drawingTouch"
+  | "indicatorCross"
+  | "scriptAlert";
 
 export interface Alert {
   id: string;
@@ -121,9 +129,42 @@ export interface Alert {
   value: number;
   timeframe?: string;
   repeat?: boolean;
+  webhookUrl?: string;
+  scriptId?: string;
+  drawingId?: string;
+  indicatorConfig?: Record<string, any>;
   active: boolean;
   triggered: boolean;
   createdAt: number;
+}
+
+export interface AlertLogEntry {
+  id: string;
+  alertId: string | null;
+  symbol: string;
+  triggerPrice: number | null;
+  message: string;
+  webhookStatus: number | null;
+  triggeredAt: number;
+}
+
+export interface PortfolioEntry {
+  id: string;
+  symbol: string;
+  qty: number;
+  buyPrice: number;
+}
+
+export interface IndicatorTemplate {
+  id: string;
+  name: string;
+  items: Array<{
+    defId: string;
+    visible: boolean;
+    panel: "price" | "separate";
+    params: Record<string, number | string | boolean>;
+    color?: string;
+  }>;
 }
 
 export type IndicatorView = "all" | "on-chart" | "favorites";
@@ -179,6 +220,8 @@ export interface CustomChartScript {
   result: EvalResult;
   source?: string;
   language?: "mersadscript" | "js_wasm";
+  scriptId?: string;
+  isPrivateRuntime?: boolean;
   inputs?: Record<string, number | string | boolean>;
   inputDefs?: ScriptInputDef[];
   timestamps?: number[];
@@ -319,7 +362,12 @@ export interface ChartSnapshot {
   symbol: string;
   timeframe: string;
   bars: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }>;
-  indicators: Array<{ id: string; name: string; latest: Record<string, number | undefined> }>;
+  indicators: Array<{
+    id: string;
+    name: string;
+    latest: Record<string, number | undefined>;
+    history?: Array<Record<string, number | undefined>>;
+  }>;
 }
 
 export interface ChartControllerActions {
@@ -521,6 +569,7 @@ export interface ChartState {
 
   // alerts
   alerts: Alert[];
+  alertLogs: AlertLogEntry[];
   alertsModalOpen: boolean;
   setAlertsModalOpen: (open: boolean) => void;
   prefillSymbol: string | null;
@@ -529,9 +578,23 @@ export interface ChartState {
   // auth & profile
   profile: Profile | null;
   setProfile: (profile: Profile | null) => void;
+  profileModalOpen: boolean;
+  setProfileModalOpen: (open: boolean) => void;
   authLoading: boolean;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  limitNotice: string | null;
+  clearLimitNotice: () => void;
+
+  // synced indicator templates, notes & portfolio
+  indicatorTemplates: IndicatorTemplate[];
+  saveIndicatorTemplate: (name: string) => void;
+  deleteIndicatorTemplate: (id: string) => void;
+  symbolNotes: Record<string, string>;
+  setSymbolNote: (symbol: string, note: string) => void;
+  portfolioEntries: PortfolioEntry[];
+  addPortfolioEntry: (entry: Omit<PortfolioEntry, "id">) => void;
+  removePortfolioEntry: (id: string) => void;
 
   // AI analysis
   aiZones: AIZone[];
@@ -553,6 +616,7 @@ export interface ChartState {
   toggleAlert: (id: string) => void;
   updateAlert: (id: string, partial: Partial<Alert>) => void;
   checkAlerts: (tickers: Record<string, TickerView>) => void;
+  recordAlertTrigger: (entry: Omit<AlertLogEntry, "id" | "triggeredAt">) => void;
 
   // connection & sync state
   connectionStatus: ConnectionStatus;
@@ -565,6 +629,10 @@ export interface ChartState {
   setPaneSymbols: React.Dispatch<React.SetStateAction<string[]>>;
   paneTimeframes: Timeframe[];
   setPaneTimeframes: React.Dispatch<React.SetStateAction<Timeframe[]>>;
+  paneChartTypes: ChartType[];
+  setPaneChartTypes: React.Dispatch<React.SetStateAction<ChartType[]>>;
+  paneIndicators: ActiveIndicator[][];
+  setPaneIndicators: React.Dispatch<React.SetStateAction<ActiveIndicator[][]>>;
   syncStatus: SyncStatus;
   lastSyncedAt: number | null;
   forceCloudSync: () => Promise<void>;
@@ -605,30 +673,78 @@ const DEFAULT_SYMBOL = "BTCUSDT";
 
 const ChartContext = React.createContext<ChartState | null>(null);
 
+function serializeDrawingStyles(d: Drawing): Record<string, any> {
+  return {
+    color: d.color,
+    visible: d.visible,
+    locked: Boolean(d.locked),
+    label: d.label,
+    lineWidth: d.lineWidth,
+    lineStyle: d.lineStyle,
+    visibilityTf: d.visibilityTf,
+    textAlign: d.textAlign,
+    degree: d.degree,
+    extendLeft: d.extendLeft,
+    extendRight: d.extendRight,
+    groupId: d.groupId,
+  };
+}
+
+function hydrateDrawingRow(d: any): Drawing {
+  const s = d?.styles_json ?? {};
+  return {
+    id: d.id,
+    tool: d.overlay_type as DrawingTool,
+    points: Array.isArray(d.points_json) ? d.points_json : [],
+    color: s.color || "#7c3aed",
+    visible: s.visible !== false,
+    locked: Boolean(s.locked),
+    label: typeof s.label === "string" ? s.label : undefined,
+    lineWidth: typeof s.lineWidth === "number" ? s.lineWidth : undefined,
+    lineStyle: s.lineStyle === "dashed" || s.lineStyle === "solid" ? s.lineStyle : undefined,
+    timeframe: typeof d.timeframe === "string" ? d.timeframe : undefined,
+    visibilityTf: s.visibilityTf === "current" || s.visibilityTf === "all" ? s.visibilityTf : undefined,
+    textAlign: s.textAlign === "start" || s.textAlign === "center" || s.textAlign === "end" ? s.textAlign : undefined,
+    extendLeft: typeof s.extendLeft === "boolean" ? s.extendLeft : undefined,
+    extendRight: typeof s.extendRight === "boolean" ? s.extendRight : undefined,
+    degree: typeof s.degree === "string" ? s.degree : undefined,
+    groupId: typeof s.groupId === "string" ? s.groupId : undefined,
+  };
+}
+
 function conditionToDb(
   c: AlertCondition,
   repeat = false
-): { condition_type: string; message: string } {
-  const suffix = repeat ? ":repeat" : "";
+): { condition_type: string; message: string; repeat: boolean } {
   switch (c) {
     case "priceAbove":
-      return { condition_type: "price_above", message: `priceAbove${suffix}` };
+      return { condition_type: "price_above", message: "priceAbove", repeat };
     case "priceBelow":
-      return { condition_type: "price_below", message: `priceBelow${suffix}` };
+      return { condition_type: "price_below", message: "priceBelow", repeat };
     case "cross":
-      return { condition_type: "cross_up", message: `cross${suffix}` };
+      return { condition_type: "cross_up", message: "cross", repeat };
     case "changeAbove":
-      return { condition_type: "cross_up", message: `changeAbove${suffix}` };
+      return { condition_type: "change_above", message: "changeAbove", repeat };
     case "changeBelow":
-      return { condition_type: "cross_down", message: `changeBelow${suffix}` };
+      return { condition_type: "change_below", message: "changeBelow", repeat };
+    case "drawingTouch":
+      return { condition_type: "drawing_touch", message: "drawingTouch", repeat };
+    case "indicatorCross":
+      return { condition_type: "indicator_cross", message: "indicatorCross", repeat };
+    case "scriptAlert":
+      return { condition_type: "script_alert", message: "scriptAlert", repeat };
   }
 }
 
 function conditionFromDb(conditionType: string, message?: string | null): AlertCondition {
   const base = (message ?? "").split(":")[0];
   if (base === "cross") return "cross";
-  if (base === "changeAbove" || conditionType === "cross_up") return "changeAbove";
-  if (base === "changeBelow" || conditionType === "cross_down") return "changeBelow";
+  if (conditionType === "drawing_touch" || base === "drawingTouch") return "drawingTouch";
+  if (conditionType === "indicator_cross" || base === "indicatorCross") return "indicatorCross";
+  if (conditionType === "script_alert" || base === "scriptAlert") return "scriptAlert";
+  if (conditionType === "change_above" || base === "changeAbove") return "changeAbove";
+  if (conditionType === "change_below" || base === "changeBelow") return "changeBelow";
+  if (conditionType === "cross_up" || conditionType === "cross_down") return "cross";
   if (conditionType === "price_below" || base === "priceBelow") return "priceBelow";
   return "priceAbove";
 }
@@ -754,14 +870,25 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
 
   // alerts
   const [alerts, setAlerts] = React.useState<Alert[]>([]);
+  const [alertLogs, setAlertLogs] = React.useState<AlertLogEntry[]>([]);
   const [alertsModalOpen, setAlertsModalOpenState] = React.useState(false);
   const [prefillSymbol, setPrefillSymbolState] = React.useState<string | null>(null);
 
   // auth & cloud workspace
   const [profile, setProfileState] = React.useState<Profile | null>(null);
+  const [profileModalOpen, setProfileModalOpen] = React.useState(false);
+  const [limitNotice, setLimitNotice] = React.useState<string | null>(null);
   const [authLoading, setAuthLoading] = React.useState<boolean>(() => isSupabaseConfigured());
   const workspaceIdRef = React.useRef<string | null>(null);
   const cloudHydratedRef = React.useRef(false);
+
+  // cloud-synced templates, notes & portfolio
+  const [indicatorTemplates, setIndicatorTemplates] = React.useState<IndicatorTemplate[]>([]);
+  const [symbolNotes, setSymbolNotesState] = React.useState<Record<string, string>>({});
+  const [portfolioEntries, setPortfolioEntries] = React.useState<PortfolioEntry[]>([]);
+  const [replayProgressMap, setReplayProgressMap] = React.useState<
+    Record<string, { count: number; updatedAt: number }>
+  >({});
 
   // AI analysis
   const [aiZones, setAIZonesState] = React.useState<AIZone[]>([]);
@@ -786,6 +913,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     "1h",
     "1h",
     "1h",
+  ]);
+  const [paneChartTypes, setPaneChartTypes] = React.useState<ChartType[]>([
+    "candles",
+    "candles",
+    "candles",
+    "candles",
+  ]);
+  const [paneIndicators, setPaneIndicators] = React.useState<ActiveIndicator[][]>([
+    [],
+    [],
+    [],
+    [],
   ]);
   const [syncStatus, setSyncStatus] = React.useState<SyncStatus>("idle");
   const [lastSyncedAt, setLastSyncedAt] = React.useState<number | null>(null);
@@ -923,9 +1062,41 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (Array.isArray(s.paneTimeframes) && s.paneTimeframes.length >= 4) {
           setPaneTimeframes(s.paneTimeframes.slice(0, 4));
         }
+        if (Array.isArray(s.paneChartTypes) && s.paneChartTypes.length >= 4) {
+          setPaneChartTypes(s.paneChartTypes.slice(0, 4));
+        }
         if (typeof s.workspaceName === "string" && s.workspaceName.trim()) {
           setWorkspaceNameState(s.workspaceName);
         }
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const rawIndTpl = localStorage.getItem("mersadx:ind-templates");
+      if (rawIndTpl) {
+        const parsed = JSON.parse(rawIndTpl);
+        if (Array.isArray(parsed)) setIndicatorTemplates(parsed.slice(0, 20));
+      }
+      const rawNotes = localStorage.getItem("mersadx:notes");
+      if (rawNotes) {
+        const parsed = JSON.parse(rawNotes);
+        if (parsed && typeof parsed === "object") setSymbolNotesState(parsed);
+      }
+      const rawPf = localStorage.getItem("mersadx:portfolio");
+      if (rawPf) {
+        const parsed = JSON.parse(rawPf);
+        if (Array.isArray(parsed)) setPortfolioEntries(parsed);
+      }
+      const rawLogs = localStorage.getItem("mersadx:alertLogs");
+      if (rawLogs) {
+        const parsed = JSON.parse(rawLogs);
+        if (Array.isArray(parsed)) setAlertLogs(parsed.slice(0, 100));
+      }
+      const rawReplay = localStorage.getItem("mersadx:replay");
+      if (rawReplay) {
+        const parsed = JSON.parse(rawReplay);
+        if (parsed && typeof parsed === "object") setReplayProgressMap(parsed);
       }
     } catch {
       // ignore
@@ -1161,13 +1332,50 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           compareSymbols,
           paneSymbols,
           paneTimeframes,
+          paneChartTypes,
           workspaceName,
         })
       );
     } catch {
       // ignore
     }
-  }, [symbol, timeframe, chartType, splitLayout, compareSymbols, paneSymbols, paneTimeframes, workspaceName]);
+  }, [symbol, timeframe, chartType, splitLayout, compareSymbols, paneSymbols, paneTimeframes, paneChartTypes, workspaceName]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:ind-templates", JSON.stringify(indicatorTemplates));
+    } catch {
+      // ignore
+    }
+  }, [indicatorTemplates]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:notes", JSON.stringify(symbolNotes));
+    } catch {
+      // ignore
+    }
+  }, [symbolNotes]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:portfolio", JSON.stringify(portfolioEntries));
+    } catch {
+      // ignore
+    }
+  }, [portfolioEntries]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      localStorage.setItem("mersadx:alertLogs", JSON.stringify(alertLogs.slice(0, 100)));
+    } catch {
+      // ignore
+    }
+  }, [alertLogs]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1260,6 +1468,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if ((store[k]?.updatedAt ?? 0) < cutoff) delete store[k];
       }
       store[`${symbol}:${timeframe}`] = { count: replayVisibleCount, updatedAt: Date.now() };
+      setReplayProgressMap(store);
       localStorage.setItem("mersadx:replay", JSON.stringify(store));
     } catch {
       // ignore
@@ -1320,6 +1529,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (!localStorage.getItem("mersadx:locale") && (prof.locale === "ar" || prof.locale === "en")) {
             setLocaleRef.current(prof.locale);
           }
+          if (prof.timezone) setTimeZoneState(prof.timezone as TimeZoneOption);
+          if (prof.default_chart_type) setChartTypeState(prof.default_chart_type as ChartType);
         } catch {
           // ignore
         }
@@ -1345,10 +1556,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (Array.isArray(p0?.indicators)) setActiveIndicators(p0.indicators);
           setPaneSymbols((prev) => [0, 1, 2, 3].map((idx) => ws.panes_json[idx]?.symbol || prev[idx] || p0?.symbol || "BTCUSDT"));
           setPaneTimeframes((prev) => [0, 1, 2, 3].map((idx) => ws.panes_json[idx]?.timeframe || prev[idx] || p0?.timeframe || "1h"));
+          setPaneChartTypes((prev) => [0, 1, 2, 3].map((idx) => ws.panes_json[idx]?.chartType || prev[idx] || p0?.chartType || "candles"));
+          setPaneIndicators((prev) => [0, 1, 2, 3].map((idx) => (Array.isArray(ws.panes_json[idx]?.indicators) ? ws.panes_json[idx].indicators : prev[idx] ?? [])));
         }
       }
 
-      // Load extended cloud preferences, paper account & paper orders (graceful if migration pending)
+      // Load extended cloud preferences, notes, portfolio, alert logs, paper account & orders
       try {
         const prefs = await fetchUserPreferences(supabase, user.id);
         if (active && prefs) {
@@ -1362,15 +1575,79 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             if (prefs.custom_colors_json.candleUpColor !== undefined) setCandleUpColor(prefs.custom_colors_json.candleUpColor ?? null);
             if (prefs.custom_colors_json.candleDownColor !== undefined) setCandleDownColor(prefs.custom_colors_json.candleDownColor ?? null);
           }
-          if (prefs.chart_settings_json?.timeZone) {
-            setTimeZoneState(prefs.chart_settings_json.timeZone);
-          }
+          const cs = prefs.chart_settings_json ?? {};
+          if (cs.timeZone) setTimeZoneState(cs.timeZone);
+          if (typeof cs.workspaceName === "string") setWorkspaceNameState(cs.workspaceName);
+          if (typeof cs.gridVisible === "boolean") setGridVisible(cs.gridVisible);
+          if (cs.gridStyle === "solid" || cs.gridStyle === "dashed") setGridStyle(cs.gridStyle);
+          if (typeof cs.gridOpacity === "number") setGridOpacity(cs.gridOpacity);
+          if (cs.priceAxisPosition === "left" || cs.priceAxisPosition === "right") setPriceAxisPosition(cs.priceAxisPosition);
+          if (typeof cs.legendVisible === "boolean") setLegendVisible(cs.legendVisible);
+          if (typeof cs.crosshairVisible === "boolean") setCrosshairVisible(cs.crosshairVisible);
+          if (typeof cs.watermarkVisible === "boolean") setWatermarkVisible(cs.watermarkVisible);
+          if (typeof cs.countdownVisible === "boolean") setCountdownVisible(cs.countdownVisible);
+          if (typeof cs.prevCloseVisible === "boolean") setPrevCloseVisible(cs.prevCloseVisible);
+          if (cs.priceScaleMode === "normal" || cs.priceScaleMode === "percentage" || cs.priceScaleMode === "logarithm") setPriceScaleMode(cs.priceScaleMode);
+          if (typeof cs.priceInverted === "boolean") setPriceInverted(cs.priceInverted);
+          if (typeof cs.scalePriceOnly === "boolean") setScalePriceOnly(cs.scalePriceOnly);
+          if (typeof cs.bidAskVisible === "boolean") setBidAskVisible(cs.bidAskVisible);
+          if (typeof cs.volumeOverlay === "boolean") setVolumeOverlay(cs.volumeOverlay);
+          if (typeof cs.linkPaneTimeframe === "boolean") setLinkPaneTimeframe(cs.linkPaneTimeframe);
+          if (typeof cs.simpleChartMode === "boolean") setSimpleChartMode(cs.simpleChartMode);
+          if (Array.isArray(cs.pinnedTimeframes)) setPinnedTimeframes(cs.pinnedTimeframes.slice(0, 3));
+          if (typeof cs.stayInDrawingMode === "boolean") setStayInDrawingMode(cs.stayInDrawingMode);
+          if (typeof cs.drawingRailCollapsed === "boolean") setDrawingRailCollapsed(cs.drawingRailCollapsed);
+          if (Array.isArray(cs.favoriteIndicatorIds)) setFavoriteIndicatorIds(cs.favoriteIndicatorIds);
+          if (Array.isArray(cs.savedLayouts)) setSavedLayouts(cs.savedLayouts.slice(0, 20));
+          if (typeof cs.favoritesBarOpen === "boolean") setFavoritesBarOpen(cs.favoritesBarOpen);
+          if (Array.isArray(cs.drawingGroups)) setDrawingGroups(cs.drawingGroups);
           if (Array.isArray(prefs.favorite_tools_json) && prefs.favorite_tools_json.length > 0) {
             setFavoriteDrawingTools(prefs.favorite_tools_json as DrawingTool[]);
           }
           if (Array.isArray(prefs.drawing_templates_json)) {
             setDrawingTemplates(prefs.drawing_templates_json);
           }
+          if (Array.isArray(prefs.indicator_templates_json)) {
+            setIndicatorTemplates(prefs.indicator_templates_json.slice(0, 20));
+          }
+          if (prefs.replay_progress_json && typeof prefs.replay_progress_json === "object") {
+            setReplayProgressMap(prefs.replay_progress_json);
+          }
+        }
+        const [{ data: notesRows }, { data: pfRows }, { data: logRows }] = await Promise.all([
+          supabase.from("symbol_notes").select("*").eq("user_id", user.id),
+          supabase.from("portfolio_entries").select("*").eq("user_id", user.id).order("created_at", { ascending: false }),
+          supabase.from("alert_logs").select("*").eq("user_id", user.id).order("triggered_at", { ascending: false }).limit(80),
+        ]);
+        if (active && Array.isArray(notesRows) && notesRows.length > 0) {
+          const merged: Record<string, string> = {};
+          for (const nr of notesRows as any[]) {
+            if (nr.symbol && typeof nr.note === "string") merged[nr.symbol] = nr.note;
+          }
+          setSymbolNotesState((prev) => ({ ...prev, ...merged }));
+        }
+        if (active && Array.isArray(pfRows)) {
+          setPortfolioEntries(
+            (pfRows as any[]).map((r) => ({
+              id: r.id,
+              symbol: r.symbol,
+              qty: Number(r.amount ?? 0),
+              buyPrice: Number(r.avg_buy_price ?? 0),
+            }))
+          );
+        }
+        if (active && Array.isArray(logRows)) {
+          setAlertLogs(
+            (logRows as any[]).map((l) => ({
+              id: l.id,
+              alertId: l.alert_id ?? null,
+              symbol: l.symbol,
+              triggerPrice: l.trigger_price !== null && l.trigger_price !== undefined ? Number(l.trigger_price) : null,
+              message: l.message ?? "",
+              webhookStatus: l.webhook_status !== null && l.webhook_status !== undefined ? Number(l.webhook_status) : null,
+              triggeredAt: new Date(l.triggered_at).getTime(),
+            }))
+          );
         }
         const { data: pa } = await supabase.from("paper_accounts").select("*").eq("user_id", user.id).maybeSingle();
         if (active && pa) {
@@ -1424,7 +1701,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             condition: conditionFromDb(row.condition_type, row.message),
             value: Number(row.target_value ?? 0),
             timeframe: row.timeframe ?? "1h",
-            repeat: row.message?.endsWith(":repeat") ?? false,
+            repeat: typeof row.repeat === "boolean" ? row.repeat : (row.message?.endsWith(":repeat") ?? false),
+            webhookUrl: typeof row.webhook_url === "string" ? row.webhook_url : undefined,
+            scriptId: typeof row.script_id === "string" ? row.script_id : undefined,
+            drawingId: typeof row.drawing_id === "string" ? row.drawing_id : undefined,
+            indicatorConfig: row.indicator_config && typeof row.indicator_config === "object" ? row.indicator_config : undefined,
             active: row.status === "active",
             triggered: row.status === "triggered",
             createdAt: new Date(row.created_at).getTime(),
@@ -1489,18 +1770,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         .eq("timeframe", timeframe)
         .order("created_at", { ascending: true });
       if (!active || error || !data) return;
-      setDrawings(
-        data.map((d: any) => ({
-          id: d.id,
-          tool: d.overlay_type as DrawingTool,
-          points: Array.isArray(d.points_json) ? d.points_json : [],
-          color: d.styles_json?.color || "#7c3aed",
-          visible: d.styles_json?.visible !== false,
-          locked: Boolean(d.styles_json?.locked),
-          label: typeof d.styles_json?.label === "string" ? d.styles_json.label : undefined,
-          lineWidth: typeof d.styles_json?.lineWidth === "number" ? d.styles_json.lineWidth : undefined,
-        }))
-      );
+      setDrawings(data.map((d: any) => hydrateDrawingRow(d)));
     })();
     return () => {
       active = false;
@@ -1518,8 +1788,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       const panesPayload = [0, 1, 2, 3].map((idx) => ({
         symbol: idx === 0 ? symbol : paneSymbols[idx] || symbol,
         timeframe: idx === 0 || linkPaneTimeframe ? timeframe : paneTimeframes[idx] || timeframe,
-        chartType,
-        indicators: idx === 0 ? activeIndicators : [],
+        chartType: idx === 0 ? chartType : paneChartTypes[idx] || chartType,
+        indicators: idx === 0 ? activeIndicators : paneIndicators[idx] ?? [],
       }));
       const ws = await saveDefaultWorkspace(
         supabase,
@@ -1536,9 +1806,37 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         watchlists_json: watchlists,
         symbol_flags_json: symbolFlags,
         custom_colors_json: { candleUpColor, candleDownColor },
-        chart_settings_json: { timeZone, workspaceName, gridVisible, gridStyle, gridOpacity, priceAxisPosition },
+        chart_settings_json: {
+          timeZone,
+          workspaceName,
+          gridVisible,
+          gridStyle,
+          gridOpacity,
+          priceAxisPosition,
+          legendVisible,
+          crosshairVisible,
+          watermarkVisible,
+          countdownVisible,
+          prevCloseVisible,
+          priceScaleMode,
+          priceInverted,
+          scalePriceOnly,
+          bidAskVisible,
+          volumeOverlay,
+          linkPaneTimeframe,
+          simpleChartMode,
+          pinnedTimeframes,
+          stayInDrawingMode,
+          drawingRailCollapsed,
+          favoriteIndicatorIds,
+          savedLayouts,
+          favoritesBarOpen,
+          drawingGroups,
+        },
         favorite_tools_json: favoriteDrawingTools,
         drawing_templates_json: drawingTemplates,
+        indicator_templates_json: indicatorTemplates,
+        replay_progress_json: replayProgressMap,
       });
       setSyncStatus("saved");
       setLastSyncedAt(Date.now());
@@ -1555,6 +1853,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     watchlist,
     paneSymbols,
     paneTimeframes,
+    paneChartTypes,
+    paneIndicators,
     linkPaneTimeframe,
     watchlists,
     symbolFlags,
@@ -1566,8 +1866,28 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     gridStyle,
     gridOpacity,
     priceAxisPosition,
+    legendVisible,
+    crosshairVisible,
+    watermarkVisible,
+    countdownVisible,
+    prevCloseVisible,
+    priceScaleMode,
+    priceInverted,
+    scalePriceOnly,
+    bidAskVisible,
+    volumeOverlay,
+    simpleChartMode,
+    pinnedTimeframes,
+    stayInDrawingMode,
+    drawingRailCollapsed,
+    favoriteIndicatorIds,
+    savedLayouts,
+    favoritesBarOpen,
+    drawingGroups,
     favoriteDrawingTools,
     drawingTemplates,
+    indicatorTemplates,
+    replayProgressMap,
   ]);
 
   // Debounced workspace & preference persistence (1500ms) when authenticated
@@ -1614,7 +1934,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       chartType,
       setChartType: setChartTypeState,
       splitLayout,
-      setSplitLayout: setSplitLayoutState,
+      setSplitLayout: (nextLayout) => {
+        const neededPanes = nextLayout === "2x2" ? 4 : nextLayout === "1x2" || nextLayout === "2x1" ? 2 : 1;
+        const maxPanes = profile
+          ? (TIER_LIMITS[profile.plan_tier]?.splitPanes ?? TIER_LIMITS.free.splitPanes)
+          : TIER_LIMITS.premium.splitPanes;
+        if (neededPanes > maxPanes) {
+          setLimitNotice(`split:${maxPanes}`);
+          return;
+        }
+        setSplitLayoutState(nextLayout);
+      },
       theme,
       setTheme: setThemeState,
       locale,
@@ -1878,10 +2208,26 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (selectedDrawingIds.length < 2) return;
         const grpId = `grp-${Date.now()}`;
         setDrawingGroups((prev) => [...prev, { id: grpId, name: name.trim() || "Group", visible: true, locked: false }]);
+        const updatedRows: Drawing[] = [];
         setDrawings((prev) =>
-          prev.map((d) => (selectedDrawingIds.includes(d.id) ? { ...d, groupId: grpId } : d))
+          prev.map((d) => {
+            if (!selectedDrawingIds.includes(d.id)) return d;
+            const next = { ...d, groupId: grpId };
+            updatedRows.push(next);
+            return next;
+          })
         );
         setSelectedDrawingIds([]);
+        const supabase = getSupabaseClient();
+        if (supabase && profile && updatedRows.length > 0) {
+          for (const d of updatedRows) {
+            void supabase
+              .from("drawings")
+              .update({ styles_json: serializeDrawingStyles(d) })
+              .eq("id", d.id)
+              .eq("user_id", profile.id);
+          }
+        }
       },
       magnetEnabled,
       setMagnetEnabled,
@@ -1908,13 +2254,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             timeframe,
             overlay_type: drawing.tool,
             points_json: drawing.points,
-            styles_json: {
-              color: drawing.color,
-              visible: drawing.visible,
-              locked: Boolean(drawing.locked),
-              label: drawing.label,
-              lineWidth: drawing.lineWidth,
-            },
+            styles_json: serializeDrawingStyles(drawing),
           });
         }
       },
@@ -1951,13 +2291,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             timeframe,
             overlay_type: cloned.tool,
             points_json: cloned.points,
-            styles_json: {
-              color: cloned.color,
-              visible: cloned.visible,
-              locked: false,
-              label: cloned.label,
-              lineWidth: cloned.lineWidth,
-            },
+            styles_json: serializeDrawingStyles(cloned),
           });
         }
         return cloneId;
@@ -1970,7 +2304,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           partial.lineStyle !== undefined ||
           partial.locked !== undefined ||
           partial.visibilityTf !== undefined ||
-          partial.textAlign !== undefined
+          partial.textAlign !== undefined ||
+          partial.degree !== undefined ||
+          partial.extendLeft !== undefined ||
+          partial.extendRight !== undefined ||
+          partial.groupId !== undefined
         ) {
           setUndoStack((prev) => [...prev.slice(-29), drawings]);
           setRedoStack([]);
@@ -1980,16 +2318,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           prev.map((d) => {
             if (d.id !== id) return d;
             const updated = { ...d, ...partial };
-            mergedStyles = {
-              color: updated.color,
-              visible: updated.visible,
-              locked: Boolean(updated.locked),
-              label: updated.label,
-              lineWidth: updated.lineWidth,
-              lineStyle: updated.lineStyle,
-              visibilityTf: updated.visibilityTf,
-              textAlign: updated.textAlign,
-            };
+            mergedStyles = serializeDrawingStyles(updated);
             return updated;
           })
         );
@@ -2006,7 +2335,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               partial.lineWidth !== undefined ||
               partial.lineStyle !== undefined ||
               partial.visibilityTf !== undefined ||
-              partial.textAlign !== undefined)
+              partial.textAlign !== undefined ||
+              partial.degree !== undefined ||
+              partial.extendLeft !== undefined ||
+              partial.extendRight !== undefined ||
+              partial.groupId !== undefined)
           ) {
             updatePayload.styles_json = mergedStyles;
           }
@@ -2035,13 +2368,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           prev.map((d) => {
             if (d.id !== id) return d;
             const updated = { ...d, visible: !d.visible };
-            nextStyles = {
-              color: updated.color,
-              visible: updated.visible,
-              locked: Boolean(updated.locked),
-              label: updated.label,
-              lineWidth: updated.lineWidth,
-            };
+            nextStyles = serializeDrawingStyles(updated);
             return updated;
           })
         );
@@ -2092,13 +2419,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 timeframe,
                 overlay_type: d.tool,
                 points_json: d.points,
-                styles_json: {
-                  color: d.color,
-                  visible: d.visible,
-                  locked: Boolean(d.locked),
-                  label: d.label,
-                  lineWidth: d.lineWidth,
-                },
+                styles_json: serializeDrawingStyles(d),
               }))
             );
           }
@@ -2126,13 +2447,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 timeframe,
                 overlay_type: d.tool,
                 points_json: d.points,
-                styles_json: {
-                  color: d.color,
-                  visible: d.visible,
-                  locked: Boolean(d.locked),
-                  label: d.label,
-                  lineWidth: d.lineWidth,
-                },
+                styles_json: serializeDrawingStyles(d),
               }))
             );
           }
@@ -2262,6 +2577,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
 
       // alerts
       alerts,
+      alertLogs,
       alertsModalOpen,
       setAlertsModalOpen: setAlertsModalOpenState,
       prefillSymbol,
@@ -2270,9 +2586,98 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       // auth & profile
       profile,
       setProfile: setProfileState,
+      profileModalOpen,
+      setProfileModalOpen,
       authLoading,
       signOut,
       refreshProfile,
+      limitNotice,
+      clearLimitNotice: () => setLimitNotice(null),
+
+      // synced templates, notes & portfolio
+      indicatorTemplates,
+      saveIndicatorTemplate: (name) => {
+        const clean = name.trim();
+        if (!clean || activeIndicators.length === 0) return;
+        const entry: IndicatorTemplate = {
+          id: `tpl-${Date.now()}`,
+          name: clean,
+          items: activeIndicators.map((i) => ({
+            defId: i.defId,
+            visible: i.visible,
+            panel: i.panel,
+            params: i.params,
+            color: i.color,
+          })),
+        };
+        setIndicatorTemplates((prev) => [entry, ...prev.slice(0, 19)]);
+      },
+      deleteIndicatorTemplate: (id) => {
+        setIndicatorTemplates((prev) => prev.filter((t) => t.id !== id));
+      },
+      symbolNotes,
+      setSymbolNote: (sym, text) => {
+        const clean = sym.trim().toUpperCase();
+        if (!clean) return;
+        setSymbolNotesState((prev) => ({ ...prev, [clean]: text }));
+        const sb = getSupabaseClient();
+        if (sb && profile) {
+          void sb.from("symbol_notes").upsert(
+            {
+              user_id: profile.id,
+              symbol: clean,
+              note: text,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "user_id,symbol" }
+          );
+        }
+      },
+      portfolioEntries,
+      addPortfolioEntry: (entry) => {
+        const cleanSym = entry.symbol.trim().toUpperCase();
+        if (!cleanSym || entry.qty <= 0 || entry.buyPrice <= 0) return;
+        const id =
+          typeof crypto !== "undefined" && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `pf-${Date.now()}`;
+        const nextItem: PortfolioEntry = {
+          id,
+          symbol: cleanSym,
+          qty: entry.qty,
+          buyPrice: entry.buyPrice,
+        };
+        setPortfolioEntries((prev) => {
+          const filtered = prev.filter((p) => p.symbol !== cleanSym);
+          return [nextItem, ...filtered];
+        });
+        const sb = getSupabaseClient();
+        if (sb && profile) {
+          void sb.from("portfolio_entries").upsert(
+            {
+              id,
+              user_id: profile.id,
+              symbol: cleanSym,
+              amount: entry.qty,
+              avg_buy_price: entry.buyPrice,
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: "user_id,symbol" }
+          );
+        }
+      },
+      removePortfolioEntry: (id) => {
+        const target = portfolioEntries.find((p) => p.id === id);
+        setPortfolioEntries((prev) => prev.filter((p) => p.id !== id));
+        const sb = getSupabaseClient();
+        if (sb && profile && target) {
+          void sb
+            .from("portfolio_entries")
+            .delete()
+            .eq("user_id", profile.id)
+            .eq("symbol", target.symbol);
+        }
+      },
 
       // AI analysis
       aiZones,
@@ -2306,6 +2711,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setAIAnalysisLoading: setAIAnalysisLoadingState,
 
       addAlert: (alert) => {
+        const cap = profile
+          ? (TIER_LIMITS[profile.plan_tier]?.alerts ?? TIER_LIMITS.free.alerts)
+          : TIER_LIMITS.premium.alerts;
+        if (alerts.length >= cap) {
+          setLimitNotice(`alerts:${cap}`);
+          return;
+        }
         const id =
           typeof crypto !== "undefined" && crypto.randomUUID
             ? crypto.randomUUID()
@@ -2324,6 +2736,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             timeframe: alertTf,
             condition_type: mapped.condition_type,
             target_value: alert.value,
+            repeat: mapped.repeat,
+            webhook_url: alert.webhookUrl?.trim() || null,
+            script_id: alert.scriptId || null,
+            drawing_id: alert.drawingId || null,
+            indicator_config: alert.indicatorConfig || null,
             message: mapped.message,
             status: alert.active ? "active" : "paused",
           });
@@ -2384,11 +2801,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (partial.symbol !== undefined) patch.symbol = partial.symbol;
           if (partial.value !== undefined) patch.target_value = partial.value;
           if (partial.timeframe !== undefined) patch.timeframe = partial.timeframe;
+          if (partial.webhookUrl !== undefined) patch.webhook_url = partial.webhookUrl.trim() || null;
+          if (partial.scriptId !== undefined) patch.script_id = partial.scriptId || null;
+          if (partial.drawingId !== undefined) patch.drawing_id = partial.drawingId || null;
+          if (partial.indicatorConfig !== undefined) patch.indicator_config = partial.indicatorConfig || null;
           if (partial.condition !== undefined || partial.repeat !== undefined) {
             const cond = partial.condition ?? existing?.condition ?? "priceAbove";
             const rep = partial.repeat ?? Boolean(existing?.repeat);
             const mapped = conditionToDb(cond, rep);
             patch.condition_type = mapped.condition_type;
+            patch.repeat = mapped.repeat;
             patch.message = mapped.message;
           }
           if (partial.active !== undefined || partial.triggered !== undefined || shouldResetTrigger) {
@@ -2414,7 +2836,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               case "priceBelow":
                 fired = t.lastPrice <= a.value;
                 break;
-              case "cross": {
+              case "cross":
+              case "drawingTouch": {
                 const prevPrice = prevAlertPriceRef.current[a.symbol];
                 fired =
                   (prevPrice !== undefined &&
@@ -2423,6 +2846,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   t.lastPrice === a.value;
                 break;
               }
+              case "indicatorCross": {
+                const prevPrice = prevAlertPriceRef.current[a.symbol];
+                fired = prevPrice !== undefined && ((prevPrice < a.value && t.lastPrice >= a.value) || (prevPrice > a.value && t.lastPrice <= a.value));
+                break;
+              }
+              case "scriptAlert":
+                break;
               case "changeAbove":
                 fired = t.priceChangePercent >= a.value;
                 break;
@@ -2452,6 +2882,34 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         });
         for (const [sym, tick] of Object.entries(tickers)) {
           prevAlertPriceRef.current[sym] = tick.lastPrice;
+        }
+      },
+      recordAlertTrigger: (entry) => {
+        const id =
+          typeof crypto !== "undefined" && crypto.randomUUID
+            ? crypto.randomUUID()
+            : `alog-${Date.now()}`;
+        const item: AlertLogEntry = {
+          id,
+          alertId: entry.alertId,
+          symbol: entry.symbol,
+          triggerPrice: entry.triggerPrice,
+          message: entry.message,
+          webhookStatus: entry.webhookStatus,
+          triggeredAt: Date.now(),
+        };
+        setAlertLogs((prev) => [item, ...prev.slice(0, 99)]);
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void supabase.from("alert_logs").insert({
+            id,
+            alert_id: entry.alertId,
+            user_id: profile.id,
+            symbol: entry.symbol,
+            trigger_price: entry.triggerPrice,
+            message: entry.message,
+            webhook_status: entry.webhookStatus,
+          });
         }
       },
       indicatorsModalOpen,
@@ -2488,6 +2946,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setPaneSymbols,
       paneTimeframes,
       setPaneTimeframes,
+      paneChartTypes,
+      setPaneChartTypes,
+      paneIndicators,
+      setPaneIndicators,
       syncStatus,
       lastSyncedAt,
       forceCloudSync,
@@ -2646,6 +3108,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const lo = low && Number.isFinite(low) ? Math.min(low, lastPrice) : lastPrice;
         let balanceDelta = 0;
         let mutated = false;
+        const dbOrderPatches: Array<{ id: string; patch: Record<string, any> }> = [];
         setPaperOrders((prev) => {
           const next = prev.map((o) => {
             if (o.symbol !== clean) return o;
@@ -2657,6 +3120,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   : o.side === "buy" ? hi >= trigger : lo <= trigger;
               if (fillHit) {
                 mutated = true;
+                dbOrderPatches.push({ id: o.id, patch: { status: "open", entry_price: trigger } });
                 return { ...o, status: "open" as const, entryPrice: trigger };
               }
               return o;
@@ -2685,26 +3149,67 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 const pnl = (o.side === "buy" ? exitP - o.entryPrice : o.entryPrice - exitP) * o.qty;
                 const slDist = o.sl ? Math.abs(o.entryPrice - o.sl) : 0;
                 const rMult = slDist > 0 ? (o.side === "buy" ? exitP - o.entryPrice : o.entryPrice - exitP) / slDist : undefined;
+                const rRounded = rMult !== undefined ? Number(rMult.toFixed(2)) : undefined;
+                const closedAt = Date.now();
                 balanceDelta += pnl;
                 mutated = true;
+                dbOrderPatches.push({
+                  id: o.id,
+                  patch: {
+                    sl: nextSl ?? null,
+                    status: "closed",
+                    exit_price: exitP,
+                    realized_pnl: pnl,
+                    r_multiple: rRounded ?? null,
+                    closed_at: new Date(closedAt).toISOString(),
+                  },
+                });
                 return {
                   ...o,
                   sl: nextSl,
                   status: "closed" as const,
                   exitPrice: exitP,
                   realizedPnl: pnl,
-                  rMultiple: rMult !== undefined ? Number(rMult.toFixed(2)) : undefined,
-                  closedAt: Date.now(),
+                  rMultiple: rRounded,
+                  closedAt,
                 };
               }
-              if (nextSl !== o.sl) return { ...o, sl: nextSl };
+              if (nextSl !== o.sl) {
+                dbOrderPatches.push({ id: o.id, patch: { sl: nextSl ?? null } });
+                return { ...o, sl: nextSl };
+              }
             }
             return o;
           });
           return mutated ? next : prev;
         });
         if (balanceDelta !== 0) {
+          const nextBal = Math.max(0, paperAccount.balance + balanceDelta);
           setPaperAccount((prev) => ({ ...prev, balance: Math.max(0, prev.balance + balanceDelta) }));
+          const sb = getSupabaseClient();
+          if (sb && profile) {
+            void sb.from("paper_accounts").upsert(
+              {
+                user_id: profile.id,
+                balance: nextBal,
+                initial_balance: paperAccount.initialBalance,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: "user_id" }
+            );
+          }
+        }
+        if (dbOrderPatches.length > 0) {
+          const sb = getSupabaseClient();
+          if (sb && profile) {
+            for (const item of dbOrderPatches) {
+              void sb
+                .from("paper_orders")
+                .update(item.patch)
+                .eq("id", item.id)
+                .eq("user_id", profile.id);
+            }
+          }
         }
       },
 
@@ -2768,6 +3273,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       selectedIndicator,
       selectedIndicatorInstanceId,
       alerts,
+      alertLogs,
       alertsModalOpen,
       symbolSearchOpen,
       symbolSearchPrefill,
@@ -2777,6 +3283,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       scriptToEdit,
       prefillSymbol,
       profile,
+      profileModalOpen,
+      limitNotice,
+      indicatorTemplates,
+      symbolNotes,
+      portfolioEntries,
       authLoading,
       signOut,
       refreshProfile,
@@ -2796,6 +3307,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       workspaceName,
       paneSymbols,
       paneTimeframes,
+      paneChartTypes,
+      paneIndicators,
       syncStatus,
       lastSyncedAt,
       forceCloudSync,

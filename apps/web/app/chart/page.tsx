@@ -13,6 +13,7 @@ import { AlertsChecker } from "@/components/chart/AlertsChecker";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { fetchMarketOhlcv } from "@/lib/market-data";
+import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { useToast } from "@/lib/toast";
 import {
   fetchKlines,
@@ -43,6 +44,7 @@ export default function ChartPage() {
     timeframe,
     setTimeframe,
     chartType,
+    setChartType,
     splitLayout,
     setSplitLayout,
     compareSymbols,
@@ -93,6 +95,13 @@ export default function ChartPage() {
     setPaneSymbols,
     paneTimeframes,
     setPaneTimeframes,
+    paneChartTypes,
+    paperAccount,
+    paperOrders,
+    placePaperOrder,
+    closePaperOrder,
+    setPaperTerminalOpen,
+    addCustomScriptToChart,
     chartActionsRef,
   } = useChartStore();
   const { locale, tx } = useLocale();
@@ -106,17 +115,7 @@ export default function ChartPage() {
   const [justTypeTf, setJustTypeTf] = React.useState("");
   const [floatingCardOpen, setFloatingCardOpen] = React.useState(false);
   const [paperOpen, setPaperOpen] = React.useState(false);
-  const [paperBalance, setPaperBalance] = React.useState(10000);
-  const [paperPos, setPaperPos] = React.useState<{
-    side: "long" | "short";
-    entry: number;
-    sizeUsd: number;
-  } | null>(null);
-  const [paperStats, setPaperStats] = React.useState<{
-    trades: number;
-    wins: number;
-    realizedPnl: number;
-  }>({ trades: 0, wins: 0, realizedPnl: 0 });
+  const [liveViewerRoom, setLiveViewerRoom] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -124,6 +123,7 @@ export default function ChartPage() {
     const qSym = sp.get("symbol");
     const qInt = sp.get("interval");
     const qLay = sp.get("layout");
+    const qLive = sp.get("live");
     if (qSym && qSym !== symbol) setSymbol(qSym);
     if (
       qInt &&
@@ -136,8 +136,56 @@ export default function ChartPage() {
     if (qLay && ["1x1", "1x2", "2x1", "2x2"].includes(qLay)) {
       setSplitLayout(qLay as SplitLayout);
     }
+    if (qLive && qLive.trim()) {
+      setLiveViewerRoom(qLive.trim().toUpperCase());
+    }
+    const qLib = sp.get("addLibrary");
+    if (qLib) {
+      try {
+        const raw = localStorage.getItem("mersadx:pendingLibraryScript");
+        if (raw) {
+          localStorage.removeItem("mersadx:pendingLibraryScript");
+          const parsed = JSON.parse(raw);
+          if (parsed?.source) {
+            const lang = parsed.language === "js_wasm" ? "js_wasm" : "mersadscript";
+            const inputDefs = parseScriptInputDefs(lang, String(parsed.source));
+            const inputs = resolveScriptInputValues(inputDefs, {});
+            addCustomScriptToChart({
+              title: String(parsed.title || qLib),
+              overlay: parsed.overlay !== false,
+              source: String(parsed.source),
+              language: lang,
+              inputs,
+              inputDefs,
+              result: { series: [], markers: [], alerts: [] },
+            });
+          }
+        }
+        sp.delete("addLibrary");
+        const nextUrl = `${window.location.pathname}${sp.toString() ? `?${sp.toString()}` : ""}`;
+        window.history.replaceState(null, "", nextUrl);
+      } catch {
+        // ignore storage/parse failure
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  React.useEffect(() => {
+    if (!liveViewerRoom) return;
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const ch = sb.channel(`mersadx-live-${liveViewerRoom}`);
+    ch.on("broadcast", { event: "state" }, ({ payload }: any) => {
+      if (payload?.symbol) setSymbol(String(payload.symbol));
+      if (payload?.timeframe) setTimeframe(payload.timeframe as Timeframe);
+      if (payload?.chartType) setChartType(payload.chartType);
+    });
+    ch.subscribe();
+    return () => {
+      void sb.removeChannel(ch);
+    };
+  }, [liveViewerRoom, setSymbol, setTimeframe, setChartType]);
 
   // Global keyboard shortcuts (/, Ctrl+K, ?, Ctrl+Z/Y, Delete, Escape)
   React.useEffect(() => {
@@ -494,34 +542,37 @@ export default function ChartPage() {
   const replayPrice = replayMode
     ? chartActionsRef.current?.getReplayState?.().currentPrice
     : undefined;
+  const openUnifiedOrder = React.useMemo(
+    () => paperOrders.find((o) => o.symbol === symbol && o.status === "open") ?? null,
+    [paperOrders, symbol]
+  );
   const openPaperPnl =
-    paperPos && replayPrice
-      ? paperPos.side === "long"
-        ? ((replayPrice - paperPos.entry) / paperPos.entry) * paperPos.sizeUsd
-        : ((paperPos.entry - replayPrice) / paperPos.entry) * paperPos.sizeUsd
+    openUnifiedOrder && replayPrice
+      ? (openUnifiedOrder.side === "buy"
+          ? replayPrice - openUnifiedOrder.entryPrice
+          : openUnifiedOrder.entryPrice - replayPrice) * openUnifiedOrder.qty
       : 0;
+  const closedOrders = paperOrders.filter((o) => o.status === "closed");
+  const wonTrades = closedOrders.filter((o) => (o.realizedPnl ?? 0) > 0).length;
 
   const openPaperTrade = (side: "long" | "short") => {
     const price = chartActionsRef.current?.getReplayState?.().currentPrice;
     if (!price || price <= 0) return;
-    if (paperPos) closePaperTrade();
-    setPaperPos({ side, entry: price, sizeUsd: 1000 });
+    if (openUnifiedOrder) closePaperOrder(openUnifiedOrder.id, price);
+    placePaperOrder({
+      symbol,
+      side: side === "long" ? "buy" : "sell",
+      orderType: "market",
+      qty: Number((1000 / price).toFixed(6)),
+      marketPrice: price,
+      note: "Replay",
+    });
   };
 
   const closePaperTrade = () => {
-    if (!paperPos) return;
-    const price = chartActionsRef.current?.getReplayState?.().currentPrice ?? paperPos.entry;
-    const pnl =
-      paperPos.side === "long"
-        ? ((price - paperPos.entry) / paperPos.entry) * paperPos.sizeUsd
-        : ((paperPos.entry - price) / paperPos.entry) * paperPos.sizeUsd;
-    setPaperBalance((b) => b + pnl);
-    setPaperStats((prev) => ({
-      trades: prev.trades + 1,
-      wins: prev.wins + (pnl > 0 ? 1 : 0),
-      realizedPnl: prev.realizedPnl + pnl,
-    }));
-    setPaperPos(null);
+    if (!openUnifiedOrder) return;
+    const price = chartActionsRef.current?.getReplayState?.().currentPrice ?? openUnifiedOrder.entryPrice;
+    closePaperOrder(openUnifiedOrder.id, price);
   };
 
   return (
@@ -657,7 +708,7 @@ export default function ChartPage() {
                     isPrimary={i === 0}
                     symbol={paneSym}
                     interval={paneTf}
-                    chartType={chartType}
+                    chartType={i === 0 ? chartType : paneChartTypes[i] || chartType}
                   />
                 </div>
               );
@@ -665,6 +716,20 @@ export default function ChartPage() {
           </div>
 
           <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[calc(100%-1rem)]">
+            {liveViewerRoom && (
+              <div className="pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-lg border border-up/50 bg-up/15 text-up text-xs shadow-lg font-mono">
+                <span className="w-2 h-2 rounded-full bg-up animate-pulse" />
+                <span>{tx(`بث مباشر #${liveViewerRoom}`, `LIVE VIEW #${liveViewerRoom}`)}</span>
+                <button
+                  type="button"
+                  onClick={() => setLiveViewerRoom(null)}
+                  className="text-muted hover:text-text"
+                  title={tx("مغادرة البث", "Leave stream")}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
             {aiAnalysisLoading && (
               <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">
                 <span className="animate-spin w-3.5 h-3.5 border-2 border-accent rounded-full border-t-transparent" />
@@ -764,7 +829,7 @@ export default function ChartPage() {
               <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur text-[11px] shadow-lg font-mono">
                 <span className="text-muted">
                   {tx("الرصيد:", "Bal:")}{" "}
-                  <strong className="text-text">${(paperBalance + openPaperPnl).toFixed(2)}</strong>
+                  <strong className="text-text">${(paperAccount.balance + openPaperPnl).toFixed(2)}</strong>
                 </span>
                 <button
                   type="button"
@@ -780,10 +845,10 @@ export default function ChartPage() {
                 >
                   {tx("بيع $1k", "Sell $1k")}
                 </button>
-                {paperPos && (
+                {openUnifiedOrder && (
                   <>
                     <span className={openPaperPnl >= 0 ? "text-up" : "text-down"}>
-                      {paperPos.side.toUpperCase()} {openPaperPnl >= 0 ? "+" : ""}
+                      {openUnifiedOrder.side.toUpperCase()} {openPaperPnl >= 0 ? "+" : ""}
                       ${openPaperPnl.toFixed(2)}
                     </span>
                     <button
@@ -795,12 +860,16 @@ export default function ChartPage() {
                     </button>
                   </>
                 )}
-                <span className="text-muted">
-                  {tx("صفقات:", "Trades:")} {paperStats.trades} ·{" "}
-                  {paperStats.trades > 0
-                    ? `${Math.round((paperStats.wins / paperStats.trades) * 100)}%`
+                <button
+                  type="button"
+                  onClick={() => setPaperTerminalOpen(true)}
+                  className="text-muted hover:text-accent underline decoration-dotted"
+                >
+                  {tx("صفقات:", "Trades:")} {closedOrders.length} ·{" "}
+                  {closedOrders.length > 0
+                    ? `${Math.round((wonTrades / closedOrders.length) * 100)}%`
                     : "0%"}
-                </span>
+                </button>
               </div>
             )}
 

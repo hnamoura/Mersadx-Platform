@@ -2,16 +2,17 @@
 
 import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 
 export default function HomePage() {
   const { tx } = useLocale();
 
   return (
-    <div className="min-h-screen bg-surface text-text selection:bg-accent/30">
+    <div className="min-h-screen bg-surface text-text selection:bg-accent/30 flex flex-col">
       <MarketingNav activePath="/" />
 
-      <main className="max-w-7xl mx-auto px-6 py-12">
+      <main className="max-w-7xl mx-auto px-6 py-12 flex-1 w-full">
         <div className="text-center md:text-start">
           <h1 className="text-5xl md:text-7xl font-bold tracking-tight mb-6">
             {tx("مرصاد ", "Mersad")}
@@ -58,6 +59,7 @@ export default function HomePage() {
           />
         </div>
       </main>
+      <MobileNav />
     </div>
   );
 }

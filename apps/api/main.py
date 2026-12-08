@@ -606,29 +606,34 @@ async def generate_script(
     provider = get_llm_provider()
 
     if req.target_language == "mersadscript":
-        system_prompt = f"""You are an expert MersadScript developer. Generate a MersadScript DSL indicator based on the user's prompt.
+        system_prompt = f"""You are an expert MersadScript (Via 0.5 compatible bilingual) developer. Generate a MersadScript DSL indicator or strategy based on the user's prompt.
 
 Grammar:
-- indicator "<title>" [overlay | pane]
+- indicator "<title>" [overlay | pane] OR strategy "<title>" [overlay | pane]
 - input <var> = <default> "<label>" [<min>..<max>]
-- let <var> = <expression>
+- let <var> = <expression> (also supports x = expr or x := expr reassignment, ternary cond ? a : b, and series[1] history offset)
+- fn <name>(p1, p2) ... return <expr> end
 - draw <expr> name "<label>" [color <hex|named>] [width <1..4>] [style <solid|dashed|histogram>]
 - mark <above|below> "<symbol>" [color <hex|named>]
 - alert "<template with {{close}}, {{high}}, {{low}}>"
-- if <condition> then ... end
-- Built-ins: close, open, high, low, volume, hl2, hlc3, ohlc4, sma, ema, wma, rsi, atr, stdev, highest, lowest, crossup, crossdown
+- buy | sell | close_pos (when writing strategies)
+- if <condition> then ... [elif <condition> then ...] [else ...] end
+- while <condition> do ... [break | continue] ... end OR for i = 1 to 10 do ... end
+- Built-ins: close, open, high, low, volume, hl2, hlc3, ohlc4, sma, ema, wma, hma, rsi, atr, stdev, highest, lowest, change, roc, crossup, crossdown, other("BTCUSDT", "close"), symbol(), symbol_has("BTC"), moon_phase(), abs, min, max, sqrt, nz, na, and, or, not
+- Arabic keywords also supported: مؤشر، استراتيجية، مدخل، متغير، ارسم، دالة، ارجع، شراء، بيع، اغلاق، اذا، ثم، والا، طالما، نهاية، و، او، ليس.
 
 Return ONLY valid JSON with keys: title, language, is_overlay, source_code, explanation.
 Locale: {req.locale}"""
     else:
-        system_prompt = f"""You are an expert Pine Script / JavaScript developer. Generate a Pro JS (QuickJS-WASM) indicator.
+        system_prompt = f"""You are an expert Pine Script / JavaScript developer. Generate a Pro JS (QuickJS-WASM) indicator or strategy.
 
 Contract:
 - function calculate(ctx) {{ ... }}
 - ctx.candles: Array of {{ time, open, high, low, close, volume }}
-- ctx.inputs: User parameters
-- ctx.ta: {{ ema, sma, rsi, atr, stdev }}
-- Return {{ series: [{{ name, color, width, values }}], markers: [], alerts: [] }}
+- ctx.inputs: User parameters; ctx.symbol: current ticker string; ctx.other(symbol, field): aligned cross-symbol series
+- ctx.log(msg): push debug line to console
+- ctx.ta: {{ ema, sma, wma, hma, rsi, atr, stdev, change, roc, highest, lowest, crossup, crossdown }}
+- Return {{ series: [{{ name, color, width, style, values }}], markers: [], alerts: [] }}
 
 Resource limits: 16MB heap, 512KB stack, 1500ms execution.
 Return ONLY valid JSON with keys: title, language, is_overlay, source_code, explanation.

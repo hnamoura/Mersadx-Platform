@@ -268,7 +268,14 @@ export default function ScreenerPage() {
           return (
             <button
               key={c.value}
-              onClick={() => setActiveClass(c.value)}
+              onClick={() => {
+                setActiveClass(c.value);
+                if (c.value !== "crypto") {
+                  setMinVolStr("0");
+                  setSector("all");
+                  if (filter === "high-liquidity") setFilter("all");
+                }
+              }}
               className={`whitespace-nowrap px-3 py-1 rounded text-xs font-medium transition-colors ${
                 active
                   ? "bg-accent/15 text-accent border border-accent"
@@ -284,21 +291,23 @@ export default function ScreenerPage() {
 
       {/* Mobile filters bar */}
       <div className="flex md:hidden items-center gap-2 px-3 py-2 border-b border-border bg-surface-2 overflow-x-auto shrink-0">
-        <select
-          value={minVolStr}
-          onChange={(e) => {
-            setMinVolStr(e.target.value);
-            syncUrl({ minVol: e.target.value });
-          }}
-          aria-label={tx("الحد الأدنى للحجم", "Min Volume")}
-          className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
-        >
-          {VOL_FILTERS.map((f) => (
-            <option key={f.value} value={f.value}>
-              {tx("الحجم:", "Vol:")} {locale === "ar" ? f.labelAr : f.labelEn}
-            </option>
-          ))}
-        </select>
+        {isCrypto && (
+          <select
+            value={minVolStr}
+            onChange={(e) => {
+              setMinVolStr(e.target.value);
+              syncUrl({ minVol: e.target.value });
+            }}
+            aria-label={tx("الحد الأدنى للحجم", "Min Volume")}
+            className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
+          >
+            {VOL_FILTERS.map((f) => (
+              <option key={f.value} value={f.value}>
+                {tx("الحجم:", "Vol:")} {locale === "ar" ? f.labelAr : f.labelEn}
+              </option>
+            ))}
+          </select>
+        )}
         <select
           value={filter}
           onChange={(e) => {
@@ -308,7 +317,7 @@ export default function ScreenerPage() {
           aria-label={tx("التصفية", "Filter")}
           className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
         >
-          {FILTER_OPTIONS.map((f) => (
+          {(isCrypto ? FILTER_OPTIONS : FILTER_OPTIONS.filter((f) => f.value !== "high-liquidity")).map((f) => (
             <option key={f.value} value={f.value}>
               {locale === "ar" ? f.labelAr : f.labelEn}
             </option>
@@ -363,39 +372,41 @@ export default function ScreenerPage() {
       <div className="flex-1 flex overflow-hidden">
         <aside className="hidden md:flex w-64 border-e border-border bg-surface-2 shrink-0 flex-col p-3 overflow-y-auto">
           <div className="space-y-4">
-            <div>
-              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
-                {tx("الحد الأدنى للحجم", "Min Volume")}
-              </h3>
-              <div className="space-y-1">
-                {VOL_FILTERS.map((f) => {
-                  const active = String(minVol) === f.value;
-                  return (
-                    <button
-                      key={f.value}
-                      onClick={() => {
-                        setMinVolStr(f.value);
-                        syncUrl({ minVol: f.value });
-                      }}
-                      className={`w-full py-1.5 px-2.5 rounded border text-start text-xs transition-colors ${
-                        active
-                          ? "bg-accent/15 text-accent border-accent"
-                          : "bg-surface text-muted border-transparent hover:text-text"
-                      }`}
-                    >
-                      {locale === "ar" ? f.labelAr : f.labelEn}
-                    </button>
-                  );
-                })}
+            {isCrypto && (
+              <div>
+                <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+                  {tx("الحد الأدنى للحجم", "Min Volume")}
+                </h3>
+                <div className="space-y-1">
+                  {VOL_FILTERS.map((f) => {
+                    const active = String(minVol) === f.value;
+                    return (
+                      <button
+                        key={f.value}
+                        onClick={() => {
+                          setMinVolStr(f.value);
+                          syncUrl({ minVol: f.value });
+                        }}
+                        className={`w-full py-1.5 px-2.5 rounded border text-start text-xs transition-colors ${
+                          active
+                            ? "bg-accent/15 text-accent border-accent"
+                            : "bg-surface text-muted border-transparent hover:text-text"
+                        }`}
+                      >
+                        {locale === "ar" ? f.labelAr : f.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             <div>
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
                 {tx("التصفية", "Filter")}
               </h3>
               <div className="space-y-1">
-                {FILTER_OPTIONS.map((f) => {
+                {(isCrypto ? FILTER_OPTIONS : FILTER_OPTIONS.filter((f) => f.value !== "high-liquidity")).map((f) => {
                   const active = filter === f.value;
                   return (
                     <button

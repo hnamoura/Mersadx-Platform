@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useChartStore, ELLIOTT_DEGREES } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { Eye, EyeOff, Lock, Unlock, Trash2, Copy, X, Bookmark, ArrowLeftRight } from "lucide-react";
+import { Eye, EyeOff, Lock, Unlock, Trash2, Copy, X, Bookmark, ArrowLeftRight, AlignLeft, AlignCenter, AlignRight, Layers } from "lucide-react";
 
 const QUICK_COLORS = ["#7c3aed", "#3b82f6", "#22c55e", "#ef4444", "#f59e0b"];
 
@@ -12,16 +12,21 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     drawings,
     selectedDrawingId,
     setSelectedDrawingId,
+    selectedDrawingIds,
+    toggleSelectDrawing,
+    groupSelectedDrawings,
     cloneDrawing,
     updateDrawing,
     removeDrawing,
     toggleDrawing,
     drawingTemplates,
     saveDrawingTemplate,
+    deleteDrawingTemplate,
   } = useChartStore();
   const { tx } = useLocale();
   const [tplOpen, setTplOpen] = React.useState(false);
   const [tplName, setTplName] = React.useState("");
+  const [grpName, setGrpName] = React.useState("");
 
   const drawing = React.useMemo(
     () => drawings.find((d) => d.id === selectedDrawingId) ?? null,
@@ -121,19 +126,87 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         </select>
       )}
 
-      {drawing.tool === "rectangle" && (
-        <button
-          type="button"
-          onClick={() => updateDrawing(drawing.id, { extendRight: !drawing.extendRight })}
-          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono flex items-center gap-0.5 ${
-            drawing.extendRight
-              ? "border-accent bg-accent/15 text-accent"
-              : "border-border bg-surface-2 text-muted hover:text-text"
-          }`}
-          title={tx("تمديد المستطيل يميناً", "Extend Rectangle Right")}
-        >
-          <ArrowLeftRight className="w-3 h-3" />
-        </button>
+      {(drawing.tool === "rectangle" || drawing.tool === "flat-channel") && (
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => updateDrawing(drawing.id, { extendLeft: !drawing.extendLeft })}
+            className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+              drawing.extendLeft
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            title={tx("تمديد المستطيل يساراً", "Extend Left")}
+          >
+            ⇤
+          </button>
+          <button
+            type="button"
+            onClick={() => updateDrawing(drawing.id, { extendRight: !drawing.extendRight })}
+            className={`px-1.5 py-0.5 rounded border text-[10px] font-mono flex items-center gap-0.5 ${
+              drawing.extendRight
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            title={tx("تمديد المستطيل يميناً", "Extend Right")}
+          >
+            <ArrowLeftRight className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const order: Array<"start" | "center" | "end"> = ["start", "center", "end"];
+              const idx = order.indexOf(drawing.textAlign ?? "start");
+              updateDrawing(drawing.id, { textAlign: order[(idx + 1) % order.length] });
+            }}
+            className="p-1 rounded border border-border bg-surface-2 text-muted hover:text-text"
+            title={tx("محاذاة النص", "Text alignment")}
+          >
+            {drawing.textAlign === "center" ? (
+              <AlignCenter className="w-3 h-3" />
+            ) : drawing.textAlign === "end" ? (
+              <AlignRight className="w-3 h-3" />
+            ) : (
+              <AlignLeft className="w-3 h-3" />
+            )}
+          </button>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={() => toggleSelectDrawing(drawing.id)}
+        className={`px-1.5 py-0.5 rounded border text-[10px] flex items-center gap-1 ${
+          selectedDrawingIds.includes(drawing.id)
+            ? "border-accent bg-accent/15 text-accent"
+            : "border-border bg-surface-2 text-muted hover:text-text"
+        }`}
+        title={tx("تحديد للتجميع", "Select for grouping")}
+      >
+        <Layers className="w-3 h-3" />
+        {selectedDrawingIds.length > 0 && <span>{selectedDrawingIds.length}</span>}
+      </button>
+
+      {selectedDrawingIds.length >= 2 && (
+        <div className="flex items-center gap-1">
+          <input
+            type="text"
+            value={grpName}
+            onChange={(e) => setGrpName(e.target.value)}
+            placeholder={tx("اسم المجموعة", "Group name")}
+            className="w-20 rounded border border-border bg-surface-2 px-1 py-0.5 text-[10px] outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              groupSelectedDrawings(grpName || "Group");
+              setGrpName("");
+            }}
+            className="px-1.5 py-0.5 rounded bg-accent text-white text-[10px]"
+          >
+            {tx("تجميع", "Group")}
+          </button>
+        </div>
       )}
 
       <div className="relative">
@@ -168,23 +241,35 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
               </button>
             </div>
             {drawingTemplates.map((t) => (
-              <button
+              <div
                 key={t.id}
-                type="button"
-                onClick={() => {
-                  updateDrawing(drawing.id, {
-                    color: t.color,
-                    lineWidth: t.lineWidth,
-                    lineStyle: t.lineStyle,
-                    degree: t.degree,
-                  });
-                  setTplOpen(false);
-                }}
-                className="w-full text-start px-2 py-1 rounded hover:bg-surface-2 flex items-center justify-between text-[11px]"
+                className="w-full px-1.5 py-1 rounded hover:bg-surface-2 flex items-center justify-between gap-1 text-[11px]"
               >
-                <span className="truncate">{t.name}</span>
-                <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateDrawing(drawing.id, {
+                      color: t.color,
+                      lineWidth: t.lineWidth,
+                      lineStyle: t.lineStyle,
+                      degree: t.degree,
+                    });
+                    setTplOpen(false);
+                  }}
+                  className="text-start truncate flex-1 flex items-center gap-1.5"
+                >
+                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
+                  <span className="truncate">{t.name}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => deleteDrawingTemplate(t.id)}
+                  className="text-muted hover:text-down px-1"
+                  aria-label={tx("حذف القالب", "Delete template")}
+                >
+                  ×
+                </button>
+              </div>
             ))}
           </div>
         )}

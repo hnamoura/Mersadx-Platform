@@ -51,7 +51,7 @@ def _cache_set(key: str, value: Any, ttl: float) -> None:
 
 
 def cache_ttl(interval: str) -> float:
-    return SLOW_TTL if interval in ("1d", "3d", "1w", "1M") else INTRADAY_TTL
+    return SLOW_TTL if interval in ("1d", "3d", "1w", "1M", "1Y") else INTRADAY_TTL
 
 
 # ── Curated per-class symbol lists (kept in sync with packages/shared) ───────
@@ -206,11 +206,12 @@ async def _yahoo_get(client: httpx.AsyncClient, path: str, params: Dict[str, Any
 
 
 def _resample(candles: List[Dict[str, Any]], target_seconds: int) -> List[Dict[str, Any]]:
-    """Aggregate base candles (seconds) into target_seconds buckets."""
+    """Aggregate base candles into target_seconds buckets and return epoch milliseconds."""
     buckets: Dict[int, Dict[str, Any]] = {}
     for c in candles:
-        ts = int(c["timestamp"])
-        bucket = (ts // target_seconds) * target_seconds
+        raw_ts = int(c["timestamp"])
+        ts_sec = raw_ts // 1000 if raw_ts >= 10**12 else raw_ts
+        bucket = (ts_sec // target_seconds) * target_seconds
         existing = buckets.get(bucket)
         if existing is None:
             buckets[bucket] = {
@@ -266,9 +267,10 @@ async def fetch_ohlcv(symbol: str, interval: str) -> Dict[str, Any]:
         if None in (o, h, l, c):
             continue
         v = volumes[i] if i < len(volumes) and volumes[i] is not None else 0.0
+        ts_ms = int(ts) * 1000 if int(ts) < 10**12 else int(ts)
         base.append(
             {
-                "timestamp": ts,
+                "timestamp": ts_ms,
                 "open": float(o),
                 "high": float(h),
                 "low": float(l),
@@ -518,3 +520,70 @@ async def market_fundamentals(
         raise
     except Exception:
         return {"symbol": clean, "name": clean, "marketCap": None}
+
+
+@router.get("/quote-one")
+async def market_quote_single(
+    symbol: str = Query(..., description="Any Yahoo Finance ticker, e.g. AAPL, MS, EURUSD=X"),
+):
+    clean = symbol.strip().upper()
+    if not clean or len(clean) > 20:
+        raise HTTPException(status_code=400, detail="Invalid symbol")
+    cache_key = f"quote_one:{clean}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+        q = await _fetch_quote(client, clean, clean, clean)
+    if not q:
+        raise HTTPException(status_code=404, detail=f"Quote not found for {clean}")
+    _cache_set(cache_key, q, INTRADAY_TTL)
+    return q
+
+
+@router.get("/calendar")
+async def market_calendar():
+    """Fetch verified current-week macroeconomic calendar events without fabricated guesses."""
+    cache_key = "macro_calendar_v1"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    events: List[Dict[str, Any]] = []
+    try:
+        async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": USER_AGENT}) as client:
+            resp = await client.get("https://nfs.faireconomy.media/ff_calendar_thisweek.json")
+            if resp.status_code == 200:
+                rows = resp.json()
+                if isinstance(rows, list):
+                    for idx, r in enumerate(rows[:60]):
+                        title = str(r.get("title") or "").strip()
+                        country = str(r.get("country") or "USD").upper()
+                        date_str = str(r.get("date") or "")
+                        impact_raw = str(r.get("impact") or "Low").lower()
+                        if not title or not date_str:
+                            continue
+                        try:
+                            from datetime import datetime
+
+                            dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+                            date_ms = int(dt.timestamp() * 1000)
+                        except Exception:
+                            continue
+                        events.append(
+                            {
+                                "id": f"ff-{idx}",
+                                "currency": country[:3],
+                                "titleEn": title,
+                                "titleAr": title,
+                                "impact": "high" if "high" in impact_raw else "medium" if "medium" in impact_raw else "low",
+                                "dateMs": date_ms,
+                                "forecast": str(r.get("forecast") or ""),
+                                "previous": str(r.get("previous") or ""),
+                                "actual": str(r.get("actual") or ""),
+                            }
+                        )
+    except Exception:
+        events = []
+    payload = {"events": events, "source": "faireconomy" if events else "unavailable"}
+    _cache_set(cache_key, payload, 1800.0)
+    return payload

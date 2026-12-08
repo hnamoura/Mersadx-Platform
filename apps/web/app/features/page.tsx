@@ -1,6 +1,7 @@
 "use client";
 
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 
 const FEATURES = [
@@ -34,9 +35,9 @@ const FEATURES = [
     titleAr: "66 مؤشراً فنياً ولغة MersadScript",
     titleEn: "66 Indicators & Bilingual Scripting",
     descAr:
-      "66 مؤشراً مدمجاً (ALMA، VWMA، TPO، Vortex، Fisher، Auto Fib) مع قوالب المؤشرات، دوال fn، قراءة other()، واستراتيجيات الاختبار الخلفي.",
+      "66 مؤشراً مدمجاً (ALMA، VWMA، VRP Volume Profile، Vortex، Fisher، ZigZag، Auto Fib) مع قوالب المؤشرات، دوال fn، قراءة other()، واستراتيجيات الاختبار الخلفي.",
     descEn:
-      "66 built-in technical studies with Indicator Templates plus bilingual Arabic/English MersadScript supporting multi-line fn, other(), moon_phase(), and Strategy Backtesting.",
+      "66 built-in technical studies (including VRP binned histogram, ZigZag, STC, Elder Ray) with Indicator Templates plus bilingual Arabic/English MersadScript supporting multi-line fn, other(), moon_phase(), and Strategy Backtesting.",
   },
   {
     icon: "🔍",
@@ -49,10 +50,10 @@ const FEATURES = [
   },
   {
     icon: "🏆",
-    titleAr: "المتجر، التحديات، والمكتبة والأسواق",
-    titleEn: "Store, Challenges, Library & Fundamentals",
-    descAr: "متجر المؤشرات، لعبة تصويت Crowd Trade وتحديات الشموع، DXY وبيانات الشركات الأمريكية، الخريطة الحرارية المتوازنة، وتنبيهات Webhook.",
-    descEn: "Community Script Store, Crowd Trade & Blind Chart ELO Arena, Open Library, DXY & US Equity Fundamentals, Squarified Heatmap, and HTTPS Alert Webhooks.",
+    titleAr: "المتجر، التحديات والمبارزات، والمكتبة",
+    titleEn: "Store, Funded Challenges & Library",
+    descAr: "متجر مؤشرات المجتمع وملفات المطورين، تصويت Crowd Trade وتحديات التمويل ومبارزات 1v1، المكتبة المفتوحة، بيانات الأسهم الأمريكية، الخريطة الحرارية، وتنبيهات Webhook.",
+    descEn: "Community Script Store & Developer Profiles, Crowd Trade, Funded Challenge & 1v1 Duels, Open Library, DXY & US Equity Fundamentals, Squarified Heatmap, and HTTPS Alert Webhooks.",
   },
 ];
 
@@ -60,10 +61,10 @@ export default function FeaturesPage() {
   const { locale, tx } = useLocale();
 
   return (
-    <div className="min-h-screen bg-surface text-text selection:bg-accent/30">
+    <div className="min-h-screen bg-surface text-text selection:bg-accent/30 flex flex-col">
       <MarketingNav activePath="/features" />
 
-      <main className="max-w-6xl mx-auto px-6 py-12">
+      <main className="max-w-6xl mx-auto px-6 py-12 flex-1 w-full">
         <h1 className="text-4xl font-bold tracking-tight mb-12">
           {tx("الميزات", "Features")}
         </h1>
@@ -84,6 +85,7 @@ export default function FeaturesPage() {
           ))}
         </div>
       </main>
+      <MobileNav />
     </div>
   );
 }
