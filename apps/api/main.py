@@ -23,10 +23,13 @@ load_dotenv()
 app = FastAPI(title="MersadX API", version="0.1.0")
 
 # ── CORS ────────────────────────────────────────────────────────────────────
-_raw_cors_origins = os.getenv("CORS_ORIGINS", "https://mersadx-platform.vercel.app")
+_raw_cors_origins = os.getenv(
+    "CORS_ORIGINS",
+    "https://mersadx-platform.vercel.app,http://localhost:3000",
+)
 CORS_ORIGINS = [
     origin.strip() for origin in _raw_cors_origins.split(",") if origin.strip()
-] or ["https://mersadx-platform.vercel.app"]
+] or ["https://mersadx-platform.vercel.app", "http://localhost:3000"]
 
 app.add_middleware(
     CORSMiddleware,
@@ -290,12 +293,15 @@ class ExecutePrivateRequest(BaseModel):
     script_id: str
     candles: List[CandlePoint]
     inputs: Dict[str, Any] = {}
+    symbol: str = "BTCUSDT"
+    other_candles: Dict[str, List[CandlePoint]] = {}
 
 
 class ExecutePrivateResponse(BaseModel):
     series: List[Dict[str, Any]]
     markers: List[Dict[str, Any]]
     alerts: List[Dict[str, Any]]
+    strategy: Optional[Dict[str, Any]] = None
 
 # ── Quota Helper ────────────────────────────────────────────────────────────
 
@@ -706,9 +712,18 @@ async def execute_private(
         )
 
     candle_dicts = [c.model_dump() for c in req.candles]
+    other_dicts = {
+        k.upper(): [c.model_dump() for c in v]
+        for k, v in (req.other_candles or {}).items()
+    }
     try:
         out = execute_mersadscript(
-            script["source_code"], candle_dicts, req.inputs, timeout_ms=2000
+            script["source_code"],
+            candle_dicts,
+            req.inputs,
+            timeout_ms=2000,
+            symbol=req.symbol or "BTCUSDT",
+            other_candles=other_dicts or None,
         )
     except TimeoutError as exc:
         raise HTTPException(status_code=408, detail=str(exc))
@@ -719,6 +734,7 @@ async def execute_private(
         series=out["series"],
         markers=out["markers"],
         alerts=out["alerts"],
+        strategy=out.get("strategy"),
     )
 
 

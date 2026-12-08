@@ -547,7 +547,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     >
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
 
-      <div className="relative z-10 flex flex-col h-[92vh] sm:h-[90vh] w-full max-w-5xl bg-surface border border-border rounded-xl shadow-2xl overflow-hidden text-text">
+      <div className="relative z-10 flex flex-col h-[92vh] sm:h-[90vh] w-full max-w-5xl liquid-panel rounded-2xl overflow-hidden text-text">
         <header className="min-h-14 border-b border-border bg-surface flex flex-wrap items-center justify-between px-3 sm:px-4 py-2 shrink-0 gap-2">
           <div className="flex items-center gap-2 shrink-0">
             <span className="font-bold text-text hidden sm:inline">
@@ -680,8 +680,13 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                         setEditingScriptId(found.id);
                         setTitle(found.title);
                         setLanguage(found.language === "js_wasm" ? "js_wasm" : "mersadscript");
+                        setScriptKind(found.kind === "strategy" ? "strategy" : "indicator");
                         setIsOverlay(found.is_overlay);
+                        setIsPublic(Boolean(found.is_public));
+                        setIsPrivateRuntime(Boolean(found.is_private_runtime));
+                        setScriptDescription(found.description ?? "");
                         setSource(found.source_code);
+                        setInputOverrides({});
                         setResult(null);
                       }
                     }}

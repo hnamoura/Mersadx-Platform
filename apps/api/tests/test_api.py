@@ -778,3 +778,36 @@ draw h name "HMA" color orange width 1
     ar_res = execute_mersadscript(ar_code, candles, {})
     assert len(ar_res["series"]) == 1
     assert len(ar_res["markers"]) >= 1
+
+    strat_code = """
+/* Block comment check */
+strategy "Cross Strategy" overlay
+let threshold = min(105, 110) + round(sqrt(4))
+plot(threshold, "Thresh", "#3b82f6", 2)
+if close > threshold then
+  buy
+end
+if close > 118 then
+  close_pos
+end
+"""
+    other_map = {
+        "ETHUSDT": [
+            {"timestamp": c["timestamp"], "open": c["open"], "high": c["high"], "low": c["low"], "close": c["close"] * 0.5, "volume": c["volume"]}
+            for c in candles
+        ]
+    }
+    strat_res = execute_mersadscript(strat_code, candles, {}, other_candles=other_map)
+    assert strat_res["series"][0]["name"] == "Thresh"
+    assert strat_res["series"][0]["values"][0] == pytest.approx(107.0)
+    assert strat_res["strategy"]["totalTrades"] >= 1
+    assert strat_res["strategy"]["winRate"] >= 0
+
+    other_code = """
+indicator "Other Parity" pane
+let eth = other("ETHUSDT", "close")
+let x = nz(na, 5)
+draw eth + x name "EthPlus5" color green
+"""
+    other_res = execute_mersadscript(other_code, candles, {}, other_candles=other_map)
+    assert other_res["series"][0]["values"][0] == pytest.approx(101.0 * 0.5 + 5.0)

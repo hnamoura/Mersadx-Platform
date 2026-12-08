@@ -51,7 +51,7 @@ export const ChartNav: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpenGoTo
   const { tx } = useLocale();
 
   return (
-    <div className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-xs text-muted shadow-lg">
+    <div className="pointer-events-auto flex items-center gap-1 px-2 py-1 rounded-full liquid-pill text-xs text-muted">
       <button
         onClick={() => chartActionsRef.current?.zoomOut()}
         className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
@@ -74,7 +74,7 @@ export const ChartNav: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpenGoTo
         title={tx("تمرير لليسار", "Scroll left")}
         aria-label={tx("تمرير لليسار", "Scroll left")}
       >
-        <ChevronLeft className="w-3.5 h-3.5" />
+        <ChevronLeft className="w-3.5 h-3.5 rtl:rotate-180" />
       </button>
       <button
         onClick={() => chartActionsRef.current?.scrollRight()}
@@ -82,7 +82,7 @@ export const ChartNav: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpenGoTo
         title={tx("تمرير لليمين", "Scroll right")}
         aria-label={tx("تمرير لليمين", "Scroll right")}
       >
-        <ChevronRight className="w-3.5 h-3.5" />
+        <ChevronRight className="w-3.5 h-3.5 rtl:rotate-180" />
       </button>
       <button
         onClick={() => chartActionsRef.current?.resetView()}
@@ -512,7 +512,7 @@ export const ChartSettingsGear: React.FC = () => {
   return (
     <div ref={gearRef} className="pointer-events-auto relative z-20">
       {open && (
-        <div className="absolute bottom-full start-0 mb-2 w-64 max-h-[75vh] overflow-y-auto rounded-lg border border-border bg-surface/95 backdrop-blur p-2 shadow-xl space-y-1 text-xs z-30">
+        <div className="absolute bottom-full start-0 mb-2 w-64 max-h-[75vh] overflow-y-auto rounded-xl liquid-panel p-2 space-y-1 text-xs z-30">
           <button
             onClick={() => {
               setTheme(theme === "dark" ? "light" : "dark");
@@ -796,7 +796,7 @@ export const DateRangeBar: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpen
 
   return (
     <div
-      className="pointer-events-auto hidden xl:flex items-center gap-0.5 px-2 py-1 rounded-lg border border-border bg-surface-2/95 backdrop-blur text-[10px] text-muted shadow-md"
+      className="pointer-events-auto hidden xl:flex items-center gap-0.5 px-2 py-1 rounded-full liquid-pill text-[10px] text-muted"
       aria-label={tx("نطاق التاريخ السريع", "Quick date range")}
     >
       {DATE_RANGES.map((r) => (

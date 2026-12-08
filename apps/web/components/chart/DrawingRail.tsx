@@ -112,7 +112,7 @@ export const DrawingRail: React.FC = () => {
   return (
     <aside
       ref={railRef}
-      className="relative w-11 md:w-12 border-e border-border bg-surface shrink-0 flex flex-col items-center justify-between py-1.5 px-1 no-select z-30"
+      className="relative w-11 md:w-12 border-e border-border liquid-glass shrink-0 flex flex-col items-center justify-between py-1.5 px-1 no-select z-30"
       aria-label="Drawing tools"
     >
       {/* Top Scrollable Tool Categories */}
@@ -171,7 +171,7 @@ export const DrawingRail: React.FC = () => {
       {/* Category Flyout Drawer (Matches Chartavia Flyout Layout) */}
       {openCat && (
         <div
-          className="absolute top-2 start-full ms-1.5 z-50 w-60 rounded-xl border border-border bg-surface/95 backdrop-blur p-2 shadow-2xl text-xs space-y-1.5"
+          className="absolute top-2 start-full ms-1.5 z-50 w-60 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
           role="menu"
           aria-label={tx(openCat.ar, openCat.en)}
         >

@@ -100,7 +100,7 @@ interface TopBarProps {
   onToggleMobileWatchlist?: () => void;
 }
 
-const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
+export const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
   candles: { ar: "شموع يابانية", en: "Candles" },
   "hollow-candles": { ar: "شموع مجوفة", en: "Hollow Candles" },
   "hollow-up": { ar: "مجوفة صاعد", en: "Hollow Up" },
@@ -196,6 +196,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     saveWorkspaceLayout,
     loadWorkspaceLayout,
     deleteWorkspaceLayout,
+    simpleChartMode,
+    setSimpleChartMode,
     syncStatus,
     forceCloudSync,
     paperTerminalOpen,
@@ -392,7 +394,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       <ProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
       <ShortcutsModal />
 
-      <div className="relative h-12 border-b border-border bg-surface flex items-center shrink-0 no-select">
+      <div className="relative h-12 border-b border-border liquid-glass flex items-center shrink-0 no-select z-30">
         {hasOverflow && (
           <button
             type="button"
@@ -595,7 +597,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               )}
             </button>
             {layoutsOpen && (
-              <div className="fixed top-12 start-auto z-[90] w-64 max-h-[70vh] overflow-y-auto rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl space-y-2 text-xs">
+              <div className="fixed top-12 end-2 z-[90] w-64 max-h-[70vh] overflow-y-auto rounded-xl liquid-panel p-2.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between font-semibold text-text">
                   <span>{tx("تخطيطات مساحة العمل", "Workspace Layouts")}</span>
                   <button
@@ -673,6 +675,20 @@ export const TopBar: React.FC<TopBarProps> = ({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
+            onClick={() => setSimpleChartMode(!simpleChartMode)}
+            className={`hidden md:flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+              simpleChartMode
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            title={tx("التبديل بين الوضع البسيط والمتقدم", "Toggle Simple / Advanced Mode")}
+          >
+            <span>{simpleChartMode ? tx("بسيط", "Simple") : tx("متقدم", "Pro")}</span>
+          </button>
+
+          {!simpleChartMode && (
+          <button
+            type="button"
             onClick={handleFindSimilarMoments}
             className="hidden lg:flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-text hover:border-accent transition-colors"
             title={tx("البحث عن لحظات مشابهة تاريخياً", "Similar Historical Moments")}
@@ -681,7 +697,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             <History className="w-3.5 h-3.5 text-accent" />
             <span>{tx("لحظات مشابهة", "Similar")}</span>
           </button>
+          )}
 
+          {!simpleChartMode && (
           <button
             type="button"
             onClick={handleToggleBroadcast}
@@ -700,6 +718,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Radio className="w-3.5 h-3.5" />
             <span>{liveRoomId ? `${tx("مباشر", "LIVE")} · ${liveRoomId}` : tx("بث مباشر", "Go Live")}</span>
           </button>
+          )}
 
           <div className="hidden xl:flex items-center rounded border border-border bg-surface-2 overflow-hidden">
             <select
@@ -965,7 +984,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             {similarMatches.length === 0 ? (
               <div className="py-6 text-center text-muted">
                 {tx(
-                  "لم يتم العور على تطابقات تاريخية قوية ضمن الشموع المحملة.",
+                  "لم يتم العثور على تطابقات تاريخية قوية ضمن الشموع المحملة.",
                   "No strong fractal shape matches found in loaded candle history."
                 )}
               </div>
@@ -1086,6 +1105,12 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     drawings,
     selectedDrawingId,
     setSelectedDrawingId,
+    selectedDrawingIds,
+    toggleSelectDrawing,
+    drawingGroups,
+    groupSelectedDrawings,
+    toggleDrawingGroupVisibility,
+    toggleDrawingGroupLock,
     toggleDrawing,
     updateDrawing,
     removeDrawing,
@@ -1132,6 +1157,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const [symbolFundamentals, setSymbolFundamentals] = React.useState<MarketFundamentals | null>(null);
   const [liveCalendarEvents, setLiveCalendarEvents] = React.useState<LiveMacroEvent[]>([]);
   const [calendarLoaded, setCalendarLoaded] = React.useState(false);
+  const [groupInputName, setGroupInputName] = React.useState("");
 
   React.useEffect(() => {
     if (tab !== "screener") return;
@@ -1388,7 +1414,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     >
       {(drawerOpen || mobileOpen) && (
         <aside
-          className="w-[260px] lg:w-[276px] border-s border-border bg-surface shrink-0 flex flex-col p-2 overflow-hidden"
+          className="w-[260px] lg:w-[276px] border-s border-border liquid-glass shrink-0 flex flex-col p-2 overflow-hidden"
           aria-label="Watchlist"
           tabIndex={0}
           onKeyDown={handleKeyDown}
@@ -1892,74 +1918,195 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </div>
       )}
       {tab === "objects" && (
-        <div className="flex-1 overflow-y-auto space-y-1">
+        <div className="flex-1 overflow-y-auto space-y-1.5">
+          {selectedDrawingIds.length >= 2 && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                groupSelectedDrawings(groupInputName || tx("مجموعة", "Group"));
+                setGroupInputName("");
+              }}
+              className="flex items-center gap-1 p-1.5 rounded border border-accent/50 bg-accent/10"
+            >
+              <input
+                type="text"
+                value={groupInputName}
+                onChange={(e) => setGroupInputName(e.target.value)}
+                placeholder={tx("اسم المجموعة…", "Group name…")}
+                className="flex-1 min-w-0 rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] text-text outline-none"
+              />
+              <button
+                type="submit"
+                className="px-2 py-0.5 rounded bg-accent text-white text-[10px] font-semibold"
+              >
+                {tx("تجميع", "Group")} ({selectedDrawingIds.length})
+              </button>
+            </form>
+          )}
           {drawings.length === 0 ? (
             <div className="py-8 text-center text-xs text-muted px-2">
               {tx("لا توجد رسومات على هذا الشارت", "No drawings on this chart")}
             </div>
           ) : (
-            drawings.map((d) => {
-              const isSelected = selectedDrawingId === d.id;
-              return (
-                <div
-                  key={d.id}
-                  onClick={() => {
-                    setSelectedDrawingId(d.id);
-                    const firstPt = d.points?.[0];
-                    if (firstPt && typeof firstPt === "object" && Number.isFinite(firstPt.timestamp)) {
-                      chartActionsRef.current?.scrollToTimestamp?.(firstPt.timestamp);
-                    }
-                  }}
-                  className={`flex items-center justify-between p-2 rounded border text-xs cursor-pointer ${
-                    isSelected
-                      ? "border-accent bg-accent/10"
-                      : "border-border/50 bg-surface-2 hover:border-border"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: d.color || "#7c3aed" }}
-                    />
-                    <span className="truncate font-mono text-text">
-                      {d.label || d.tool}
-                    </span>
+            <>
+              {drawingGroups.map((grp) => {
+                const grpMembers = drawings.filter((d) => d.groupId === grp.id);
+                if (grpMembers.length === 0) return null;
+                return (
+                  <div key={grp.id} className="rounded border border-border/60 bg-surface-2/60 p-1.5 space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-text">
+                      <span className="truncate">
+                        {grp.name} ({grpMembers.length})
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleDrawingGroupLock(grp.id)}
+                          className="p-0.5 text-muted hover:text-text"
+                          title={grp.locked ? tx("فتح قفل المجموعة", "Unlock group") : tx("قفل المجموعة", "Lock group")}
+                        >
+                          {grp.locked ? <Lock className="w-3 h-3 text-accent" /> : <Unlock className="w-3 h-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleDrawingGroupVisibility(grp.id)}
+                          className="p-0.5 text-muted hover:text-text"
+                          title={grp.visible ? tx("إخفاء المجموعة", "Hide group") : tx("إظهار المجموعة", "Show group")}
+                        >
+                          {grp.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        </button>
+                      </div>
+                    </div>
+                    {grpMembers.map((d) => {
+                      const isSelected = selectedDrawingId === d.id;
+                      const isChecked = selectedDrawingIds.includes(d.id);
+                      return (
+                        <div
+                          key={d.id}
+                          onClick={() => {
+                            setSelectedDrawingId(d.id);
+                            const firstPt = d.points?.[0];
+                            if (firstPt && typeof firstPt === "object" && Number.isFinite(firstPt.timestamp)) {
+                              chartActionsRef.current?.scrollToTimestamp?.(firstPt.timestamp);
+                            }
+                          }}
+                          className={`flex items-center justify-between ps-2 p-1.5 rounded border text-xs cursor-pointer ${
+                            isSelected ? "border-accent bg-accent/10" : "border-border/40 bg-surface hover:border-border"
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={() => toggleSelectDrawing(d.id)}
+                              className="accent-accent w-3 h-3 shrink-0"
+                            />
+                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: d.color || "#7c3aed" }} />
+                            <span className="truncate font-mono text-text">{d.label || d.tool}</span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                toggleDrawing(d.id);
+                              }}
+                              className="p-1 text-muted hover:text-text"
+                              aria-label={d.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
+                            >
+                              {d.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                            </button>
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeDrawing(d.id);
+                              }}
+                              className="p-1 text-muted hover:text-down"
+                              aria-label={tx("حذف", "Delete")}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        updateDrawing(d.id, { locked: !d.locked });
+                );
+              })}
+
+              {drawings
+                .filter((d) => !d.groupId || !drawingGroups.some((g) => g.id === d.groupId))
+                .map((d) => {
+                  const isSelected = selectedDrawingId === d.id;
+                  const isChecked = selectedDrawingIds.includes(d.id);
+                  return (
+                    <div
+                      key={d.id}
+                      onClick={() => {
+                        setSelectedDrawingId(d.id);
+                        const firstPt = d.points?.[0];
+                        if (firstPt && typeof firstPt === "object" && Number.isFinite(firstPt.timestamp)) {
+                          chartActionsRef.current?.scrollToTimestamp?.(firstPt.timestamp);
+                        }
                       }}
-                      className="p-1 text-muted hover:text-text"
-                      aria-label={d.locked ? tx("فتح القفل", "Unlock") : tx("قفل", "Lock")}
+                      className={`flex items-center justify-between p-2 rounded border text-xs cursor-pointer ${
+                        isSelected
+                          ? "border-accent bg-accent/10"
+                          : "border-border/50 bg-surface-2 hover:border-border"
+                      }`}
                     >
-                      {d.locked ? <Lock className="w-3 h-3 text-accent" /> : <Unlock className="w-3 h-3" />}
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleDrawing(d.id);
-                      }}
-                      className="p-1 text-muted hover:text-text"
-                      aria-label={d.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
-                    >
-                      {d.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                    </button>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        removeDrawing(d.id);
-                      }}
-                      className="p-1 text-muted hover:text-down"
-                      aria-label={tx("حذف", "Delete")}
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => toggleSelectDrawing(d.id)}
+                          className="accent-accent w-3 h-3 shrink-0"
+                        />
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: d.color || "#7c3aed" }}
+                        />
+                        <span className="truncate font-mono text-text">
+                          {d.label || d.tool}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateDrawing(d.id, { locked: !d.locked });
+                          }}
+                          className="p-1 text-muted hover:text-text"
+                          aria-label={d.locked ? tx("فتح القفل", "Unlock") : tx("قفل", "Lock")}
+                        >
+                          {d.locked ? <Lock className="w-3 h-3 text-accent" /> : <Unlock className="w-3 h-3" />}
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleDrawing(d.id);
+                          }}
+                          className="p-1 text-muted hover:text-text"
+                          aria-label={d.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
+                        >
+                          {d.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        </button>
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeDrawing(d.id);
+                          }}
+                          className="p-1 text-muted hover:text-down"
+                          aria-label={tx("حذف", "Delete")}
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+            </>
           )}
         </div>
       )}
@@ -2584,7 +2731,7 @@ export const Footer: React.FC = () => {
   }, [timeframe, timeZone, delayed, tx]);
 
   return (
-    <footer className="h-7 border-t border-border bg-surface shrink-0 flex items-center justify-between px-3 text-[11px] text-muted overflow-x-auto no-scrollbar">
+    <footer className="h-7 border-t border-border liquid-glass shrink-0 flex items-center justify-between px-3 text-[11px] text-muted overflow-x-auto no-scrollbar">
       <div className="flex items-center gap-2.5 shrink-0">
         <span id="mersadx-connection" className={`font-medium ${connClass}`}>
           {connLabel}

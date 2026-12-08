@@ -1,10 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { useChartStore, type Timeframe, type SplitLayout } from "@/lib/store";
+import { useChartStore, type ChartType, type Timeframe, type SplitLayout } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
-import { TopBar, DrawingRail, Watchlist, Footer, MobileNav } from "@/components/layout/shell";
+import { TopBar, DrawingRail, Watchlist, Footer, MobileNav, CHART_TYPE_LABELS } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar } from "@/components/chart/nav";
 import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
 import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
@@ -96,6 +96,11 @@ export default function ChartPage() {
     paneTimeframes,
     setPaneTimeframes,
     paneChartTypes,
+    setPaneChartTypes,
+    paneIndicators,
+    setPaneIndicators,
+    activeIndicators,
+    simpleChartMode,
     paperAccount,
     paperOrders,
     placePaperOrder,
@@ -127,9 +132,28 @@ export default function ChartPage() {
     if (qSym && qSym !== symbol) setSymbol(qSym);
     if (
       qInt &&
-      ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"].includes(
-        qInt
-      )
+      [
+        "1s",
+        "5s",
+        "10s",
+        "30s",
+        "1m",
+        "3m",
+        "5m",
+        "15m",
+        "30m",
+        "1h",
+        "2h",
+        "4h",
+        "6h",
+        "8h",
+        "12h",
+        "1d",
+        "3d",
+        "1w",
+        "1M",
+        "1Y",
+      ].includes(qInt)
     ) {
       setTimeframe(qInt as Timeframe);
     }
@@ -281,11 +305,17 @@ export default function ChartPage() {
           setSelectedTool("rectangle");
           return;
         }
+        if (e.shiftKey && lowKey === "m") {
+          e.preventDefault();
+          setSelectedTool("price-range");
+          return;
+        }
         const altToolMap: Record<string, Parameters<typeof setSelectedTool>[0]> = {
           t: "trendline",
           h: "horizontal-line",
           j: "horizontal-ray",
           v: "vertical-line",
+          c: "cross-line",
           f: "fib-retracement",
         };
         if (altToolMap[lowKey]) {
@@ -590,9 +620,10 @@ export default function ChartPage() {
         {!zenMode && <DrawingRail />}
         <main className="flex-1 min-w-0 relative bg-surface overflow-hidden flex flex-col">
           {/* Non-overlapping Chart HUD Bar above KLineChart's OHLC Legend */}
-          <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-border/70 bg-surface-2/80 backdrop-blur text-xs shrink-0 z-20">
+          <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-border/70 liquid-glass text-xs shrink-0 z-20">
             <FoldChip inline />
-            <div className="hidden xl:flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface text-[10px] text-muted shrink-0">
+            {!simpleChartMode && (
+            <div className="hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-full border border-border bg-surface text-[10px] text-muted shrink-0">
               <span>{tx("نطاق AI:", "AI Region:")}</span>
               {([30, 60, 120] as const).map((n) => (
                 <button
@@ -607,6 +638,7 @@ export default function ChartPage() {
                 </button>
               ))}
             </div>
+            )}
             <CompareBar
               inline
               symbols={compareSymbols}
@@ -646,7 +678,7 @@ export default function ChartPage() {
                   className="relative bg-surface min-w-0 min-h-0 overflow-hidden"
                 >
                   {count > 1 && i > 0 && (
-                    <div className="absolute top-8 start-2 z-20 flex items-center gap-1 bg-surface-2/95 border border-border rounded px-1.5 py-0.5 text-[11px] shadow">
+                    <div className="absolute top-8 start-2 z-20 flex items-center gap-1 liquid-pill rounded-full px-2 py-0.5 text-[11px]">
                       <select
                         value={paneSym}
                         onChange={(e) => {
@@ -686,6 +718,40 @@ export default function ChartPage() {
                           ))}
                         </select>
                       )}
+                      <select
+                        value={paneChartTypes[i] || chartType}
+                        onChange={(e) => {
+                          const val = e.target.value as ChartType;
+                          setPaneChartTypes((prev) => prev.map((ct, idx) => (idx === i ? val : ct)));
+                        }}
+                        className="bg-transparent text-muted outline-none border-s border-border ps-1 max-w-[78px]"
+                        aria-label={`Pane ${i + 1} chart type`}
+                      >
+                        {Object.entries(CHART_TYPE_LABELS).map(([v, lbl]) => (
+                          <option key={v} value={v}>
+                            {lbl[locale]}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaneIndicators((prev) =>
+                            prev.map((arr, idx) =>
+                              idx === i
+                                ? activeIndicators.map((ind) => ({
+                                    ...ind,
+                                    id: `${ind.id}-p${i}`,
+                                  }))
+                                : arr
+                            )
+                          );
+                        }}
+                        className="px-1 rounded text-[10px] text-muted hover:text-accent border-s border-border ps-1"
+                        title={tx("مزامنة المؤشرات لهذه اللوحة", "Sync indicators to this pane")}
+                      >
+                        {tx("مؤشرات", "Ind")} ({paneIndicators[i]?.length ?? activeIndicators.length})
+                      </button>
                       <button
                         type="button"
                         onClick={() => setLinkPaneTimeframe(!linkPaneTimeframe)}
@@ -705,6 +771,7 @@ export default function ChartPage() {
                   )}
                   <KLineChartAdapter
                     paneId={i === 0 ? "mersadx-chart" : `mersadx-chart-${i}`}
+                    paneIndex={i}
                     isPrimary={i === 0}
                     symbol={paneSym}
                     interval={paneTf}
@@ -878,11 +945,6 @@ export default function ChartPage() {
             </div>
           </div>
           <AIAnalysisBanner />
-          <div className="pointer-events-none absolute inset-x-2 bottom-2 z-20 flex items-center justify-between gap-2">
-            <ChartSettingsGear />
-            <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
-            <ChartNav onOpenGoToDate={() => setGoToDateOpen(true)} />
-          </div>
 
           {justTypeTf && (
             <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent bg-surface/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg flex items-center gap-2">
@@ -966,6 +1028,13 @@ export default function ChartPage() {
             </div>
           )}
           </div>
+          {!zenMode && (
+            <div className="shrink-0 flex items-center justify-between gap-2 px-2 py-1 border-t border-border/70 liquid-glass z-20">
+              <ChartSettingsGear />
+              <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
+              <ChartNav onOpenGoToDate={() => setGoToDateOpen(true)} />
+            </div>
+          )}
           {!zenMode && <PaperTradingPanel livePriceHint={replayPrice} />}
         </main>
         {!zenMode && (

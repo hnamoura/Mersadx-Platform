@@ -176,6 +176,19 @@ export class Lexer {
         while (this.pos < this.input.length && this.peek() !== "\n") {
           this.next();
         }
+      } else if (ch === "/" && this.input[this.pos + 1] === "*") {
+        this.next();
+        this.next();
+        while (
+          this.pos < this.input.length &&
+          !(this.peek() === "*" && this.input[this.pos + 1] === "/")
+        ) {
+          this.next();
+        }
+        if (this.pos < this.input.length) {
+          this.next();
+          this.next();
+        }
       } else {
         break;
       }
@@ -197,6 +210,9 @@ export class Lexer {
       } else {
         str += ch;
       }
+    }
+    if (this.pos >= this.input.length || this.peek() !== quote) {
+      throw new Error(`Unterminated string literal at ${startLine}:${startCol}`);
     }
     this.next();
     return { type: "STRING", value: str, line: startLine, col: startCol };

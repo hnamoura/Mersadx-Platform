@@ -26,7 +26,7 @@ const CROWD_ASSETS = [
   { symbol: "BTCUSDT", label: "Bitcoin (BTC)" },
   { symbol: "ETHUSDT", label: "Ethereum (ETH)" },
   { symbol: "SOLUSDT", label: "Solana (SOL)" },
-  { symbol: "XAUUSD=X", label: "Gold (XAU/USD)" },
+  { symbol: "GC=F", label: "Gold (XAU/USD)" },
   { symbol: "EURUSD=X", label: "EUR/USD" },
   { symbol: "NVDA", label: "NVIDIA (NVDA)" },
 ];
@@ -45,7 +45,7 @@ export default function ChallengesPage() {
     BTCUSDT: { buy: 0, sell: 0 },
     ETHUSDT: { buy: 0, sell: 0 },
     SOLUSDT: { buy: 0, sell: 0 },
-    "XAUUSD=X": { buy: 0, sell: 0 },
+    "GC=F": { buy: 0, sell: 0 },
     "EURUSD=X": { buy: 0, sell: 0 },
     NVDA: { buy: 0, sell: 0 },
   });
@@ -360,7 +360,7 @@ export default function ChallengesPage() {
         {activeTab === "arena" ? (
           <>
             {/* Section 1: What Happened Next Blind Candle Puzzle & 1v1 Duel */}
-            <section className="rounded-xl border border-border bg-surface-2/60 p-5 space-y-4">
+            <section className="rounded-2xl liquid-card p-5 space-y-4">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div>
                   <div className="flex items-center gap-2">
@@ -502,7 +502,7 @@ export default function ChallengesPage() {
                   const buyPct = tot > 0 ? (v.buy / tot) * 100 : 50;
                   const sellPct = tot > 0 ? 100 - buyPct : 50;
                   return (
-                    <div key={a.symbol} className="p-4 rounded-xl border border-border bg-surface-2/60 space-y-3">
+                    <div key={a.symbol} className="p-4 rounded-2xl liquid-card space-y-3">
                       <div className="flex items-center justify-between text-xs font-mono">
                         <span className="font-bold text-text">{a.label}</span>
                         <span className="text-muted">{tot} {tx("صوت", "votes")}</span>
@@ -542,7 +542,7 @@ export default function ChallengesPage() {
           </>
         ) : (
           /* Section 3: Funded Account Challenge ($100K Prop Evaluation) */
-          <section className="rounded-xl border border-border bg-surface-2/60 p-5 space-y-5">
+          <section className="rounded-2xl liquid-card p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold text-text flex items-center gap-2">

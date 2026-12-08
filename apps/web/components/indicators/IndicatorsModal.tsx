@@ -97,7 +97,7 @@ export const IndicatorsModal: React.FC = () => {
     saveIndicatorTemplate,
     deleteIndicatorTemplate,
   } = useChartStore();
-  const { dir, locale, tx } = useLocale();
+  const { locale, tx } = useLocale();
   const { add } = useToast();
   const [tplName, setTplName] = React.useState("");
 
@@ -170,18 +170,31 @@ export const IndicatorsModal: React.FC = () => {
     setLoadingScripts(true);
     (async () => {
       try {
-        let query = supabase.from("scripts").select("*").order("updated_at", { ascending: false });
         if (indicatorSource === "my-scripts") {
           if (!profile) {
             if (active) setRemoteScripts([]);
             return;
           }
-          query = query.eq("owner_id", profile.id);
+          const { data } = await supabase
+            .from("scripts")
+            .select("*")
+            .eq("owner_id", profile.id)
+            .order("updated_at", { ascending: false });
+          if (active) setRemoteScripts((data as Script[]) ?? []);
         } else {
-          query = query.eq("is_public", true);
+          const rpcRes = await supabase.rpc("list_public_scripts", { p_limit: 60 });
+          if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+            if (active) setRemoteScripts(rpcRes.data as Script[]);
+          } else {
+            const { data } = await supabase
+              .from("scripts")
+              .select("*")
+              .eq("is_public", true)
+              .eq("is_private_runtime", false)
+              .order("updated_at", { ascending: false });
+            if (active) setRemoteScripts((data as Script[]) ?? []);
+          }
         }
-        const { data } = await query;
-        if (active) setRemoteScripts((data as Script[]) ?? []);
       } finally {
         if (active) setLoadingScripts(false);
       }
@@ -291,8 +304,10 @@ export const IndicatorsModal: React.FC = () => {
           title: script.title,
           overlay: script.is_overlay,
           result,
-          source: script.source_code,
+          source: script.owner_id === profile?.id ? script.source_code : "",
           language: lang,
+          scriptId: script.id,
+          isPrivateRuntime: true,
           inputs,
           inputDefs,
           timestamps: candles.map((c) => c.time),
@@ -348,8 +363,8 @@ export const IndicatorsModal: React.FC = () => {
 
   if (!indicatorsModalOpen) return null;
 
-  const sidebarDir = dir === "rtl" ? "border-e" : "border-e";
-  const detailDir = dir === "rtl" ? "border-s" : "border-s";
+  const sidebarDir = "border-e";
+  const detailDir = "border-s";
 
   return (
     <div
@@ -363,7 +378,7 @@ export const IndicatorsModal: React.FC = () => {
         onClick={() => setIndicatorsModalOpen(false)}
       />
 
-      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto bg-surface border border-border rounded-xl shadow-2xl overflow-hidden text-text">
+      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto liquid-panel rounded-2xl overflow-hidden text-text">
         <header className="h-14 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
           <div className="flex items-center gap-3 flex-1 min-w-0">
             <div className="relative flex-1 min-w-0">

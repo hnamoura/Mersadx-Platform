@@ -13,7 +13,9 @@
 | `/markets` | Multi-asset market directory & live overview |
 | `/market/[symbol]` | Individual asset detail, fundamentals & quick-chart page |
 | `/screener` | Filterable/sortable multi-pair screener |
-| `/heatmap` | Live volume/performance treemap |
+| `/heatmap` | Multi-asset squarified sector/flat heatmap (Crypto, US Stocks, Forex, Metals, Indices, EGX) |
+| `/live` | Live Chart Broadcast Hub & real-time viewer room joiner |
+| `/app` | Installable Desktop & Mobile PWA showcase + OS install guide |
 | `/store` | Scripts & indicators marketplace (curated + Supabase public scripts & one-click chart insert) |
 | `/developers/[id]` | Developer public profile & published scripts portfolio |
 | `/challenges` | Blind candle ELO puzzle, 1v1 Duels (`?duel=`), Funded `$100K` Prop Challenge & Crowd Trade |
@@ -45,16 +47,18 @@
 3. **RTL/LTR Support** — Native `dir="rtl"` (Arabic default) and `dir="ltr"` (English) with Tailwind logical properties.
 4. **Client-Side Scripting Sandbox** — MersadScript DSL and Pro JS Mode run 100% inside browser Web Workers.
 
-## v0.8.0 Platform Capabilities
+## v0.9.0 Platform Capabilities
 
+- **Liquid UI Glass Architecture:** Frosted Liquid Glass navigation, rails, toolbars, modals, and adaptive cards across Dark and Light themes (`liquid-glass`, `liquid-panel`, `liquid-pill`, `liquid-card`) with crisp 60fps chart rendering
+- **Non-Overlapping Chart HUD & Per-Pane Control:** Dedicated HUD + bottom nav rails, 1-click Market Buy/Sell pill, default Volume + MA(5/10/20) overlay, Simple/Pro mode toggle, and per-pane ChartType & Indicator sync (`1x1`–`2x2`)
 - **20 Chart Types:** Filled/hollow candles, hollow up/down, OHLC bars, area, line, line-with-markers, HLC area, columns, Heikin Ashi, hollow Heikin Ashi, baseline, step-line, smooth-line, histogram-bar, range-bar, Kagi, Renko, and Line-Break
 - **21 Timeframes:** Sub-minute (`1s`, `5s`, `10s`, `15s`, `30s`) through `1Y` with normalized epoch-ms timestamps, client-side aggregation, and bar-close + session countdowns
-- **66 Built-In Indicators + Volume MA:** Real custom calculations including VRP binned volume-profile histogram (`VAH/POC/VAL`), ZigZag, Chart Patterns, STC, Connors RSI, Coppock, DPO, EOM, Elder Ray, Force Index, KVO, Footprint, plus overlaid Volume MA(5/10/20) and synced Indicator Templates
-- **Unified Paper Trading Terminal:** Single synchronized paper-trading engine (Replay widget + docked drawer) persisted to Supabase `paper_accounts`/`paper_orders`, with Risk-% & fixed sizing, draggable on-chart SL/TP brackets, Coach, Monte Carlo simulator, and What-If grid
-- **Grouped Drawing Rail & Templates:** Flyouts for Channels, Disjoint/Regression Channels, Pitchforks, Gann, Fib, Harmonics (ABCD, Head & Shoulders), Elliott (15 degrees), Ghost Feed, Highlighter, Callout & Info Line, draggable Favorites bar, Grouping & Lock All
-- **Right Rail Intelligence & Live Broadcast:** Watchlist, Fundamentals, live `faireconomy` Macro Calendar (`/api/v1/market/calendar`), synced Symbol Notes & Portfolio, In-Chart Mini Screener, Similar Moments, Ask-the-Chart Q&A, `Go Live` broadcast rooms (`?live=`), and Multi-Condition Alerts (`drawingTouch`, `indicatorCross`, `scriptAlert`) w/ webhook delivery & `alert_logs`
-- **Bilingual MersadScript + Pro JS WASM:** Full tokenizer & AST evaluation supporting `if/elif/else`, `for..to..do`, `while`, `not`/`!`, `?:`, lookback `[n]`, `other()` cross-symbol loader, `abs/min/max/sqrt/round/nz/na/ta.*`, Strategy Backtesting, and Pro JS (`ctx.symbol/other/log`)
-- **Account, Store, Challenges & Cloud Sync:** Profile settings modal + quota-enforced invite code RPCs, Store (curated + Supabase public scripts + developer profiles), Blind ELO Puzzle (`?duel=` 1v1 Duels), `$100K` Funded Challenge simulation, persistent Crowd Trade, `support_tickets`, and multi-pane workspace sync (`1x1`–`2x2`)
+- **66 Built-In Indicators + Volume MA:** Real custom calculations including VRP binned volume-profile histogram (`VAH/POC/VAL`), ZigZag, Chart Patterns, Volatility Stop, Footprint, Pivot H/L, Connors RSI, Elder Ray, plus overlaid Volume MA(5/10/20) and synced Indicator Templates
+- **Unified Paper Trading Terminal:** StrictMode-safe paper trading engine (`market/limit/stop`, `50%` partial close, BE button, delayed non-crypto quote polling, trailing stops, risk-% sizing, draggable SL/TP brackets, Coach, Monte Carlo simulator, and What-If grid up to `3.0x`)
+- **Grouped Drawing Rail & Templates:** Flyouts for Channels, Harmonics, Fib/Gann, 15-degree Elliott waves, 3-point interactive Long/Short R:R tool, Object Tree Folder Groups, Lock All, and All-Timeframe visibility persistence
+- **Right Rail Intelligence & Live Broadcast:** Watchlist, Fundamentals, live `faireconomy` Macro Calendar (`/api/v1/market/calendar`), synced Symbol Notes & Portfolio, In-Chart Mini Screener, Similar Moments, Ask-the-Chart Q&A, `Go Live` broadcast rooms (`/live` & `?live=`), and Multi-Condition Alerts (`drawingTouch` trendline interpolation, `indicatorCross` live snapshot, `scriptAlert`) w/ webhook delivery & `alert_logs`
+- **Bilingual MersadScript + Pro JS WASM:** Client/server parity across tokenizer (`/* */` comments, strict strings), `wma()` weights, `plot`/`hline`, `min`/`max`/`sqrt`/`round`/`na`, `other()` cross-symbol loader, Strategy Backtesting metrics (`execute-private` + client), and Pro JS WASM
+- **Multi-Asset Heatmap & Interactive `/ai`:** Sector-grouped & flat squarified heatmap excluding fiat stablecoins by default across Crypto, US Stocks, Forex, Metals, Indices & EGX; free interactive guest `/ai` zone scanner alongside Cloud LLM Deep Analysis
 
 ## Project Structure
 
@@ -84,7 +88,7 @@ Mersadx-Platform/
 ├── docs/                             # Full architecture specification
 ├── infra/
 │   ├── docker/Dockerfile.api         # Render FastAPI image
-│   └── supabase/migrations/          # Versioned SQL migrations + RLS policies (0001..0005)
+│   └── supabase/migrations/          # Versioned SQL migrations + RLS policies (0001..0006)
 └── .github/workflows/
     ├── ci.yml                        # Backend pytest + Frontend vitest, tsc, eslint, next build
     └── deploy-supabase.yml           # Automatic `supabase db push` on main when migrations change
@@ -144,6 +148,7 @@ GitHub Actions runs on every push/PR to `main`:
    - `20261207000003_full_sync.sql` — Profile extensions, alert webhook/repeat/logs (`alert_logs`), `paper_accounts`, `paper_orders`, `symbol_notes`, `portfolio_entries`, and `user_preferences`
    - `20261207000004_ecosystem.sql` — `store_claims`, `crowd_votes`, and `challenge_scores` + RLS policies
    - `20261208000005_fixes.sql` — `scripts` Store metadata (`description`, `downloads`), `support_tickets` table + RLS, `redeem_invite_code` / `create_user_invite_code` / `increment_script_download` / `get_developer_public_profile` / `list_public_script_authors` RPCs, and cloud query indexes
+   - `20261209000006_security_and_fixes.sql` — Adds `updated_at` column on `public.alerts` for trigger stability, restricts private-runtime script direct reads, and adds SECURITY DEFINER `list_public_scripts` & `list_developer_public_scripts` source-masking RPCs
 
 ## Zero Mock Data Policy
 

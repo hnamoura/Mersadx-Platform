@@ -58,6 +58,9 @@ describe("Paper Trading & Pattern Finder Helpers", () => {
 
     const matrix = runWhatIfGrid(closed);
     expect(matrix.length).toBe(12);
+    const row3x = matrix.find((c) => c.tpMult === 3.0 && c.slMult === 1.0);
+    expect(row3x).toBeDefined();
+    expect(row3x!.netPnl).toBeGreaterThan(0);
   });
 
   it("finds correlated historical pattern matches with forward projections", () => {

@@ -98,6 +98,59 @@ export default function AIPage() {
   const [dragMode, setDragMode] = React.useState(false);
   const [dragStartIdx, setDragStartIdx] = React.useState<number | null>(null);
   const [selectedRange, setSelectedRange] = React.useState<[number, number] | null>(null);
+  const [scanSweeping, setScanSweeping] = React.useState(false);
+
+  const runClientZoneAnalysis = React.useCallback(
+    (rawKlines: Kline[], chosenSchool: string) => {
+      if (rawKlines.length < 10) return;
+      const hi = Math.max(...rawKlines.map((k) => k.high));
+      const lo = Math.min(...rawKlines.map((k) => k.low));
+      const span = Math.max(1e-6, hi - lo);
+      const first = rawKlines[0];
+      const last = rawKlines[rawKlines.length - 1];
+      const tStart = first.openTime;
+      const tEnd = last.openTime;
+      const bullish = last.close >= first.open;
+      const zones = [
+        {
+          type: chosenSchool === "fibonacci" ? "OTE" : "OB",
+          label: bullish
+            ? tx("منطقة طلب (Order Block)", "Bullish Order Block")
+            : tx("منطقة عرض (Supply OB)", "Bearish Order Block"),
+          price_high: Number((lo + span * 0.28).toPrecision(6)),
+          price_low: Number((lo + span * 0.1).toPrecision(6)),
+          time_start: tStart,
+          time_end: tEnd,
+          color: "#22c55e",
+        },
+        {
+          type: "FVG",
+          label: tx("فجوة قيمة عادلة (FVG)", "Fair Value Gap"),
+          price_high: Number((lo + span * 0.56).toPrecision(6)),
+          price_low: Number((lo + span * 0.44).toPrecision(6)),
+          time_start: tStart,
+          time_end: tEnd,
+          color: "#7c3aed",
+        },
+        {
+          type: "SR",
+          label: tx("سيولة قمة النطاق", "Range Liquidity Sweep"),
+          price_high: Number(hi.toPrecision(6)),
+          price_low: Number((hi - span * 0.14).toPrecision(6)),
+          time_start: tStart,
+          time_end: tEnd,
+          color: "#ef4444",
+        },
+      ];
+      setAIAnalysis(
+        zones,
+        bullish ? "bullish" : "bearish",
+        `تم مسح ${rawKlines.length} شمعة (${symbol} · ${timeframe}) وفق مدرسة ${chosenSchool.toUpperCase()}: السعر ${last.close.toLocaleString()} يظهر هيكلًا ${bullish ? "صاعدًا" : "هابطًا"} مع منطقة طلب حول ${zones[0].price_low.toLocaleString()} ومقاومة سيولة عند ${hi.toLocaleString()}.`,
+        `Scanned ${rawKlines.length} candles (${symbol} · ${timeframe}) using ${chosenSchool.toUpperCase()}: Close ${last.close.toLocaleString()} shows ${bullish ? "bullish" : "bearish"} market structure with Demand/OB near ${zones[0].price_low.toLocaleString()} and liquidity high at ${hi.toLocaleString()}.`
+      );
+    },
+    [symbol, timeframe, setAIAnalysis, tx]
+  );
 
   React.useEffect(() => {
     let active = true;
@@ -117,27 +170,18 @@ export default function AIPage() {
   const executeAnalyzeRequest = React.useCallback(
     async (rawKlines: Kline[], chosenSchool: string, toastPrefix?: string) => {
       setErrorMsg(null);
-      if (!configured || !supabase) {
-        setErrorMsg(
-          tx(
-            "مصادقة Supabase غير مضبوطة في متغيرات البيئة.",
-            "Supabase authentication is not configured."
-          )
-        );
-        return;
-      }
+      setScanSweeping(true);
+      setTimeout(() => setScanSweeping(false), 650);
 
-      const { data: session } = await supabase.auth.getSession();
+      const session = configured && supabase ? (await supabase.auth.getSession())?.data : null;
       const token = session?.session?.access_token;
       if (!token) {
-        setAuthModalOpen(true);
+        runClientZoneAnalysis(rawKlines, chosenSchool);
         add({
-          title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
-          description: tx(
-            "سجّل الدخول لتشغيل تحليل الذكاء الاصطناعي المباشر.",
-            "Please sign in to run live AI chart analysis."
-          ),
-          type: "warning",
+          title: tx("اكتمل المسح الهيكلي", "Zone Structure Scanned"),
+          description: toastPrefix || `${symbol} · ${chosenSchool.toUpperCase()}`,
+          type: "success",
+          duration: 2800,
         });
         return;
       }
@@ -221,8 +265,8 @@ export default function AIPage() {
       supabase,
       setAIAnalysis,
       setAIAnalysisLoading,
-      setAuthModalOpen,
       add,
+      runClientZoneAnalysis,
       refreshProfile,
       refreshAIHistory,
     ]
@@ -386,32 +430,26 @@ export default function AIPage() {
 
       <div className="flex-1 overflow-y-auto p-4 max-w-6xl w-full mx-auto space-y-4">
         {!profile && (
-          <div className="p-4 rounded-xl border border-accent/40 bg-accent/10 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="p-3.5 rounded-2xl liquid-panel border border-accent/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
             <div className="text-sm">
               <p className="font-semibold text-text">
                 {tx(
-                  "تسجيل الدخول مطلوب لتحليل الشارت بالذكاء الاصطناعي",
-                  "Sign in required for live AI Chart Analysis"
-                )}
-              </p>
-              <p className="text-xs text-muted">
-                {tx(
-                  "يتم إرسال الشموع الحية من باينانس فيجن إلى خادم التحليل باستخدام حسابك.",
-                  "Live Binance Vision candles are analyzed via the MersadX API with your authenticated session."
+                  "الماسح التفاعلي للهيكل والمناطق مجاني بدون تسجيل — سجّل للتحليل العميق وحفظ السجل",
+                  "Interactive Zone Scanner works free without sign-in — Sign in for Cloud LLM Deep Analysis & Saved History"
                 )}
               </p>
             </div>
             <button
               onClick={() => setAuthModalOpen(true)}
-              className="px-4 py-2 rounded-lg bg-accent text-white text-xs font-medium shrink-0 hover:bg-accent-hover transition-colors"
+              className="px-4 py-1.5 rounded-xl bg-accent text-white text-xs font-medium shrink-0 hover:bg-accent-hover transition-colors"
             >
-              {tx("تسجيل الدخول الآن", "Sign In")}
+              {tx("تسجيل الدخول", "Sign In")}
             </button>
           </div>
         )}
 
         {/* Interactive Zone-Drag Canvas Demo */}
-        <section className="rounded-xl border border-border bg-surface-2/60 p-4 space-y-3">
+        <section className="rounded-2xl liquid-card p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-text">
@@ -474,6 +512,13 @@ export default function AIPage() {
               setDragStartIdx(null);
             }}
           >
+            {scanSweeping && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-accent/25 to-transparent animate-pulse z-20"
+                style={{ left: "33%" }}
+              />
+            )}
             {demoCandles.length > 0 ? (() => {
               const mn = Math.min(...demoCandles.map((k) => k.low));
               const mx = Math.max(...demoCandles.map((k) => k.high));

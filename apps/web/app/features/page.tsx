@@ -72,7 +72,7 @@ export default function FeaturesPage() {
           {FEATURES.map((f, i) => (
             <div
               key={i}
-              className="p-6 rounded-xl border border-border bg-surface-2/60 backdrop-blur-sm hover:bg-surface-2 transition-colors"
+              className="p-6 rounded-2xl liquid-card"
             >
               <div className="text-3xl mb-4">{f.icon}</div>
               <h3 className="text-xl font-bold text-text mb-3">

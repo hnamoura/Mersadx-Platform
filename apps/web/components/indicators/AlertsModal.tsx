@@ -26,6 +26,7 @@ export const AlertsModal: React.FC = () => {
     alerts,
     alertLogs,
     drawings,
+    activeIndicators,
     customScripts,
     addAlert,
     removeAlert,
@@ -47,6 +48,7 @@ export const AlertsModal: React.FC = () => {
   const [webhookUrl, setWebhookUrl] = React.useState("");
   const [selectedDrawingId, setSelectedDrawingId] = React.useState("");
   const [selectedScriptId, setSelectedScriptId] = React.useState("");
+  const [selectedIndicatorName, setSelectedIndicatorName] = React.useState("");
   const [delayedLivePrice, setDelayedLivePrice] = React.useState<number | null>(null);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">("unsupported");
@@ -106,8 +108,9 @@ export const AlertsModal: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const num = Number(value);
-    if (!symbol.trim() || !Number.isFinite(num) || value === "") return;
+    const fallbackNum = condition === "scriptAlert" ? livePrice ?? 0 : Number.NaN;
+    const num = value === "" ? fallbackNum : Number(value);
+    if (!symbol.trim() || !Number.isFinite(num)) return;
     const alert: Omit<Alert, "id" | "createdAt" | "triggered"> = {
       symbol: symbol.trim().toUpperCase(),
       condition,
@@ -116,6 +119,10 @@ export const AlertsModal: React.FC = () => {
       webhookUrl: webhookUrl.trim() || undefined,
       drawingId: condition === "drawingTouch" && selectedDrawingId ? selectedDrawingId : undefined,
       scriptId: condition === "scriptAlert" && selectedScriptId ? selectedScriptId : undefined,
+      indicatorConfig:
+        condition === "indicatorCross" && selectedIndicatorName
+          ? { indicatorName: selectedIndicatorName }
+          : undefined,
       active: true,
     };
     if (editingId) {
@@ -153,7 +160,7 @@ export const AlertsModal: React.FC = () => {
         onClick={() => setAlertsModalOpen(false)}
       />
 
-      <div className="relative z-10 flex flex-col max-h-[85vh] w-full max-w-2xl bg-surface border border-border rounded-xl shadow-2xl overflow-hidden">
+      <div className="relative z-10 flex flex-col max-h-[85vh] w-full max-w-2xl liquid-panel rounded-2xl overflow-hidden">
         <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
           <div className="flex items-center gap-3">
             <span className="font-bold text-text">{tx("تنبيهات السعر", "Price Alerts")}</span>
@@ -302,6 +309,23 @@ export const AlertsModal: React.FC = () => {
                       {d.label || d.tool}
                     </option>
                   ))}
+                </select>
+              )}
+              {condition === "indicatorCross" && (
+                <select
+                  value={selectedIndicatorName}
+                  onChange={(e) => setSelectedIndicatorName(e.target.value)}
+                  className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
+                >
+                  <option value="">{tx("اختر مؤشراً (أو تقاطع السعر)…", "Pick active indicator…")}</option>
+                  {activeIndicators.map((ind) => (
+                    <option key={ind.id} value={ind.defId.toUpperCase()}>
+                      {ind.defId.toUpperCase()} ({ind.panel})
+                    </option>
+                  ))}
+                  <option value="RSI">RSI</option>
+                  <option value="MACD">MACD</option>
+                  <option value="EMA">EMA</option>
                 </select>
               )}
               {condition === "scriptAlert" && (

@@ -19,6 +19,8 @@ const NAV_ITEMS = [
   { href: "/docs", ar: "التوثيق", en: "Docs" },
   { href: "/features", ar: "الميزات", en: "Features" },
   { href: "/plans", ar: "الباقات", en: "Plans" },
+  { href: "/live", ar: "مباشر", en: "Live" },
+  { href: "/app", ar: "التطبيق", en: "App" },
   { href: "/changelog", ar: "الجديد", en: "Changelog" },
 ];
 
@@ -47,7 +49,7 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
         }}
       />
       <ProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
-      <nav className="h-16 border-b border-border bg-surface/95 backdrop-blur sticky top-0 z-50">
+      <nav className="h-16 border-b liquid-glass sticky top-0 z-50">
         <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full gap-4">
           <Link
             href="/"
@@ -59,7 +61,7 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
             </span>
           </Link>
 
-          <div className="hidden lg:flex items-center gap-5 text-sm text-muted">
+          <div className="hidden lg:flex items-center gap-3.5 text-xs xl:text-sm text-muted">
             {NAV_ITEMS.map((item) => {
               const active = activePath === item.href;
               return (

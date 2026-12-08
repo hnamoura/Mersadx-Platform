@@ -1,345 +1,628 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { Search, Layers, BarChart2, ShieldOff } from "lucide-react";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
+import { fetchMarketQuotes } from "@/lib/market-data";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MobileNav } from "@/components/layout/MobileNav";
 import {
-  SECTOR_OPTIONS,
-  SECTOR_SYMBOLS,
-  squarifyTreemap,
+  ASSET_CLASSES,
   formatAssetPrice,
   formatCompactUsd,
   formatSignedPercent,
   getAssetDisplayName,
-  type SectorKey,
+  squarifyTreemap,
+  type AssetClass,
+  type NonCryptoAssetClass,
 } from "@mersadx/shared";
-import { MobileNav } from "@/components/layout/MobileNav";
-import { ArrowRight, Sun, Moon } from "lucide-react";
 
-const SCALE = 8;
-
-interface HeatmapNode {
-  area: number;
-  base: string;
+type HeatmapItem = {
   symbol: string;
-  name: string;
-  change: number;
+  shortName: string;
+  fullName: string;
   price: number;
+  changePct: number;
+  volumeUsd: number;
+  area: number;
+  sector: string;
+  delayed?: boolean;
+};
+
+type SizeMetric = "volume" | "volatility";
+
+const STABLE_BASES = new Set([
+  "USDC",
+  "FDUSD",
+  "TUSD",
+  "BUSD",
+  "DAI",
+  "USDE",
+  "USD1",
+  "RLUSD",
+  "RWUSD",
+  "USDP",
+  "USDG",
+  "BFUSD",
+  "U",
+  "EUR",
+  "EURI",
+  "AEUR",
+]);
+
+const SECTOR_L1 = new Set([
+  "BTC", "ETH", "SOL", "BNB", "ADA", "AVAX", "DOT", "ATOM", "NEAR",
+  "SUI", "TON", "APT", "SEI", "TRX", "XRP", "LTC", "BCH", "XLM", "ALGO", "ICP", "HBAR",
+]);
+const SECTOR_DEFI = new Set([
+  "UNI", "AAVE", "LINK", "MKR", "LDO", "ARB", "OP", "POL", "MATIC",
+  "INJ", "RUNE", "SNX", "PENDLE", "JUP", "ENA", "CRV", "COMP", "DYDX", "STX", "STRK",
+]);
+const SECTOR_AI = new Set([
+  "FET", "RENDER", "RNDR", "TAO", "WLD", "AR", "FIL", "GRT", "THETA", "AKT", "PYTH", "ONDO",
+]);
+const SECTOR_MEME = new Set([
+  "DOGE", "SHIB", "PEPE", "WIF", "BONK", "FLOKI", "BOME", "MEME", "ORDI", "SATS", "TRUMP",
+]);
+
+const STOCK_TECH = new Set(["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "NFLX", "AMD", "AVGO", "INTC", "ORCL", "CRM", "TSM"]);
+
+function classifySector(symbol: string, assetClass: AssetClass, changePct: number): string {
+  const base = symbol.replace(/USDT$/i, "").toUpperCase();
+  if (assetClass === "crypto") {
+    if (SECTOR_L1.has(base)) return "Layer 1";
+    if (SECTOR_DEFI.has(base)) return "DeFi & L2";
+    if (SECTOR_AI.has(base)) return "AI & Infra";
+    if (SECTOR_MEME.has(base)) return "Meme & Alt";
+    return "Other Cap";
+  }
+  if (assetClass === "us") {
+    return STOCK_TECH.has(base) ? "Tech & Semis" : "Finance & Consumer";
+  }
+  if (assetClass === "forex") {
+    return base.includes("USD") ? "USD Majors" : "Cross Pairs";
+  }
+  if (assetClass === "metals") return "Metals";
+  if (assetClass === "indices") return "Global Indices";
+  return changePct >= 0 ? "Advancers" : "Decliners";
 }
 
-function getTileColor(changePct: number, theme: "dark" | "light"): string {
-  const clamped = Math.max(-SCALE, Math.min(SCALE, changePct));
-  const frac = Math.abs(clamped) / SCALE;
-  const zeroRgb = theme === "light" ? [71, 85, 105] : [39, 39, 46];
-  // Deeper saturation on the mid-band, vivid peak near +/-8%
-  const targetRgb = clamped >= 0 ? [22, 163, 74] : [220, 38, 38];
-  const eased = Math.pow(frac, 0.72);
-  const r = Math.round(zeroRgb[0] + (targetRgb[0] - zeroRgb[0]) * eased);
-  const g = Math.round(zeroRgb[1] + (targetRgb[1] - zeroRgb[1]) * eased);
-  const b = Math.round(zeroRgb[2] + (targetRgb[2] - zeroRgb[2]) * eased);
-  return `rgb(${r}, ${g}, ${b})`;
+function getHeatColor(pct: number, isDark: boolean): { bg: string; text: string; border: string } {
+  const clamped = Math.max(-8, Math.min(8, pct));
+  const abs = Math.abs(clamped);
+  const ratio = Math.sqrt(abs / 8);
+
+  if (abs < 0.12) {
+    return isDark
+      ? { bg: "#1c222e", text: "#9ca3af", border: "#2a3142" }
+      : { bg: "#e2e8f0", text: "#475569", border: "#cbd5e1" };
+  }
+
+  if (clamped > 0) {
+    if (isDark) {
+      const r = Math.round(14 + (22 - 14) * (1 - ratio));
+      const g = Math.round(70 + (175 - 70) * ratio);
+      const b = Math.round(45 + (95 - 45) * ratio * 0.45);
+      return {
+        bg: `rgb(${r}, ${g}, ${b})`,
+        text: "#ffffff",
+        border: "rgba(34, 197, 94, 0.3)",
+      };
+    }
+    const r = Math.round(220 - 190 * ratio);
+    const g = Math.round(245 - 85 * ratio);
+    const b = Math.round(225 - 150 * ratio);
+    return {
+      bg: `rgb(${r}, ${g}, ${b})`,
+      text: ratio > 0.42 ? "#ffffff" : "#064e3b",
+      border: "rgba(22, 163, 74, 0.35)",
+    };
+  }
+
+  if (isDark) {
+    const r = Math.round(80 + (222 - 80) * ratio);
+    const g = Math.round(22 + (46 - 22) * (1 - ratio));
+    const b = Math.round(28 + (58 - 28) * (1 - ratio));
+    return {
+      bg: `rgb(${r}, ${g}, ${b})`,
+      text: "#ffffff",
+      border: "rgba(239, 68, 68, 0.3)",
+    };
+  }
+  const r = Math.round(252 - 52 * ratio);
+  const g = Math.round(220 - 178 * ratio);
+  const b = Math.round(220 - 172 * ratio);
+  return {
+    bg: `rgb(${r}, ${g}, ${b})`,
+    text: ratio > 0.42 ? "#ffffff" : "#7f1d1d",
+    border: "rgba(220, 38, 38, 0.35)",
+  };
 }
 
 export default function HeatmapPage() {
   const router = useRouter();
-  const { tickers, isLoading, dataUpdatedAt } = useBinanceTickers();
-  const { theme, setTheme } = useChartStore();
-  const { locale, setLocale, tx } = useLocale();
-  const [topN, setTopN] = React.useState<50 | 100 | 200>(50);
-  const [sector, setSector] = React.useState<SectorKey>("all");
-  const [hovered, setHovered] = React.useState<HeatmapNode | null>(null);
-  const [nowMs, setNowMs] = React.useState(() => Date.now());
-  const stageRef = React.useRef<HTMLDivElement>(null);
-  const [stageSize, setStageSize] = React.useState<{ w: number; h: number }>({ w: 0, h: 0 });
+  const { setSymbol, theme } = useChartStore();
+  const { locale, tx } = useLocale();
+  const { tickers, isLoading } = useBinanceTickers();
+
+  const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
+  const [topN, setTopN] = React.useState<30 | 50 | 100 | 200>(50);
+  const [sizeMetric, setSizeMetric] = React.useState<SizeMetric>("volume");
+  const [groupBySector, setGroupBySector] = React.useState<boolean>(true);
+  const [includeStables, setIncludeStables] = React.useState<boolean>(false);
+  const [search, setSearch] = React.useState("");
+  const [hovered, setHovered] = React.useState<{
+    item: HeatmapItem;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const [size, setSize] = React.useState({ w: 1200, h: 680 });
 
   React.useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  React.useEffect(() => {
-    const el = stageRef.current;
+    const el = containerRef.current;
     if (!el) return;
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setStageSize({ w: rect.width, h: rect.height });
+    const ro = new ResizeObserver((entries) => {
+      for (const e of entries) {
+        const w = Math.floor(e.contentRect.width);
+        const h = Math.floor(e.contentRect.height);
+        if (w > 0 && h > 0) setSize({ w, h });
       }
-    };
-    measure();
-    const obs = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
-    obs?.observe(el);
-    window.addEventListener("resize", measure);
-    return () => {
-      obs?.disconnect();
-      window.removeEventListener("resize", measure);
-    };
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, []);
 
-  const secsAgo = dataUpdatedAt ? Math.max(0, Math.floor((nowMs - dataUpdatedAt) / 1000)) : null;
+  const isCrypto = activeClass === "crypto";
+  const quotesQuery = useQuery({
+    queryKey: ["heatmap-quotes", activeClass],
+    queryFn: () => fetchMarketQuotes(activeClass as NonCryptoAssetClass),
+    enabled: !isCrypto,
+    refetchInterval: 60000,
+    retry: 1,
+  });
 
-  const topTickers = React.useMemo(() => {
-    return [...tickers]
-      .filter((t) => {
-        if (t.quoteVolume <= 0) return false;
-        if (sector === "all") return true;
-        const base = t.symbol.replace(/USDT$/, "");
-        return SECTOR_SYMBOLS[sector].has(base);
-      })
-      .sort((a, b) => b.quoteVolume - a.quoteVolume)
-      .slice(0, topN);
-  }, [tickers, topN, sector]);
+  const items: HeatmapItem[] = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    let list: HeatmapItem[];
 
-  const rects = React.useMemo(() => {
-    if (stageSize.w <= 0 || stageSize.h <= 0 || topTickers.length === 0) return [];
-    // Softly compress ultra-dominant stablecoin/BTC ratios slightly so altcoins remain readable
-    const nodes: HeatmapNode[] = topTickers.map((t) => {
-      const base = t.symbol.replace(/USDT$/, "");
+    if (isCrypto) {
+      list = tickers
+        .filter((t) => {
+          const base = t.symbol.replace(/USDT$/i, "").toUpperCase();
+          if (!includeStables && STABLE_BASES.has(base)) return false;
+          return true;
+        })
+        .map((t) => {
+          const shortName = t.symbol.replace(/USDT$/i, "");
+          const baseVol = Math.max(t.quoteVolume, 1);
+          const volWeight =
+            sizeMetric === "volume"
+              ? Math.sqrt(baseVol)
+              : Math.max(0.25, Math.abs(t.priceChangePercent)) * Math.pow(baseVol, 0.15);
+          return {
+            symbol: t.symbol,
+            shortName,
+            fullName: getAssetDisplayName(t.symbol, locale),
+            price: t.lastPrice,
+            changePct: t.priceChangePercent,
+            volumeUsd: t.quoteVolume,
+            area: Math.max(1, volWeight),
+            sector: classifySector(t.symbol, "crypto", t.priceChangePercent),
+          };
+        });
+    } else {
+      list = (quotesQuery.data ?? []).map((mq) => {
+        const baseVol = Math.max(mq.volume * Math.max(mq.price, 1), 1e5);
+        const w =
+          sizeMetric === "volume"
+            ? Math.sqrt(baseVol)
+            : Math.max(0.25, Math.abs(mq.changePercent)) * 100;
+        return {
+          symbol: mq.symbol,
+          shortName: mq.symbol.replace(/=X$|\^|\.CA$/i, ""),
+          fullName: locale === "ar" ? mq.nameAr : mq.nameEn,
+          price: mq.price,
+          changePct: mq.changePercent,
+          volumeUsd: mq.volume * mq.price,
+          area: Math.max(1, w),
+          sector: classifySector(mq.symbol, activeClass, mq.changePercent),
+          delayed: true,
+        };
+      });
+    }
+
+    if (q) {
+      list = list.filter(
+        (it) =>
+          it.symbol.toLowerCase().includes(q) ||
+          it.shortName.toLowerCase().includes(q) ||
+          it.fullName.toLowerCase().includes(q)
+      );
+    }
+
+    list.sort((a, b) => b.area - a.area);
+    return list.slice(0, topN);
+  }, [tickers, quotesQuery.data, isCrypto, activeClass, topN, sizeMetric, includeStables, search, locale]);
+
+  const stats = React.useMemo(() => {
+    let up = 0;
+    let down = 0;
+    let flat = 0;
+    for (const it of items) {
+      if (it.changePct > 0.12) up += 1;
+      else if (it.changePct < -0.12) down += 1;
+      else flat += 1;
+    }
+    return { up, down, flat };
+  }, [items]);
+
+  const layout = React.useMemo(() => {
+    if (items.length === 0) {
+      return { kind: "flat" as const, tiles: [] as ReturnType<typeof squarifyTreemap<HeatmapItem>> };
+    }
+    if (!groupBySector) {
       return {
-        area: Math.pow(Math.max(1, t.quoteVolume), 0.85),
-        base,
-        symbol: t.symbol,
-        name: getAssetDisplayName(t.symbol, locale),
-        change: t.priceChangePercent,
-        price: t.lastPrice,
+        kind: "flat" as const,
+        tiles: squarifyTreemap(items, 0, 0, size.w, size.h),
+      };
+    }
+
+    const sectorMap = new Map<string, HeatmapItem[]>();
+    for (const it of items) {
+      const arr = sectorMap.get(it.sector) ?? [];
+      arr.push(it);
+      sectorMap.set(it.sector, arr);
+    }
+
+    const sectorGroups = Array.from(sectorMap.entries()).map(([name, tiles]) => ({
+      name,
+      tiles,
+      area: tiles.reduce((acc, t) => acc + t.area, 0),
+    }));
+
+    const sectorNodes = squarifyTreemap(sectorGroups, 0, 0, size.w, size.h);
+    const sectors = sectorNodes.map((sn) => {
+      const pad = 2;
+      const headerH = sn.h >= 46 && sn.w >= 72 ? 20 : 0;
+      const innerW = Math.max(1, sn.w - pad * 2);
+      const innerH = Math.max(1, sn.h - headerH - pad * 2);
+      const childTiles = squarifyTreemap(sn.item.tiles, 0, 0, innerW, innerH);
+      return {
+        name: sn.item.name,
+        x: sn.x,
+        y: sn.y,
+        width: sn.w,
+        height: sn.h,
+        headerH,
+        pad,
+        children: childTiles,
       };
     });
-    return squarifyTreemap(nodes, 0, 0, stageSize.w, stageSize.h);
-  }, [topTickers, stageSize, locale]);
 
-  // Real unweighted quote volumes stored in lookup for exact tooltip readout
-  const rawVolumeBySym = React.useMemo(() => {
-    const map = new Map<string, number>();
-    for (const t of topTickers) map.set(t.symbol, t.quoteVolume);
-    return map;
-  }, [topTickers]);
+    return { kind: "grouped" as const, sectors };
+  }, [items, groupBySector, size.w, size.h]);
 
-  const up = topTickers.filter((t) => t.priceChangePercent > 0).length;
-  const down = topTickers.filter((t) => t.priceChangePercent < 0).length;
-  const flat = topTickers.length - up - down;
+  const isDark = theme === "dark";
 
-  return (
-    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
-      <header className="min-h-12 border-b border-border bg-surface flex flex-wrap items-center justify-between px-3 sm:px-4 py-1.5 shrink-0 gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Link
-            href="/chart"
-            className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
-            aria-label={tx("رجوع", "Back")}
-            title={tx("العودة للرسم البياني", "Back to Chart")}
-          >
-            <ArrowRight className="w-4 h-4 rtl:rotate-0 ltr:rotate-180" />
-          </Link>
-          <div className="flex flex-col min-w-0">
-            <span className="font-bold text-text text-sm whitespace-nowrap">
-              {tx("خريطة الحرارة", "Heatmap")}
+  const minStageHeight =
+    topN >= 200 ? "min-h-[960px]" : topN >= 100 ? "min-h-[760px]" : "min-h-[580px]";
+
+  const renderTile = (
+    item: HeatmapItem,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    keyPrefix: string
+  ) => {
+    const color = getHeatColor(item.changePct, isDark);
+    const showDetailed = w >= 92 && h >= 62;
+    const showMedium = !showDetailed && w >= 56 && h >= 38;
+    const showCompact = !showDetailed && !showMedium && w >= 48 && h >= 22;
+
+    return (
+      <button
+        key={`${keyPrefix}-${item.symbol}`}
+        type="button"
+        onClick={() => {
+          setSymbol(item.symbol);
+          router.push(`/chart?symbol=${encodeURIComponent(item.symbol)}`);
+        }}
+        onMouseEnter={(e) => {
+          const rect = containerRef.current?.getBoundingClientRect();
+          if (rect) {
+            setHovered({
+              item,
+              x: e.clientX - rect.left,
+              y: e.clientY - rect.top,
+            });
+          }
+        }}
+        onMouseMove={(e) => {
+          const rect = containerRef.current?.getBoundingClientRect();
+          if (rect) {
+            setHovered({
+              item,
+              x: e.clientX - rect.left,
+              y: e.clientY - rect.top,
+            });
+          }
+        }}
+        onMouseLeave={() => setHovered(null)}
+        style={{
+          left: x + 1,
+          top: y + 1,
+          width: Math.max(2, w - 2),
+          height: Math.max(2, h - 2),
+          backgroundColor: color.bg,
+          color: color.text,
+          borderColor: color.border,
+        }}
+        className="absolute border rounded-[4px] overflow-hidden flex flex-col items-center justify-center text-center transition-transform duration-150 hover:z-20 hover:brightness-110 hover:ring-1 hover:ring-white/60 cursor-pointer p-1"
+      >
+        {showDetailed && (
+          <div className="flex flex-col items-center justify-center max-w-full leading-tight">
+            <span
+              className="font-bold tracking-tight truncate max-w-full"
+              style={{ fontSize: Math.min(20, Math.max(11, Math.floor(Math.min(w / 5, h / 3.8)))) }}
+            >
+              {item.shortName}
             </span>
-            <span className="text-[11px] text-muted hidden sm:block truncate">
-              {tx(
-                "المساحة = حجم التداول 24س · اللون = نسبة التغير (-8% إلى +8%)",
-                "Tile area = 24h Volume · Color = % Change (-8% to +8%)"
-              )}
+            <span
+              dir="ltr"
+              className="font-mono font-semibold opacity-95 mt-0.5"
+              style={{ fontSize: Math.min(13, Math.max(10, Math.floor(Math.min(w / 7.5, h / 5.5)))) }}
+            >
+              {formatSignedPercent(item.changePct)}
+            </span>
+            <span className="font-mono text-[10px] opacity-80 truncate max-w-full mt-0.5" dir="ltr">
+              ${formatAssetPrice(item.price)}
             </span>
           </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0 ms-auto">
-          <div className="flex items-center gap-1" role="group" aria-label={tx("عدد العملات", "Coin count")}>
-            {[50, 100, 200].map((n) => (
-              <button
-                key={n}
-                type="button"
-                onClick={() => setTopN(n as 50 | 100 | 200)}
-                className={`px-2 sm:px-2.5 h-7 sm:h-8 rounded border flex items-center justify-center text-[11px] sm:text-xs font-mono transition-colors ${
-                  topN === n
-                    ? "bg-accent text-white border-accent"
-                    : "border-border bg-surface-2 text-muted hover:text-text"
-                }`}
-              >
-                <span dir="ltr">Top {n}</span>
-              </button>
-            ))}
+        )}
+        {showMedium && (
+          <div className="flex flex-col items-center justify-center max-w-full leading-none">
+            <span className="text-[11px] font-bold truncate max-w-full">{item.shortName}</span>
+            <span dir="ltr" className="text-[10px] font-mono opacity-95 mt-0.5">
+              {formatSignedPercent(item.changePct)}
+            </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
-            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            title={theme === "dark" ? tx("الوضع الفاتح", "Light mode") : tx("الوضع الداكن", "Dark mode")}
+        )}
+        {showCompact && (
+          <span
+            dir="ltr"
+            className="text-[9px] font-bold font-mono leading-none truncate max-w-full px-0.5"
           >
-            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-          <button
-            type="button"
-            onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
-            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-muted hover:text-text transition-colors"
-            aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
-            title={locale === "ar" ? "English" : "العربية"}
-          >
-            {locale === "ar" ? "EN" : "AR"}
-          </button>
-        </div>
-      </header>
-
-      <div className="flex items-center gap-1.5 px-3 sm:px-4 py-1.5 border-b border-border bg-surface-2/60 overflow-x-auto shrink-0">
-        {SECTOR_OPTIONS.map((opt) => (
-          <button
-            key={opt.key}
-            type="button"
-            onClick={() => setSector(opt.key)}
-            className={`whitespace-nowrap px-2.5 py-1 rounded text-xs font-medium transition-colors ${
-              sector === opt.key
-                ? "bg-accent text-white"
-                : "bg-surface border border-border text-muted hover:text-text"
-            }`}
-          >
-            {locale === "ar" ? opt.ar : opt.en}
-          </button>
-        ))}
-        {secsAgo !== null && (
-          <span className="ms-auto text-[11px] font-mono text-muted whitespace-nowrap">
-            {tx(`محدّث منذ ${secsAgo}ث`, `Updated ${secsAgo}s ago`)}
+            {item.shortName} {item.changePct >= 0 ? "+" : ""}
+            {item.changePct.toFixed(1)}%
           </span>
         )}
+      </button>
+    );
+  };
+
+  return (
+    <div className="flex h-dvh flex-col overflow-hidden bg-surface text-text selection:bg-accent/30">
+      <MarketingNav activePath="/heatmap" />
+
+      {/* Control Strip */}
+      <div className="border-b border-border liquid-glass px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 z-20">
+        {/* Asset classes + Search */}
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-border bg-surface-2/70 p-0.5">
+            {ASSET_CLASSES.map((c) => {
+              const active = activeClass === c.value;
+              return (
+                <button
+                  key={c.value}
+                  type="button"
+                  onClick={() => setActiveClass(c.value)}
+                  className={`whitespace-nowrap px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                    active ? "bg-accent text-white shadow-sm" : "text-muted hover:text-text"
+                  }`}
+                >
+                  {locale === "ar" ? c.labelAr : c.labelEn}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="relative">
+            <Search className="w-3.5 h-3.5 text-muted absolute start-2.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={tx("بحث رمز…", "Filter ticker…")}
+              aria-label={tx("تصفية الرموز", "Filter heatmap tickers")}
+              className="w-32 sm:w-44 ps-8 pe-2.5 py-1 rounded-lg border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent"
+            />
+          </div>
+        </div>
+
+        {/* Grouping, Metric, Stablecoins, Top N */}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-lg border border-border bg-surface-2/80 p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setGroupBySector((v) => !v)}
+              className={`flex items-center gap-1 px-2 py-1 rounded transition-colors ${
+                groupBySector ? "bg-accent text-white" : "text-muted hover:text-text"
+              }`}
+              title={tx("تجميع حسب القطاع", "Toggle Sector Grouping")}
+            >
+              <Layers className="w-3 h-3" />
+              <span>{tx("القطاعات", "Sectors")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setSizeMetric((m) => (m === "volume" ? "volatility" : "volume"))
+              }
+              className="flex items-center gap-1 px-2 py-1 rounded text-muted hover:text-text"
+              title={tx("مقياس حجم المربعات", "Tile sizing metric")}
+            >
+              <BarChart2 className="w-3 h-3" />
+              <span>
+                {sizeMetric === "volume"
+                  ? tx("بالحجم", "Volume")
+                  : tx("بالتذبذب", "Volatility")}
+              </span>
+            </button>
+          </div>
+
+          {isCrypto && (
+            <button
+              type="button"
+              onClick={() => setIncludeStables((s) => !s)}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+                includeStables
+                  ? "border-accent bg-accent/15 text-accent"
+                  : "border-border bg-surface-2 text-muted hover:text-text"
+              }`}
+              title={tx("إظهار/إخفاء العملات المستقرة", "Include/Exclude stablecoins")}
+            >
+              <ShieldOff className="w-3 h-3" />
+              <span>{includeStables ? tx("+ مستقرة", "+ Stables") : tx("بدون مستقرة", "No Stables")}</span>
+            </button>
+          )}
+
+          {isCrypto && (
+            <div className="flex items-center rounded-lg border border-border bg-surface-2/80 p-0.5 text-[11px]">
+              {([30, 50, 100, 200] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setTopN(n)}
+                  className={`px-2 py-1 rounded font-mono transition-colors ${
+                    topN === n ? "bg-accent text-white" : "text-muted hover:text-text"
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
-      <main className="flex-1 min-w-0 min-h-0 bg-surface p-1.5 sm:p-2 relative overflow-hidden">
-        <div
-          ref={stageRef}
-          dir="ltr"
-          className="relative w-full h-full overflow-hidden rounded-lg"
-          onMouseLeave={() => setHovered(null)}
-        >
-          {rects.map(({ item, x, y, w, h }) => {
-            const tileW = Math.max(0, w - 2);
-            const tileH = Math.max(0, h - 2);
-            if (tileW < 3 || tileH < 3) return null;
-
-            const isLarge = tileW >= 140 && tileH >= 96;
-            const isMedium = tileW >= 78 && tileH >= 56;
-            const isSmall = tileW >= 38 && tileH >= 28;
-            const bg = getTileColor(item.change, theme);
-
-            return (
-              <button
-                key={item.symbol}
-                type="button"
-                onMouseEnter={() => setHovered(item)}
-                onFocus={() => setHovered(item)}
-                onClick={() => router.push(`/chart?symbol=${encodeURIComponent(item.symbol)}`)}
-                title={`${item.symbol} · ${formatAssetPrice(item.price, item.symbol)} · ${formatSignedPercent(item.change)}`}
-                style={{
-                  left: `${x + 1}px`,
-                  top: `${y + 1}px`,
-                  width: `${tileW}px`,
-                  height: `${tileH}px`,
-                  backgroundColor: bg,
-                }}
-                className="group absolute rounded-[5px] border border-white/10 text-white flex flex-col items-center justify-center p-1 overflow-hidden text-center transition-[filter,transform] hover:brightness-110 hover:z-10 focus:outline-none focus:ring-2 focus:ring-white/80 cursor-pointer select-none"
-              >
-                {isSmall && (
-                  <>
-                    <span
-                      className={`font-bold leading-tight tracking-tight drop-shadow-sm truncate max-w-full ${
-                        isLarge
-                          ? "text-xl sm:text-2xl"
-                          : isMedium
-                          ? "text-sm sm:text-base"
-                          : "text-[11px]"
-                      }`}
-                    >
-                      {item.base}
-                    </span>
-                    {isLarge && item.name.toLowerCase() !== item.base.toLowerCase() && (
-                      <span className="text-[11px] text-white/80 font-medium truncate max-w-full">
-                        {item.name}
-                      </span>
-                    )}
-                    <span
-                      dir="ltr"
-                      className={`font-mono font-semibold leading-tight drop-shadow-sm ${
-                        isLarge
-                          ? "text-sm sm:text-base mt-0.5"
-                          : isMedium
-                          ? "text-xs mt-0.5"
-                          : "text-[10px]"
-                      }`}
-                    >
-                      {formatSignedPercent(item.change)}
-                    </span>
-                    {isMedium && (
-                      <span className="text-[10px] sm:text-[11px] font-mono text-white/85 truncate max-w-full mt-0.5">
-                        ${formatAssetPrice(item.price, item.symbol)}
-                      </span>
-                    )}
-                  </>
-                )}
-              </button>
-            );
-          })}
+      {/* Market breadth & Color scale bar */}
+      <div className="border-b border-border/60 bg-surface-2/40 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-2 font-mono">
+          <span className="px-2 py-0.5 rounded-full bg-up/15 text-up font-semibold">
+            ▲ {stats.up} {tx("صاعد", "Up")}
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-down/15 text-down font-semibold">
+            ▼ {stats.down} {tx("هابط", "Down")}
+          </span>
+          <span className="px-2 py-0.5 rounded-full bg-surface-2 text-muted">
+            • {stats.flat} {tx("محايد", "Flat")}
+          </span>
+          {!isCrypto && (
+            <span className="text-[10px] text-amber-400">
+              {tx("بيانات يومية متأخرة", "Delayed Market Feed")}
+            </span>
+          )}
         </div>
 
-        {hovered && (
-          <div className="pointer-events-none absolute top-3 start-3 z-20 px-3 py-2 rounded-lg border border-border bg-surface/95 backdrop-blur text-xs shadow-xl">
-            <div className="flex items-center gap-2">
-              <span className="font-mono font-bold text-text">{hovered.symbol}</span>
-              <span className="text-[11px] text-muted">{hovered.name}</span>
-            </div>
-            <div className="font-mono text-muted mt-0.5 flex items-center gap-2" dir="ltr">
-              <span className="text-text font-semibold">
-                ${formatAssetPrice(hovered.price, hovered.symbol)}
-              </span>
-              <span className={hovered.change >= 0 ? "text-up font-semibold" : "text-down font-semibold"}>
-                {formatSignedPercent(hovered.change)}
-              </span>
-            </div>
-            <div className="text-[10px] text-muted font-mono mt-0.5">
-              {tx("الحجم 24س:", "24h Vol:")}{" "}
-              {formatCompactUsd(rawVolumeBySym.get(hovered.symbol) ?? hovered.area)}
-            </div>
-          </div>
-        )}
+        <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted" dir="ltr">
+          <span>-8%</span>
+          <div className="w-28 h-2.5 rounded-full bg-gradient-to-r from-[#dc2626] via-[#374151] to-[#16a34a] border border-border/60" />
+          <span>+8%</span>
+        </div>
+      </div>
 
-        {isLoading && topTickers.length === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center text-xs text-muted">
-            {tx("يتم تحميل خريطة الحرارة…", "Loading live heatmap…")}
-          </div>
-        )}
+      {/* Main Squarified Treemap Stage */}
+      <main className="flex-1 min-h-0 p-2 sm:p-3 overflow-auto">
+        <div
+          ref={containerRef}
+          className={`relative w-full ${minStageHeight} h-full rounded-2xl border border-border bg-surface-2/40 overflow-hidden select-none shadow-inner`}
+        >
+          {(isCrypto ? isLoading && items.length === 0 : quotesQuery.isLoading && items.length === 0) ? (
+            <div className="absolute inset-0 flex items-center justify-center text-muted text-sm">
+              {tx("جاري تحميل الخريطة الحرارية…", "Loading live heatmap…")}
+            </div>
+          ) : items.length === 0 ? (
+            <div className="absolute inset-0 flex items-center justify-center text-muted text-sm">
+              {tx("لا توجد رموز مطابقة للبحث", "No matching tickers found")}
+            </div>
+          ) : layout.kind === "flat" ? (
+            layout.tiles.map((t) => renderTile(t.item, t.x, t.y, t.w, t.h, "flat"))
+          ) : (
+            layout.sectors.map((sec) => (
+              <div
+                key={`sec-${sec.name}`}
+                style={{
+                  left: sec.x,
+                  top: sec.y,
+                  width: sec.width,
+                  height: sec.height,
+                }}
+                className="absolute border border-border/70 bg-surface/40 overflow-hidden"
+              >
+                {sec.headerH > 0 && (
+                  <div
+                    style={{ height: sec.headerH }}
+                    className="px-2 flex items-center justify-between text-[10px] font-bold text-text/90 bg-surface-2/90 border-b border-border/60 truncate"
+                  >
+                    <span className="truncate">{sec.name}</span>
+                  </div>
+                )}
+                {sec.children.map((ch) =>
+                  renderTile(
+                    ch.item,
+                    sec.pad + ch.x,
+                    sec.headerH + sec.pad + ch.y,
+                    ch.w,
+                    ch.h,
+                    sec.name
+                  )
+                )}
+              </div>
+            ))
+          )}
+
+          {hovered && (
+            <div
+              style={{
+                left: Math.min(size.w - 220, Math.max(8, hovered.x + 14)),
+                top: Math.min(size.h - 110, Math.max(8, hovered.y + 14)),
+              }}
+              className="pointer-events-none absolute z-30 w-52 rounded-xl liquid-panel p-2.5 text-xs space-y-1"
+            >
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-text">{hovered.item.symbol}</span>
+                <span
+                  dir="ltr"
+                  className={`font-mono font-bold ${
+                    hovered.item.changePct >= 0 ? "text-up" : "text-down"
+                  }`}
+                >
+                  {formatSignedPercent(hovered.item.changePct)}
+                </span>
+              </div>
+              <div className="text-[11px] text-muted truncate">
+                {hovered.item.fullName} · {hovered.item.sector}
+              </div>
+              <div className="flex items-center justify-between font-mono text-[11px] pt-1 border-t border-border/60" dir="ltr">
+                <span className="text-muted">Price</span>
+                <span className="text-text font-semibold">${formatAssetPrice(hovered.item.price)}</span>
+              </div>
+              <div className="flex items-center justify-between font-mono text-[11px]" dir="ltr">
+                <span className="text-muted">24h Vol</span>
+                <span className="text-text">{formatCompactUsd(hovered.item.volumeUsd)}</span>
+              </div>
+            </div>
+          )}
+        </div>
       </main>
 
-      <footer className="min-h-10 border-t border-border bg-surface flex flex-wrap items-center justify-between px-3 sm:px-4 py-1.5 gap-2 text-xs text-muted shrink-0">
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-up" />
-            <span className="text-up font-medium">{tx(`${up} صاعد`, `${up} Up`)}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-down" />
-            <span className="text-down font-medium">{tx(`${down} هابط`, `${down} Down`)}</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-muted" />
-            <span>{tx(`${flat} مستقر`, `${flat} Flat`)}</span>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 font-mono text-[10px]" dir="ltr">
-          <span className="text-down font-semibold">-8%</span>
-          <div
-            className="w-28 sm:w-40 h-2.5 rounded-full border border-border/60"
-            style={{
-              background:
-                "linear-gradient(90deg, #dc2626 0%, #7f1d1d 32%, #3f3f46 50%, #14532d 68%, #16a34a 100%)",
-            }}
-          />
-          <span className="text-up font-semibold">+8%</span>
-        </div>
-
-        <span className="hidden md:inline">{tx("مباشر من باينانس فيجن", "Live Binance Vision")}</span>
-      </footer>
       <MobileNav />
     </div>
   );

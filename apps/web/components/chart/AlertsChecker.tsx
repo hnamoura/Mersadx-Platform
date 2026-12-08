@@ -44,7 +44,7 @@ function playAlertChime() {
 
 export function AlertsChecker() {
   const { tickers } = useBinanceTickers();
-  const { alerts, checkAlerts, recordAlertTrigger } = useChartStore();
+  const { alerts, customScripts, drawings, chartActionsRef, checkAlerts, recordAlertTrigger } = useChartStore();
   const { locale, tx } = useLocale();
   const { add } = useToast();
   const notifiedIdsRef = React.useRef<Set<string>>(new Set());
@@ -99,8 +99,19 @@ export function AlertsChecker() {
     for (const t of tickers) {
       tickerMap[t.symbol] = t;
     }
-    checkAlerts(tickerMap);
-  }, [tickers, delayedMap, alerts.length, checkAlerts]);
+    const snap = chartActionsRef.current?.getSnapshot?.();
+    const indicatorsBySymbol = snap ? { [snap.symbol]: snap.indicators } : {};
+    const scriptAlertsBySymbol: Record<string, Set<string>> = {};
+    if (snap?.symbol) {
+      for (const s of customScripts) {
+        if ((s.result.alerts?.length ?? 0) > 0) {
+          if (!scriptAlertsBySymbol[snap.symbol]) scriptAlertsBySymbol[snap.symbol] = new Set();
+          scriptAlertsBySymbol[snap.symbol].add(s.id);
+        }
+      }
+    }
+    checkAlerts(tickerMap, { indicatorsBySymbol, scriptAlertsBySymbol });
+  }, [tickers, delayedMap, alerts.length, customScripts, drawings, chartActionsRef, checkAlerts]);
 
   React.useEffect(() => {
     const tickerPriceMap = new Map<string, number>();

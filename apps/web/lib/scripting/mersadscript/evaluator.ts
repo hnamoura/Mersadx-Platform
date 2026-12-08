@@ -115,7 +115,8 @@ function wma(values: (number | null)[], len: number): (number | null)[] {
     let sum = 0; let wsum = 0;
     for (let j = 0; j < len; j++) {
       const v = values[i - j];
-      if (v !== null) { sum += v * (j + 1); wsum += (j + 1); }
+      const weight = len - j;
+      if (v !== null) { sum += v * weight; wsum += weight; }
     }
     out.push(wsum > 0 ? sum / wsum : null);
   }

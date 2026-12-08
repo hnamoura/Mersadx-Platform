@@ -85,12 +85,16 @@ export default function MarketsPage() {
       list = list.filter((t) => t.symbol.toLowerCase().includes(q));
     }
     switch (category) {
+      case "all":
+        list.sort((a, b) => a.symbol.localeCompare(b.symbol));
+        break;
       case "gainers":
         list.sort((a, b) => b.priceChangePercent - a.priceChangePercent);
         break;
       case "losers":
         list.sort((a, b) => a.priceChangePercent - b.priceChangePercent);
         break;
+      case "top":
       default:
         list.sort((a, b) => b.quoteVolume - a.quoteVolume);
     }
@@ -109,12 +113,16 @@ export default function MarketsPage() {
       );
     }
     switch (category) {
+      case "all":
+        list.sort((a, b) => a.symbol.localeCompare(b.symbol));
+        break;
       case "gainers":
         list.sort((a, b) => b.changePercent - a.changePercent);
         break;
       case "losers":
         list.sort((a, b) => a.changePercent - b.changePercent);
         break;
+      case "top":
       default:
         list.sort((a, b) => b.volume - a.volume);
     }
@@ -123,7 +131,7 @@ export default function MarketsPage() {
 
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
-      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
+      <header className="h-12 border-b border-border liquid-glass flex items-center justify-between px-4 shrink-0 gap-3">
         <div className="flex items-center gap-4 min-w-0">
           <Link href="/" className="flex items-center font-bold tracking-tight text-accent shrink-0">
             <span dir="ltr" className="inline-flex items-baseline">
@@ -219,7 +227,7 @@ export default function MarketsPage() {
       </div>
 
       <div className="flex-1 flex overflow-hidden">
-        <aside className="hidden md:flex w-60 border-e border-border bg-surface-2 shrink-0 flex-col p-3 overflow-y-auto">
+        <aside className="hidden md:flex w-60 border-e border-border liquid-glass shrink-0 flex-col p-3 overflow-y-auto">
           <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
             {tx("الفئات", "Categories")}
           </h3>

@@ -127,6 +127,72 @@ function Consumer() {
       <span data-testid="timeframe">{store.timeframe}</span>
       <span data-testid="chart-type">{store.chartType}</span>
       <span data-testid="alert-triggered">{String(store.alerts[0]?.triggered ?? false)}</span>
+      <span data-testid="paper-balance">{store.paperAccount.balance}</span>
+      <span data-testid="paper-open-qty">{store.paperOrders.find((x) => x.status === "open")?.qty ?? 0}</span>
+      <span data-testid="paper-status">{store.paperOrders.find((x) => x.status === "open")?.status ?? store.paperOrders[0]?.status ?? "none"}</span>
+      <button
+        data-testid="paper-place-close"
+        onClick={() => {
+          const orderId = store.placePaperOrder({
+            symbol: "BTCUSDT",
+            side: "buy",
+            orderType: "market",
+            qty: 2,
+            marketPrice: 100,
+            sl: 95,
+            tp: 110,
+            trailingStop: true,
+          });
+          if (orderId) store.partialClosePaperOrder(orderId, 0.5, 106);
+        }}
+      />
+      <button
+        data-testid="paper-tick-tp"
+        onClick={() => store.evaluatePaperTick("BTCUSDT", 111)}
+      />
+      <button
+        data-testid="add-ind-alert"
+        onClick={() =>
+          store.addAlert({
+            symbol: "BTCUSDT",
+            condition: "indicatorCross",
+            value: 70,
+            indicatorConfig: { indicatorName: "RSI" },
+            active: true,
+          })
+        }
+      />
+      <button
+        data-testid="tick-ind-72"
+        onClick={() =>
+          store.checkAlerts(
+            {
+              BTCUSDT: {
+                symbol: "BTCUSDT",
+                lastPrice: 50000,
+                priceChange: 0,
+                priceChangePercent: 0,
+                highPrice: 50000,
+                lowPrice: 49900,
+                volume: 100,
+                quoteVolume: 100,
+              },
+            },
+            {
+              indicatorsBySymbol: {
+                BTCUSDT: [
+                  {
+                    id: "rsi1",
+                    name: "RSI",
+                    latest: { rsi: 72 },
+                    history: [{ rsi: 68 }, { rsi: 72 }],
+                  },
+                ],
+              },
+            }
+          )
+        }
+      />
     </div>
   );
 }
@@ -358,5 +424,29 @@ describe("ChartStore", () => {
     expect(saved.symbol).toBe("ETHUSDT");
     expect(saved.timeframe).toBe("4h");
     expect(saved.chartType).toBe("baseline");
+  });
+
+  it("handles partialClosePaperOrder, evaluatePaperTick TP hit, and indicatorCross alert", () => {
+    const { getByTestId } = render(
+      <TestWrapper>
+        <Consumer />
+      </TestWrapper>
+    );
+
+    fireEvent.click(getByTestId("paper-place-close"));
+    // 50% of qty=2 closed at 106 vs 100 => +6 PnL => balance 10006, remaining qty 1
+    expect(getByTestId("paper-balance").textContent).toBe("10006");
+    expect(getByTestId("paper-open-qty").textContent).toBe("1");
+    expect(getByTestId("paper-status").textContent).toBe("open");
+
+    fireEvent.click(getByTestId("paper-tick-tp"));
+    // Remaining qty=1 hits TP=110 => +10 PnL => balance 10016, order status closed
+    expect(getByTestId("paper-balance").textContent).toBe("10016");
+    expect(getByTestId("paper-status").textContent).toBe("closed");
+
+    fireEvent.click(getByTestId("add-ind-alert"));
+    expect(getByTestId("alert-triggered").textContent).toBe("false");
+    fireEvent.click(getByTestId("tick-ind-72"));
+    expect(getByTestId("alert-triggered").textContent).toBe("true");
   });
 });

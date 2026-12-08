@@ -163,7 +163,7 @@ export default function PlansPage() {
             return (
               <div
                 key={tier.id}
-                className={`p-6 rounded-2xl border border-border bg-surface-2/60 backdrop-blur-sm flex flex-col ${
+                className={`p-6 rounded-2xl liquid-card flex flex-col ${
                   tier.popular ? "ring-1 ring-accent md:scale-105" : ""
                 }`}
               >

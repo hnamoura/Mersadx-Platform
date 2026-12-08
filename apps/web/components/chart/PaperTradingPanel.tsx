@@ -4,7 +4,8 @@ import * as React from "react";
 import { useChartStore, type PaperTerminalTab } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
-import { formatAssetPrice } from "@mersadx/shared";
+import { fetchMarketQuotes } from "@/lib/market-data";
+import { detectAssetClass, formatAssetPrice, isDelayedSymbol, type NonCryptoAssetClass } from "@mersadx/shared";
 import {
   calcOrderSizing,
   calcUnrealizedPnl,
@@ -40,6 +41,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     placePaperOrder,
     updatePaperOrder,
     closePaperOrder,
+    partialClosePaperOrder,
     cancelPaperOrder,
     resetPaperAccount,
     evaluatePaperTick,
@@ -63,12 +65,48 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
   const [trailingStop, setTrailingStop] = React.useState(false);
   const [note, setNote] = React.useState("");
   const [showMcGrid, setShowMcGrid] = React.useState(false);
+  const [delayedMap, setDelayedMap] = React.useState<Record<string, number>>({});
+
+  React.useEffect(() => {
+    const delayedClasses = Array.from(
+      new Set(
+        paperOrders
+          .filter((o) => (o.status === "open" || o.status === "pending") && isDelayedSymbol(o.symbol))
+          .map((o) => detectAssetClass(o.symbol))
+          .filter((cls): cls is NonCryptoAssetClass => cls !== "crypto")
+      )
+    );
+    if (delayedClasses.length === 0) return;
+    let active = true;
+    const pollDelayed = async () => {
+      const next: Record<string, number> = {};
+      for (const cls of delayedClasses) {
+        try {
+          const rows = await fetchMarketQuotes(cls);
+          for (const q of rows) {
+            if (Number.isFinite(q.price) && q.price > 0) next[q.symbol] = q.price;
+          }
+        } catch {
+          // ignore offline proxy
+        }
+      }
+      if (active && Object.keys(next).length > 0) {
+        setDelayedMap((prev) => ({ ...prev, ...next }));
+      }
+    };
+    void pollDelayed();
+    const id = setInterval(() => void pollDelayed(), 60000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [paperOrders]);
 
   const tickerMap = React.useMemo(() => {
-    const map: Record<string, number> = {};
+    const map: Record<string, number> = { ...delayedMap };
     for (const t of tickers) map[t.symbol] = t.lastPrice;
     return map;
-  }, [tickers]);
+  }, [tickers, delayedMap]);
 
   const activeLivePrice = React.useMemo(() => {
     const fromTick = tickerMap[symbol];
@@ -239,7 +277,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
 
   return (
     <section
-      className="border-t border-border bg-surface text-text shrink-0 z-20 relative select-none"
+      className="border-t border-border liquid-glass text-text shrink-0 z-20 relative select-none"
       aria-label={tx("التداول التجريبي", "Paper Trading Terminal")}
     >
       {paperTerminalOpen && (
@@ -632,6 +670,14 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                                 title={tx("نقل الوقف لنقطة الدخول", "Move SL to Breakeven")}
                               >
                                 BE
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => partialClosePaperOrder(o.id, 0.5, mark)}
+                                className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-[10px] text-amber-400 hover:border-amber-400"
+                                title={tx("إغلاق 50% من الحجم", "Partial Close 50%")}
+                              >
+                                50%
                               </button>
                               <button
                                 type="button"

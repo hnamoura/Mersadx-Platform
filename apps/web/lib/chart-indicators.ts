@@ -80,6 +80,23 @@ function calcEMA(values: number[], period: number): number[] {
   return out;
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "").trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if ([r, g, b].every(Number.isFinite)) return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return hex;
+}
+
 function calcATR(dataList: KLineData[], period: number): Array<number | undefined> {
   const n = Math.max(1, Math.round(period));
   const trs: number[] = [];
@@ -103,6 +120,92 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
   registered = true;
 
   // ── 1. Custom Indicators ─────────────────────────────────────────────────
+  kc.registerIndicator({
+    name: "MX_VOL_OVERLAY",
+    shortName: "VOL",
+    series: "volume",
+    calcParams: [5, 10, 20],
+    figures: [],
+    calc: (dataList, indicator) => {
+      const p1 = Math.max(1, Number(indicator.calcParams[0] ?? 5));
+      const p2 = Math.max(1, Number(indicator.calcParams[1] ?? 10));
+      const p3 = Math.max(1, Number(indicator.calcParams[2] ?? 20));
+      const vols = dataList.map((d) => d.volume ?? 0);
+      const ma1 = calcSMA(vols, p1);
+      const ma2 = calcSMA(vols, p2);
+      const ma3 = calcSMA(vols, p3);
+      return dataList.map((d, i) => ({
+        vol: d.volume ?? 0,
+        up: d.close >= d.open,
+        ma1: ma1[i],
+        ma2: ma2[i],
+        ma3: ma3[i],
+      }));
+    },
+    draw: ({ ctx, chart, indicator, xAxis, bounding }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as Array<{
+        vol?: number;
+        up?: boolean;
+        ma1?: number;
+        ma2?: number;
+        ma3?: number;
+      }>;
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      if (to < from || bounding.height <= 40) return true;
+
+      let maxVol = 0;
+      for (let i = from; i <= to; i++) {
+        const v = rows[i]?.vol ?? 0;
+        if (v > maxVol) maxVol = v;
+        maxVol = Math.max(maxVol, rows[i]?.ma1 ?? 0, rows[i]?.ma2 ?? 0, rows[i]?.ma3 ?? 0);
+      }
+      if (maxVol <= 0) return true;
+
+      const bottomY = bounding.height;
+      const zoneH = Math.max(24, bounding.height * 0.18);
+      const x0 = xAxis.convertToPixel(from);
+      const x1 = to > from ? xAxis.convertToPixel(from + 1) : x0 + 8;
+      const barW = Math.max(1.5, Math.min(10, Math.abs(x1 - x0) * 0.62));
+
+      ctx.save();
+      for (let i = from; i <= to; i++) {
+        const r = rows[i];
+        if (!r || !r.vol) continue;
+        const x = xAxis.convertToPixel(i);
+        const h = (r.vol / maxVol) * zoneH;
+        ctx.fillStyle = r.up ? "rgba(34, 197, 94, 0.30)" : "rgba(239, 68, 68, 0.30)";
+        ctx.fillRect(x - barW / 2, bottomY - h, barW, h);
+      }
+
+      const drawMa = (key: "ma1" | "ma2" | "ma3", color: string) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        let started = false;
+        for (let i = from; i <= to; i++) {
+          const val = rows[i]?.[key];
+          if (val === undefined || !Number.isFinite(val)) continue;
+          const x = xAxis.convertToPixel(i);
+          const y = bottomY - (val / maxVol) * zoneH;
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+      };
+      drawMa("ma1", "#f59e0b");
+      drawMa("ma2", "#3b82f6");
+      drawMa("ma3", "#a855f7");
+      ctx.restore();
+      return true;
+    },
+  });
+
   kc.registerIndicator({
     name: "MX_SMA",
     shortName: "SMA",
@@ -898,7 +1001,10 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     shortName: "PVT HL",
     series: "price",
     calcParams: [5, 5],
-    figures: [],
+    figures: [
+      { key: "pivotHi", title: "PH: ", type: "circle" },
+      { key: "pivotLo", title: "PL: ", type: "circle" },
+    ],
     calc: (dataList, indicator) => {
       const left = Math.max(2, Math.round(Number(indicator.calcParams[0]) || 5));
       const right = Math.max(2, Math.round(Number(indicator.calcParams[1]) || 5));
@@ -941,7 +1047,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         }
       }
       ctx.restore();
-      return false;
+      return true;
     },
   });
 
@@ -974,6 +1080,9 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       ctx.stroke();
 
       ctx.setLineDash([]);
+      const ext = (indicator.extendData ?? {}) as { upColor?: string; downColor?: string };
+      const upColor = ext.upColor || "#22c55e";
+      const downColor = ext.downColor || "#ef4444";
       ctx.lineWidth = 2;
       for (let i = from + 1; i <= to; i++) {
         const prevC = rows[i - 1]?.close;
@@ -984,13 +1093,13 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         const x2 = xAxis.convertToPixel(i);
         const y2 = yAxis.convertToPixel(curC);
         const above = (prevC + curC) / 2 >= baseVal;
-        ctx.strokeStyle = above ? "#22c55e" : "#ef4444";
+        ctx.strokeStyle = above ? upColor : downColor;
         ctx.beginPath();
         ctx.moveTo(x1, y1);
         ctx.lineTo(x2, y2);
         ctx.stroke();
 
-        ctx.fillStyle = above ? "rgba(34, 197, 94, 0.14)" : "rgba(239, 68, 68, 0.14)";
+        ctx.fillStyle = hexToRgba(above ? upColor : downColor, 0.14);
         ctx.beginPath();
         ctx.moveTo(x1, baseY);
         ctx.lineTo(x1, y1);
@@ -1019,8 +1128,9 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const to = Math.min(rows.length - 1, range.to);
       if (to <= from) return true;
 
+      const ext = (indicator.extendData ?? {}) as { accentColor?: string; upColor?: string };
       ctx.save();
-      ctx.strokeStyle = "#7c3aed";
+      ctx.strokeStyle = ext.accentColor || ext.upColor || "#7c3aed";
       ctx.lineWidth = 2;
       ctx.beginPath();
       let started = false;
@@ -1059,8 +1169,10 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const from = Math.max(0, range.from);
       const to = Math.min(rows.length - 1, range.to);
       if (to <= from) return true;
+      const ext = (indicator.extendData ?? {}) as { accentColor?: string };
+      const acc = ext.accentColor || "#7c3aed";
       ctx.save();
-      ctx.fillStyle = "rgba(124, 58, 237, 0.16)";
+      ctx.fillStyle = hexToRgba(acc, 0.16);
       ctx.beginPath();
       for (let i = from; i <= to; i++) {
         const hi = rows[i]?.high;
@@ -1131,13 +1243,16 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       }
       const floorY = yAxis.convertToPixel(Number.isFinite(minLow) ? minLow : 0);
       const colW = Math.max(2, Math.min(12, Math.abs(xAxis.convertToPixel(Math.min(to, from + 1)) - xAxis.convertToPixel(from)) * 0.6));
+      const ext = (indicator.extendData ?? {}) as { upColor?: string; downColor?: string };
+      const upCol = ext.upColor || "#22c55e";
+      const dnCol = ext.downColor || "#ef4444";
       ctx.save();
       for (let i = from; i <= to; i++) {
         const r = rows[i];
         if (!r || r.close === undefined) continue;
         const x = xAxis.convertToPixel(i);
         const topY = yAxis.convertToPixel(r.close);
-        ctx.fillStyle = (r.close ?? 0) >= (r.open ?? r.close) ? "rgba(34, 197, 94, 0.72)" : "rgba(239, 68, 68, 0.72)";
+        ctx.fillStyle = hexToRgba((r.close ?? 0) >= (r.open ?? r.close) ? upCol : dnCol, 0.72);
         ctx.fillRect(x - colW / 2, Math.min(topY, floorY), colW, Math.max(2, floorY - topY));
       }
       ctx.restore();
@@ -1178,12 +1293,15 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       ctx.lineTo(xAxis.convertToPixel(to), midY);
       ctx.stroke();
       ctx.setLineDash([]);
+      const ext = (indicator.extendData ?? {}) as { upColor?: string; downColor?: string };
+      const upCol = ext.upColor || "#22c55e";
+      const dnCol = ext.downColor || "#ef4444";
       for (let i = from; i <= to; i++) {
         const c = rows[i]?.close;
         if (c === undefined) continue;
         const x = xAxis.convertToPixel(i);
         const y = yAxis.convertToPixel(c);
-        ctx.fillStyle = c >= midPrice ? "rgba(34, 197, 94, 0.8)" : "rgba(239, 68, 68, 0.8)";
+        ctx.fillStyle = hexToRgba(c >= midPrice ? upCol : dnCol, 0.8);
         ctx.fillRect(x - barW / 2, Math.min(y, midY), barW, Math.max(2, Math.abs(y - midY)));
       }
       ctx.restore();
@@ -1238,6 +1356,9 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const from = Math.max(0, range.from);
       const to = Math.min(rows.length - 1, range.to);
       if (to <= from) return true;
+      const ext = (indicator.extendData ?? {}) as { upColor?: string; downColor?: string };
+      const upCol = ext.upColor || "#22c55e";
+      const dnCol = ext.downColor || "#ef4444";
       ctx.save();
       for (let i = from + 1; i <= to; i++) {
         const prev = rows[i - 1];
@@ -1247,7 +1368,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         const y1 = yAxis.convertToPixel(prev.close);
         const x2 = xAxis.convertToPixel(i);
         const y2 = yAxis.convertToPixel(cur.close);
-        ctx.strokeStyle = cur.yang ? "#22c55e" : "#ef4444";
+        ctx.strokeStyle = cur.yang ? upCol : dnCol;
         ctx.lineWidth = cur.yang ? 3 : 1.4;
         ctx.beginPath();
         ctx.moveTo(x1, y1);
@@ -1626,8 +1747,16 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     calc: (dataList, indicator) => {
       const len = Math.max(5, Number(indicator.calcParams[0] ?? 20));
       const mult = Math.max(0.5, Number(indicator.calcParams[1] ?? 2));
+      let isUptrend = true;
+      let maxClose = 0;
+      let minClose = Infinity;
+      let stop = 0;
       return dataList.map((b, i) => {
-        if (i < len) return {};
+        if (i < len) {
+          maxClose = Math.max(maxClose, b.close);
+          minClose = Math.min(minClose, b.close);
+          return {};
+        }
         let atr = 0;
         for (let j = 0; j < len; j++) {
           const cur = dataList[i - j];
@@ -1635,8 +1764,31 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           atr += Math.max(cur.high - cur.low, Math.abs(cur.high - prev.close), Math.abs(cur.low - prev.close));
         }
         atr /= len;
-        const sma = dataList.slice(i - len + 1, i + 1).reduce((s, x) => s + x.close, 0) / len;
-        return { stop: b.close >= sma ? b.close - atr * mult : b.close + atr * mult };
+        if (i === len) {
+          maxClose = b.close;
+          minClose = b.close;
+          isUptrend = b.close >= dataList[0].close;
+          stop = isUptrend ? maxClose - atr * mult : minClose + atr * mult;
+          return { stop };
+        }
+        if (isUptrend) {
+          maxClose = Math.max(maxClose, b.close);
+          stop = Math.max(stop, maxClose - atr * mult);
+          if (b.close < stop) {
+            isUptrend = false;
+            minClose = b.close;
+            stop = minClose + atr * mult;
+          }
+        } else {
+          minClose = Math.min(minClose, b.close);
+          stop = Math.min(stop, minClose + atr * mult);
+          if (b.close > stop) {
+            isUptrend = true;
+            maxClose = b.close;
+            stop = maxClose - atr * mult;
+          }
+        }
+        return { stop };
       });
     },
   });
@@ -1788,6 +1940,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     figures: [{ key: "zz", title: "ZigZag: ", type: "line" }],
     calc: (dataList, indicator) => {
       const devPct = Math.max(0.5, Number(indicator.calcParams[0] ?? 5)) / 100;
+      const depth = Math.max(1, Math.round(Number(indicator.calcParams[1] ?? 3)));
       if (dataList.length === 0) return [];
       const pivots: Array<{ idx: number; price: number }> = [{ idx: 0, price: dataList[0].close }];
       let dir: 1 | -1 = 1;
@@ -1799,7 +1952,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           if (b.high >= extPrice) {
             extPrice = b.high;
             extIdx = i;
-          } else if (b.low <= extPrice * (1 - devPct)) {
+          } else if (i - extIdx >= depth && b.low <= extPrice * (1 - devPct)) {
             pivots.push({ idx: extIdx, price: extPrice });
             dir = -1;
             extIdx = i;
@@ -1809,7 +1962,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           if (b.low <= extPrice) {
             extPrice = b.low;
             extIdx = i;
-          } else if (b.high >= extPrice * (1 + devPct)) {
+          } else if (i - extIdx >= depth && b.high >= extPrice * (1 + devPct)) {
             pivots.push({ idx: extIdx, price: extPrice });
             dir = 1;
             extIdx = i;
@@ -1818,7 +1971,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         }
       }
       pivots.push({ idx: extIdx, price: extPrice });
-      const out: Array<{ zz?: number }> = new Array(dataList.length).fill({});
+      const out: Array<{ zz?: number }> = dataList.map(() => ({}));
       for (let p = 0; p < pivots.length - 1; p++) {
         const a = pivots[p];
         const b = pivots[p + 1];
@@ -2100,6 +2253,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const range = chart.getVisibleRange();
       const rows = (indicator.result ?? []) as Array<{ buyVol?: number; sellVol?: number; delta?: number }>;
       const dataList = chart.getDataList();
+      const levels = Math.max(3, Math.min(12, Math.round(Number(indicator.calcParams[0] ?? 5))));
       ctx.save();
       for (let i = Math.max(0, range.from); i <= Math.min(rows.length - 1, range.to); i++) {
         const r = rows[i];
@@ -2109,12 +2263,11 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         const zeroY = yAxis.convertToPixel(0);
         const topY = yAxis.convertToPixel(Math.max(r.buyVol ?? 0, r.delta ?? 0));
         const h = Math.max(4, Math.abs(zeroY - topY));
-        const levels = 5;
         const stepH = h / levels;
         for (let lv = 0; lv < levels; lv++) {
-          const isUpper = lv < 3;
+          const isUpper = lv < Math.ceil(levels * 0.6);
           ctx.fillStyle = isUpper ? "rgba(34, 197, 94, 0.7)" : "rgba(239, 68, 68, 0.7)";
-          const w = isUpper ? Math.min(10, 4 + (r.buyVol ?? 0) > (r.sellVol ?? 0) ? 6 : 3) : 5;
+          const w = isUpper ? Math.min(12, 4 + ((r.buyVol ?? 0) > (r.sellVol ?? 0) ? 6 : 2)) : 5;
           ctx.fillRect(x - w / 2, topY + lv * stepH, w, Math.max(1.5, stepH - 1));
         }
       }
@@ -2278,28 +2431,31 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
 
   kc.registerOverlay({
     name: "longShortPosition",
-    totalStep: 3,
+    totalStep: 4,
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: true,
     needDefaultYAxisFigure: true,
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
-      const [p1, p2] = coordinates;
+      const [p1, p2, p3] = coordinates;
       const x = Math.min(p1.x, p2.x);
       const width = Math.max(40, Math.abs(p2.x - p1.x));
       const isLong = (overlay.points[1]?.value ?? 0) >= (overlay.points[0]?.value ?? 0);
       const entryY = p1.y;
       const targetY = p2.y;
       const riskHeight = Math.max(16, Math.abs(targetY - entryY) * 0.5);
-      const stopY = isLong ? entryY + riskHeight : entryY - riskHeight;
-      const lineStyle = (overlay.styles as { line?: { color?: string; size?: number } } | undefined)?.line;
+      const stopY = p3 ? p3.y : isLong ? entryY + riskHeight : entryY - riskHeight;
+      const lineStyle = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
       const borderSize = lineStyle?.size || 1;
+      const borderStyle = lineStyle?.style === "dashed" ? "dashed" : "solid";
       const rewardPx = Math.abs(targetY - entryY);
       const riskPx = Math.max(1, Math.abs(stopY - entryY));
       const rr = (rewardPx / riskPx).toFixed(2);
       const customLabel =
         typeof overlay.extendData === "string" && overlay.extendData.trim()
           ? overlay.extendData.trim()
+          : typeof overlay.extendData === "object" && overlay.extendData !== null && typeof (overlay.extendData as { label?: string }).label === "string"
+          ? ((overlay.extendData as { label?: string }).label || "").trim()
           : "";
       const tagText = `${isLong ? "LONG" : "SHORT"} ${rr}:1`;
       return [
@@ -2316,6 +2472,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             color: "rgba(34, 197, 94, 0.18)",
             borderColor: "#22c55e",
             borderSize,
+            borderStyle,
           },
         },
         {
@@ -2331,6 +2488,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             color: "rgba(239, 68, 68, 0.18)",
             borderColor: "#ef4444",
             borderSize,
+            borderStyle,
           },
         },
         {
@@ -2481,13 +2639,17 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     needDefaultYAxisFigure: false,
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
-      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
-      const extObj = typeof overlay.extendData === "object" && overlay.extendData !== null ? (overlay.extendData as { degree?: string }) : {};
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
+      const color = ls?.color || "#3b82f6";
+      const size = ls?.size || 2;
+      const style = ls?.style === "dashed" ? "dashed" : "solid";
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData !== null ? (overlay.extendData as { label?: string; degree?: string }) : {};
+      const customLabel = (extObj.label || (typeof overlay.extendData === "string" ? overlay.extendData : "")).trim();
       const degree = extObj.degree || "";
       const isMicro = degree.includes("Micro") || degree.includes("Minuette") || degree.includes("Subminuette") || degree.includes("Miniscule");
       const isSuper = degree.includes("Grand") || degree.includes("Super") || degree.includes("Millennium");
       const rawLabels = ["A", "B", "C"];
-      const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
+      const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size, style, dashedValue: [6, 4] } }];
       coordinates.forEach((c, idx) => {
         const sym = rawLabels[idx] ?? `${idx + 1}`;
         const tag = isSuper ? `[((${sym}))]` : isMicro ? sym.toLowerCase() : `(${sym})`;
@@ -2497,6 +2659,14 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
         });
       });
+      if (customLabel && coordinates[0]) {
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: coordinates[0].x + 14, y: coordinates[0].y - 12, text: customLabel },
+          styles: { style: "fill", color: "#fff", size: 10, backgroundColor: color, paddingLeft: 4, paddingRight: 4, borderRadius: 3 },
+        });
+      }
       return figures;
     },
   });
@@ -2509,13 +2679,17 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     needDefaultYAxisFigure: false,
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
-      const color = (overlay.styles as any)?.line?.color || "#a855f7";
-      const extObj = typeof overlay.extendData === "object" && overlay.extendData !== null ? (overlay.extendData as { degree?: string }) : {};
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
+      const color = ls?.color || "#a855f7";
+      const size = ls?.size || 2;
+      const style = ls?.style === "dashed" ? "dashed" : "solid";
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData !== null ? (overlay.extendData as { label?: string; degree?: string }) : {};
+      const customLabel = (extObj.label || (typeof overlay.extendData === "string" ? overlay.extendData : "")).trim();
       const degree = extObj.degree || "";
       const isMicro = degree.includes("Micro") || degree.includes("Minuette") || degree.includes("Subminuette") || degree.includes("Miniscule");
       const isSuper = degree.includes("Grand") || degree.includes("Super") || degree.includes("Millennium");
       const rawLabels = ["W", "X", "Y", "Z"];
-      const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
+      const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size, style, dashedValue: [6, 4] } }];
       coordinates.forEach((c, idx) => {
         const sym = rawLabels[idx] ?? "";
         const tag = sym ? (isSuper ? `[((${sym}))]` : isMicro ? sym.toLowerCase() : `(${sym})`) : "";
@@ -2525,6 +2699,14 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
         });
       });
+      if (customLabel && coordinates[0]) {
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: coordinates[0].x + 14, y: coordinates[0].y - 12, text: customLabel },
+          styles: { style: "fill", color: "#fff", size: 10, backgroundColor: color, paddingLeft: 4, paddingRight: 4, borderRadius: 3 },
+        });
+      }
       return figures;
     },
   });
@@ -2537,9 +2719,12 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     needDefaultYAxisFigure: false,
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
-      const color = (overlay.styles as any)?.line?.color || "#ec4899";
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
+      const color = ls?.color || "#ec4899";
+      const size = ls?.size || 2;
+      const style = ls?.style === "dashed" ? "dashed" : "solid";
       const labels = ["X", "A", "B", "C", "D"];
-      const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size: 2 } }];
+      const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size, style, dashedValue: [6, 4] } }];
       if (coordinates.length >= 3) {
         figures.push({
           type: "polygon",
@@ -2575,12 +2760,14 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       if (coordinates.length < 2) return [];
       const [c1, c2] = coordinates;
       const r = Math.max(4, Math.hypot(c2.x - c1.x, c2.y - c1.y));
-      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
+      const color = ls?.color || "#3b82f6";
+      const size = ls?.size || 1.5;
       return [
         {
           type: "circle",
           attrs: { x: c1.x, y: c1.y, r },
-          styles: { style: "stroke_fill", color: `${color}22`, borderColor: color, borderSize: 1.5 },
+          styles: { style: "stroke_fill", color: `${color}22`, borderColor: color, borderSize: size, borderStyle: ls?.style === "dashed" ? "dashed" : "solid" },
         },
       ];
     },
@@ -2594,15 +2781,18 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     needDefaultYAxisFigure: false,
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
-      const color = (overlay.styles as any)?.line?.color || "#f59e0b";
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
+      const color = ls?.color || "#f59e0b";
+      const size = ls?.size || 1.5;
+      const borderStyle = ls?.style === "dashed" ? "dashed" : "solid";
       if (coordinates.length === 2) {
-        return [{ type: "line", attrs: { coordinates }, styles: { color, size: 1.5 } }];
+        return [{ type: "line", attrs: { coordinates }, styles: { color, size, style: borderStyle } }];
       }
       return [
         {
           type: "polygon",
           attrs: { coordinates },
-          styles: { style: "stroke_fill", color: `${color}24`, borderColor: color, borderSize: 1.5 },
+          styles: { style: "stroke_fill", color: `${color}24`, borderColor: color, borderSize: size, borderStyle },
         },
       ];
     },
@@ -2762,14 +2952,18 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const y = Math.min(p1.y, p2.y);
       const w = Math.max(12, Math.abs(p2.x - p1.x));
       const h = Math.max(12, Math.abs(p2.y - p1.y));
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
+      const color = ls?.color || "#7c3aed";
+      const borderSize = ls?.size || 1;
+      const borderStyle = ls?.style === "dashed" ? "dashed" : "solid";
       const v1 = overlay.points[0]?.value ?? 0;
       const v2 = overlay.points[1]?.value ?? 0;
       const pct = v1 > 0 ? ((v2 - v1) / v1) * 100 : 0;
-      const color = pct >= 0 ? "#22c55e" : "#ef4444";
+      const dirColor = pct >= 0 ? "#22c55e" : "#ef4444";
       return [
-        { type: "rect", attrs: { x, y, width: w, height: h }, styles: { style: "stroke_fill", color: `${color}1f`, borderColor: color, borderSize: 1, styleLine: "dashed" } },
-        { type: "line", attrs: { coordinates: [p1, { x: p1.x + w * 0.35, y: p1.y + (p2.y - p1.y) * 0.45 }, { x: p1.x + w * 0.65, y: p1.y + (p2.y - p1.y) * 0.2 }, p2] }, styles: { color, size: 2 } },
-        { type: "text", attrs: { x: x + 6, y: y + 6, text: `Bars Pattern ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` }, styles: { style: "fill", color: "#fff", size: 10, backgroundColor: color, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, borderRadius: 3 } },
+        { type: "rect", attrs: { x, y, width: w, height: h }, styles: { style: "stroke_fill", color: `${dirColor}1f`, borderColor: color !== "#7c3aed" ? color : dirColor, borderSize, borderStyle } },
+        { type: "line", attrs: { coordinates: [p1, { x: p1.x + w * 0.35, y: p1.y + (p2.y - p1.y) * 0.45 }, { x: p1.x + w * 0.65, y: p1.y + (p2.y - p1.y) * 0.2 }, p2] }, styles: { color: dirColor, size: Math.max(1.5, borderSize), style: borderStyle } },
+        { type: "text", attrs: { x: x + 6, y: y + 6, text: `Bars Pattern ${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` }, styles: { style: "fill", color: "#fff", size: 10, backgroundColor: dirColor, paddingLeft: 4, paddingRight: 4, paddingTop: 2, paddingBottom: 2, borderRadius: 3 } },
       ];
     },
   });
@@ -3049,18 +3243,20 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
 
   kc.registerOverlay({
     name: "mxHighlighter",
-    totalStep: 2,
+    totalStep: 3,
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: false,
     needDefaultYAxisFigure: false,
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
-      const color = (overlay.styles as any)?.line?.color || "#f59e0b";
+      const lineStyle = (overlay.styles as any)?.line;
+      const color = lineStyle?.color || "#f59e0b";
+      const size = Math.max(8, (lineStyle?.size || 2) * 5);
       return [
         {
           type: "line",
           attrs: { coordinates },
-          styles: { color: `${color}66`, size: 12 },
+          styles: { color: `${color}66`, size },
         },
       ];
     },

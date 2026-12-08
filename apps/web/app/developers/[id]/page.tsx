@@ -70,15 +70,23 @@ export default function DeveloperProfilePage() {
           setDevName(dev.display_name || dev.username || devKey);
           if (dev.bio) setDevBio(dev.bio);
           if (dev.created_at) setJoinedAt(dev.created_at);
-          const { data: scriptsData } = await sb
-            .from("scripts")
-            .select("id,owner_id,title,kind,language,source_code,is_overlay,is_public,is_private_runtime,description,downloads,created_at")
-            .eq("owner_id", dev.id)
-            .eq("is_public", true)
-            .order("downloads", { ascending: false });
-          if (active && Array.isArray(scriptsData)) {
+          let scriptsData: Script[] = [];
+          const rpcRes = await sb.rpc("list_developer_public_scripts", { p_owner_id: dev.id });
+          if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+            scriptsData = rpcRes.data as Script[];
+          } else {
+            const fb = await sb
+              .from("scripts")
+              .select("id,owner_id,title,kind,language,source_code,is_overlay,is_public,is_private_runtime,description,downloads,created_at")
+              .eq("owner_id", dev.id)
+              .eq("is_public", true)
+              .eq("is_private_runtime", false)
+              .order("downloads", { ascending: false });
+            if (Array.isArray(fb.data)) scriptsData = fb.data as Script[];
+          }
+          if (active && scriptsData.length > 0) {
             setCommunityScripts(
-              (scriptsData as Script[]).map((s) => ({
+              scriptsData.map((s) => ({
                 slug: `community-${s.id}`,
                 scriptId: s.id,
                 ownerId: s.owner_id,
@@ -150,11 +158,11 @@ export default function DeveloperProfilePage() {
           href="/store"
           className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-text transition-colors"
         >
-          <ArrowLeft className="w-3.5 h-3.5" />
+          <ArrowLeft className="w-3.5 h-3.5 rtl:rotate-180" />
           <span>{tx("العودة إلى المتجر", "Back to Store")}</span>
         </Link>
 
-        <section className="rounded-xl border border-border bg-surface-2/70 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <section className="rounded-2xl liquid-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-4">
             <div className="w-14 h-14 rounded-2xl bg-accent/15 border border-accent/30 flex items-center justify-center text-accent font-bold text-xl shrink-0">
               {devName.slice(0, 2).toUpperCase()}

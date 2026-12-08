@@ -390,4 +390,22 @@ draw ta.sma(close, 2) + math.round(diff) name "Comb" color orange width 1
     expect(result.series[2].values[candles.length - 1]).toBe(6);
     expect(result.series[3].values[1]).not.toBeNull();
   });
+
+  it("weights newest bar highest in wma() and parses /* ... */ block comments", () => {
+    const seq: Candle[] = [
+      { time: 1, open: 10, high: 10, low: 10, close: 10, volume: 100 },
+      { time: 2, open: 20, high: 20, low: 20, close: 20, volume: 100 },
+      { time: 3, open: 40, high: 40, low: 40, close: 40, volume: 100 },
+    ];
+    const source = `
+/* Multi-line header comment
+   should be stripped cleanly */
+indicator "WMA Order" overlay
+draw wma(close, 3) name "WMA3"
+`;
+    const def = parse(source);
+    const result = evaluate(def, seq);
+    // Expected weighted average: (40*3 + 20*2 + 10*1) / 6 = 170 / 6 = 28.3333
+    expect(result.series[0].values[2]).toBeCloseTo(28.3333, 3);
+  });
 });

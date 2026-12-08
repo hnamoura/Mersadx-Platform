@@ -311,6 +311,12 @@ def _tokenize(src: str) -> List[Tuple[str, Any]]:
             while i < n and src[i] != "\n":
                 i += 1
             continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "*":
+            i += 2
+            while i < n - 1 and not (src[i] == "*" and src[i + 1] == "/"):
+                i += 1
+            i += 2
+            continue
         if ch in ('"', "'"):
             q = ch
             i += 1
@@ -586,6 +592,25 @@ class _Parser:
             self.consume("END", "Expected 'end'")
             return ("for", var, start_e, end_e, body)
 
+        if self.peek()[0] == "IDENT" and str(self.peek()[1]) in ("plot", "hline"):
+            fn_kw = str(self.tokens[self.pos][1])
+            self.pos += 1
+            self.consume("LPAREN", f"Expected '(' after {fn_kw}")
+            args: List[Any] = []
+            if self.peek()[0] != "RPAREN":
+                while True:
+                    args.append(self.parse_expr())
+                    if not self.match("COMMA"):
+                        break
+            self.consume("RPAREN", "Expected ')'")
+            if not args:
+                raise ValueError(f"{fn_kw}() expects at least one argument")
+            label = str(args[1][1]) if len(args) > 1 and args[1][0] == "lit" else (f"HLine" if fn_kw == "hline" else "Plot")
+            color = str(args[2][1]) if len(args) > 2 and args[2][0] == "lit" else None
+            width = int(args[3][1]) if len(args) > 3 and args[3][0] == "lit" and isinstance(args[3][1], (int, float)) else 1
+            style = "dashed" if fn_kw == "hline" else "solid"
+            return ("draw", args[0], label, color, width, style)
+
         if self.peek()[0] == "IDENT" and self.pos + 1 < len(self.tokens) and self.tokens[self.pos + 1][0] in ("EQ", "COLONEQ"):
             name = str(self.tokens[self.pos][1])
             self.pos += 2
@@ -698,6 +723,7 @@ def execute_mersadscript(
     inputs: Dict[str, Any],
     timeout_ms: int = 2000,
     symbol: str = "BTCUSDT",
+    other_candles: Optional[Dict[str, List[Dict[str, Any]]]] = None,
 ) -> Dict[str, Any]:
     """Execute MersadScript source over candles with a hard deadline."""
     deadline = time.monotonic() + (timeout_ms / 1000.0)
@@ -713,6 +739,7 @@ def execute_mersadscript(
         "hl2": [(float(c["high"]) + float(c["low"])) / 2.0 for c in candles],
         "hlc3": [(float(c["high"]) + float(c["low"]) + float(c["close"])) / 3.0 for c in candles],
         "ohlc4": [(float(c["open"]) + float(c["high"]) + float(c["low"]) + float(c["close"])) / 4.0 for c in candles],
+        "na": None,
     }
 
     user_fns: Dict[str, Tuple[List[str], List[Any]]] = {}
@@ -794,9 +821,51 @@ def execute_mersadscript(
                     for c in candles
                 ]
             if fn == "other":
+                sym_arg = str(args[0] or "").upper() if args else ""
+                field = str(args[1] or "close").lower() if len(args) > 1 else "close"
+                src_bars = (other_candles or {}).get(sym_arg)
+                if src_bars:
+                    by_ts: Dict[int, Dict[str, Any]] = {}
+                    for b in src_bars:
+                        t_raw = int(b.get("timestamp", b.get("time", 0)))
+                        by_ts[t_raw] = b
+                    out_other: List[Optional[float]] = []
+                    last_val: Optional[float] = None
+                    for c in candles:
+                        t_raw = int(c.get("timestamp", c.get("time", 0)))
+                        hit = by_ts.get(t_raw)
+                        if hit and field in hit:
+                            last_val = float(hit[field])
+                        elif last_val is None and src_bars:
+                            last_val = float(src_bars[min(len(out_other), len(src_bars) - 1)].get(field, 0.0))
+                        out_other.append(last_val)
+                    return out_other
                 return [None] * n_bars
             if fn == "abs":
                 return [abs(x) if x is not None else None for x in args[0]] if isinstance(args[0], list) else abs(float(args[0]))
+            if fn == "sqrt":
+                return [math.sqrt(max(0.0, float(x))) if x is not None else None for x in args[0]] if isinstance(args[0], list) else math.sqrt(max(0.0, float(args[0])))
+            if fn == "round":
+                nd = int(args[1]) if len(args) > 1 else 0
+                return [round(float(x), nd) if x is not None else None for x in args[0]] if isinstance(args[0], list) else round(float(args[0]), nd)
+            if fn == "min":
+                vals_a = args[0] if len(args) > 0 else None
+                vals_b = args[1] if len(args) > 1 else None
+                if isinstance(vals_a, list) or isinstance(vals_b, list):
+                    la = vals_a if isinstance(vals_a, list) else [vals_a] * n_bars
+                    lb = vals_b if isinstance(vals_b, list) else [vals_b] * n_bars
+                    return [min(a, b) if (a is not None and b is not None) else (a if a is not None else b) for a, b in zip(la, lb)]
+                nums = [float(a) for a in args if a is not None]
+                return min(nums) if nums else None
+            if fn == "max":
+                vals_a = args[0] if len(args) > 0 else None
+                vals_b = args[1] if len(args) > 1 else None
+                if isinstance(vals_a, list) or isinstance(vals_b, list):
+                    la = vals_a if isinstance(vals_a, list) else [vals_a] * n_bars
+                    lb = vals_b if isinstance(vals_b, list) else [vals_b] * n_bars
+                    return [max(a, b) if (a is not None and b is not None) else (a if a is not None else b) for a, b in zip(la, lb)]
+                nums = [float(a) for a in args if a is not None]
+                return max(nums) if nums else None
             if fn == "nz":
                 fb = args[1] if len(args) > 1 else 0
                 return [fb if x is None else x for x in args[0]] if isinstance(args[0], list) else (fb if args[0] is None else args[0])
@@ -945,4 +1014,75 @@ def execute_mersadscript(
         return None
 
     run_block(prog["stmts"], None)
-    return {"series": series, "markers": markers, "alerts": alerts}
+
+    strategy_out: Optional[Dict[str, Any]] = None
+    if prog.get("is_strategy") or trades_signals:
+        ordered = sorted(trades_signals, key=lambda x: x[0])
+        trades: List[Dict[str, Any]] = []
+        pos: Optional[Dict[str, Any]] = None
+        equity = 10000.0
+        peak = 10000.0
+        max_dd = 0.0
+        eq_curve: List[float] = [equity]
+        for idx, act in ordered:
+            if not (0 <= idx < n_bars):
+                continue
+            price = float(candles[idx]["close"])
+            ts = candles[idx]["timestamp"]
+            if act == "close":
+                if pos is not None:
+                    ret = ((price - pos["entryPrice"]) / pos["entryPrice"]) if pos["side"] == "buy" else ((pos["entryPrice"] - price) / pos["entryPrice"])
+                    pnl = equity * ret
+                    equity = max(0.0, equity + pnl)
+                    peak = max(peak, equity)
+                    max_dd = max(max_dd, ((peak - equity) / peak * 100.0) if peak > 0 else 0.0)
+                    eq_curve.append(round(equity, 2))
+                    trades.append({
+                        "side": pos["side"],
+                        "entryTime": pos["entryTime"],
+                        "entryPrice": pos["entryPrice"],
+                        "exitTime": ts,
+                        "exitPrice": price,
+                        "pnl": round(pnl, 2),
+                        "pnlPct": round(ret * 100.0, 2),
+                    })
+                    pos = None
+                continue
+            side = "buy" if act == "buy" else "sell"
+            if pos is not None and pos["side"] != side:
+                ret = ((price - pos["entryPrice"]) / pos["entryPrice"]) if pos["side"] == "buy" else ((pos["entryPrice"] - price) / pos["entryPrice"])
+                pnl = equity * ret
+                equity = max(0.0, equity + pnl)
+                peak = max(peak, equity)
+                max_dd = max(max_dd, ((peak - equity) / peak * 100.0) if peak > 0 else 0.0)
+                eq_curve.append(round(equity, 2))
+                trades.append({
+                    "side": pos["side"],
+                    "entryTime": pos["entryTime"],
+                    "entryPrice": pos["entryPrice"],
+                    "exitTime": ts,
+                    "exitPrice": price,
+                    "pnl": round(pnl, 2),
+                    "pnlPct": round(ret * 100.0, 2),
+                })
+                pos = None
+            if pos is None:
+                pos = {"side": side, "entryTime": ts, "entryPrice": price}
+        wins = [tr for tr in trades if tr["pnlPct"] > 0]
+        gross_win = sum(tr["pnlPct"] for tr in wins)
+        gross_loss = abs(sum(tr["pnlPct"] for tr in trades if tr["pnlPct"] < 0))
+        strategy_out = {
+            "totalTrades": len(trades),
+            "winRate": round((len(wins) / len(trades)) * 100.0, 2) if trades else 0.0,
+            "netProfit": round(equity - 10000.0, 2),
+            "netProfitPct": round(((equity - 10000.0) / 10000.0) * 100.0, 2),
+            "maxDrawdownPct": round(max_dd, 2),
+            "profitFactor": round(gross_win / gross_loss, 2) if gross_loss > 0 else (round(gross_win, 2) if gross_win > 0 else 0.0),
+            "equityCurve": eq_curve,
+            "trades": trades,
+        }
+
+    out: Dict[str, Any] = {"series": series, "markers": markers, "alerts": alerts}
+    if strategy_out is not None:
+        out["strategy"] = strategy_out
+    return out

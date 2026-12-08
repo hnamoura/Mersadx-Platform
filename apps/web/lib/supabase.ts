@@ -215,6 +215,7 @@ export async function saveDefaultWorkspace(
   supabase: SupabaseClient,
   userId: string,
   payload: {
+    name?: string;
     layout_mode: string;
     panes_json: any;
     watchlist_json: string[];
@@ -225,6 +226,7 @@ export async function saveDefaultWorkspace(
     const { data, error } = await supabase
       .from("workspaces")
       .update({
+        ...(payload.name ? { name: payload.name } : {}),
         layout_mode: payload.layout_mode,
         panes_json: payload.panes_json,
         watchlist_json: payload.watchlist_json,
@@ -242,7 +244,7 @@ export async function saveDefaultWorkspace(
     .from("workspaces")
     .insert({
       user_id: userId,
-      name: "Default Workspace",
+      name: payload.name || "Default Workspace",
       layout_mode: payload.layout_mode,
       panes_json: payload.panes_json,
       watchlist_json: payload.watchlist_json,

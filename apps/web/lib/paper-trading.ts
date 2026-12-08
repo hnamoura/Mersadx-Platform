@@ -12,6 +12,7 @@ export interface PaperOrder {
   entryPrice: number;
   limitPrice?: number;
   sl?: number;
+  initialSl?: number;
   tp?: number;
   trailingStop?: boolean;
   trailingDistance?: number;
@@ -330,7 +331,7 @@ export function runWhatIfGrid(closedOrders: PaperOrder[]): WhatIfCell[] {
       for (const o of closed) {
         const pnl = o.realizedPnl ?? 0;
         if (pnl >= 0) {
-          total += pnl * Math.min(tpMult, 2.5);
+          total += pnl * tpMult;
         } else {
           total += pnl * slMult;
         }

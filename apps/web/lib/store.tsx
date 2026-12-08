@@ -491,6 +491,8 @@ export interface ChartState {
   toggleSelectDrawing: (id: string) => void;
   drawingGroups: DrawingGroup[];
   groupSelectedDrawings: (name: string) => void;
+  toggleDrawingGroupVisibility: (groupId: string) => void;
+  toggleDrawingGroupLock: (groupId: string) => void;
   magnetEnabled: boolean;
   setMagnetEnabled: (enabled: boolean) => void;
   selectedTool: DrawingTool | null;
@@ -615,7 +617,13 @@ export interface ChartState {
   removeAlert: (id: string) => void;
   toggleAlert: (id: string) => void;
   updateAlert: (id: string, partial: Partial<Alert>) => void;
-  checkAlerts: (tickers: Record<string, TickerView>) => void;
+  checkAlerts: (
+    tickers: Record<string, TickerView>,
+    context?: {
+      indicatorsBySymbol?: Record<string, ChartSnapshot["indicators"]>;
+      scriptAlertsBySymbol?: Record<string, Set<string>>;
+    }
+  ) => void;
   recordAlertTrigger: (entry: Omit<AlertLogEntry, "id" | "triggeredAt">) => void;
 
   // connection & sync state
@@ -660,6 +668,7 @@ export interface ChartState {
   }) => string | null;
   updatePaperOrder: (id: string, patch: Partial<Pick<PaperOrder, "sl" | "tp" | "entryPrice" | "limitPrice" | "note">>) => void;
   closePaperOrder: (id: string, exitPrice: number) => void;
+  partialClosePaperOrder: (id: string, fraction: number, exitPrice: number) => void;
   cancelPaperOrder: (id: string) => void;
   resetPaperAccount: (initialBalance?: number) => void;
   evaluatePaperTick: (symbol: string, lastPrice: number, high?: number, low?: number) => void;
@@ -792,7 +801,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [priceAxisPosition, setPriceAxisPosition] = React.useState<"left" | "right">("right");
   const [scalePriceOnly, setScalePriceOnly] = React.useState(false);
   const [bidAskVisible, setBidAskVisible] = React.useState(false);
-  const [volumeOverlay, setVolumeOverlay] = React.useState(false);
+  const [volumeOverlay, setVolumeOverlay] = React.useState(true);
   const [linkPaneTimeframe, setLinkPaneTimeframe] = React.useState(true);
   const [simpleChartMode, setSimpleChartMode] = React.useState(false);
   const [pinnedTimeframes, setPinnedTimeframes] = React.useState<Timeframe[]>(["15m", "1h", "4h"]);
@@ -802,11 +811,15 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [savedLayouts, setSavedLayouts] = React.useState<WorkspaceLayout[]>([]);
   const prevAlertPriceRef = React.useRef<Record<string, number>>({});
   const [customScripts, setCustomScripts] = React.useState<CustomChartScript[]>([]);
+  const customScriptsRef = React.useRef<CustomChartScript[]>([]);
+  customScriptsRef.current = customScripts;
   const [symbolFlags, setSymbolFlags] = React.useState<Record<string, string>>({});
   const sessionHydratedRef = React.useRef(false);
 
   // drawings
   const [drawings, setDrawings] = React.useState<Drawing[]>([]);
+  const drawingsRef = React.useRef<Drawing[]>([]);
+  drawingsRef.current = drawings;
   const [drawingsVisible, setDrawingsVisible] = React.useState(true);
   const [allDrawingsLocked, setAllDrawingsLocked] = React.useState(false);
   const [favoriteDrawingTools, setFavoriteDrawingTools] = React.useState<DrawingTool[]>([
@@ -938,6 +951,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     initialBalance: 10000,
   });
   const [paperOrders, setPaperOrders] = React.useState<PaperOrder[]>([]);
+  const paperAccountRef = React.useRef<PaperAccount>(paperAccount);
+  paperAccountRef.current = paperAccount;
+  const paperOrdersRef = React.useRef<PaperOrder[]>(paperOrders);
+  paperOrdersRef.current = paperOrders;
   const paperHydratedRef = React.useRef(false);
 
   // modals
@@ -1018,6 +1035,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof p.quickTradeVisible === "boolean") setQuickTradeVisibleState(p.quickTradeVisible);
         if (typeof p.paperTerminalOpen === "boolean") setPaperTerminalOpenState(p.paperTerminalOpen);
         if (typeof p.favoritesBarOpen === "boolean") setFavoritesBarOpen(p.favoritesBarOpen);
+        if (typeof p.allDrawingsLocked === "boolean") setAllDrawingsLocked(p.allDrawingsLocked);
+        if (Array.isArray(p.drawingGroups)) setDrawingGroups(p.drawingGroups);
       }
     } catch {
       // ignore
@@ -1222,7 +1241,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [favoriteIndicatorIds]);
 
-  // Reload guest drawings per (symbol, timeframe) cleanly so drawings do not bleed across pairs
+  // Reload guest drawings per (symbol, timeframe) + explicit all-TF drawings cleanly
+  const scopeResetHydratedRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!scopeResetHydratedRef.current) {
+      scopeResetHydratedRef.current = true;
+      return;
+    }
+    setSelectedDrawingId(null);
+    setUndoStack([]);
+    setRedoStack([]);
+  }, [symbol, timeframe]);
+
   const guestScopeHydratedRef = React.useRef(false);
   React.useEffect(() => {
     if (typeof window === "undefined" || profile) return;
@@ -1232,11 +1262,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }
     try {
       const scopedKey = `mersadx:drawings:${symbol}:${timeframe}`;
-      const raw = localStorage.getItem(scopedKey);
-      setDrawings(raw ? JSON.parse(raw) : []);
-      setSelectedDrawingId(null);
-      setUndoStack([]);
-      setRedoStack([]);
+      const sharedKey = `mersadx:drawings:${symbol}:all`;
+      const rawScoped = localStorage.getItem(scopedKey);
+      const rawShared = localStorage.getItem(sharedKey);
+      const listScoped: Drawing[] = rawScoped ? JSON.parse(rawScoped) : [];
+      const listShared: Drawing[] = rawShared ? JSON.parse(rawShared) : [];
+      const byId = new Map<string, Drawing>();
+      for (const d of [...listShared, ...listScoped]) {
+        if (d?.id) byId.set(d.id, d);
+      }
+      setDrawings(Array.from(byId.values()));
     } catch {
       setDrawings([]);
     }
@@ -1246,7 +1281,15 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     if (typeof window === "undefined") return;
     try {
       const scopedKey = `mersadx:drawings:${symbol}:${timeframe}`;
-      localStorage.setItem(scopedKey, JSON.stringify(drawings));
+      const sharedKey = `mersadx:drawings:${symbol}:all`;
+      const shared = drawings.filter((d) => d.visibilityTf === "all");
+      const localOnly = drawings.filter((d) => d.visibilityTf !== "all");
+      localStorage.setItem(scopedKey, JSON.stringify(localOnly));
+      if (shared.length > 0) {
+        localStorage.setItem(sharedKey, JSON.stringify(shared));
+      } else {
+        localStorage.removeItem(sharedKey);
+      }
       if (symbol === DEFAULT_SYMBOL && timeframe === DEFAULT_TIMEFRAME) {
         localStorage.setItem("mersadx:drawings", JSON.stringify(drawings));
       }
@@ -1286,6 +1329,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           timeZone,
           quickTradeVisible,
           paperTerminalOpen,
+          favoritesBarOpen,
+          allDrawingsLocked,
+          drawingGroups,
         })
       );
     } catch {
@@ -1317,6 +1363,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     timeZone,
     quickTradeVisible,
     paperTerminalOpen,
+    favoritesBarOpen,
+    allDrawingsLocked,
+    drawingGroups,
   ]);
 
   React.useEffect(() => {
@@ -1612,6 +1661,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           }
           if (prefs.replay_progress_json && typeof prefs.replay_progress_json === "object") {
             setReplayProgressMap(prefs.replay_progress_json);
+            try {
+              localStorage.setItem("mersadx:replay", JSON.stringify(prefs.replay_progress_json));
+            } catch {
+              // ignore storage quota errors
+            }
           }
         }
         const [{ data: notesRows }, { data: pfRows }, { data: logRows }] = await Promise.all([
@@ -1767,10 +1821,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         .select("*")
         .eq("user_id", profile.id)
         .eq("symbol", symbol)
-        .eq("timeframe", timeframe)
         .order("created_at", { ascending: true });
       if (!active || error || !data) return;
-      setDrawings(data.map((d: any) => hydrateDrawingRow(d)));
+      const filtered = data
+        .map((d: any) => hydrateDrawingRow(d))
+        .filter((d) => d.visibilityTf === "all" || !d.timeframe || d.timeframe === timeframe);
+      setDrawings(filtered);
     })();
     return () => {
       active = false;
@@ -1795,6 +1851,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         supabase,
         profile.id,
         {
+          name: workspaceName,
           layout_mode: splitLayout,
           panes_json: panesPayload,
           watchlist_json: watchlist.map((w) => w.symbol),
@@ -2054,7 +2111,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setPriceAxisPosition("right");
         setScalePriceOnly(false);
         setBidAskVisible(false);
-        setVolumeOverlay(false);
+        setVolumeOverlay(true);
       },
       applyIndicatorTemplate: (items) => {
         setActiveIndicators(
@@ -2228,6 +2285,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               .eq("user_id", profile.id);
           }
         }
+      },
+      toggleDrawingGroupVisibility: (groupId) => {
+        setDrawingGroups((prev) =>
+          prev.map((g) => (g.id === groupId ? { ...g, visible: !g.visible } : g))
+        );
+      },
+      toggleDrawingGroupLock: (groupId) => {
+        setDrawingGroups((prev) =>
+          prev.map((g) => (g.id === groupId ? { ...g, locked: !g.locked } : g))
+        );
       },
       magnetEnabled,
       setMagnetEnabled,
@@ -2821,9 +2888,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           }
         }
       },
-      checkAlerts: (tickers) => {
+      checkAlerts: (tickers, context) => {
         setAlerts((prev) => {
           let changed = false;
+          const nowMs = Date.now();
           const next = prev.map((a) => {
             if (!a.active || (a.triggered && !a.repeat)) return a;
             const t = tickers[a.symbol];
@@ -2836,8 +2904,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               case "priceBelow":
                 fired = t.lastPrice <= a.value;
                 break;
-              case "cross":
-              case "drawingTouch": {
+              case "cross": {
                 const prevPrice = prevAlertPriceRef.current[a.symbol];
                 fired =
                   (prevPrice !== undefined &&
@@ -2846,13 +2913,68 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   t.lastPrice === a.value;
                 break;
               }
-              case "indicatorCross": {
+              case "drawingTouch": {
                 const prevPrice = prevAlertPriceRef.current[a.symbol];
-                fired = prevPrice !== undefined && ((prevPrice < a.value && t.lastPrice >= a.value) || (prevPrice > a.value && t.lastPrice <= a.value));
+                let targetPrice = a.value;
+                if (a.drawingId) {
+                  const found = drawingsRef.current.find((d) => d.id === a.drawingId);
+                  const pts = found?.points?.filter(
+                    (p): p is { timestamp: number; value: number } =>
+                      typeof p === "object" && p !== null && Number.isFinite(p.value)
+                  );
+                  if (pts && pts.length >= 2 && pts[1].timestamp !== pts[0].timestamp) {
+                    const slope = (pts[1].value - pts[0].value) / (pts[1].timestamp - pts[0].timestamp);
+                    targetPrice = pts[0].value + slope * (nowMs - pts[0].timestamp);
+                  } else if (pts && pts.length >= 1) {
+                    targetPrice = pts[0].value;
+                  }
+                }
+                const tol = Math.abs(targetPrice) * 0.0005;
+                fired =
+                  (prevPrice !== undefined &&
+                    ((prevPrice < targetPrice && t.lastPrice >= targetPrice) ||
+                      (prevPrice > targetPrice && t.lastPrice <= targetPrice))) ||
+                  Math.abs(t.lastPrice - targetPrice) <= tol;
                 break;
               }
-              case "scriptAlert":
+              case "indicatorCross": {
+                const indList = context?.indicatorsBySymbol?.[a.symbol];
+                const wantedName = String(a.indicatorConfig?.indicatorName || "").toUpperCase();
+                const matchedInd = wantedName
+                  ? indList?.find((x) => x.name.toUpperCase().includes(wantedName) || x.id.toUpperCase().includes(wantedName))
+                  : indList?.[0];
+                if (matchedInd?.history && matchedInd.history.length >= 2) {
+                  const lastRow = matchedInd.history[matchedInd.history.length - 1] ?? {};
+                  const prevRow = matchedInd.history[matchedInd.history.length - 2] ?? {};
+                  const firstKey = Object.keys(lastRow).find(
+                    (k) => typeof lastRow[k] === "number" && typeof prevRow[k] === "number"
+                  );
+                  if (firstKey) {
+                    const vPrev = Number(prevRow[firstKey]);
+                    const vCur = Number(lastRow[firstKey]);
+                    fired =
+                      (vPrev < a.value && vCur >= a.value) ||
+                      (vPrev > a.value && vCur <= a.value);
+                    break;
+                  }
+                }
+                const prevPrice = prevAlertPriceRef.current[a.symbol];
+                fired =
+                  prevPrice !== undefined &&
+                  ((prevPrice < a.value && t.lastPrice >= a.value) ||
+                    (prevPrice > a.value && t.lastPrice <= a.value));
                 break;
+              }
+              case "scriptAlert": {
+                const setForSym = context?.scriptAlertsBySymbol?.[a.symbol];
+                if (setForSym) {
+                  fired = a.scriptId ? setForSym.has(a.scriptId) : setForSym.size > 0;
+                } else if (a.scriptId) {
+                  const found = customScriptsRef.current.find((s) => s.id === a.scriptId);
+                  fired = Boolean(found && (found.result.alerts?.length ?? 0) > 0);
+                }
+                break;
+              }
               case "changeAbove":
                 fired = t.priceChangePercent >= a.value;
                 break;
@@ -2874,6 +2996,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             }
             if (!fired && a.triggered && a.repeat) {
               changed = true;
+              const supabase = getSupabaseClient();
+              if (supabase && profile) {
+                void supabase
+                  .from("alerts")
+                  .update({ status: "active" })
+                  .eq("id", a.id)
+                  .eq("user_id", profile.id);
+              }
               return { ...a, triggered: false };
             }
             return a;
@@ -2968,7 +3098,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const isImmediate = orderType === "market";
         const execPrice = isImmediate ? marketPrice : Number(limitPrice || marketPrice);
         if (!Number.isFinite(execPrice) || execPrice <= 0) return null;
-        const slDist = typeof sl === "number" && Number.isFinite(sl) && sl > 0 ? Math.abs(execPrice - sl) : undefined;
+        const validSl = typeof sl === "number" && Number.isFinite(sl) && sl > 0 ? sl : undefined;
+        const slDist = validSl
+          ? Math.abs(execPrice - validSl)
+          : trailingStop
+            ? execPrice * 0.01
+            : undefined;
+        const effSl = validSl ?? (trailingStop && slDist ? (side === "buy" ? execPrice - slDist : execPrice + slDist) : undefined);
         const id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `po-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const nextOrder: PaperOrder = {
           id,
@@ -2978,7 +3114,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           qty,
           entryPrice: execPrice,
           limitPrice: isImmediate ? undefined : execPrice,
-          sl: typeof sl === "number" && Number.isFinite(sl) && sl > 0 ? sl : undefined,
+          sl: effSl,
+          initialSl: effSl,
           tp: typeof tp === "number" && Number.isFinite(tp) && tp > 0 ? tp : undefined,
           trailingStop: Boolean(trailingStop),
           trailingDistance: trailingStop && slDist ? slDist : undefined,
@@ -2986,7 +3123,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           status: isImmediate ? "open" : "pending",
           createdAt: Date.now(),
         };
-        setPaperOrders((prev) => [nextOrder, ...prev]);
+        const nextOrders = [nextOrder, ...paperOrdersRef.current];
+        paperOrdersRef.current = nextOrders;
+        setPaperOrders(nextOrders);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("paper_orders").insert({
@@ -3009,21 +3148,22 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         return id;
       },
       updatePaperOrder: (id, patch) => {
-        setPaperOrders((prev) =>
-          prev.map((o) => {
-            if (o.id !== id) return o;
-            const nextSl = patch.sl !== undefined ? (patch.sl > 0 ? patch.sl : undefined) : o.sl;
-            const nextTp = patch.tp !== undefined ? (patch.tp > 0 ? patch.tp : undefined) : o.tp;
-            return {
-              ...o,
-              ...patch,
-              sl: nextSl,
-              tp: nextTp,
-              trailingDistance:
-                o.trailingStop && nextSl ? Math.abs((patch.entryPrice ?? o.entryPrice) - nextSl) : o.trailingDistance,
-            };
-          })
-        );
+        const nextOrders = paperOrdersRef.current.map((o) => {
+          if (o.id !== id) return o;
+          const nextSl = patch.sl !== undefined ? (patch.sl > 0 ? patch.sl : undefined) : o.sl;
+          const nextTp = patch.tp !== undefined ? (patch.tp > 0 ? patch.tp : undefined) : o.tp;
+          return {
+            ...o,
+            ...patch,
+            sl: nextSl,
+            initialSl: o.initialSl ?? nextSl,
+            tp: nextTp,
+            trailingDistance:
+              o.trailingStop && nextSl ? Math.abs((patch.entryPrice ?? o.entryPrice) - nextSl) : o.trailingDistance,
+          };
+        });
+        paperOrdersRef.current = nextOrders;
+        setPaperOrders(nextOrders);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const dbPatch: Record<string, any> = {};
@@ -3039,23 +3179,28 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       closePaperOrder: (id, exitPrice) => {
         if (!Number.isFinite(exitPrice) || exitPrice <= 0) return;
-        const target = paperOrders.find((o) => o.id === id && o.status === "open");
+        const target = paperOrdersRef.current.find((o) => o.id === id && o.status === "open");
         if (!target) return;
         const pnl = (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) * target.qty;
-        const slDist = target.sl ? Math.abs(target.entryPrice - target.sl) : 0;
+        const slRef = target.initialSl ?? target.sl;
+        const slDist = slRef ? Math.abs(target.entryPrice - slRef) : (target.trailingDistance ?? 0);
         const rMult = slDist > 0 ? (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) / slDist : undefined;
         const closedAt = Date.now();
         const rRounded = rMult !== undefined ? Number(rMult.toFixed(2)) : undefined;
 
-        setPaperOrders((prev) =>
-          prev.map((o) =>
-            o.id === id && o.status === "open"
-              ? { ...o, status: "closed", exitPrice, realizedPnl: pnl, rMultiple: rRounded, closedAt }
-              : o
-          )
+        const nextOrders = paperOrdersRef.current.map((o) =>
+          o.id === id && o.status === "open"
+            ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, rMultiple: rRounded, closedAt }
+            : o
         );
-        const nextBal = Math.max(0, paperAccount.balance + pnl);
-        setPaperAccount((prev) => ({ ...prev, balance: Math.max(0, prev.balance + pnl) }));
+        paperOrdersRef.current = nextOrders;
+        setPaperOrders(nextOrders);
+
+        const nextBal = Math.max(0, paperAccountRef.current.balance + pnl);
+        const nextAcct = { ...paperAccountRef.current, balance: nextBal };
+        paperAccountRef.current = nextAcct;
+        setPaperAccount(nextAcct);
+
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase
@@ -3075,17 +3220,86 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               {
                 user_id: profile.id,
                 balance: nextBal,
-                initial_balance: paperAccount.initialBalance,
+                initial_balance: nextAcct.initialBalance,
                 updated_at: new Date().toISOString(),
               },
               { onConflict: "user_id" }
             );
         }
       },
+      partialClosePaperOrder: (id, fraction, exitPrice) => {
+        if (!Number.isFinite(exitPrice) || exitPrice <= 0 || fraction <= 0 || fraction >= 1) return;
+        const target = paperOrdersRef.current.find((o) => o.id === id && o.status === "open");
+        if (!target) return;
+        const closeQty = Number((target.qty * fraction).toFixed(8));
+        const remQty = Number((target.qty - closeQty).toFixed(8));
+        if (closeQty <= 0 || remQty <= 0) return;
+
+        const pnl = (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) * closeQty;
+        const slRef = target.initialSl ?? target.sl;
+        const slDist = slRef ? Math.abs(target.entryPrice - slRef) : (target.trailingDistance ?? 0);
+        const rMult = slDist > 0 ? (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) / slDist : undefined;
+        const rRounded = rMult !== undefined ? Number(rMult.toFixed(2)) : undefined;
+        const closedAt = Date.now();
+        const childId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `po-pc-${closedAt}`;
+        const closedPiece: PaperOrder = {
+          ...target,
+          id: childId,
+          qty: closeQty,
+          status: "closed",
+          exitPrice,
+          realizedPnl: pnl,
+          rMultiple: rRounded,
+          note: target.note ? `${target.note} (${Math.round(fraction * 100)}%)` : `${Math.round(fraction * 100)}% Partial`,
+          closedAt,
+        };
+
+        const nextOrders = [
+          closedPiece,
+          ...paperOrdersRef.current.map((o) => (o.id === id ? { ...o, qty: remQty } : o)),
+        ];
+        paperOrdersRef.current = nextOrders;
+        setPaperOrders(nextOrders);
+
+        const nextBal = Math.max(0, paperAccountRef.current.balance + pnl);
+        const nextAcct = { ...paperAccountRef.current, balance: nextBal };
+        paperAccountRef.current = nextAcct;
+        setPaperAccount(nextAcct);
+
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void supabase.from("paper_orders").update({ qty: remQty }).eq("id", id).eq("user_id", profile.id);
+          void supabase.from("paper_orders").insert({
+            id: childId,
+            user_id: profile.id,
+            symbol: closedPiece.symbol,
+            side: closedPiece.side,
+            order_type: closedPiece.orderType,
+            qty: closeQty,
+            entry_price: closedPiece.entryPrice,
+            sl: closedPiece.sl ?? null,
+            tp: closedPiece.tp ?? null,
+            status: "closed",
+            exit_price: exitPrice,
+            realized_pnl: pnl,
+            r_multiple: rRounded ?? null,
+            note: closedPiece.note ?? null,
+            closed_at: new Date(closedAt).toISOString(),
+          });
+          void supabase.from("paper_accounts").upsert({
+            user_id: profile.id,
+            balance: nextBal,
+            initial_balance: nextAcct.initialBalance,
+            updated_at: new Date().toISOString(),
+          }, { onConflict: "user_id" });
+        }
+      },
       cancelPaperOrder: (id) => {
-        setPaperOrders((prev) =>
-          prev.map((o) => (o.id === id && o.status === "pending" ? { ...o, status: "cancelled" } : o))
+        const nextOrders = paperOrdersRef.current.map((o) =>
+          o.id === id && o.status === "pending" ? { ...o, status: "cancelled" as const } : o
         );
+        paperOrdersRef.current = nextOrders;
+        setPaperOrders(nextOrders);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("paper_orders").update({ status: "cancelled" }).eq("id", id).eq("user_id", profile.id);
@@ -3093,7 +3307,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       resetPaperAccount: (initialBalance = 10000) => {
         const cap = Math.max(100, initialBalance);
-        setPaperAccount({ balance: cap, initialBalance: cap });
+        const nextAcct = { balance: cap, initialBalance: cap };
+        paperAccountRef.current = nextAcct;
+        paperOrdersRef.current = [];
+        setPaperAccount(nextAcct);
         setPaperOrders([]);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
@@ -3109,90 +3326,95 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         let balanceDelta = 0;
         let mutated = false;
         const dbOrderPatches: Array<{ id: string; patch: Record<string, any> }> = [];
-        setPaperOrders((prev) => {
-          const next = prev.map((o) => {
-            if (o.symbol !== clean) return o;
-            if (o.status === "pending") {
-              const trigger = o.limitPrice ?? o.entryPrice;
-              const fillHit =
-                o.orderType === "limit"
-                  ? o.side === "buy" ? lo <= trigger : hi >= trigger
-                  : o.side === "buy" ? hi >= trigger : lo <= trigger;
-              if (fillHit) {
-                mutated = true;
-                dbOrderPatches.push({ id: o.id, patch: { status: "open", entry_price: trigger } });
-                return { ...o, status: "open" as const, entryPrice: trigger };
-              }
-              return o;
-            }
-            if (o.status === "open") {
-              let nextSl = o.sl;
-              if (o.trailingStop && o.trailingDistance && o.trailingDistance > 0) {
-                if (o.side === "buy") {
-                  const candidate = lastPrice - o.trailingDistance;
-                  if (!nextSl || candidate > nextSl) {
-                    nextSl = candidate;
-                    mutated = true;
-                  }
-                } else {
-                  const candidate = lastPrice + o.trailingDistance;
-                  if (!nextSl || candidate < nextSl) {
-                    nextSl = candidate;
-                    mutated = true;
-                  }
-                }
-              }
-              const slHit = nextSl !== undefined && (o.side === "buy" ? lo <= nextSl : hi >= nextSl);
-              const tpHit = o.tp !== undefined && (o.side === "buy" ? hi >= o.tp : lo <= o.tp);
-              if (slHit || tpHit) {
-                const exitP = slHit ? nextSl! : o.tp!;
-                const pnl = (o.side === "buy" ? exitP - o.entryPrice : o.entryPrice - exitP) * o.qty;
-                const slDist = o.sl ? Math.abs(o.entryPrice - o.sl) : 0;
-                const rMult = slDist > 0 ? (o.side === "buy" ? exitP - o.entryPrice : o.entryPrice - exitP) / slDist : undefined;
-                const rRounded = rMult !== undefined ? Number(rMult.toFixed(2)) : undefined;
-                const closedAt = Date.now();
-                balanceDelta += pnl;
-                mutated = true;
-                dbOrderPatches.push({
-                  id: o.id,
-                  patch: {
-                    sl: nextSl ?? null,
-                    status: "closed",
-                    exit_price: exitP,
-                    realized_pnl: pnl,
-                    r_multiple: rRounded ?? null,
-                    closed_at: new Date(closedAt).toISOString(),
-                  },
-                });
-                return {
-                  ...o,
-                  sl: nextSl,
-                  status: "closed" as const,
-                  exitPrice: exitP,
-                  realizedPnl: pnl,
-                  rMultiple: rRounded,
-                  closedAt,
-                };
-              }
-              if (nextSl !== o.sl) {
-                dbOrderPatches.push({ id: o.id, patch: { sl: nextSl ?? null } });
-                return { ...o, sl: nextSl };
-              }
+        const nextOrders = paperOrdersRef.current.map((o) => {
+          if (o.symbol !== clean) return o;
+          if (o.status === "pending") {
+            const trigger = o.limitPrice ?? o.entryPrice;
+            const fillHit =
+              o.orderType === "limit"
+                ? o.side === "buy" ? lo <= trigger : hi >= trigger
+                : o.side === "buy" ? hi >= trigger : lo <= trigger;
+            if (fillHit) {
+              mutated = true;
+              dbOrderPatches.push({ id: o.id, patch: { status: "open", entry_price: trigger } });
+              return { ...o, status: "open" as const, entryPrice: trigger };
             }
             return o;
-          });
-          return mutated ? next : prev;
+          }
+          if (o.status === "open") {
+            let nextSl = o.sl;
+            if (o.trailingStop && o.trailingDistance && o.trailingDistance > 0) {
+              if (o.side === "buy") {
+                const candidate = lastPrice - o.trailingDistance;
+                if (!nextSl || candidate > nextSl) {
+                  nextSl = candidate;
+                  mutated = true;
+                }
+              } else {
+                const candidate = lastPrice + o.trailingDistance;
+                if (!nextSl || candidate < nextSl) {
+                  nextSl = candidate;
+                  mutated = true;
+                }
+              }
+            }
+            const slHit = nextSl !== undefined && (o.side === "buy" ? lo <= nextSl : hi >= nextSl);
+            const tpHit = o.tp !== undefined && (o.side === "buy" ? hi >= o.tp : lo <= o.tp);
+            if (slHit || tpHit) {
+              const exitP = slHit ? nextSl! : o.tp!;
+              const pnl = (o.side === "buy" ? exitP - o.entryPrice : o.entryPrice - exitP) * o.qty;
+              const slRef = o.initialSl ?? o.sl;
+              const slDist = slRef ? Math.abs(o.entryPrice - slRef) : (o.trailingDistance ?? 0);
+              const rMult = slDist > 0 ? (o.side === "buy" ? exitP - o.entryPrice : o.entryPrice - exitP) / slDist : undefined;
+              const rRounded = rMult !== undefined ? Number(rMult.toFixed(2)) : undefined;
+              const closedAt = Date.now();
+              balanceDelta += pnl;
+              mutated = true;
+              dbOrderPatches.push({
+                id: o.id,
+                patch: {
+                  sl: nextSl ?? null,
+                  status: "closed",
+                  exit_price: exitP,
+                  realized_pnl: pnl,
+                  r_multiple: rRounded ?? null,
+                  closed_at: new Date(closedAt).toISOString(),
+                },
+              });
+              return {
+                ...o,
+                sl: nextSl,
+                status: "closed" as const,
+                exitPrice: exitP,
+                realizedPnl: pnl,
+                rMultiple: rRounded,
+                closedAt,
+              };
+            }
+            if (nextSl !== o.sl) {
+              dbOrderPatches.push({ id: o.id, patch: { sl: nextSl ?? null } });
+              return { ...o, sl: nextSl };
+            }
+          }
+          return o;
         });
+
+        if (!mutated) return;
+        paperOrdersRef.current = nextOrders;
+        setPaperOrders(nextOrders);
+
         if (balanceDelta !== 0) {
-          const nextBal = Math.max(0, paperAccount.balance + balanceDelta);
-          setPaperAccount((prev) => ({ ...prev, balance: Math.max(0, prev.balance + balanceDelta) }));
+          const nextBal = Math.max(0, paperAccountRef.current.balance + balanceDelta);
+          const nextAcct = { ...paperAccountRef.current, balance: nextBal };
+          paperAccountRef.current = nextAcct;
+          setPaperAccount(nextAcct);
           const sb = getSupabaseClient();
           if (sb && profile) {
             void sb.from("paper_accounts").upsert(
               {
                 user_id: profile.id,
                 balance: nextBal,
-                initial_balance: paperAccount.initialBalance,
+                initial_balance: nextAcct.initialBalance,
                 updated_at: new Date().toISOString(),
               },
               { onConflict: "user_id" }

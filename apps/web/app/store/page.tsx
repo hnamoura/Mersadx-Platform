@@ -33,15 +33,23 @@ export default function StorePage() {
     if (!sb) return;
     let active = true;
 
-    void sb
-      .from("scripts")
-      .select("id,owner_id,title,kind,language,source_code,is_overlay,is_public,is_private_runtime,description,downloads,created_at")
-      .eq("is_public", true)
-      .order("downloads", { ascending: false })
-      .limit(40)
-      .then(async ({ data }) => {
-        if (!active || !Array.isArray(data) || data.length === 0) return;
-        const rows = data as Script[];
+    void (async () => {
+      try {
+        let rows: Script[] = [];
+        const rpcRes = await sb.rpc("list_public_scripts", { p_limit: 40 });
+        if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+          rows = rpcRes.data as Script[];
+        } else {
+          const fb = await sb
+            .from("scripts")
+            .select("id,owner_id,title,kind,language,source_code,is_overlay,is_public,is_private_runtime,description,downloads,created_at")
+            .eq("is_public", true)
+            .eq("is_private_runtime", false)
+            .order("downloads", { ascending: false })
+            .limit(40);
+          if (Array.isArray(fb.data)) rows = fb.data as Script[];
+        }
+        if (!active || rows.length === 0) return;
         const ownerIds = Array.from(new Set(rows.map((r) => r.owner_id).filter(Boolean)));
         const authorMap: Record<string, string> = {};
         if (ownerIds.length > 0) {
@@ -80,7 +88,10 @@ export default function StorePage() {
             isCommunity: true,
           }))
         );
-      });
+      } catch {
+        // Offline or Supabase unavailable
+      }
+    })();
 
     return () => {
       active = false;
@@ -193,7 +204,7 @@ export default function StorePage() {
           {visible.map((item) => {
             const isClaimed = claimedSlugs.includes(item.slug);
             return (
-              <div key={item.slug} className="rounded-xl border border-border bg-surface-2/60 p-5 flex flex-col justify-between gap-4">
+              <div key={item.slug} className="rounded-2xl liquid-card p-5 flex flex-col justify-between gap-4">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs gap-2">
                     <div className="flex items-center gap-1.5">
