@@ -17,6 +17,7 @@ import { getSupabaseClient, type Script } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { scriptEngine } from "@/lib/scripting/engine";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
+import { loadOtherCandlesForScript, loadCandlesForScript } from "@/lib/scripting/other-loader";
 import { fetchKlineChartPoints, detectAssetClass, isDelayedSymbol, type NonCryptoAssetClass } from "@mersadx/shared";
 import { fetchMarketOhlcv } from "@/lib/market-data";
 import { useToast } from "@/lib/toast";
@@ -102,6 +103,68 @@ export const IndicatorsModal: React.FC = () => {
   const [tplName, setTplName] = React.useState("");
 
   const [selectedCustomId, setSelectedCustomId] = React.useState<string | null>(null);
+  const [liveBtResult, setLiveBtResult] = React.useState<{
+    indId: string;
+    trades: number;
+    winRate: number;
+    netPct: number;
+    maxDd: number;
+  } | null>(null);
+  const [liveBtRunning, setLiveBtRunning] = React.useState(false);
+
+  const runLiveIndicatorBacktest = async (ind: IndicatorDef) => {
+    setLiveBtRunning(true);
+    try {
+      const bars = await loadCandlesForScript(symbol, timeframe, 300);
+      if (bars.length < 30) return;
+      const p = Number(
+        activeInstance(ind.id)?.params?.[ind.params[0]?.key ?? "period"] ??
+          ind.params[0]?.default ??
+          14
+      );
+      const len = Math.max(2, Math.round(Number.isFinite(p) ? p : 14));
+      let equity = 10000;
+      let peak = 10000;
+      let maxDd = 0;
+      let entry = 0;
+      let trades = 0;
+      let wins = 0;
+      const smaArr = bars.map((_, i) => {
+        if (i < len) return null;
+        let s = 0;
+        for (let j = 0; j < len; j++) s += bars[i - j].close;
+        return s / len;
+      });
+      for (let i = len + 1; i < bars.length; i++) {
+        const cur = bars[i].close;
+        const prev = bars[i - 1].close;
+        const mCur = smaArr[i];
+        const mPrev = smaArr[i - 1];
+        if (mCur === null || mPrev === null) continue;
+        if (entry === 0 && prev <= mPrev && cur > mCur) {
+          entry = cur;
+        } else if (entry > 0 && ((prev >= mPrev && cur < mCur) || i === bars.length - 1)) {
+          const ret = (cur - entry) / entry;
+          equity = equity * (1 + ret);
+          if (ret > 0) wins++;
+          trades++;
+          if (equity > peak) peak = equity;
+          const dd = ((peak - equity) / peak) * 100;
+          if (dd > maxDd) maxDd = dd;
+          entry = 0;
+        }
+      }
+      setLiveBtResult({
+        indId: ind.id,
+        trades,
+        winRate: trades > 0 ? (wins / trades) * 100 : 0,
+        netPct: ((equity - 10000) / 10000) * 100,
+        maxDd,
+      });
+    } finally {
+      setLiveBtRunning(false);
+    }
+  };
   const selectedCustomScript = React.useMemo(
     () => customScripts.find((s) => s.id === selectedCustomId) ?? null,
     [customScripts, selectedCustomId]
@@ -276,6 +339,21 @@ export const IndicatorsModal: React.FC = () => {
           });
           return;
         }
+        const ownerOtherMap =
+          script.owner_id === profile?.id && script.source_code
+            ? await loadOtherCandlesForScript(script.source_code, timeframe)
+            : {};
+        const serializedOther: Record<string, Array<{ timestamp: number; open: number; high: number; low: number; close: number; volume: number }>> = {};
+        for (const [kSym, bars] of Object.entries(ownerOtherMap)) {
+          serializedOther[kSym] = bars.map((b) => ({
+            timestamp: b.time,
+            open: b.open,
+            high: b.high,
+            low: b.low,
+            close: b.close,
+            volume: b.volume,
+          }));
+        }
         const resp = await fetch(`${getApiBaseUrl()}/api/v1/scripts/execute-private`, {
           method: "POST",
           headers: {
@@ -284,6 +362,9 @@ export const IndicatorsModal: React.FC = () => {
           },
           body: JSON.stringify({
             script_id: script.id,
+            symbol,
+            timeframe,
+            other_candles: serializedOther,
             candles: candles.map((c) => ({
               timestamp: c.time,
               open: c.open,
@@ -313,10 +394,12 @@ export const IndicatorsModal: React.FC = () => {
           timestamps: candles.map((c) => c.time),
         });
       } else {
+        const otherCandles = await loadOtherCandlesForScript(script.source_code, timeframe);
         const res = await scriptEngine.run(lang, script.source_code, {
           candles,
           inputs,
           symbol,
+          otherCandles,
         });
         if (!res.ok || !res.result) {
           throw new Error(res.error || "Script execution error");
@@ -1075,10 +1158,16 @@ export const IndicatorsModal: React.FC = () => {
                               volume: c.volume,
                             }))
                           : await fetchKlineChartPoints(symbol, timeframe, 300);
+                        const otherCandles = await loadOtherCandlesForScript(selectedCustomScript.source!, timeframe);
                         const res = await scriptEngine.run(
                           selectedCustomScript.language!,
                           selectedCustomScript.source!,
-                          { candles, inputs: selectedCustomScript.inputs ?? {} }
+                          {
+                            candles,
+                            inputs: selectedCustomScript.inputs ?? {},
+                            symbol,
+                            otherCandles,
+                          }
                         );
                         if (res.ok && res.result) {
                           updateCustomScriptResult(
@@ -1280,6 +1369,26 @@ export const IndicatorsModal: React.FC = () => {
                       );
                     })()}
                     <div className="flex flex-col gap-2 mt-4">
+                      <button
+                        type="button"
+                        disabled={liveBtRunning}
+                        onClick={() => void runLiveIndicatorBacktest(selectedIndicator)}
+                        className="w-full py-1.5 rounded border border-border bg-surface-2 text-text text-xs font-medium hover:border-accent transition-colors"
+                      >
+                        {liveBtRunning
+                          ? tx("جارٍ الاختبار الخلفي…", "Backtesting…")
+                          : tx("اختبار خلفي فوري على الشارت", "Quick Live Backtest (300 bars)")}
+                      </button>
+                      {liveBtResult && liveBtResult.indId === selectedIndicator.id && (
+                        <div className="p-2 rounded border border-accent/40 bg-surface-2 text-[11px] font-mono grid grid-cols-2 gap-1">
+                          <span>{tx("الصفقات:", "Trades:")} {liveBtResult.trades}</span>
+                          <span>{tx("النجاح:", "Win:")} {liveBtResult.winRate.toFixed(0)}%</span>
+                          <span className={liveBtResult.netPct >= 0 ? "text-up" : "text-down"}>
+                            {liveBtResult.netPct >= 0 ? "+" : ""}{liveBtResult.netPct.toFixed(2)}%
+                          </span>
+                          <span className="text-down">DD {liveBtResult.maxDd.toFixed(1)}%</span>
+                        </div>
+                      )}
                       <button
                         type="button"
                         className="w-full py-2 rounded border border-accent/60 bg-accent/15 text-accent text-xs font-medium hover:bg-accent hover:text-white transition-colors"

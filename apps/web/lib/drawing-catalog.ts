@@ -28,6 +28,8 @@ export const DRAWING_CATEGORIES: DrawingToolCategory[] = [
       { tool: "cross-line", ar: "خط متقاطع", en: "Cross Line", shortcut: "Alt+C" },
       { tool: "extended-line", ar: "خط ممتد", en: "Extended Line" },
       { tool: "info-line", ar: "خط معلومات", en: "Info Line" },
+      { tool: "eraser", ar: "ممحاة الرسومات", en: "Eraser", shortcut: "Alt+E" },
+      { tool: "spotlight", ar: "مؤشر التركيز", en: "Spotlight Cursor" },
     ],
   },
   {
@@ -52,6 +54,9 @@ export const DRAWING_CATEGORIES: DrawingToolCategory[] = [
       { tool: "fib-time", ar: "مناطق فيبو الزمنية", en: "Fib Time Zones" },
       { tool: "pitchfork", ar: "شوكة أندروز", en: "Andrews Pitchfork" },
       { tool: "gann-box", ar: "مربع جان", en: "Gann Box" },
+      { tool: "gann-star", ar: "نجمة جان", en: "Gann Star" },
+      { tool: "anchored-vwap", ar: "VWAP مرسى", en: "Anchored VWAP" },
+      { tool: "fixed-vp", ar: "ملف حجم بنطاق ثابت", en: "Fixed Range VP" },
     ],
   },
   {
@@ -76,6 +81,8 @@ export const DRAWING_CATEGORIES: DrawingToolCategory[] = [
       { tool: "circle", ar: "دائرة", en: "Circle" },
       { tool: "ellipse", ar: "شكل بيضاوي", en: "Ellipse" },
       { tool: "triangle", ar: "مثلث", en: "Triangle" },
+      { tool: "rotated-rect", ar: "مستطيل مائل", en: "Rotated Rectangle" },
+      { tool: "polyline", ar: "مسار متعدد النقاط", en: "Polyline Path" },
       { tool: "arc", ar: "قوس", en: "Arc" },
       { tool: "brush", ar: "فرشاة", en: "Brush" },
       { tool: "highlighter", ar: "قلم تحديد", en: "Highlighter" },
@@ -93,6 +100,10 @@ export const DRAWING_CATEGORIES: DrawingToolCategory[] = [
       { tool: "ghost-feed", ar: "تغذية شبحية", en: "Ghost Feed" },
       { tool: "text", ar: "نص", en: "Text" },
       { tool: "callout", ar: "وسم تعليق", en: "Callout" },
+      { tool: "pin", ar: "دبوس شارت", en: "Chart Pin" },
+      { tool: "emoji", ar: "رمز تعبيري", en: "Emoji Badge" },
+      { tool: "table-note", ar: "بطاقة جدول", en: "Table Note" },
+      { tool: "image-overlay", ar: "ملصق صورة", en: "Image Overlay" },
     ],
   },
 ];

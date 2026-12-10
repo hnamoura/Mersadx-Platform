@@ -55,12 +55,16 @@ describe("Paper Trading & Pattern Finder Helpers", () => {
     const mc = runMonteCarlo(closed, 10000, 0.01, 200);
     expect(mc.runs).toBe(200);
     expect(mc.medianEquity).toBeGreaterThan(10000);
+    expect(mc.samplePaths.length).toBeGreaterThan(0);
 
     const matrix = runWhatIfGrid(closed);
-    expect(matrix.length).toBe(12);
+    expect(matrix.length).toBe(18);
     const row3x = matrix.find((c) => c.tpMult === 3.0 && c.slMult === 1.0);
     expect(row3x).toBeDefined();
     expect(row3x!.netPnl).toBeGreaterThan(0);
+    const row5x = matrix.find((c) => c.tpMult === 5.0 && c.slMult === 1.0);
+    expect(row5x).toBeDefined();
+    expect(row5x!.netPnl).toBeGreaterThan(row3x!.netPnl);
   });
 
   it("finds correlated historical pattern matches with forward projections", () => {

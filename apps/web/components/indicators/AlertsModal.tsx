@@ -7,7 +7,7 @@ import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { fetchMarketQuoteSingle } from "@/lib/market-data";
 import { isDelayedSymbol } from "@mersadx/shared";
-import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle, Bell, Webhook, History } from "lucide-react";
+import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle, Bell, Webhook, History, Sparkles, Plus } from "lucide-react";
 
 const CONDITION_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر أعلى من", en: "Price above" },
@@ -32,6 +32,7 @@ export const AlertsModal: React.FC = () => {
     removeAlert,
     toggleAlert,
     updateAlert,
+    clearAlertLogs,
     alertsModalOpen,
     setAlertsModalOpen,
     prefillSymbol,
@@ -52,6 +53,39 @@ export const AlertsModal: React.FC = () => {
   const [delayedLivePrice, setDelayedLivePrice] = React.useState<number | null>(null);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">("unsupported");
+  const [watchlistWide, setWatchlistWide] = React.useState(false);
+  const [customMessage, setCustomMessage] = React.useState("");
+  const [compoundMode, setCompoundMode] = React.useState<"all" | "any">("all");
+  const [extraRules, setExtraRules] = React.useState<Array<{ condition: AlertCondition; value: string }>>([]);
+  const [nlInput, setNlInput] = React.useState("");
+
+  const applyNaturalLanguageHelper = () => {
+    const raw = nlInput.trim();
+    if (!raw) return;
+    const symMatch = raw.match(/\b([A-Za-z]{2,10}(?:USDT|=X|=F|\.CA)?)\b/);
+    if (symMatch?.[1]) {
+      const cand = symMatch[1].toUpperCase();
+      if (!["ABOVE", "BELOW", "WHEN", "ALERT", "PRICE", "RSI"].includes(cand)) {
+        setSymbol(cand.endsWith("USDT") || cand.includes("=") ? cand : `${cand}USDT`);
+      }
+    }
+    const nums = Array.from(raw.matchAll(/(\d+(?:\.\d+)?)\s*(k)?/gi)).map((m) =>
+      Number(m[1]) * (m[2] ? 1000 : 1)
+    );
+    const isBelow = /below|under|drop|dip|أقل|تحت|هبوط/i.test(raw);
+    const isCross = /cross|اختراق|تقاطع/i.test(raw);
+    setCondition(isCross ? "cross" : isBelow ? "priceBelow" : "priceAbove");
+    if (nums[0] && Number.isFinite(nums[0])) {
+      setValue(String(nums[0]));
+    }
+    if (/rsi/i.test(raw) && nums[1]) {
+      setExtraRules([{ condition: "indicatorCross", value: String(nums[1]) }]);
+      setSelectedIndicatorName("RSI");
+    }
+    if (/watchlist|كل القائمة|المراقبة/i.test(raw)) {
+      setWatchlistWide(true);
+    }
+  };
 
   React.useEffect(() => {
     if (typeof window !== "undefined" && "Notification" in window) {
@@ -111,6 +145,9 @@ export const AlertsModal: React.FC = () => {
     const fallbackNum = condition === "scriptAlert" ? livePrice ?? 0 : Number.NaN;
     const num = value === "" ? fallbackNum : Number(value);
     if (!symbol.trim() || !Number.isFinite(num)) return;
+    const compoundList = extraRules
+      .map((r) => ({ condition: r.condition, value: Number(r.value) }))
+      .filter((r) => Number.isFinite(r.value));
     const alert: Omit<Alert, "id" | "createdAt" | "triggered"> = {
       symbol: symbol.trim().toUpperCase(),
       condition,
@@ -123,6 +160,15 @@ export const AlertsModal: React.FC = () => {
         condition === "indicatorCross" && selectedIndicatorName
           ? { indicatorName: selectedIndicatorName }
           : undefined,
+      rulesJson:
+        compoundList.length > 0
+          ? {
+              mode: compoundMode,
+              rules: [{ condition, value: num }, ...compoundList].slice(0, 4),
+            }
+          : undefined,
+      watchlistWide,
+      customMessage: customMessage.trim() || undefined,
       active: true,
     };
     if (editingId) {
@@ -136,6 +182,10 @@ export const AlertsModal: React.FC = () => {
     setCondition("priceAbove");
     setRepeat(false);
     setWebhookUrl("");
+    setWatchlistWide(false);
+    setCustomMessage("");
+    setExtraRules([]);
+    setNlInput("");
   };
 
   const handleEdit = (a: Alert) => {
@@ -146,6 +196,19 @@ export const AlertsModal: React.FC = () => {
     setWebhookUrl(a.webhookUrl ?? "");
     setSelectedDrawingId(a.drawingId ?? "");
     setSelectedScriptId(a.scriptId ?? "");
+    setWatchlistWide(Boolean(a.watchlistWide));
+    setCustomMessage(a.customMessage ?? "");
+    if (a.rulesJson?.rules && a.rulesJson.rules.length > 1) {
+      setCompoundMode(a.rulesJson.mode);
+      setExtraRules(
+        a.rulesJson.rules.slice(1, 4).map((r) => ({
+          condition: r.condition,
+          value: String(r.value),
+        }))
+      );
+    } else {
+      setExtraRules([]);
+    }
     setEditingId(a.id);
     setViewTab("alerts");
     setAlertsModalOpen(true);
@@ -199,29 +262,64 @@ export const AlertsModal: React.FC = () => {
                 {tx("لم يُسجّل تفعيل أي تنبيه بعد.", "No triggered alert history recorded yet.")}
               </div>
             ) : (
-              <div className="space-y-1.5">
-                {alertLogs.map((l) => (
-                  <div key={l.id} className="px-3 py-2 rounded border border-border bg-surface-2 flex items-center justify-between text-xs">
-                    <div>
-                      <div className="font-mono font-semibold text-text">
-                        {l.symbol} {l.triggerPrice ? `@ ${l.triggerPrice}` : ""}
+              <div className="space-y-2">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={clearAlertLogs}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-2 text-[11px] text-muted hover:text-down"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>{tx("مسح السجل بالكامل", "Clear All Logs")}</span>
+                  </button>
+                </div>
+                <div className="space-y-1.5">
+                  {alertLogs.map((l) => (
+                    <div key={l.id} className="px-3 py-2 rounded border border-border bg-surface-2 flex items-center justify-between text-xs">
+                      <div>
+                        <div className="font-mono font-semibold text-text">
+                          {l.symbol} {l.triggerPrice ? `@ ${l.triggerPrice}` : ""}
+                        </div>
+                        <div className="text-muted text-[11px]">{l.message}</div>
                       </div>
-                      <div className="text-muted text-[11px]">{l.message}</div>
+                      <div className="text-end font-mono text-[10px] text-muted space-y-0.5">
+                        <div>{new Date(l.triggeredAt).toLocaleString()}</div>
+                        {l.webhookStatus !== null && (
+                          <span className={`inline-block px-1.5 py-0.2 rounded ${l.webhookStatus >= 200 && l.webhookStatus < 300 ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>
+                            Webhook {l.webhookStatus}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <div className="text-end font-mono text-[10px] text-muted space-y-0.5">
-                      <div>{new Date(l.triggeredAt).toLocaleString()}</div>
-                      {l.webhookStatus !== null && (
-                        <span className={`inline-block px-1.5 py-0.2 rounded ${l.webhookStatus >= 200 && l.webhookStatus < 300 ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>
-                          Webhook {l.webhookStatus}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             )
           ) : (
             <>
+          <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-2/80 px-2.5 py-1.5 text-xs">
+            <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
+            <input
+              type="text"
+              value={nlInput}
+              onChange={(e) => setNlInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  applyNaturalLanguageHelper();
+                }
+              }}
+              placeholder={tx("مساعد سريع: مثلا \"BTCUSDT فوق 95k و RSI 70\"", "Quick helper: e.g. \"BTC above 95k and RSI 70\"")}
+              className="flex-1 min-w-0 bg-transparent text-text outline-none placeholder:text-muted"
+            />
+            <button
+              type="button"
+              onClick={applyNaturalLanguageHelper}
+              className="px-2 py-0.5 rounded bg-accent/15 text-accent text-[11px] font-medium hover:bg-accent/25"
+            >
+              {tx("تعبئة", "Parse")}
+            </button>
+          </div>
           <form onSubmit={handleSubmit} className="space-y-3">
             <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
               <div>
@@ -291,6 +389,87 @@ export const AlertsModal: React.FC = () => {
                   className="w-full py-1.5 ps-8 pe-2 rounded border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent font-mono"
                 />
               </div>
+              <input
+                type="text"
+                value={customMessage}
+                onChange={(e) => setCustomMessage(e.target.value)}
+                placeholder={tx("رسالة مخصصة: {{ticker}} عند {{close}}", "Template: {{ticker}} @ {{close}} ({{action}})")}
+                className="w-full py-1.5 px-2.5 rounded border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent font-mono"
+              />
+            </div>
+
+            {extraRules.length > 0 && (
+              <div className="rounded-lg border border-border bg-surface-2/60 p-2 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-muted">{tx("شروط مركّبة (حتى 4)", "Compound Conditions (up to 4)")}</span>
+                  <select
+                    value={compoundMode}
+                    onChange={(e) => setCompoundMode(e.target.value as "all" | "any")}
+                    className="rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-mono"
+                  >
+                    <option value="all">{tx("الكل (AND)", "Match ALL (AND)")}</option>
+                    <option value="any">{tx("أي شرط (OR)", "Match ANY (OR)")}</option>
+                  </select>
+                </div>
+                {extraRules.map((rule, rIdx) => (
+                  <div key={rIdx} className="flex items-center gap-2">
+                    <select
+                      value={rule.condition}
+                      onChange={(e) => {
+                        const c = e.target.value as AlertCondition;
+                        setExtraRules((prev) => prev.map((x, j) => (j === rIdx ? { ...x, condition: c } : x)));
+                      }}
+                      className="flex-1 rounded border border-border bg-surface px-2 py-1 text-xs"
+                    >
+                      {Object.entries(CONDITION_LABELS).map(([k, lbl]) => (
+                        <option key={k} value={k}>
+                          {lbl[locale]}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="number"
+                      step="any"
+                      value={rule.value}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setExtraRules((prev) => prev.map((x, j) => (j === rIdx ? { ...x, value: v } : x)));
+                      }}
+                      placeholder="Value"
+                      className="w-24 rounded border border-border bg-surface px-2 py-1 text-xs font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setExtraRules((prev) => prev.filter((_, j) => j !== rIdx))}
+                      className="text-muted hover:text-down px-1"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+              <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={watchlistWide}
+                  onChange={(e) => setWatchlistWide(e.target.checked)}
+                />
+                <span>{tx("تطبيق على كل قائمة المراقبة", "Apply Watchlist-wide")}</span>
+              </label>
+              {extraRules.length < 3 && (
+                <button
+                  type="button"
+                  onClick={() => setExtraRules((prev) => [...prev, { condition: "priceAbove", value: "" }])}
+                  className="inline-flex items-center gap-1 text-accent hover:underline"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{tx("إضافة شرط مركّب", "Add compound rule")}</span>
+                </button>
+              )}
+            </div>
               {condition === "drawingTouch" && (
                 <select
                   value={selectedDrawingId}
@@ -342,7 +521,6 @@ export const AlertsModal: React.FC = () => {
                   ))}
                 </select>
               )}
-            </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
                 <input

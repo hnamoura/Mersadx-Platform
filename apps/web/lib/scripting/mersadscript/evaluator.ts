@@ -52,10 +52,24 @@ export interface StrategyReport {
   equityCurve: number[];
 }
 
+export interface PaintBarResult {
+  bar: number;
+  time: number;
+  color: string;
+}
+
+export interface TableResult {
+  name: string;
+  value: string;
+  color: string;
+}
+
 export interface EvalResult {
   series: SeriesResult[];
   markers: MarkerResult[];
   alerts: AlertResult[];
+  paintBars?: PaintBarResult[];
+  tables?: TableResult[];
   logs?: string[];
   strategy?: StrategyReport;
 }
@@ -269,7 +283,7 @@ function change(values: (number | null)[], len = 1): (number | null)[] {
   );
 }
 
-function roc(values: (number | null)[], len = 12): (number | null)[] {
+function roc(values: (number | null)[], len = 9): (number | null)[] {
   const n = Math.max(1, Math.round(len));
   return values.map((v, i) => {
     const prev = i >= n ? values[i - n] : null;
@@ -319,7 +333,16 @@ const TA_FUNCS: Record<string, (...args: any[]) => any> = {
     return Math.max(Number(a ?? 0), Number(b ?? 0));
   },
   sqrt: (v: any) => (Array.isArray(v) ? v.map((x) => (x === null || x < 0 ? null : Math.sqrt(x))) : Math.sqrt(Math.max(0, Number(v ?? 0)))),
-  round: (v: any) => (Array.isArray(v) ? v.map((x) => (x === null ? null : Math.round(x))) : Math.round(Number(v ?? 0))),
+  round: (v: any, nd: any = 0) => {
+    const digits = Math.max(0, Math.min(8, Math.round(Number(nd ?? 0))));
+    const scale = 10 ** digits;
+    const fn = (n: number) => Math.round(n * scale) / scale;
+    return Array.isArray(v)
+      ? v.map((x) => (x === null || !Number.isFinite(x) ? null : fn(x)))
+      : Number.isFinite(Number(v ?? 0))
+        ? fn(Number(v ?? 0))
+        : 0;
+  },
   nz: (v: any, fallback: any = 0) => {
     const fb = Number(fallback ?? 0);
     return Array.isArray(v) ? v.map((x) => (x === null || x === undefined || Number.isNaN(x) ? fb : x)) : (v === null || v === undefined ? fb : v);
@@ -409,8 +432,23 @@ function evalExpr(expr: Expr, ctx: EvalCtx): string | number | boolean | (number
       const field = String(evalExpr(expr.args[1] ?? { kind: "literal", value: "close" }, ctx) ?? "close") as "open" | "high" | "low" | "close" | "volume";
       const src = ctx.otherCandles?.[rawSym];
       if (!src || src.length === 0) return ctx.candles.map(() => null);
-      return ctx.candles.map((c, idx) => {
-        const match = src.find((x) => x.time >= c.time) ?? src[Math.min(idx, src.length - 1)];
+      // Backward-only as-of lookup (never peeks at future bars)
+      const sorted = [...src].sort((a, b) => a.time - b.time);
+      return ctx.candles.map((c) => {
+        let lo = 0;
+        let hi = sorted.length - 1;
+        let best = -1;
+        while (lo <= hi) {
+          const mid = (lo + hi) >> 1;
+          if (sorted[mid].time <= c.time) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        if (best < 0) return null;
+        const match = sorted[best];
         return match ? (match[field] ?? match.close) : null;
       });
     }
@@ -553,6 +591,8 @@ export function evaluate(
   const series: SeriesResult[] = [];
   const markers: MarkerResult[] = [];
   const alerts: AlertResult[] = [];
+  const paintMap = new Map<number, string>();
+  const tables: TableResult[] = [];
   const tradeSignals: Array<{ bar: number; action: "buy" | "sell" | "close" }> = [];
 
   const executeStatements = (stmts: Statement[], activeMask?: boolean[]): any => {
@@ -570,6 +610,29 @@ export function evaluate(
             tradeSignals.push({ bar: i, action: stmt.action });
           }
         }
+        continue;
+      }
+      if (stmt.kind === "paint") {
+        const paintCol = resolveColor(stmt.color, ctx.colorIndex);
+        for (let i = 0; i < candles.length; i++) {
+          if (!activeMask || activeMask[i]) {
+            paintMap.set(i, paintCol);
+          }
+        }
+        continue;
+      }
+      if (stmt.kind === "table") {
+        const rawVal = evalExpr(stmt.expr, ctx);
+        const scalar = Array.isArray(rawVal) ? rawVal[rawVal.length - 1] : rawVal;
+        const formatted =
+          typeof scalar === "number" && Number.isFinite(scalar)
+            ? String(Number(scalar.toPrecision(6)))
+            : String(scalar ?? "--");
+        tables.push({
+          name: stmt.label,
+          value: formatted,
+          color: resolveColor(stmt.color, ctx.colorIndex),
+        });
         continue;
       }
       if (stmt.kind === "draw") {
@@ -769,5 +832,20 @@ export function evaluate(
     };
   }
 
-  return { series, markers, alerts, strategy };
+  const paintBars: PaintBarResult[] = Array.from(paintMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([barIdx, color]) => ({
+      bar: barIdx,
+      time: candles[barIdx]?.time ?? 0,
+      color,
+    }));
+
+  return {
+    series,
+    markers,
+    alerts,
+    ...(paintBars.length > 0 ? { paintBars } : {}),
+    ...(tables.length > 0 ? { tables } : {}),
+    strategy,
+  };
 }

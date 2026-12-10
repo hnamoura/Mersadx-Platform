@@ -1,4 +1,15 @@
 import type { KLineData } from "klinecharts";
+import { detectCandlePatterns } from "@/lib/candle-patterns";
+import {
+  computeFootprintSeries,
+  computePivotSeries,
+  computeTpoSeries,
+  type FootprintBarResult,
+  type OhlcBarInput,
+  type PivotPeriod,
+  type PivotType,
+  type TpoSessionRow,
+} from "@/lib/quant-indicators";
 
 let registered = false;
 
@@ -126,6 +137,52 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     series: "volume",
     calcParams: [5, 10, 20],
     figures: [],
+    createTooltipDataSource: ({ indicator, crosshair }) => {
+      const rows = (indicator.result ?? []) as Array<{
+        vol?: number;
+        up?: boolean;
+        ma1?: number;
+        ma2?: number;
+        ma3?: number;
+      }>;
+      const idx =
+        typeof crosshair.dataIndex === "number" && crosshair.dataIndex >= 0
+          ? crosshair.dataIndex
+          : rows.length - 1;
+      const r = rows[idx];
+      const fmtVol = (n?: number) => {
+        if (n === undefined || !Number.isFinite(n)) return "--";
+        if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+        if (n >= 1_000) return `${(n / 1_000).toFixed(2)}K`;
+        return n.toFixed(2);
+      };
+      if (!r) {
+        return { name: "VOL", calcParamsText: "(5, 10, 20)", features: [], legends: [] };
+      }
+      return {
+        name: "VOL",
+        calcParamsText: "(5, 10, 20)",
+        features: [],
+        legends: [
+          {
+            title: { text: "Vol: ", color: "#94a3b8" },
+            value: { text: fmtVol(r.vol), color: r.up ? "#22c55e" : "#ef4444" },
+          },
+          {
+            title: { text: "MA5: ", color: "#f59e0b" },
+            value: { text: fmtVol(r.ma1), color: "#f59e0b" },
+          },
+          {
+            title: { text: "MA10: ", color: "#3b82f6" },
+            value: { text: fmtVol(r.ma2), color: "#3b82f6" },
+          },
+          {
+            title: { text: "MA20: ", color: "#a855f7" },
+            value: { text: fmtVol(r.ma3), color: "#a855f7" },
+          },
+        ],
+      };
+    },
     calc: (dataList, indicator) => {
       const p1 = Math.max(1, Number(indicator.calcParams[0] ?? 5));
       const p2 = Math.max(1, Number(indicator.calcParams[1] ?? 10));
@@ -933,66 +990,21 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       { key: "s1", title: "S1: ", type: "line" },
       { key: "r2", title: "R2: ", type: "line" },
       { key: "s2", title: "S2: ", type: "line" },
+      { key: "r3", title: "R3: ", type: "line" },
+      { key: "s3", title: "S3: ", type: "line" },
+      { key: "r4", title: "R4: ", type: "line" },
+      { key: "s4", title: "S4: ", type: "line" },
+      { key: "r5", title: "R5: ", type: "line" },
+      { key: "s5", title: "S5: ", type: "line" },
     ],
     calc: (dataList, indicator) => {
-      const ext = indicator.extendData as { type?: string } | undefined;
-      const mode = ext?.type ?? "classic";
-      const computeLevels = (hi: number, lo: number, cl: number) => {
-        const range = hi - lo;
-        const p = mode === "woodie" ? (hi + lo + 2 * cl) / 4 : (hi + lo + cl) / 3;
-        if (mode === "fibonacci") {
-          return {
-            p,
-            r1: p + 0.382 * range,
-            s1: p - 0.382 * range,
-            r2: p + 0.618 * range,
-            s2: p - 0.618 * range,
-          };
-        }
-        if (mode === "camarilla") {
-          return {
-            p,
-            r1: cl + (range * 1.1) / 12,
-            s1: cl - (range * 1.1) / 12,
-            r2: cl + (range * 1.1) / 6,
-            s2: cl - (range * 1.1) / 6,
-          };
-        }
-        return {
-          p,
-          r1: 2 * p - lo,
-          s1: 2 * p - hi,
-          r2: p + range,
-          s2: p - range,
-        };
-      };
-
-      // Group bars by UTC calendar day for stable daily pivot levels when multi-day data exists
-      let curDay = "";
-      let dayHi = -Infinity;
-      let dayLo = Infinity;
-      let dayClose = 0;
-      let activeLevels: { p: number; r1: number; s1: number; r2: number; s2: number } | null = null;
-      return dataList.map((d, i) => {
-        const day = new Date(d.timestamp).toISOString().slice(0, 10);
-        if (day !== curDay) {
-          if (curDay) {
-            activeLevels = computeLevels(dayHi, dayLo, dayClose);
-          }
-          curDay = day;
-          dayHi = d.high;
-          dayLo = d.low;
-          dayClose = d.close;
-        } else {
-          dayHi = Math.max(dayHi, d.high);
-          dayLo = Math.min(dayLo, d.low);
-          dayClose = d.close;
-        }
-        if (activeLevels) return activeLevels;
-        if (i === 0) return {};
-        const prev = dataList[i - 1];
-        return computeLevels(prev.high, prev.low, prev.close);
-      });
+      const ext = indicator.extendData as
+        | { type?: string; period?: string; ny5pm?: boolean }
+        | undefined;
+      const mode = (ext?.type ?? "classic") as PivotType;
+      const period = (ext?.period ?? "1D") as PivotPeriod;
+      const ny5pm = Boolean(ext?.ny5pm);
+      return computePivotSeries(dataList, mode, period, ny5pm);
     },
   });
 
@@ -1383,7 +1395,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
 
   kc.registerIndicator({
     name: "MX_CANDLE_PATTERNS",
-    shortName: "CANDLE",
+    shortName: "CANDLE34",
     series: "price",
     calcParams: [],
     figures: [
@@ -1402,42 +1414,51 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         },
       },
     ],
-    calc: (dataList) =>
-      dataList.map((d, i) => {
-        const body = Math.abs(d.close - d.open);
-        const range = Math.max(1e-9, d.high - d.low);
-        const upperShadow = d.high - Math.max(d.open, d.close);
-        const lowerShadow = Math.min(d.open, d.close) - d.low;
-
-        const prev = i > 0 ? dataList[i - 1] : null;
-        const isBullEngulf =
-          prev !== null &&
-          d.close > d.open &&
-          prev.close < prev.open &&
-          d.close >= prev.open &&
-          d.open <= prev.close;
-        if (isBullEngulf) return { signal: d.low, tag: "BE", bull: true };
-
-        const isBearEngulf =
-          prev !== null &&
-          d.close < d.open &&
-          prev.close > prev.open &&
-          d.open >= prev.close &&
-          d.close <= prev.open;
-        if (isBearEngulf) return { signal: d.high, tag: "SE", bull: false };
-
-        const isHammer = lowerShadow > body * 2 && upperShadow <= Math.max(body * 0.6, range * 0.15) && body / range < 0.38;
-        if (isHammer) return { signal: d.low, tag: "H", bull: true };
-
-        const isShootingStar =
-          upperShadow > body * 2 && lowerShadow <= Math.max(body * 0.6, range * 0.15) && body / range < 0.38;
-        if (isShootingStar) return { signal: d.high, tag: "SS", bull: false };
-
-        const isDoji = body / range < 0.1;
-        if (isDoji) return { signal: d.high, tag: "D", bull: null };
-
-        return {};
-      }),
+    calc: (dataList, indicator) => {
+      const ext = indicator.extendData as { filter?: string; lang?: string } | undefined;
+      const filter = ext?.filter ?? "all";
+      const patterns = detectCandlePatterns(dataList);
+      return dataList.map((d, i) => {
+        const match = patterns[i];
+        if (!match) return {};
+        if (filter === "bullish" && match.bull !== true) return {};
+        if (filter === "bearish" && match.bull !== false) return {};
+        if (filter === "neutral" && match.bull !== null) return {};
+        return {
+          signal: match.bull === true ? d.low : d.high,
+          tag: match.code,
+          nameEn: match.nameEn,
+          nameAr: match.nameAr,
+          bull: match.bull,
+        };
+      });
+    },
+    createTooltipDataSource: ({ indicator, crosshair }) => {
+      const rows = (indicator.result ?? []) as Array<{
+        tag?: string;
+        nameEn?: string;
+        nameAr?: string;
+        bull?: boolean | null;
+      }>;
+      const ext = indicator.extendData as { lang?: string } | undefined;
+      const idx = crosshair.dataIndex ?? rows.length - 1;
+      const item = rows[idx];
+      if (!item?.tag) return { name: "CANDLE34", calcParamsText: "", legends: [], features: [] };
+      const label =
+        ext?.lang === "ar"
+          ? `${item.tag} · ${item.nameAr ?? item.nameEn ?? ""}`
+          : ext?.lang === "en"
+            ? `${item.tag} · ${item.nameEn ?? ""}`
+            : `${item.tag} · ${item.nameEn ?? ""} / ${item.nameAr ?? ""}`;
+      const color =
+        item.bull === true ? "#22c55e" : item.bull === false ? "#ef4444" : "#f59e0b";
+      return {
+        name: "CANDLE34",
+        calcParamsText: "",
+        legends: [{ title: "", value: { text: label, color } }],
+        features: [],
+      };
+    },
     draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
       const range = chart.getVisibleRange();
       const result = (indicator.result ?? []) as Array<{
@@ -1445,6 +1466,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         tag?: string;
         bull?: boolean | null;
       }>;
+      ctx.save();
       ctx.font = "bold 9px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
@@ -1460,6 +1482,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           item.bull === true ? "#22c55e" : item.bull === false ? "#ef4444" : "#f59e0b";
         ctx.fillText(item.tag, x, y);
       }
+      ctx.restore();
       return false;
     },
   });
@@ -1644,6 +1667,34 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         return row;
       });
     },
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const ext = indicator.extendData as
+        | { paintBars?: Array<{ time: number; color: string }> }
+        | undefined;
+      const paintList = ext?.paintBars;
+      if (!paintList?.length) return false;
+      const paintByTs = new Map<number, string>(paintList.map((p) => [p.time, p.color]));
+      const dataList = chart.getDataList();
+      const range = chart.getVisibleRange();
+      const from = Math.max(0, range.from);
+      const to = Math.min(dataList.length - 1, range.to);
+      const barStep = to > from ? Math.abs(xAxis.convertToPixel(from + 1) - xAxis.convertToPixel(from)) : 8;
+      const w = Math.max(2, Math.min(18, barStep * 0.7));
+      ctx.save();
+      for (let i = from; i <= to; i++) {
+        const bar = dataList[i];
+        const col = paintByTs.get(bar.timestamp);
+        if (!col) continue;
+        const x = xAxis.convertToPixel(i);
+        const yHi = yAxis.convertToPixel(bar.high);
+        const yLo = yAxis.convertToPixel(bar.low);
+        ctx.globalAlpha = 0.28;
+        ctx.fillStyle = col;
+        ctx.fillRect(x - w / 2, Math.min(yHi, yLo), w, Math.max(4, Math.abs(yLo - yHi)));
+      }
+      ctx.restore();
+      return false;
+    },
   });
 
   // Extended Chartavia 66+ Technical Studies Registry
@@ -1820,22 +1871,50 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "MX_TPO",
     shortName: "TPO",
     series: "price",
-    calcParams: [40],
+    calcParams: [24],
     figures: [
       { key: "vah", title: "VAH: ", type: "line" },
       { key: "poc", title: "POC: ", type: "line" },
       { key: "val", title: "VAL: ", type: "line" },
     ],
     calc: (dataList, indicator) => {
-      const lb = Math.max(10, Number(indicator.calcParams[0] ?? 40));
-      return dataList.map((_, i) => {
-        const win = dataList.slice(Math.max(0, i - lb + 1), i + 1);
-        const sorted = win.map((x) => x.close).sort((a, b) => a - b);
-        const val = sorted[Math.floor(sorted.length * 0.16)] ?? win[0].close;
-        const poc = sorted[Math.floor(sorted.length * 0.5)] ?? win[0].close;
-        const vah = sorted[Math.floor(sorted.length * 0.84)] ?? win[0].close;
-        return { vah, poc, val };
-      });
+      const bins = Math.max(8, Math.min(48, Number(indicator.calcParams[0] ?? 24)));
+      return computeTpoSeries(dataList, bins);
+    },
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as TpoSessionRow[];
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      const barStep = to > from ? Math.abs(xAxis.convertToPixel(from + 1) - xAxis.convertToPixel(from)) : 8;
+      if (barStep < 3) return false;
+
+      ctx.save();
+      ctx.font = "bold 8px ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      for (let i = from; i <= to; i++) {
+        const r = rows[i];
+        if (!r?.isSessionStart || !r.lettersByBin) continue;
+        const startX = xAxis.convertToPixel(i);
+        const yVah = yAxis.convertToPixel(r.vah);
+        const yVal = yAxis.convertToPixel(r.val);
+        ctx.fillStyle = "rgba(59, 130, 246, 0.08)";
+        ctx.fillRect(startX, Math.min(yVah, yVal), Math.max(24, barStep * 6), Math.abs(yVal - yVah));
+        if (barStep >= 5) {
+          for (const bin of r.lettersByBin) {
+            if (!bin.letters) continue;
+            const py = yAxis.convertToPixel(bin.priceMid);
+            ctx.fillStyle =
+              Math.abs(bin.priceMid - r.poc) < 1e-6
+                ? "#f59e0b"
+                : "rgba(148, 163, 184, 0.72)";
+            ctx.fillText(bin.letters.slice(0, 12), startX + 2, py);
+          }
+        }
+      }
+      ctx.restore();
+      return false;
     },
   });
 
@@ -2234,41 +2313,93 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "MX_FOOTPRINT",
     shortName: "FP",
     series: "normal",
-    calcParams: [5],
+    calcParams: [6, 3],
     figures: [
       { key: "buyVol", title: "Buy: ", type: "bar" },
       { key: "delta", title: "Delta: ", type: "line" },
     ],
-    calc: (dataList) =>
-      dataList.map((d) => {
-        const v = d.volume ?? 0;
-        const tbv =
-          typeof (d as { takerBuyBaseVolume?: unknown }).takerBuyBaseVolume === "number"
-            ? Number((d as { takerBuyBaseVolume?: number }).takerBuyBaseVolume)
-            : d.close >= d.open ? v * 0.62 : v * 0.38;
-        const sellV = Math.max(0, v - tbv);
-        return { buyVol: tbv, sellVol: sellV, delta: tbv - sellV };
-      }),
+    calc: (dataList, indicator) => {
+      const levels = Math.max(3, Math.min(12, Math.round(Number(indicator.calcParams[0] ?? 6))));
+      const ratio = Math.max(1.5, Number(indicator.calcParams[1] ?? 3));
+      const ext = indicator.extendData as { lowerTfBars?: OhlcBarInput[] } | undefined;
+      return computeFootprintSeries(dataList, levels, ratio, ext?.lowerTfBars);
+    },
     draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
       const range = chart.getVisibleRange();
-      const rows = (indicator.result ?? []) as Array<{ buyVol?: number; sellVol?: number; delta?: number }>;
+      const rows = (indicator.result ?? []) as FootprintBarResult[];
       const dataList = chart.getDataList();
-      const levels = Math.max(3, Math.min(12, Math.round(Number(indicator.calcParams[0] ?? 5))));
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      if (to < from) return false;
+      const barStepPx =
+        to > from
+          ? Math.abs(xAxis.convertToPixel(from + 1) - xAxis.convertToPixel(from))
+          : 12;
+      const isPricePane = indicator.paneId === "candle_pane";
+      const showNumericCells = barStepPx >= 42;
+
       ctx.save();
-      for (let i = Math.max(0, range.from); i <= Math.min(rows.length - 1, range.to); i++) {
+      const compactVol = (v: number) =>
+        v >= 1_000_000 ? `${(v / 1_000_000).toFixed(1)}M` : v >= 1_000 ? `${(v / 1_000).toFixed(1)}k` : v.toFixed(0);
+
+      for (let i = from; i <= to; i++) {
         const r = rows[i];
         const bar = dataList[i];
-        if (!r || !bar) continue;
+        if (!r || !bar || !r.buckets?.length) continue;
         const x = xAxis.convertToPixel(i);
-        const zeroY = yAxis.convertToPixel(0);
-        const topY = yAxis.convertToPixel(Math.max(r.buyVol ?? 0, r.delta ?? 0));
-        const h = Math.max(4, Math.abs(zeroY - topY));
-        const stepH = h / levels;
-        for (let lv = 0; lv < levels; lv++) {
-          const isUpper = lv < Math.ceil(levels * 0.6);
-          ctx.fillStyle = isUpper ? "rgba(34, 197, 94, 0.7)" : "rgba(239, 68, 68, 0.7)";
-          const w = isUpper ? Math.min(12, 4 + ((r.buyVol ?? 0) > (r.sellVol ?? 0) ? 6 : 2)) : 5;
-          ctx.fillRect(x - w / 2, topY + lv * stepH, w, Math.max(1.5, stepH - 1));
+        const topY = isPricePane
+          ? yAxis.convertToPixel(bar.high)
+          : yAxis.convertToPixel(Math.max(r.buyVol, Math.abs(r.delta), 1));
+        const bottomY = isPricePane ? yAxis.convertToPixel(bar.low) : yAxis.convertToPixel(0);
+        const totalH = Math.max(12, Math.abs(bottomY - topY));
+        const bucketCount = r.buckets.length;
+        const stepH = totalH / bucketCount;
+        const cellW = showNumericCells ? Math.max(36, Math.min(68, barStepPx - 4)) : Math.max(4, Math.min(18, barStepPx * 0.72));
+
+        for (let lv = 0; lv < bucketCount; lv++) {
+          const b = r.buckets[bucketCount - 1 - lv];
+          const py = Math.min(topY, bottomY) + lv * stepH;
+          const cellH = Math.max(2, stepH - 1);
+
+          if (!showNumericCells) {
+            ctx.fillStyle =
+              b.imbalance === "buy"
+                ? "rgba(34, 197, 94, 0.9)"
+                : b.imbalance === "sell"
+                  ? "rgba(239, 68, 68, 0.9)"
+                  : b.delta >= 0
+                    ? "rgba(34, 197, 94, 0.45)"
+                    : "rgba(239, 68, 68, 0.45)";
+            ctx.fillRect(x - cellW / 2, py, cellW, cellH);
+            if (b.isPoc) {
+              ctx.strokeStyle = "#f59e0b";
+              ctx.lineWidth = 1;
+              ctx.strokeRect(x - cellW / 2, py, cellW, cellH);
+            }
+          } else {
+            ctx.fillStyle =
+              b.imbalance === "buy"
+                ? "rgba(34, 197, 94, 0.34)"
+                : b.imbalance === "sell"
+                  ? "rgba(239, 68, 68, 0.34)"
+                  : "rgba(15, 23, 42, 0.55)";
+            ctx.fillRect(x - cellW / 2, py, cellW, cellH);
+            if (b.isPoc) {
+              ctx.strokeStyle = "#f59e0b";
+              ctx.lineWidth = 1.4;
+              ctx.strokeRect(x - cellW / 2, py, cellW, cellH);
+            }
+            if (stepH >= 10) {
+              ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
+              ctx.textBaseline = "middle";
+              ctx.textAlign = "right";
+              ctx.fillStyle = b.imbalance === "sell" ? "#fca5a5" : "#f87171";
+              ctx.fillText(compactVol(b.sellVol), x - 2, py + cellH / 2);
+              ctx.textAlign = "left";
+              ctx.fillStyle = b.imbalance === "buy" ? "#86efac" : "#4ade80";
+              ctx.fillText(compactVol(b.buyVol), x + 2, py + cellH / 2);
+            }
+          }
         }
       }
       ctx.restore();
@@ -2400,6 +2531,10 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ? overlay.extendData.trim()
           : "";
       const summary = `${diff >= 0 ? "+" : ""}${diff.toFixed(2)} (${pct.toFixed(2)}%)`;
+      const isLight =
+        typeof document !== "undefined" &&
+        document.documentElement.getAttribute("data-theme") === "light";
+      const badgeBg = isLight ? "rgba(255,255,255,0.92)" : "rgba(19,19,21,0.85)";
       return [
         {
           type: "rect",
@@ -2422,7 +2557,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             style: "fill",
             color,
             size: 11,
-            backgroundColor: "rgba(19,19,21,0.85)",
+            backgroundColor: badgeBg,
           },
         },
       ];
@@ -2458,6 +2593,10 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ? ((overlay.extendData as { label?: string }).label || "").trim()
           : "";
       const tagText = `${isLong ? "LONG" : "SHORT"} ${rr}:1`;
+      const isLight =
+        typeof document !== "undefined" &&
+        document.documentElement.getAttribute("data-theme") === "light";
+      const labelColor = isLight ? "#111113" : "#eaeaea";
       return [
         {
           type: "rect",
@@ -2498,7 +2637,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             y: entryY - 6,
             text: customLabel ? `${customLabel} · ${tagText}` : tagText,
           },
-          styles: { style: "fill", color: "#eaeaea", size: 11, backgroundColor: "transparent" },
+          styles: { style: "fill", color: labelColor, size: 11, backgroundColor: "transparent" },
         },
       ];
     },
@@ -2877,16 +3016,104 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       if (coordinates.length < 2) return [];
       if (coordinates.length < 3) return [{ type: "line", attrs: { coordinates }, styles: { color: "#f59e0b", size: 1.5, style: "dashed" } }];
       const [p0, p1, p2] = coordinates;
-      const color = (overlay.styles as any)?.line?.color || "#f59e0b";
+      const ext = (overlay.extendData ?? {}) as {
+        fibLevels?: Array<{ level: number; color?: string; dashed?: boolean; side?: "left" | "right" }>;
+      };
+      const baseColor = (overlay.styles as any)?.line?.color || "#f59e0b";
       const dy = p1.y - p0.y;
-      const ratios = [0, 0.382, 0.618, 1.0, 1.272, 1.618, 2.618];
+      const levels =
+        Array.isArray(ext.fibLevels) && ext.fibLevels.length > 0
+          ? ext.fibLevels
+          : [0, 0.382, 0.618, 1.0, 1.272, 1.618, 2.618].map((level) => ({
+              level,
+              color: baseColor,
+              dashed: false,
+              side: "left" as const,
+            }));
       const figs: any[] = [
-        { type: "line", attrs: { coordinates: [p0, p1, p2] }, styles: { color, size: 1, style: "dashed" } },
+        { type: "line", attrs: { coordinates: [p0, p1, p2] }, styles: { color: baseColor, size: 1, style: "dashed" } },
       ];
-      ratios.forEach((r) => {
-        const y = p2.y + dy * r;
-        figs.push({ type: "line", attrs: { coordinates: [{ x: p2.x, y }, { x: bounding.width, y }] }, styles: { color, size: 1 } });
-        figs.push({ type: "text", attrs: { x: p2.x + 6, y: y - 4, text: r.toFixed(3) }, styles: { style: "fill", color, size: 10, backgroundColor: "transparent" } });
+      levels.forEach((lv) => {
+        const y = p2.y + dy * lv.level;
+        const c = lv.color || baseColor;
+        const textRight = lv.side === "right";
+        figs.push({
+          type: "line",
+          attrs: { coordinates: [{ x: p2.x, y }, { x: bounding.width, y }] },
+          styles: {
+            color: c,
+            size: 1,
+            style: lv.dashed ? "dashed" : "solid",
+            dashedValue: [5, 3],
+          },
+        });
+        figs.push({
+          type: "text",
+          attrs: {
+            x: textRight ? Math.max(p2.x + 8, bounding.width - 12) : p2.x + 6,
+            y: y - 4,
+            text: lv.level.toFixed(3),
+            align: textRight ? "right" : "left",
+          },
+          styles: { style: "fill", color: c, size: 10, backgroundColor: "transparent" },
+        });
+      });
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxCustomFib",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p0, p1] = coordinates;
+      const ext = (overlay.extendData ?? {}) as {
+        fibLevels?: Array<{ level: number; color?: string; dashed?: boolean; side?: "left" | "right" }>;
+      };
+      const baseColor = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const levels =
+        Array.isArray(ext.fibLevels) && ext.fibLevels.length > 0
+          ? ext.fibLevels
+          : [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0].map((level) => ({
+              level,
+              color: baseColor,
+              dashed: false,
+              side: "left" as const,
+            }));
+      const minX = Math.min(p0.x, p1.x);
+      const maxX = Math.max(minX + 40, Math.min(bounding.width, Math.max(p0.x, p1.x)));
+      const dy = p0.y - p1.y;
+      const figs: any[] = [
+        { type: "line", attrs: { coordinates: [p0, p1] }, styles: { color: baseColor, size: 1, style: "dashed" } },
+      ];
+      levels.forEach((lv) => {
+        const y = p1.y + dy * lv.level;
+        const c = lv.color || baseColor;
+        const textRight = lv.side === "right";
+        figs.push({
+          type: "line",
+          attrs: { coordinates: [{ x: minX, y }, { x: maxX, y }] },
+          styles: {
+            color: c,
+            size: 1,
+            style: lv.dashed ? "dashed" : "solid",
+            dashedValue: [4, 4],
+          },
+        });
+        figs.push({
+          type: "text",
+          attrs: {
+            x: textRight ? maxX - 6 : minX + 6,
+            y: y - 4,
+            text: `${(lv.level * 100).toFixed(1)}%`,
+            align: textRight ? "right" : "left",
+          },
+          styles: { style: "fill", color: c, size: 10, backgroundColor: "transparent" },
+        });
       });
       return figs;
     },
@@ -3387,6 +3614,331 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       return figures;
     },
   });
+
+  kc.registerOverlay({
+    name: "mxAnchoredVwap",
+    totalStep: 2,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ chart, coordinates, overlay, xAxis, yAxis }) => {
+      if (coordinates.length < 1 || !chart || !xAxis || !yAxis) return [];
+      const dataList = chart.getDataList?.() ?? [];
+      const anchorTs = Number(overlay.points?.[0]?.timestamp ?? 0);
+      const color = (overlay.styles as any)?.line?.color || "#06b6d4";
+      if (!dataList.length || !anchorTs) {
+        return [
+          {
+            type: "circle",
+            attrs: { x: coordinates[0].x, y: coordinates[0].y, r: 5 },
+            styles: { style: "fill", color },
+          },
+        ];
+      }
+      let startIdx = dataList.findIndex((b) => b.timestamp >= anchorTs);
+      if (startIdx < 0) startIdx = dataList.length - 1;
+      const mainLine: Array<{ x: number; y: number }> = [];
+      const upper1: Array<{ x: number; y: number }> = [];
+      const lower1: Array<{ x: number; y: number }> = [];
+      let sumPv = 0;
+      let sumPv2 = 0;
+      let sumV = 0;
+      for (let i = startIdx; i < dataList.length; i++) {
+        const b = dataList[i];
+        const tp = (b.high + b.low + b.close) / 3;
+        const v = Math.max(1e-6, b.volume ?? 1);
+        sumPv += tp * v;
+        sumPv2 += tp * tp * v;
+        sumV += v;
+        const vwap = sumPv / sumV;
+        const variance = Math.max(0, sumPv2 / sumV - vwap * vwap);
+        const std = Math.sqrt(variance);
+        const x = xAxis.convertToPixel(i);
+        mainLine.push({ x, y: yAxis.convertToPixel(vwap) });
+        upper1.push({ x, y: yAxis.convertToPixel(vwap + std) });
+        lower1.push({ x, y: yAxis.convertToPixel(vwap - std) });
+      }
+      const figs: any[] = [
+        { type: "circle", attrs: { x: coordinates[0].x, y: coordinates[0].y, r: 4 }, styles: { style: "fill", color } },
+      ];
+      if (mainLine.length >= 2) {
+        figs.push({ type: "line", attrs: { coordinates: mainLine }, styles: { color, size: 1.8 } });
+        figs.push({ type: "line", attrs: { coordinates: upper1 }, styles: { color: `${color}88`, size: 1, style: "dashed" } });
+        figs.push({ type: "line", attrs: { coordinates: lower1 }, styles: { color: `${color}88`, size: 1, style: "dashed" } });
+      }
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxFixedVp",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ chart, coordinates, overlay, xAxis, yAxis }) => {
+      if (coordinates.length < 2 || !chart || !xAxis || !yAxis) return [];
+      const dataList = chart.getDataList?.() ?? [];
+      const tsA = Math.min(Number(overlay.points?.[0]?.timestamp ?? 0), Number(overlay.points?.[1]?.timestamp ?? 0));
+      const tsB = Math.max(Number(overlay.points?.[0]?.timestamp ?? 0), Number(overlay.points?.[1]?.timestamp ?? 0));
+      const slice = dataList.filter((b) => b.timestamp >= tsA && b.timestamp <= tsB);
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const minX = Math.min(coordinates[0].x, coordinates[1].x);
+      const maxX = Math.max(coordinates[0].x, coordinates[1].x);
+      if (slice.length === 0) {
+        return [
+          {
+            type: "rect",
+            attrs: {
+              x: minX,
+              y: Math.min(coordinates[0].y, coordinates[1].y),
+              width: Math.max(4, maxX - minX),
+              height: Math.max(4, Math.abs(coordinates[1].y - coordinates[0].y)),
+            },
+            styles: { style: "stroke", borderColor: color, borderSize: 1 },
+          },
+        ];
+      }
+      const lo = Math.min(...slice.map((b) => b.low));
+      const hi = Math.max(...slice.map((b) => b.high));
+      const bins = 20;
+      const step = Math.max(1e-9, (hi - lo) / bins);
+      const vols = new Array<number>(bins).fill(0);
+      for (const b of slice) {
+        const idx = Math.max(0, Math.min(bins - 1, Math.floor((b.close - lo) / step)));
+        vols[idx] += Math.max(1, b.volume ?? 1);
+      }
+      const maxVol = Math.max(...vols, 1);
+      let pocIdx = 0;
+      for (let i = 1; i < bins; i++) {
+        if (vols[i] > vols[pocIdx]) pocIdx = i;
+      }
+      const maxBarW = Math.max(24, (maxX - minX) * 0.55);
+      const figs: any[] = [];
+      for (let i = 0; i < bins; i++) {
+        const yTop = yAxis.convertToPixel(lo + (i + 1) * step);
+        const yBot = yAxis.convertToPixel(lo + i * step);
+        const barH = Math.max(2, Math.abs(yBot - yTop) - 1);
+        const barW = (vols[i] / maxVol) * maxBarW;
+        const isPoc = i === pocIdx;
+        figs.push({
+          type: "rect",
+          attrs: { x: minX, y: Math.min(yTop, yBot), width: Math.max(2, barW), height: barH },
+          styles: {
+            style: "fill",
+            color: isPoc ? "rgba(245, 158, 11, 0.78)" : `${color}48`,
+          },
+        });
+      }
+      const pocY = yAxis.convertToPixel(lo + (pocIdx + 0.5) * step);
+      figs.push({
+        type: "line",
+        attrs: { coordinates: [{ x: minX, y: pocY }, { x: maxX, y: pocY }] },
+        styles: { color: "#f59e0b", size: 1.4, style: "dashed" },
+      });
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxGannStar",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [c, edge] = coordinates;
+      const r = Math.max(24, Math.hypot(edge.x - c.x, edge.y - c.y));
+      const color = (overlay.styles as any)?.line?.color || "#f59e0b";
+      const figs: any[] = [
+        { type: "circle", attrs: { x: c.x, y: c.y, r }, styles: { style: "stroke", borderColor: `${color}66`, borderSize: 1 } },
+      ];
+      for (let k = 0; k < 8; k++) {
+        const ang = (k * Math.PI) / 4;
+        figs.push({
+          type: "line",
+          attrs: { coordinates: [c, { x: c.x + Math.cos(ang) * r, y: c.y + Math.sin(ang) * r }] },
+          styles: { color, size: k % 2 === 0 ? 1.3 : 1, style: k % 2 === 0 ? "solid" : "dashed" },
+        });
+      }
+      const d = r * 0.7071;
+      figs.push({
+        type: "polygon",
+        attrs: {
+          coordinates: [
+            { x: c.x, y: c.y - r },
+            { x: c.x + d, y: c.y },
+            { x: c.x, y: c.y + r },
+            { x: c.x - d, y: c.y },
+          ],
+        },
+        styles: { style: "stroke", borderColor: `${color}99`, borderSize: 1 },
+      });
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxPolyline",
+    totalStep: 6,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const size = (overlay.styles as any)?.line?.size || 1.8;
+      return [{ type: "line", attrs: { coordinates }, styles: { color, size } }];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxRotatedRect",
+    totalStep: 4,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      if (coordinates.length < 3) {
+        return [{ type: "line", attrs: { coordinates }, styles: { color, size: 1.5 } }];
+      }
+      const [p0, p1, p2] = coordinates;
+      const vx = p1.x - p0.x;
+      const vy = p1.y - p0.y;
+      const len = Math.max(1e-6, Math.hypot(vx, vy));
+      const nx = -vy / len;
+      const ny = vx / len;
+      const proj = (p2.x - p0.x) * nx + (p2.y - p0.y) * ny;
+      const ox = nx * proj;
+      const oy = ny * proj;
+      return [
+        {
+          type: "polygon",
+          attrs: {
+            coordinates: [
+              p0,
+              p1,
+              { x: p1.x + ox, y: p1.y + oy },
+              { x: p0.x + ox, y: p0.y + oy },
+            ],
+          },
+          styles: { style: "stroke_fill", color: `${color}22`, borderColor: color, borderSize: 1.5 },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxPin",
+    totalStep: 2,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const { x, y } = coordinates[0];
+      const color = (overlay.styles as any)?.line?.color || "#ef4444";
+      const label = typeof overlay.extendData === "string" && overlay.extendData.trim() ? overlay.extendData.trim() : "📍";
+      return [
+        { type: "line", attrs: { coordinates: [{ x, y }, { x, y: y - 16 }] }, styles: { color, size: 1.6 } },
+        { type: "circle", attrs: { x, y: y - 20, r: 6 }, styles: { style: "fill", color } },
+        ...(label !== "📍"
+          ? [
+              {
+                type: "text",
+                attrs: { x: x + 10, y: y - 20, text: label, align: "left", baseline: "middle" },
+                styles: { style: "fill", color: "#ffffff", size: 10, backgroundColor: color, paddingLeft: 5, paddingRight: 5, paddingTop: 2, paddingBottom: 2, borderRadius: 4 },
+              },
+            ]
+          : []),
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxEmoji",
+    totalStep: 2,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const { x, y } = coordinates[0];
+      const text = typeof overlay.extendData === "string" && overlay.extendData.trim() ? overlay.extendData.trim() : "🔥";
+      return [
+        {
+          type: "text",
+          attrs: { x, y, text, align: "center", baseline: "middle" },
+          styles: { style: "fill", color: "#ffffff", size: 18, backgroundColor: "transparent" },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxTableNote",
+    totalStep: 2,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const { x, y } = coordinates[0];
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const raw =
+        typeof overlay.extendData === "string" && overlay.extendData.trim()
+          ? overlay.extendData.trim()
+          : "Setup | Bullish\nR:R | 1:3";
+      const rows = raw.split(/\r?\n/).slice(0, 5);
+      const w = 136;
+      const rowH = 18;
+      const figs: any[] = [
+        {
+          type: "rect",
+          attrs: { x, y, width: w, height: rows.length * rowH + 6 },
+          styles: { style: "stroke_fill", color: "rgba(15, 23, 42, 0.9)", borderColor: color, borderSize: 1.2 },
+        },
+      ];
+      rows.forEach((r, idx) => {
+        figs.push({
+          type: "text",
+          attrs: { x: x + 8, y: y + 12 + idx * rowH, text: r.slice(0, 22), align: "left", baseline: "middle" },
+          styles: { style: "fill", color: "#f8fafc", size: 10, backgroundColor: "transparent" },
+        });
+      });
+      return figs;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxImage",
+    totalStep: 2,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const { x, y } = coordinates[0];
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const raw = typeof overlay.extendData === "string" && overlay.extendData.trim() ? overlay.extendData.trim() : "Chart Snapshot";
+      const caption = raw.replace(/^https?:\/\/.*\//, "").slice(0, 22) || "Image Overlay";
+      return [
+        {
+          type: "rect",
+          attrs: { x, y, width: 140, height: 34 },
+          styles: { style: "stroke_fill", color: "rgba(15, 23, 42, 0.85)", borderColor: color, borderSize: 1.5 },
+        },
+        {
+          type: "text",
+          attrs: { x: x + 70, y: y + 17, text: `🖼 ${caption}`, align: "center", baseline: "middle" },
+          styles: { style: "fill", color: "#e2e8f0", size: 10, backgroundColor: "transparent" },
+        },
+      ];
+    },
+  });
 }
 
 export function resolveIndicatorRegistration(defId: string): {
@@ -3476,6 +4028,15 @@ export function resolveCalcParams(
     const period = Math.max(5, Number(paramsMap?.period ?? rawNumericParams[0] ?? 50));
     const bins = Math.max(6, Math.min(120, Number(paramsMap?.bins ?? rawNumericParams[1] ?? 24)));
     return [period, bins];
+  }
+  if (defId === "footprint") {
+    const levels = Math.max(3, Math.min(12, Number(paramsMap?.levels ?? rawNumericParams[0] ?? 6)));
+    const ratio = Math.max(1.5, Math.min(10, Number(paramsMap?.imbalanceRatio ?? rawNumericParams[1] ?? 3)));
+    return [levels, ratio];
+  }
+  if (defId === "tpo-profile") {
+    const bins = Math.max(8, Math.min(48, Number(paramsMap?.bins ?? rawNumericParams[0] ?? 24)));
+    return [bins];
   }
   return rawNumericParams;
 }

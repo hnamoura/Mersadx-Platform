@@ -323,7 +323,7 @@ export interface WhatIfCell {
 export function runWhatIfGrid(closedOrders: PaperOrder[]): WhatIfCell[] {
   const closed = closedOrders.filter((o) => o.status === "closed" && typeof o.realizedPnl === "number");
   const slMults = [0.75, 1.0, 1.25];
-  const tpMults = [1.0, 1.5, 2.0, 3.0];
+  const tpMults = [1.0, 1.5, 2.0, 3.0, 4.0, 5.0];
   const cells: WhatIfCell[] = [];
   for (const slMult of slMults) {
     for (const tpMult of tpMults) {

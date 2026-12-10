@@ -9,15 +9,83 @@ import { useLocale } from "@/lib/locale";
 import { getSupabaseClient, type Script } from "@/lib/supabase";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { CURATED_STORE_ITEMS, type StoreListing } from "@/lib/store-catalog";
+import { parse } from "@/lib/scripting/mersadscript/parser";
+import { evaluate } from "@/lib/scripting/mersadscript/evaluator";
 import { useToast } from "@/lib/toast";
 import { Store as StoreIcon, CheckCircle2, Star, ArrowUpRight, User, Lock } from "lucide-react";
 
+const SAMPLE_PREVIEW_BARS = Array.from({ length: 32 }, (_, i) => {
+  const base = 100 + Math.sin(i * 0.35) * 6 + i * 0.45;
+  return { time: (i + 1) * 3600_000, open: base - 0.5, high: base + 1.2, low: base - 1.2, close: base, volume: 1000 + i * 20 };
+});
+
+function buildListingPreview(item: StoreListing): { mainPts: string; subPts: string } {
+  if (!item.isPrivateRuntime && item.language === "mersadscript" && item.source.trim()) {
+    try {
+      const res = evaluate(parse(item.source), SAMPLE_PREVIEW_BARS);
+      const vals = res.series[0]?.values.filter((v): v is number => typeof v === "number" && Number.isFinite(v)) ?? [];
+      if (vals.length >= 4) {
+        const mn = Math.min(...vals);
+        const mx = Math.max(...vals, mn + 1e-6);
+        const toPts = (arr: number[]) =>
+          arr
+            .map((v, idx) => `${((idx / (arr.length - 1)) * 272 + 4).toFixed(1)},${(46 - ((v - mn) / (mx - mn)) * 38).toFixed(1)}`)
+            .join(" ");
+        const subVals = res.series[1]?.values.filter((v): v is number => typeof v === "number" && Number.isFinite(v)) ?? [];
+        return {
+          mainPts: toPts(vals.slice(-24)),
+          subPts: subVals.length >= 4 ? toPts(subVals.slice(-24)) : "4,44 276,22",
+        };
+      }
+    } catch {
+      // fallback cleanly to deterministic slug preview
+    }
+  }
+  let h = 7;
+  for (let i = 0; i < item.slug.length; i++) h = (h * 33 + item.slug.charCodeAt(i)) >>> 0;
+  const pts = Array.from({ length: 9 }, (_, i) => {
+    const x = 4 + i * 34;
+    const y = 10 + ((h + i * 19 + ((i % 2) * 11)) % 34);
+    return `${x},${y}`;
+  }).join(" ");
+  return { mainPts: pts, subPts: "4,46 90,46 140,28 276,28" };
+}
+
 export default function StorePage() {
   const { tx } = useLocale();
-  const { addCustomScriptToChart, profile } = useChartStore();
+  const { addCustomScriptToChart, profile, activeIndicators, drawings, alerts, paperOrders, customScripts } = useChartStore();
   const { add: addToast } = useToast();
-  const [filterKind, setFilterKind] = React.useState<"all" | "indicator" | "strategy">("all");
+  const [filterKind, setFilterKind] = React.useState<"all" | "indicator" | "strategy" | "tool">("all");
   const [communityItems, setCommunityItems] = React.useState<StoreListing[]>([]);
+  const [predictions, setPredictions] = React.useState<
+    Array<{
+      id: string;
+      author_name: string;
+      symbol: string;
+      timeframe: string;
+      direction: "long" | "short";
+      entry_price: number;
+      stop_price: number;
+      target_price: number;
+      status: string;
+      pnl_pct?: number | null;
+      notes?: string | null;
+    }>
+  >([]);
+  const [predSym, setPredSym] = React.useState("BTCUSDT");
+  const [predDir, setPredDir] = React.useState<"long" | "short">("long");
+  const [predEntry, setPredEntry] = React.useState("95000");
+  const [predStop, setPredStop] = React.useState("92500");
+  const [predTarget, setPredTarget] = React.useState("102000");
+  const [completedChecklist, setCompletedChecklist] = React.useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem("mersadx:firstWeek");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
   const [claimedSlugs, setClaimedSlugs] = React.useState<string[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -100,7 +168,16 @@ export default function StorePage() {
 
   React.useEffect(() => {
     const sb = getSupabaseClient();
-    if (!sb || !profile) return;
+    if (!sb) return;
+    void sb
+      .from("analyst_predictions")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(12)
+      .then(({ data }) => {
+        if (Array.isArray(data)) setPredictions(data as any);
+      });
+    if (!profile) return;
     void sb
       .from("store_claims")
       .select("listing_slug")
@@ -112,7 +189,41 @@ export default function StorePage() {
           localStorage.setItem("mersadx:storeClaims", JSON.stringify(list));
         }
       });
+    void sb
+      .from("first_week_progress")
+      .select("completed_steps")
+      .eq("user_id", profile.id)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (data && Array.isArray((data as any).completed_steps)) {
+          setCompletedChecklist((data as any).completed_steps);
+        }
+      });
   }, [profile]);
+
+  const onboardingSteps = [
+    { id: "ind", ar: "إضافة أول مؤشر فني للشارت", en: "Add 1st technical indicator", done: activeIndicators.length > 0 || completedChecklist.includes("ind") },
+    { id: "draw", ar: "رسم خط اتجاه أو فيبوناتشي", en: "Draw 1st trendline or Fib", done: drawings.length > 0 || completedChecklist.includes("draw") },
+    { id: "alert", ar: "ضبط تنبيه سعري أو تيليجرام", en: "Configure 1st price/Telegram alert", done: alerts.length > 0 || completedChecklist.includes("alert") },
+    { id: "paper", ar: "فتح أول صفقة تجريبية", en: "Execute 1st paper trade", done: paperOrders.length > 0 || completedChecklist.includes("paper") },
+    { id: "via", ar: "تفعيل سكربت من المتجر أو محرر Via", en: "Claim/Run 1st Via Script", done: customScripts.length > 0 || claimedSlugs.length > 0 || completedChecklist.includes("via") },
+  ];
+
+  const toggleOnboardingStep = (stepId: string) => {
+    const next = completedChecklist.includes(stepId)
+      ? completedChecklist.filter((x) => x !== stepId)
+      : [...completedChecklist, stepId];
+    setCompletedChecklist(next);
+    try {
+      localStorage.setItem("mersadx:firstWeek", JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    const sb = getSupabaseClient();
+    if (sb && profile) {
+      void sb.from("first_week_progress").upsert({ user_id: profile.id, completed_steps: next });
+    }
+  };
 
   const handleClaim = (item: StoreListing) => {
     const next = Array.from(new Set([...claimedSlugs, item.slug]));
@@ -159,7 +270,7 @@ export default function StorePage() {
   };
 
   const allItems = [...CURATED_STORE_ITEMS, ...communityItems];
-  const visible = allItems.filter((it) => filterKind === "all" || it.kind === filterKind);
+  const visible = allItems.filter((it) => filterKind === "all" || it.kind === (filterKind as string));
 
   return (
     <div className="min-h-screen bg-surface text-text flex flex-col">
@@ -184,6 +295,7 @@ export default function StorePage() {
                 { id: "all", ar: "الكل", en: "All" },
                 { id: "indicator", ar: "المؤشرات", en: "Indicators" },
                 { id: "strategy", ar: "الاستراتيجيات", en: "Experts" },
+                { id: "tool", ar: "أدوات ڤيا", en: "Tools" },
               ] as const
             ).map((f) => (
               <button
@@ -209,7 +321,11 @@ export default function StorePage() {
                   <div className="flex items-center justify-between text-xs gap-2">
                     <div className="flex items-center gap-1.5">
                       <span className="px-2 py-0.5 rounded bg-accent/15 text-accent font-mono uppercase">
-                        {item.kind === "strategy" ? tx("استراتيجية", "Expert") : tx("مؤشر", "Indicator")}
+                        {item.kind === "strategy"
+                          ? tx("استراتيجية", "Expert")
+                          : (item.kind as string) === "tool"
+                            ? tx("أداة ڤيا", "Via Tool")
+                            : tx("مؤشر", "Indicator")}
                       </span>
                       {item.isPrivateRuntime && (
                         <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px]">
@@ -222,23 +338,28 @@ export default function StorePage() {
                   </div>
                   <h2 className="text-lg font-bold text-text">{tx(item.titleAr, item.titleEn)}</h2>
                   <p className="text-xs text-muted leading-relaxed">{tx(item.descAr, item.descEn)}</p>
-                  <div className="h-20 rounded-lg border border-border bg-surface flex items-center justify-center px-3">
-                    <svg viewBox="0 0 280 54" className="w-full h-12">
-                      <polyline
-                        fill="none"
-                        stroke="#7c3aed"
-                        strokeWidth="2"
-                        points="4,42 35,34 70,38 110,18 150,24 190,10 230,16 276,8"
-                      />
-                      <polyline
-                        fill="none"
-                        stroke="#22c55e"
-                        strokeWidth="1.2"
-                        strokeDasharray="4 3"
-                        points="4,46 90,46 140,28 276,28"
-                      />
-                    </svg>
-                  </div>
+                  {(() => {
+                    const prev = buildListingPreview(item);
+                    return (
+                      <div className="h-20 rounded-lg border border-border bg-surface flex items-center justify-center px-3">
+                        <svg viewBox="0 0 280 54" className="w-full h-12">
+                          <polyline
+                            fill="none"
+                            stroke="#7c3aed"
+                            strokeWidth="2"
+                            points={prev.mainPts}
+                          />
+                          <polyline
+                            fill="none"
+                            stroke="#22c55e"
+                            strokeWidth="1.2"
+                            strokeDasharray="4 3"
+                            points={prev.subPts}
+                          />
+                        </svg>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="flex items-center justify-between pt-2 border-t border-border/60 text-xs gap-2 flex-wrap">
@@ -294,6 +415,125 @@ export default function StorePage() {
             );
           })}
         </div>
+
+        {/* First-Week Onboarding Checklist */}
+        <section className="rounded-2xl liquid-card p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-text">
+                {tx("دليل الأسبوع الأول الاحترافي", "First-Week Trader Onboarding Checklist")}
+              </h2>
+              <p className="text-xs text-muted">
+                {tx("أكمل الخطوات الخمس لإتقان بيئة MersadX بالكامل.", "Complete these 5 milestones to master your MersadX desk.")}
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-accent/15 text-accent font-mono text-xs font-semibold">
+              {onboardingSteps.filter((s) => s.done).length}/5
+            </span>
+          </div>
+          <div className="grid sm:grid-cols-5 gap-2 text-xs">
+            {onboardingSteps.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => toggleOnboardingStep(st.id)}
+                className={`p-2.5 rounded-xl border text-start transition-colors flex items-start gap-2 ${
+                  st.done
+                    ? "border-up/50 bg-up/10 text-text"
+                    : "border-border bg-surface hover:border-accent/50 text-muted"
+                }`}
+              >
+                <CheckCircle2 className={`w-4 h-4 shrink-0 mt-0.5 ${st.done ? "text-up" : "text-muted/40"}`} />
+                <span className="leading-snug">{tx(st.ar, st.en)}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+
+        {/* Verified Analyst Predictions Ledger */}
+        <section className="rounded-2xl liquid-card p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-text">
+                {tx("سجل توقعات المحللين الموثق", "Verified Analyst Predictions Ledger")}
+              </h2>
+              <p className="text-xs text-muted">
+                {tx("توثيق غير قابل للتعديل لإعدادات الدخول والوقف والأهداف.", "Immutable R:R predictions tracked transparently by entry, stop, and target.")}
+              </p>
+            </div>
+            {profile && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const entryP = Number(predEntry);
+                  const stopP = Number(predStop);
+                  const targetP = Number(predTarget);
+                  if (!predSym.trim() || !Number.isFinite(entryP) || entryP <= 0) return;
+                  const row = {
+                    id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `pred-${Date.now()}`,
+                    user_id: profile.id,
+                    author_name: profile.display_name || profile.username || "Analyst",
+                    symbol: predSym.trim().toUpperCase(),
+                    timeframe: "4h",
+                    direction: predDir,
+                    entry_price: entryP,
+                    stop_price: stopP,
+                    target_price: targetP,
+                    status: "open",
+                  };
+                  setPredictions((prev) => [row, ...prev]);
+                  const sb = getSupabaseClient();
+                  if (sb) {
+                    await sb.from("analyst_predictions").insert(row);
+                  }
+                  addToast({ title: tx("تم نشر التوقع الموثق", "Prediction Logged"), type: "success" });
+                }}
+                className="flex flex-wrap items-center gap-1.5 text-xs"
+              >
+                <input value={predSym} onChange={(e) => setPredSym(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" aria-label="Prediction symbol" />
+                <select value={predDir} onChange={(e) => setPredDir(e.target.value as "long" | "short")} className="rounded border border-border bg-surface px-1.5 py-1 font-mono">
+                  <option value="long">LONG</option>
+                  <option value="short">SHORT</option>
+                </select>
+                <input type="number" step="any" value={predEntry} onChange={(e) => setPredEntry(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title="Entry" />
+                <input type="number" step="any" value={predStop} onChange={(e) => setPredStop(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title="Stop" />
+                <input type="number" step="any" value={predTarget} onChange={(e) => setPredTarget(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title="Target" />
+                <button type="submit" className="px-2.5 py-1 rounded bg-accent text-white font-semibold">
+                  {tx("نشر التوقع", "Publish Call")}
+                </button>
+              </form>
+            )}
+          </div>
+
+          {predictions.length === 0 ? (
+            <div className="text-xs text-muted py-4 text-center">
+              {tx("لا توجد توقعات مسجلة حالياً — سجل دخولك لنشر أول توصية موثقة.", "No verified calls logged yet — sign in to publish your first tracked setup.")}
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs font-mono">
+              {predictions.map((p) => {
+                const rr = Math.abs(p.target_price - p.entry_price) / Math.max(1e-9, Math.abs(p.entry_price - p.stop_price));
+                return (
+                  <div key={p.id} className="p-3 rounded-xl border border-border bg-surface space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-text">{p.symbol} · {p.timeframe}</span>
+                      <span className={p.direction === "long" ? "text-up font-bold" : "text-down font-bold"}>
+                        {p.direction.toUpperCase()} ({rr.toFixed(1)}R)
+                      </span>
+                    </div>
+                    <div className="text-muted text-[11px]">
+                      E: {p.entry_price} · SL: {p.stop_price} · TP: {p.target_price}
+                    </div>
+                    <div className="flex items-center justify-between pt-1 text-[10px]">
+                      <span className="text-muted font-sans">{p.author_name}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-surface-2 uppercase text-accent">{p.status}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </main>
       <MobileNav />
     </div>

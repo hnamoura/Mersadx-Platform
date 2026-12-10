@@ -61,14 +61,14 @@ function ToastContainer() {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border shadow-lg text-sm min-w-[300px] ${
+          className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border shadow-lg text-sm min-w-[300px] bg-surface/95 backdrop-blur-md text-text ${
             t.type === "success"
-              ? "border-green-500 bg-green-900/90 text-green-50"
+              ? "border-up/60 [&>div:first-child]:text-up"
               : t.type === "warning"
-                ? "border-amber-500 bg-amber-900/90 text-amber-50"
+                ? "border-amber-500/60 [&>div:first-child]:text-amber-500"
                 : t.type === "error"
-                  ? "border-red-500 bg-red-900/90 text-red-50"
-                  : "border-blue-500 bg-blue-900/90 text-blue-50"
+                  ? "border-down/60 [&>div:first-child]:text-down"
+                  : "border-accent/60 [&>div:first-child]:text-accent"
           }`}
         >
           <div className="w-5 h-5 shrink-0">
@@ -83,7 +83,7 @@ function ToastContainer() {
           </div>
           <button
             onClick={() => remove(t.id)}
-            className="ms-2 w-5 h-5 rounded hover:bg-white/20 flex items-center justify-center text-current shrink-0"
+            className="ms-2 w-5 h-5 rounded hover:bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
             aria-label="Dismiss"
           >
             <X className="w-3 h-3" />

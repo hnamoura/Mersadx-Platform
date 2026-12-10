@@ -75,6 +75,7 @@ export default function AIPage() {
     aiHistory,
     refreshAIHistory,
     refreshProfile,
+    placePaperOrder,
   } = useChartStore();
   const { locale, setLocale, tx } = useLocale();
   const { add } = useToast();
@@ -99,6 +100,41 @@ export default function AIPage() {
   const [dragStartIdx, setDragStartIdx] = React.useState<number | null>(null);
   const [selectedRange, setSelectedRange] = React.useState<[number, number] | null>(null);
   const [scanSweeping, setScanSweeping] = React.useState(false);
+  const [copilotInput, setCopilotInput] = React.useState("");
+  const [copilotSetup, setCopilotSetup] = React.useState<{
+    symbol: string;
+    side: "buy" | "sell";
+    entry: number;
+    stop: number;
+    target: number;
+    thesis: string;
+  } | null>(null);
+
+  const runCopilotPlan = (queryText: string) => {
+    const q = queryText.trim();
+    if (!q || demoCandles.length < 15) return;
+    const isShort = /\b(short|sell|bear|bearish)\b|بيع|هبوط|شورت/i.test(q);
+    const last = demoCandles[demoCandles.length - 1];
+    const recentLo = Math.min(...demoCandles.slice(-20).map((b) => b.low));
+    const recentHi = Math.max(...demoCandles.slice(-20).map((b) => b.high));
+    const atrApprox = Math.max(last.close * 0.008, (recentHi - recentLo) * 0.22);
+    const entry = Number(last.close.toPrecision(6));
+    const stop = Number((isShort ? entry + atrApprox : entry - atrApprox).toPrecision(6));
+    const target = Number((isShort ? entry - atrApprox * 2.2 : entry + atrApprox * 2.2).toPrecision(6));
+    setCalcEntry(String(entry));
+    setCalcStop(String(stop));
+    setCalcTarget(String(target));
+    setCopilotSetup({
+      symbol,
+      side: isShort ? "sell" : "buy",
+      entry,
+      stop,
+      target,
+      thesis: isShort
+        ? tx("كسر هيكل هابط مع R:R 1:2.2 وتحديد وقف أعلى القمة.", "Bearish Copilot setup (1:2.2 R:R) above local liquidity swing.")
+        : tx("ارتداد طلب صاعد مع R:R 1:2.2 ووقف أسفل القاع.", "Bullish Copilot setup (1:2.2 R:R) anchored below swing low."),
+    });
+  };
 
   const runClientZoneAnalysis = React.useCallback(
     (rawKlines: Kline[], chosenSchool: string) => {
@@ -515,9 +551,10 @@ export default function AIPage() {
             {scanSweeping && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 w-1/3 bg-gradient-to-r from-transparent via-accent/25 to-transparent animate-pulse z-20"
-                style={{ left: "33%" }}
-              />
+                className="pointer-events-none absolute inset-y-0 left-0 w-1/4 bg-gradient-to-r from-transparent via-accent/35 to-transparent mx-scan-beam z-20 flex items-center justify-center"
+              >
+                <div className="w-2.5 h-2.5 rounded-full bg-accent ring-4 ring-accent/30 animate-ping" />
+              </div>
             )}
             {demoCandles.length > 0 ? (() => {
               const mn = Math.min(...demoCandles.map((k) => k.low));
@@ -715,8 +752,66 @@ export default function AIPage() {
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <div className="bg-surface-2/60 border border-border rounded-xl p-4 space-y-3">
             <h3 className="text-sm font-semibold text-text">
-              {tx("اسأل الشارت مباشرة (تحليل فوري مجاني)", "Ask the Chart (Instant Client Read)")}
+              {tx("اسأل الشارت ومساعد التداول (Copilot)", "Chart Copilot & Instant Q&A")}
             </h3>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                runCopilotPlan(copilotInput);
+              }}
+              className="flex items-center gap-2"
+            >
+              <input
+                type="text"
+                value={copilotInput}
+                onChange={(e) => setCopilotInput(e.target.value)}
+                placeholder={tx("اطلب خطة صفقة… مثل: صفقـة شراء R:R على BTC", "Ask Copilot… e.g. 'Long BTC setup R:R 2.2'")}
+                className="flex-1 rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-text outline-none focus:border-accent"
+              />
+              <button
+                type="submit"
+                className="px-3 py-1.5 rounded bg-accent text-white text-xs font-medium hover:bg-accent-hover"
+              >
+                {tx("اقتراح صفقة", "Build R:R")}
+              </button>
+            </form>
+            {copilotSetup && (
+              <div className="p-2.5 rounded border border-accent/50 bg-accent/10 text-xs space-y-2">
+                <div className="flex items-center justify-between font-mono">
+                  <span className={copilotSetup.side === "buy" ? "text-up font-bold" : "text-down font-bold"}>
+                    {copilotSetup.symbol} · {copilotSetup.side.toUpperCase()} @ {copilotSetup.entry}
+                  </span>
+                  <span className="text-muted">SL {copilotSetup.stop} · TP {copilotSetup.target}</span>
+                </div>
+                <p className="text-[11px] text-muted">{copilotSetup.thesis}</p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const risk = Math.max(10, Number(calcRisk) || 100);
+                    const dist = Math.max(1e-9, Math.abs(copilotSetup.entry - copilotSetup.stop));
+                    const qty = Number((risk / dist).toPrecision(5));
+                    placePaperOrder({
+                      symbol: copilotSetup.symbol,
+                      side: copilotSetup.side,
+                      orderType: "market",
+                      qty,
+                      marketPrice: copilotSetup.entry,
+                      sl: copilotSetup.stop,
+                      tp: copilotSetup.target,
+                      note: "AI Copilot R:R",
+                    });
+                    add({
+                      title: tx("تم فتح صفقة تجريبية من المساعد", "Copilot Order Placed"),
+                      description: `${copilotSetup.symbol} ${copilotSetup.side.toUpperCase()} (${qty})`,
+                      type: "success",
+                    });
+                  }}
+                  className="px-3 py-1 rounded bg-accent text-white text-[11px] font-semibold hover:bg-accent-hover"
+                >
+                  {tx("تحويل إلى صفقة تجريبية بضغطة واحدة", "Convert to 1-Click Paper Order")}
+                </button>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
@@ -820,6 +915,33 @@ export default function AIPage() {
                   <div>
                     <div className="text-muted text-[10px]">{tx("الربح المتوقع", "Target P/L")}</div>
                     <div className="text-up">+${expProfit.toFixed(2)}</div>
+                  </div>
+                  <div className="col-span-3 pt-1">
+                    <button
+                      type="button"
+                      disabled={!(e > 0 && s > 0 && t > 0 && qty > 0)}
+                      onClick={() => {
+                        const side = t >= e ? "buy" : "sell";
+                        placePaperOrder({
+                          symbol,
+                          side,
+                          orderType: "market",
+                          qty: Number(qty.toPrecision(5)),
+                          marketPrice: e,
+                          sl: s,
+                          tp: t,
+                          note: `AI R:R ${rr.toFixed(2)}:1`,
+                        });
+                        add({
+                          title: tx("تم تنفيذ أمر تجريبي", "Paper Order Executed"),
+                          description: `${symbol} ${side.toUpperCase()} @ ${e}`,
+                          type: "success",
+                        });
+                      }}
+                      className="w-full py-1.5 rounded bg-accent/15 border border-accent/50 text-accent font-sans font-semibold hover:bg-accent hover:text-white transition-colors disabled:opacity-40"
+                    >
+                      {tx("تنفيذ كصفقة تجريبية الآن", "Execute as 1-Click Paper Order")}
+                    </button>
                   </div>
                 </div>
               );

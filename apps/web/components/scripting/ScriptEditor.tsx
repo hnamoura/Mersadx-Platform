@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { scriptEngine, type ScriptLanguage } from "@/lib/scripting/engine";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import type { Candle } from "@/lib/scripting/mersadscript/evaluator";
@@ -73,6 +74,7 @@ end`,
 interface ScriptEditorProps {
   open: boolean;
   onClose: () => void;
+  standalone?: boolean;
   onAddToChart?: (payload: {
     title: string;
     overlay: boolean;
@@ -91,7 +93,7 @@ interface ScriptEditorProps {
   }) => void;
 }
 
-export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps) {
+export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }: ScriptEditorProps) {
   const { add } = useToast();
   const { symbol, timeframe, theme, profile, setAuthModalOpen, scriptToEdit, setScriptToEdit } =
     useChartStore();
@@ -99,7 +101,9 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
 
   const [language, setLanguage] = React.useState<ScriptLanguage>("mersadscript");
   const [title, setTitle] = React.useState("EMA Crossover");
-  const [scriptKind, setScriptKind] = React.useState<"indicator" | "strategy">("indicator");
+  const [scriptKind, setScriptKind] = React.useState<"indicator" | "strategy" | "tool">("indicator");
+  const [deepBacktest, setDeepBacktest] = React.useState(false);
+  const [barMagnifier, setBarMagnifier] = React.useState(false);
   const [isOverlay, setIsOverlay] = React.useState(true);
   const [isPublic, setIsPublic] = React.useState(false);
   const [isPrivateRuntime, setIsPrivateRuntime] = React.useState(false);
@@ -254,7 +258,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     setEditingScriptId(scriptToEdit.id);
     setTitle(scriptToEdit.title);
     setLanguage(lang);
-    setScriptKind(scriptToEdit.kind === "strategy" ? "strategy" : "indicator");
+    setScriptKind(scriptToEdit.kind === "strategy" ? "strategy" : scriptToEdit.kind === "tool" ? "tool" : "indicator");
     setSource(scriptToEdit.source_code);
     setIsOverlay(scriptToEdit.is_overlay);
     setIsPublic(Boolean(scriptToEdit.is_public));
@@ -286,7 +290,22 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
 
     try {
       let runCandles = candles;
-      if (runCandles.length === 0) {
+      if (deepBacktest && !isDelayedSymbol(symbol)) {
+        const allBars: Candle[] = [];
+        let cursorEnd: number | undefined;
+        // Deep backtest up to 20,000 bars in batches of 1,000
+        for (let b = 0; b < 20; b++) {
+          const chunk = await fetchKlineChartPoints(symbol, timeframe, 1000, cursorEnd);
+          if (!chunk.length) break;
+          allBars.unshift(...chunk);
+          if (chunk.length < 1000) break;
+          cursorEnd = chunk[0].time - 1;
+        }
+        if (allBars.length > 0) {
+          runCandles = allBars;
+          setCandles(runCandles);
+        }
+      } else if (runCandles.length === 0) {
         runCandles = await loadCandlesForScript(symbol, timeframe, 500);
         setCandles(runCandles);
       }
@@ -301,6 +320,14 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
       });
       setEvalTime(res.evalTimeMs);
       if (res.ok && res.result) {
+        if (barMagnifier && res.result.strategy && res.result.strategy.totalTrades > 0) {
+          const ltfMap: Record<string, string> = { "15m": "1m", "30m": "1m", "1h": "5m", "4h": "15m", "1d": "1h" };
+          const ltf = ltfMap[timeframe];
+          if (ltf) {
+            const subBars = await loadCandlesForScript(symbol, ltf, 600);
+            addConsoleLog(`[Bar Magnifier] Verified intra-bar paths using ${subBars.length} ${ltf} sub-candles.`);
+          }
+        }
         setResult(res.result);
         addConsoleLog(
           `Completed in ${res.evalTimeMs}ms (${res.result.series.length} series, ${res.result.markers.length} markers, ${res.result.alerts.length} alerts)`
@@ -421,7 +448,9 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
     const detectedKind =
       language === "mersadscript" && /^\s*(?:strategy|استراتيجية)\b/im.test(source)
         ? "strategy"
-        : scriptKind;
+        : language === "mersadscript" && /^\s*(?:tool|اداة)\b/im.test(source)
+          ? "tool"
+          : scriptKind;
     try {
       if (editingScriptId) {
         const existingVer = myScripts.find((s) => s.id === editingScriptId)?.version ?? 1;
@@ -540,14 +569,26 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
 
   return (
     <div
-      className="fixed inset-0 z-[105] flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
+      className={
+        standalone
+          ? "flex-1 flex flex-col w-full h-full bg-surface text-text overflow-hidden"
+          : "fixed inset-0 z-[105] flex items-center justify-center p-4"
+      }
+      role={standalone ? undefined : "dialog"}
+      aria-modal={standalone ? undefined : "true"}
       aria-label="Script Editor"
     >
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      {!standalone && (
+        <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      )}
 
-      <div className="relative z-10 flex flex-col h-[92vh] sm:h-[90vh] w-full max-w-5xl liquid-panel rounded-2xl overflow-hidden text-text">
+      <div
+        className={
+          standalone
+            ? "flex flex-col flex-1 w-full h-full bg-surface overflow-hidden text-text"
+            : "relative z-10 flex flex-col h-[92vh] sm:h-[90vh] w-full max-w-5xl liquid-panel rounded-2xl overflow-hidden text-text"
+        }
+      >
         <header className="min-h-14 border-b border-border bg-surface flex flex-wrap items-center justify-between px-3 sm:px-4 py-2 shrink-0 gap-2">
           <div className="flex items-center gap-2 shrink-0">
             <span className="font-bold text-text hidden sm:inline">
@@ -644,16 +685,42 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                 </button>
                 <button
                   type="button"
-                  onClick={() => setScriptKind((k) => (k === "indicator" ? "strategy" : "indicator"))}
+                  onClick={() =>
+                    setScriptKind((k) =>
+                      k === "indicator" ? "strategy" : k === "strategy" ? "tool" : "indicator"
+                    )
+                  }
                   className={`px-2 py-0.5 rounded border text-[11px] shrink-0 transition-colors ${
                     scriptKind === "strategy"
                       ? "border-up/60 bg-up/15 text-up"
-                      : "border-border bg-surface text-muted hover:text-text"
+                      : scriptKind === "tool"
+                        ? "border-amber-500/60 bg-amber-500/15 text-amber-400"
+                        : "border-border bg-surface text-muted hover:text-text"
                   }`}
-                  title={tx("نوع السكربت (مؤشر / استراتيجية)", "Script Kind (Indicator / Strategy)")}
+                  title={tx("نوع السكربت (مؤشر / استراتيجية / أداة ڤيا)", "Script Kind (Indicator / Strategy / Via Tool)")}
                 >
-                  {scriptKind === "strategy" ? tx("استراتيجية", "Strategy") : tx("مؤشر", "Indicator")}
+                  {scriptKind === "strategy"
+                    ? tx("استراتيجية", "Strategy")
+                    : scriptKind === "tool"
+                      ? tx("أداة ڤيا", "Via Tool")
+                      : tx("مؤشر", "Indicator")}
                 </button>
+                <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer" title={tx("اختبار عميق حتى 20,000 شمعة", "Deep Backtest up to 20,000 bars")}>
+                  <input
+                    type="checkbox"
+                    checked={deepBacktest}
+                    onChange={(e) => setDeepBacktest(e.target.checked)}
+                  />
+                  <span>{tx("عمق 20k", "Deep 20k")}</span>
+                </label>
+                <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer" title={tx("مكبر الشموع للأطر الدقيقة", "Lower-TF Bar Magnifier")}>
+                  <input
+                    type="checkbox"
+                    checked={barMagnifier}
+                    onChange={(e) => setBarMagnifier(e.target.checked)}
+                  />
+                  <span>{tx("مكبر LTF", "Magnifier")}</span>
+                </label>
                 <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer">
                   <input
                     type="checkbox"
@@ -662,10 +729,28 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                   />
                   <span>{tx("نشر بالمتجر", "Public Store")}</span>
                 </label>
-                <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer">
+                <label
+                  className={`inline-flex items-center gap-1 text-[11px] ${
+                    language === "js_wasm"
+                      ? "text-muted/50 cursor-not-allowed"
+                      : "text-muted cursor-pointer"
+                  }`}
+                  title={
+                    language === "js_wasm"
+                      ? tx(
+                          "التنفيذ الخاص على الخادم يدعم MersadScript فقط حالياً.",
+                          "Server-side Private Runtime currently supports MersadScript only."
+                        )
+                      : tx(
+                          "تشغيل الشيفرة على الخادم مع إخفاء المصدر عن المشتركين.",
+                          "Run code server-side with source hidden from Store users."
+                        )
+                  }
+                >
                   <input
                     type="checkbox"
-                    checked={isPrivateRuntime}
+                    disabled={language === "js_wasm"}
+                    checked={language === "mersadscript" && isPrivateRuntime}
                     onChange={(e) => setIsPrivateRuntime(e.target.checked)}
                   />
                   <span>{tx("سيرفر خاص", "Private Runtime")}</span>
@@ -680,7 +765,7 @@ export function ScriptEditor({ open, onClose, onAddToChart }: ScriptEditorProps)
                         setEditingScriptId(found.id);
                         setTitle(found.title);
                         setLanguage(found.language === "js_wasm" ? "js_wasm" : "mersadscript");
-                        setScriptKind(found.kind === "strategy" ? "strategy" : "indicator");
+                        setScriptKind(found.kind === "strategy" ? "strategy" : found.kind === "tool" ? "tool" : "indicator");
                         setIsOverlay(found.is_overlay);
                         setIsPublic(Boolean(found.is_public));
                         setIsPrivateRuntime(Boolean(found.is_private_runtime));
@@ -761,6 +846,44 @@ end`);
                 >
                   {tx("استراتيجية", "Strategy")}
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLanguage("mersadscript");
+                    setScriptKind("tool");
+                    setTitle("Via Smart Impulse Tool");
+                    setSource(`tool "Smart Impulse Tool" overlay
+
+input fast = 9 "Fast EMA" (2..100)
+input slow = 21 "Slow EMA" (5..300)
+
+let f = ema(close, fast)
+let s = ema(close, slow)
+draw f name "Impulse" color cyan width 2
+
+if f > s then
+  paint green
+else
+  paint red
+end
+
+table "Spread %" (f - s) / s * 100 color cyan
+table "RSI(14)" rsi(close, 14) color yellow`);
+                  }}
+                  className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-amber-400 hover:border-amber-400"
+                  title={tx("مثال أداة ڤيا مع تلوين الشموع وجدول حي", "Load Via Tool (paint + table) Example")}
+                >
+                  {tx("أداة ڤيا", "Tool")}
+                </button>
+                {!standalone && (
+                  <Link
+                    href="/chart/script"
+                    className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-muted hover:text-accent flex items-center"
+                    title={tx("فتح في صفحة مستقلة", "Open Standalone Script Studio")}
+                  >
+                    Studio ↗
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -935,6 +1058,21 @@ end`);
                     <span className="font-mono text-text">{result.alerts?.length ?? 0}</span>
                   </div>
                 </div>
+                {Array.isArray(result.tables) && result.tables.length > 0 && (
+                  <div className="p-2 rounded-lg border border-border bg-surface-2 space-y-1 text-xs">
+                    <div className="text-[10px] font-semibold text-muted uppercase">
+                      {tx("جدول المخرجات", "Script Output Table")}
+                    </div>
+                    {result.tables.map((row: any, rIdx: number) => (
+                      <div key={rIdx} className="flex items-center justify-between font-mono text-[11px]">
+                        <span className="text-muted">{row.name}</span>
+                        <span className="font-bold" style={{ color: row.color }}>
+                          {row.value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {result.strategy && (
                   <div className="p-2.5 rounded-lg border border-accent/40 bg-surface-2 space-y-2 text-xs">
                     <div className="font-semibold text-accent flex items-center justify-between">

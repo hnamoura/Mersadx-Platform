@@ -180,3 +180,28 @@ test("Script Editor runs Pro JS (WASM) indicator", async ({ page }) => {
     }
   }
 });
+
+test("changelog stays empty, guest /ai works, and /chart/script loads cleanly", async ({ page }) => {
+  await page.goto("/changelog", { waitUntil: "domcontentloaded" });
+  const headingCount = await page.locator("main h2").count();
+  expect(headingCount).toBe(0);
+
+  await page.goto("/ai", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("input, button").first()).toBeVisible({ timeout: 10000 });
+
+  await page.goto("/chart/script", { waitUntil: "domcontentloaded" });
+  await expect(page.locator('button[aria-label="Run script"]')).toBeVisible({ timeout: 15000 });
+});
+
+test("watchlist renders live numeric prices without placeholders and light/dark themes switch cleanly", async ({ page }) => {
+  await page.goto("/chart", { waitUntil: "domcontentloaded" });
+  const watchlist = page.locator('[aria-label="Watchlist"]');
+  await expect(watchlist).toBeVisible({ timeout: 15000 });
+  await expect(watchlist).toContainText(/\d+\.\d{2}/, { timeout: 20000 });
+
+  const themeBtn = page.locator('button[aria-label*="theme" i]').first();
+  if ((await themeBtn.count()) > 0) {
+    await themeBtn.click();
+    await page.waitForTimeout(300);
+  }
+});

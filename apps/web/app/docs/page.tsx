@@ -93,6 +93,40 @@ Generate valid MersadScript code using this exact syntax:
             </tbody>
           </table>
         </div>
+
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-text">
+            {tx("مقارنة بيئات التشغيل (MersadScript مقابل Pro JS)", "Runtime Compatibility Matrix (MersadScript vs. Pro JS)")}
+          </h2>
+          <div className="rounded-xl border border-border bg-surface-2/60 overflow-hidden">
+            <table className="w-full text-xs">
+              <thead className="bg-surface-2 border-b border-border text-muted">
+                <tr>
+                  <th className="p-3 text-start">{tx("الميزة", "Capability")}</th>
+                  <th className="p-3 text-start">MersadScript DSL</th>
+                  <th className="p-3 text-start">Pro JS (QuickJS WASM)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/50">
+                <tr>
+                  <td className="p-3 font-medium text-text">{tx("المساعدات الفنية (TA)", "Built-in TA Helpers")}</td>
+                  <td className="p-3 font-mono text-muted">sma, ema, wma, hma, rsi, roc(9), crossup/down, min, max, round(x, nd), nz</td>
+                  <td className="p-3 font-mono text-muted">ctx.ta.* (sma, ema, wma, hma, rsi, roc(9), crossup/down w/ scalars, min, max, round, nz)</td>
+                </tr>
+                <tr>
+                  <td className="p-3 font-medium text-text">{tx("بيانات رمز آخر والفلك", "Cross-Symbol & Lunar")}</td>
+                  <td className="p-3 font-mono text-muted">other(), symbol(), symbol_has(), moon_phase()</td>
+                  <td className="p-3 font-mono text-muted">ctx.other(), ctx.symbol, ctx.symbolHas(), ctx.moonPhase()</td>
+                </tr>
+                <tr>
+                  <td className="p-3 font-medium text-text">{tx("التشغيل الخاص على السيرفر", "Private Server Runtime")}</td>
+                  <td className="p-3 text-up font-medium">{tx("مدعوم (execute-private)", "Supported (execute-private)")}</td>
+                  <td className="p-3 text-muted">{tx("تشغيل محلي في WASM المعزول", "Client WASM Sandbox (16MB / 1.5s)")}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </main>
       <MobileNav />
     </div>

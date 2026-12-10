@@ -7,6 +7,11 @@ import {
   normalizeIntervalForBinance,
 } from "./binance";
 
+const stripWorkspaceTag = (symbol: string): string => {
+  const idx = symbol.indexOf("#");
+  return (idx >= 0 ? symbol.slice(0, idx) : symbol).trim();
+};
+
 export const BINANCE_API_KEY = typeof process !== "undefined" && process.env
   ? (process.env.NEXT_PUBLIC_BINANCE_API_KEY ?? undefined)
   : undefined;
@@ -59,15 +64,28 @@ export const fetchKlines = async (
   limit = 500,
   endTime?: number
 ): Promise<Kline[]> => {
+  const cleanSym = stripWorkspaceTag(symbol).toUpperCase();
   const norm = normalizeIntervalForBinance(interval);
   if (SUB_MINUTE_MS[norm]) {
     const stepMs = SUB_MINUTE_MS[norm];
     const mult = Math.round(stepMs / 1000);
-    const raw1s = await fetchKlines(symbol, "1s", Math.min(1000, Math.max(limit, 240) * Math.min(4, mult)), endTime);
-    return aggregateKlinesByBucket(raw1s, (t) => Math.floor(t / stepMs) * stepMs, stepMs).slice(-limit);
+    const needed1s = Math.min(5000, Math.max(limit * mult, 300));
+    const all1s: Kline[] = [];
+    let cursorEnd = endTime;
+    while (all1s.length < needed1s) {
+      const batchSize = Math.min(1000, needed1s - all1s.length);
+      const batch = await fetchKlines(cleanSym, "1s", batchSize, cursorEnd);
+      if (batch.length === 0) break;
+      all1s.unshift(...batch);
+      if (batch.length < batchSize) break;
+      const earliest = batch[0]?.openTime;
+      if (!earliest || (cursorEnd !== undefined && earliest >= cursorEnd)) break;
+      cursorEnd = earliest - 1;
+    }
+    return aggregateKlinesByBucket(all1s, (t) => Math.floor(t / stepMs) * stepMs, stepMs).slice(-limit);
   }
   if (norm === "1Y") {
-    const raw1M = await fetchKlines(symbol, "1M", 240, endTime);
+    const raw1M = await fetchKlines(cleanSym, "1M", 240, endTime);
     return aggregateKlinesByBucket(
       raw1M,
       (t) => Date.UTC(new Date(t).getUTCFullYear(), 0, 1),
@@ -75,7 +93,7 @@ export const fetchKlines = async (
     );
   }
   const qs = new URLSearchParams({
-    symbol,
+    symbol: cleanSym,
     interval: norm,
     limit: String(limit),
   });
@@ -102,9 +120,10 @@ export const fetchKlineChartPoints = async (
 };
 
 export const fetch24hTicker = async (symbol?: string): Promise<Ticker24h[]> => {
-  const qs = symbol ? `?symbol=${symbol}` : "";
-  const raw: any[] = (await fetchJson(`/api/v3/ticker/24hr${qs}`)) as any[];
-  return raw.map((r) => ({
+  const qs = symbol ? `?symbol=${encodeURIComponent(stripWorkspaceTag(symbol).toUpperCase())}` : "";
+  const raw = await fetchJson(`/api/v3/ticker/24hr${qs}`);
+  const rows: any[] = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? [raw] : [];
+  return rows.map((r) => ({
     symbol: r.symbol,
     priceChange: r.priceChange,
     priceChangePercent: r.priceChangePercent,
@@ -132,11 +151,11 @@ export const fetch24hTicker = async (symbol?: string): Promise<Ticker24h[]> => {
 export const klineWsUrl = (symbol: string, interval: string): string => {
   const norm = normalizeIntervalForBinance(interval);
   const wsInterval = SUB_MINUTE_MS[norm] ? "1s" : norm === "1Y" ? "1M" : norm;
-  return `${BINANCE_WS_HOST}/ws/${symbol.toLowerCase()}@kline_${wsInterval}`;
+  return `${BINANCE_WS_HOST}/ws/${stripWorkspaceTag(symbol).toLowerCase()}@kline_${wsInterval}`;
 };
 
 export const combinedMiniTickerWsUrl = (symbols: string[]): string => {
-  const streams = symbols.map((s) => `${s.toLowerCase()}@miniTicker`).join("/");
+  const streams = symbols.map((s) => `${stripWorkspaceTag(s).toLowerCase()}@miniTicker`).join("/");
   return `${BINANCE_WS_HOST}/stream?streams=${streams}`;
 };
 

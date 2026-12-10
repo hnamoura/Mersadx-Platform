@@ -68,4 +68,40 @@ describe("QuickJS-WASM Sandbox Security", () => {
     `;
     await expect(runQuickJSSandbox(source, SAMPLE_CANDLES, {})).rejects.toThrow(/limit|interrupted/i);
   }, 5000);
+
+  it("supports scalar crossup/crossdown, min/max/nz/round, symbolHas, moonPhase, and backward-only other()", async () => {
+    const otherBars = [
+      { time: SAMPLE_CANDLES[5].time, open: 10, high: 11, low: 9, close: 10, volume: 50 },
+    ];
+    const source = `
+      function calculate(ctx) {
+        const closes = ctx.candles.map(c => c.close);
+        const cross = ctx.ta.crossup(closes, 105);
+        const otherClose = ctx.other("ETHUSDT", "close");
+        const rounded = ctx.ta.round(ctx.ta.nz(null, 3.14159), 2);
+        const m = ctx.ta.max(ctx.ta.min(10, 5), 2);
+        const has = ctx.symbolHas("BTC") ? 1 : 0;
+        const moons = ctx.moonPhase();
+        return {
+          series: [
+            { name: "Cross", color: "#22c55e", width: 2, values: cross.map(x => x ? 1 : 0) },
+            { name: "Other", color: "#3b82f6", width: 2, values: otherClose },
+            { name: "Meta", color: "#f59e0b", width: 1, values: moons.map((mp, i) => i === 0 ? rounded + m + has : mp) }
+          ],
+          markers: [],
+          alerts: []
+        };
+      }
+    `;
+    const res = await runQuickJSSandbox(source, SAMPLE_CANDLES, {}, {
+      symbol: "BTCUSDT",
+      otherCandles: { ETHUSDT: otherBars },
+    });
+    expect(res.series[0].values.some((v) => v === 1)).toBe(true);
+    // No future peek at bar 0..4 before bar 5 timestamp
+    expect(res.series[1].values[0]).toBeNull();
+    expect(res.series[1].values[5]).toBe(10);
+    // round(3.14159, 2) + max(min(10,5), 2) + 1 = 3.14 + 5 + 1 = 9.14
+    expect(res.series[2].values[0]).toBeCloseTo(9.14, 2);
+  });
 });

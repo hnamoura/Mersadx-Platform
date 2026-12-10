@@ -44,12 +44,6 @@ export const LocaleProvider = ({
     const root = document.documentElement;
     root.setAttribute("lang", locale === "ar" ? "ar" : "en");
     root.setAttribute("dir", locale === "ar" ? "rtl" : "ltr");
-    if (!hydratedRef.current) return;
-    try {
-      localStorage.setItem("mersadx:locale", locale);
-    } catch {
-      // ignore storage errors
-    }
   }, [locale]);
 
   const setLocale = useCallback((next: Locale) => {

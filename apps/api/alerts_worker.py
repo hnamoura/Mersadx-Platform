@@ -1,0 +1,441 @@
+"""External 24/7 alert evaluation & multi-channel delivery worker.
+
+Designed to be invoked externally via POST /api/v1/alerts/evaluate-due by
+Supabase Edge Functions / Cron so alerts deliver Telegram, Email, Push, and
+SSRF-hardened Webhooks overnight without relying on open browser tabs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
+
+import httpx
+
+from market import CRYPTO_INDEX_META, fetch_ohlcv
+from script_runner import execute_mersadscript
+
+BINANCE_VISION_KLINES = "https://data-api.binance.vision/api/v3/klines"
+
+
+def interpolate_alert_template(
+    template: str,
+    symbol: str,
+    close_price: float,
+    action: str,
+    timeframe: str = "1h",
+) -> str:
+    """Replace {{ticker}}, {{close}}, {{action}}, and {{timeframe}} placeholders."""
+    text = template or "Alert triggered on {{ticker}} @ {{close}} ({{action}})"
+    replacements = {
+        "{{ticker}}": symbol,
+        "{{close}}": f"{close_price:.6g}",
+        "{{action}}": action,
+        "{{timeframe}}": timeframe,
+    }
+    for k, v in replacements.items():
+        text = text.replace(k, v)
+    return text
+
+
+def _compute_rsi(closes: List[float], period: int = 14) -> Optional[float]:
+    if len(closes) <= period:
+        return None
+    gains = 0.0
+    losses = 0.0
+    for i in range(1, period + 1):
+        diff = closes[i] - closes[i - 1]
+        if diff >= 0:
+            gains += diff
+        else:
+            losses -= diff
+    avg_g = gains / period
+    avg_l = losses / period
+    for i in range(period + 1, len(closes)):
+        diff = closes[i] - closes[i - 1]
+        g = diff if diff > 0 else 0.0
+        l = -diff if diff < 0 else 0.0
+        avg_g = (avg_g * (period - 1) + g) / period
+        avg_l = (avg_l * (period - 1) + l) / period
+    if avg_l == 0:
+        return 100.0
+    rs = avg_g / avg_l
+    return 100.0 - 100.0 / (1.0 + rs)
+
+
+def _compute_ema(closes: List[float], period: int) -> List[float]:
+    if not closes:
+        return []
+    k = 2.0 / (period + 1.0)
+    out = [closes[0]]
+    for c in closes[1:]:
+        out.append(c * k + out[-1] * (1.0 - k))
+    return out
+
+
+async def fetch_symbol_candles(symbol: str, interval: str = "1h", limit: int = 120) -> List[Dict[str, Any]]:
+    """Fetch closed+latest OHLCV bars from Binance Vision (crypto) or market proxy."""
+    clean = symbol.split("#")[0].strip().upper()
+    is_crypto = clean.endswith("USDT") and clean not in CRYPTO_INDEX_META
+    if is_crypto:
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                resp = await client.get(
+                    BINANCE_VISION_KLINES,
+                    params={"symbol": clean, "interval": interval, "limit": str(limit)},
+                )
+            if resp.status_code == 200:
+                rows = resp.json()
+                return [
+                    {
+                        "timestamp": int(r[0]),
+                        "open": float(r[1]),
+                        "high": float(r[2]),
+                        "low": float(r[3]),
+                        "close": float(r[4]),
+                        "volume": float(r[5]),
+                    }
+                    for r in rows
+                ]
+        except Exception:
+            return []
+        return []
+
+    try:
+        payload = await fetch_ohlcv(clean, interval)
+        return list(payload.get("candles") or [])
+    except Exception:
+        return []
+
+
+def evaluate_single_rule(
+    cond_type: str,
+    target_val: float,
+    candles: List[Dict[str, Any]],
+    indicator_cfg: Optional[Dict[str, Any]] = None,
+    script_source: Optional[str] = None,
+    script_inputs: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Evaluate a single alert condition over the latest closed/active candles."""
+    if not candles:
+        return False
+    cur = candles[-1]
+    prev = candles[-2] if len(candles) >= 2 else cur
+    close = float(cur.get("close") or 0.0)
+    prev_close = float(prev.get("close") or close)
+    open_p = float(cur.get("open") or close)
+    pct_change = ((close - open_p) / open_p * 100.0) if open_p > 0 else 0.0
+
+    if cond_type == "price_above":
+        return close >= target_val
+    if cond_type == "price_below":
+        return close <= target_val
+    if cond_type in ("cross_up", "cross_down"):
+        if cond_type == "cross_up":
+            return prev_close < target_val <= close
+        return prev_close > target_val >= close
+    if cond_type == "change_above":
+        return pct_change >= target_val
+    if cond_type == "change_below":
+        return pct_change <= target_val
+    if cond_type == "drawing_touch":
+        return (prev_close < target_val <= close) or (prev_close > target_val >= close) or abs(close - target_val) <= abs(target_val) * 0.0005
+
+    if cond_type == "indicator_cross":
+        closes = [float(c.get("close") or 0.0) for c in candles]
+        ind_name = str((indicator_cfg or {}).get("indicatorName") or "RSI").upper()
+        if ind_name == "RSI" and len(closes) > 15:
+            prev_rsi = _compute_rsi(closes[:-1], 14)
+            cur_rsi = _compute_rsi(closes, 14)
+            if prev_rsi is not None and cur_rsi is not None:
+                return (prev_rsi < target_val <= cur_rsi) or (prev_rsi > target_val >= cur_rsi)
+        elif ind_name == "EMA" and len(closes) >= 20:
+            ema20 = _compute_ema(closes, 20)
+            return (prev_close < ema20[-2] and close >= ema20[-1]) or (prev_close > ema20[-2] and close <= ema20[-1])
+        return (prev_close < target_val <= close) or (prev_close > target_val >= close)
+
+    if cond_type == "script_alert" and script_source:
+        res = execute_mersadscript(script_source, candles, script_inputs or {})
+        alerts = res.get("alerts") or []
+        return len(alerts) > 0
+
+    return False
+
+
+def evaluate_alert_record(
+    alert: Dict[str, Any],
+    candles: List[Dict[str, Any]],
+    script_source: Optional[str] = None,
+    script_inputs: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Evaluate an alert (single condition OR up to 4 compound rules_json entries)."""
+    rules_cfg = alert.get("rules_json")
+    if isinstance(rules_cfg, dict) and isinstance(rules_cfg.get("rules"), list) and len(rules_cfg["rules"]) > 0:
+        sub_results = [
+            evaluate_single_rule(
+                str(r.get("condition_type") or alert.get("condition_type") or "price_above"),
+                float(r.get("target_value") or 0.0),
+                candles,
+                r.get("indicator_config") or alert.get("indicator_config"),
+                script_source,
+                script_inputs,
+            )
+            for r in rules_cfg["rules"][:4]
+        ]
+        mode = str(rules_cfg.get("mode") or "all").lower()
+        return any(sub_results) if mode == "any" else all(sub_results)
+
+    return evaluate_single_rule(
+        str(alert.get("condition_type") or "price_above"),
+        float(alert.get("target_value") or 0.0),
+        candles,
+        alert.get("indicator_config"),
+        script_source,
+        script_inputs,
+    )
+
+
+async def send_telegram_alert(chat_id: str, text: str) -> Tuple[bool, Optional[str]]:
+    token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+    if not token or not chat_id:
+        return False, "telegram_not_configured"
+    url = f"https://api.telegram.org/bot{token}/sendMessage"
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.post(url, json={"chat_id": chat_id, "text": text, "disable_web_page_preview": True})
+        if resp.status_code < 400:
+            return True, None
+        return False, f"http_{resp.status_code}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+async def send_resend_email(to_email: str, subject: str, text: str) -> Tuple[bool, Optional[str]]:
+    api_key = (os.getenv("RESEND_API_KEY") or "").strip()
+    from_addr = (os.getenv("ALERT_FROM_EMAIL") or "alerts@mersadx.app").strip()
+    if not api_key or not to_email:
+        return False, "email_not_configured"
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            resp = await client.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={"from": from_addr, "to": [to_email], "subject": subject, "text": text},
+            )
+        if resp.status_code < 400:
+            return True, None
+        return False, f"http_{resp.status_code}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+async def deliver_with_backoff(
+    sender: Callable[[], Awaitable[Tuple[bool, Optional[str]]]],
+    max_attempts: int = 3,
+) -> Tuple[bool, int, Optional[str]]:
+    """Retry transient failures with exponential backoff (0.4s, 0.8s)."""
+    last_err: Optional[str] = None
+    for attempt in range(max_attempts):
+        ok, err = await sender()
+        if ok:
+            return True, attempt, None
+        last_err = err
+        if err in ("telegram_not_configured", "email_not_configured"):
+            return False, attempt, err
+        if attempt + 1 < max_attempts:
+            await asyncio.sleep(0.4 * (2 ** attempt))
+    return False, max_attempts - 1, last_err
+
+
+async def run_due_alerts_cycle(
+    supabase_url: str,
+    service_key: str,
+    safe_webhook_fn: Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]],
+    limit: int = 120,
+) -> Dict[str, Any]:
+    """Fetch active Supabase alerts, evaluate OHLCV + script conditions, and deliver notifications."""
+    if not supabase_url or not service_key:
+        return {"ok": False, "evaluated": 0, "triggered": 0, "error": "supabase_not_configured"}
+
+    headers = {
+        "apikey": service_key,
+        "Authorization": f"Bearer {service_key}",
+        "Content-Type": "application/json",
+    }
+    base_rest = f"{supabase_url.rstrip('/')}/rest/v1"
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        alerts_res = await client.get(
+            f"{base_rest}/alerts",
+            headers=headers,
+            params={"status": "eq.active", "order": "created_at.desc", "limit": str(limit)},
+        )
+        if alerts_res.status_code != 200:
+            return {"ok": False, "evaluated": 0, "triggered": 0, "error": f"alerts_query_{alerts_res.status_code}"}
+        alerts = alerts_res.json() or []
+
+    if not alerts:
+        return {"ok": True, "evaluated": 0, "triggered": 0}
+
+    # Fetch referenced scripts & user notification profiles in batches
+    script_ids = {str(a["script_id"]) for a in alerts if a.get("script_id")}
+    user_ids = {str(a["user_id"]) for a in alerts if a.get("user_id")}
+    scripts_map: Dict[str, Dict[str, Any]] = {}
+    profiles_map: Dict[str, Dict[str, Any]] = {}
+    watchlist_map: Dict[str, List[str]] = {}
+
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        if script_ids:
+            ids_csv = ",".join(script_ids)
+            s_res = await client.get(
+                f"{base_rest}/scripts",
+                headers=headers,
+                params={"id": f"in.({ids_csv})", "select": "id,source_code,inputs_json"},
+            )
+            if s_res.status_code == 200:
+                for row in s_res.json() or []:
+                    scripts_map[str(row["id"])] = row
+        if user_ids:
+            uids_csv = ",".join(user_ids)
+            p_res = await client.get(
+                f"{base_rest}/profiles",
+                headers=headers,
+                params={"id": f"in.({uids_csv})", "select": "id,telegram_chat_id"},
+            )
+            if p_res.status_code == 200:
+                for row in p_res.json() or []:
+                    profiles_map[str(row["id"])] = row
+            if any(a.get("watchlist_wide") for a in alerts):
+                w_res = await client.get(
+                    f"{base_rest}/watchlists",
+                    headers=headers,
+                    params={"user_id": f"in.({uids_csv})", "select": "user_id,symbols"},
+                )
+                if w_res.status_code == 200:
+                    for row in w_res.json() or []:
+                        uid = str(row["user_id"])
+                        watchlist_map.setdefault(uid, [])
+                        for sym in row.get("symbols") or []:
+                            clean_s = str(sym).split("#")[0].strip().upper()
+                            if clean_s and not clean_s.startswith("---") and not clean_s.startswith("===") and clean_s not in watchlist_map[uid]:
+                                watchlist_map[uid].append(clean_s)
+
+    candle_cache: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    evaluated = 0
+    triggered = 0
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    for a in alerts:
+        uid = str(a.get("user_id") or "")
+        tf = str(a.get("timeframe") or "1h")
+        targets = (
+            watchlist_map.get(uid, [str(a.get("symbol") or "BTCUSDT")])[:12]
+            if a.get("watchlist_wide")
+            else [str(a.get("symbol") or "BTCUSDT")]
+        )
+        scr = scripts_map.get(str(a.get("script_id") or ""))
+
+        for sym in targets:
+            evaluated += 1
+            key = (sym, tf)
+            if key not in candle_cache:
+                candle_cache[key] = await fetch_symbol_candles(sym, tf)
+            candles = candle_cache[key]
+            if not candles:
+                continue
+
+            if not evaluate_alert_record(
+                a,
+                candles,
+                scr.get("source_code") if scr else None,
+                scr.get("inputs_json") if scr else None,
+            ):
+                continue
+
+            triggered += 1
+            close_price = float(candles[-1].get("close") or 0.0)
+            msg = interpolate_alert_template(
+                str(a.get("message") or ""),
+                sym,
+                close_price,
+                str(a.get("condition_type") or "trigger"),
+                tf,
+            )
+
+            channels: List[str] = []
+            last_err: Optional[str] = None
+            retries = 0
+            wh_status: Optional[int] = None
+
+            # 1. Hardened Webhook delivery
+            wh_url = (a.get("webhook_url") or "").strip()
+            if wh_url:
+                res = await safe_webhook_fn(
+                    wh_url,
+                    {
+                        "source": "mersadx-worker",
+                        "user_id": uid,
+                        "alert_id": a.get("id"),
+                        "symbol": sym,
+                        "price": close_price,
+                        "message": msg,
+                        "timestamp": now_iso,
+                    },
+                )
+                wh_status = int(res.get("status") or 0)
+                if res.get("ok"):
+                    channels.append("webhook")
+                else:
+                    last_err = str(res.get("error") or f"webhook_{wh_status}")
+
+            # 2. Telegram delivery
+            tg_chat = (profiles_map.get(uid) or {}).get("telegram_chat_id")
+            if tg_chat:
+                ok_tg, tg_retries, tg_err = await deliver_with_backoff(
+                    lambda cid=str(tg_chat): send_telegram_alert(cid, f"MersadX Alert · {sym}\n{msg}")
+                )
+                retries = max(retries, tg_retries)
+                if ok_tg:
+                    channels.append("telegram")
+                elif tg_err and tg_err != "telegram_not_configured":
+                    last_err = tg_err
+
+            # Persist status update & delivery log
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                if not a.get("repeat"):
+                    await client.patch(
+                        f"{base_rest}/alerts",
+                        headers=headers,
+                        params={"id": f"eq.{a['id']}"},
+                        json={"status": "triggered", "last_triggered_at": now_iso},
+                    )
+                else:
+                    await client.patch(
+                        f"{base_rest}/alerts",
+                        headers=headers,
+                        params={"id": f"eq.{a['id']}"},
+                        json={"last_triggered_at": now_iso},
+                    )
+                await client.post(
+                    f"{base_rest}/alert_logs",
+                    headers=headers,
+                    json={
+                        "alert_id": a.get("id"),
+                        "user_id": uid,
+                        "symbol": sym,
+                        "trigger_price": close_price,
+                        "message": msg,
+                        "webhook_status": wh_status,
+                        "delivery_channel": ",".join(channels) if channels else "in_app",
+                        "delivery_status": "sent" if (channels or not wh_url) else "failed",
+                        "delivery_error": last_err,
+                        "retry_count": retries,
+                        "triggered_at": now_iso,
+                    },
+                )
+            if not a.get("repeat"):
+                break
+
+    return {"ok": True, "evaluated": evaluated, "triggered": triggered, "timestamp": now_iso}

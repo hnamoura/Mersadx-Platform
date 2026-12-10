@@ -39,6 +39,8 @@ export type Profile = {
   ai_daily_used: number;
   ai_quota_reset_at: string;
   invite_quota: number;
+  telegram_chat_id?: string | null;
+  push_subscription_json?: Record<string, any> | null;
 };
 
 export type UserPreferencesRow = {

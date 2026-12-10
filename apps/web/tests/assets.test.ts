@@ -13,6 +13,8 @@ import {
   formatSignedPercent,
   squarifyTreemap,
   getAssetDisplayName,
+  fetch24hTicker,
+  isCryptoGlobalIndexSymbol,
 } from "@mersadx/shared";
 
 describe("asset directory", () => {
@@ -87,5 +89,51 @@ describe("asset directory", () => {
     expect(tiles).toHaveLength(3);
     const totalArea = tiles.reduce((s, t) => s + t.w * t.h, 0);
     expect(totalArea).toBeCloseTo(400 * 200, 1);
+  });
+
+  it("handles single-object JSON from fetch24hTicker(symbol) without throwing", async () => {
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async () => ({
+      ok: true,
+      json: async () => ({
+        symbol: "BTCUSDT",
+        priceChange: "500.00",
+        priceChangePercent: "0.55",
+        weightedAvgPrice: "95000",
+        prevClosePrice: "94500",
+        lastPrice: "95000.00",
+        lastQty: "0.1",
+        bidPrice: "94999",
+        bidQty: "1",
+        askPrice: "95001",
+        askQty: "1",
+        openPrice: "94500",
+        highPrice: "95500",
+        lowPrice: "94000",
+        volume: "1234",
+        quoteVolume: "100000000",
+        openTime: 1000,
+        closeTime: 2000,
+        firstId: 1,
+        lastId: 2,
+        count: 10,
+      }),
+    })) as unknown as typeof fetch;
+    try {
+      const rows = await fetch24hTicker("BTCUSDT");
+      expect(rows).toHaveLength(1);
+      expect(rows[0].symbol).toBe("BTCUSDT");
+      expect(rows[0].lastPrice).toBe("95000.00");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it("recognizes BTC.D, ETH.D, USDT.D, TOTAL, TOTAL2, TOTAL3 as crypto global indices", () => {
+    for (const sym of ["BTC.D", "ETH.D", "USDT.D", "TOTAL", "TOTAL2", "TOTAL3"]) {
+      expect(isCryptoGlobalIndexSymbol(sym)).toBe(true);
+      expect(detectAssetClass(sym)).toBe("indices");
+    }
+    expect(isCryptoGlobalIndexSymbol("AAPL")).toBe(false);
   });
 });

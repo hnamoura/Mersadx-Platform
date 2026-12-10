@@ -878,6 +878,30 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   {mc && mc.runs > 0 ? (
                     <div className="p-2.5 rounded border border-border bg-surface-2/60 space-y-1 font-mono text-[11px]">
                       <div className="font-sans font-semibold text-text">{tx("محاكاة مونت كارلو (1,000 سيناريو)", "Monte Carlo (1,000 Runs)")}</div>
+                      {mc.samplePaths.length > 0 && mc.samplePaths[0].length > 1 && (() => {
+                        const allVals = mc.samplePaths.flat();
+                        const minV = Math.min(...allVals);
+                        const maxV = Math.max(...allVals, minV + 1);
+                        const steps = Math.max(1, mc.samplePaths[0].length - 1);
+                        return (
+                          <svg viewBox="0 0 220 56" className="w-full h-14 rounded bg-surface border border-border/50 p-1">
+                            {mc.samplePaths.map((p, pIdx) => {
+                              const pts = p
+                                .map((v, si) => `${((si / steps) * 212 + 4).toFixed(1)},${(52 - ((v - minV) / (maxV - minV)) * 46).toFixed(1)}`)
+                                .join(" ");
+                              return (
+                                <polyline
+                                  key={pIdx}
+                                  fill="none"
+                                  stroke={pIdx === 0 ? "#22c55e" : "rgba(124, 58, 237, 0.42)"}
+                                  strokeWidth={pIdx === 0 ? "1.6" : "1"}
+                                  points={pts}
+                                />
+                              );
+                            })}
+                          </svg>
+                        );
+                      })()}
                       <div className="flex justify-between">
                         <span className="text-muted font-sans">P50 (Median)</span>
                         <span>${mc.medianEquity.toFixed(0)}</span>
@@ -902,7 +926,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     {whatIf.length === 0 ? (
                       <div className="text-muted text-[11px]">{tx("لا توجد بيانات صفقات.", "No closed trade data.")}</div>
                     ) : (
-                      <div className="grid grid-cols-4 gap-1 font-mono text-[10px]">
+                      <div className="grid grid-cols-6 gap-1 font-mono text-[10px]">
                         {whatIf.map((c, idx) => (
                           <div
                             key={idx}

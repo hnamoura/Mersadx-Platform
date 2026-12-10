@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useChartStore, ELLIOTT_DEGREES } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { Eye, EyeOff, Lock, Unlock, Trash2, Copy, X, Bookmark, ArrowLeftRight, AlignLeft, AlignCenter, AlignRight, Layers } from "lucide-react";
+import { Eye, EyeOff, Lock, Unlock, Trash2, Copy, X, Bookmark, ArrowLeftRight, AlignLeft, AlignCenter, AlignRight, Layers, Crosshair, SlidersHorizontal, CheckCircle2 } from "lucide-react";
 
 const QUICK_COLORS = ["#7c3aed", "#3b82f6", "#22c55e", "#ef4444", "#f59e0b"];
 
@@ -22,9 +22,12 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     drawingTemplates,
     saveDrawingTemplate,
     deleteDrawingTemplate,
+    saveDrawingAsDefault,
   } = useChartStore();
   const { tx } = useLocale();
   const [tplOpen, setTplOpen] = React.useState(false);
+  const [coordsOpen, setCoordsOpen] = React.useState(false);
+  const [fibOpen, setFibOpen] = React.useState(false);
   const [tplName, setTplName] = React.useState("");
   const [grpName, setGrpName] = React.useState("");
 
@@ -275,23 +278,218 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         )}
       </div>
 
+      {/* Save as default button */}
       <button
         type="button"
-        onClick={() =>
+        onClick={() => saveDrawingAsDefault(drawing)}
+        className="p-1 rounded border border-border bg-surface-2 text-muted hover:text-up"
+        title={tx("حفظ كإعداد افتراضي لهذه الأداة", "Save style as tool default")}
+        aria-label={tx("حفظ كافتراضي", "Save as default")}
+      >
+        <CheckCircle2 className="w-3.5 h-3.5" />
+      </button>
+
+      {/* Coordinate Dialog Editor (Bar Index & Exact Price) */}
+      {Array.isArray(drawing.points) && drawing.points.length > 0 && typeof drawing.points[0] === "object" && (
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setCoordsOpen((v) => !v);
+              setFibOpen(false);
+              setTplOpen(false);
+            }}
+            className={`p-1 rounded border ${
+              coordsOpen ? "border-accent bg-accent/15 text-accent" : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            title={tx("تحرير الإحداثيات (السعر والبار)", "Edit Coordinates (Price & Bar #)")}
+            aria-label={tx("تحرير الإحداثيات", "Edit Coordinates")}
+          >
+            <Crosshair className="w-3.5 h-3.5" />
+          </button>
+          {coordsOpen && (
+            <div className="absolute top-full mt-1 end-0 z-50 w-64 rounded-xl border border-border bg-surface p-2.5 shadow-2xl space-y-2 text-[11px]">
+              <div className="flex items-center justify-between font-semibold text-text">
+                <span>{tx("إحداثيات النقاط", "Point Coordinates")}</span>
+                <button type="button" onClick={() => setCoordsOpen(false)} className="text-muted hover:text-text">×</button>
+              </div>
+              {(drawing.points as Array<{ timestamp: number; value: number; dataIndex?: number }>).map((pt, idx) => (
+                <div key={idx} className="grid grid-cols-3 gap-1.5 items-center">
+                  <span className="font-mono text-muted">P{idx + 1}</span>
+                  <input
+                    type="number"
+                    step="any"
+                    value={pt.value}
+                    onChange={(e) => {
+                      const nextVal = Number(e.target.value);
+                      if (!Number.isFinite(nextVal)) return;
+                      const cloned = [...(drawing.points as Array<{ timestamp: number; value: number; dataIndex?: number }>)];
+                      cloned[idx] = { ...cloned[idx], value: nextVal };
+                      updateDrawing(drawing.id, { points: cloned });
+                    }}
+                    className="rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-text outline-none focus:border-accent"
+                    aria-label={`Point ${idx + 1} price`}
+                  />
+                  <input
+                    type="number"
+                    step="1"
+                    value={pt.dataIndex ?? 0}
+                    onChange={(e) => {
+                      const nextIdx = Math.round(Number(e.target.value));
+                      if (!Number.isFinite(nextIdx)) return;
+                      const cloned = [...(drawing.points as Array<{ timestamp: number; value: number; dataIndex?: number }>)];
+                      cloned[idx] = { ...cloned[idx], dataIndex: nextIdx };
+                      updateDrawing(drawing.id, { points: cloned });
+                    }}
+                    className="rounded border border-border bg-surface-2 px-1.5 py-0.5 font-mono text-text outline-none focus:border-accent"
+                    aria-label={`Point ${idx + 1} bar index`}
+                  />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Custom Fib/Gann Level Editor */}
+      {(drawing.tool === "fib-retracement" || drawing.tool === "fib-extension") && (
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setFibOpen((v) => !v);
+              setCoordsOpen(false);
+              setTplOpen(false);
+            }}
+            className={`p-1 rounded border ${
+              fibOpen ? "border-accent bg-accent/15 text-accent" : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            title={tx("تحرير مستويات فيبوناتشي", "Edit Fib Levels")}
+            aria-label={tx("تحرير مستويات فيبوناتشي", "Edit Fib Levels")}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+          </button>
+          {fibOpen && (
+            <div className="absolute top-full mt-1 end-0 z-50 w-64 rounded-xl border border-border bg-surface p-2.5 shadow-2xl space-y-2 text-[11px]">
+              <div className="flex items-center justify-between font-semibold text-text">
+                <span>{tx("مستويات فيبوناتشي", "Fib Custom Levels")}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const base = drawing.fibLevels?.length
+                      ? drawing.fibLevels
+                      : [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0].map((level) => ({
+                          level,
+                          color: drawing.color,
+                          dashed: false,
+                          side: "left" as const,
+                        }));
+                    updateDrawing(drawing.id, {
+                      fibLevels: [...base, { level: 0.886, color: "#f59e0b", dashed: true, side: "right" }],
+                    });
+                  }}
+                  className="px-1.5 py-0.5 rounded bg-accent text-white text-[10px]"
+                >
+                  + {tx("مستوى", "Add")}
+                </button>
+              </div>
+              <div className="max-h-40 overflow-y-auto space-y-1">
+                {(drawing.fibLevels?.length
+                  ? drawing.fibLevels
+                  : [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0].map((level) => ({
+                      level,
+                      color: drawing.color,
+                      dashed: false,
+                      side: "left" as const,
+                    }))
+                ).map((lv, idx, arr) => (
+                  <div key={idx} className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      step="0.001"
+                      value={lv.level}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (!Number.isFinite(v)) return;
+                        const next = arr.map((x, j) => (j === idx ? { ...x, level: v } : x));
+                        updateDrawing(drawing.id, { fibLevels: next });
+                      }}
+                      className="w-16 rounded border border-border bg-surface-2 px-1 py-0.5 font-mono text-text"
+                    />
+                    <input
+                      type="color"
+                      value={lv.color || drawing.color || "#7c3aed"}
+                      onChange={(e) => {
+                        const next = arr.map((x, j) => (j === idx ? { ...x, color: e.target.value } : x));
+                        updateDrawing(drawing.id, { fibLevels: next });
+                      }}
+                      className="w-5 h-5 rounded border border-border bg-transparent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = arr.map((x, j) => (j === idx ? { ...x, dashed: !x.dashed } : x));
+                        updateDrawing(drawing.id, { fibLevels: next });
+                      }}
+                      className={`px-1 rounded border text-[9px] font-mono ${lv.dashed ? "border-accent text-accent" : "border-border text-muted"}`}
+                    >
+                      --
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = arr.map((x, j) =>
+                          j === idx ? { ...x, side: (x.side === "right" ? "left" : "right") as "left" | "right" } : x
+                        );
+                        updateDrawing(drawing.id, { fibLevels: next });
+                      }}
+                      className="px-1 rounded border border-border text-[9px] font-mono text-muted"
+                    >
+                      {lv.side === "right" ? "R" : "L"}
+                    </button>
+                    {arr.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => updateDrawing(drawing.id, { fibLevels: arr.filter((_, j) => j !== idx) })}
+                        className="text-muted hover:text-down ms-auto"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {selectedDrawingIds.length > 1 && (
+        <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono text-[10px]">
+          {selectedDrawingIds.length}x
+        </span>
+      )}
+
+      <select
+        value={drawing.visibilityTf ?? "all"}
+        onChange={(e) =>
           updateDrawing(drawing.id, {
-            visibilityTf: drawing.visibilityTf === "current" ? "all" : "current",
+            visibilityTf: e.target.value as "all" | "current" | "above" | "below",
           })
         }
-        className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
-          drawing.visibilityTf === "current"
+        className={`px-1 py-0.5 rounded border text-[10px] font-mono outline-none ${
+          drawing.visibilityTf && drawing.visibilityTf !== "all"
             ? "border-accent bg-accent/15 text-accent"
             : "border-border bg-surface-2 text-muted hover:text-text"
         }`}
-        title={tx("ظهور الرسم حسب الإطار الزمني", "Timeframe visibility")}
+        title={tx("ظهور الرسم حسب الإطار الزمني", "Timeframe visibility rules")}
         aria-label={tx("ظهور الرسم حسب الإطار", "Timeframe visibility")}
       >
-        {drawing.visibilityTf === "current" ? tx("الإطار الحالي", "Curr TF") : tx("كل الأطر", "All TF")}
-      </button>
+        <option value="all">{tx("كل الأطر", "All TF")}</option>
+        <option value="current">{tx("الإطار الحالي", "Curr TF")}</option>
+        <option value="above">{tx("الأطر الأعلى >=", ">= TF")}</option>
+        <option value="below">{tx("الأطر الأدنى <=", "<= TF")}</option>
+      </select>
 
       <button
         type="button"

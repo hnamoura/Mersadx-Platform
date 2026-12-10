@@ -6,6 +6,9 @@ access uses the server-side Supabase service role key to bypass RLS; it is never
 exposed to the browser.
 """
 
+import re
+import uuid
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import httpx
@@ -23,6 +26,23 @@ router = APIRouter(prefix="/api/v1/admin", tags=["admin"])
 
 VALID_PLAN_TIERS = ("free", "pro", "premium")
 VALID_ROLES = ("user", "admin")
+VALID_TICKET_STATUSES = ("open", "in_progress", "resolved", "closed")
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _validate_record_id(value: str, label: str = "id") -> str:
+    clean = value.strip()
+    if not _SAFE_ID_RE.match(clean):
+        raise HTTPException(status_code=400, detail=f"Invalid {label}")
+    return clean
+
+
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+        return True
+    except ValueError:
+        return False
 
 
 # ── Dependency: require authenticated admin ─────────────────────────────────
@@ -111,6 +131,11 @@ class AdminUserUpdate(BaseModel):
     reset_ai_quota: bool = False
 
 
+class AdminTicketUpdate(BaseModel):
+    status: Optional[str] = None
+    grant_plan_tier: Optional[str] = None
+
+
 # ── Endpoints ───────────────────────────────────────────────────────────────
 @router.get("/stats")
 async def admin_stats(token: Dict[str, Any] = Depends(require_admin)):
@@ -162,8 +187,18 @@ async def admin_users(
         "order": "created_at.desc",
     }
     if search:
-        safe = search.replace(",", " ").replace("(", " ").replace(")", " ")
-        params["or"] = f"(display_name.ilike.*{safe}*,id.ilike.*{safe}*)"
+        safe = (
+            search.replace(",", " ")
+            .replace("(", " ")
+            .replace(")", " ")
+            .replace("*", "")
+            .strip()
+        )
+        if safe:
+            if _is_uuid(safe):
+                params["or"] = f"(display_name.ilike.*{safe}*,id.eq.{safe})"
+            else:
+                params["display_name"] = f"ilike.*{safe}*"
     rows, total = await _admin_get("profiles", params, prefer="count=exact")
     return {
         "users": rows or [],
@@ -179,6 +214,7 @@ async def admin_update_user(
     req: AdminUserUpdate,
     token: Dict[str, Any] = Depends(require_admin),
 ):
+    safe_uid = _validate_record_id(user_id, "user_id")
     patch: Dict[str, Any] = {}
     if req.plan_tier is not None:
         if req.plan_tier not in VALID_PLAN_TIERS:
@@ -194,11 +230,9 @@ async def admin_update_user(
     if not patch:
         raise HTTPException(status_code=400, detail="No fields to update")
 
-    from datetime import datetime, timezone
-
     patch["updated_at"] = datetime.now(timezone.utc).isoformat()
-    await _admin_patch(f"profiles?id=eq.{user_id}", patch)
-    return {"ok": True, "user_id": user_id, "updated": patch}
+    await _admin_patch(f"profiles?id=eq.{safe_uid}", patch)
+    return {"ok": True, "user_id": safe_uid, "updated": patch}
 
 
 @router.get("/scripts")
@@ -227,5 +261,82 @@ async def admin_delete_script(
     script_id: str,
     token: Dict[str, Any] = Depends(require_admin),
 ):
-    await _admin_delete(f"scripts?id=eq.{script_id}")
-    return {"ok": True, "script_id": script_id}
+    safe_sid = _validate_record_id(script_id, "script_id")
+    await _admin_delete(f"scripts?id=eq.{safe_sid}")
+    return {"ok": True, "script_id": safe_sid}
+
+
+@router.get("/tickets")
+async def admin_tickets(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    status: Optional[str] = Query(None),
+    token: Dict[str, Any] = Depends(require_admin),
+):
+    params: Dict[str, Any] = {
+        "select": "id,user_id,email,category,subject,message,status,created_at",
+        "limit": str(limit),
+        "offset": str(offset),
+        "order": "created_at.desc",
+    }
+    if status:
+        clean_status = status.strip().lower()
+        if clean_status not in VALID_TICKET_STATUSES:
+            raise HTTPException(status_code=400, detail="Invalid ticket status")
+        params["status"] = f"eq.{clean_status}"
+    rows, total = await _admin_get("support_tickets", params, prefer="count=exact")
+    return {
+        "tickets": rows or [],
+        "total": total if total is not None else len(rows or []),
+        "limit": limit,
+        "offset": offset,
+    }
+
+
+@router.patch("/tickets/{ticket_id}")
+async def admin_update_ticket(
+    ticket_id: str,
+    req: AdminTicketUpdate,
+    token: Dict[str, Any] = Depends(require_admin),
+):
+    safe_tid = _validate_record_id(ticket_id, "ticket_id")
+    patch: Dict[str, Any] = {}
+    if req.status is not None:
+        clean_status = req.status.strip().lower()
+        if clean_status not in VALID_TICKET_STATUSES:
+            raise HTTPException(status_code=400, detail="Invalid ticket status")
+        patch["status"] = clean_status
+
+    upgraded_user_id: Optional[str] = None
+    if req.grant_plan_tier is not None:
+        if req.grant_plan_tier not in VALID_PLAN_TIERS:
+            raise HTTPException(status_code=400, detail="Invalid plan_tier")
+        rows, _ = await _admin_get(
+            "support_tickets", {"select": "id,user_id", "id": f"eq.{safe_tid}"}
+        )
+        if not rows:
+            raise HTTPException(status_code=404, detail="Ticket not found")
+        uid = rows[0].get("user_id")
+        if not uid:
+            raise HTTPException(status_code=400, detail="Ticket has no associated user account")
+        upgraded_user_id = _validate_record_id(str(uid), "user_id")
+        await _admin_patch(
+            f"profiles?id=eq.{upgraded_user_id}",
+            {
+                "plan_tier": req.grant_plan_tier,
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        if "status" not in patch:
+            patch["status"] = "resolved"
+
+    if not patch:
+        raise HTTPException(status_code=400, detail="No fields to update")
+
+    await _admin_patch(f"support_tickets?id=eq.{safe_tid}", patch)
+    return {
+        "ok": True,
+        "ticket_id": safe_tid,
+        "updated": patch,
+        "upgraded_user_id": upgraded_user_id,
+    }

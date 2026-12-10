@@ -449,4 +449,58 @@ describe("ChartStore", () => {
     fireEvent.click(getByTestId("tick-ind-72"));
     expect(getByTestId("alert-triggered").textContent).toBe("true");
   });
+
+  it("preserves existing localStorage state across StrictMode mount & supports multi-lot portfolio entries", () => {
+    localStorageMock.clear();
+    const storeMap: Record<string, string> = {};
+    localStorageMock.getItem.mockImplementation((k: string) => storeMap[k] ?? null);
+    localStorageMock.setItem.mockImplementation((k: string, v: string) => {
+      storeMap[k] = v;
+    });
+
+    storeMap["mersadx:drawings:BTCUSDT:all"] = JSON.stringify([
+      {
+        id: "all-tf-1",
+        tool: "horizontal-line",
+        points: [{ timestamp: 1, value: 90000 }],
+        color: "#22c55e",
+        visible: true,
+        visibilityTf: "all",
+      },
+    ]);
+
+    function MultiLotConsumer() {
+      const store = useChartStore();
+      return (
+        <div>
+          <span data-testid="strict-draw-count">{store.drawings.length}</span>
+          <span data-testid="lock-rails">{String(store.lockTerminalRails)}</span>
+          <span data-testid="lot-count">{store.portfolioEntries.length}</span>
+          <button
+            data-testid="add-lot-1"
+            onClick={() => store.addPortfolioEntry({ symbol: "BTCUSDT", qty: 0.5, buyPrice: 80000 })}
+          />
+          <button
+            data-testid="add-lot-2"
+            onClick={() => store.addPortfolioEntry({ symbol: "BTCUSDT", qty: 0.5, buyPrice: 90000 })}
+          />
+        </div>
+      );
+    }
+
+    const { getByTestId } = render(
+      <React.StrictMode>
+        <TestWrapper>
+          <MultiLotConsumer />
+        </TestWrapper>
+      </React.StrictMode>
+    );
+
+    expect(getByTestId("lock-rails").textContent).toBe("true");
+    // Multi-lot: adding BTCUSDT twice keeps both separate buy lots
+    fireEvent.click(getByTestId("add-lot-1"));
+    fireEvent.click(getByTestId("add-lot-2"));
+    expect(getByTestId("lot-count").textContent).toBe("2");
+    expect(JSON.parse(storeMap["mersadx:drawings:BTCUSDT:all"] ?? "[]")).toHaveLength(1);
+  });
 });

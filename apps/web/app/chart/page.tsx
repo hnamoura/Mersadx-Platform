@@ -30,6 +30,10 @@ const SPAN_MAP: Record<string, { cols: number; rows: number }> = {
   "1x2": { cols: 2, rows: 1 },
   "2x1": { cols: 1, rows: 2 },
   "2x2": { cols: 2, rows: 2 },
+  "1x3": { cols: 3, rows: 1 },
+  "2x3": { cols: 3, rows: 2 },
+  "3x2": { cols: 2, rows: 3 },
+  "4x2": { cols: 4, rows: 2 },
 };
 
 function paneCount(splitLayout: string): number {
@@ -74,6 +78,13 @@ export default function ChartPage() {
     setPriceInverted,
     linkPaneTimeframe,
     setLinkPaneTimeframe,
+    syncSplitCrosshair,
+    setSyncSplitCrosshair,
+    syncSplitRange,
+    setSyncSplitRange,
+    syncSplitDrawings,
+    setSyncSplitDrawings,
+    lockTerminalRails,
     undo,
     redo,
     watchlist,
@@ -109,9 +120,16 @@ export default function ChartPage() {
     addCustomScriptToChart,
     chartActionsRef,
   } = useChartStore();
-  const { locale, tx } = useLocale();
+  const { locale, dir, tx } = useLocale();
   const { add } = useToast();
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = React.useState(false);
+  const [isMobileViewport, setIsMobileViewport] = React.useState(false);
+  const [colWeights, setColWeights] = React.useState<number[]>([1]);
+  const [rowWeights, setRowWeights] = React.useState<number[]>([1]);
+  const [replayDateInput, setReplayDateInput] = React.useState(() =>
+    new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10)
+  );
+  const splitContainerRef = React.useRef<HTMLDivElement>(null);
   const [aiBarsLimit, setAiBarsLimit] = React.useState<30 | 60 | 120>(120);
   const [goToDateOpen, setGoToDateOpen] = React.useState(false);
   const [goToDateVal, setGoToDateVal] = React.useState(() =>
@@ -157,7 +175,7 @@ export default function ChartPage() {
     ) {
       setTimeframe(qInt as Timeframe);
     }
-    if (qLay && ["1x1", "1x2", "2x1", "2x2"].includes(qLay)) {
+    if (qLay && ["1x1", "1x2", "2x1", "2x2", "1x3", "2x3", "3x2", "4x2"].includes(qLay)) {
       setSplitLayout(qLay as SplitLayout);
     }
     if (qLive && qLive.trim()) {
@@ -424,12 +442,20 @@ export default function ChartPage() {
   // Auto-advance replay bar timer scaled by speed (1x / 2x / 5x)
   React.useEffect(() => {
     if (!replayMode || !replayPlaying) return;
-    const ms = Math.round(600 / replaySpeed);
+    const stepBars = replaySpeed >= 50 ? Math.floor(replaySpeed / 12) : replaySpeed >= 25 ? 2 : 1;
+    const ms = Math.max(40, Math.round(600 / replaySpeed));
     const timer = setInterval(() => {
-      setReplayVisibleCount((n) => n + 1);
+      setReplayVisibleCount((n) => n + stepBars);
     }, ms);
     return () => clearInterval(timer);
   }, [replayMode, replayPlaying, replaySpeed, setReplayVisibleCount]);
+
+  React.useEffect(() => {
+    const checkViewport = () => setIsMobileViewport(window.innerWidth < 768);
+    checkViewport();
+    window.addEventListener("resize", checkViewport);
+    return () => window.removeEventListener("resize", checkViewport);
+  }, []);
 
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
@@ -540,8 +566,60 @@ export default function ChartPage() {
     }
   };
 
-  const count = paneCount(splitLayout);
-  const { cols, rows } = SPAN_MAP[splitLayout] ?? SPAN_MAP["1x1"];
+  const rawCount = paneCount(splitLayout);
+  const rawSpan = SPAN_MAP[splitLayout] ?? SPAN_MAP["1x1"];
+  const cols = isMobileViewport ? 1 : rawSpan.cols;
+  const rows = isMobileViewport ? Math.min(2, rawCount) : rawSpan.rows;
+  const count = isMobileViewport ? Math.min(2, rawCount) : rawCount;
+
+  React.useEffect(() => {
+    setColWeights(Array.from({ length: cols }, () => 1));
+    setRowWeights(Array.from({ length: rows }, () => 1));
+  }, [cols, rows]);
+
+  const startColDrag = (colBoundaryIdx: number, e: React.MouseEvent) => {
+    e.preventDefault();
+    const box = splitContainerRef.current?.getBoundingClientRect();
+    if (!box || box.width <= 0) return;
+    const startX = e.clientX;
+    const baseWeights = [...colWeights];
+    const pairSum = (baseWeights[colBoundaryIdx] ?? 1) + (baseWeights[colBoundaryIdx + 1] ?? 1);
+    const totalW = baseWeights.reduce((a, b) => a + b, 0);
+    const onMove = (ev: MouseEvent) => {
+      const dxFrac = ((ev.clientX - startX) / box.width) * totalW;
+      const wA = Math.max(0.3, Math.min(pairSum - 0.3, (baseWeights[colBoundaryIdx] ?? 1) + dxFrac));
+      const wB = pairSum - wA;
+      setColWeights((prev) => prev.map((w, idx) => (idx === colBoundaryIdx ? wA : idx === colBoundaryIdx + 1 ? wB : w)));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const startRowDrag = (rowBoundaryIdx: number, e: React.MouseEvent) => {
+    e.preventDefault();
+    const box = splitContainerRef.current?.getBoundingClientRect();
+    if (!box || box.height <= 0) return;
+    const startY = e.clientY;
+    const baseWeights = [...rowWeights];
+    const pairSum = (baseWeights[rowBoundaryIdx] ?? 1) + (baseWeights[rowBoundaryIdx + 1] ?? 1);
+    const totalH = baseWeights.reduce((a, b) => a + b, 0);
+    const onMove = (ev: MouseEvent) => {
+      const dyFrac = ((ev.clientY - startY) / box.height) * totalH;
+      const hA = Math.max(0.3, Math.min(pairSum - 0.3, (baseWeights[rowBoundaryIdx] ?? 1) + dyFrac));
+      const hB = pairSum - hA;
+      setRowWeights((prev) => prev.map((w, idx) => (idx === rowBoundaryIdx ? hA : idx === rowBoundaryIdx + 1 ? hB : w)));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   const handleExportImage = () => {
     chartActionsRef.current?.exportImage();
@@ -616,9 +694,9 @@ export default function ChartPage() {
           onToggleMobileWatchlist={() => setMobileWatchlistOpen((p) => !p)}
         />
       )}
-      <div className="flex-1 flex overflow-hidden relative">
+      <div className="flex-1 flex overflow-hidden relative" dir={lockTerminalRails ? "ltr" : dir}>
         {!zenMode && <DrawingRail />}
-        <main className="flex-1 min-w-0 relative bg-surface overflow-hidden flex flex-col">
+        <main className="flex-1 min-w-0 relative bg-surface overflow-hidden flex flex-col" dir={dir}>
           {/* Non-overlapping Chart HUD Bar above KLineChart's OHLC Legend */}
           <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-border/70 liquid-glass text-xs shrink-0 z-20">
             <FoldChip inline />
@@ -646,9 +724,37 @@ export default function ChartPage() {
               onRemove={(s) => removeCompareSymbol(s)}
               maxSymbols={3}
             />
+            {count > 1 && (
+              <div className="hidden md:flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10px] text-muted shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setSyncSplitCrosshair(!syncSplitCrosshair)}
+                  className={`px-1.5 py-0.5 rounded font-mono ${syncSplitCrosshair ? "bg-accent/15 text-accent" : "hover:text-text"}`}
+                  title={tx("مزامنة المؤشر المتقاطع", "Sync crosshair across panes")}
+                >
+                  ⊕
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncSplitRange(!syncSplitRange)}
+                  className={`px-1.5 py-0.5 rounded font-mono ${syncSplitRange ? "bg-accent/15 text-accent" : "hover:text-text"}`}
+                  title={tx("مزامنة النطاق الزمني", "Sync time & scroll range")}
+                >
+                  ↔
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncSplitDrawings(!syncSplitDrawings)}
+                  className={`px-1.5 py-0.5 rounded font-mono ${syncSplitDrawings ? "bg-accent/15 text-accent" : "hover:text-text"}`}
+                  title={tx("مزامنة الرسومات بين اللوحات", "Sync drawings across panes")}
+                >
+                  ✏
+                </button>
+              </div>
+            )}
           </div>
 
-          <div className="flex-1 min-h-0 relative overflow-hidden">
+          <div ref={splitContainerRef} className="flex-1 min-h-0 relative overflow-hidden">
           {zenMode && (
             <button
               type="button"
@@ -663,8 +769,14 @@ export default function ChartPage() {
             className="absolute inset-0"
             style={{
               display: "grid",
-              gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-              gridTemplateRows: `repeat(${rows}, minmax(0, 1fr))`,
+              gridTemplateColumns:
+                colWeights.length === cols
+                  ? colWeights.map((w) => `minmax(0, ${w.toFixed(3)}fr)`).join(" ")
+                  : `repeat(${cols}, minmax(0, 1fr))`,
+              gridTemplateRows:
+                rowWeights.length === rows
+                  ? rowWeights.map((w) => `minmax(0, ${w.toFixed(3)}fr)`).join(" ")
+                  : `repeat(${rows}, minmax(0, 1fr))`,
               gap: "1px",
               backgroundColor: "var(--border)",
             }}
@@ -782,6 +894,42 @@ export default function ChartPage() {
             })}
           </div>
 
+          {/* Draggable Grid Column & Row Splitters */}
+          {!isMobileViewport && cols > 1 && colWeights.length === cols && (() => {
+            const totalW = colWeights.reduce((a, b) => a + b, 0) || cols;
+            let acc = 0;
+            return Array.from({ length: cols - 1 }).map((_, bIdx) => {
+              acc += colWeights[bIdx];
+              const pct = (acc / totalW) * 100;
+              return (
+                <div
+                  key={`col-split-${bIdx}`}
+                  onMouseDown={(e) => startColDrag(bIdx, e)}
+                  className="absolute top-0 bottom-0 w-1.5 -translate-x-1/2 z-30 cursor-col-resize hover:bg-accent/40 transition-colors"
+                  style={{ left: `${pct}%` }}
+                  aria-label="Resize columns"
+                />
+              );
+            });
+          })()}
+          {!isMobileViewport && rows > 1 && rowWeights.length === rows && (() => {
+            const totalH = rowWeights.reduce((a, b) => a + b, 0) || rows;
+            let acc = 0;
+            return Array.from({ length: rows - 1 }).map((_, bIdx) => {
+              acc += rowWeights[bIdx];
+              const pct = (acc / totalH) * 100;
+              return (
+                <div
+                  key={`row-split-${bIdx}`}
+                  onMouseDown={(e) => startRowDrag(bIdx, e)}
+                  className="absolute left-0 right-0 h-1.5 -translate-y-1/2 z-30 cursor-row-resize hover:bg-accent/40 transition-colors"
+                  style={{ top: `${pct}%` }}
+                  aria-label="Resize rows"
+                />
+              );
+            });
+          })()}
+
           <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[calc(100%-1rem)]">
             {liveViewerRoom && (
               <div className="pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-lg border border-up/50 bg-up/15 text-up text-xs shadow-lg font-mono">
@@ -831,11 +979,11 @@ export default function ChartPage() {
                   <SkipForward className="w-3.5 h-3.5" />
                 </button>
                 <div className="flex items-center gap-0.5 border-s border-border ps-1.5">
-                  {([1, 2, 5] as const).map((sp) => (
+                  {([1, 2, 5, 10, 25, 50, 100] as const).map((sp) => (
                     <button
                       key={sp}
                       onClick={() => setReplaySpeed(sp)}
-                      className={`px-1.5 py-0.5 rounded font-mono text-[10px] ${
+                      className={`px-1 py-0.5 rounded font-mono text-[10px] ${
                         replaySpeed === sp
                           ? "bg-accent text-white"
                           : "text-muted hover:text-text"
@@ -845,6 +993,37 @@ export default function ChartPage() {
                     </button>
                   ))}
                 </div>
+                <input
+                  type="date"
+                  value={replayDateInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setReplayDateInput(val);
+                    const ts = Date.parse(`${val}T00:00:00Z`);
+                    if (Number.isFinite(ts)) {
+                      chartActionsRef.current?.jumpToReplayDate?.(ts);
+                    }
+                  }}
+                  className="hidden sm:inline-block rounded border border-border bg-surface-2 px-1 py-0.5 text-[10px] font-mono text-text outline-none focus:border-accent"
+                  title={tx("الانتقال لتاريخ البداية", "Jump replay to date")}
+                  aria-label="Replay start date"
+                />
+                <button
+                  type="button"
+                  onClick={() => chartActionsRef.current?.jumpToExtremeReplay?.("ath")}
+                  className="hidden md:inline px-1.5 py-0.5 rounded border border-border bg-surface-2 text-[10px] font-mono text-muted hover:text-up"
+                  title={tx("القفز لأعلى قمة تاريخية", "Jump to historical Peak")}
+                >
+                  ATH
+                </button>
+                <button
+                  type="button"
+                  onClick={() => chartActionsRef.current?.jumpToExtremeReplay?.("crash")}
+                  className="hidden md:inline px-1.5 py-0.5 rounded border border-border bg-surface-2 text-[10px] font-mono text-muted hover:text-down"
+                  title={tx("القفز لأقوى هبوط تاريخي", "Jump to historical Drop")}
+                >
+                  Low
+                </button>
                 <button
                   type="button"
                   onClick={() => setReplayPickingBar(!replayPickingBar)}

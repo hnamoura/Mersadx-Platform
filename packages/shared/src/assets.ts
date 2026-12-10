@@ -119,6 +119,12 @@ export const INDICES_ASSETS: AssetEntry[] = [
   { symbol: "^GDAXI", nameEn: "DAX Germany", nameAr: "داكس الألماني", aliases: ["dax", "de40", "ger40"] },
   { symbol: "^N225", nameEn: "Nikkei 225", nameAr: "نيكاي 225 الياباني", aliases: ["nikkei", "jp225"] },
   { symbol: "^CASE30", nameEn: "EGX 30", nameAr: "المؤشر المصري الثلاثيني", aliases: ["egx30", "case30", "مصر 30"] },
+  { symbol: "BTC.D", nameEn: "Bitcoin Dominance %", nameAr: "هيمنة البيتكوين BTC.D", aliases: ["btcd", "btc dominance", "dominance", "هيمنة البيتكوين"] },
+  { symbol: "ETH.D", nameEn: "Ethereum Dominance %", nameAr: "هيمنة الإيثريوم ETH.D", aliases: ["ethd", "eth dominance", "هيمنة الإيثريوم"] },
+  { symbol: "USDT.D", nameEn: "Tether Dominance %", nameAr: "هيمنة التيثر USDT.D", aliases: ["usdtd", "usdt dominance", "stablecoin dominance"] },
+  { symbol: "TOTAL", nameEn: "Crypto Total Market Cap ($B)", nameAr: "إجمالي القيمة السوقية ($B)", aliases: ["total", "total market cap", "القيمة السوقية"] },
+  { symbol: "TOTAL2", nameEn: "Crypto Cap Excl. BTC ($B)", nameAr: "القيمة السوقية عدا بيتكوين ($B)", aliases: ["total2", "altcoin market cap", "altcoins"] },
+  { symbol: "TOTAL3", nameEn: "Crypto Cap Excl. BTC & ETH ($B)", nameAr: "القيمة السوقية عدا BTC وETH ($B)", aliases: ["total3", "alts"] },
 ];
 
 export const EGX_ASSETS: AssetEntry[] = [
@@ -165,8 +171,39 @@ export function getAssetClassDef(assetClass: AssetClass): AssetClassDef {
   return ASSET_CLASSES.find((c) => c.value === assetClass) ?? ASSET_CLASSES[0];
 }
 
+export const CRYPTO_INDEX_SYMBOLS = new Set([
+  "BTC.D",
+  "ETH.D",
+  "USDT.D",
+  "TOTAL",
+  "TOTAL2",
+  "TOTAL3",
+]);
+
+export function stripSymbolWorkspaceTag(symbol: string): string {
+  const idx = symbol.indexOf("#");
+  return (idx >= 0 ? symbol.slice(0, idx) : symbol).trim();
+}
+
+export function splitSymbolWorkspaceTag(symbol: string): { base: string; tag: string | null } {
+  const idx = symbol.indexOf("#");
+  if (idx < 0) return { base: symbol.trim(), tag: null };
+  const base = symbol.slice(0, idx).trim();
+  const tag = symbol.slice(idx + 1).trim();
+  return { base, tag: tag || null };
+}
+
+export function isWatchlistSectionEntry(entry: string): boolean {
+  const trimmed = entry.trim();
+  return trimmed.startsWith("---") || trimmed.startsWith("===");
+}
+
+export function isCryptoGlobalIndexSymbol(symbol: string): boolean {
+  return CRYPTO_INDEX_SYMBOLS.has(stripSymbolWorkspaceTag(symbol).toUpperCase());
+}
+
 export function isCryptoSymbol(symbol: string): boolean {
-  const s = symbol.toUpperCase();
+  const s = stripSymbolWorkspaceTag(symbol).toUpperCase();
   if (CRYPTO_ASSETS.some((a) => a.symbol === s)) return true;
   return s.endsWith("USDT");
 }
@@ -174,7 +211,7 @@ export function isCryptoSymbol(symbol: string): boolean {
 // Resolve the asset class for a symbol. Curated lists win; otherwise fall back
 // to lightweight suffix heuristics so arbitrary Yahoo/Binance symbols route OK.
 export function detectAssetClass(symbol: string): AssetClass {
-  const s = symbol.toUpperCase();
+  const s = stripSymbolWorkspaceTag(symbol).toUpperCase();
   for (const def of ASSET_CLASSES) {
     if (CURATED_ASSETS[def.value].some((a) => a.symbol === s)) return def.value;
   }
@@ -320,7 +357,7 @@ const FALLBACK_PALETTE = [
 
 /** Look up localized friendly name for crypto or curated multi-market symbols. */
 export function getAssetDisplayName(symbol: string, locale: "ar" | "en" = "en"): string {
-  const upper = symbol.toUpperCase();
+  const upper = stripSymbolWorkspaceTag(symbol).toUpperCase();
   for (const list of Object.values(CURATED_ASSETS)) {
     const found = list.find((a) => a.symbol === upper);
     if (found) return locale === "ar" ? found.nameAr : found.nameEn;
@@ -333,7 +370,7 @@ export function getAssetDisplayName(symbol: string, locale: "ar" | "en" = "en"):
 
 /** Deterministic avatar badge color & short label for any trading symbol. */
 export function getAssetBadgeInfo(symbol: string): { label: string; bg: string } {
-  const upper = symbol.toUpperCase();
+  const upper = stripSymbolWorkspaceTag(symbol).toUpperCase();
   const base = upper.replace(/USDT$|=X$|=F$|\.CA$/g, "").replace(/^\^/, "");
   const bg = ASSET_BRAND_COLORS[base] ?? (() => {
     let h = 0;

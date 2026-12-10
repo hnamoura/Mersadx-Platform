@@ -25,6 +25,8 @@ import {
   Lock,
   Unlock,
   ChevronRight,
+  Eraser,
+  Sparkles,
 } from "lucide-react";
 
 const CATEGORY_ICONS: Record<string, React.ElementType> = {
@@ -130,6 +132,35 @@ export const DrawingRail: React.FC = () => {
         >
           <Crosshair className="w-4 h-4" />
         </button>
+
+        <div className="flex items-center gap-0.5 w-full justify-center">
+          <button
+            type="button"
+            className={`w-4 h-7 rounded border flex items-center justify-center transition-colors ${
+              selectedTool === "eraser"
+                ? "bg-down/20 text-down border-down"
+                : "border-border bg-surface-2 text-muted hover:text-down"
+            }`}
+            onClick={() => setSelectedTool(selectedTool === "eraser" ? null : "eraser")}
+            title={tx("ممحاة الرسومات (اضغط على الرسم لحذفه)", "Drawing Eraser (click drawing to delete)")}
+            aria-label={tx("ممحاة الرسومات", "Drawing Eraser")}
+          >
+            <Eraser className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            className={`w-4 h-7 rounded border flex items-center justify-center transition-colors ${
+              selectedTool === "spotlight"
+                ? "bg-amber-500/20 text-amber-400 border-amber-500"
+                : "border-border bg-surface-2 text-muted hover:text-amber-400"
+            }`}
+            onClick={() => setSelectedTool(selectedTool === "spotlight" ? null : "spotlight")}
+            title={tx("مؤشر التركيز للعرض التقديمي", "Presentation Spotlight")}
+            aria-label={tx("مؤشر التركيز", "Spotlight")}
+          >
+            <Sparkles className="w-3 h-3" />
+          </button>
+        </div>
 
         {(simpleChartMode
           ? DRAWING_CATEGORIES.filter((c) => c.id === "lines" || c.id === "shapes" || c.id === "forecast")

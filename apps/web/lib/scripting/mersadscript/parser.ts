@@ -11,10 +11,22 @@ export interface InputDef {
 
 export interface IndicatorDef {
   title: string;
-  kind?: "indicator" | "strategy";
+  kind?: "indicator" | "strategy" | "tool";
   overlay: boolean;
   inputs: InputDef[];
   statements: Statement[];
+}
+
+export interface PaintStmt {
+  kind: "paint";
+  color: string;
+}
+
+export interface TableStmt {
+  kind: "table";
+  label: string;
+  expr: Expr;
+  color?: string;
 }
 
 export interface DrawStmt {
@@ -103,7 +115,9 @@ export type Statement =
   | LetStmt
   | FnStmt
   | ReturnStmt
-  | TradeStmt;
+  | TradeStmt
+  | PaintStmt
+  | TableStmt;
 
 export interface ExprBinary {
   kind: "binary";
@@ -191,11 +205,13 @@ export class Parser {
   }
 
   parse(): IndicatorDef {
-    let kind: "indicator" | "strategy" = "indicator";
+    let kind: "indicator" | "strategy" | "tool" = "indicator";
     if (this.match("STRATEGY")) {
       kind = "strategy";
+    } else if (this.match("TOOL")) {
+      kind = "tool";
     } else {
-      this.consume("INDICATOR", "Expected 'indicator' or 'strategy' keyword");
+      this.consume("INDICATOR", "Expected 'indicator', 'strategy', or 'tool' keyword");
     }
     this.consume("STRING", "Expected title string");
     const title = this.previous().value as string;
@@ -223,6 +239,8 @@ export class Parser {
 
   private parseStatement(insideBlock = false): Statement {
     if (this.match("DRAW")) return this.parseDraw();
+    if (this.match("PAINT")) return this.parsePaint();
+    if (this.match("TABLE")) return this.parseTable();
     if (this.match("MARK")) return this.parseMark();
     if (this.match("ALERT")) return this.parseAlert();
     if (this.match("IF")) return this.parseIf();
@@ -359,6 +377,29 @@ export class Parser {
     }
 
     return { kind: "draw", expr, name, color, width, style };
+  }
+
+  private parsePaint(): PaintStmt {
+    const cTok = this.advance();
+    if (cTok.type !== "STRING" && cTok.type !== "IDENT") {
+      this.error("Expected color string or name after 'paint'");
+    }
+    return { kind: "paint", color: String(cTok.value) };
+  }
+
+  private parseTable(): TableStmt {
+    const lblTok = this.consume("STRING", "Expected label string after 'table'");
+    const expr = this.parseExpression();
+    let color: string | undefined;
+    if (this.match("COLOR")) {
+      const cTok = this.advance();
+      if (cTok.type === "STRING" || cTok.type === "IDENT") {
+        color = String(cTok.value);
+      } else {
+        this.error("Expected color string or name");
+      }
+    }
+    return { kind: "table", label: String(lblTok.value), expr, color };
   }
 
   private parseMark(): MarkStmt {

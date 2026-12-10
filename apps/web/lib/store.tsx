@@ -23,6 +23,7 @@ import type {
 } from "@/lib/paper-trading";
 import { LocaleContext } from "@/lib/locale";
 import type { EvalResult } from "@/lib/scripting/mersadscript/evaluator";
+import { isDrawingVisibleForTimeframe, type FibLevelConfig } from "@/lib/quant-indicators";
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
@@ -88,7 +89,7 @@ export type Timeframe =
   | "1w"
   | "1M"
   | "1Y";
-export type SplitLayout = "1x1" | "1x2" | "2x1" | "2x2";
+export type SplitLayout = "1x1" | "1x2" | "2x1" | "2x2" | "1x3" | "2x3" | "3x2" | "4x2";
 export type AISchool = "smc" | "ict" | "sr" | "fibonacci";
 export type PriceScaleMode = "normal" | "percentage" | "logarithm";
 export type ConnectionStatus = "live" | "delayed" | "reconnecting";
@@ -99,7 +100,7 @@ export const TIER_LIMITS: Record<
 > = {
   free: { indicators: 5, splitPanes: 1, alerts: 20, scripts: 2 },
   pro: { indicators: 15, splitPanes: 2, alerts: 200, scripts: 10 },
-  premium: { indicators: 30, splitPanes: 4, alerts: 1000, scripts: Infinity },
+  premium: { indicators: 30, splitPanes: 8, alerts: 1000, scripts: Infinity },
 };
 
 export type IndicatorCategory =
@@ -133,6 +134,12 @@ export interface Alert {
   scriptId?: string;
   drawingId?: string;
   indicatorConfig?: Record<string, any>;
+  rulesJson?: {
+    mode: "all" | "any";
+    rules: Array<{ condition: AlertCondition; value: number }>;
+  };
+  watchlistWide?: boolean;
+  customMessage?: string;
   active: boolean;
   triggered: boolean;
   createdAt: number;
@@ -273,13 +280,18 @@ export interface Drawing {
   lineWidth?: number;
   lineStyle?: "solid" | "dashed";
   timeframe?: string;
-  visibilityTf?: "all" | "current";
+  visibilityTf?: "all" | "current" | "above" | "below";
   textAlign?: "start" | "center" | "end";
   extendLeft?: boolean;
   extendRight?: boolean;
   degree?: string;
+  fibLevels?: FibLevelConfig[];
   groupId?: string;
 }
+
+export type DrawingDefaultStyle = Partial<
+  Pick<Drawing, "color" | "lineWidth" | "lineStyle" | "degree" | "fibLevels">
+>;
 
 export type DrawingTool =
   | "crosshair"
@@ -321,9 +333,20 @@ export type DrawingTool =
   | "bars-pattern"
   | "ghost-feed"
   | "long-short"
+  | "anchored-vwap"
+  | "fixed-vp"
+  | "gann-star"
+  | "polyline"
+  | "rotated-rect"
+  | "pin"
+  | "emoji"
+  | "table-note"
+  | "image-overlay"
+  | "eraser"
+  | "spotlight"
   | "magnet";
 
-export type SplitView = "1x1" | "1x2" | "2x1" | "2x2";
+export type SplitView = SplitLayout;
 
 export interface WatchlistItem {
   symbol: string;
@@ -380,7 +403,9 @@ export interface ChartControllerActions {
   clearOverlays: () => void;
   scrollToTimestamp?: (timestampMs: number) => void;
   zoomToRangeDays?: (days: number) => void;
-  getReplayState?: () => { totalBars: number; currentPrice?: number };
+  getReplayState?: () => { totalBars: number; currentPrice?: number; currentTimestamp?: number };
+  jumpToReplayDate?: (timestampMs: number) => void;
+  jumpToExtremeReplay?: (kind: "ath" | "crash") => void;
   getSnapshot?: () => ChartSnapshot | null;
 }
 
@@ -414,6 +439,8 @@ export interface ChartState {
   setCrosshairVisible: (visible: boolean) => void;
   watermarkVisible: boolean;
   setWatermarkVisible: (visible: boolean) => void;
+  watermarkText: string;
+  setWatermarkText: (text: string) => void;
   countdownVisible: boolean;
   setCountdownVisible: (visible: boolean) => void;
   prevCloseVisible: boolean;
@@ -430,6 +457,8 @@ export interface ChartState {
   setVolumeOverlay: (overlay: boolean) => void;
   linkPaneTimeframe: boolean;
   setLinkPaneTimeframe: (linked: boolean) => void;
+  lockTerminalRails: boolean;
+  setLockTerminalRails: (locked: boolean) => void;
   simpleChartMode: boolean;
   setSimpleChartMode: (simple: boolean) => void;
   pinnedTimeframes: Timeframe[];
@@ -460,6 +489,7 @@ export interface ChartState {
     panelOverride?: "price" | "separate"
   ) => void;
   removeIndicator: (instanceId: string) => void;
+  reorderIndicator: (fromIndex: number, toIndex: number) => void;
   toggleIndicator: (instanceId: string) => void;
   updateIndicatorParams: (instanceId: string, params: Partial<Record<string, number | string | boolean>>) => void;
   setIndicatorPanel: (instanceId: string, panel: "price" | "separate") => void;
@@ -487,6 +517,8 @@ export interface ChartState {
   drawingTemplates: DrawingTemplate[];
   saveDrawingTemplate: (name: string, drawing: Drawing) => void;
   deleteDrawingTemplate: (id: string) => void;
+  defaultDrawingStyles: Partial<Record<DrawingTool, DrawingDefaultStyle>>;
+  saveDrawingAsDefault: (drawing: Drawing) => void;
   selectedDrawingIds: string[];
   toggleSelectDrawing: (id: string) => void;
   drawingGroups: DrawingGroup[];
@@ -517,8 +549,10 @@ export interface ChartState {
   setReplayVisibleCount: React.Dispatch<React.SetStateAction<number>>;
   replayPlaying: boolean;
   setReplayPlaying: (playing: boolean) => void;
-  replaySpeed: 1 | 2 | 5;
-  setReplaySpeed: (speed: 1 | 2 | 5) => void;
+  replaySpeed: 1 | 2 | 5 | 10 | 25 | 50 | 100;
+  setReplaySpeed: (speed: 1 | 2 | 5 | 10 | 25 | 50 | 100) => void;
+  replayCutoffTs: number | null;
+  setReplayCutoffTs: (ts: number | null) => void;
   replayPickingBar: boolean;
   setReplayPickingBar: (picking: boolean) => void;
 
@@ -625,6 +659,7 @@ export interface ChartState {
     }
   ) => void;
   recordAlertTrigger: (entry: Omit<AlertLogEntry, "id" | "triggeredAt">) => void;
+  clearAlertLogs: () => void;
 
   // connection & sync state
   connectionStatus: ConnectionStatus;
@@ -633,6 +668,12 @@ export interface ChartState {
   setTimeZone: (tz: TimeZoneOption) => void;
   workspaceName: string;
   setWorkspaceName: (name: string) => void;
+  syncSplitCrosshair: boolean;
+  setSyncSplitCrosshair: (sync: boolean) => void;
+  syncSplitRange: boolean;
+  setSyncSplitRange: (sync: boolean) => void;
+  syncSplitDrawings: boolean;
+  setSyncSplitDrawings: (sync: boolean) => void;
   paneSymbols: string[];
   setPaneSymbols: React.Dispatch<React.SetStateAction<string[]>>;
   paneTimeframes: Timeframe[];
@@ -695,6 +736,7 @@ function serializeDrawingStyles(d: Drawing): Record<string, any> {
     degree: d.degree,
     extendLeft: d.extendLeft,
     extendRight: d.extendRight,
+    fibLevels: d.fibLevels,
     groupId: d.groupId,
   };
 }
@@ -712,11 +754,18 @@ function hydrateDrawingRow(d: any): Drawing {
     lineWidth: typeof s.lineWidth === "number" ? s.lineWidth : undefined,
     lineStyle: s.lineStyle === "dashed" || s.lineStyle === "solid" ? s.lineStyle : undefined,
     timeframe: typeof d.timeframe === "string" ? d.timeframe : undefined,
-    visibilityTf: s.visibilityTf === "current" || s.visibilityTf === "all" ? s.visibilityTf : undefined,
+    visibilityTf:
+      s.visibilityTf === "current" ||
+      s.visibilityTf === "all" ||
+      s.visibilityTf === "above" ||
+      s.visibilityTf === "below"
+        ? s.visibilityTf
+        : undefined,
     textAlign: s.textAlign === "start" || s.textAlign === "center" || s.textAlign === "end" ? s.textAlign : undefined,
     extendLeft: typeof s.extendLeft === "boolean" ? s.extendLeft : undefined,
     extendRight: typeof s.extendRight === "boolean" ? s.extendRight : undefined,
     degree: typeof s.degree === "string" ? s.degree : undefined,
+    fibLevels: Array.isArray(s.fibLevels) ? s.fibLevels : undefined,
     groupId: typeof s.groupId === "string" ? s.groupId : undefined,
   };
 }
@@ -795,6 +844,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [gridOpacity, setGridOpacity] = React.useState<number>(1);
   const [crosshairVisible, setCrosshairVisible] = React.useState(true);
   const [watermarkVisible, setWatermarkVisible] = React.useState(true);
+  const [watermarkText, setWatermarkText] = React.useState("");
   const [countdownVisible, setCountdownVisible] = React.useState(true);
   const [prevCloseVisible, setPrevCloseVisible] = React.useState(true);
   const [priceInverted, setPriceInverted] = React.useState(false);
@@ -803,6 +853,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [bidAskVisible, setBidAskVisible] = React.useState(false);
   const [volumeOverlay, setVolumeOverlay] = React.useState(true);
   const [linkPaneTimeframe, setLinkPaneTimeframe] = React.useState(true);
+  const [lockTerminalRails, setLockTerminalRails] = React.useState(true);
   const [simpleChartMode, setSimpleChartMode] = React.useState(false);
   const [pinnedTimeframes, setPinnedTimeframes] = React.useState<Timeframe[]>(["15m", "1h", "4h"]);
   const [drawingRailCollapsed, setDrawingRailCollapsed] = React.useState(false);
@@ -814,6 +865,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const customScriptsRef = React.useRef<CustomChartScript[]>([]);
   customScriptsRef.current = customScripts;
   const [symbolFlags, setSymbolFlags] = React.useState<Record<string, string>>({});
+  const [localHydrated, setLocalHydrated] = React.useState(false);
   const sessionHydratedRef = React.useRef(false);
 
   // drawings
@@ -832,6 +884,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   ]);
   const [favoritesBarOpen, setFavoritesBarOpen] = React.useState(false);
   const [drawingTemplates, setDrawingTemplates] = React.useState<DrawingTemplate[]>([]);
+  const [defaultDrawingStyles, setDefaultDrawingStyles] = React.useState<
+    Partial<Record<DrawingTool, DrawingDefaultStyle>>
+  >({});
   const [selectedDrawingIds, setSelectedDrawingIds] = React.useState<string[]>([]);
   const [drawingGroups, setDrawingGroups] = React.useState<DrawingGroup[]>([]);
   const [magnetEnabled, setMagnetEnabled] = React.useState(false);
@@ -844,7 +899,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [replayMode, setReplayMode] = React.useState(false);
   const [replayVisibleCount, setReplayVisibleCount] = React.useState(50);
   const [replayPlaying, setReplayPlaying] = React.useState(false);
-  const [replaySpeed, setReplaySpeed] = React.useState<1 | 2 | 5>(1);
+  const [replaySpeed, setReplaySpeed] = React.useState<1 | 2 | 5 | 10 | 25 | 50 | 100>(1);
+  const [replayCutoffTs, setReplayCutoffTs] = React.useState<number | null>(null);
   const [replayPickingBar, setReplayPickingBar] = React.useState(false);
 
   // watchlist
@@ -914,14 +970,25 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [aiHistory, setAIHistory] = React.useState<AIAnalysis[]>([]);
   const [connectionStatus, setConnectionStatus] = React.useState<ConnectionStatus>("live");
   const [timeZone, setTimeZoneState] = React.useState<TimeZoneOption>("UTC");
+  const [syncSplitCrosshair, setSyncSplitCrosshair] = React.useState(true);
+  const [syncSplitRange, setSyncSplitRange] = React.useState(true);
+  const [syncSplitDrawings, setSyncSplitDrawings] = React.useState(false);
   const [workspaceName, setWorkspaceNameState] = React.useState("تحليلي الرئيسي");
   const [paneSymbols, setPaneSymbols] = React.useState<string[]>([
     "BTCUSDT",
     "ETHUSDT",
     "SOLUSDT",
     "BNBUSDT",
+    "XRPUSDT",
+    "ADAUSDT",
+    "DOGEUSDT",
+    "AVAXUSDT",
   ]);
   const [paneTimeframes, setPaneTimeframes] = React.useState<Timeframe[]>([
+    "1h",
+    "1h",
+    "1h",
+    "1h",
     "1h",
     "1h",
     "1h",
@@ -932,8 +999,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     "candles",
     "candles",
     "candles",
+    "candles",
+    "candles",
+    "candles",
+    "candles",
   ]);
   const [paneIndicators, setPaneIndicators] = React.useState<ActiveIndicator[][]>([
+    [],
+    [],
+    [],
+    [],
     [],
     [],
     [],
@@ -992,8 +1067,15 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       // ignore
     }
     try {
-      const raw = localStorage.getItem("mersadx:drawings:BTCUSDT:1h") ?? localStorage.getItem("mersadx:drawings");
-      if (raw) setDrawings(JSON.parse(raw));
+      const rawScoped = localStorage.getItem("mersadx:drawings:BTCUSDT:1h") ?? localStorage.getItem("mersadx:drawings");
+      const rawShared = localStorage.getItem("mersadx:drawings:BTCUSDT:all");
+      const listScoped: Drawing[] = rawScoped ? JSON.parse(rawScoped) : [];
+      const listShared: Drawing[] = rawShared ? JSON.parse(rawShared) : [];
+      const byId = new Map<string, Drawing>();
+      for (const d of [...listShared, ...listScoped]) {
+        if (d?.id) byId.set(d.id, d);
+      }
+      if (byId.size > 0) setDrawings(Array.from(byId.values()));
     } catch {
       // ignore
     }
@@ -1006,7 +1088,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (p.priceScaleMode === "normal" || p.priceScaleMode === "percentage" || p.priceScaleMode === "logarithm") {
           setPriceScaleMode(p.priceScaleMode);
         }
-        if (p.replaySpeed === 1 || p.replaySpeed === 2 || p.replaySpeed === 5) {
+        if (p.replaySpeed === 1 || p.replaySpeed === 2 || p.replaySpeed === 5 || p.replaySpeed === 10 || p.replaySpeed === 25 || p.replaySpeed === 50 || p.replaySpeed === 100) {
           setReplaySpeed(p.replaySpeed);
         }
         if (typeof p.candleUpColor === "string") setCandleUpColor(p.candleUpColor);
@@ -1017,6 +1099,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
         if (typeof p.crosshairVisible === "boolean") setCrosshairVisible(p.crosshairVisible);
         if (typeof p.watermarkVisible === "boolean") setWatermarkVisible(p.watermarkVisible);
+        if (typeof p.watermarkText === "string") setWatermarkText(p.watermarkText);
         if (typeof p.countdownVisible === "boolean") setCountdownVisible(p.countdownVisible);
         if (typeof p.prevCloseVisible === "boolean") setPrevCloseVisible(p.prevCloseVisible);
         if (typeof p.priceInverted === "boolean") setPriceInverted(p.priceInverted);
@@ -1025,6 +1108,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof p.bidAskVisible === "boolean") setBidAskVisible(p.bidAskVisible);
         if (typeof p.volumeOverlay === "boolean") setVolumeOverlay(p.volumeOverlay);
         if (typeof p.linkPaneTimeframe === "boolean") setLinkPaneTimeframe(p.linkPaneTimeframe);
+        if (typeof p.lockTerminalRails === "boolean") setLockTerminalRails(p.lockTerminalRails);
         if (typeof p.simpleChartMode === "boolean") setSimpleChartMode(p.simpleChartMode);
         if (typeof p.pinnedTimeframes !== "undefined" && Array.isArray(p.pinnedTimeframes)) {
           setPinnedTimeframes(p.pinnedTimeframes.slice(0, 3));
@@ -1052,6 +1136,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const parsed = JSON.parse(rawTpl);
         if (Array.isArray(parsed)) setDrawingTemplates(parsed);
       }
+      const rawDef = localStorage.getItem("mersadx:drawDefaults");
+      if (rawDef) {
+        const parsedDef = JSON.parse(rawDef);
+        if (parsedDef && typeof parsedDef === "object") setDefaultDrawingStyles(parsedDef);
+      }
     } catch {
       // ignore
     }
@@ -1069,20 +1158,20 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof s.chartType === "string") {
           setChartTypeState(s.chartType as ChartType);
         }
-        if (!sp.get("layout") && (s.splitLayout === "1x1" || s.splitLayout === "1x2" || s.splitLayout === "2x1" || s.splitLayout === "2x2")) {
+        if (!sp.get("layout") && ["1x1", "1x2", "2x1", "2x2", "1x3", "2x3", "3x2", "4x2"].includes(s.splitLayout)) {
           setSplitLayoutState(s.splitLayout);
         }
         if (Array.isArray(s.compareSymbols)) {
           setCompareSymbolsState(s.compareSymbols.slice(0, 3));
         }
         if (Array.isArray(s.paneSymbols) && s.paneSymbols.length >= 4) {
-          setPaneSymbols(s.paneSymbols.slice(0, 4));
+          setPaneSymbols((prev) => Array.from({ length: 8 }, (_, i) => s.paneSymbols[i] || prev[i] || "BTCUSDT"));
         }
         if (Array.isArray(s.paneTimeframes) && s.paneTimeframes.length >= 4) {
-          setPaneTimeframes(s.paneTimeframes.slice(0, 4));
+          setPaneTimeframes((prev) => Array.from({ length: 8 }, (_, i) => s.paneTimeframes[i] || prev[i] || "1h"));
         }
         if (Array.isArray(s.paneChartTypes) && s.paneChartTypes.length >= 4) {
-          setPaneChartTypes(s.paneChartTypes.slice(0, 4));
+          setPaneChartTypes((prev) => Array.from({ length: 8 }, (_, i) => s.paneChartTypes[i] || prev[i] || "candles"));
         }
         if (typeof s.workspaceName === "string" && s.workspaceName.trim()) {
           setWorkspaceNameState(s.workspaceName);
@@ -1219,27 +1308,29 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       }
     } catch {
       // ignore
+    } finally {
+      setLocalHydrated(true);
     }
   }, []);
 
-  // Persist to localStorage on change
+  // Persist to localStorage on change (guarded against StrictMode initial unhydrated write)
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:indicators", JSON.stringify(activeIndicators));
     } catch {
       // ignore
     }
-  }, [activeIndicators]);
+  }, [activeIndicators, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:favorites", JSON.stringify(favoriteIndicatorIds));
     } catch {
       // ignore
     }
-  }, [favoriteIndicatorIds]);
+  }, [favoriteIndicatorIds, localHydrated]);
 
   // Reload guest drawings per (symbol, timeframe) + explicit all-TF drawings cleanly
   const scopeResetHydratedRef = React.useRef(false);
@@ -1253,13 +1344,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setRedoStack([]);
   }, [symbol, timeframe]);
 
-  const guestScopeHydratedRef = React.useRef(false);
+  const initialScopeKeyRef = React.useRef(`${DEFAULT_SYMBOL}:${DEFAULT_TIMEFRAME}`);
+  const firstGuestLoadSkippedRef = React.useRef(false);
   React.useEffect(() => {
-    if (typeof window === "undefined" || profile) return;
-    if (!guestScopeHydratedRef.current) {
-      guestScopeHydratedRef.current = true;
+    if (typeof window === "undefined" || !localHydrated || profile) return;
+    const scopeKey = `${symbol}:${timeframe}`;
+    if (!firstGuestLoadSkippedRef.current && scopeKey === initialScopeKeyRef.current) {
+      firstGuestLoadSkippedRef.current = true;
       return;
     }
+    firstGuestLoadSkippedRef.current = true;
     try {
       const scopedKey = `mersadx:drawings:${symbol}:${timeframe}`;
       const sharedKey = `mersadx:drawings:${symbol}:all`;
@@ -1275,15 +1369,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {
       setDrawings([]);
     }
-  }, [symbol, timeframe, profile]);
+  }, [symbol, timeframe, profile, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       const scopedKey = `mersadx:drawings:${symbol}:${timeframe}`;
       const sharedKey = `mersadx:drawings:${symbol}:all`;
-      const shared = drawings.filter((d) => d.visibilityTf === "all");
-      const localOnly = drawings.filter((d) => d.visibilityTf !== "all");
+      const shared = drawings.filter(
+        (d) => d.visibilityTf === "all" || d.visibilityTf === "above" || d.visibilityTf === "below"
+      );
+      const localOnly = drawings.filter(
+        (d) => d.visibilityTf !== "all" && d.visibilityTf !== "above" && d.visibilityTf !== "below"
+      );
       localStorage.setItem(scopedKey, JSON.stringify(localOnly));
       if (shared.length > 0) {
         localStorage.setItem(sharedKey, JSON.stringify(shared));
@@ -1296,10 +1394,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {
       // ignore
     }
-  }, [drawings, symbol, timeframe]);
+  }, [drawings, symbol, timeframe, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem(
         "mersadx:prefs",
@@ -1314,6 +1412,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           gridOpacity,
           crosshairVisible,
           watermarkVisible,
+          watermarkText,
           countdownVisible,
           prevCloseVisible,
           priceInverted,
@@ -1322,6 +1421,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           bidAskVisible,
           volumeOverlay,
           linkPaneTimeframe,
+          lockTerminalRails,
           simpleChartMode,
           pinnedTimeframes,
           drawingRailCollapsed,
@@ -1338,6 +1438,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       // ignore
     }
   }, [
+    localHydrated,
     gridVisible,
     legendVisible,
     priceScaleMode,
@@ -1348,6 +1449,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     gridOpacity,
     crosshairVisible,
     watermarkVisible,
+    watermarkText,
     countdownVisible,
     prevCloseVisible,
     priceInverted,
@@ -1356,6 +1458,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     bidAskVisible,
     volumeOverlay,
     linkPaneTimeframe,
+    lockTerminalRails,
     simpleChartMode,
     pinnedTimeframes,
     drawingRailCollapsed,
@@ -1369,7 +1472,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   ]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !sessionHydratedRef.current) return;
+    if (typeof window === "undefined" || !localHydrated || !sessionHydratedRef.current) return;
     try {
       localStorage.setItem(
         "mersadx:session",
@@ -1388,56 +1491,57 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {
       // ignore
     }
-  }, [symbol, timeframe, chartType, splitLayout, compareSymbols, paneSymbols, paneTimeframes, paneChartTypes, workspaceName]);
+  }, [localHydrated, symbol, timeframe, chartType, splitLayout, compareSymbols, paneSymbols, paneTimeframes, paneChartTypes, workspaceName]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:ind-templates", JSON.stringify(indicatorTemplates));
     } catch {
       // ignore
     }
-  }, [indicatorTemplates]);
+  }, [indicatorTemplates, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:notes", JSON.stringify(symbolNotes));
     } catch {
       // ignore
     }
-  }, [symbolNotes]);
+  }, [symbolNotes, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:portfolio", JSON.stringify(portfolioEntries));
     } catch {
       // ignore
     }
-  }, [portfolioEntries]);
+  }, [portfolioEntries, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:alertLogs", JSON.stringify(alertLogs.slice(0, 100)));
     } catch {
       // ignore
     }
-  }, [alertLogs]);
+  }, [alertLogs, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:favTools", JSON.stringify(favoriteDrawingTools));
       localStorage.setItem("mersadx:drawTemplates", JSON.stringify(drawingTemplates));
+      localStorage.setItem("mersadx:drawDefaults", JSON.stringify(defaultDrawingStyles));
     } catch {
       // ignore
     }
-  }, [favoriteDrawingTools, drawingTemplates]);
+  }, [favoriteDrawingTools, drawingTemplates, defaultDrawingStyles, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !paperHydratedRef.current) return;
+    if (typeof window === "undefined" || !localHydrated || !paperHydratedRef.current) return;
     try {
       localStorage.setItem(
         "mersadx:paper",
@@ -1446,29 +1550,29 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {
       // ignore
     }
-  }, [paperAccount, paperOrders]);
+  }, [paperAccount, paperOrders, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       const serializable = customScripts.map(({ result: _r, timestamps: _t, ...rest }) => rest);
       localStorage.setItem("mersadx:customScripts", JSON.stringify(serializable));
     } catch {
       // ignore
     }
-  }, [customScripts]);
+  }, [customScripts, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:flags", JSON.stringify(symbolFlags));
     } catch {
       // ignore
     }
-  }, [symbolFlags]);
+  }, [symbolFlags, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:watchlist", JSON.stringify(watchlist));
       localStorage.setItem(
@@ -1478,16 +1582,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {
       // ignore
     }
-  }, [watchlist, watchlists, activeWatchlistId]);
+  }, [watchlist, watchlists, activeWatchlistId, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:layouts", JSON.stringify(savedLayouts));
     } catch {
       // ignore
     }
-  }, [savedLayouts]);
+  }, [savedLayouts, localHydrated]);
 
   // Persist replay progress per (symbol, timeframe) for 30 days
   React.useEffect(() => {
@@ -1508,7 +1612,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [symbol, timeframe]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !replayMode) return;
+    if (typeof window === "undefined" || !localHydrated || !replayMode) return;
     try {
       const raw = localStorage.getItem("mersadx:replay");
       const store = raw ? JSON.parse(raw) : {};
@@ -1522,16 +1626,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {
       // ignore
     }
-  }, [replayMode, replayVisibleCount, symbol, timeframe]);
+  }, [replayMode, replayVisibleCount, symbol, timeframe, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:alerts", JSON.stringify(alerts));
     } catch {
       // ignore
     }
-  }, [alerts]);
+  }, [alerts, localHydrated]);
 
   const refreshAIHistory = React.useCallback(async () => {
     const supabase = getSupabaseClient();
@@ -1603,10 +1707,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (p0?.timeframe) setTimeframeState(p0.timeframe);
           if (p0?.chartType) setChartTypeState(p0.chartType);
           if (Array.isArray(p0?.indicators)) setActiveIndicators(p0.indicators);
-          setPaneSymbols((prev) => [0, 1, 2, 3].map((idx) => ws.panes_json[idx]?.symbol || prev[idx] || p0?.symbol || "BTCUSDT"));
-          setPaneTimeframes((prev) => [0, 1, 2, 3].map((idx) => ws.panes_json[idx]?.timeframe || prev[idx] || p0?.timeframe || "1h"));
-          setPaneChartTypes((prev) => [0, 1, 2, 3].map((idx) => ws.panes_json[idx]?.chartType || prev[idx] || p0?.chartType || "candles"));
-          setPaneIndicators((prev) => [0, 1, 2, 3].map((idx) => (Array.isArray(ws.panes_json[idx]?.indicators) ? ws.panes_json[idx].indicators : prev[idx] ?? [])));
+          setPaneSymbols((prev) => Array.from({ length: 8 }, (_, idx) => ws.panes_json[idx]?.symbol || prev[idx] || p0?.symbol || "BTCUSDT"));
+          setPaneTimeframes((prev) => Array.from({ length: 8 }, (_, idx) => ws.panes_json[idx]?.timeframe || prev[idx] || p0?.timeframe || "1h"));
+          setPaneChartTypes((prev) => Array.from({ length: 8 }, (_, idx) => ws.panes_json[idx]?.chartType || prev[idx] || p0?.chartType || "candles"));
+          setPaneIndicators((prev) => Array.from({ length: 8 }, (_, idx) => (Array.isArray(ws.panes_json[idx]?.indicators) ? ws.panes_json[idx].indicators : prev[idx] ?? [])));
         }
       }
 
@@ -1634,6 +1738,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (typeof cs.legendVisible === "boolean") setLegendVisible(cs.legendVisible);
           if (typeof cs.crosshairVisible === "boolean") setCrosshairVisible(cs.crosshairVisible);
           if (typeof cs.watermarkVisible === "boolean") setWatermarkVisible(cs.watermarkVisible);
+          if (typeof cs.watermarkText === "string") setWatermarkText(cs.watermarkText);
           if (typeof cs.countdownVisible === "boolean") setCountdownVisible(cs.countdownVisible);
           if (typeof cs.prevCloseVisible === "boolean") setPrevCloseVisible(cs.prevCloseVisible);
           if (cs.priceScaleMode === "normal" || cs.priceScaleMode === "percentage" || cs.priceScaleMode === "logarithm") setPriceScaleMode(cs.priceScaleMode);
@@ -1642,6 +1747,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (typeof cs.bidAskVisible === "boolean") setBidAskVisible(cs.bidAskVisible);
           if (typeof cs.volumeOverlay === "boolean") setVolumeOverlay(cs.volumeOverlay);
           if (typeof cs.linkPaneTimeframe === "boolean") setLinkPaneTimeframe(cs.linkPaneTimeframe);
+          if (typeof cs.lockTerminalRails === "boolean") setLockTerminalRails(cs.lockTerminalRails);
           if (typeof cs.simpleChartMode === "boolean") setSimpleChartMode(cs.simpleChartMode);
           if (Array.isArray(cs.pinnedTimeframes)) setPinnedTimeframes(cs.pinnedTimeframes.slice(0, 3));
           if (typeof cs.stayInDrawingMode === "boolean") setStayInDrawingMode(cs.stayInDrawingMode);
@@ -1668,11 +1774,22 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             }
           }
         }
-        const [{ data: notesRows }, { data: pfRows }, { data: logRows }] = await Promise.all([
+        const [{ data: notesRows }, { data: lotsRes, error: lotsErr }, { data: logRows }] = await Promise.all([
           supabase.from("symbol_notes").select("*").eq("user_id", user.id),
-          supabase.from("portfolio_entries").select("*").eq("user_id", user.id).order("created_at", { ascending: false }),
+          supabase.from("portfolio_lots").select("*").eq("user_id", user.id).order("created_at", { ascending: false }),
           supabase.from("alert_logs").select("*").eq("user_id", user.id).order("triggered_at", { ascending: false }).limit(80),
         ]);
+        let pfRows: any[] | null = lotsRes as any[] | null;
+        if (lotsErr || (!pfRows?.length)) {
+          const { data: legacyRows } = await supabase
+            .from("portfolio_entries")
+            .select("*")
+            .eq("user_id", user.id)
+            .order("created_at", { ascending: false });
+          if (Array.isArray(legacyRows) && legacyRows.length > 0 && (!pfRows || pfRows.length === 0)) {
+            pfRows = legacyRows;
+          }
+        }
         if (active && Array.isArray(notesRows) && notesRows.length > 0) {
           const merged: Record<string, string> = {};
           for (const nr of notesRows as any[]) {
@@ -1685,8 +1802,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             (pfRows as any[]).map((r) => ({
               id: r.id,
               symbol: r.symbol,
-              qty: Number(r.amount ?? 0),
-              buyPrice: Number(r.avg_buy_price ?? 0),
+              qty: Number(r.qty ?? r.amount ?? 0),
+              buyPrice: Number(r.buy_price ?? r.avg_buy_price ?? 0),
             }))
           );
         }
@@ -1760,6 +1877,23 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             scriptId: typeof row.script_id === "string" ? row.script_id : undefined,
             drawingId: typeof row.drawing_id === "string" ? row.drawing_id : undefined,
             indicatorConfig: row.indicator_config && typeof row.indicator_config === "object" ? row.indicator_config : undefined,
+            rulesJson:
+              row.rules_json && typeof row.rules_json === "object" && Array.isArray(row.rules_json.rules)
+                ? {
+                    mode: row.rules_json.mode === "any" ? "any" : "all",
+                    rules: row.rules_json.rules.slice(0, 4).map((r: any) => ({
+                      condition:
+                        r.condition ??
+                        conditionFromDb(String(r.condition_type || "price_above"), undefined),
+                      value: Number(r.value ?? r.target_value ?? 0),
+                    })),
+                  }
+                : undefined,
+            watchlistWide: Boolean(row.watchlist_wide),
+            customMessage:
+              typeof row.message === "string" && row.message.includes("{{")
+                ? row.message
+                : undefined,
             active: row.status === "active",
             triggered: row.status === "triggered",
             createdAt: new Date(row.created_at).getTime(),
@@ -1825,7 +1959,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       if (!active || error || !data) return;
       const filtered = data
         .map((d: any) => hydrateDrawingRow(d))
-        .filter((d) => d.visibilityTf === "all" || !d.timeframe || d.timeframe === timeframe);
+        .filter((d) => isDrawingVisibleForTimeframe(d.visibilityTf, d.timeframe, timeframe));
       setDrawings(filtered);
     })();
     return () => {
@@ -1841,7 +1975,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }
     setSyncStatus("syncing");
     try {
-      const panesPayload = [0, 1, 2, 3].map((idx) => ({
+      const panesPayload = Array.from({ length: 8 }, (_, idx) => ({
         symbol: idx === 0 ? symbol : paneSymbols[idx] || symbol,
         timeframe: idx === 0 || linkPaneTimeframe ? timeframe : paneTimeframes[idx] || timeframe,
         chartType: idx === 0 ? chartType : paneChartTypes[idx] || chartType,
@@ -1873,6 +2007,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           legendVisible,
           crosshairVisible,
           watermarkVisible,
+          watermarkText,
           countdownVisible,
           prevCloseVisible,
           priceScaleMode,
@@ -1926,6 +2061,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     legendVisible,
     crosshairVisible,
     watermarkVisible,
+    watermarkText,
     countdownVisible,
     prevCloseVisible,
     priceScaleMode,
@@ -1992,7 +2128,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setChartType: setChartTypeState,
       splitLayout,
       setSplitLayout: (nextLayout) => {
-        const neededPanes = nextLayout === "2x2" ? 4 : nextLayout === "1x2" || nextLayout === "2x1" ? 2 : 1;
+        const [c, r] = nextLayout.split("x").map(Number);
+        const neededPanes = (c || 1) * (r || 1);
         const maxPanes = profile
           ? (TIER_LIMITS[profile.plan_tier]?.splitPanes ?? TIER_LIMITS.free.splitPanes)
           : TIER_LIMITS.premium.splitPanes;
@@ -2003,9 +2140,26 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setSplitLayoutState(nextLayout);
       },
       theme,
-      setTheme: setThemeState,
+      setTheme: (next) => {
+        setThemeState(next);
+        try {
+          if (typeof window !== "undefined") localStorage.setItem("mersadx:theme", next);
+        } catch {
+          // ignore
+        }
+        const sb = getSupabaseClient();
+        if (sb && profile) {
+          void sb.from("profiles").update({ theme: next }).eq("id", profile.id);
+        }
+      },
       locale,
-      setLocale,
+      setLocale: (next) => {
+        setLocale(next);
+        const sb = getSupabaseClient();
+        if (sb && profile) {
+          void sb.from("profiles").update({ locale: next }).eq("id", profile.id);
+        }
+      },
       gridVisible,
       setGridVisible,
       priceScaleMode,
@@ -2028,6 +2182,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setCrosshairVisible,
       watermarkVisible,
       setWatermarkVisible,
+      watermarkText,
+      setWatermarkText,
       countdownVisible,
       setCountdownVisible,
       prevCloseVisible,
@@ -2044,6 +2200,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setVolumeOverlay,
       linkPaneTimeframe,
       setLinkPaneTimeframe,
+      lockTerminalRails,
+      setLockTerminalRails,
       simpleChartMode,
       setSimpleChartMode,
       pinnedTimeframes,
@@ -2112,6 +2270,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setScalePriceOnly(false);
         setBidAskVisible(false);
         setVolumeOverlay(true);
+        setLockTerminalRails(true);
       },
       applyIndicatorTemplate: (items) => {
         setActiveIndicators(
@@ -2144,10 +2303,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           >),
           ...(initialParams ?? {}),
         };
+        const dupPalette = ["#7c3aed", "#f59e0b", "#06b6d4", "#ec4899", "#22c55e", "#ef4444"];
+        const sameDefCount = activeIndicators.filter((i) => i.defId === defId).length;
+        const explicitColor = typeof initialParams?.color === "string" ? initialParams.color : undefined;
         const chosenColor =
-          (typeof mergedParams.color === "string" ? mergedParams.color : undefined) ??
-          (def.params.find((p) => p.type === "color")?.default as string | undefined) ??
-          (def.category === "trend" ? "#7c3aed" : undefined);
+          explicitColor ??
+          (sameDefCount > 0
+            ? dupPalette[sameDefCount % dupPalette.length]
+            : (typeof mergedParams.color === "string" ? mergedParams.color : undefined) ??
+              (def.params.find((p) => p.type === "color")?.default as string | undefined) ??
+              (def.category === "trend" ? "#7c3aed" : undefined));
         const instanceId = `${defId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         setActiveIndicators((prev) => [
           ...prev,
@@ -2156,13 +2321,31 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             defId,
             visible: true,
             panel: panelOverride ?? (def.overlay ? "price" : "separate"),
-            params: mergedParams,
+            params: chosenColor ? { ...mergedParams, color: chosenColor } : mergedParams,
             color: chosenColor,
           },
         ]);
       },
       removeIndicator: (instanceId: string) => {
         setActiveIndicators((prev) => prev.filter((i) => i.id !== instanceId));
+      },
+      reorderIndicator: (fromIndex: number, toIndex: number) => {
+        setActiveIndicators((prev) => {
+          if (
+            fromIndex < 0 ||
+            toIndex < 0 ||
+            fromIndex >= prev.length ||
+            toIndex >= prev.length ||
+            fromIndex === toIndex
+          ) {
+            return prev;
+          }
+          const next = [...prev];
+          const [moved] = next.splice(fromIndex, 1);
+          if (!moved) return prev;
+          next.splice(toIndex, 0, moved);
+          return next;
+        });
       },
       toggleIndicator: (instanceId: string) => {
         setActiveIndicators((prev) =>
@@ -2254,6 +2437,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       deleteDrawingTemplate: (id) => {
         setDrawingTemplates((prev) => prev.filter((t) => t.id !== id));
       },
+      defaultDrawingStyles,
+      saveDrawingAsDefault: (d) => {
+        setDefaultDrawingStyles((prev) => ({
+          ...prev,
+          [d.tool]: {
+            color: d.color,
+            lineWidth: d.lineWidth,
+            lineStyle: d.lineStyle,
+            degree: d.degree,
+            fibLevels: d.fibLevels,
+          },
+        }));
+      },
       selectedDrawingIds,
       toggleSelectDrawing: (id) => {
         setSelectedDrawingIds((prev) =>
@@ -2309,19 +2505,30 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       selectedDrawingId,
       setSelectedDrawingId,
       addDrawing: (drawing) => {
+        const defStyle = defaultDrawingStyles[drawing.tool];
+        const styledDrawing: Drawing = defStyle
+          ? {
+              ...drawing,
+              color: defStyle.color ?? drawing.color,
+              lineWidth: defStyle.lineWidth ?? drawing.lineWidth,
+              lineStyle: defStyle.lineStyle ?? drawing.lineStyle,
+              degree: defStyle.degree ?? drawing.degree,
+              fibLevels: defStyle.fibLevels ?? drawing.fibLevels,
+            }
+          : drawing;
         setUndoStack((prev) => [...prev, drawings]);
         setRedoStack([]);
-        setDrawings((prev) => [...prev, drawing]);
+        setDrawings((prev) => [...prev, styledDrawing]);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("drawings").upsert({
-            id: drawing.id,
+            id: styledDrawing.id,
             user_id: profile.id,
             symbol,
             timeframe,
-            overlay_type: drawing.tool,
-            points_json: drawing.points,
-            styles_json: serializeDrawingStyles(drawing),
+            overlay_type: styledDrawing.tool,
+            points_json: styledDrawing.points,
+            styles_json: serializeDrawingStyles(styledDrawing),
           });
         }
       },
@@ -2375,6 +2582,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           partial.degree !== undefined ||
           partial.extendLeft !== undefined ||
           partial.extendRight !== undefined ||
+          partial.fibLevels !== undefined ||
           partial.groupId !== undefined
         ) {
           setUndoStack((prev) => [...prev.slice(-29), drawings]);
@@ -2461,7 +2669,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             .delete()
             .eq("user_id", profile.id)
             .eq("symbol", symbol)
-            .eq("timeframe", timeframe);
+            .in("timeframe", [timeframe, "all"]);
         }
       },
       undo: () => {
@@ -2538,6 +2746,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setReplayPlaying,
       replaySpeed,
       setReplaySpeed,
+      replayCutoffTs,
+      setReplayCutoffTs,
       replayPickingBar,
       setReplayPickingBar,
 
@@ -2714,35 +2924,27 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           qty: entry.qty,
           buyPrice: entry.buyPrice,
         };
-        setPortfolioEntries((prev) => {
-          const filtered = prev.filter((p) => p.symbol !== cleanSym);
-          return [nextItem, ...filtered];
-        });
+        setPortfolioEntries((prev) => [nextItem, ...prev]);
         const sb = getSupabaseClient();
         if (sb && profile) {
-          void sb.from("portfolio_entries").upsert(
-            {
-              id,
-              user_id: profile.id,
-              symbol: cleanSym,
-              amount: entry.qty,
-              avg_buy_price: entry.buyPrice,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: "user_id,symbol" }
-          );
+          void sb.from("portfolio_lots").insert({
+            id,
+            user_id: profile.id,
+            symbol: cleanSym,
+            qty: entry.qty,
+            buy_price: entry.buyPrice,
+          });
         }
       },
       removePortfolioEntry: (id) => {
-        const target = portfolioEntries.find((p) => p.id === id);
         setPortfolioEntries((prev) => prev.filter((p) => p.id !== id));
         const sb = getSupabaseClient();
-        if (sb && profile && target) {
+        if (sb && profile) {
           void sb
-            .from("portfolio_entries")
+            .from("portfolio_lots")
             .delete()
-            .eq("user_id", profile.id)
-            .eq("symbol", target.symbol);
+            .eq("id", id)
+            .eq("user_id", profile.id);
         }
       },
 
@@ -2796,6 +2998,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const mapped = conditionToDb(alert.condition, Boolean(alert.repeat));
+          const serializedRules = alert.rulesJson?.rules?.length
+            ? {
+                mode: alert.rulesJson.mode,
+                rules: alert.rulesJson.rules.slice(0, 4).map((r) => ({
+                  condition: r.condition,
+                  condition_type: conditionToDb(r.condition, false).condition_type,
+                  target_value: r.value,
+                  value: r.value,
+                })),
+              }
+            : null;
           void supabase.from("alerts").insert({
             id,
             user_id: profile.id,
@@ -2808,7 +3021,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             script_id: alert.scriptId || null,
             drawing_id: alert.drawingId || null,
             indicator_config: alert.indicatorConfig || null,
-            message: mapped.message,
+            rules_json: serializedRules,
+            watchlist_wide: Boolean(alert.watchlistWide),
+            message: alert.customMessage?.trim() || mapped.message,
             status: alert.active ? "active" : "paused",
           });
         }
@@ -2872,6 +3087,23 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (partial.scriptId !== undefined) patch.script_id = partial.scriptId || null;
           if (partial.drawingId !== undefined) patch.drawing_id = partial.drawingId || null;
           if (partial.indicatorConfig !== undefined) patch.indicator_config = partial.indicatorConfig || null;
+          if (partial.watchlistWide !== undefined) patch.watchlist_wide = Boolean(partial.watchlistWide);
+          if (partial.rulesJson !== undefined) {
+            patch.rules_json = partial.rulesJson?.rules?.length
+              ? {
+                  mode: partial.rulesJson.mode,
+                  rules: partial.rulesJson.rules.slice(0, 4).map((r) => ({
+                    condition: r.condition,
+                    condition_type: conditionToDb(r.condition, false).condition_type,
+                    target_value: r.value,
+                    value: r.value,
+                  })),
+                }
+              : null;
+          }
+          if (partial.customMessage !== undefined) {
+            patch.message = partial.customMessage.trim() || conditionToDb(partial.condition ?? existing?.condition ?? "priceAbove", Boolean(partial.repeat ?? existing?.repeat)).message;
+          }
           if (partial.condition !== undefined || partial.repeat !== undefined) {
             const cond = partial.condition ?? existing?.condition ?? "priceAbove";
             const rep = partial.repeat ?? Boolean(existing?.repeat);
@@ -2894,10 +3126,43 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           const nowMs = Date.now();
           const next = prev.map((a) => {
             if (!a.active || (a.triggered && !a.repeat)) return a;
-            const t = tickers[a.symbol];
-            if (!t) return a;
-            let fired = false;
-            switch (a.condition) {
+            const candidateSymbols = a.watchlistWide
+              ? Object.keys(tickers)
+              : [a.symbol];
+            let matchedTicker: TickerView | undefined;
+            for (const candSym of candidateSymbols) {
+              const tk = tickers[candSym.split("#")[0]];
+              if (!tk) continue;
+              const prevP = prevAlertPriceRef.current[tk.symbol];
+              const evalCond = (cond: AlertCondition, val: number) => {
+                if (cond === "priceAbove") return tk.lastPrice >= val;
+                if (cond === "priceBelow") return tk.lastPrice <= val;
+                if (cond === "cross") {
+                  return (prevP !== undefined && ((prevP < val && tk.lastPrice >= val) || (prevP > val && tk.lastPrice <= val))) || tk.lastPrice === val;
+                }
+                if (cond === "changeAbove") return tk.priceChangePercent >= val;
+                if (cond === "changeBelow") return tk.priceChangePercent <= val;
+                return false;
+              };
+              if (a.rulesJson?.rules?.length) {
+                const subOk = a.rulesJson.rules.map((r) => evalCond(r.condition, r.value));
+                if (a.rulesJson.mode === "any" ? subOk.some(Boolean) : subOk.every(Boolean)) {
+                  matchedTicker = tk;
+                  break;
+                }
+              } else if (
+                (a.condition === "priceAbove" || a.condition === "priceBelow" || a.condition === "cross" || a.condition === "changeAbove" || a.condition === "changeBelow") &&
+                evalCond(a.condition, a.value)
+              ) {
+                matchedTicker = tk;
+                break;
+              }
+            }
+            const t = tickers[a.symbol.split("#")[0]];
+            if (!t && !matchedTicker) return a;
+            let fired = Boolean(matchedTicker);
+            if (!fired && t && !a.rulesJson?.rules?.length) {
+              switch (a.condition) {
               case "priceAbove":
                 fired = t.lastPrice >= a.value;
                 break;
@@ -2982,6 +3247,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 fired = t.priceChangePercent <= a.value;
                 break;
             }
+            }
             if (fired && !a.triggered) {
               changed = true;
               const supabase = getSupabaseClient();
@@ -3042,6 +3308,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           });
         }
       },
+      clearAlertLogs: () => {
+        setAlertLogs([]);
+        try {
+          localStorage.removeItem("mersadx:alertLogs");
+        } catch {
+          // ignore
+        }
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void supabase.from("alert_logs").delete().eq("user_id", profile.id);
+        }
+      },
       indicatorsModalOpen,
       setIndicatorsModalOpen: setIndicatorsModalOpenState,
       symbolSearchOpen,
@@ -3072,6 +3350,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setTimeZone: setTimeZoneState,
       workspaceName,
       setWorkspaceName: setWorkspaceNameState,
+      syncSplitCrosshair,
+      setSyncSplitCrosshair,
+      syncSplitRange,
+      setSyncSplitRange,
+      syncSplitDrawings,
+      setSyncSplitDrawings,
       paneSymbols,
       setPaneSymbols,
       paneTimeframes,
@@ -3457,6 +3741,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       gridOpacity,
       crosshairVisible,
       watermarkVisible,
+      watermarkText,
       countdownVisible,
       prevCloseVisible,
       priceInverted,
@@ -3481,6 +3766,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       replayVisibleCount,
       replayPlaying,
       replaySpeed,
+      replayCutoffTs,
       replayPickingBar,
       watchlist,
       setWatchlist,
@@ -3531,6 +3817,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       paneTimeframes,
       paneChartTypes,
       paneIndicators,
+      syncSplitCrosshair,
+      syncSplitRange,
+      syncSplitDrawings,
       syncStatus,
       lastSyncedAt,
       forceCloudSync,
@@ -3543,8 +3832,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       favoriteDrawingTools,
       favoritesBarOpen,
       drawingTemplates,
+      defaultDrawingStyles,
       selectedDrawingIds,
       drawingGroups,
+      lockTerminalRails,
     ]
   );
 

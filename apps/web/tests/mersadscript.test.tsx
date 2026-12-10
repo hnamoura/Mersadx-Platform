@@ -408,4 +408,67 @@ draw wma(close, 3) name "WMA3"
     // Expected weighted average: (40*3 + 20*2 + 10*1) / 6 = 170 / 6 = 28.3333
     expect(result.series[0].values[2]).toBeCloseTo(28.3333, 3);
   });
+
+  it("aligns roc default=9, precision round(x, nd), and backward-only other()", () => {
+    const seq: Candle[] = Array.from({ length: 12 }, (_, i) => ({
+      time: (i + 1) * 60_000,
+      open: 100 + i,
+      high: 102 + i,
+      low: 99 + i,
+      close: 100 + i * 2,
+      volume: 1000,
+    }));
+    const otherBars: Candle[] = [
+      { time: 180_000, open: 50, high: 52, low: 49, close: 50, volume: 100 },
+      { time: 420_000, open: 60, high: 62, low: 59, close: 60, volume: 100 },
+    ];
+    const source = `
+indicator "Parity" overlay
+let r9 = roc(close)
+let rounded = round(1.23456, 2)
+let o = other("ETHUSDT", "close")
+draw r9 name "ROC9"
+draw rounded name "RND"
+draw o name "OTHER"
+`;
+    const res = evaluate(parse(source), seq, {}, { symbol: "BTCUSDT", otherCandles: { ETHUSDT: otherBars } });
+    // First 9 bars have null roc, bar 9 onward has value
+    expect(res.series[0].values[8]).toBeNull();
+    expect(res.series[0].values[9]).not.toBeNull();
+    expect(res.series[1].values[0]).toBe(1.23);
+    // Before first ETHUSDT timestamp (180_000), bar 0 (60_000) & bar 1 (120_000) must stay null (no future leak)
+    expect(res.series[2].values[0]).toBeNull();
+    expect(res.series[2].values[1]).toBeNull();
+    expect(res.series[2].values[2]).toBe(50);
+    expect(res.series[2].values[6]).toBe(60);
+  });
+
+  it("supports Via 0.5 tool header, candle paint, and dashboard table outputs", () => {
+    const seq: Candle[] = Array.from({ length: 6 }, (_, i) => ({
+      time: (i + 1) * 60_000,
+      open: 100,
+      high: 105,
+      low: 95,
+      close: i >= 3 ? 104 : 96,
+      volume: 100,
+    }));
+    const source = `
+tool "Smart Zone Painter" overlay
+let m = sma(close, 2)
+draw m name "MA2" color blue
+if close > 100 then
+  paint green
+else
+  paint red
+end
+table "Last Close" close color yellow
+`;
+    const def = parse(source);
+    expect(def.kind).toBe("tool");
+    const res = evaluate(def, seq);
+    expect(res.paintBars).toHaveLength(6);
+    expect(res.paintBars?.[0]?.color).toBe("#ef4444");
+    expect(res.paintBars?.[5]?.color).toBe("#22c55e");
+    expect(res.tables).toEqual([{ name: "Last Close", value: "104", color: "#f59e0b" }]);
+  });
 });

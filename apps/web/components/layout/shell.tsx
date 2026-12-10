@@ -90,6 +90,9 @@ import {
   formatCompactUsd,
   INTERVAL_MS_MAP,
   formatCountdown,
+  stripSymbolWorkspaceTag,
+  splitSymbolWorkspaceTag,
+  isWatchlistSectionEntry,
 } from "@mersadx/shared";
 
 interface TopBarProps {
@@ -199,6 +202,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     simpleChartMode,
     setSimpleChartMode,
     syncStatus,
+    lastSyncedAt,
     forceCloudSync,
     paperTerminalOpen,
     setPaperTerminalOpen,
@@ -580,6 +584,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             <option value="1x2">1x2</option>
             <option value="2x1">2x1</option>
             <option value="2x2">2x2</option>
+            <option value="1x3">1x3</option>
+            <option value="2x3">2x3</option>
+            <option value="3x2">3x2</option>
+            <option value="4x2">4x2 (8)</option>
           </select>
 
           <div ref={layoutsRef} className="relative hidden md:block">
@@ -836,14 +844,28 @@ export const TopBar: React.FC<TopBarProps> = ({
                 : "border-border bg-surface-2 text-muted hover:text-text"
             }`}
             aria-label={tx("مزامنة السحابة", "Cloud Sync")}
-            title={tx("مزامنة الإعدادات مع السحابة", "Sync workspace & preferences to cloud")}
+            title={
+              syncStatus === "error"
+                ? tx("فشلت المزامنة — اضغط لإعادة المحاولة", "Sync failed — click to retry")
+                : lastSyncedAt
+                ? `${tx("آخر مزامنة:", "Last synced:")} ${new Date(lastSyncedAt).toLocaleTimeString()}`
+                : tx("مزامنة الإعدادات مع السحابة", "Sync workspace & preferences to cloud")
+            }
           >
             {syncStatus === "syncing" ? (
               <RefreshCw className="w-3.5 h-3.5 animate-spin text-accent" />
+            ) : syncStatus === "error" ? (
+              <RefreshCw className="w-3.5 h-3.5 text-down" />
             ) : (
               <Cloud className="w-3.5 h-3.5" />
             )}
-            <span className="hidden lg:inline">{tx("مزامنة", "Sync")}</span>
+            <span className="hidden lg:inline">
+              {syncStatus === "error"
+                ? tx("إعادة", "Retry")
+                : syncStatus === "saved"
+                ? tx("مُزامَن", "Synced")
+                : tx("مزامنة", "Sync Now")}
+            </span>
           </button>
 
           {onFloatingPrice && (
@@ -1123,7 +1145,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     addPortfolioEntry,
     removePortfolioEntry,
   } = useChartStore();
-  const { locale, tx } = useLocale();
+  const { locale, dir, tx } = useLocale();
   const { tickers } = useBinanceTickers();
   const [tab, setTab] = React.useState<
     "watchlist" | "screener" | "qa" | "alerts" | "ai" | "objects" | "data" | "portfolio" | "news" | "calendar"
@@ -1140,6 +1162,9 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const [newListName, setNewListName] = React.useState("");
   const [renamePrompt, setRenamePrompt] = React.useState(false);
   const [renameName, setRenameName] = React.useState("");
+  const [sectionPrompt, setSectionPrompt] = React.useState(false);
+  const [sectionInput, setSectionInput] = React.useState("");
+  const [collapsedSections, setCollapsedSections] = React.useState<Record<string, boolean>>({});
   const symbolNote = symbolNotes[activeSymbol] ?? "";
   const handleNoteChange = (val: string) => setSymbolNote(activeSymbol, val);
   const importInputRef = React.useRef<HTMLInputElement>(null);
@@ -1414,6 +1439,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     >
       {(drawerOpen || mobileOpen) && (
         <aside
+          dir={dir}
           className="w-[260px] lg:w-[276px] border-s border-border liquid-glass shrink-0 flex flex-col p-2 overflow-hidden"
           aria-label="Watchlist"
           tabIndex={0}
@@ -1534,6 +1560,15 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               </button>
             )}
             <button
+              type="button"
+              onClick={() => setSectionPrompt((p) => !p)}
+              className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
+              title={tx("إضافة قسم أو نسخة مساحة (#SMC)", "Add section header or #Workspace variant")}
+              aria-label={tx("إضافة قسم أو نسخة", "Add section or workspace variant")}
+            >
+              <Layers className="w-3 h-3" />
+            </button>
+            <button
               className="w-6 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
               title={tx("إضافة رمز", "Add symbol")}
               aria-label="Add symbol to watchlist"
@@ -1542,6 +1577,37 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               <Plus className="w-3 h-3" />
             </button>
           </div>
+          {sectionPrompt && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const raw = sectionInput.trim();
+                if (!raw) return;
+                const entry = raw.includes("#") || isWatchlistSectionEntry(raw)
+                  ? raw
+                  : `--- ${raw.toUpperCase()} ---`;
+                importWatchlistSymbols([entry]);
+                setSectionInput("");
+                setSectionPrompt(false);
+              }}
+              className="flex items-center gap-1 mb-2 px-1"
+            >
+              <input
+                type="text"
+                value={sectionInput}
+                onChange={(e) => setSectionInput(e.target.value)}
+                placeholder={tx("قسم أو BTCUSDT#SMC…", "Section or BTCUSDT#SMC…")}
+                className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-[11px] text-text outline-none focus:border-accent"
+                autoFocus
+              />
+              <button
+                type="submit"
+                className="px-2 py-1 rounded bg-accent text-white text-[10px] font-medium"
+              >
+                {tx("إضافة", "Add")}
+              </button>
+            </form>
+          )}
           {newListPrompt && (
             <form
               onSubmit={(e) => {
@@ -1601,95 +1667,135 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             role="grid"
             aria-label="Watchlist symbols"
           >
-            {watchlist.map((item, idx) => {
-              const t = tickerMap.get(item.symbol);
-              const isSelected = item.symbol === activeSymbol;
-              const up = (t?.priceChangePercent ?? 0) >= 0;
-              return (
-                <div
-                  key={item.symbol}
-                  draggable
-                  role="gridcell"
-                  onDragStart={() => setDragIndex(idx)}
-                  onDragOver={(e) => e.preventDefault()}
-                  onDrop={() => {
-                    if (dragIndex === null || dragIndex === idx) return;
-                    const next = watchlist.map((w) => w.symbol);
-                    const [moved] = next.splice(dragIndex, 1);
-                    next.splice(idx, 0, moved);
-                    reorderWatchlist(next);
-                    setDragIndex(null);
-                  }}
-                  onClick={() => {
-                    setSymbol(item.symbol);
-                    onCloseMobile?.();
-                  }}
-                  className={`flex items-center justify-between px-2 py-1.5 rounded border cursor-pointer text-xs group select-none transition-colors ${
-                    isSelected
-                      ? "border-accent/60 bg-accent/10"
-                      : "border-transparent hover:border-border hover:bg-surface-2"
-                  }`}
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        toggleSymbolFlag(item.symbol);
-                      }}
-                      title={tx("تمييز الرمز بلون", "Toggle color flag")}
-                      aria-label={tx(`تمييز ${item.symbol}`, `Flag ${item.symbol}`)}
-                      className="w-4 h-4 rounded flex items-center justify-center shrink-0 text-muted hover:text-text"
+            {(() => {
+              let currentSectionCollapsed = false;
+              return watchlist.map((item, idx) => {
+                if (isWatchlistSectionEntry(item.symbol)) {
+                  const secKey = `${activeWatchlistId}:${item.symbol}:${idx}`;
+                  const isCollapsed = Boolean(collapsedSections[secKey]);
+                  currentSectionCollapsed = isCollapsed;
+                  const cleanTitle = item.symbol.replace(/^[-=\s]+|[-=\s]+$/g, "");
+                  return (
+                    <div
+                      key={`${item.symbol}-${idx}`}
+                      className="flex items-center justify-between px-2 py-1 mt-1 rounded bg-surface-2/80 border border-border/60 text-[10px] font-bold uppercase tracking-wider text-muted cursor-pointer"
+                      onClick={() =>
+                        setCollapsedSections((prev) => ({ ...prev, [secKey]: !prev[secKey] }))
+                      }
                     >
-                      <Flag
-                        className="w-3 h-3"
-                        style={
-                          symbolFlags[item.symbol]
-                            ? { color: symbolFlags[item.symbol], fill: symbolFlags[item.symbol] }
-                            : undefined
-                        }
-                      />
-                    </button>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-text font-mono font-semibold truncate">
-                        {item.symbol}
+                      <span className="truncate">
+                        {isCollapsed ? "▸" : "▾"} {cleanTitle || tx("قسم", "Section")}
                       </span>
-                      <span className="text-[10px] text-muted">
-                        {isDelayedSymbol(item.symbol) ? tx("متأخر", "Delayed") : "Binance"}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    {t ? (
-                      <div className="flex flex-col items-end font-mono" dir="ltr">
-                        <span className="text-text">
-                          {formatAssetPrice(t.lastPrice, item.symbol)}
-                        </span>
-                        <span className={`text-[10px] ${up ? "text-up" : "text-down"}`}>
-                          {formatSignedPercent(t.priceChangePercent)}
-                        </span>
-                      </div>
-                    ) : (
-                      <span className="text-muted font-mono">--</span>
-                    )}
-                    {watchlist.length > 1 && (
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           removeFromWatchlist(item.symbol);
                         }}
-                        className="opacity-0 group-hover:opacity-100 w-4 h-4 rounded flex items-center justify-center text-muted hover:text-down"
-                        aria-label={`Remove ${item.symbol}`}
+                        className="text-muted hover:text-down"
+                        aria-label={`Remove section ${cleanTitle}`}
                       >
-                        <X className="w-3 h-3" />
+                        <X className="w-2.5 h-2.5" />
                       </button>
-                    )}
+                    </div>
+                  );
+                }
+                if (currentSectionCollapsed) return null;
+                const { base: baseSym, tag: wsTag } = splitSymbolWorkspaceTag(item.symbol);
+                const t = tickerMap.get(baseSym) ?? tickerMap.get(item.symbol);
+                const isSelected = item.symbol === activeSymbol;
+                const up = (t?.priceChangePercent ?? 0) >= 0;
+                return (
+                  <div
+                    key={item.symbol}
+                    draggable
+                    role="gridcell"
+                    onDragStart={() => setDragIndex(idx)}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={() => {
+                      if (dragIndex === null || dragIndex === idx) return;
+                      const next = watchlist.map((w) => w.symbol);
+                      const [moved] = next.splice(dragIndex, 1);
+                      next.splice(idx, 0, moved);
+                      reorderWatchlist(next);
+                      setDragIndex(null);
+                    }}
+                    onClick={() => {
+                      setSymbol(item.symbol);
+                      onCloseMobile?.();
+                    }}
+                    className={`flex items-center justify-between px-2 py-1.5 rounded border cursor-pointer text-xs group select-none transition-colors ${
+                      isSelected
+                        ? "border-accent/60 bg-accent/10"
+                        : "border-transparent hover:border-border hover:bg-surface-2"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleSymbolFlag(item.symbol);
+                        }}
+                        title={tx("تمييز الرمز بلون", "Toggle color flag")}
+                        aria-label={tx(`تمييز ${item.symbol}`, `Flag ${item.symbol}`)}
+                        className="w-4 h-4 rounded flex items-center justify-center shrink-0 text-muted hover:text-text"
+                      >
+                        <Flag
+                          className="w-3 h-3"
+                          style={
+                            symbolFlags[item.symbol]
+                              ? { color: symbolFlags[item.symbol], fill: symbolFlags[item.symbol] }
+                              : undefined
+                          }
+                        />
+                      </button>
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-text font-mono font-semibold truncate flex items-center gap-1">
+                          <span>{baseSym}</span>
+                          {wsTag && (
+                            <span className="px-1 py-0 rounded bg-accent/15 text-accent text-[9px] font-bold">
+                              {wsTag}
+                            </span>
+                          )}
+                        </span>
+                        <span className="text-[10px] text-muted">
+                          {isDelayedSymbol(item.symbol) ? tx("متأخر", "Delayed") : "Binance"}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {t ? (
+                        <div className="flex flex-col items-end font-mono" dir="ltr">
+                          <span className="text-text">
+                            {formatAssetPrice(t.lastPrice, item.symbol)}
+                          </span>
+                          <span className={`text-[10px] ${up ? "text-up" : "text-down"}`}>
+                            {formatSignedPercent(t.priceChangePercent)}
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-muted font-mono">--</span>
+                      )}
+                      {watchlist.length > 1 && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            removeFromWatchlist(item.symbol);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 w-4 h-4 rounded flex items-center justify-center text-muted hover:text-down"
+                          aria-label={`Remove ${item.symbol}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
+                );
+              });
+            })()}
           </div>
-          { (activeFullTicker || tickerMap.get(activeSymbol)) && (
+          {(activeFullTicker || tickerMap.get(stripSymbolWorkspaceTag(activeSymbol)) || tickerMap.get(activeSymbol)) && (
             <div className="mt-2 pt-2 border-t border-border shrink-0 text-xs">
               <button
                 type="button"
@@ -2525,6 +2631,16 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             const totalCost = portfolio.reduce((s, h) => s + h.buyPrice * h.qty, 0);
             const totalPnl = totalVal - totalCost;
             const totalPct = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
+            // Compute weighted-average summary per symbol when multiple buy lots exist
+            const bySymbol = new Map<string, { qty: number; cost: number; lots: typeof portfolio }>();
+            for (const lot of portfolio) {
+              const prev = bySymbol.get(lot.symbol) ?? { qty: 0, cost: 0, lots: [] };
+              prev.qty += lot.qty;
+              prev.cost += lot.qty * lot.buyPrice;
+              prev.lots.push(lot);
+              bySymbol.set(lot.symbol, prev);
+            }
+            const multiLotSymbols = Array.from(bySymbol.entries()).filter(([, g]) => g.lots.length > 1);
             return (
               <div className="flex-1 overflow-y-auto space-y-1.5">
                 {portfolio.length > 0 && (
@@ -2533,6 +2649,30 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                     <span className={totalPnl >= 0 ? "text-up" : "text-down"}>
                       {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)} ({totalPct.toFixed(2)}%)
                     </span>
+                  </div>
+                )}
+                {multiLotSymbols.length > 0 && (
+                  <div className="space-y-1">
+                    {multiLotSymbols.map(([sym, grp]) => {
+                      const avgBuy = grp.qty > 0 ? grp.cost / grp.qty : 0;
+                      const cur = tickerMap.get(sym)?.lastPrice ?? avgBuy;
+                      const val = cur * grp.qty;
+                      const pnlPct = avgBuy > 0 ? ((cur - avgBuy) / avgBuy) * 100 : 0;
+                      return (
+                        <div
+                          key={`avg-${sym}`}
+                          className="px-2 py-1 rounded border border-accent/30 bg-accent/5 flex items-center justify-between text-[10px] font-mono"
+                        >
+                          <span className="text-text font-semibold">
+                            {sym} ({grp.lots.length}x avg @ {avgBuy.toFixed(avgBuy >= 1 ? 2 : 5)})
+                          </span>
+                          <span className={pnlPct >= 0 ? "text-up" : "text-down"}>
+                            ${val.toFixed(2)} ({pnlPct >= 0 ? "+" : ""}
+                            {pnlPct.toFixed(2)}%)
+                          </span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
                 {portfolio.length === 0 ? (

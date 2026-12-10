@@ -19,7 +19,9 @@ type QuickJSCtx = {
   candles: QuickJSCandle[];
   inputs: Record<string, number | string | boolean>;
   symbol: string;
-  other: (sym: string, field?: "open" | "high" | "low" | "close" | "volume") => (number | null)[];
+    symbolHas: (needle: string) => boolean;
+    moonPhase: () => number[];
+    other: (sym: string, field?: "open" | "high" | "low" | "close" | "volume") => (number | null)[];
   ta: {
     ema: (values: (number | null)[], len: number) => (number | null)[];
     sma: (values: (number | null)[], len: number) => (number | null)[];
@@ -32,8 +34,12 @@ type QuickJSCtx = {
     roc: (values: (number | null)[], len?: number) => (number | null)[];
     highest: (values: (number | null)[], len: number) => (number | null)[];
     lowest: (values: (number | null)[], len: number) => (number | null)[];
-    crossup: (a: (number | null)[], b: (number | null)[]) => boolean[];
-    crossdown: (a: (number | null)[], b: (number | null)[]) => boolean[];
+    crossup: (a: (number | null)[] | number, b: (number | null)[] | number) => boolean[];
+    crossdown: (a: (number | null)[] | number, b: (number | null)[] | number) => boolean[];
+    round: (values: (number | null)[] | number | null, nd?: number) => (number | null)[] | number | null;
+    min: (a: (number | null)[] | number | null, b: (number | null)[] | number | null) => (number | null)[] | number | null;
+    max: (a: (number | null)[] | number | null, b: (number | null)[] | number | null) => (number | null)[] | number | null;
+    nz: (values: (number | null)[] | number | null, fallback?: number) => (number | null)[] | number;
   };
 };
 
@@ -285,27 +291,78 @@ function lowest(values: (number | null)[], len: number): (number | null)[] {
   });
 }
 
-function crossup(a: (number | null)[], b: (number | null)[]): boolean[] {
-  return a.map((va, i) => {
+function _toCrossArr(val: (number | null)[] | number, len: number): (number | null)[] {
+  return Array.isArray(val) ? val : new Array<number>(len).fill(val);
+}
+
+function crossup(a: (number | null)[] | number, b: (number | null)[] | number): boolean[] {
+  const n = Math.max(Array.isArray(a) ? a.length : 0, Array.isArray(b) ? b.length : 0);
+  const aa = _toCrossArr(a, n);
+  const bb = _toCrossArr(b, n);
+  return aa.map((va, i) => {
     if (i === 0) return false;
-    const vb = b[i];
-    const pa = a[i - 1];
-    const pb = b[i - 1];
+    const vb = bb[i];
+    const pa = aa[i - 1];
+    const pb = bb[i - 1];
     return va !== null && vb !== null && pa !== null && pb !== null && pa <= pb && va > vb;
   });
 }
 
-function crossdown(a: (number | null)[], b: (number | null)[]): boolean[] {
-  return a.map((va, i) => {
+function crossdown(a: (number | null)[] | number, b: (number | null)[] | number): boolean[] {
+  const n = Math.max(Array.isArray(a) ? a.length : 0, Array.isArray(b) ? b.length : 0);
+  const aa = _toCrossArr(a, n);
+  const bb = _toCrossArr(b, n);
+  return aa.map((va, i) => {
     if (i === 0) return false;
-    const vb = b[i];
-    const pa = a[i - 1];
-    const pb = b[i - 1];
+    const vb = bb[i];
+    const pa = aa[i - 1];
+    const pb = bb[i - 1];
     return va !== null && vb !== null && pa !== null && pb !== null && pa >= pb && va < vb;
   });
 }
 
-export const TA_HELPERS = { ema, sma, wma, hma, rsi, atr, stdev, change, roc, highest, lowest, crossup, crossdown };
+function roundVal(v: (number | null)[] | number | null, nd = 0): (number | null)[] | number | null {
+  const scale = 10 ** Math.max(0, Math.min(8, Math.round(nd || 0)));
+  const fn = (n: number) => Math.round(n * scale) / scale;
+  if (Array.isArray(v)) return v.map((x) => (x !== null && Number.isFinite(x) ? fn(x) : null));
+  return v !== null && Number.isFinite(v) ? fn(v) : null;
+}
+
+function minVal(a: (number | null)[] | number | null, b: (number | null)[] | number | null): (number | null)[] | number | null {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    const la = Array.isArray(a) ? a : [a];
+    const lb = Array.isArray(b) ? b : [b];
+    const n = Math.max(la.length, lb.length);
+    return Array.from({ length: n }, (_, i) => {
+      const va = Array.isArray(a) ? la[i] : la[0];
+      const vb = Array.isArray(b) ? lb[i] : lb[0];
+      return va !== null && va !== undefined && vb !== null && vb !== undefined ? Math.min(va, vb) : null;
+    });
+  }
+  return a !== null && b !== null && a !== undefined && b !== undefined ? Math.min(a, b) : null;
+}
+
+function maxVal(a: (number | null)[] | number | null, b: (number | null)[] | number | null): (number | null)[] | number | null {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    const la = Array.isArray(a) ? a : [a];
+    const lb = Array.isArray(b) ? b : [b];
+    const n = Math.max(la.length, lb.length);
+    return Array.from({ length: n }, (_, i) => {
+      const va = Array.isArray(a) ? la[i] : la[0];
+      const vb = Array.isArray(b) ? lb[i] : lb[0];
+      return va !== null && va !== undefined && vb !== null && vb !== undefined ? Math.max(va, vb) : null;
+    });
+  }
+  return a !== null && b !== null && a !== undefined && b !== undefined ? Math.max(a, b) : null;
+}
+
+function nzVal(v: (number | null)[] | number | null, fallback = 0): (number | null)[] | number {
+  const fb = Number.isFinite(fallback) ? fallback : 0;
+  if (Array.isArray(v)) return v.map((x) => (x === null || x === undefined || !Number.isFinite(x) ? fb : x));
+  return v === null || v === undefined || !Number.isFinite(v) ? fb : v;
+}
+
+export const TA_HELPERS = { ema, sma, wma, hma, rsi, atr, stdev, change, roc, highest, lowest, crossup, crossdown, round: roundVal, min: minVal, max: maxVal, nz: nzVal };
 
 // ── Static-import QuickJS WASM module init (zero dynamic import splits) ────
 
@@ -394,14 +451,59 @@ export function injectCtx(
   setPropAndDispose(
     context,
     ctx,
+    "symbolHas",
+    context.newFunction("symbolHas", (needleH: QuickJSHandle) => {
+      const needle = String(needleH ? context.dump(needleH) : "").toUpperCase();
+      const symStr = String(options?.symbol ?? "BTCUSDT").toUpperCase();
+      return symStr.includes(needle) ? context.true : context.false;
+    })
+  );
+
+  setPropAndDispose(
+    context,
+    ctx,
+    "moonPhase",
+    context.newFunction("moonPhase", () => {
+      const SYNODIC = 2551442.896;
+      const EPOCH_NEW = 947182440;
+      const arr = context.newArray();
+      for (let i = 0; i < candles.length; i++) {
+        const sec = candles[i].time > 1e11 ? candles[i].time / 1000 : candles[i].time;
+        const p = ((sec - EPOCH_NEW) / SYNODIC) % 1;
+        const val = Number((p < 0 ? p + 1 : p).toFixed(4));
+        setPropAndDispose(context, arr, i, context.newNumber(val));
+      }
+      return arr;
+    })
+  );
+
+  setPropAndDispose(
+    context,
+    ctx,
     "other",
     context.newFunction("other", (symH: QuickJSHandle, fieldH?: QuickJSHandle) => {
       const sym = String(symH ? context.dump(symH) : "").toUpperCase();
       const field = (fieldH ? String(context.dump(fieldH)) : "close") as "open" | "high" | "low" | "close" | "volume";
-      const src = options?.otherCandles?.[sym];
+      const srcRaw = options?.otherCandles?.[sym];
+      const src = srcRaw && srcRaw.length > 0 ? [...srcRaw].sort((a, b) => a.time - b.time) : null;
       const arr = context.newArray();
       for (let i = 0; i < candles.length; i++) {
-        const m = src?.find((x) => x.time >= candles[i].time) ?? src?.[Math.min(i, (src?.length ?? 1) - 1)];
+        let m: QuickJSCandle | undefined;
+        if (src) {
+          let lo = 0;
+          let hi = src.length - 1;
+          let best = -1;
+          while (lo <= hi) {
+            const mid = (lo + hi) >> 1;
+            if (src[mid].time <= candles[i].time) {
+              best = mid;
+              lo = mid + 1;
+            } else {
+              hi = mid - 1;
+            }
+          }
+          if (best >= 0) m = src[best];
+        }
         const val = m ? m[field] ?? m.close : null;
         if (val === null || val === undefined || !Number.isFinite(val)) {
           context.setProp(arr, i, context.null);
@@ -461,10 +563,39 @@ export function injectCtx(
       return arr;
     });
 
-  const wrapCrossTA = (fn: (a: (number | null)[], b: (number | null)[]) => boolean[]) =>
+  const readSeriesOrScalar = (handle: QuickJSHandle, fallbackLen: number): (number | null)[] => {
+    if (handle && context.typeof(handle) === "number") {
+      const n = context.getNumber(handle);
+      return new Array<number | null>(fallbackLen).fill(Number.isFinite(n) ? n : null);
+    }
+    return readNullableSeries(handle);
+  };
+
+  const toJsValOrArray = (res: (number | null)[] | number | null): QuickJSHandle => {
+    if (!Array.isArray(res)) {
+      return res !== null && res !== undefined && Number.isFinite(res)
+        ? context.newNumber(res)
+        : context.null;
+    }
+    const arr = context.newArray();
+    for (let i = 0; i < res.length; i++) {
+      const val = res[i];
+      if (val === null || val === undefined || !Number.isFinite(val)) {
+        context.setProp(arr, i, context.null);
+      } else {
+        setPropAndDispose(context, arr, i, context.newNumber(val));
+      }
+    }
+    return arr;
+  };
+
+  const wrapCrossTA = (fn: (a: (number | null)[] | number, b: (number | null)[] | number) => boolean[]) =>
     context.newFunction("ta_cross", (aH: QuickJSHandle, bH: QuickJSHandle) => {
-      const a = readNullableSeries(aH);
-      const b = readNullableSeries(bH);
+      const aLen = aH && context.typeof(aH) !== "number" ? (context.getLength(aH) ?? candles.length) : candles.length;
+      const bLen = bH && context.typeof(bH) !== "number" ? (context.getLength(bH) ?? candles.length) : candles.length;
+      const maxLen = Math.max(aLen, bLen);
+      const a = readSeriesOrScalar(aH, maxLen);
+      const b = readSeriesOrScalar(bH, maxLen);
       const res = fn(a, b);
       const arr = context.newArray();
       for (let i = 0; i < res.length; i++) {
@@ -521,6 +652,59 @@ export function injectCtx(
   setPropAndDispose(context, taObj, "lowest", wrapSeriesTA(TA_HELPERS.lowest));
   setPropAndDispose(context, taObj, "crossup", wrapCrossTA(TA_HELPERS.crossup));
   setPropAndDispose(context, taObj, "crossdown", wrapCrossTA(TA_HELPERS.crossdown));
+  const toArgScalarOrSeries = (handle?: QuickJSHandle): (number | null)[] | number | null => {
+    if (!handle) return null;
+    const t = context.typeof(handle);
+    if (t === "number") {
+      const n = context.getNumber(handle);
+      return Number.isFinite(n) ? n : null;
+    }
+    if (t === "undefined") return null;
+    if (t === "object") {
+      const len = context.getLength(handle);
+      if (len === undefined) {
+        const dumped = context.dump(handle);
+        return dumped === null || dumped === undefined ? null : Number.isFinite(Number(dumped)) ? Number(dumped) : null;
+      }
+    }
+    return readNullableSeries(handle);
+  };
+
+  setPropAndDispose(
+    context,
+    taObj,
+    "round",
+    context.newFunction("round", (valH: QuickJSHandle, ndH?: QuickJSHandle) => {
+      const v = toArgScalarOrSeries(valH);
+      const nd = ndH && context.typeof(ndH) === "number" ? context.getNumber(ndH) : 0;
+      return toJsValOrArray(TA_HELPERS.round(v, nd));
+    })
+  );
+  setPropAndDispose(
+    context,
+    taObj,
+    "min",
+    context.newFunction("min", (aH: QuickJSHandle, bH: QuickJSHandle) => {
+      return toJsValOrArray(TA_HELPERS.min(toArgScalarOrSeries(aH), toArgScalarOrSeries(bH)));
+    })
+  );
+  setPropAndDispose(
+    context,
+    taObj,
+    "max",
+    context.newFunction("max", (aH: QuickJSHandle, bH: QuickJSHandle) => {
+      return toJsValOrArray(TA_HELPERS.max(toArgScalarOrSeries(aH), toArgScalarOrSeries(bH)));
+    })
+  );
+  setPropAndDispose(
+    context,
+    taObj,
+    "nz",
+    context.newFunction("nz", (vH: QuickJSHandle, fbH?: QuickJSHandle) => {
+      const fb = fbH && context.typeof(fbH) === "number" ? context.getNumber(fbH) : 0;
+      return toJsValOrArray(TA_HELPERS.nz(toArgScalarOrSeries(vH), fb));
+    })
+  );
 
   setPropAndDispose(context, ctx, "ta", taObj);
 

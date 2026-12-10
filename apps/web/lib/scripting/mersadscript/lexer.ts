@@ -1,6 +1,6 @@
 export type TokenType =
-  | "INDICATOR" | "STRATEGY" | "OVERLAY" | "PANE"
-  | "INPUT" | "LET" | "DRAW" | "NAME" | "COLOR" | "WIDTH" | "STYLE"
+  | "INDICATOR" | "STRATEGY" | "TOOL" | "OVERLAY" | "PANE"
+  | "INPUT" | "LET" | "DRAW" | "PAINT" | "TABLE" | "NAME" | "COLOR" | "WIDTH" | "STYLE"
   | "SOLID" | "DASHED" | "HISTOGRAM"
   | "MARK" | "ABOVE" | "BELOW" | "ALERT"
   | "IF" | "THEN" | "ELSE" | "ELIF" | "WHILE" | "DO" | "FOR" | "TO" | "BREAK" | "CONTINUE" | "END"
@@ -23,11 +23,14 @@ export interface Token {
 const KEYWORDS: Record<string, TokenType> = {
   indicator: "INDICATOR",
   strategy: "STRATEGY",
+  tool: "TOOL",
   overlay: "OVERLAY",
   pane: "PANE",
   input: "INPUT",
   let: "LET",
   draw: "DRAW",
+  paint: "PAINT",
+  table: "TABLE",
   name: "NAME",
   color: "COLOR",
   width: "WIDTH",
@@ -63,11 +66,14 @@ const KEYWORDS: Record<string, TokenType> = {
   // Arabic bilingual Via keywords
   "مؤشر": "INDICATOR",
   "استراتيجية": "STRATEGY",
+  "اداة": "TOOL",
   "تراكب": "OVERLAY",
   "نافذة": "PANE",
   "متغير": "LET",
   "مدخل": "INPUT",
   "ارسم": "DRAW",
+  "لون_شمعة": "PAINT",
+  "جدول": "TABLE",
   "اسم": "NAME",
   "لون": "COLOR",
   "سمك": "WIDTH",

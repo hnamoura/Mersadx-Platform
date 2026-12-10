@@ -1,5 +1,6 @@
 """Server-side MersadScript evaluator with strict 2000ms execution deadline."""
 
+from bisect import bisect_right
 import math
 import re
 import time
@@ -21,11 +22,14 @@ NAMED_COLORS = {
 KEYWORDS: Dict[str, str] = {
     "indicator": "INDICATOR",
     "strategy": "STRATEGY",
+    "tool": "TOOL",
     "overlay": "OVERLAY",
     "pane": "PANE",
     "input": "INPUT",
     "let": "LET",
     "draw": "DRAW",
+    "paint": "PAINT",
+    "table": "TABLE",
     "name": "NAME",
     "color": "COLOR",
     "width": "WIDTH",
@@ -61,11 +65,14 @@ KEYWORDS: Dict[str, str] = {
     # Arabic Via aliases
     "مؤشر": "INDICATOR",
     "استراتيجية": "STRATEGY",
+    "اداة": "TOOL",
     "تراكب": "OVERLAY",
     "نافذة": "PANE",
     "متغير": "LET",
     "مدخل": "INPUT",
     "ارسم": "DRAW",
+    "لون_شمعة": "PAINT",
+    "جدول": "TABLE",
     "اسم": "NAME",
     "لون": "COLOR",
     "سمك": "WIDTH",
@@ -462,17 +469,21 @@ class _Parser:
 
     def parse_program(self) -> Dict[str, Any]:
         is_strategy = False
+        kind_str = "indicator"
         if self.match("STRATEGY"):
             is_strategy = True
+            kind_str = "strategy"
+        elif self.match("TOOL"):
+            kind_str = "tool"
         else:
-            self.consume("INDICATOR", "Expected 'indicator' or 'strategy'")
+            self.consume("INDICATOR", "Expected 'indicator', 'strategy', or 'tool'")
         self.consume("STRING", "Expected title")
         if not self.match("OVERLAY"):
             self.match("PANE")
         stmts: List[Any] = []
         while self.peek()[0] != "EOF":
             stmts.append(self.parse_stmt())
-        return {"is_strategy": is_strategy, "stmts": stmts}
+        return {"is_strategy": is_strategy, "kind": kind_str, "stmts": stmts}
 
     def parse_stmt(self) -> Any:
         if self.match("INPUT"):
@@ -549,6 +560,21 @@ class _Parser:
                     self.pos += 1
                     style = str(tok[1]).lower()
             return ("draw", expr, label, color, width, style)
+
+        if self.match("PAINT"):
+            tok = self.tokens[self.pos]
+            self.pos += 1
+            return ("paint", str(tok[1]))
+
+        if self.match("TABLE"):
+            label = str(self.consume("STRING", "Expected table label")[1])
+            expr = self.parse_expr()
+            color = None
+            if self.match("COLOR"):
+                tok = self.tokens[self.pos]
+                self.pos += 1
+                color = str(tok[1])
+            return ("table", label, expr, color)
 
         if self.match("MARK"):
             pos = "above" if self.match("ABOVE") else "below"
@@ -746,6 +772,8 @@ def execute_mersadscript(
     series: List[Dict[str, Any]] = []
     markers: List[Dict[str, Any]] = []
     alerts: List[Dict[str, Any]] = []
+    paint_map: Dict[int, str] = {}
+    tables_out: List[Dict[str, Any]] = []
     trades_signals: List[Tuple[int, str]] = []
     state = {"color_idx": 0, "call_depth": 0}
 
@@ -825,20 +853,22 @@ def execute_mersadscript(
                 field = str(args[1] or "close").lower() if len(args) > 1 else "close"
                 src_bars = (other_candles or {}).get(sym_arg)
                 if src_bars:
-                    by_ts: Dict[int, Dict[str, Any]] = {}
-                    for b in src_bars:
-                        t_raw = int(b.get("timestamp", b.get("time", 0)))
-                        by_ts[t_raw] = b
+                    def _bar_ts(bar: Dict[str, Any]) -> int:
+                        raw_t = int(bar.get("timestamp", bar.get("time", 0)))
+                        return raw_t * 1000 if 0 < raw_t < 10**11 else raw_t
+
+                    sorted_src = sorted(src_bars, key=_bar_ts)
+                    src_times = [_bar_ts(b) for b in sorted_src]
                     out_other: List[Optional[float]] = []
-                    last_val: Optional[float] = None
                     for c in candles:
-                        t_raw = int(c.get("timestamp", c.get("time", 0)))
-                        hit = by_ts.get(t_raw)
-                        if hit and field in hit:
-                            last_val = float(hit[field])
-                        elif last_val is None and src_bars:
-                            last_val = float(src_bars[min(len(out_other), len(src_bars) - 1)].get(field, 0.0))
-                        out_other.append(last_val)
+                        t_bar = _bar_ts(c)
+                        pos = bisect_right(src_times, t_bar) - 1
+                        if pos >= 0:
+                            bar_hit = sorted_src[pos]
+                            val = bar_hit.get(field, bar_hit.get("close"))
+                            out_other.append(float(val) if val is not None else None)
+                        else:
+                            out_other.append(None)
                     return out_other
                 return [None] * n_bars
             if fn == "abs":
@@ -966,6 +996,22 @@ def execute_mersadscript(
                 for i in range(n_bars):
                     if mask is None or mask[i]:
                         trades_signals.append((i, action))
+            elif kind == "paint":
+                _, p_color = st
+                col = _resolve_color(p_color, state["color_idx"])
+                for i in range(n_bars):
+                    if mask is None or mask[i]:
+                        paint_map[i] = col
+            elif kind == "table":
+                _, tbl_label, tbl_expr, tbl_color = st
+                val = eval_node(tbl_expr)
+                scalar = val[-1] if isinstance(val, list) and val else val
+                formatted = f"{scalar:.6g}" if isinstance(scalar, (int, float)) else str(scalar if scalar is not None else "--")
+                tables_out.append({
+                    "name": tbl_label,
+                    "value": formatted,
+                    "color": _resolve_color(tbl_color, state["color_idx"]),
+                })
             elif kind == "if":
                 _, cond_e, body, else_body = st
                 cond = eval_node(cond_e)
@@ -1083,6 +1129,14 @@ def execute_mersadscript(
         }
 
     out: Dict[str, Any] = {"series": series, "markers": markers, "alerts": alerts}
+    if paint_map:
+        out["paintBars"] = [
+            {"bar": idx, "time": candles[idx]["timestamp"], "color": col}
+            for idx, col in sorted(paint_map.items())
+            if 0 <= idx < n_bars
+        ]
+    if tables_out:
+        out["tables"] = tables_out
     if strategy_out is not None:
         out["strategy"] = strategy_out
     return out

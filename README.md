@@ -8,7 +8,8 @@
 | :--- | :--- |
 | `/` | Landing |
 | `/intro` | Landing page & value proposition |
-| `/chart` | Main KLineChart v10 workbench (20 chart types, 21 timeframes, 66 indicators, Paper Trading terminal, grouped drawing rail, compare, split layout, image export) |
+| `/chart` | Main KLineChart v10 workbench (20 chart types, 21 timeframes, 66+ quant indicators w/ 34 candle patterns, 6 Pivot types R1-R5, letter TPO & lower-TF Footprint, `1x1`–`4x2` 8-pane splits, Replay `1x–100x`, Paper Trading terminal, grouped pro drawing rail, Compare) |
+| `/chart/script` | Standalone full-viewport Via 0.5 / MersadScript + Pro JS WASM IDE Studio (`tool`, `paint`, `table`, Deep 20k Backtest, Bar Magnifier) |
 | `/ai` | Interactive canvas & region-based AI chart analysis (SMC, ICT, S/R, Fibonacci) |
 | `/markets` | Multi-asset market directory & live overview |
 | `/market/[symbol]` | Individual asset detail, fundamentals & quick-chart page |
@@ -35,7 +36,7 @@
 - **Charting:** [klinecharts](https://github.com/liqiulin0521/klinecharts) v10.x (Canvas)
 - **State:** React Context store + debounced Supabase Cloud Sync
 - **Shared:** `@mersadx/shared` package (Binance Vision types, 21 interval mappings, kline bucketing, multi-asset universe incl. `DX-Y.NYB`)
-- **Backend:** FastAPI (Render Docker — AI chart analysis, market proxy `/api/v1/market/*` incl. `/quote-one` & `/calendar`, private MersadScript runner, SSRF-safe webhook relay `/api/v1/alerts/dispatch-webhook`), Supabase (PostgreSQL + Auth + RLS + SECURITY DEFINER RPCs)
+- **Backend:** FastAPI (Render Docker — AI chart analysis, market proxy `/api/v1/market/*` incl. crypto dominance indices `BTC.D`/`TOTAL`, SEC EDGAR fundamentals fallback, optional sanctioned real-time feeds, external 24/7 alerts evaluator `/api/v1/alerts/evaluate-due`, private MersadScript runner, SSRF-safe webhook relay `/api/v1/alerts/dispatch-webhook`, `/health-metrics` structured JSON observability), Supabase (PostgreSQL + Auth + RLS + Edge Cron + SECURITY DEFINER RPCs)
 - **Scripting:** Bilingual AR/EN MersadScript DSL + Strategy Backtester + Pro JS Mode (`quickjs-emscripten` WASM in Web Worker)
 - **Testing:** vitest (`apps/web`) + pytest (`apps/api`) + Playwright smoke/E2E checks
 - **CI/CD:** GitHub Actions (`ci.yml` + `deploy-supabase.yml` automatic DB migration push)
@@ -47,18 +48,15 @@
 3. **RTL/LTR Support** — Native `dir="rtl"` (Arabic default) and `dir="ltr"` (English) with Tailwind logical properties.
 4. **Client-Side Scripting Sandbox** — MersadScript DSL and Pro JS Mode run 100% inside browser Web Workers.
 
-## v0.9.0 Platform Capabilities
+## v0.10.0 – v1.0.0 Platform Capabilities
 
 - **Liquid UI Glass Architecture:** Frosted Liquid Glass navigation, rails, toolbars, modals, and adaptive cards across Dark and Light themes (`liquid-glass`, `liquid-panel`, `liquid-pill`, `liquid-card`) with crisp 60fps chart rendering
-- **Non-Overlapping Chart HUD & Per-Pane Control:** Dedicated HUD + bottom nav rails, 1-click Market Buy/Sell pill, default Volume + MA(5/10/20) overlay, Simple/Pro mode toggle, and per-pane ChartType & Indicator sync (`1x1`–`2x2`)
-- **20 Chart Types:** Filled/hollow candles, hollow up/down, OHLC bars, area, line, line-with-markers, HLC area, columns, Heikin Ashi, hollow Heikin Ashi, baseline, step-line, smooth-line, histogram-bar, range-bar, Kagi, Renko, and Line-Break
-- **21 Timeframes:** Sub-minute (`1s`, `5s`, `10s`, `15s`, `30s`) through `1Y` with normalized epoch-ms timestamps, client-side aggregation, and bar-close + session countdowns
-- **66 Built-In Indicators + Volume MA:** Real custom calculations including VRP binned volume-profile histogram (`VAH/POC/VAL`), ZigZag, Chart Patterns, Volatility Stop, Footprint, Pivot H/L, Connors RSI, Elder Ray, plus overlaid Volume MA(5/10/20) and synced Indicator Templates
-- **Unified Paper Trading Terminal:** StrictMode-safe paper trading engine (`market/limit/stop`, `50%` partial close, BE button, delayed non-crypto quote polling, trailing stops, risk-% sizing, draggable SL/TP brackets, Coach, Monte Carlo simulator, and What-If grid up to `3.0x`)
-- **Grouped Drawing Rail & Templates:** Flyouts for Channels, Harmonics, Fib/Gann, 15-degree Elliott waves, 3-point interactive Long/Short R:R tool, Object Tree Folder Groups, Lock All, and All-Timeframe visibility persistence
-- **Right Rail Intelligence & Live Broadcast:** Watchlist, Fundamentals, live `faireconomy` Macro Calendar (`/api/v1/market/calendar`), synced Symbol Notes & Portfolio, In-Chart Mini Screener, Similar Moments, Ask-the-Chart Q&A, `Go Live` broadcast rooms (`/live` & `?live=`), and Multi-Condition Alerts (`drawingTouch` trendline interpolation, `indicatorCross` live snapshot, `scriptAlert`) w/ webhook delivery & `alert_logs`
-- **Bilingual MersadScript + Pro JS WASM:** Client/server parity across tokenizer (`/* */` comments, strict strings), `wma()` weights, `plot`/`hline`, `min`/`max`/`sqrt`/`round`/`na`, `other()` cross-symbol loader, Strategy Backtesting metrics (`execute-private` + client), and Pro JS WASM
-- **Multi-Asset Heatmap & Interactive `/ai`:** Sector-grouped & flat squarified heatmap excluding fiat stablecoins by default across Crypto, US Stocks, Forex, Metals, Indices & EGX; free interactive guest `/ai` zone scanner alongside Cloud LLM Deep Analysis
+- **Multi-Pane `8`-Chart Grid, Shared `MarketFeedBus` & Replay `100x`:** Singleton Binance WebSocket multiplexer across `1x1` through `4x2` (8 panes desktop, 1–2 mobile) with draggable splitters, crosshair/range/drawing sync, multi-pane replay (`1x–100x`, Jump-to-Date, Blind Random, ATH/Crash), and `What-If` up to `5.0x` + Monte Carlo Equity Fan Chart
+- **Quantitative Indicators & Pro Drawing Suite:** 34 bilingual Candlestick patterns with filters, 6 Pivot Point models (`Classic`, `Fibonacci`, `Camarilla`, `Woodie`, `Traditional`, `DM`, `R1-R5`, `1D–1Y`, NY 5pm boundary), 30-min letter TPO Market Profile, zoom-adaptive lower-TF Footprint (`>= 3x` imbalances + PoC box), duplicate indicator instances with drag-to-reorder `#1/#2` legend, Anchored VWAP (`±1σ`), Fixed Range VP, Gann Star, Rotated Rect, Polyline, Pin/Emoji/TableNote, Eraser & Spotlight cursors, Coordinate (`Price + Bar #`), Fib level editor, Save-as-Default templates, 4-state TF visibility, and collapsible Watchlist sections + `#WORKSPACE` symbol variants
+- **24/7 Always-On External Alerts:** Supabase Edge Function `alerts-cron` → `POST /api/v1/alerts/evaluate-due` (secured by `X-Cron-Secret`) evaluating price, indicator-cross, compound `rules_json` (up to 4 AND/OR rules), watchlist-wide alerts, and MersadScript signals 24/7 across Telegram (`TELEGRAM_BOT_TOKEN`), Email (`RESEND_API_KEY`), Push, and SSRF-hardened Webhooks (`_PinnedIPBackend`) with exponential backoff
+- **Unified Paper Trading & `/ai` Copilot:** StrictMode-safe paper trading engine (`market/limit/stop`, partial close, BE, trailing stops, risk-% sizing, draggable SL/TP brackets, Auto Execution Coach, Monte Carlo Fan Chart) plus Natural-Language Chart Copilot on `/ai` with 1-click Paper order execution and automated Store live previews, Verified Analyst Predictions ledger, and First-Week Onboarding checklist
+- **Via 0.5 Bilingual DSL + Pro JS WASM Parity:** Exact parity across client MersadScript, QuickJS WASM, and server Python runner (`roc=9`, `round(x, nd)`, backward-only binary-search `other()` alignment) plus custom `tool` scripts (`أدوات ڤيا`), candle `paint`, `table` HUD dashboards, `/chart/script` standalone Studio, Deep 20k Backtest, and lower-TF Bar Magnifier
+- **Multi-Asset Universe & Sanctioned Feeds:** Crypto + Dominance indices (`BTC.D`, `ETH.D`, `USDT.D`, `TOTAL`, `TOTAL2`, `TOTAL3`), plus US Stocks, Forex, Metals, Indices & EGX via Yahoo Finance / SEC EDGAR fallbacks (and optional env-configured real-time keys: `TWELVE_DATA_API_KEY`, `FINNHUB_API_KEY`, `ALPACA_API_KEY`)
 
 ## Project Structure
 
@@ -141,14 +139,22 @@ npm run dev:web          # Start Next.js dev server (http://localhost:3000)
 GitHub Actions runs on every push/PR to `main`:
 
 1. **Backend job (`ci.yml`):** `pip install` + `pytest` on `apps/api`
-2. **Frontend job (`ci.yml`):** `npm install` → build `@mersadx/shared` → `vitest run` → `tsc --noEmit` → `next lint` → `next build`
-3. **Database migration job (`deploy-supabase.yml`):** Automatically runs `supabase db push --db-url "$SUPABASE_DB_URL" --yes` (from `infra/`) whenever pushes to `main` touch `infra/supabase/migrations/**`:
+2. **Frontend job (`ci.yml`):** `npm install` → build `@mersadx/shared` → `vitest run` → `tsc --noEmit` → `next lint` → `next build` → Playwright Chromium `e2e` smoke job
+3. **Database migration job (`deploy-supabase.yml`):** Runs SQL migration safety lint and then automatically runs `supabase db push --db-url "$SUPABASE_DB_URL" --yes` (from `infra/`) whenever pushes to `main` touch `infra/supabase/migrations/**`:
    - `20261201000001_init.sql` — Core tables (`profiles`, `invite_codes`, `workspaces`, `drawings`, `scripts`, `alerts`, `ai_analyses`) + RLS
    - `20261201000002_admin_role.sql` — Admin role column on `profiles`
    - `20261207000003_full_sync.sql` — Profile extensions, alert webhook/repeat/logs (`alert_logs`), `paper_accounts`, `paper_orders`, `symbol_notes`, `portfolio_entries`, and `user_preferences`
    - `20261207000004_ecosystem.sql` — `store_claims`, `crowd_votes`, and `challenge_scores` + RLS policies
    - `20261208000005_fixes.sql` — `scripts` Store metadata (`description`, `downloads`), `support_tickets` table + RLS, `redeem_invite_code` / `create_user_invite_code` / `increment_script_download` / `get_developer_public_profile` / `list_public_script_authors` RPCs, and cloud query indexes
-   - `20261209000006_security_and_fixes.sql` — Adds `updated_at` column on `public.alerts` for trigger stability, restricts private-runtime script direct reads, and adds SECURITY DEFINER `list_public_scripts` & `list_developer_public_scripts` source-masking RPCs
+   - `20261209000006_security_and_fixes.sql` — Adds `updated_at` column on `public.alerts`, restricts private-runtime script direct reads, and adds SECURITY DEFINER `list_public_scripts` & `list_developer_public_scripts` source-masking RPCs
+   - `20261211000007_security_and_hardening.sql` — Guards `public.profiles` privileged columns against client updates, adds `service_role`-only `consume_ai_quota` / `refund_ai_quota` RPCs, ticket length constraints, and `public.portfolio_lots` multi-lot ledger
+   - `20261211000008_alerts_worker_and_ecosystem.sql` — Adds `telegram_chat_id`, `push_subscription_json`, `rules_json`, `watchlist_wide`, alert retry logging columns, `first_week_progress`, `analyst_predictions`, and `tool` script kind support
+
+### Optional Render / Supabase Edge Environment Variables
+
+- `CRON_SECRET`: Shared secret authenticating Supabase Edge Function `infra/supabase/functions/alerts-cron` calls to `POST /api/v1/alerts/evaluate-due`
+- `TELEGRAM_BOT_TOKEN`, `RESEND_API_KEY`: Optional overnight Telegram / email delivery channels for 24/7 triggered alerts
+- `TWELVE_DATA_API_KEY`, `FINNHUB_API_KEY`, `ALPACA_API_KEY`, `ALPACA_API_SECRET`: Optional sanctioned real-time non-crypto OHLCV providers (falls back cleanly to delayed Yahoo Finance when omitted)
 
 ## Zero Mock Data Policy
 

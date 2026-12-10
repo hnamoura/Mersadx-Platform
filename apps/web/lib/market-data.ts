@@ -45,7 +45,8 @@ export async function fetchMarketOhlcv(
   assetClass: NonCryptoAssetClass,
   _endTime?: number
 ): Promise<MarketCandle[]> {
-  const qs = new URLSearchParams({ symbol, interval, asset_class: assetClass });
+  const baseSym = symbol.split("#")[0].trim();
+  const qs = new URLSearchParams({ symbol: baseSym, interval, asset_class: assetClass });
   const res = await fetch(`${marketApiBase()}/api/v1/market/ohlcv?${qs}`);
   if (!res.ok) throw new Error(`Market proxy ${res.status} ${res.statusText}`);
   const data = await res.json();

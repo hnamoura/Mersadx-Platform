@@ -811,3 +811,401 @@ draw eth + x name "EthPlus5" color green
 """
     other_res = execute_mersadscript(other_code, candles, {}, other_candles=other_map)
     assert other_res["series"][0]["values"][0] == pytest.approx(101.0 * 0.5 + 5.0)
+
+
+def test_verify_jwt_rejects_anon_and_missing_sub(monkeypatch):
+    import main
+    import jwt as pyjwt
+
+    monkeypatch.setattr(main, "_jwks_client", None)
+    secret = "super-long-test-hmac-secret-at-least-32-bytes"
+    monkeypatch.setattr(main, "SUPABASE_JWT_SECRET", secret)
+
+    anon_tok = pyjwt.encode({"role": "anon", "ref": "proj"}, secret, algorithm="HS256")
+    service_tok = pyjwt.encode({"sub": "u-1", "role": "service_role"}, secret, algorithm="HS256")
+    no_sub_tok = pyjwt.encode({"role": "authenticated"}, secret, algorithm="HS256")
+
+    for bad in (anon_tok, service_tok, no_sub_tok):
+        with pytest.raises(HTTPException) as exc:
+            main.verify_supabase_jwt(f"Bearer {bad}")
+        assert exc.value.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_atomic_quota_reserve_and_refund_on_llm_error(auth_override, monkeypatch):
+    import main
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_SERVICE_ROLE_KEY", "srv-secret")
+
+    calls = []
+
+    async def _fake_consume(uid):
+        calls.append(("consume", uid))
+        return (True, 8, "free")
+
+    async def _fake_refund(uid):
+        calls.append(("refund", uid))
+
+    class _BoomProvider(GroqProvider):
+        async def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
+            raise HTTPException(status_code=502, detail="Upstream LLM failed")
+
+    monkeypatch.setattr(main, "consume_ai_quota_rpc", _fake_consume)
+    monkeypatch.setattr(main, "refund_ai_quota_rpc", _fake_refund)
+
+    with patch("main.get_llm_provider", return_value=_BoomProvider("k")):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/generate-script",
+                json={"prompt": "test", "target_language": "mersadscript", "locale": "en"},
+                headers={"Authorization": "Bearer fake-token"},
+            )
+    assert resp.status_code == 502
+    assert calls == [("consume", "test-user-123"), ("refund", "test-user-123")]
+
+
+@pytest.mark.asyncio
+async def test_alert_webhook_blocks_ipv4_mapped_and_multicast(auth_override):
+    import main
+
+    with pytest.raises(HTTPException) as exc_mapped:
+        import ipaddress
+        assert main._is_forbidden_ip(ipaddress.ip_address("::ffff:127.0.0.1")) is True
+        assert main._is_forbidden_ip(ipaddress.ip_address("224.0.0.1")) is True
+        assert main._is_forbidden_ip(ipaddress.ip_address("0.0.0.0")) is True
+        raise HTTPException(status_code=400, detail="ok")
+    assert exc_mapped.value.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_support_ticket_endpoint_and_admin_tickets_tab(monkeypatch):
+    import main
+    import admin as admin_mod
+
+    main._SUPPORT_RATE_BUCKETS.clear()
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_SERVICE_ROLE_KEY", "srv-secret")
+
+    class _FakeResp:
+        status_code = 201
+
+        def json(self):
+            return [{"id": "11111111-2222-3333-4444-555555555555"}]
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, *a, **kw):
+            return _FakeResp()
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", _FakeClient)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        ok = await client.post(
+            "/api/v1/support/tickets",
+            json={
+                "email": "guest@example.com",
+                "category": "bug",
+                "subject": "Guest ticket works",
+                "message": "No RLS SELECT failure!",
+            },
+        )
+    assert ok.status_code == 200
+    assert ok.json()["ticket_id"] == "11111111"
+
+    captured_params = {}
+
+    async def _fake_admin_get(path, params=None, prefer=None):
+        captured_params["path"] = path
+        captured_params["params"] = params or {}
+        if path == "support_tickets":
+            return ([{"id": "t1", "user_id": "u2", "category": "plan_upgrade", "subject": "Pro", "message": "Pls", "status": "open", "created_at": "2026-01-01"}], 1)
+        return ([], 0)
+
+    patched = []
+
+    async def _fake_admin_patch(path, payload):
+        patched.append((path, payload))
+
+    monkeypatch.setattr(admin_mod, "_admin_get", _fake_admin_get)
+    monkeypatch.setattr(admin_mod, "_admin_patch", _fake_admin_patch)
+    app.dependency_overrides[admin_mod.require_admin] = lambda: {"sub": "admin-1"}
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_search = await client.get("/api/v1/admin/users?search=hamed")
+            assert r_search.status_code == 200
+            assert "id.ilike" not in str(captured_params.get("params"))
+
+            r_tkt = await client.get("/api/v1/admin/tickets")
+            assert r_tkt.status_code == 200
+            assert r_tkt.json()["tickets"][0]["id"] == "t1"
+
+            r_upg = await client.patch(
+                "/api/v1/admin/tickets/t1",
+                json={"grant_plan_tier": "pro"},
+            )
+            assert r_upg.status_code == 200
+            assert ("profiles?id=eq.u2", {"plan_tier": "pro", "updated_at": patched[0][1]["updated_at"]}) in patched
+    finally:
+        app.dependency_overrides.pop(admin_mod.require_admin, None)
+
+
+@pytest.mark.asyncio
+async def test_market_global_fallback_and_fundamentals_sec_fallback(monkeypatch):
+    market._cache.clear()
+    market._stale_global_payload = None
+
+    async def _fail_cg_then_paprika(_client, url):
+        if "coingecko.com" in url:
+            raise HTTPException(status_code=502, detail="Upstream HTTP 429")
+        return {
+            "bitcoin_dominance_percentage": 58.12,
+            "ethereum_dominance_percentage": 11.5,
+            "market_cap_usd": 3200000000000,
+            "market_cap_change_24h": 1.8,
+            "cryptocurrencies_number": 9500,
+        }
+
+    monkeypatch.setattr(market, "_fetch_json_url", _fail_cg_then_paprika)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        g_resp = await client.get("/api/v1/market/global")
+    assert g_resp.status_code == 200
+    assert g_resp.json()["btcDominance"] == 58.12
+
+    market._cache.clear()
+
+    async def _yahoo_401_then_chart(_client, path, _params):
+        if "quoteSummary" in path:
+            raise HTTPException(status_code=502, detail="Yahoo Finance error (401)")
+        return {"chart": {"result": [{"meta": {"regularMarketPrice": 200.0}}]}}
+
+    async def _fake_sec(_client, clean):
+        return {
+            "symbol": clean,
+            "name": "Apple Inc.",
+            "marketCap": None,
+            "trailingPE": None,
+            "forwardPE": None,
+            "dividendYield": None,
+            "totalRevenue": 400000000000.0,
+            "profitMargins": 0.25,
+            "trailingEps": 5.0,
+            "sharesOutstanding": 15000000000.0,
+            "nextEarningsDate": None,
+            "source": "sec_edgar",
+        }
+
+    monkeypatch.setattr(market, "_yahoo_get", _yahoo_401_then_chart)
+    monkeypatch.setattr(market, "_get_yahoo_crumb", AsyncMock(return_value=None))
+    monkeypatch.setattr(market, "_fetch_sec_fundamentals", _fake_sec)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        f_resp = await client.get("/api/v1/market/fundamentals?symbol=AAPL")
+    assert f_resp.status_code == 200
+    fd = f_resp.json()
+    assert fd["source"] == "sec_edgar"
+    assert fd["trailingPE"] == 40.0
+    assert fd["marketCap"] == 3000000000000
+
+
+@pytest.mark.asyncio
+async def test_crypto_indices_and_python_other_backward_alignment(monkeypatch):
+    market._cache.clear()
+    from script_runner import execute_mersadscript
+
+    # Backward-only as-of alignment in script_runner.py
+    candles = [
+        {"timestamp": 60_000, "open": 10, "high": 11, "low": 9, "close": 10, "volume": 100},
+        {"timestamp": 120_000, "open": 11, "high": 12, "low": 10, "close": 11, "volume": 100},
+        {"timestamp": 180_000, "open": 12, "high": 13, "low": 11, "close": 12, "volume": 100},
+    ]
+    other_bars = [
+        {"timestamp": 120_000, "open": 50, "high": 51, "low": 49, "close": 50, "volume": 10},
+    ]
+    res = execute_mersadscript(
+        'indicator "B" overlay\nlet o = other("ETHUSDT", "close")\ndraw o name "O"',
+        candles,
+        {},
+        other_candles={"ETHUSDT": other_bars},
+    )
+    assert res["series"][0]["values"] == [None, 50.0, 50.0]
+
+    # /api/v1/market/crypto-indices BTC.D + TOTAL
+    monkeypatch.setattr(
+        market,
+        "fetch_global_crypto",
+        AsyncMock(return_value={"btcDominance": 58.0, "ethDominance": 12.0, "totalMarketCapUsd": 3_000_000_000_000.0}),
+    )
+
+    class _FakeResp:
+        def __init__(self, base):
+            self.status_code = 200
+            self._base = base
+
+        def json(self):
+            return [
+                [1733000000000, str(self._base), str(self._base + 5), str(self._base - 5), str(self._base + 1), "100"],
+                [1733086400000, str(self._base + 1), str(self._base + 6), str(self._base - 4), str(self._base + 2), "110"],
+            ]
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, _url, params=None):
+            sym = (params or {}).get("symbol", "")
+            base = 90000.0 if sym == "BTCUSDT" else 3000.0 if sym == "ETHUSDT" else 200.0
+            return _FakeResp(base)
+
+    monkeypatch.setattr(market.httpx, "AsyncClient", _FakeClient)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_btcd = await client.get("/api/v1/market/crypto-indices?symbol=BTC.D&interval=1d")
+        r_tot = await client.get("/api/v1/market/ohlcv?symbol=TOTAL&interval=1d&asset_class=indices")
+    assert r_btcd.status_code == 200
+    assert r_tot.status_code == 200
+    assert r_btcd.json()["source"] == "crypto_indices"
+    assert r_btcd.json()["candles"][-1]["close"] == pytest.approx(58.0, abs=0.5)
+    assert r_tot.json()["candles"][-1]["close"] == pytest.approx(3000.0, abs=10.0)
+
+
+@pytest.mark.asyncio
+async def test_health_metrics_alerts_worker_and_via_tool_parity(monkeypatch):
+    import main
+    import alerts_worker
+    from script_runner import execute_mersadscript
+
+    # 1. /health-metrics endpoint exposes request/error metrics
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        hm = await client.get("/health-metrics")
+    assert hm.status_code == 200
+    hm_data = hm.json()
+    assert hm_data["status"] == "ok"
+    assert hm_data["requests_total"] >= 1
+
+    # 2. Via 0.5 Python parity: tool + paint + table
+    candles = [
+        {"timestamp": 60_000, "open": 99, "high": 102, "low": 98, "close": 100, "volume": 100},
+        {"timestamp": 120_000, "open": 100, "high": 107, "low": 99, "close": 106, "volume": 120},
+    ]
+    res = execute_mersadscript(
+        'tool "Py Tool" overlay\nif close > 103 then\n paint green\nelse\n paint red\nend\ntable "LastClose" close color yellow',
+        candles,
+        {},
+    )
+    assert [p["color"] for p in res["paintBars"]] == ["#ef4444", "#22c55e"]
+    assert res["tables"][0]["name"] == "LastClose"
+
+    # 3. Alert evaluation cron endpoint rejects unauthorized & executes compound rules + Telegram + webhook
+    monkeypatch.setenv("CRON_SECRET", "top-cron-secret")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        unauth = await client.post("/api/v1/alerts/evaluate-due", headers={"X-Cron-Secret": "wrong"})
+    assert unauth.status_code == 401
+
+    assert alerts_worker.interpolate_alert_template("Hit {{ticker}} at {{close}}", "BTCUSDT", 96123.5, "price_above") == "Hit BTCUSDT at 96123.5"
+
+    compound_alert = {
+        "condition_type": "price_above",
+        "target_value": 90000,
+        "rules_json": {
+            "mode": "all",
+            "rules": [
+                {"condition_type": "price_above", "target_value": 104.0},
+                {"condition_type": "change_above", "target_value": 5.0},
+            ],
+        },
+    }
+    assert alerts_worker.evaluate_alert_record(compound_alert, candles) is True
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_SERVICE_ROLE_KEY", "srv-secret")
+
+    sent_tg = []
+
+    async def _fake_tg(chat_id: str, text: str):
+        sent_tg.append((chat_id, text))
+        return True, None
+
+    monkeypatch.setattr(alerts_worker, "send_telegram_alert", _fake_tg)
+    monkeypatch.setattr(
+        alerts_worker,
+        "fetch_symbol_candles",
+        AsyncMock(return_value=candles),
+    )
+
+    logged_payloads = []
+
+    class _MockResp:
+        def __init__(self, status_code, payload=None):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _MockClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            if url.endswith("/alerts"):
+                return _MockResp(
+                    200,
+                    [
+                        {
+                            "id": "al-1",
+                            "user_id": "u-1",
+                            "symbol": "BTCUSDT",
+                            "timeframe": "1h",
+                            "condition_type": "price_above",
+                            "target_value": 105.0,
+                            "repeat": False,
+                            "webhook_url": "https://hooks.example.com/alert",
+                            "message": "Breakout {{ticker}} {{close}}",
+                        }
+                    ],
+                )
+            if url.endswith("/profiles"):
+                return _MockResp(200, [{"id": "u-1", "telegram_chat_id": "777888"}])
+            return _MockResp(200, [])
+
+        async def patch(self, url, headers=None, params=None, json=None):
+            return _MockResp(200, [])
+
+        async def post(self, url, headers=None, json=None):
+            logged_payloads.append(json)
+            return _MockResp(201, [])
+
+    monkeypatch.setattr(alerts_worker.httpx, "AsyncClient", _MockClient)
+    monkeypatch.setattr(
+        main,
+        "_send_ssrf_safe_webhook",
+        AsyncMock(return_value={"ok": True, "status": 200}),
+    )
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        ev = await client.post("/api/v1/alerts/evaluate-due", headers={"X-Cron-Secret": "top-cron-secret"})
+    assert ev.status_code == 200
+    ev_data = ev.json()
+    assert ev_data["evaluated"] == 1
+    assert ev_data["triggered"] == 1
+    assert sent_tg == [("777888", "MersadX Alert · BTCUSDT\nBreakout BTCUSDT 106")]
+    assert logged_payloads[0]["delivery_status"] == "sent"
+    assert "telegram" in logged_payloads[0]["delivery_channel"]

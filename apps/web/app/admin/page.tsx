@@ -18,7 +18,7 @@ import {
   Loader2,
 } from "lucide-react";
 
-type Tab = "overview" | "users" | "scripts";
+type Tab = "overview" | "users" | "scripts" | "tickets";
 
 interface AdminStats {
   total_users: number;
@@ -46,6 +46,17 @@ interface AdminScript {
   created_at: string;
 }
 
+interface AdminTicket {
+  id: string;
+  user_id?: string | null;
+  email?: string | null;
+  category: string;
+  subject: string;
+  message: string;
+  status: string;
+  created_at: string;
+}
+
 const PLAN_TIERS = ["free", "pro", "premium"] as const;
 const USER_ROLES = ["user", "admin"] as const;
 
@@ -63,6 +74,8 @@ export default function AdminPage() {
   const [usersTotal, setUsersTotal] = React.useState(0);
   const [scripts, setScripts] = React.useState<AdminScript[]>([]);
   const [scriptsTotal, setScriptsTotal] = React.useState(0);
+  const [tickets, setTickets] = React.useState<AdminTicket[]>([]);
+  const [ticketsTotal, setTicketsTotal] = React.useState(0);
   const [search, setSearch] = React.useState("");
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -158,6 +171,19 @@ export default function AdminPage() {
     }
   }, [apiFetch]);
 
+  const loadTickets = React.useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await apiFetch("/tickets?limit=100");
+      setTickets(data.tickets ?? []);
+      setTicketsTotal(data.total ?? 0);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [apiFetch]);
+
   React.useEffect(() => {
     if (status !== "ready") return;
     void loadStats();
@@ -173,6 +199,11 @@ export default function AdminPage() {
     if (status !== "ready" || tab !== "scripts") return;
     void loadScripts();
   }, [status, tab, loadScripts]);
+
+  React.useEffect(() => {
+    if (status !== "ready" || tab !== "tickets") return;
+    void loadTickets();
+  }, [status, tab, loadTickets]);
 
   const updatePlan = async (user: AdminUser, plan_tier: string) => {
     setBusyRow(user.id);
@@ -240,6 +271,27 @@ export default function AdminPage() {
     }
   };
 
+  const updateTicket = async (ticket: AdminTicket, statusVal: string, grantPlan?: string) => {
+    setBusyRow(ticket.id);
+    try {
+      await apiFetch(`/tickets/${ticket.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          status: statusVal,
+          ...(grantPlan ? { grant_plan_tier: grantPlan } : {}),
+        }),
+      });
+      setTickets((prev) =>
+        prev.map((t) => (t.id === ticket.id ? { ...t, status: statusVal } : t))
+      );
+      if (grantPlan) void loadStats();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusyRow(null);
+    }
+  };
+
   if (status === "loading") {
     return (
       <div className="flex h-dvh items-center justify-center bg-surface text-muted">
@@ -263,6 +315,7 @@ export default function AdminPage() {
     { key: "overview", label: isAr ? "نظرة عامة" : "Overview" },
     { key: "users", label: isAr ? "المستخدمون" : "Users" },
     { key: "scripts", label: isAr ? "إدارة السكربتات" : "Scripts" },
+    { key: "tickets", label: isAr ? "التذاكر والترقيات" : "Tickets & Upgrades" },
   ];
 
   return (
@@ -445,6 +498,84 @@ export default function AdminPage() {
                   <tr>
                     <td colSpan={5} className="py-6 text-center text-xs text-muted">
                       {isAr ? "لا توجد سكربتات" : "No scripts"}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {tab === "tickets" && (
+          <div className="flex flex-col gap-3">
+            <span className="text-xs text-muted">
+              {ticketsTotal} {isAr ? "تذكرة" : "tickets"}
+            </span>
+            <table className="w-full text-start border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-border text-xs text-muted bg-surface-2">
+                  <th className="pb-2 px-2">{isAr ? "الفئة" : "Category"}</th>
+                  <th className="pb-2 px-2">{isAr ? "الموضوع والرسالة" : "Subject & Message"}</th>
+                  <th className="pb-2 px-2">{isAr ? "الحالة" : "Status"}</th>
+                  <th className="pb-2 px-2">{isAr ? "ترقية فورية" : "Quick Upgrade"}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {tickets.map((t) => (
+                  <tr key={t.id} className="hover:bg-surface/50 transition-colors align-top">
+                    <td className="py-2 px-2 font-mono text-xs text-accent">{t.category}</td>
+                    <td className="py-2 px-2">
+                      <div className="font-medium text-text">{t.subject}</div>
+                      <div className="text-xs text-muted mt-0.5 whitespace-pre-wrap">{t.message}</div>
+                      {(t.email || t.user_id) && (
+                        <div className="text-[10px] font-mono text-muted mt-1">
+                          {t.email || t.user_id}
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2 px-2">
+                      <select
+                        className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none disabled:opacity-50"
+                        value={t.status}
+                        disabled={busyRow === t.id}
+                        onChange={(e) => void updateTicket(t, e.target.value)}
+                      >
+                        <option value="open">open</option>
+                        <option value="in_progress">in_progress</option>
+                        <option value="resolved">resolved</option>
+                        <option value="closed">closed</option>
+                      </select>
+                    </td>
+                    <td className="py-2 px-2">
+                      {t.user_id && t.category === "plan_upgrade" ? (
+                        <div className="flex gap-1">
+                          <button
+                            type="button"
+                            disabled={busyRow === t.id}
+                            onClick={() => void updateTicket(t, "resolved", "pro")}
+                            className="px-2 py-1 rounded border border-accent/40 bg-accent/10 text-[11px] text-accent hover:bg-accent/20"
+                          >
+                            Pro
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busyRow === t.id}
+                            onClick={() => void updateTicket(t, "resolved", "premium")}
+                            className="px-2 py-1 rounded border border-up/40 bg-up/10 text-[11px] text-up hover:bg-up/20"
+                          >
+                            Premium
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-xs text-muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {tickets.length === 0 && !loading && (
+                  <tr>
+                    <td colSpan={4} className="py-6 text-center text-xs text-muted">
+                      {isAr ? "لا توجد تذاكر حالياً" : "No support tickets"}
                     </td>
                   </tr>
                 )}

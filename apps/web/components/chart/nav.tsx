@@ -126,6 +126,7 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
     setLegendVisible,
     toggleIndicator,
     removeIndicator,
+    reorderIndicator,
     setIndicatorPanel,
     setSelectedIndicator,
     setSelectedIndicatorInstanceId,
@@ -135,6 +136,8 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
   } = useChartStore();
   const { locale, tx } = useLocale();
   const [expanded, setExpanded] = React.useState(false);
+  const [pillCollapsed, setPillCollapsed] = React.useState(false);
+  const [dragIdx, setDragIdx] = React.useState<number | null>(null);
   const popRef = React.useRef<HTMLDivElement>(null);
   const closeExpanded = React.useCallback(() => setExpanded(false), []);
   useDismissOnEscapeAndOutside(expanded, closeExpanded, popRef);
@@ -160,6 +163,17 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
           <span className="font-semibold">{tx("مؤشرات", "Indicators")}</span>
           <span className="font-medium font-mono text-accent">{totalCount}</span>
         </button>
+        {totalCount > 0 && (
+          <button
+            type="button"
+            onClick={() => setPillCollapsed((prev) => !prev)}
+            className="w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors text-[10px]"
+            title={pillCollapsed ? tx("توسيع الشريط", "Expand chips") : tx("طي الشريط", "Collapse chips")}
+            aria-label={tx("طي شريط المؤشرات", "Collapse indicator legend")}
+          >
+            {pillCollapsed ? "▸" : "▾"}
+          </button>
+        )}
         <button
           type="button"
           onClick={() => setLegendVisible(!legendVisible)}
@@ -170,9 +184,9 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
           {legendVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
         </button>
       </div>
-      {inline && totalCount > 0 && (
+      {inline && totalCount > 0 && !pillCollapsed && (
         <div className="hidden lg:flex items-center gap-1 overflow-x-auto no-scrollbar max-w-md">
-          {activeIndicators.slice(0, 4).map((inst) => {
+          {activeIndicators.slice(0, 5).map((inst, idx) => {
             const def = INDICATOR_DEFS.find((d) => d.id === inst.defId);
             const firstNum = def?.params.find((p) => p.type === "number");
             const paramVal = firstNum ? inst.params[firstNum.key] ?? firstNum.default : undefined;
@@ -180,13 +194,30 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
             return (
               <div
                 key={inst.id}
-                className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] shrink-0 ${
+                draggable
+                onDragStart={() => setDragIdx(idx)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (dragIdx !== null && dragIdx !== idx) {
+                    reorderIndicator(dragIdx, idx);
+                  }
+                  setDragIdx(null);
+                }}
+                onDragEnd={() => setDragIdx(null)}
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] shrink-0 cursor-grab active:cursor-grabbing ${
                   inst.visible
                     ? "bg-surface border-border text-text"
                     : "bg-surface/50 border-border/50 text-muted opacity-60"
                 }`}
-                title={title}
+                title={`${title} (${tx("اسحب لإعادة الترتيب · نقر مزدوج للإعدادات", "Drag to reorder · Double-click settings")})`}
               >
+                <span className="text-[9px] text-muted font-mono">#{idx + 1}</span>
+                {inst.color && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: inst.color }}
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => toggleIndicator(inst.id)}
@@ -476,6 +507,8 @@ export const ChartSettingsGear: React.FC = () => {
     setCrosshairVisible,
     watermarkVisible,
     setWatermarkVisible,
+    watermarkText,
+    setWatermarkText,
     countdownVisible,
     setCountdownVisible,
     prevCloseVisible,
@@ -490,6 +523,8 @@ export const ChartSettingsGear: React.FC = () => {
     setBidAskVisible,
     volumeOverlay,
     setVolumeOverlay,
+    lockTerminalRails,
+    setLockTerminalRails,
     legendVisible,
     setLegendVisible,
     priceScaleMode,
@@ -570,6 +605,19 @@ export const ChartSettingsGear: React.FC = () => {
               {watermarkVisible ? tx("ظاهر", "On") : tx("مخفي", "Off")}
             </span>
           </button>
+          {watermarkVisible && (
+            <div className="px-2 pb-1.5">
+              <input
+                type="text"
+                value={watermarkText}
+                onChange={(e) => setWatermarkText(e.target.value)}
+                placeholder={tx("نص مخصص للعلامة المائية…", "Custom watermark text/brand…")}
+                maxLength={40}
+                className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-[11px] font-mono text-text outline-none focus:border-accent"
+                aria-label={tx("نص العلامة المائية", "Custom watermark text")}
+              />
+            </div>
+          )}
           <button
             onClick={() => setCountdownVisible(!countdownVisible)}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
@@ -680,6 +728,16 @@ export const ChartSettingsGear: React.FC = () => {
             <span>{tx("الحجم على الشارت الرئيسي", "Volume on Price Chart")}</span>
             <span className={volumeOverlay ? "text-accent font-mono" : "text-muted font-mono"}>
               {volumeOverlay ? tx("مفعّل", "On") : tx("منفصل", "Off")}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setLockTerminalRails(!lockTerminalRails)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("تثبيت أشرطة المنصة (يسار/يمين)", "Lock Terminal Rails (LTR)")}</span>
+            <span className={lockTerminalRails ? "text-accent font-mono" : "text-muted font-mono"}>
+              {lockTerminalRails ? tx("مُثبّت", "Locked") : tx("تلقائي", "Auto")}
             </span>
           </button>
           <div className="flex items-center justify-between px-2 py-1 text-text">

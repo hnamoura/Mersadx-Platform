@@ -18,6 +18,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Lint SQL migrations for destructive patterns
+        run: |
+          python3 - << 'EOF'
+          import glob, re, sys
+          files = sorted(glob.glob("infra/supabase/migrations/*.sql"))
+          assert files, "No migrations found"
+          prefixes = [f.split("/")[-1].split("_")[0] for f in files]
+          assert prefixes == sorted(prefixes) and len(set(prefixes)) == len(prefixes), f"Non-monotonic migration timestamps: {prefixes}"
+          for path in files:
+              sql = open(path, encoding="utf-8").read()
+              if re.search(r"\bTRUNCATE\b", sql, re.I):
+                  sys.exit(f"Forbidden TRUNCATE in {path}")
+              if re.search(r"\bDROP\s+TABLE\s+(?!IF\s+EXISTS)", sql, re.I):
+                  sys.exit(f"Unsafe DROP TABLE without IF EXISTS in {path}")
+          print(f"Verified {len(files)} Supabase migrations cleanly.")
+          EOF
+
       - uses: supabase/setup-cli@v3
         with:
           version: v2.stable

@@ -7,6 +7,7 @@
   --color-bg: var(--bg);
   --color-surface: var(--surface);
   --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
   --color-border: var(--border);
   --color-text: var(--text);
   --color-muted: var(--muted);
@@ -27,6 +28,7 @@
   --bg: #0a0a0b;
   --surface: #131315;
   --surface-2: #1c1c1f;
+  --surface-3: #27272c;
   --border: #2a2a2e;
   --text: #eaeaea;
   --muted: #8a8a90;
@@ -46,6 +48,7 @@
   --bg: #fafafa;
   --surface: #ffffff;
   --surface-2: #f3f4f6;
+  --surface-3: #e5e7eb;
   --border: #d4d4d8;
   --text: #111113;
   --muted: #6b6b70;
@@ -183,12 +186,33 @@
   }
 }
 
+@keyframes mxScanSweep {
+  0% {
+    transform: translateX(-10%);
+    opacity: 0.25;
+  }
+  50% {
+    transform: translateX(220%);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateX(-10%);
+    opacity: 0.25;
+  }
+}
+
+.mx-scan-beam {
+  animation: mxScanSweep 1.6s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .liquid-glass,
   .liquid-panel,
   .liquid-pill,
-  .liquid-card {
+  .liquid-card,
+  .mx-scan-beam {
     transition: none !important;
     transform: none !important;
+    animation: none !important;
   }
 }

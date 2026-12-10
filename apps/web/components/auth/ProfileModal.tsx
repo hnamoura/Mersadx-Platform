@@ -51,6 +51,7 @@ export function ProfileModal({
   const [bio, setBio] = React.useState("");
   const [timezoneVal, setTimezoneVal] = React.useState<TimeZoneOption>("UTC");
   const [defaultChartType, setDefaultChartType] = React.useState<ChartType>("candles");
+  const [telegramChatId, setTelegramChatId] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -63,6 +64,7 @@ export function ProfileModal({
     setDisplayName(profile.display_name || "");
     setUsername(profile.username || "");
     setBio(profile.bio || "");
+    setTelegramChatId(profile.telegram_chat_id || "");
     setTimezoneVal((profile.timezone as TimeZoneOption) || "UTC");
     setDefaultChartType((profile.default_chart_type as ChartType) || "candles");
     setStatusMsg(null);
@@ -115,6 +117,7 @@ export function ProfileModal({
         bio: bio.trim() || null,
         timezone: timezoneVal,
         default_chart_type: defaultChartType,
+        telegram_chat_id: telegramChatId.trim() || null,
         updated_at: new Date().toISOString(),
       };
       const { data, error } = await sb
@@ -291,6 +294,20 @@ export function ProfileModal({
                   </option>
                 ))}
               </select>
+            </div>
+            <div className="sm:col-span-2">
+              <label className="flex items-center justify-between text-muted mb-1">
+                <span>{tx("معرّف تيليجرام للتنبيهات 24/7", "Telegram Chat ID (24/7 Alerts)")}</span>
+                <span className="text-[10px] font-mono text-accent">@userinfobot</span>
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={telegramChatId}
+                onChange={(e) => setTelegramChatId(e.target.value)}
+                placeholder="e.g. 123456789"
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text font-mono outline-none focus:border-accent"
+              />
             </div>
           </div>
 

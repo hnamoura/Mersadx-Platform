@@ -3,9 +3,9 @@
 import * as React from "react";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
-import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient } from "@/lib/supabase";
+import { marketApiBase } from "@/lib/market-data";
 import { useToast } from "@/lib/toast";
 import { LifeBuoy, Mail, Send } from "lucide-react";
 
@@ -13,7 +13,6 @@ type TicketCategory = "support" | "bug" | "feature";
 
 export default function SupportPage() {
   const { tx } = useLocale();
-  const { profile } = useChartStore();
   const { add } = useToast();
   const [email, setEmail] = React.useState("");
   const [category, setCategory] = React.useState<TicketCategory>("support");
@@ -30,24 +29,26 @@ export default function SupportPage() {
     setErrorMsg(null);
     try {
       const sb = getSupabaseClient();
-      if (!sb) {
-        throw new Error(tx("خدمة قاعدة البيانات غير متصلة حالياً.", "Database client is not configured."));
+      const session = sb ? (await sb.auth.getSession()).data.session : null;
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (session?.access_token) {
+        headers["Authorization"] = `Bearer ${session.access_token}`;
       }
-      const { data, error } = await sb
-        .from("support_tickets")
-        .insert({
-          user_id: profile?.id ?? null,
+      const resp = await fetch(`${marketApiBase()}/api/v1/support/tickets`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
           email: email.trim() || null,
           category,
           subject: subject.trim(),
           message: message.trim(),
-        })
-        .select("id")
-        .single();
-      if (error) {
-        throw new Error(error.message);
+        }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(json.detail || `Server error (${resp.status})`);
       }
-      setSentTicketId(String(data?.id || "OK").slice(0, 8));
+      setSentTicketId(String(json?.ticket_id || "OK").slice(0, 8));
       setSubject("");
       setMessage("");
       add({
