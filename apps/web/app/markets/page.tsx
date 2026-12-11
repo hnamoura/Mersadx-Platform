@@ -20,6 +20,7 @@ import {
   type AssetClass,
 } from "@mersadx/shared";
 import { MobileNav } from "@/components/layout/MobileNav";
+import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
 import { Sun, Moon, RotateCw } from "lucide-react";
 
 type Category = "all" | "top" | "gainers" | "losers";
@@ -39,7 +40,13 @@ export default function MarketsPage() {
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
   const [category, setCategory] = React.useState<Category>("all");
   const [search, setSearch] = React.useState("");
+  const [page, setPage] = React.useState(0);
+  const PAGE_SIZE = 25;
   const [nowMs, setNowMs] = React.useState(() => Date.now());
+
+  React.useEffect(() => {
+    setPage(0);
+  }, [activeClass, category, search]);
 
   React.useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
@@ -178,6 +185,7 @@ export default function MarketsPage() {
           >
             {locale === "ar" ? "EN" : "AR"}
           </button>
+          <AccountHeaderButton />
         </div>
       </header>
 
@@ -347,7 +355,7 @@ export default function MarketsPage() {
                   </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-border">
-                  {sorted.slice(0, 100).map((t) => {
+                  {sorted.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((t) => {
                     const volStr = formatCompactUsd(t.quoteVolume);
                     const up = t.priceChangePercent >= 0;
                     const badge = getAssetBadgeInfo(t.symbol);
@@ -419,7 +427,7 @@ export default function MarketsPage() {
                   </tr>
                 </thead>
                 <tbody className="text-sm divide-y divide-border">
-                  {quotes.map((q: MarketQuote) => {
+                  {quotes.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((q: MarketQuote) => {
                     const up = q.changePercent >= 0;
                     const badge = getAssetBadgeInfo(q.symbol);
                     return (
@@ -501,6 +509,33 @@ export default function MarketsPage() {
               </table>
             )}
           </div>
+          {((isCrypto && sorted.length > PAGE_SIZE) || (!isCrypto && quotes.length > PAGE_SIZE)) && (() => {
+            const totalItems = isCrypto ? sorted.length : quotes.length;
+            const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+            return (
+              <div className="px-3 py-2 border-t border-border bg-surface-2/60 flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  disabled={page <= 0}
+                  onClick={() => setPage((p) => Math.max(0, p - 1))}
+                  className="px-3 py-1 rounded border border-border bg-surface hover:border-accent disabled:opacity-40"
+                >
+                  {tx("السابق", "Previous")}
+                </button>
+                <span className="font-mono text-muted">
+                  {tx("صفحة", "Page")} {page + 1} / {totalPages} · {totalItems} {tx("رمز", "assets")}
+                </span>
+                <button
+                  type="button"
+                  disabled={page + 1 >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                  className="px-3 py-1 rounded border border-border bg-surface hover:border-accent disabled:opacity-40"
+                >
+                  {tx("التالي", "Next")}
+                </button>
+              </div>
+            );
+          })()}
           {((isCrypto && isLoading) || (!isCrypto && quotesQuery.isLoading)) && (
             <div className="px-3 py-2 text-xs text-muted border-t border-border">
               {tx("يتم تحميل البيانات…", "Loading live market data…")}

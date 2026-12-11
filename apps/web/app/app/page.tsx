@@ -117,7 +117,7 @@ export default function AppInstallPage() {
           </div>
           <div className="p-5 rounded-2xl liquid-card space-y-2">
             <Keyboard className="w-5 h-5 text-up" />
-            <h3 className="font-bold">{tx("35+ اختصار تداول سريع", "Full Pro Shortcuts")}</h3>
+            <h3 className="font-bold">{tx("35+ اختصار تداول سريع", "35+ Pro Shortcuts")}</h3>
             <p className="text-xs text-muted leading-relaxed">
               {tx(
                 "Alt+T للاتجاه، Alt+H للخط الأفقي، Shift+Ctrl+Z للتراجع، وكتابة الإطار مباشرة.",

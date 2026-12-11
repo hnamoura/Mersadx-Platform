@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
@@ -10,7 +11,12 @@ export default function PrivacyPage() {
     <div className="min-h-screen bg-surface text-text flex flex-col">
       <MarketingNav activePath="/privacy" />
       <main className="max-w-3xl mx-auto px-6 py-12 space-y-6 flex-1 w-full">
-        <h1 className="text-3xl font-bold">{tx("سياسة الخصوصية", "Privacy Policy")}</h1>
+        <div className="space-y-1">
+          <p className="text-xs font-mono text-accent">
+            {tx("تاريخ السريان: 2026-12-01", "Effective Date: 2026-12-01")}
+          </p>
+          <h1 className="text-3xl font-bold">{tx("سياسة الخصوصية", "Privacy Policy")}</h1>
+        </div>
         <p className="text-sm text-muted leading-relaxed">
           {tx(
             "تحترم منصة مرصاد إكس خصوصيتك بالكامل. يتم حفظ مساحات العمل والرسومات والتنبيهات والملاحظات الخاصة بك في قاعدة بيانات آمنة مرتبطة بحسابك فقط عبر سياسات Row-Level Security.",
@@ -19,10 +25,18 @@ export default function PrivacyPage() {
         </p>
         <p className="text-sm text-muted leading-relaxed">
           {tx(
-            "البيانات المحلية في وضع الزائر تُخزَّن في المتصفح (localStorage) فقط، ويمكنك حذف جميع بياناتك السحابية في أي وقت عبر مراسلة الدعم الفني.",
-            "Guest mode preferences stay exclusively in your browser localStorage, and you can request full account deletion at any time through support."
+            "تفضيلات الواجهة المحلية تُخزَّن في المتصفح مؤقتاً للوصول السريع، ويمكنك طلب مراجعة أو حذف جميع بياناتك السحابية في أي وقت.",
+            "Local UI preferences cache in your browser for responsiveness, and you can request full account export or deletion at any time."
           )}
         </p>
+        <div className="pt-2 border-t border-border text-xs text-muted flex flex-wrap items-center gap-4">
+          <Link href="/support" className="text-accent hover:underline font-medium">
+            {tx("التواصل مع الدعم الفني وحذف البيانات", "Contact Support & Data Requests")}
+          </Link>
+          <Link href="/terms" className="hover:text-text underline">
+            {tx("شروط الاستخدام", "Terms of Use")}
+          </Link>
+        </div>
       </main>
       <MobileNav />
     </div>

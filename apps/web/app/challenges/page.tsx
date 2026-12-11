@@ -5,6 +5,7 @@ import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { getApiBaseUrl } from "@/lib/api";
 import type { Kline } from "@mersadx/shared";
 import { fetchUnifiedKlines } from "@/lib/market-data";
 import { getSupabaseClient } from "@/lib/supabase";
@@ -21,6 +22,7 @@ import {
   Flame,
   Copy,
   StepForward,
+  Award,
 } from "lucide-react";
 
 const CROWD_ASSETS = [
@@ -32,7 +34,42 @@ const CROWD_ASSETS = [
   { symbol: "NVDA", label: "NVIDIA (NVDA)" },
 ];
 
-type ChallengeTab = "arena" | "funded";
+const FUNDED_ASSETS = [
+  { symbol: "BTCUSDT", label: "BTC" },
+  { symbol: "ETHUSDT", label: "ETH" },
+  { symbol: "SOLUSDT", label: "SOL" },
+  { symbol: "GC=F", label: "GOLD" },
+  { symbol: "EURUSD=X", label: "EUR/USD" },
+  { symbol: "NVDA", label: "NVDA" },
+];
+
+type ChallengeTab = "arena" | "funded" | "leaderboard";
+
+type FundedRunState = {
+  id: string;
+  symbol: string;
+  timeframe: string;
+  status: "active" | "passed" | "breached" | "completed";
+  initial_balance: number;
+  equity: number;
+  peak_equity: number;
+  max_drawdown_pct: number;
+  idx: number;
+  bars_total: number;
+  cash: number;
+  pos: { side: "long" | "short"; qty: number; entry: number; sl?: number | null; tp?: number | null } | null;
+  last_event?: string | null;
+  visible_bars: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }>;
+};
+
+type LeaderboardRow = {
+  user_id: string;
+  name: string;
+  rating: number;
+  wins: number;
+  losses: number;
+  streak: number;
+};
 
 export default function ChallengesPage() {
   const { tx } = useLocale();
@@ -41,7 +78,6 @@ export default function ChallengesPage() {
 
   const [activeTab, setActiveTab] = React.useState<ChallengeTab>("arena");
 
-  // Crowd Trade Voting State (hydrated from Supabase crowd_votes when configured)
   const [votes, setVotes] = React.useState<Record<string, { buy: number; sell: number; myVote?: "buy" | "sell" }>>({
     BTCUSDT: { buy: 0, sell: 0 },
     ETHUSDT: { buy: 0, sell: 0 },
@@ -51,7 +87,7 @@ export default function ChallengesPage() {
     NVDA: { buy: 0, sell: 0 },
   });
 
-  // What Happened Next? Blind Puzzle & 1v1 Duel
+  // Blind Puzzle & 1v1 Duel
   const [rating, setRating] = React.useState(1200);
   const [wins, setWins] = React.useState(0);
   const [losses, setLosses] = React.useState(0);
@@ -61,16 +97,64 @@ export default function ChallengesPage() {
   const [puzzleMeta, setPuzzleMeta] = React.useState<{ sym: string; tf: string; start: number } | null>(null);
   const [isDuelMode, setIsDuelMode] = React.useState(false);
   const [revealed, setRevealed] = React.useState(false);
+  const [puzzleSubmitting, setPuzzleSubmitting] = React.useState(false);
   const [lastOutcome, setLastOutcome] = React.useState<{ guess: string; actual: string; delta: number; pct: number } | null>(null);
   const [loadingPuzzle, setLoadingPuzzle] = React.useState(false);
 
-  // Funded Challenge ($100k Prop Simulation: +8% target / -4% max drawdown)
+  // Funded Challenge ($100k Prop Simulation backed by server runs)
   const [fundedSym, setFundedSym] = React.useState("BTCUSDT");
-  const [fundedSeries, setFundedSeries] = React.useState<Kline[]>([]);
-  const [fundedIdx, setFundedIdx] = React.useState(40);
-  const [fundedCash, setFundedCash] = React.useState(100000);
-  const [fundedPos, setFundedPos] = React.useState<{ side: "long" | "short"; qty: number; entry: number } | null>(null);
+  const [fundedRun, setFundedRun] = React.useState<FundedRunState | null>(null);
   const [fundedLoading, setFundedLoading] = React.useState(false);
+  const [fundedActing, setFundedActing] = React.useState(false);
+  const [riskPct, setRiskPct] = React.useState(30);
+  const [fundedSlInput, setFundedSlInput] = React.useState("");
+  const [fundedTpInput, setFundedTpInput] = React.useState("");
+
+  // Top Traders Leaderboard
+  const [leaderboard, setLeaderboard] = React.useState<LeaderboardRow[]>([]);
+
+  const getToken = React.useCallback(async () => {
+    const sb = getSupabaseClient();
+    if (!sb) return null;
+    const { data } = await sb.auth.getSession();
+    return data.session?.access_token ?? null;
+  }, []);
+
+  const loadLeaderboard = React.useCallback(async () => {
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { data } = await sb
+      .from("challenge_scores")
+      .select("user_id,rating,wins,losses,streak")
+      .order("rating", { ascending: false })
+      .limit(12);
+    if (!Array.isArray(data) || data.length === 0) {
+      setLeaderboard([]);
+      return;
+    }
+    const ids = data.map((r: any) => String(r.user_id));
+    const names: Record<string, string> = {};
+    try {
+      const { data: authors } = await sb.rpc("list_public_script_authors", { p_owner_ids: ids });
+      if (Array.isArray(authors)) {
+        for (const a of authors as any[]) {
+          names[String(a.id)] = String(a.display_name || a.username || `Trader ${String(a.id).slice(0, 6)}`);
+        }
+      }
+    } catch {
+      // ignore if RPC unavailable
+    }
+    setLeaderboard(
+      (data as any[]).map((r) => ({
+        user_id: String(r.user_id),
+        name: names[String(r.user_id)] || `Trader ${String(r.user_id).slice(0, 6)}`,
+        rating: Number(r.rating ?? 1200),
+        wins: Number(r.wins ?? 0),
+        losses: Number(r.losses ?? 0),
+        streak: Number(r.streak ?? 0),
+      }))
+    );
+  }, []);
 
   const loadPuzzleWithSeed = React.useCallback(async (seedSym?: string, seedTf?: string, seedStart?: number) => {
     setLoadingPuzzle(true);
@@ -97,22 +181,55 @@ export default function ChallengesPage() {
     }
   }, []);
 
-  const loadFundedChallenge = React.useCallback(async (sym = fundedSym) => {
+  const startFreshFundedChallenge = React.useCallback(
+    async (sym = fundedSym) => {
+      const token = await getToken();
+      if (!token) return;
+      setFundedLoading(true);
+      try {
+        const resp = await fetch(`${getApiBaseUrl()}/api/v1/challenges/funded`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ symbol: sym, timeframe: "1h" }),
+        });
+        const json = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(json.detail || `Error ${resp.status}`);
+        if (json.run) {
+          setFundedRun(json.run as FundedRunState);
+          setFundedSym(String(json.run.symbol || sym));
+          setFundedSlInput("");
+          setFundedTpInput("");
+        }
+      } catch (err: any) {
+        addToast({ title: tx("تعذر بدء اختبار التمويل", "Funded Start Failed"), description: err?.message, type: "error" });
+      } finally {
+        setFundedLoading(false);
+      }
+    },
+    [fundedSym, getToken, addToast, tx]
+  );
+
+  const loadFundedChallenge = React.useCallback(async () => {
+    const token = await getToken();
+    if (!token) return;
     setFundedLoading(true);
-    setFundedPos(null);
-    setFundedCash(100000);
     try {
-      const { klines } = await fetchUnifiedKlines(sym, "1h", 200);
-      if (klines.length >= 60) {
-        setFundedSeries(klines);
-        setFundedIdx(40);
+      const resp = await fetch(`${getApiBaseUrl()}/api/v1/challenges/funded`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (resp.ok && json.run) {
+        setFundedRun(json.run as FundedRunState);
+        setFundedSym(String(json.run.symbol || "BTCUSDT"));
+      } else {
+        await startFreshFundedChallenge(fundedSym);
       }
     } catch {
-      // ignore fetch failure
+      // ignore network failure
     } finally {
       setFundedLoading(false);
     }
-  }, [fundedSym]);
+  }, [getToken, startFreshFundedChallenge, fundedSym]);
 
   React.useEffect(() => {
     if (typeof window !== "undefined") {
@@ -133,10 +250,11 @@ export default function ChallengesPage() {
   }, [loadPuzzleWithSeed]);
 
   React.useEffect(() => {
-    void loadFundedChallenge(fundedSym);
-  }, [fundedSym, loadFundedChallenge]);
+    if (profile && !fundedRun) {
+      void loadFundedChallenge();
+    }
+  }, [profile, fundedRun, loadFundedChallenge]);
 
-  // Hydrate challenge_scores & live daily crowd_votes from Supabase
   React.useEffect(() => {
     const sb = getSupabaseClient();
     if (!sb) return;
@@ -181,10 +299,12 @@ export default function ChallengesPage() {
         });
     }
 
+    void loadLeaderboard();
+
     return () => {
       active = false;
     };
-  }, [profile]);
+  }, [profile, loadLeaderboard]);
 
   const submitCrowdVote = (sym: string, dir: "buy" | "sell") => {
     setVotes((prev) => {
@@ -210,38 +330,86 @@ export default function ChallengesPage() {
     }
   };
 
-  const answerPuzzle = (guess: "up" | "down" | "flat") => {
-    if (revealed || puzzleBars.length === 0 || puzzleFuture.length === 0) return;
-    const cutPrice = puzzleBars[puzzleBars.length - 1].close;
-    const endPrice = puzzleFuture[puzzleFuture.length - 1].close;
-    const pct = ((endPrice - cutPrice) / cutPrice) * 100;
-    const actual: "up" | "down" | "flat" = pct > 1.2 ? "up" : pct < -1.2 ? "down" : "flat";
-    const won = guess === actual;
-    const delta = won ? 18 : -14;
-    const nextRating = Math.max(800, rating + delta);
-    const nextWins = wins + (won ? 1 : 0);
-    const nextLosses = losses + (won ? 0 : 1);
-    const nextStreak = won ? streak + 1 : 0;
-    setRating(nextRating);
-    setWins(nextWins);
-    setLosses(nextLosses);
-    setStreak(nextStreak);
-    setRevealed(true);
-    setLastOutcome({ guess, actual, delta, pct });
+  const answerPuzzle = async (guess: "up" | "down" | "flat") => {
+    if (revealed || puzzleSubmitting || !puzzleMeta || puzzleBars.length === 0 || puzzleFuture.length === 0) return;
+    const token = await getToken();
+    if (!token) {
+      addToast({ title: tx("سجّل دخولك لتوثيق النتيجة", "Sign in to record official ELO"), type: "warning" });
+      return;
+    }
+    setPuzzleSubmitting(true);
+    try {
+      const resp = await fetch(`${getApiBaseUrl()}/api/v1/challenges/puzzle-result`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          symbol: puzzleMeta.sym,
+          timeframe: puzzleMeta.tf,
+          start: puzzleMeta.start,
+          guess,
+        }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(json.detail || `Error ${resp.status}`);
+      if (json.score) {
+        setRating(Number(json.score.rating ?? rating));
+        setWins(Number(json.score.wins ?? wins));
+        setLosses(Number(json.score.losses ?? losses));
+        setStreak(Number(json.score.streak ?? streak));
+      }
+      setRevealed(true);
+      setLastOutcome({
+        guess,
+        actual: String(json.actual),
+        delta: Number(json.delta ?? 0),
+        pct: Number(json.pct ?? 0),
+      });
+      void loadLeaderboard();
+    } catch (err: any) {
+      addToast({ title: tx("تعذر التحقق من اللغز", "Puzzle Scoring Error"), description: err?.message, type: "error" });
+    } finally {
+      setPuzzleSubmitting(false);
+    }
+  };
 
-    const sb = getSupabaseClient();
-    if (sb && profile) {
-      void sb.from("challenge_scores").upsert(
-        {
-          user_id: profile.id,
-          rating: nextRating,
-          wins: nextWins,
-          losses: nextLosses,
-          streak: nextStreak,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "user_id" }
-      );
+  const sendFundedAction = async (action: "next_bar" | "buy" | "sell" | "close") => {
+    if (!fundedRun || fundedActing) return;
+    const token = await getToken();
+    if (!token) return;
+    setFundedActing(true);
+    try {
+      const slNum = Number(fundedSlInput);
+      const tpNum = Number(fundedTpInput);
+      const resp = await fetch(`${getApiBaseUrl()}/api/v1/challenges/funded`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          run_id: fundedRun.id,
+          action,
+          risk_pct: riskPct,
+          stop_loss: action === "buy" || action === "sell" ? (Number.isFinite(slNum) && slNum > 0 ? slNum : null) : null,
+          take_profit: action === "buy" || action === "sell" ? (Number.isFinite(tpNum) && tpNum > 0 ? tpNum : null) : null,
+        }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(json.detail || `Error ${resp.status}`);
+      if (json.run) {
+        const nextRun = json.run as FundedRunState;
+        setFundedRun(nextRun);
+        if (nextRun.last_event === "stop_loss" || nextRun.last_event === "take_profit") {
+          addToast({
+            title: nextRun.last_event === "take_profit" ? tx("تحقق الهدف (TP)", "Take Profit Hit") : tx("تفعّل وقف الخسارة (SL)", "Stop Loss Triggered"),
+            type: nextRun.last_event === "take_profit" ? "success" : "warning",
+          });
+        }
+        if (nextRun.status === "passed" || nextRun.status === "breached") {
+          void loadLeaderboard();
+        }
+      }
+    } catch (err: any) {
+      addToast({ title: tx("تعذر تنفيذ الخطوة", "Funded Step Failed"), description: err?.message, type: "error" });
+    } finally {
+      setFundedActing(false);
     }
   };
 
@@ -259,33 +427,15 @@ export default function ChallengesPage() {
     });
   };
 
-  // Funded Challenge computed telemetry
-  const fundedVisible = fundedSeries.slice(0, fundedIdx);
+  const fundedVisible = fundedRun?.visible_bars ?? [];
   const fundedCurClose = fundedVisible.length > 0 ? fundedVisible[fundedVisible.length - 1].close : 0;
+  const fundedEquity = fundedRun?.equity ?? 100000;
+  const fundedReturnPct = ((fundedEquity - 100000) / 100000) * 100;
+  const fundedStatus = fundedRun?.status ?? "active";
+  const fundedPos = fundedRun?.pos ?? null;
   const fundedUnrealized = fundedPos && fundedCurClose > 0
     ? (fundedPos.side === "long" ? fundedCurClose - fundedPos.entry : fundedPos.entry - fundedCurClose) * fundedPos.qty
     : 0;
-  const fundedEquity = fundedCash + fundedUnrealized;
-  const fundedReturnPct = ((fundedEquity - 100000) / 100000) * 100;
-  const fundedStatus: "active" | "passed" | "failed" =
-    fundedReturnPct >= 8 ? "passed" : fundedReturnPct <= -4 ? "failed" : "active";
-
-  const openFundedTrade = (side: "long" | "short") => {
-    if (fundedStatus !== "active" || fundedCurClose <= 0) return;
-    let cashNow = fundedCash;
-    if (fundedPos) {
-      cashNow += fundedUnrealized;
-    }
-    setFundedCash(cashNow);
-    const notional = 50000;
-    setFundedPos({ side, qty: notional / fundedCurClose, entry: fundedCurClose });
-  };
-
-  const closeFundedTrade = () => {
-    if (!fundedPos) return;
-    setFundedCash((c) => c + fundedUnrealized);
-    setFundedPos(null);
-  };
 
   const chartSeries = revealed ? [...puzzleBars, ...puzzleFuture] : puzzleBars;
   const minP = chartSeries.length > 0 ? Math.min(...chartSeries.map((b) => b.low)) : 0;
@@ -304,8 +454,8 @@ export default function ChallengesPage() {
             </h1>
             <p className="text-sm text-muted mt-1">
               {tx(
-                "اختبر قراءتك لحركة السعر على شموع حقيقية، نافس في مبارزات 1v1، وخُض محاكاة تحدي الحساب الممول.",
-                "Sharpen price intuition on blind historical candles, duel friends 1v1, or pass the $100K Funded Challenge."
+                "تحديات موثقة من الخادم على شموع حقيقية مع محاكاة حساب $100K بدون استباق.",
+                "Server-verified price puzzles, 1v1 duels, and zero-lookahead $100K Funded Prop evaluations."
               )}
             </p>
           </div>
@@ -330,8 +480,7 @@ export default function ChallengesPage() {
           </div>
         </div>
 
-        {/* Mode Switcher */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setActiveTab("arena")}
@@ -356,11 +505,25 @@ export default function ChallengesPage() {
             <ShieldCheck className="w-4 h-4" />
             <span>{tx("محاكاة الحساب الممول ($100K)", "Funded Account Challenge ($100K)")}</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("leaderboard");
+              void loadLeaderboard();
+            }}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+              activeTab === "leaderboard"
+                ? "bg-accent text-white border-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+          >
+            <Award className="w-4 h-4" />
+            <span>{tx("قائمة المتصدرين (ELO)", "Top Traders Leaderboard")}</span>
+          </button>
         </div>
 
-        {activeTab === "arena" ? (
+        {activeTab === "arena" && (
           <>
-            {/* Section 1: What Happened Next Blind Candle Puzzle & 1v1 Duel */}
             <section className="rounded-2xl liquid-card p-5 space-y-4">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div>
@@ -374,8 +537,8 @@ export default function ChallengesPage() {
                   </div>
                   <p className="text-xs text-muted">
                     {tx(
-                      "شموع تاريخية حقيقية مع إخفاء الرمز والتاريخ — توقع حركة الـ 12 شمعة القادمة.",
-                      "Real historical candlesticks with symbol & dates hidden — predict the next 12 bars."
+                      "شموع تاريخية حقيقية مع إخفاء الرمز والتاريخ — توقع حركة الـ 12 شمعة القادمة (نتيجة موثقة من الخادم).",
+                      "Real historical candlesticks with symbol & dates hidden — server-verified scoring over next 12 bars."
                     )}
                   </p>
                 </div>
@@ -408,7 +571,7 @@ export default function ChallengesPage() {
                 {chartSeries.length > 0 ? (
                   <svg viewBox="0 0 600 180" style={{ direction: "ltr" }} className="w-full h-full">
                     {chartSeries.map((b, i) => {
-                      const x = (i / Math.max(1, chartSeries.length)) * 580 + 10;
+                      const x = (i / Math.max(1, chartSeries.length)) * 545 + 10;
                       const yHigh = 165 - ((b.high - minP) / span) * 150;
                       const yLow = 165 - ((b.low - minP) / span) * 150;
                       const yOpen = 165 - ((b.open - minP) / span) * 150;
@@ -429,15 +592,23 @@ export default function ChallengesPage() {
                         </g>
                       );
                     })}
-                    {revealed && puzzleBars.length > 0 && (
-                      <line
-                        x1={(puzzleBars.length / Math.max(1, chartSeries.length)) * 580 + 10}
-                        y1="0"
-                        x2={(puzzleBars.length / Math.max(1, chartSeries.length)) * 580 + 10}
-                        y2="180"
-                        stroke="#7c3aed"
-                        strokeDasharray="4 4"
-                      />
+                    {revealed && (
+                      <>
+                        <line
+                          x1={(puzzleBars.length / Math.max(1, chartSeries.length)) * 545 + 10}
+                          y1="0"
+                          x2={(puzzleBars.length / Math.max(1, chartSeries.length)) * 545 + 10}
+                          y2="180"
+                          stroke="#7c3aed"
+                          strokeDasharray="4 4"
+                        />
+                        <text x="596" y="16" textAnchor="end" fill="#9ca3af" fontSize="9" fontFamily="monospace">
+                          {maxP.toPrecision(5)}
+                        </text>
+                        <text x="596" y="172" textAnchor="end" fill="#9ca3af" fontSize="9" fontFamily="monospace">
+                          {minP.toPrecision(5)}
+                        </text>
+                      </>
                     )}
                   </svg>
                 ) : (
@@ -449,8 +620,8 @@ export default function ChallengesPage() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <button
                     type="button"
-                    disabled={revealed}
-                    onClick={() => answerPuzzle("up")}
+                    disabled={revealed || puzzleSubmitting}
+                    onClick={() => void answerPuzzle("up")}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-up/40 bg-up/15 text-up hover:bg-up hover:text-white text-xs font-semibold disabled:opacity-50"
                   >
                     <TrendingUp className="w-4 h-4" />
@@ -458,8 +629,8 @@ export default function ChallengesPage() {
                   </button>
                   <button
                     type="button"
-                    disabled={revealed}
-                    onClick={() => answerPuzzle("flat")}
+                    disabled={revealed || puzzleSubmitting}
+                    onClick={() => void answerPuzzle("flat")}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-border bg-surface text-text hover:border-accent text-xs font-semibold disabled:opacity-50"
                   >
                     <Minus className="w-4 h-4" />
@@ -467,8 +638,8 @@ export default function ChallengesPage() {
                   </button>
                   <button
                     type="button"
-                    disabled={revealed}
-                    onClick={() => answerPuzzle("down")}
+                    disabled={revealed || puzzleSubmitting}
+                    onClick={() => void answerPuzzle("down")}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-lg border border-down/40 bg-down/15 text-down hover:bg-down hover:text-white text-xs font-semibold disabled:opacity-50"
                   >
                     <TrendingDown className="w-4 h-4" />
@@ -485,7 +656,6 @@ export default function ChallengesPage() {
               </div>
             </section>
 
-            {/* Section 2: Crowd Trade Daily Majority Poll */}
             <section className="space-y-4">
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <h2 className="text-xl font-bold flex items-center gap-2">
@@ -541,8 +711,9 @@ export default function ChallengesPage() {
               </div>
             </section>
           </>
-        ) : (
-          /* Section 3: Funded Account Challenge ($100K Prop Evaluation) */
+        )}
+
+        {activeTab === "funded" && (
           <section className="rounded-2xl liquid-card p-5 space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -552,32 +723,33 @@ export default function ChallengesPage() {
                 </h2>
                 <p className="text-xs text-muted">
                   {tx(
-                    "حقق +8% هدف ربح ($108,000) دون تجاوز -4% حد خسارة ($96,000) على شموع تاريخية متتابعة.",
-                    "Reach +8% target ($108,000) without breaching -4% max drawdown ($96,000) stepping bar-by-bar."
+                    "حقق +8% هدف ربح ($108,000) دون تجاوز -4% حد خسارة ($96,000) — تفتح كل شمعة جديدة من الخادم دون كشف المستقبل.",
+                    "Reach +8% target ($108,000) without breaching -4% drawdown ($96,000) — future bars stay sealed server-side until Next Bar."
                   )}
                 </p>
               </div>
-              <div className="flex items-center gap-2">
-                {(["BTCUSDT", "ETHUSDT", "SOLUSDT"] as const).map((s) => (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {FUNDED_ASSETS.map((a) => (
                   <button
-                    key={s}
+                    key={a.symbol}
                     type="button"
-                    onClick={() => setFundedSym(s)}
-                    className={`px-3 py-1 rounded text-xs font-mono border ${
-                      fundedSym === s ? "bg-accent text-white border-accent" : "border-border bg-surface text-muted"
+                    disabled={fundedLoading}
+                    onClick={() => void startFreshFundedChallenge(a.symbol)}
+                    className={`px-2.5 py-1 rounded text-xs font-mono border ${
+                      fundedSym === a.symbol ? "bg-accent text-white border-accent" : "border-border bg-surface text-muted hover:text-text"
                     }`}
                   >
-                    {s.replace("USDT", "")}
+                    {a.label}
                   </button>
                 ))}
                 <button
                   type="button"
-                  onClick={() => void loadFundedChallenge(fundedSym)}
+                  onClick={() => void startFreshFundedChallenge(fundedSym)}
                   disabled={fundedLoading}
                   className="flex items-center gap-1 px-3 py-1 rounded border border-border bg-surface text-xs hover:border-accent"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${fundedLoading ? "animate-spin" : ""}`} />
-                  <span>{tx("إعادة ضبط", "Reset")}</span>
+                  <span>{tx("بدء/إعادة ضبط", "New Run")}</span>
                 </button>
               </div>
             </div>
@@ -590,63 +762,77 @@ export default function ChallengesPage() {
                 </div>
               </div>
               <div className="p-3 rounded-lg border border-border bg-surface">
-                <div className="text-[10px] text-muted">{tx("العائد / التراجع", "Return %")}</div>
+                <div className="text-[10px] text-muted">{tx("العائد / التراجع الأقصى", "Return % / Max DD")}</div>
                 <div className={`text-base font-bold ${fundedReturnPct >= 0 ? "text-up" : "text-down"}`}>
-                  {fundedReturnPct >= 0 ? "+" : ""}{fundedReturnPct.toFixed(2)}%
+                  {fundedReturnPct >= 0 ? "+" : ""}{fundedReturnPct.toFixed(2)}%{" "}
+                  <span className="text-[10px] text-muted font-normal">
+                    (DD {Number(fundedRun?.max_drawdown_pct ?? 0).toFixed(2)}%)
+                  </span>
                 </div>
               </div>
               <div className="p-3 rounded-lg border border-border bg-surface">
                 <div className="text-[10px] text-muted">{tx("السعر الحالي", "Current Close")}</div>
-                <div className="text-base font-bold text-text">${fundedCurClose.toFixed(2)}</div>
+                <div className="text-base font-bold text-text">${fundedCurClose.toFixed(fundedCurClose < 10 ? 4 : 2)}</div>
               </div>
               <div className="p-3 rounded-lg border border-border bg-surface">
                 <div className="text-[10px] text-muted">{tx("حالة الاختبار", "Challenge Status")}</div>
                 <div className={`text-base font-bold uppercase ${
-                  fundedStatus === "passed" ? "text-up" : fundedStatus === "failed" ? "text-down" : "text-amber-400"
+                  fundedStatus === "passed" ? "text-up" : fundedStatus === "breached" ? "text-down" : "text-amber-400"
                 }`}>
                   {fundedStatus === "passed"
-                    ? tx("نجحت!", "PASSED")
-                    : fundedStatus === "failed"
+                    ? tx("نجحت! (+35 ELO)", "PASSED (+35 ELO)")
+                    : fundedStatus === "breached"
                       ? tx("تجاوزت التراجع", "BREACHED")
                       : tx("نشط", "ACTIVE")}
                 </div>
               </div>
             </div>
 
-            {/* Funded Chart SVG */}
-            <div className="h-56 rounded-xl border border-border bg-surface p-3 flex items-center justify-center">
+            <div className="h-60 rounded-xl border border-border bg-surface p-3 flex items-center justify-center">
               {fundedVisible.length > 0 ? (() => {
                 const slice = fundedVisible.slice(-60);
-                const mn = Math.min(...slice.map((k) => k.low));
-                const mx = Math.max(...slice.map((k) => k.high));
+                const lows = slice.map((k) => k.low);
+                const highs = slice.map((k) => k.high);
+                if (fundedPos?.sl) { lows.push(fundedPos.sl); highs.push(fundedPos.sl); }
+                if (fundedPos?.tp) { lows.push(fundedPos.tp); highs.push(fundedPos.tp); }
+                if (fundedPos?.entry) { lows.push(fundedPos.entry); highs.push(fundedPos.entry); }
+                const mn = Math.min(...lows);
+                const mx = Math.max(...highs);
                 const sp = Math.max(0.0001, mx - mn);
+                const toY = (v: number) => 165 - ((v - mn) / sp) * 150;
                 return (
                   <svg viewBox="0 0 600 180" style={{ direction: "ltr" }} className="w-full h-full">
                     {fundedPos && (
-                      <line
-                        x1="0"
-                        y1={165 - ((fundedPos.entry - mn) / sp) * 150}
-                        x2="600"
-                        y2={165 - ((fundedPos.entry - mn) / sp) * 150}
-                        stroke={fundedPos.side === "long" ? "#22c55e" : "#ef4444"}
-                        strokeDasharray="4 4"
-                      />
+                      <>
+                        <line x1="0" y1={toY(fundedPos.entry)} x2="540" y2={toY(fundedPos.entry)} stroke={fundedPos.side === "long" ? "#22c55e" : "#ef4444"} strokeDasharray="4 4" />
+                        {fundedPos.sl && <line x1="0" y1={toY(fundedPos.sl)} x2="540" y2={toY(fundedPos.sl)} stroke="#ef4444" strokeWidth="1" strokeDasharray="2 3" />}
+                        {fundedPos.tp && <line x1="0" y1={toY(fundedPos.tp)} x2="540" y2={toY(fundedPos.tp)} stroke="#22c55e" strokeWidth="1" strokeDasharray="2 3" />}
+                      </>
                     )}
                     {slice.map((b, i) => {
-                      const x = (i / Math.max(1, slice.length)) * 580 + 10;
-                      const yH = 165 - ((b.high - mn) / sp) * 150;
-                      const yL = 165 - ((b.low - mn) / sp) * 150;
-                      const yO = 165 - ((b.open - mn) / sp) * 150;
-                      const yC = 165 - ((b.close - mn) / sp) * 150;
+                      const x = (i / Math.max(1, slice.length)) * 525 + 10;
+                      const yH = toY(b.high);
+                      const yL = toY(b.low);
+                      const yO = toY(b.open);
+                      const yC = toY(b.close);
                       const up = b.close >= b.open;
                       const col = up ? "#22c55e" : "#ef4444";
                       return (
-                        <g key={b.openTime}>
+                        <g key={b.time}>
                           <line x1={x} y1={yH} x2={x} y2={yL} stroke={col} strokeWidth="1.2" />
                           <rect x={x - 3} y={Math.min(yO, yC)} width="6" height={Math.max(2, Math.abs(yC - yO))} fill={col} />
                         </g>
                       );
                     })}
+                    <text x="596" y="18" textAnchor="end" fill="#9ca3af" fontSize="9" fontFamily="monospace">
+                      {mx.toPrecision(5)}
+                    </text>
+                    <text x="596" y="92" textAnchor="end" fill="#9ca3af" fontSize="9" fontFamily="monospace">
+                      {((mx + mn) / 2).toPrecision(5)}
+                    </text>
+                    <text x="596" y="170" textAnchor="end" fill="#9ca3af" fontSize="9" fontFamily="monospace">
+                      {mn.toPrecision(5)}
+                    </text>
                   </svg>
                 );
               })() : (
@@ -654,12 +840,49 @@ export default function ChallengesPage() {
               )}
             </div>
 
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded-xl border border-border bg-surface/60 text-xs">
+              <div className="space-y-1">
+                <span className="text-muted block">{tx(`حجم المخاطرة (${riskPct}%)`, `Allocation Size (${riskPct}%)`)}</span>
+                <input
+                  type="range"
+                  min={10}
+                  max={75}
+                  step={5}
+                  value={riskPct}
+                  onChange={(e) => setRiskPct(Number(e.target.value))}
+                  className="w-full accent-accent"
+                />
+              </div>
+              <label className="space-y-1">
+                <span className="text-muted block">{tx("وقف الخسارة (اختياري)", "Stop Loss (optional)")}</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={fundedSlInput}
+                  onChange={(e) => setFundedSlInput(e.target.value)}
+                  placeholder={fundedCurClose > 0 ? String(Number((fundedCurClose * 0.985).toPrecision(5))) : "SL"}
+                  className="w-full rounded border border-border bg-surface px-2.5 py-1.5 font-mono text-text outline-none focus:border-accent"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-muted block">{tx("جني الربح (اختياري)", "Take Profit (optional)")}</span>
+                <input
+                  type="number"
+                  step="any"
+                  value={fundedTpInput}
+                  onChange={(e) => setFundedTpInput(e.target.value)}
+                  placeholder={fundedCurClose > 0 ? String(Number((fundedCurClose * 1.03).toPrecision(5))) : "TP"}
+                  className="w-full rounded border border-border bg-surface px-2.5 py-1.5 font-mono text-text outline-none focus:border-accent"
+                />
+              </label>
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 flex-wrap">
                 <button
                   type="button"
-                  disabled={fundedStatus !== "active" || fundedIdx >= fundedSeries.length}
-                  onClick={() => setFundedIdx((i) => Math.min(fundedSeries.length, i + 1))}
+                  disabled={fundedStatus !== "active" || fundedActing || !fundedRun || fundedRun.idx >= fundedRun.bars_total - 1}
+                  onClick={() => void sendFundedAction("next_bar")}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-white text-xs font-semibold disabled:opacity-50"
                 >
                   <StepForward className="w-4 h-4" />
@@ -667,24 +890,25 @@ export default function ChallengesPage() {
                 </button>
                 <button
                   type="button"
-                  disabled={fundedStatus !== "active"}
-                  onClick={() => openFundedTrade("long")}
+                  disabled={fundedStatus !== "active" || fundedActing || !fundedRun}
+                  onClick={() => void sendFundedAction("buy")}
                   className="px-4 py-2 rounded-lg bg-up/15 border border-up/40 text-up hover:bg-up hover:text-white text-xs font-semibold disabled:opacity-50"
                 >
-                  {tx("شراء ($50K)", "Buy ($50K)")}
+                  {tx(`شراء (${riskPct}%)`, `Buy (${riskPct}%)`)}
                 </button>
                 <button
                   type="button"
-                  disabled={fundedStatus !== "active"}
-                  onClick={() => openFundedTrade("short")}
+                  disabled={fundedStatus !== "active" || fundedActing || !fundedRun}
+                  onClick={() => void sendFundedAction("sell")}
                   className="px-4 py-2 rounded-lg bg-down/15 border border-down/40 text-down hover:bg-down hover:text-white text-xs font-semibold disabled:opacity-50"
                 >
-                  {tx("بيع ($50K)", "Sell ($50K)")}
+                  {tx(`بيع (${riskPct}%)`, `Sell (${riskPct}%)`)}
                 </button>
                 {fundedPos && (
                   <button
                     type="button"
-                    onClick={closeFundedTrade}
+                    disabled={fundedActing}
+                    onClick={() => void sendFundedAction("close")}
                     className="px-4 py-2 rounded-lg border border-border bg-surface text-xs font-semibold hover:border-accent"
                   >
                     {tx("إغلاق الصفقة", "Close Position")} ({fundedUnrealized >= 0 ? "+" : ""}${fundedUnrealized.toFixed(0)})
@@ -692,8 +916,65 @@ export default function ChallengesPage() {
                 )}
               </div>
               <span className="text-[11px] font-mono text-muted">
-                {tx("الشمعة:", "Bar:")} {fundedIdx} / {fundedSeries.length}
+                {tx("الشمعة:", "Bar:")} {fundedRun ? fundedRun.idx + 1 : 0} / {fundedRun?.bars_total ?? 0}
               </span>
+            </div>
+          </section>
+        )}
+
+        {activeTab === "leaderboard" && (
+          <section className="rounded-2xl liquid-card p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold text-text flex items-center gap-2">
+                  <Award className="w-5 h-5 text-amber-400" />
+                  <span>{tx("قائمة المتصدرين (ELO الموثق)", "Official ELO Leaderboard")}</span>
+                </h2>
+                <p className="text-xs text-muted">
+                  {tx("أعلى المتداولين في تحديات الشموع والتمويل.", "Top ranked traders across server-verified puzzles and funded evaluations.")}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadLeaderboard()}
+                className="px-3 py-1.5 rounded border border-border bg-surface text-xs text-muted hover:text-text flex items-center gap-1"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{tx("تحديث", "Refresh")}</span>
+              </button>
+            </div>
+            <div className="rounded-xl border border-border bg-surface overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-surface-2 border-b border-border text-muted">
+                  <tr>
+                    <th className="p-3 text-start">#</th>
+                    <th className="p-3 text-start">{tx("المتداول", "Trader")}</th>
+                    <th className="p-3 text-end">ELO</th>
+                    <th className="p-3 text-end">{tx("فوز / خسارة", "W / L")}</th>
+                    <th className="p-3 text-end">{tx("السلسلة", "Streak")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50 font-mono">
+                  {leaderboard.map((row, idx) => (
+                    <tr key={row.user_id} className="hover:bg-surface-2/40">
+                      <td className="p-3 font-bold text-amber-400">#{idx + 1}</td>
+                      <td className="p-3 font-sans font-medium text-text">{row.name}</td>
+                      <td className="p-3 text-end font-bold text-accent">{row.rating}</td>
+                      <td className="p-3 text-end">
+                        <span className="text-up">{row.wins}</span> / <span className="text-down">{row.losses}</span>
+                      </td>
+                      <td className="p-3 text-end text-amber-400">{row.streak}</td>
+                    </tr>
+                  ))}
+                  {leaderboard.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-muted font-sans">
+                        {tx("لا توجد نتائج مصنفة بعد.", "No ranked leaderboard scores recorded yet.")}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
             </div>
           </section>
         )}

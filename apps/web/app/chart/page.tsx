@@ -9,7 +9,6 @@ import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar } from 
 import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
 import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
 import { PaperTradingPanel } from "@/components/chart/PaperTradingPanel";
-import { AlertsChecker } from "@/components/chart/AlertsChecker";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { fetchUnifiedKlines } from "@/lib/market-data";
@@ -228,7 +227,12 @@ export default function ChartPage() {
         });
       }
     });
-    ch.subscribe();
+    ch.subscribe((st) => {
+      if (st === "SUBSCRIBED") {
+        void ch.track({ viewer: true, joinedAt: Date.now() });
+        void ch.send({ type: "broadcast", event: "sync-request", payload: { room: liveViewerRoom } });
+      }
+    });
     return () => {
       void sb.removeChannel(ch);
     };
@@ -1241,7 +1245,6 @@ export default function ChartPage() {
             onCloseMobile={() => setMobileWatchlistOpen(false)}
           />
         )}
-        <AlertsChecker />
       </div>
       {!zenMode && <Footer />}
       <MobileNav />

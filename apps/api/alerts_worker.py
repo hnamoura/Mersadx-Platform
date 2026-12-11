@@ -19,6 +19,9 @@ from market import fetch_ohlcv
 from script_runner import execute_mersadscript
 
 
+_ALERTS_CYCLE_LOCK = asyncio.Lock()
+
+
 def interpolate_alert_template(
     template: str,
     symbol: str,
@@ -254,27 +257,56 @@ def evaluate_single_rule(
             or abs(close - resolved_target) <= tol
         )
 
+    if cond_type in ("channel_enter", "channel_exit"):
+        lo_bound = target_val * 0.99
+        hi_bound = target_val * 1.01
+        if isinstance(drawing_points, list) and len(drawing_points) >= 2:
+            vals = [
+                float(p["value"])
+                for p in drawing_points
+                if isinstance(p, dict) and isinstance(p.get("value"), (int, float))
+            ]
+            if len(vals) >= 2:
+                lo_bound, hi_bound = min(vals), max(vals)
+        elif isinstance(drawing_points, list) and len(drawing_points) == 1:
+            pt0 = drawing_points[0]
+            if isinstance(pt0, dict) and isinstance(pt0.get("value"), (int, float)):
+                v0 = float(pt0["value"])
+                lo_bound, hi_bound = v0 * 0.995, v0 * 1.005
+        now_in = lo_bound <= close <= hi_bound
+        prev_in = lo_bound <= prev_close <= hi_bound
+        return (not prev_in and now_in) if cond_type == "channel_enter" else (prev_in and not now_in)
+
     if cond_type == "indicator_cross":
         closes = [float(c.get("close") or 0.0) for c in candles]
         cfg = indicator_cfg or {}
         ind_name = str(cfg.get("indicatorName") or "RSI").upper()
+        direction = str(cfg.get("direction") or "both").lower()
+        want_up = direction in ("up", "both", "above")
+        want_down = direction in ("down", "both", "below")
         if "RSI" in ind_name:
             period = max(2, min(100, int(cfg.get("period") or 14)))
             if len(closes) > period + 1:
                 prev_rsi = _compute_rsi(closes[:-1], period)
                 cur_rsi = _compute_rsi(closes, period)
                 if prev_rsi is not None and cur_rsi is not None:
-                    return (prev_rsi < target_val <= cur_rsi) or (prev_rsi > target_val >= cur_rsi)
+                    return (want_up and prev_rsi < target_val <= cur_rsi) or (
+                        want_down and prev_rsi > target_val >= cur_rsi
+                    )
         elif "SMA" in ind_name or "MA" == ind_name:
             period = max(2, min(250, int(cfg.get("period") or 20)))
             if len(closes) >= max(2, period):
                 sma = _compute_sma(closes, period)
-                return (prev_close < sma[-2] and close >= sma[-1]) or (prev_close > sma[-2] and close <= sma[-1])
+                return (want_up and prev_close < sma[-2] and close >= sma[-1]) or (
+                    want_down and prev_close > sma[-2] and close <= sma[-1]
+                )
         elif "EMA" in ind_name:
             period = max(2, min(250, int(cfg.get("period") or 20)))
             if len(closes) >= max(2, period):
                 ema = _compute_ema(closes, period)
-                return (prev_close < ema[-2] and close >= ema[-1]) or (prev_close > ema[-2] and close <= ema[-1])
+                return (want_up and prev_close < ema[-2] and close >= ema[-1]) or (
+                    want_down and prev_close > ema[-2] and close <= ema[-1]
+                )
         elif "MACD" in ind_name:
             fast_p = max(2, min(100, int(cfg.get("fast") or 12)))
             slow_p = max(fast_p + 1, min(200, int(cfg.get("slow") or 26)))
@@ -285,13 +317,17 @@ def evaluate_single_rule(
                 prev_s, cur_s = sig_line[-2], sig_line[-1]
                 if target_val == 0:
                     return (
-                        (prev_m < prev_s and cur_m >= cur_s)
-                        or (prev_m > prev_s and cur_m <= cur_s)
-                        or (prev_m < 0 <= cur_m)
-                        or (prev_m > 0 >= cur_m)
+                        (want_up and prev_m < prev_s and cur_m >= cur_s)
+                        or (want_down and prev_m > prev_s and cur_m <= cur_s)
+                        or (want_up and prev_m < 0 <= cur_m)
+                        or (want_down and prev_m > 0 >= cur_m)
                     )
-                return (prev_m < target_val <= cur_m) or (prev_m > target_val >= cur_m)
-        return (prev_close < target_val <= close) or (prev_close > target_val >= close)
+                return (want_up and prev_m < target_val <= cur_m) or (
+                    want_down and prev_m > target_val >= cur_m
+                )
+        return (want_up and prev_close < target_val <= close) or (
+            want_down and prev_close > target_val >= close
+        )
 
     if cond_type == "script_alert" and script_source:
         try:
@@ -460,7 +496,21 @@ async def run_due_alerts_cycle(
     safe_webhook_fn: Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]],
     limit: int = 120,
 ) -> Dict[str, Any]:
-    """Fetch active Supabase alerts, evaluate OHLCV + script/drawing conditions, and deliver notifications."""
+    """Fetch all active Supabase alerts (paginated), evaluate conditions, and deliver notifications."""
+    if _ALERTS_CYCLE_LOCK.locked():
+        return {"ok": True, "evaluated": 0, "triggered": 0, "skipped_locked": True}
+    async with _ALERTS_CYCLE_LOCK:
+        return await _run_due_alerts_cycle_locked(
+            supabase_url, service_key, safe_webhook_fn, limit=limit
+        )
+
+
+async def _run_due_alerts_cycle_locked(
+    supabase_url: str,
+    service_key: str,
+    safe_webhook_fn: Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]],
+    limit: int = 120,
+) -> Dict[str, Any]:
     if not supabase_url or not service_key:
         return {"ok": False, "evaluated": 0, "triggered": 0, "error": "supabase_not_configured"}
 
@@ -472,15 +522,33 @@ async def run_due_alerts_cycle(
     base_rest = f"{supabase_url.rstrip('/')}/rest/v1"
     base_auth_admin = f"{supabase_url.rstrip('/')}/auth/v1/admin/users"
 
+    page_size = max(1, min(500, int(limit)))
+    alerts: List[Dict[str, Any]] = []
     async with httpx.AsyncClient(timeout=10.0) as client:
-        alerts_res = await client.get(
-            f"{base_rest}/alerts",
-            headers=headers,
-            params={"status": "eq.active", "order": "created_at.desc", "limit": str(limit)},
-        )
-        if alerts_res.status_code != 200:
-            return {"ok": False, "evaluated": 0, "triggered": 0, "error": f"alerts_query_{alerts_res.status_code}"}
-        alerts = alerts_res.json() or []
+        for offset in range(0, 2000, page_size):
+            alerts_res = await client.get(
+                f"{base_rest}/alerts",
+                headers=headers,
+                params={
+                    "status": "eq.active",
+                    "order": "created_at.desc",
+                    "limit": str(page_size),
+                    "offset": str(offset),
+                },
+            )
+            if alerts_res.status_code != 200:
+                if not alerts:
+                    return {
+                        "ok": False,
+                        "evaluated": 0,
+                        "triggered": 0,
+                        "error": f"alerts_query_{alerts_res.status_code}",
+                    }
+                break
+            batch = alerts_res.json() or []
+            alerts.extend(batch)
+            if len(batch) < page_size:
+                break
 
     if not alerts:
         return {"ok": True, "evaluated": 0, "triggered": 0}
@@ -567,6 +635,7 @@ async def run_due_alerts_cycle(
     candle_cache: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     evaluated = 0
     triggered = 0
+    errors_count = 0
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
 
@@ -621,7 +690,9 @@ async def run_due_alerts_cycle(
             if not candles:
                 continue
 
-            if _is_alert_in_cooldown(a, candles, tf, now_dt):
+            sym_cd = a.get("symbol_cooldowns_json") if isinstance(a.get("symbol_cooldowns_json"), dict) else {}
+            cd_view = {**a, "last_triggered_at": sym_cd.get(sym)} if a.get("watchlist_wide") else a
+            if _is_alert_in_cooldown(cd_view, candles, tf, now_dt):
                 continue
 
             try:
@@ -656,27 +727,35 @@ async def run_due_alerts_cycle(
             wh_status: Optional[int] = None
             prof = profiles_map.get(uid) or {}
 
-            # 1. Hardened Webhook delivery
+            # 1. Hardened Webhook delivery with exponential retry backoff
             wh_url = (a.get("webhook_url") or "").strip()
             if wh_url:
                 configured_channels += 1
-                res = await safe_webhook_fn(
-                    wh_url,
-                    {
-                        "source": "mersadx-worker",
-                        "user_id": uid,
-                        "alert_id": a.get("id"),
-                        "symbol": sym,
-                        "price": close_price,
-                        "message": msg,
-                        "timestamp": now_iso,
-                    },
-                )
-                wh_status = int(res.get("status") or 0)
-                if res.get("ok"):
+                wh_payload = {
+                    "source": "mersadx-worker",
+                    "user_id": uid,
+                    "alert_id": a.get("id"),
+                    "symbol": sym,
+                    "price": close_price,
+                    "message": msg,
+                    "timestamp": now_iso,
+                }
+                wh_status_holder: Dict[str, int] = {"status": 0}
+
+                async def _attempt_webhook() -> Tuple[bool, Optional[str]]:
+                    res = await safe_webhook_fn(wh_url, wh_payload)
+                    wh_status_holder["status"] = int(res.get("status") or 0)
+                    if res.get("ok"):
+                        return True, None
+                    return False, str(res.get("error") or f"webhook_{wh_status_holder['status']}")
+
+                ok_wh, wh_retries, wh_err = await deliver_with_backoff(_attempt_webhook)
+                wh_status = wh_status_holder["status"]
+                retries = max(retries, wh_retries)
+                if ok_wh:
                     channels.append("webhook")
-                else:
-                    last_err = str(res.get("error") or f"webhook_{wh_status}")
+                elif wh_err:
+                    last_err = wh_err
 
             # 2. Telegram delivery
             tg_chat = prof.get("telegram_chat_id")
@@ -733,10 +812,11 @@ async def run_due_alerts_cycle(
                 else "failed"
             )
 
+            new_cd = {**sym_cd, sym: now_iso} if a.get("watchlist_wide") else None
             # Persist status update & delivery log
             async with httpx.AsyncClient(timeout=8.0) as client:
                 if not a.get("repeat"):
-                    await client.patch(
+                    patch_res = await client.patch(
                         f"{base_rest}/alerts",
                         headers=headers,
                         params={"id": f"eq.{a['id']}"},
@@ -744,19 +824,23 @@ async def run_due_alerts_cycle(
                             "status": "triggered",
                             "last_triggered_at": now_iso,
                             "triggered_at": now_iso,
+                            **({"symbol_cooldowns_json": new_cd} if new_cd is not None else {}),
                         },
                     )
                 else:
-                    await client.patch(
+                    patch_res = await client.patch(
                         f"{base_rest}/alerts",
                         headers=headers,
                         params={"id": f"eq.{a['id']}"},
                         json={
                             "last_triggered_at": now_iso,
                             "triggered_at": now_iso,
+                            **({"symbol_cooldowns_json": new_cd} if new_cd is not None else {}),
                         },
                     )
-                await client.post(
+                if patch_res.status_code >= 400:
+                    errors_count += 1
+                log_res = await client.post(
                     f"{base_rest}/alert_logs",
                     headers=headers,
                     json={
@@ -773,7 +857,24 @@ async def run_due_alerts_cycle(
                         "triggered_at": now_iso,
                     },
                 )
+                if log_res.status_code >= 400:
+                    errors_count += 1
             if not a.get("repeat"):
                 break
 
-    return {"ok": True, "evaluated": evaluated, "triggered": triggered, "timestamp": now_iso}
+    try:
+        async with httpx.AsyncClient(timeout=6.0) as client:
+            await client.post(
+                f"{base_rest}/worker_runs",
+                headers=headers,
+                json={
+                    "job_name": "alerts_due_cycle",
+                    "evaluated": evaluated,
+                    "triggered": triggered,
+                    "errors_count": errors_count,
+                    "details_json": {"alerts_loaded": len(alerts)},
+                },
+            )
+    except Exception:
+        pass
+    return {"ok": True, "evaluated": evaluated, "triggered": triggered, "errors": errors_count, "timestamp": now_iso}

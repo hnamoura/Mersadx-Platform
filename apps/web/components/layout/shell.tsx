@@ -15,8 +15,6 @@ import { AlertsModal } from "@/components/indicators/AlertsModal";
 import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
 import { DrawingRail } from "@/components/chart/DrawingRail";
 import { ScriptEditor } from "@/components/scripting/ScriptEditor";
-import { AuthModal } from "@/components/auth/AuthModal";
-import { ProfileModal } from "@/components/auth/ProfileModal";
 import { ShortcutsModal } from "@/components/chart/ShortcutsModal";
 import { useToast } from "@/lib/toast";
 import {
@@ -159,6 +157,8 @@ const CONDITION_SHORT_LABELS: Record<AlertCondition, { ar: string; en: string }>
   cross: { ar: "اختراق", en: "Cross" },
   changeAbove: { ar: "التغيير >", en: "Change >" },
   changeBelow: { ar: "التغيير <", en: "Change <" },
+  channelEnter: { ar: "دخول القناة", en: "Enter Channel" },
+  channelExit: { ar: "خروج القناة", en: "Exit Channel" },
   drawingTouch: { ar: "ملامسة خط", en: "Drawing Touch" },
   indicatorCross: { ar: "تقاطع مؤشر", en: "Indicator Cross" },
   scriptAlert: { ar: "تنبيه سكربت", en: "Script Alert" },
@@ -195,10 +195,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     setAlertsModalOpen,
     alerts,
     profile,
-    setProfile,
-    profileModalOpen,
     setProfileModalOpen,
-    authModalOpen,
     setAuthModalOpen,
     limitNotice,
     clearLimitNotice,
@@ -312,6 +309,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         void sb.removeChannel(liveChannelRef.current);
         liveChannelRef.current = null;
       }
+      if (sb && profile) {
+        void sb
+          .from("live_rooms")
+          .update({ is_active: false, viewer_count: 0 })
+          .eq("id", liveRoomId)
+          .eq("host_id", profile.id);
+      }
       setLiveRoomId(null);
       return;
     }
@@ -320,24 +324,56 @@ export const TopBar: React.FC<TopBarProps> = ({
     try {
       const url = `${window.location.origin}/chart?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&live=${id}`;
       void navigator.clipboard?.writeText(url);
+      if (sb && profile) {
+        void sb.from("live_rooms").upsert(
+          {
+            id,
+            host_id: profile.id,
+            host_name: profile.display_name || profile.username || "Analyst",
+            title: `${symbol} · ${timeframe}`,
+            symbol,
+            timeframe,
+            is_active: true,
+            viewer_count: 1,
+          },
+          { onConflict: "id" }
+        );
+      }
       if (sb) {
         const ch = sb.channel(`mersadx-live-${id}`);
         liveChannelRef.current = ch;
+        const sendCurrentSnapshot = () => {
+          void ch.send({
+            type: "broadcast",
+            event: "state",
+            payload: {
+              symbol,
+              timeframe,
+              chartType,
+              activeIndicators,
+              drawings: drawings.slice(0, 80),
+              room: id,
+              updatedAt: Date.now(),
+            },
+          });
+        };
+        ch.on("broadcast", { event: "sync-request" }, () => {
+          sendCurrentSnapshot();
+        });
+        ch.on("presence", { event: "sync" }, () => {
+          if (!sb || !profile) return;
+          const presenceMap = ch.presenceState();
+          const count = Math.max(1, Object.keys(presenceMap).length);
+          void sb
+            .from("live_rooms")
+            .update({ viewer_count: count, symbol, timeframe })
+            .eq("id", id)
+            .eq("host_id", profile.id);
+        });
         ch.subscribe((st) => {
           if (st === "SUBSCRIBED") {
-            void ch.send({
-              type: "broadcast",
-              event: "state",
-              payload: {
-                symbol,
-                timeframe,
-                chartType,
-                activeIndicators,
-                drawings: drawings.slice(0, 80),
-                room: id,
-                updatedAt: Date.now(),
-              },
-            });
+            sendCurrentSnapshot();
+            void ch.track({ host: true, symbol, timeframe });
           }
         });
       }
@@ -433,15 +469,6 @@ export const TopBar: React.FC<TopBarProps> = ({
         }}
         onAddToChart={(payload) => addCustomScriptToChart(payload)}
       />
-      <AuthModal
-        open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={(p) => {
-          setProfile(p);
-          setAuthModalOpen(false);
-        }}
-      />
-      <ProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
       <ShortcutsModal />
 
       <div className="relative h-12 border-b border-border liquid-glass flex items-center shrink-0 no-select z-30">
@@ -1234,7 +1261,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     if (tab !== "screener") return;
     let active = true;
     void (async () => {
-      const classes = ["forex", "us", "metals", "indices"] as const;
+      const classes = ["forex", "us", "metals", "indices", "egx"] as const;
       const merged: Array<{ symbol: string; lastPrice: number; priceChangePercent: number; quoteVolume: number; delayed: boolean }> = [];
       for (const cls of classes) {
         try {
@@ -1339,7 +1366,10 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   }, [activeSymbol]);
 
   React.useEffect(() => {
-    const activeItems = watchlist.filter((w) => !isWatchlistSectionEntry(w.symbol));
+    const activeItems = [
+      ...watchlist.filter((w) => !isWatchlistSectionEntry(w.symbol)),
+      ...portfolio.map((p) => ({ symbol: p.symbol, order: 0 })),
+    ];
     if (activeItems.length === 0) return;
 
     const binanceSet = new Set(allTickers.map((t) => t.symbol));
@@ -1417,7 +1447,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
       active = false;
       clearInterval(id);
     };
-  }, [watchlist, allTickers]);
+  }, [watchlist, portfolio, allTickers]);
 
   const tickerMap = React.useMemo(() => {
     const m = new Map<string, { lastPrice: number; priceChangePercent: number }>();

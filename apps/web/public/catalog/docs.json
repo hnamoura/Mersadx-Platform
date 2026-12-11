@@ -1,0 +1,1109 @@
+{
+  "series": [
+    {
+      "name": "open",
+      "arabic": "افتتاح",
+      "meaning": "Bar open price"
+    },
+    {
+      "name": "high",
+      "arabic": "أعلى",
+      "meaning": "Bar high"
+    },
+    {
+      "name": "low",
+      "arabic": "أدنى",
+      "meaning": "Bar low"
+    },
+    {
+      "name": "close",
+      "arabic": "إغلاق",
+      "meaning": "Bar close"
+    },
+    {
+      "name": "volume",
+      "arabic": "حجم",
+      "meaning": "Bar volume"
+    },
+    {
+      "name": "time",
+      "arabic": "وقت",
+      "meaning": "Bar open time in ms since 1970 (UTC)"
+    },
+    {
+      "name": "bar",
+      "arabic": "شمعة",
+      "meaning": "Bar number, 0 is the oldest loaded bar (the number the legend shows)"
+    },
+    {
+      "name": "median",
+      "arabic": "",
+      "meaning": "(high + low) / 2"
+    },
+    {
+      "name": "typical",
+      "arabic": "",
+      "meaning": "(high + low + close) / 3"
+    },
+    {
+      "name": "last",
+      "arabic": "أخيرة",
+      "meaning": "yes only on the newest bar"
+    },
+    {
+      "name": "position",
+      "arabic": "",
+      "meaning": "1 long, -1 short, 0 flat (experts only)"
+    },
+    {
+      "name": "entry_price",
+      "arabic": "",
+      "meaning": "Entry price of the open position, or none (experts only)"
+    },
+    {
+      "name": "bars_in_trade",
+      "arabic": "",
+      "meaning": "Bars since the open position was entered (experts only)"
+    },
+    {
+      "name": "equity",
+      "arabic": "",
+      "meaning": "Cash plus open position value (experts only)"
+    },
+    {
+      "name": "profit",
+      "arabic": "",
+      "meaning": "Open profit of the position (experts only)"
+    }
+  ],
+  "functions": [
+    {
+      "signature": "avg(x, n)",
+      "name": "avg",
+      "category": "Averages and smoothing",
+      "meaning": "Simple average of the last n values.  المتوسط البسيط لآخر n قيمة.",
+      "example": "avg(close, 20)"
+    },
+    {
+      "signature": "ema(x, n)",
+      "name": "ema",
+      "category": "Averages and smoothing",
+      "meaning": "Exponential average, weight 2/(n+1), seeded with the simple average.  المتوسط الأسي بوزن 2/(n+1)، يبدأ من المتوسط البسيط.",
+      "example": "ema(close, 9)"
+    },
+    {
+      "signature": "wma(x, n)",
+      "name": "wma",
+      "category": "Averages and smoothing",
+      "meaning": "Linearly weighted average (newest weighs most).  المتوسط الموزون خطيًا (الأحدث له الوزن الأكبر).",
+      "example": "wma(close, 10)"
+    },
+    {
+      "signature": "smooth(x, n)",
+      "name": "smooth",
+      "category": "Averages and smoothing",
+      "meaning": "Wilder smoothing, weight 1/n.  تنعيم وايلدر بوزن 1/n.",
+      "example": "smooth(close, 14)"
+    },
+    {
+      "signature": "hull(x, n)",
+      "name": "hull",
+      "category": "Averages and smoothing",
+      "meaning": "Fast, low-lag Hull-style average.  متوسط سريع قليل التأخير على طريقة هَل.",
+      "example": "hull(close, 16)"
+    },
+    {
+      "signature": "vwap()",
+      "name": "vwap",
+      "category": "Averages and smoothing",
+      "meaning": "Volume-weighted average price, resets every UTC day.  متوسط السعر المرجّح بالحجم، يبدأ من جديد كل يوم (UTC).",
+      "example": "vwap()"
+    },
+    {
+      "signature": "sum(x, n)",
+      "name": "sum",
+      "category": "Window statistics",
+      "meaning": "Sum of the last n values.  مجموع آخر n قيمة.",
+      "example": ""
+    },
+    {
+      "signature": "highest(x, n)",
+      "name": "highest",
+      "category": "Window statistics",
+      "meaning": "Highest of the last n values.  أعلى قيمة في آخر n.",
+      "example": "highest(high, 20)"
+    },
+    {
+      "signature": "lowest(x, n)",
+      "name": "lowest",
+      "category": "Window statistics",
+      "meaning": "Lowest of the last n values.  أقل قيمة في آخر n.",
+      "example": "lowest(low, 20)"
+    },
+    {
+      "signature": "stdev(x, n)",
+      "name": "stdev",
+      "category": "Window statistics",
+      "meaning": "Standard dispersion of the last n values.  الانحراف المعياري لآخر n قيمة.",
+      "example": ""
+    },
+    {
+      "signature": "median_of(x, n)",
+      "name": "median_of",
+      "category": "Window statistics",
+      "meaning": "Median of the last n values.  الوسيط لآخر n قيمة.",
+      "example": ""
+    },
+    {
+      "signature": "since_high(x, n)",
+      "name": "since_high",
+      "category": "Window statistics",
+      "meaning": "Bars since the highest value in the window (0 = this bar).  عدد الشموع منذ أعلى قيمة في النافذة (0 = الشمعة الحالية).",
+      "example": ""
+    },
+    {
+      "signature": "since_low(x, n)",
+      "name": "since_low",
+      "category": "Window statistics",
+      "meaning": "Bars since the lowest value in the window.  عدد الشموع منذ أقل قيمة في النافذة.",
+      "example": ""
+    },
+    {
+      "signature": "prev(x, k = 1)",
+      "name": "prev",
+      "category": "Bar to bar",
+      "meaning": "Value of x k bars ago.  قيمة x قبل k شمعة.",
+      "example": "prev(close, 3)"
+    },
+    {
+      "signature": "change(x, k = 1)",
+      "name": "change",
+      "category": "Bar to bar",
+      "meaning": "x minus its value k bars ago.  الفرق بين x وقيمتها قبل k شمعة.",
+      "example": ""
+    },
+    {
+      "signature": "pct(x, k = 1)",
+      "name": "pct",
+      "category": "Bar to bar",
+      "meaning": "Percent change over k bars.  نسبة التغير خلال k شمعة.",
+      "example": ""
+    },
+    {
+      "signature": "crossup(a, b)",
+      "name": "crossup",
+      "category": "Bar to bar",
+      "meaning": "yes on the bar where a goes from ≤ b to > b.  نعم في الشمعة التي تجاوزت فيها a صعودًا فوق b.",
+      "example": "crossup(ema(close, 9), ema(close, 21))"
+    },
+    {
+      "signature": "crossdown(a, b)",
+      "name": "crossdown",
+      "category": "Bar to bar",
+      "meaning": "yes on the bar where a goes from ≥ b to < b.  نعم في الشمعة التي هبطت فيها a تحت b.",
+      "example": ""
+    },
+    {
+      "signature": "rising(x, n)",
+      "name": "rising",
+      "category": "Bar to bar",
+      "meaning": "x grew on each of the last n bars.  ارتفعت x في كل شمعة من آخر n.",
+      "example": ""
+    },
+    {
+      "signature": "falling(x, n)",
+      "name": "falling",
+      "category": "Bar to bar",
+      "meaning": "x dropped on each of the last n bars.  انخفضت x في كل شمعة من آخر n.",
+      "example": ""
+    },
+    {
+      "signature": "bars_since(cond)",
+      "name": "bars_since",
+      "category": "Bar to bar",
+      "meaning": "Bars since cond was last yes (none if never).  عدد الشموع منذ آخر مرة كان فيها الشرط نعم.",
+      "example": ""
+    },
+    {
+      "signature": "either(x, fallback)",
+      "name": "either",
+      "category": "Bar to bar",
+      "meaning": "x, or fallback when x is none.  x، أو البديل إن كانت x لاشيء.",
+      "example": "either(prev(close), open)"
+    },
+    {
+      "signature": "rsi(x, n)",
+      "name": "rsi",
+      "category": "Ready-made studies",
+      "meaning": "Relative strength index, 0 to 100.  مؤشر القوة النسبية من 0 إلى 100.",
+      "example": "rsi(close, 14)"
+    },
+    {
+      "signature": "atr(n)",
+      "name": "atr",
+      "category": "Ready-made studies",
+      "meaning": "Average true range (Wilder).  متوسط المدى الحقيقي.",
+      "example": "atr(14)"
+    },
+    {
+      "signature": "true_range()",
+      "name": "true_range",
+      "category": "Ready-made studies",
+      "meaning": "True range of this bar.  المدى الحقيقي للشمعة الحالية.",
+      "example": ""
+    },
+    {
+      "signature": "macd(x, fast, slow, signal)",
+      "name": "macd",
+      "category": "Ready-made studies",
+      "meaning": "Returns (line, signal, hist).  تُرجع (الخط، الإشارة، المدرّج التكراري).",
+      "example": "let (l, s, h) = macd(close, 12, 26, 9)"
+    },
+    {
+      "signature": "bands(x, n, k)",
+      "name": "bands",
+      "category": "Ready-made studies",
+      "meaning": "Standard dispersion bands. Returns (upper, middle, lower).  نطاقات الانحراف المعياري. تُرجع (العلوي، الأوسط، السفلي).",
+      "example": "let (u, m, d) = bands(close, 20, 2)"
+    },
+    {
+      "signature": "stoch(n, k_smooth, d_smooth)",
+      "name": "stoch",
+      "category": "Ready-made studies",
+      "meaning": "Stochastic oscillator. Returns (k, d).  مذبذب الاستوكاستيك. يُرجع (k, d).",
+      "example": "let (k, d) = stoch(14, 3, 3)"
+    },
+    {
+      "signature": "adx(n)",
+      "name": "adx",
+      "category": "Ready-made studies",
+      "meaning": "Trend strength. Returns (adx, plus, minus).  قوة الاتجاه. تُرجع (adx، الموجب، السالب).",
+      "example": "let (a, p, m) = adx(14)"
+    },
+    {
+      "signature": "cci(n)",
+      "name": "cci",
+      "category": "Ready-made studies",
+      "meaning": "Commodity channel index.  مؤشر قناة السلع.",
+      "example": ""
+    },
+    {
+      "signature": "mfi(n)",
+      "name": "mfi",
+      "category": "Ready-made studies",
+      "meaning": "Money flow index, 0 to 100.  مؤشر تدفق الأموال من 0 إلى 100.",
+      "example": ""
+    },
+    {
+      "signature": "obv()",
+      "name": "obv",
+      "category": "Ready-made studies",
+      "meaning": "On-balance volume.  حجم التوازن.",
+      "example": ""
+    },
+    {
+      "signature": "willr(n)",
+      "name": "willr",
+      "category": "Ready-made studies",
+      "meaning": "Williams range, -100 to 0.  مؤشر ويليامز من -100 إلى 0.",
+      "example": ""
+    },
+    {
+      "signature": "momentum(x, n)",
+      "name": "momentum",
+      "category": "Ready-made studies",
+      "meaning": "x minus x n bars ago.  x ناقص قيمتها قبل n شمعة.",
+      "example": ""
+    },
+    {
+      "signature": "list(a, b, ...)",
+      "name": "list",
+      "category": "Lists (MersadScript)",
+      "meaning": "A new list, empty or with the given items. Keep it with `keep` so it lasts across bars.  قائمة جديدة فارغة أو تحتوي هذه العناصر. احفظها بـ keep لتبقى من شمعة إلى أخرى.",
+      "example": "keep highs = list()"
+    },
+    {
+      "signature": "push(xs, v)",
+      "name": "push",
+      "category": "Lists (MersadScript)",
+      "meaning": "Add v at the end; returns the new length.  يضيف v في النهاية ويُرجع الطول الجديد.",
+      "example": "push(highs, high)"
+    },
+    {
+      "signature": "push_front(xs, v)",
+      "name": "push_front",
+      "category": "Lists (MersadScript)",
+      "meaning": "Add v at the start.  يضيف v في البداية.",
+      "example": ""
+    },
+    {
+      "signature": "pop(xs)",
+      "name": "pop",
+      "category": "Lists (MersadScript)",
+      "meaning": "Remove and return the last item.  يزيل آخر عنصر ويُرجعه.",
+      "example": ""
+    },
+    {
+      "signature": "pop_front(xs)",
+      "name": "pop_front",
+      "category": "Lists (MersadScript)",
+      "meaning": "Remove and return the first item.  يزيل أول عنصر ويُرجعه.",
+      "example": ""
+    },
+    {
+      "signature": "get(xs, i)",
+      "name": "get",
+      "category": "Lists (MersadScript)",
+      "meaning": "Item i (0 is the first, -1 the last), or none.  العنصر رقم i (0 الأول و-1 الأخير)، أو لاشيء.",
+      "example": "get(highs, -1)"
+    },
+    {
+      "signature": "put(xs, i, v)",
+      "name": "put",
+      "category": "Lists (MersadScript)",
+      "meaning": "Replace item i.  يغيّر العنصر رقم i.",
+      "example": ""
+    },
+    {
+      "signature": "remove(xs, i)",
+      "name": "remove",
+      "category": "Lists (MersadScript)",
+      "meaning": "Remove item i and return it.  يزيل العنصر رقم i ويُرجعه.",
+      "example": ""
+    },
+    {
+      "signature": "clear(xs)",
+      "name": "clear",
+      "category": "Lists (MersadScript)",
+      "meaning": "Empty the list.  يفرّغ القائمة.",
+      "example": ""
+    },
+    {
+      "signature": "len(xs)",
+      "name": "len",
+      "category": "Lists (MersadScript)",
+      "meaning": "Number of items.  عدد العناصر.",
+      "example": ""
+    },
+    {
+      "signature": "list_max(xs)",
+      "name": "list_max",
+      "category": "Lists (MersadScript)",
+      "meaning": "Largest number in the list.  أكبر رقم في القائمة.",
+      "example": ""
+    },
+    {
+      "signature": "list_min(xs)",
+      "name": "list_min",
+      "category": "Lists (MersadScript)",
+      "meaning": "Smallest number in the list.  أصغر رقم في القائمة.",
+      "example": ""
+    },
+    {
+      "signature": "list_sum(xs)",
+      "name": "list_sum",
+      "category": "Lists (MersadScript)",
+      "meaning": "Sum of the numbers in the list.  مجموع الأرقام في القائمة.",
+      "example": ""
+    },
+    {
+      "signature": "new_line(bar1, price1, bar2, price2, color?, width?, style?, extend?)",
+      "name": "new_line",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Draw a line between two points and return its id. style: \"solid\", \"dashed\", \"dotted\"; extend: \"none\", \"right\", \"left\", \"both\". Both points may be after the last bar (bar + 10); the same bar twice gives a vertical line between two prices. At most 500 lines; the oldest goes first.  يرسم خطًا بين نقطتين ويُرجع رقمه. الشكل: solid أو dashed أو dotted، والامتداد: none أو right أو left أو both. يمكن أن تقع النقطتان بعد آخر شمعة (bar + 10)، ورقم الشمعة نفسه مرتين يعطي خطًا رأسيًا بين سعرين. 500 خط على الأكثر، ويُزال الأقدم.",
+      "example": "new_line(bar - 10, low, bar, high, blue, 2, \"dashed\")"
+    },
+    {
+      "signature": "new_box(bar1, top, bar2, bottom, color?, fill?, text?)",
+      "name": "new_box",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Draw a filled rectangle and return its id (zones, order blocks, gaps).  يرسم مستطيلًا ملوّنًا ويُرجع رقمه (مناطق، أوردر بلوك، فجوات).",
+      "example": "new_box(bar - 3, high, bar, low, blue, fade(blue, 0.15))"
+    },
+    {
+      "signature": "new_label(bar, price, text, color?, where?, text_color?, size?)",
+      "name": "new_label",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Write text at a point; where is \"above\", \"below\", \"center\", \"right\" or \"left\". A see-through color (none) shows the text alone. size (MersadScript): \"tiny\", \"small\", \"normal\", \"large\", \"huge\" or 0..4.  يكتب نصًا عند نقطة؛ الموضع above أو below أو center أو right أو left. إن كان اللون شفافًا (none) يظهر النص وحده. الحجم (MersadScript): tiny أو small أو normal أو large أو huge أو من 0 إلى 4.",
+      "example": "new_label(bar, high, \"HH\", none, \"above\", gold, \"large\")"
+    },
+    {
+      "signature": "move(id, bar1, price1, bar2?, price2?)",
+      "name": "move",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Move an object's points.  يحرّك نقاط الرسمة.",
+      "example": ""
+    },
+    {
+      "signature": "stretch(id, bar2)",
+      "name": "stretch",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Move only the right end, e.g. keep a box running to the current bar.  يحرّك الطرف الأيمن فقط، كأنك تمدّ صندوقًا حتى الشمعة الحالية.",
+      "example": "stretch(zone, bar)"
+    },
+    {
+      "signature": "retext(id, text)",
+      "name": "retext",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Change a label's or box's text.  يغيّر نص اللافتة أو الصندوق.",
+      "example": ""
+    },
+    {
+      "signature": "recolor(id, color, fill?)",
+      "name": "recolor",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Change an object's colors.  يغيّر ألوان الرسمة.",
+      "example": ""
+    },
+    {
+      "signature": "restyle(id, width?, style?, extend?, text_size?)",
+      "name": "restyle",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Change a line's width (1-4), style or extend, or a label's text size, after it was drawn (MersadScript). none leaves that part as it was.  يغيّر سُمك الخط (1-4) أو شكله أو امتداده، أو حجم نص اللافتة بعد رسمها (MersadScript). none تترك الجزء كما هو.",
+      "example": "restyle(id, 2, \"dashed\", \"right\")"
+    },
+    {
+      "signature": "erase(id or list)",
+      "name": "erase",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Delete an object. Given a list of ids (MersadScript), deletes every object in it and empties the list: the way to redraw a set of lines on the last bar.  يحذف الرسمة. وإذا أُعطي قائمة أرقام (MersadScript) يحذف كل رسماتها ويفرغ القائمة: هكذا تُعاد رسم مجموعة خطوط على آخر شمعة.",
+      "example": "erase(ids)"
+    },
+    {
+      "signature": "erase_all(type?)",
+      "name": "erase_all",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Delete every object the script drew so far, or only one type: \"line\", \"box\", \"label\", \"vline\", \"hline\", \"circle\" (MersadScript).  يحذف كل ما رسمه السكربت حتى الآن، أو نوعًا واحدًا فقط: line أو box أو label أو vline أو hline أو circle (MersadScript).",
+      "example": "if last then erase_all(\"label\")"
+    },
+    {
+      "signature": "exists(id)",
+      "name": "exists",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "yes while the object is on the chart.  نعم ما دامت الرسمة موجودة.",
+      "example": ""
+    },
+    {
+      "signature": "x1_of(id)",
+      "name": "x1_of",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Bar of an object's first point.  شمعة أول نقطة في الرسمة.",
+      "example": ""
+    },
+    {
+      "signature": "y1_of(id)",
+      "name": "y1_of",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Price of an object's first point.  سعر أول نقطة في الرسمة.",
+      "example": ""
+    },
+    {
+      "signature": "x2_of(id)",
+      "name": "x2_of",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Bar of an object's second point.  شمعة النقطة الثانية في الرسمة.",
+      "example": ""
+    },
+    {
+      "signature": "y2_of(id)",
+      "name": "y2_of",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Price of an object's second point.  سعر النقطة الثانية في الرسمة.",
+      "example": ""
+    },
+    {
+      "signature": "cell(row, col, text, color?, background?, align?, size?, bold?)",
+      "name": "cell",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Write one cell of the first dashboard panel (rows 0-29, columns 0-11). The panel shows the values from the newest bar. align: \"left\" (default), \"center\", \"right\"; size: \"tiny\", \"small\", \"normal\", \"large\", \"huge\" (default: the panel's size); bold: yes or no.  يكتب خلية في لوحة البيانات الأولى (صفوف 0-29، أعمدة 0-11). تعرض اللوحة قيم آخر شمعة. المحاذاة: left (الافتراضي) أو center أو right؛ والحجم: tiny أو small أو normal أو large أو huge (الافتراضي حجم اللوحة)؛ والخط العريض: yes أو no.",
+      "example": "cell(0, 0, \"Trend\"); cell(0, 1, up ? \"Up\" : \"Down\", white, blue, \"center\")"
+    },
+    {
+      "signature": "panel(where, size?)",
+      "name": "panel",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Where the first panel sits: \"top_right\" (default), \"top_left\", \"top_center\", \"bottom_right\", \"bottom_left\", \"bottom_center\", \"middle_left\", \"middle_center\" or \"middle_right\"; size \"small\" (default), \"medium\", \"large\" or \"xlarge\" (or 0..3). On phones a panel starts folded into a small button the member taps to open.  موضع اللوحة الأولى: top_right (الافتراضي) أو top_left أو top_center أو bottom_right أو bottom_left أو bottom_center أو middle_left أو middle_center أو middle_right؛ والحجم small (الافتراضي) أو medium أو large أو xlarge (أو 0..3). وعلى الهاتف تبدأ اللوحة مطويّة في زر صغير يفتحها العضو بلمسة.",
+      "example": "panel(\"top_right\", \"large\")"
+    },
+    {
+      "signature": "new_panel(where, size?)",
+      "name": "new_panel",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "One more panel with its own place, size and columns (up to 8 panels per script, the first one included). Returns the panel's number for cell_in() and the functions below; the first panel is 0. Each new_panel() line makes one panel, so it can run on every bar. Panels in the same place stack one under the other.  ينشئ لوحة إضافية لها موضعها وحجمها وأعمدتها الخاصة (حتى 8 لوحات في السكربت مع الأولى). يُرجع رقم اللوحة لاستعماله في cell_in() والدوال التالية؛ واللوحة الأولى رقمها 0. كل سطر new_panel() ينشئ لوحة واحدة فقط، فلا بأس أن يعمل على كل شمعة. واللوحات في الموضع نفسه تُرصّ بعضها تحت بعض.",
+      "example": "let trades = new_panel(\"bottom_right\")"
+    },
+    {
+      "signature": "cell_in(panel, row, col, text, color?, background?, align?, size?, bold?)",
+      "name": "cell_in",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Like cell(), in the given panel.  مثل cell()، لكن في اللوحة المحددة.",
+      "example": "cell_in(trades, 0, 0, \"Entry\", gray, none, \"center\", \"small\", yes)"
+    },
+    {
+      "signature": "cell_style(panel, row, col, align?, size?, bold?)",
+      "name": "cell_style",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Change one cell's look without rewriting it; none keeps a part as it was.  يغيّر شكل خلية دون إعادة كتابتها؛ وnone تُبقي الجزء كما هو.",
+      "example": "cell_style(0, 0, 0, \"center\", \"large\", yes)"
+    },
+    {
+      "signature": "merge_cells(panel, row1, col1, row2, col2)",
+      "name": "merge_cells",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Merge the cells from (row1, col1) to (row2, col2) into one; the top-left cell's text and colours fill it, e.g. a title across all columns.  يدمج الخلايا من (row1, col1) إلى (row2, col2) في خلية واحدة؛ ويملؤها نص الخلية العليا اليسرى وألوانها، كعنوان يمتد على كل الأعمدة.",
+      "example": "merge_cells(trades, 0, 0, 0, 7)"
+    },
+    {
+      "signature": "panel_frame(panel, frame_color?, frame_width?, border_color?, border_width?)",
+      "name": "panel_frame",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "The panel's outer frame (width 0-6) and the lines between its cells (width 0-4). Width 0 hides a line. Without it: a thin frame and no lines between cells.  إطار اللوحة الخارجي (سُمك 0-6) والخطوط بين خلاياها (سُمك 0-4). السُّمك 0 يُخفي الخط. وبدونها: إطار رفيع ولا خطوط بين الخلايا.",
+      "example": "panel_frame(trades, gray, 1, fade(gray, 0.4), 1)"
+    },
+    {
+      "signature": "panel_clear(panel)",
+      "name": "panel_clear",
+      "category": "Chart objects and panels (MersadScript, panels 0.3)",
+      "meaning": "Empty a panel (its place, size and frame stay), e.g. before writing a trade log that may have fewer rows than before.  يُفرغ اللوحة (يبقى موضعها وحجمها وإطارها)، مثلًا قبل كتابة سجل صفقات قد تقل صفوفه عن السابق.",
+      "example": "panel_clear(trades)"
+    },
+    {
+      "signature": "vline(bar, text?, color?, style?, width?)",
+      "name": "vline",
+      "category": "Drawing tools (tool scripts) and bars by number",
+      "meaning": "A vertical line at a bar number with its text at the top. Bars after the last one work too (time cycles).  خط رأسي عند رقم شمعة ونصه في الأعلى. يعمل أيضًا على الشموع بعد آخر شمعة (الدورات الزمنية).",
+      "example": "vline(a_bar + 34, \"34\", blue, \"dashed\")"
+    },
+    {
+      "signature": "hline(price, text?, color?, style?, width?, from_bar?)",
+      "name": "hline",
+      "category": "Drawing tools (tool scripts) and bars by number",
+      "meaning": "A horizontal level with its text on the right. With from_bar it starts at that bar instead of running across the chart.  مستوى أفقي ونصه على اليمين. إن أُعطي from_bar بدأ من تلك الشمعة بدل أن يمتد على عرض الشارت.",
+      "example": "hline(a_price * 1.0618, \"61.8\", gold)"
+    },
+    {
+      "signature": "new_circle(bar1, price1, bar2, price2, color?, fill?)",
+      "name": "new_circle",
+      "category": "Drawing tools (tool scripts) and bars by number",
+      "meaning": "A circle centred on the first point that passes through the second; it stays round when zooming.  دائرة مركزها النقطة الأولى وتمر بالنقطة الثانية، وتبقى مستديرة عند التكبير.",
+      "example": "new_circle(a_bar, a_price, b_bar, b_price, blue)"
+    },
+    {
+      "signature": "bar_time(bar)",
+      "name": "bar_time",
+      "category": "Drawing tools (tool scripts) and bars by number",
+      "meaning": "Time of any bar number in ms, counted on at the chart's bar spacing after the last bar.  وقت أي رقم شمعة بالمللي ثانية، ويُحسب بعد آخر شمعة بالمسافة نفسها بين الشموع.",
+      "example": ""
+    },
+    {
+      "signature": "bar_date(bar, tz?)",
+      "name": "bar_date",
+      "category": "Drawing tools (tool scripts) and bars by number",
+      "meaning": "Date of a bar as text: \"2026-11-30\" on daily charts and above, \"2026-11-30 14:00\" below.  تاريخ الشمعة نصًا: \"2026-11-30\" على اليومي وما فوقه، و\"2026-11-30 14:00\" على ما دونه.",
+      "example": "bar_date(a_bar + 55, 2)"
+    },
+    {
+      "signature": "high_between(bar1, bar2)",
+      "name": "high_between",
+      "category": "Drawing tools (tool scripts) and bars by number",
+      "meaning": "Highest high from bar1 to bar2 (both included).  أعلى سعر من الشمعة bar1 إلى الشمعة bar2 (شاملتين).",
+      "example": "high_between(a_bar, b_bar)"
+    },
+    {
+      "signature": "low_between(bar1, bar2)",
+      "name": "low_between",
+      "category": "Drawing tools (tool scripts) and bars by number",
+      "meaning": "Lowest low from bar1 to bar2 (both included).  أدنى سعر من الشمعة bar1 إلى الشمعة bar2 (شاملتين).",
+      "example": ""
+    },
+    {
+      "signature": "time_bar(time)",
+      "name": "time_bar",
+      "category": "Drawing tools (tool scripts) and bars by number",
+      "meaning": "The bar number at a time in ms (the bar it falls in), counted on past the last bar, so a future date gets a future bar.  رقم الشمعة عند وقت بالمللي ثانية (الشمعة التي يقع فيها)، ويُحسب بعد آخر شمعة أيضًا، فيعطي التاريخ القادم شمعة قادمة.",
+      "example": "vline(time_bar(next_moon(time, 0.5)), \"Full moon\")"
+    },
+    {
+      "signature": "moon_phase(time?)",
+      "name": "moon_phase",
+      "category": "Astronomy (moon and planets)",
+      "meaning": "Moon phase from 0 to 1: 0 new moon, 0.25 first quarter, 0.5 full moon, 0.75 last quarter. Default time: this bar.  طور القمر من 0 إلى 1: 0 محاق، 0.25 تربيع أول، 0.5 بدر، 0.75 تربيع أخير. الوقت الافتراضي: وقت الشمعة.",
+      "example": "moon_phase() > 0.45 and moon_phase() < 0.55"
+    },
+    {
+      "signature": "next_moon(time, phase)",
+      "name": "next_moon",
+      "category": "Astronomy (moon and planets)",
+      "meaning": "Time in ms of the next new (0), first quarter (0.25), full (0.5) or last quarter (0.75) moon after a time. Within a few hours of the published times.  وقت المحاق (0) أو التربيع الأول (0.25) أو البدر (0.5) أو التربيع الأخير (0.75) التالي بعد وقت معيّن، بالمللي ثانية. الفرق عن الأوقات المنشورة ساعات قليلة.",
+      "example": "next_moon(time, 0)"
+    },
+    {
+      "signature": "planet(name, time?, helio?)",
+      "name": "planet",
+      "category": "Astronomy (moon and planets)",
+      "meaning": "Ecliptic longitude 0..360 of \"sun\", \"moon\", \"mercury\" ... \"pluto\" (or the Arabic names), tropical, as seen from Earth; helio = yes for the view from the Sun. Error well under 1 degree, 1800-2050.  خط طول البرج من 0 إلى 360 لـ \"sun\" و\"moon\" و\"mercury\" حتى \"pluto\" (أو أسمائها بالعربية)، استوائي ومن الأرض، وhelio = yes للرؤية من الشمس. الخطأ أقل كثيرًا من درجة واحدة بين 1800 و2050.",
+      "example": "planet(\"mars\")"
+    },
+    {
+      "signature": "retrograde(name, time?)",
+      "name": "retrograde",
+      "category": "Astronomy (moon and planets)",
+      "meaning": "yes while the planet moves backwards as seen from Earth (never for the sun and moon).  yes ما دام الكوكب في حركة تراجعية كما تُرى من الأرض (لا تنطبق على الشمس والقمر).",
+      "example": "retrograde(\"mercury\")"
+    },
+    {
+      "signature": "to_text(x, digits?)",
+      "name": "to_text",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "A number as text. \"+\" also joins text: \"RSI \" + to_text(r, 1).  يحوّل الرقم إلى نص. وعلامة + تصل النصوص: \"RSI \" + to_text(r, 1).",
+      "example": "to_text(close, 2)"
+    },
+    {
+      "signature": "hour(tz?)",
+      "name": "hour",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "Hour the bar opened; tz is hours from UTC (2 for Cairo winter).  ساعة افتتاح الشمعة؛ tz فرق الساعات عن UTC (2 للقاهرة في الشتاء).",
+      "example": "hour(2)"
+    },
+    {
+      "signature": "minute(tz?)",
+      "name": "minute",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "Minute the bar opened.  دقيقة افتتاح الشمعة.",
+      "example": ""
+    },
+    {
+      "signature": "weekday(tz?)",
+      "name": "weekday",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "Day of the week, 1 = Monday ... 7 = Sunday.  يوم الأسبوع، من 1 = الاثنين حتى 7 = الأحد.",
+      "example": ""
+    },
+    {
+      "signature": "monthday(tz?)",
+      "name": "monthday",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "Day of the month.  يوم الشهر.",
+      "example": ""
+    },
+    {
+      "signature": "month(tz?)",
+      "name": "month",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "Month, 1 to 12.  الشهر من 1 إلى 12.",
+      "example": ""
+    },
+    {
+      "signature": "year(tz?)",
+      "name": "year",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "Year.  السنة.",
+      "example": ""
+    },
+    {
+      "signature": "in_session(start, end, tz?)",
+      "name": "in_session",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "yes when the bar opens inside a daily window given as hhmm; windows may cross midnight.  نعم إن افتُتحت الشمعة داخل فترة يومية مكتوبة hhmm؛ ويمكن أن تتجاوز الفترة منتصف الليل.",
+      "example": "in_session(1500, 1800, 2)"
+    },
+    {
+      "signature": "bar_minutes()",
+      "name": "bar_minutes",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "The chart's timeframe in minutes.  الإطار الزمني للشارت بالدقائق.",
+      "example": ""
+    },
+    {
+      "signature": "symbol()",
+      "name": "symbol",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "The chart's symbol as text, upper case, such as \"XAUUSD\".  رمز الشارت نصًا بحروف كبيرة، مثل \"XAUUSD\".",
+      "example": "new_label(bar, high, symbol())"
+    },
+    {
+      "signature": "symbol_has(text)",
+      "name": "symbol_has",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "yes when the chart's symbol contains the text (any case).  نعم إن احتوى رمز الشارت على النص (بأي حالة أحرف).",
+      "example": "symbol_has(\"XAU\") or symbol_has(\"GOLD\")"
+    },
+    {
+      "signature": "other(symbol, field, back = 0)",
+      "name": "other",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "Another symbol's \"open\", \"high\", \"low\", \"close\", \"volume\" or \"time\" on the chart's timeframe: its newest candle that opened at or before this bar (back 1 is its candle before that). The symbol is written in quotes or comes from a symbol input (input pair = symbol \"US30\"); up to 4 symbols. none when MersadX has no candles for it.  قيمة \"open\" أو \"high\" أو \"low\" أو \"close\" أو \"volume\" أو \"time\" لرمز آخر على إطار الشارت الزمني: أحدث شمعة له افتُتحت عند هذه الشمعة أو قبلها (back = 1 الشمعة التي قبلها). يُكتب الرمز بين علامتي تنصيص أو يأتي من مدخل رمز (input pair = symbol \"US30\")؛ وحتى 4 رموز. وتكون none إن لم تتوفر شموع لهذا الرمز على مرصاد إكس.",
+      "example": "other(\"US500\", \"high\")"
+    },
+    {
+      "signature": "htf(field, minutes, back = 0)",
+      "name": "htf",
+      "category": "Text, time and higher timeframes (MersadScript)",
+      "meaning": "Open, high, low or close of a higher-timeframe bar built from the chart's bars. back 0 is the bar still forming (never future data), 1 the last finished one.  افتتاح أو أعلى أو أدنى أو إغلاق شمعة من إطار زمني أعلى مبنية من شموع الشارت. back = 0 الشمعة التي ما زالت تتكوّن (دون بيانات مستقبلية)، و1 آخر شمعة اكتملت.",
+      "example": "htf(\"high\", 1440, 1)"
+    },
+    {
+      "signature": "abs(x)",
+      "name": "abs",
+      "category": "Math",
+      "meaning": "Absolute value.  القيمة المطلقة.",
+      "example": ""
+    },
+    {
+      "signature": "min(a, b, ...)",
+      "name": "min",
+      "category": "Math",
+      "meaning": "Smallest value.  أصغر قيمة.",
+      "example": ""
+    },
+    {
+      "signature": "max(a, b, ...)",
+      "name": "max",
+      "category": "Math",
+      "meaning": "Largest value.  أكبر قيمة.",
+      "example": ""
+    },
+    {
+      "signature": "round(x, digits = 0)",
+      "name": "round",
+      "category": "Math",
+      "meaning": "Round to digits after the point.  تقريب لعدد من الخانات العشرية.",
+      "example": ""
+    },
+    {
+      "signature": "floor(x)",
+      "name": "floor",
+      "category": "Math",
+      "meaning": "Round down.  تقريب لأسفل.",
+      "example": ""
+    },
+    {
+      "signature": "ceil(x)",
+      "name": "ceil",
+      "category": "Math",
+      "meaning": "Round up.  تقريب لأعلى.",
+      "example": ""
+    },
+    {
+      "signature": "sqrt(x)",
+      "name": "sqrt",
+      "category": "Math",
+      "meaning": "Square root.  الجذر التربيعي.",
+      "example": ""
+    },
+    {
+      "signature": "log(x)",
+      "name": "log",
+      "category": "Math",
+      "meaning": "Natural logarithm.  اللوغاريتم الطبيعي.",
+      "example": ""
+    },
+    {
+      "signature": "exp(x)",
+      "name": "exp",
+      "category": "Math",
+      "meaning": "e to the power x.  e أُس x.",
+      "example": ""
+    },
+    {
+      "signature": "pow(a, b)",
+      "name": "pow",
+      "category": "Math",
+      "meaning": "a to the power b (same as a ^ b).  a أُس b (مثل a ^ b).",
+      "example": ""
+    },
+    {
+      "signature": "clamp(x, lo, hi)",
+      "name": "clamp",
+      "category": "Math",
+      "meaning": "Keep x between lo and hi.  حصر x بين lo و hi.",
+      "example": ""
+    },
+    {
+      "signature": "sign(x)",
+      "name": "sign",
+      "category": "Math",
+      "meaning": "-1, 0 or 1.  -1 أو 0 أو 1.",
+      "example": ""
+    },
+    {
+      "signature": "fade(color, alpha)",
+      "name": "fade",
+      "category": "Math",
+      "meaning": "Same color with opacity 0..1.  اللون نفسه بشفافية من 0 إلى 1.",
+      "example": "fade(blue, 0.4)"
+    }
+  ],
+  "arabicAliases": [
+    {
+      "english": "open",
+      "arabic": "افتتاح",
+      "type": "series"
+    },
+    {
+      "english": "high",
+      "arabic": "أعلى",
+      "type": "series"
+    },
+    {
+      "english": "low",
+      "arabic": "أدنى",
+      "type": "series"
+    },
+    {
+      "english": "close",
+      "arabic": "إغلاق",
+      "type": "series"
+    },
+    {
+      "english": "volume",
+      "arabic": "حجم",
+      "type": "series"
+    },
+    {
+      "english": "time",
+      "arabic": "وقت",
+      "type": "series"
+    },
+    {
+      "english": "bar",
+      "arabic": "شمعة",
+      "type": "series"
+    },
+    {
+      "english": "last",
+      "arabic": "أخيرة",
+      "type": "series"
+    },
+    {
+      "english": "indicator",
+      "arabic": "indicator` `مؤشر",
+      "type": "keyword"
+    },
+    {
+      "english": "expert",
+      "arabic": "expert` `خبير",
+      "type": "keyword"
+    },
+    {
+      "english": "tool",
+      "arabic": "tool` `أداة` `اداة",
+      "type": "keyword"
+    },
+    {
+      "english": "overlay",
+      "arabic": "overlay` `على_السعر",
+      "type": "keyword"
+    },
+    {
+      "english": "input",
+      "arabic": "input` `مدخل",
+      "type": "keyword"
+    },
+    {
+      "english": "option",
+      "arabic": "option` `خيار",
+      "type": "keyword"
+    },
+    {
+      "english": "info",
+      "arabic": "info` `معلومة",
+      "type": "keyword"
+    },
+    {
+      "english": "let",
+      "arabic": "let` `اجعل",
+      "type": "keyword"
+    },
+    {
+      "english": "keep",
+      "arabic": "keep` `احفظ",
+      "type": "keyword"
+    },
+    {
+      "english": "fn",
+      "arabic": "fn` `دالة",
+      "type": "keyword"
+    },
+    {
+      "english": "if",
+      "arabic": "if` `إذا` `اذا",
+      "type": "keyword"
+    },
+    {
+      "english": "then",
+      "arabic": "then` `إذن` `اذن",
+      "type": "keyword"
+    },
+    {
+      "english": "elif",
+      "arabic": "elif` `وإلا_إذا` `والا_اذا",
+      "type": "keyword"
+    },
+    {
+      "english": "else",
+      "arabic": "else` `وإلا` `والا",
+      "type": "keyword"
+    },
+    {
+      "english": "end",
+      "arabic": "end` `نهاية",
+      "type": "keyword"
+    },
+    {
+      "english": "repeat",
+      "arabic": "repeat` `كرر",
+      "type": "keyword"
+    },
+    {
+      "english": "while",
+      "arabic": "while` `طالما",
+      "type": "keyword"
+    },
+    {
+      "english": "break",
+      "arabic": "break` `اقطع",
+      "type": "keyword"
+    },
+    {
+      "english": "continue",
+      "arabic": "continue` `تخط",
+      "type": "keyword"
+    },
+    {
+      "english": "return",
+      "arabic": "return` `أرجع` `ارجع",
+      "type": "keyword"
+    },
+    {
+      "english": "from",
+      "arabic": "from` `من",
+      "type": "keyword"
+    },
+    {
+      "english": "to",
+      "arabic": "to` `إلى` `الى",
+      "type": "keyword"
+    },
+    {
+      "english": "draw",
+      "arabic": "draw` `ارسم",
+      "type": "keyword"
+    },
+    {
+      "english": "level",
+      "arabic": "level` `مستوى",
+      "type": "keyword"
+    },
+    {
+      "english": "mark",
+      "arabic": "mark` `علامة",
+      "type": "keyword"
+    },
+    {
+      "english": "above",
+      "arabic": "above` `فوق",
+      "type": "keyword"
+    },
+    {
+      "english": "below",
+      "arabic": "below` `تحت",
+      "type": "keyword"
+    },
+    {
+      "english": "paint",
+      "arabic": "paint` `لوّن` `لون",
+      "type": "keyword"
+    },
+    {
+      "english": "alert",
+      "arabic": "alert` `نبّه` `نبه",
+      "type": "keyword"
+    },
+    {
+      "english": "buy",
+      "arabic": "buy` `اشتر` `اشتري",
+      "type": "keyword"
+    },
+    {
+      "english": "sell",
+      "arabic": "sell` `بع` `بيع",
+      "type": "keyword"
+    },
+    {
+      "english": "exit",
+      "arabic": "exit` `اخرج",
+      "type": "keyword"
+    },
+    {
+      "english": "stop",
+      "arabic": "stop` `وقف",
+      "type": "keyword"
+    },
+    {
+      "english": "target",
+      "arabic": "target` `هدف",
+      "type": "keyword"
+    },
+    {
+      "english": "name",
+      "arabic": "name` `باسم",
+      "type": "keyword"
+    },
+    {
+      "english": "color",
+      "arabic": "color` `بلون",
+      "type": "keyword"
+    },
+    {
+      "english": "width",
+      "arabic": "width` `بسمك",
+      "type": "keyword"
+    },
+    {
+      "english": "as",
+      "arabic": "as` `كـ",
+      "type": "keyword"
+    },
+    {
+      "english": "dashed",
+      "arabic": "dashed` `متقطع",
+      "type": "keyword"
+    },
+    {
+      "english": "and",
+      "arabic": "and` `و",
+      "type": "keyword"
+    },
+    {
+      "english": "or",
+      "arabic": "or` `أو` `او",
+      "type": "keyword"
+    },
+    {
+      "english": "not",
+      "arabic": "not` `ليس",
+      "type": "keyword"
+    },
+    {
+      "english": "yes",
+      "arabic": "yes` `true` `نعم",
+      "type": "keyword"
+    },
+    {
+      "english": "no",
+      "arabic": "no` `false` `لا",
+      "type": "keyword"
+    },
+    {
+      "english": "none",
+      "arabic": "none` `لاشيء",
+      "type": "keyword"
+    }
+  ],
+  "counts": {
+    "series": 15,
+    "functions": 108,
+    "arabicAliases": 53
+  }
+}

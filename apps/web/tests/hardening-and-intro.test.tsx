@@ -30,6 +30,7 @@ const mockFetchUnifiedKlines = vi.fn(async (sym: string, _tf?: string, _limit?: 
 vi.mock("@/lib/market-data", () => ({
   fetchUnifiedKlineChartPoints: (sym: string, tf: string, limit: number) => mockFetchUnifiedKlineChartPoints(sym, tf, limit),
   fetchUnifiedKlines: (sym: string, tf: string, limit: number) => mockFetchUnifiedKlines(sym, tf, limit),
+  fetchIntroPreview: vi.fn(async () => null),
   fetchCryptoIndicesQuotes: vi.fn(async () => [
     { symbol: "BTC.D", nameEn: "BTC Dominance", nameAr: "هيمنة البيتكوين", price: 57.42, change: 0.3, changePercent: 0.52, high: 58, low: 57, volume: 0, delayed: false },
     { symbol: "TOTAL", nameEn: "Total Cap", nameAr: "إجمالي السوق", price: 3250, change: 40, changePercent: 1.25, high: 3300, low: 3200, volume: 0, delayed: false },
@@ -64,6 +65,7 @@ import { LocaleProvider } from "@/lib/locale";
 import { ToastProvider } from "@/lib/toast";
 import { AlertsChecker } from "@/components/chart/AlertsChecker";
 import { IntroShowcase } from "@/components/intro/IntroShowcase";
+import { isPublicRoute, isAdminRoute } from "@/components/auth/AuthGate";
 
 describe("Phase 3.9–6 Hardening, Spec & /intro Showcase", () => {
   beforeEach(() => {
@@ -256,8 +258,7 @@ describe("Phase 3.9–6 Hardening, Spec & /intro Showcase", () => {
 
     expect(screen.getAllByRole("button", { name: /Sign In/i }).length).toBeGreaterThanOrEqual(2);
     expect(screen.getAllByRole("button", { name: /Create Account/i }).length).toBeGreaterThanOrEqual(1);
-    const guestLink = screen.getByRole("link", { name: /Try Chart as Guest/i });
-    expect(guestLink.getAttribute("href")).toBe("/chart");
+    expect(screen.queryByRole("link", { name: /Try Chart as Guest/i })).toBeNull();
 
     // Switch preview chart to BTC.D from preview selector
     fireEvent.click(screen.getByRole("button", { name: "BTC.D %" }));
@@ -273,5 +274,58 @@ describe("Phase 3.9–6 Hardening, Spec & /intro Showcase", () => {
     const forbiddenEn = String.fromCharCode(118, 105, 97);
     const forbiddenAr = String.fromCodePoint(0x0641, 0x064a, 0x0627);
     expect(new RegExp(`(\\b${forbiddenEn}\\b|${forbiddenAr})`, "i").test(container.textContent ?? "")).toBe(false);
+  });
+
+  it("enforces AuthGate route access rules and clears account-scoped state cleanly on signOut", async () => {
+    expect(isPublicRoute("/")).toBe(true);
+    expect(isPublicRoute("/intro")).toBe(true);
+    expect(isPublicRoute("/docs")).toBe(true);
+    expect(isPublicRoute("/support")).toBe(true);
+    expect(isPublicRoute("/chart")).toBe(false);
+    expect(isPublicRoute("/store")).toBe(false);
+    expect(isPublicRoute("/challenges")).toBe(false);
+    expect(isAdminRoute("/admin")).toBe(true);
+    expect(isAdminRoute("/admin/users")).toBe(true);
+    expect(isAdminRoute("/chart")).toBe(false);
+
+    function SignOutHarness() {
+      const store = useChartStore();
+      return (
+        <div>
+          <span data-testid="alerts-cnt">{store.alerts.length}</span>
+          <span data-testid="pf-cnt">{store.portfolioEntries.length}</span>
+          <button
+            data-testid="seed-btn"
+            onClick={() => {
+              store.addAlert({ symbol: "BTCUSDT", condition: "priceAbove", value: 99000, active: true });
+              store.addPortfolioEntry({ symbol: "BTCUSDT", qty: 1, buyPrice: 90000 });
+            }}
+          />
+          <button data-testid="logout-btn" onClick={() => void store.signOut()} />
+        </div>
+      );
+    }
+
+    render(
+      <LocaleProvider defaultLocale="en">
+        <ToastProvider>
+          <ChartProvider>
+            <SignOutHarness />
+          </ChartProvider>
+        </ToastProvider>
+      </LocaleProvider>
+    );
+
+    fireEvent.click(screen.getByTestId("seed-btn"));
+    expect(screen.getByTestId("alerts-cnt").textContent).toBe("1");
+    expect(screen.getByTestId("pf-cnt").textContent).toBe("1");
+
+    fireEvent.click(screen.getByTestId("logout-btn"));
+    await waitFor(() => {
+      expect(screen.getByTestId("alerts-cnt").textContent).toBe("0");
+      expect(screen.getByTestId("pf-cnt").textContent).toBe("0");
+    });
+    expect(window.localStorage.getItem("mersadx:portfolio")).toBeNull();
+    expect(window.localStorage.getItem("mersadx:script-draft")).toBeNull();
   });
 });

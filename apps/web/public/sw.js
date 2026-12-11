@@ -34,7 +34,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Immutable Next static chunks & icons can cache-first safely
-  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icons/")) {
+  if (url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icon-")) {
     event.respondWith(
       caches.match(req).then(
         (cached) =>
@@ -70,8 +70,8 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      icon: "/icons/icon-192.png",
-      badge: "/icons/icon-192.png",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
       data: { url: payload.url },
     })
   );

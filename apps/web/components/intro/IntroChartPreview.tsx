@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { fetchUnifiedKlines, type Kline } from "@/lib/market-data";
+import { fetchIntroPreview, fetchUnifiedKlines, marketCandleToKline, type Kline } from "@/lib/market-data";
 import { useLocale } from "@/lib/locale";
 import { Activity, ArrowUpRight, Sparkles } from "lucide-react";
 
@@ -73,21 +73,30 @@ export function IntroChartPreview({
     let active = true;
     setLoading(true);
     setHoverIdx(null);
-    void fetchUnifiedKlines(symbol, "1h", 72)
-      .then((res) => {
-        if (!active) return;
-        if (res.klines.length >= 16) {
-          setBars(res.klines.slice(-60));
-        } else {
-          setBars(buildFallbackBars(symbol));
+    const loadPreview = async () => {
+      try {
+        if (typeof fetchIntroPreview === "function") {
+          const prev = await fetchIntroPreview(symbol);
+          if (active && prev?.candles && prev.candles.length >= 16) {
+            setBars(prev.candles.slice(-60).map(marketCandleToKline));
+            return;
+          }
         }
-      })
-      .catch(() => {
+        if (typeof fetchUnifiedKlines === "function") {
+          const res = await fetchUnifiedKlines(symbol, "1h", 72);
+          if (active && res.klines.length >= 16) {
+            setBars(res.klines.slice(-60));
+            return;
+          }
+        }
         if (active) setBars(buildFallbackBars(symbol));
-      })
-      .finally(() => {
+      } catch {
+        if (active) setBars(buildFallbackBars(symbol));
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    };
+    void loadPreview();
     return () => {
       active = false;
     };

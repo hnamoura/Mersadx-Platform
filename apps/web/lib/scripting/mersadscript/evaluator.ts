@@ -116,6 +116,15 @@ export interface StrategyReport {
   netProfitPct: number;
   maxDrawdownPct: number;
   equityCurve: number[];
+  sharpeRatio: number;
+  expectancy: number;
+  avgWin: number;
+  avgLoss: number;
+  longTrades: number;
+  longWinRate: number;
+  shortTrades: number;
+  shortWinRate: number;
+  totalFees: number;
 }
 
 export interface PaintBarResult {
@@ -531,6 +540,7 @@ export function evaluate(
   let pendingStop: number | null = null;
   let pendingTarget: number | null = null;
   let hasAnyOrder = isStrategy;
+  let totalFees = 0;
   const tradeHistory: StrategyTrade[] = [];
   const equityCurve: number[] = [];
 
@@ -543,6 +553,7 @@ export function evaluate(
     const absQ = Math.abs(qty);
     const entryFee = calcFee(absQ * entryPrice);
     const exitFee = calcFee(absQ * px);
+    totalFees += entryFee + exitFee;
     cash += qty * px - exitFee;
     const gross = side === "buy" ? (px - entryPrice) * absQ : (entryPrice - px) * absQ;
     const pnl = gross - entryFee - exitFee;
@@ -1906,15 +1917,41 @@ export function evaluate(
       if (dd > maxDd) maxDd = dd;
     }
     const finalEq = equityCurve[equityCurve.length - 1] ?? initialCapital;
+    const winRatePct = tradeHistory.length > 0 ? (wins.length / tradeHistory.length) * 100 : 0;
+    const avgWin = wins.length > 0 ? grossW / wins.length : 0;
+    const avgLoss = losses.length > 0 ? -(grossL / losses.length) : 0;
+    const wrFrac = tradeHistory.length > 0 ? wins.length / tradeHistory.length : 0;
+    const expectancy = wrFrac * avgWin + (1 - wrFrac) * avgLoss;
+    const longList = tradeHistory.filter((t) => t.side === "buy");
+    const shortList = tradeHistory.filter((t) => t.side === "sell");
+    const longWins = longList.filter((t) => t.pnl > 0).length;
+    const shortWins = shortList.filter((t) => t.pnl > 0).length;
+    const rets = tradeHistory.map((t) => t.pnlPct);
+    const meanRet = rets.length > 0 ? rets.reduce((s, r) => s + r, 0) / rets.length : 0;
+    const varRet =
+      rets.length > 1
+        ? rets.reduce((s, r) => s + (r - meanRet) ** 2, 0) / (rets.length - 1)
+        : 0;
+    const stdRet = Math.sqrt(varRet);
+    const sharpeRatio = stdRet > 1e-9 ? (meanRet / stdRet) * Math.sqrt(rets.length) : 0;
     strategy = {
       trades: tradeHistory,
       totalTrades: tradeHistory.length,
-      winRate: tradeHistory.length > 0 ? (wins.length / tradeHistory.length) * 100 : 0,
-      profitFactor: grossL > 0 ? grossW / grossL : grossW > 0 ? 99 : 0,
+      winRate: Number(winRatePct.toFixed(2)),
+      profitFactor: Number((grossL > 0 ? grossW / grossL : grossW > 0 ? 99 : 0).toFixed(2)),
       netProfit: Number((finalEq - initialCapital).toFixed(2)),
       netProfitPct: Number((((finalEq - initialCapital) / initialCapital) * 100).toFixed(2)),
       maxDrawdownPct: Number(maxDd.toFixed(2)),
       equityCurve,
+      sharpeRatio: Number(sharpeRatio.toFixed(2)),
+      expectancy: Number(expectancy.toFixed(2)),
+      avgWin: Number(avgWin.toFixed(2)),
+      avgLoss: Number(avgLoss.toFixed(2)),
+      longTrades: longList.length,
+      longWinRate: longList.length > 0 ? Number(((longWins / longList.length) * 100).toFixed(1)) : 0,
+      shortTrades: shortList.length,
+      shortWinRate: shortList.length > 0 ? Number(((shortWins / shortList.length) * 100).toFixed(1)) : 0,
+      totalFees: Number(totalFees.toFixed(2)),
     };
   }
 

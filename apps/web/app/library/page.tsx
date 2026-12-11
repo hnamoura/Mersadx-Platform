@@ -5,15 +5,32 @@ import { useRouter } from "next/navigation";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
-import { Copy, Check, Code2, ArrowUpRight } from "lucide-react";
+import { Copy, Check, Code2, ArrowUpRight, Search, Terminal, Sparkles } from "lucide-react";
 import { extractScriptCredit } from "@/lib/scripting/inputs";
 
-const LIBRARY_STUDIES = [
+type CatalogStudy = {
+  id: string;
+  titleAr: string;
+  titleEn: string;
+  category: string;
+  kind?: "indicator" | "strategy" | "tool";
+  isOverlay?: boolean;
+  author: string;
+  credit?: string;
+  sourceUrl?: string;
+  descAr: string;
+  descEn: string;
+  code: string;
+};
+
+const FALLBACK_STUDIES: CatalogStudy[] = [
   {
     id: "ema-ribbon",
     titleAr: "شريط المتوسطات الأسي (EMA Ribbon)",
     titleEn: "Multi-EMA Trend Ribbon",
     category: "Trend",
+    kind: "indicator",
+    isOverlay: true,
     author: "MersadX Core",
     descAr: "يرسم 4 متوسطات أسية متدرجة لكشف زخم الاتجاه الصاعد والهابط بوضوح.",
     descEn: "Plots 4 stacked exponential moving averages to visualize directional expansion.",
@@ -30,7 +47,9 @@ draw ema(close, slow) name "EMA Slow" color purple width 2`,
     titleAr: "مؤشر القوة النسبية مع تنبيه التشبع",
     titleEn: "RSI Extremes & Crossover Alert",
     category: "Momentum",
-    author: "Dr. Mahdy Lab",
+    kind: "indicator",
+    isOverlay: false,
+    author: "MersadX Lab",
     descAr: "يحسب مؤشر RSI(14) ويرسل تنبيهات وإشارات تلقائية عند اختراق مستويات التشبع.",
     descEn: "Computes RSI(14) and triggers signals on overbought/oversold crossovers.",
     code: `indicator "RSI Extremes" pane
@@ -47,6 +66,8 @@ end`,
     titleAr: "القوة النسبية مقابل البيتكوين (Cross-Symbol)",
     titleEn: "Altcoin vs BTC Relative Strength",
     category: "Multi-Asset",
+    kind: "indicator",
+    isOverlay: false,
     author: "Quant Desk",
     descAr: "يستخدم دالة other() لمقارنة أداء العملة الحالية مقابل إغلاقات BTCUSDT مباشرة.",
     descEn: "Uses cross-symbol other() to measure ratio strength against BTCUSDT.",
@@ -61,6 +82,8 @@ draw ema(ratio, 20) name "Ratio EMA" color orange width 1`,
     titleAr: "مؤشر دورات القمر (Astronomy Signal)",
     titleEn: "Lunar Phase Trend Filter",
     category: "Astronomy",
+    kind: "indicator",
+    isOverlay: false,
     author: "Cycle Research",
     descAr: "يحسب الطور الفلكي للقمر لكل شمعة باستخدام دالة moon_phase() المدمجة.",
     descEn: "Computes astronomical lunar phase [0..1] on every bar with moon_phase().",
@@ -75,11 +98,13 @@ end`,
     id: "ema-expert-strategy",
     titleAr: "استراتيجية تقاطع المتوسطات (Expert Backtest)",
     titleEn: "EMA Dual Crossover Strategy",
-    category: "Strategy / Expert",
+    category: "Strategy",
+    kind: "strategy",
+    isOverlay: true,
     author: "MersadX Strategy",
     descAr: "استراتيجية تداول متكاملة مع تقارير الأرباح ومنحنى حقوق الملكية.",
     descEn: "Automated long/short crossover strategy producing full trade & equity report.",
-    code: `strategy "EMA Dual Crossover" overlay
+    code: `expert "EMA Dual Crossover" overlay
 input fast = 9 "Fast Period" (2..100)
 input slow = 21 "Slow Period" (5..300)
 let a = ema(close, fast)
@@ -94,90 +119,15 @@ if crossdown(a, b) then
 end`,
   },
   {
-    id: "bollinger-squeeze",
-    titleAr: "نطاقات بولنجر وزخم الاختراق",
-    titleEn: "Bollinger Bands & Hull Filter",
-    category: "Volatility",
-    author: "MersadX Volatility",
-    descAr: "يحسب انحراف بولنجر القياسي مع متوسط هال السريع لاكتشاف بداية الانطلاق السعري.",
-    descEn: "Combines 20-period Bollinger envelope with fast Hull MA directional slope.",
-    code: `indicator "Bollinger Hull Band" overlay
-input len = 20 "Length" (5..100)
-let basis = sma(close, len)
-let dev = stdev(close, len) * 2
-draw basis + dev name "BB Upper" color red width 1
-draw basis - dev name "BB Lower" color green width 1
-draw hma(close, 16) name "HMA 16" color blue width 2`,
-  },
-  {
-    id: "roc-momentum-loop",
-    titleAr: "متذبذب معدل التغير والتسارع",
-    titleEn: "Rate of Change & Impulse Signal",
-    category: "Momentum",
-    author: "Quant Desk",
-    descAr: "يقيس نسبة التسارع السعري عبر roc() ويرسم إشارة تنعطف إيجابياً فوق خط الصفر.",
-    descEn: "Tracks percentage price velocity using roc() with zero-line impulse marks.",
-    code: `indicator "ROC Impulse" pane
-input len = 12 "ROC Period" (2..60)
-let r = roc(close, len)
-draw r name "ROC %" as area color (r > 0 ? mint : rose) width 2
-level 0 name "Zero" color gray dashed
-if crossup(r, 0) then
-  mark below "▲" color mint
-end`,
-  },
-  {
-    id: "anchor-fib-tool",
-    titleAr: "أداة فيبوناتشي والمرتكز التفاعلية (MersadScript Tool)",
-    titleEn: "Anchor Fib & Projection Tool",
-    category: "Drawing Tools",
-    author: "MersadX Core",
-    descAr: "أداة رسم تفاعلية بنقطتين على الشارت ترسم الاتجاه ومستوى 50% ودائرة النطاق ولوحة HUD.",
-    descEn: "2-point interactive MersadScript chart tool plotting trend vector, mid-level, circle, and live delta panel.",
-    code: `tool "Anchor Fib Tool" overlay
-info credit "MersadX Quant Lab"
-input a = point "Anchor Start"
-input b = point "Anchor End"
-let col = input color "Vector Color" = sky
-
-if a > 0 and b > 0 then
-  new_line(a_bar, a_price, b_bar, b_price, col, 2, "solid", "none")
-  let mid = (a_price + b_price) / 2
-  hline(mid, "50% Mid", gold, "dashed", 1, a_bar)
-  new_circle(a_bar, a_price, b_bar, b_price, col, fade(col, 0.12))
-  new_label(b_bar, b_price, "Δ " + to_text(round((b_price - a_price) / a_price * 100, 2)) + "%", col, "above", white, "small")
-end
-
-let p = new_panel("top_right", "small")
-cell_in(p, 0, 0, "Range", gray)
-cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(round(b_price - a_price, 4))) : "Click 2 pts"), sky, null, "right", "small", true)`,
-  },
-  {
-    id: "astro-mercury-cycle",
-    titleAr: "مؤشر الكواكب وتراجع عطارد (Astro)",
-    titleEn: "Planetary Longitude & Mercury Retrograde",
-    category: "Astronomy",
-    author: "Cycle Research",
-    descAr: "يتتبع زاوية الكوكب بالدرجات وفترات تراجع عطارد والزهرة عبر الدوال الفلكية.",
-    descEn: "Tracks ecliptic planetary longitude and Mercury retrograde regimes with HUD status panel.",
-    code: `indicator "Astro Mercury Cycle" pane
-info credit "MersadX Cycle Research"
-let merc = planet("mercury")
-let retro = retrograde("mercury")
-draw merc name "Mercury °" as dots color (retro ? rose : sky) width 2
-level 180 name "180°" color gray dashed
-let p = new_panel("top_right", "small")
-cell_in(p, 0, 0, "Mercury", gray)
-cell_in(p, 0, 1, (retro ? "RETRO" : "DIRECT"), (retro ? rose : mint), null, "right", "small", true)`,
-  },
-  {
-    id: "htf-structure-box",
-    titleAr: "صناديق السيولة والإطار الأعلى (HTF)",
-    titleEn: "4H Structure Band & Dynamic Box",
+    id: "htf-range-box",
+    titleAr: "نطاق الإطار الأعلى (4H HTF Range)",
+    titleEn: "4H Structure Band",
     category: "Multi-Asset",
+    kind: "indicator",
+    isOverlay: true,
     author: "MersadX Core",
-    descAr: "يرسم نطاق الإطار الأعلى 4 ساعات عبر htf() مع خط امتداد لآخر شمعة.",
-    descEn: "Projects 4H high/low range using htf() with live session HUD readout.",
+    descAr: "يرسم نطاق الإطار الأعلى 4 ساعات باستخدام htf() على الشموع الحالية.",
+    descEn: "Projects 4H high/low range using htf() onto the active timeframe.",
     code: `indicator "4H HTF Range" overlay
 let hi4 = htf("high", 240, 0)
 let lo4 = htf("low", 240, 0)
@@ -189,11 +139,63 @@ draw lo4 name "4H Low" as steps color mint width 1`,
 export default function LibraryPage() {
   const router = useRouter();
   const { tx } = useLocale();
+  const [studies, setStudies] = React.useState<CatalogStudy[]>(FALLBACK_STUDIES);
+  const [loadingCatalog, setLoadingCatalog] = React.useState(true);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [expandedCodeIds, setExpandedCodeIds] = React.useState<Record<string, boolean>>({});
   const [filterCat, setFilterCat] = React.useState("all");
+  const [filterKind, setFilterKind] = React.useState<"all" | "indicator" | "strategy" | "tool">("all");
+  const [search, setSearch] = React.useState("");
 
-  const categories = ["all", ...Array.from(new Set(LIBRARY_STUDIES.map((s) => s.category)))];
-  const visible = LIBRARY_STUDIES.filter((s) => filterCat === "all" || s.category === filterCat);
+  React.useEffect(() => {
+    let active = true;
+    fetch("/catalog/studies.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data || !Array.isArray(data.studies) || data.studies.length === 0) return;
+        setStudies(data.studies as CatalogStudy[]);
+      })
+      .catch(() => {
+        // Fallback inline studies remain available offline
+      })
+      .finally(() => {
+        if (active) setLoadingCatalog(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const categories = React.useMemo(() => {
+    const uniq = Array.from(new Set(studies.map((s) => s.category).filter(Boolean)));
+    return ["all", ...uniq];
+  }, [studies]);
+
+  const visible = React.useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return studies.filter((s) => {
+      if (filterCat !== "all" && s.category !== filterCat) return false;
+      const resolvedKind =
+        s.kind ??
+        (/^\s*(?:expert|خبير|strategy|استراتيجية)\b/i.test(s.code)
+          ? "strategy"
+          : /^\s*(?:tool|أداة|اداة)\b/i.test(s.code)
+            ? "tool"
+            : "indicator");
+      if (filterKind !== "all" && resolvedKind !== filterKind) return false;
+      if (!q) return true;
+      return (
+        s.titleEn.toLowerCase().includes(q) ||
+        s.titleAr.toLowerCase().includes(q) ||
+        s.descEn.toLowerCase().includes(q) ||
+        s.descAr.toLowerCase().includes(q) ||
+        s.category.toLowerCase().includes(q) ||
+        s.author.toLowerCase().includes(q) ||
+        (s.credit ?? "").toLowerCase().includes(q) ||
+        s.code.toLowerCase().includes(q)
+      );
+    });
+  }, [studies, filterCat, filterKind, search]);
 
   const copyCode = (id: string, code: string) => {
     void navigator.clipboard?.writeText(code);
@@ -201,125 +203,271 @@ export default function LibraryPage() {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
-  const handleTryOnChart = (study: (typeof LIBRARY_STUDIES)[number]) => {
+  const persistPendingStudy = (study: CatalogStudy) => {
+    const isOverlay =
+      typeof study.isOverlay === "boolean"
+        ? study.isOverlay
+        : !/^\s*(?:indicator|مؤشر|expert|خبير|strategy|استراتيجية|tool|أداة)\b[^\n]*\bpane\b/im.test(
+            study.code
+          );
+    const kind =
+      study.kind ??
+      (/^\s*(?:expert|خبير|strategy|استراتيجية)\b/i.test(study.code)
+        ? "strategy"
+        : /^\s*(?:tool|أداة|اداة)\b/i.test(study.code)
+          ? "tool"
+          : "indicator");
     try {
+      const payload = JSON.stringify({
+        id: study.id,
+        title: tx(study.titleAr, study.titleEn),
+        overlay: isOverlay,
+        kind,
+        description: tx(study.descAr, study.descEn),
+        source: study.code,
+        language: "mersadscript",
+      });
+      localStorage.setItem("mersadx:pendingLibraryScript", payload);
       localStorage.setItem(
-        "mersadx:pendingLibraryScript",
+        "mersadx:script-draft",
         JSON.stringify({
-          id: study.id,
-          title: tx(study.titleAr, study.titleEn),
-          overlay: !study.code.includes(" pane"),
           source: study.code,
+          title: tx(study.titleAr, study.titleEn),
           language: "mersadscript",
+          isOverlay,
+          kind,
+          description: tx(study.descAr, study.descEn),
         })
       );
     } catch {
       // ignore storage errors
     }
+  };
+
+  const handleTryOnChart = (study: CatalogStudy) => {
+    persistPendingStudy(study);
     router.push(`/chart?addLibrary=${encodeURIComponent(study.id)}`);
+  };
+
+  const handleOpenInStudio = (study: CatalogStudy) => {
+    persistPendingStudy(study);
+    router.push(`/chart/script?addLibrary=${encodeURIComponent(study.id)}`);
   };
 
   return (
     <div className="min-h-screen bg-surface text-text flex flex-col">
       <MarketingNav activePath="/library" />
-      <main className="max-w-6xl mx-auto px-6 py-10 space-y-8 flex-1 w-full">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6 flex-1 w-full">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border pb-6">
           <div>
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent/15 text-accent text-[11px] font-semibold mb-2">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>
+                {studies.length} {tx("دراسة جاهزة مفتوحة المصدر", "Open-Source Studies Ready")}
+              </span>
+            </div>
             <h1 className="text-3xl font-bold tracking-tight mb-2">
               {tx("مكتبة المؤشرات المفتوحة (MersadScript)", "Open Indicator & Strategy Library")}
             </h1>
             <p className="text-sm text-muted">
               {tx(
-                "مجموعة مؤشرات واستراتيجيات مفتوحة المصدر بلغة MersadScript جاهزة للنسخ والتشغيل.",
-                "Community-contributed open-source indicators and strategies ready to copy and run."
+                "مجموعة مؤشرات واستراتيجيات وأدوات رسم مفتوحة المصدر بلغة MersadScript جاهزة للنسخ أو التعديل أو التشغيل الفوري.",
+                "Curated open-source indicators, expert backtests, and interactive drawing tools ready to copy, edit in Studio, or run on chart."
               )}
             </p>
           </div>
-          <div className="flex flex-wrap gap-1.5">
-            {categories.map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setFilterCat(c)}
-                className={`px-3 py-1.5 rounded-lg border text-xs transition-colors ${
-                  filterCat === c ? "border-accent bg-accent text-white" : "border-border bg-surface-2 text-muted hover:text-text"
-                }`}
-              >
-                {c === "all" ? tx("الكل", "All") : c}
-              </button>
-            ))}
+
+          <div className="flex flex-col sm:flex-row gap-2 w-full md:w-auto">
+            <div className="relative flex-1 sm:w-64">
+              <Search className="w-4 h-4 text-muted absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={tx("ابحث باسم المؤشر أو الدالة…", "Search study, author, function…")}
+                className="w-full ps-9 pe-3 py-2 rounded-lg border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent"
+              />
+            </div>
+            <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-2 p-1 text-xs">
+              {(["all", "indicator", "strategy", "tool"] as const).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setFilterKind(k)}
+                  className={`px-2.5 py-1 rounded-md transition-colors ${
+                    filterKind === k ? "bg-accent text-white font-semibold" : "text-muted hover:text-text"
+                  }`}
+                >
+                  {k === "all"
+                    ? tx("الكل", "All")
+                    : k === "indicator"
+                      ? tx("مؤشرات", "Indicators")
+                      : k === "strategy"
+                        ? tx("استراتيجيات", "Experts")
+                        : tx("أدوات", "Tools")}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-6">
-          {visible.map((study) => (
-            <div key={study.id} className="rounded-xl border border-border bg-surface-2/60 p-5 flex flex-col gap-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-accent/15 text-accent">
-                    {study.category}
-                  </span>
-                  <h2 className="text-lg font-bold text-text mt-1.5">{tx(study.titleAr, study.titleEn)}</h2>
-                  <p className="text-xs text-muted mt-1">{tx(study.descAr, study.descEn)}</p>
-                  {(() => {
-                    const attr = extractScriptCredit(study.code);
-                    if (!attr.credit && !attr.sourceUrl) return null;
-                    return (
-                      <div className="flex flex-wrap items-center gap-2 mt-2 text-[10px] text-muted">
-                        {attr.credit && (
-                          <span className="px-2 py-0.5 rounded-full border border-border bg-surface text-text/90">
-                            {tx("فكرة / إسناد:", "Original Idea / Credit:")} {attr.credit}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            {categories.map((c) => {
+              const count = c === "all" ? studies.length : studies.filter((s) => s.category === c).length;
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setFilterCat(c)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs transition-colors flex items-center gap-1.5 ${
+                    filterCat === c
+                      ? "border-accent bg-accent text-white"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                >
+                  <span>{c === "all" ? tx("الكل", "All") : c}</span>
+                  <span className="opacity-75 text-[10px]">({count})</span>
+                </button>
+              );
+            })}
+          </div>
+          <span className="text-xs text-muted">
+            {loadingCatalog
+              ? tx("جاري تحميل الكتالوج الكامل…", "Loading full catalog…")
+              : `${visible.length} / ${studies.length} ${tx("نتيجة", "results")}`}
+          </span>
+        </div>
+
+        {visible.length === 0 ? (
+          <div className="rounded-xl border border-border bg-surface-2/40 p-10 text-center space-y-2">
+            <p className="text-sm font-medium text-text">
+              {tx("لم يتم العثور على دراسات مطابقة للبحث", "No matching studies found")}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSearch("");
+                setFilterCat("all");
+                setFilterKind("all");
+              }}
+              className="text-xs text-accent hover:underline"
+            >
+              {tx("إعادة ضبط الفلاتر", "Reset filters")}
+            </button>
+          </div>
+        ) : (
+          <div className="grid md:grid-cols-2 gap-6">
+            {visible.map((study) => {
+              const attr = extractScriptCredit(study.code);
+              const creditLabel = attr.credit || study.credit;
+              const sourceLink = attr.sourceUrl || study.sourceUrl;
+              const lines = study.code.split("\n");
+              const isExpanded = Boolean(expandedCodeIds[study.id]);
+              const previewCode =
+                lines.length > 14 && !isExpanded ? `${lines.slice(0, 14).join("\n")}\n// ... (${lines.length - 14} more lines)` : study.code;
+              return (
+                <div
+                  key={study.id}
+                  className="rounded-xl border border-border bg-surface-2/60 p-5 flex flex-col gap-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-accent/15 text-accent">
+                          {study.category}
+                        </span>
+                        {study.kind && (
+                          <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded border border-border bg-surface text-muted">
+                            {study.kind}
                           </span>
                         )}
-                        {attr.sourceUrl && (
-                          <a
-                            href={attr.sourceUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 text-accent hover:underline"
-                          >
-                            <span>{tx("المصدر", "Source")}</span>
-                            <ArrowUpRight className="w-2.5 h-2.5" />
-                          </a>
-                        )}
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-border/60 text-muted">
+                          {study.isOverlay === false ? "Pane" : "Overlay"}
+                        </span>
                       </div>
-                    );
-                  })()}
+                      <h2 className="text-lg font-bold text-text mt-2">{tx(study.titleAr, study.titleEn)}</h2>
+                      <p className="text-xs text-muted mt-1">{tx(study.descAr, study.descEn)}</p>
+                      {(creditLabel || sourceLink) && (
+                        <div className="flex flex-wrap items-center gap-2 mt-2 text-[10px] text-muted">
+                          {creditLabel && (
+                            <span className="px-2 py-0.5 rounded-full border border-border bg-surface text-text/90">
+                              {tx("فكرة / إسناد:", "Original Idea / Credit:")} {creditLabel}
+                            </span>
+                          )}
+                          {sourceLink && (
+                            <a
+                              href={sourceLink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-0.5 text-accent hover:underline"
+                            >
+                              <span>{tx("المصدر", "Source")}</span>
+                              <ArrowUpRight className="w-2.5 h-2.5" />
+                            </a>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <pre
+                      dir="ltr"
+                      className="rounded-lg border border-border bg-surface p-3 text-xs font-mono text-text/90 overflow-x-auto leading-relaxed"
+                    >
+                      {previewCode}
+                    </pre>
+                    {lines.length > 14 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedCodeIds((prev) => ({ ...prev, [study.id]: !prev[study.id] }))
+                        }
+                        className="mt-1.5 text-[11px] text-accent hover:underline"
+                      >
+                        {isExpanded
+                          ? tx("إظهار أقل", "Collapse code")
+                          : tx(`عرض كامل الكود (${lines.length} سطر)`, `Show full code (${lines.length} lines)`)}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 mt-auto">
+                    <span className="text-[11px] text-muted">
+                      <Code2 className="w-3.5 h-3.5 inline me-1" />
+                      {study.author}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => copyCode(study.id, study.code)}
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded border border-border bg-surface hover:border-accent text-xs"
+                      >
+                        {copiedId === study.id ? <Check className="w-3.5 h-3.5 text-up" /> : <Copy className="w-3.5 h-3.5" />}
+                        <span>{copiedId === study.id ? tx("تم النسخ", "Copied") : tx("نسخ", "Copy")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenInStudio(study)}
+                        className="flex items-center gap-1 px-2.5 py-1.5 rounded border border-border bg-surface hover:border-accent text-xs text-text"
+                      >
+                        <Terminal className="w-3.5 h-3.5 text-accent" />
+                        <span>{tx("فتح بالمحرر", "Open in Studio")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleTryOnChart(study)}
+                        className="flex items-center gap-1 px-3 py-1.5 rounded bg-accent text-white text-xs hover:bg-accent-hover"
+                      >
+                        <span>{tx("أضف للشارت", "Add to Chart")}</span>
+                        <ArrowUpRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <pre
-                dir="ltr"
-                className="rounded-lg border border-border bg-surface p-3 text-xs font-mono text-text/90 overflow-x-auto leading-relaxed"
-              >
-                {study.code}
-              </pre>
-              <div className="flex items-center justify-between pt-1">
-                <span className="text-[11px] text-muted">
-                  <Code2 className="w-3.5 h-3.5 inline me-1" />
-                  {study.author}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => copyCode(study.id, study.code)}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded border border-border bg-surface hover:border-accent text-xs"
-                  >
-                    {copiedId === study.id ? <Check className="w-3.5 h-3.5 text-up" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedId === study.id ? tx("تم النسخ", "Copied") : tx("نسخ الكود", "Copy Code")}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleTryOnChart(study)}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded bg-accent text-white text-xs hover:bg-accent-hover"
-                  >
-                    <span>{tx("جربه على الشارت", "Try on Chart")}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </main>
       <MobileNav />
     </div>

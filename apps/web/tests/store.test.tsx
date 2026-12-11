@@ -555,7 +555,8 @@ describe("ChartStore", () => {
     );
 
     fireEvent.click(getByTestId("set-4x2"));
-    expect(getByTestId("layout").textContent).toBe("4x2");
+    // Guests are capped to the free-tier pane limit, so an 8-pane layout is refused.
+    expect(getByTestId("layout").textContent).toBe("1x1");
 
     fireEvent.click(getByTestId("add-script-tool"));
     expect(getByTestId("script-count").textContent).toBe("1");

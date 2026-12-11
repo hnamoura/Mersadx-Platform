@@ -103,6 +103,10 @@ export const ChartNav: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpenGoTo
         <option value="1x2">1x2</option>
         <option value="2x1">2x1</option>
         <option value="2x2">2x2</option>
+        <option value="1x3">1x3</option>
+        <option value="2x3">2x3</option>
+        <option value="3x2">3x2</option>
+        <option value="4x2">4x2 (8)</option>
       </select>
       {onOpenGoToDate && (
         <button

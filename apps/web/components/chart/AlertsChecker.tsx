@@ -22,6 +22,8 @@ const CONDITION_TEXT: Record<AlertCondition, { ar: string; en: string }> = {
   cross: { ar: "اختراق السعر", en: "Crossing" },
   changeAbove: { ar: "التغيير أعلى من", en: "Change above" },
   changeBelow: { ar: "التغيير أقل من", en: "Change below" },
+  channelEnter: { ar: "دخول القناة", en: "Enter channel" },
+  channelExit: { ar: "خروج القناة", en: "Exit channel" },
   drawingTouch: { ar: "ملامسة خط الرسم", en: "Drawing line touch" },
   indicatorCross: { ar: "تقاطع المؤشر", en: "Indicator cross" },
   scriptAlert: { ar: "تنبيه السكربت", en: "Script alert" },
@@ -49,7 +51,7 @@ function playAlertChime() {
 }
 
 export function AlertsChecker() {
-  const { tickers, allTickers } = useBinanceTickers();
+  const { allTickers } = useBinanceTickers();
   const { alerts, customScripts, drawings, chartActionsRef, checkAlerts, recordAlertTrigger } = useChartStore();
   const { locale, tx } = useLocale();
   const { add } = useToast();
@@ -183,7 +185,7 @@ export function AlertsChecker() {
 
   React.useEffect(() => {
     const tickerPriceMap = new Map<string, number>();
-    for (const t of tickers) tickerPriceMap.set(t.symbol, t.lastPrice);
+    for (const t of allTickers) tickerPriceMap.set(t.symbol, t.lastPrice);
     for (const [sym, q] of Object.entries(delayedMap)) {
       if (!tickerPriceMap.has(sym)) tickerPriceMap.set(sym, q.lastPrice);
     }
@@ -191,8 +193,15 @@ export function AlertsChecker() {
     for (const a of alerts) {
       if (a.triggered && !notifiedIdsRef.current.has(a.id)) {
         notifiedIdsRef.current.add(a.id);
-        const body = `${a.symbol} · ${CONDITION_TEXT[a.condition][locale]} ${a.value}`;
         const triggerPrice = tickerPriceMap.get(a.symbol) ?? a.value;
+        const defaultBody = `${a.symbol} · ${CONDITION_TEXT[a.condition][locale]} ${a.value}`;
+        const body = a.customMessage?.trim()
+          ? a.customMessage
+              .replace(/\{\{ticker\}\}/g, a.symbol)
+              .replace(/\{\{close\}\}/g, String(Number(triggerPrice.toPrecision(6))))
+              .replace(/\{\{action\}\}/g, a.condition)
+              .replace(/\{\{timeframe\}\}/g, a.timeframe ?? "")
+          : defaultBody;
         add({
           title: tx("تم تفعيل التنبيه", "Alert Triggered"),
           description: body,
@@ -255,7 +264,7 @@ export function AlertsChecker() {
         notifiedIdsRef.current.delete(a.id);
       }
     }
-  }, [alerts, tickers, delayedMap, recordAlertTrigger, add, tx, locale]);
+  }, [alerts, allTickers, delayedMap, recordAlertTrigger, add, tx, locale]);
 
   return null;
 }

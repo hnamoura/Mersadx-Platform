@@ -16,6 +16,7 @@ import {
   Sparkles,
   Loader2,
   Bell,
+  Lock,
 } from "lucide-react";
 import { getSupabaseClient, type Profile } from "@/lib/supabase";
 import { TIMEZONE_OPTIONS, type ChartType, type TimeZoneOption, useChartStore } from "@/lib/store";
@@ -62,6 +63,9 @@ export function ProfileModal({
   const [invites, setInvites] = React.useState<InviteCodeRow[]>([]);
   const [generatingInvite, setGeneratingInvite] = React.useState(false);
   const [copiedCode, setCopiedCode] = React.useState<string | null>(null);
+  const [newPassword, setNewPassword] = React.useState("");
+  const [confirmPassword, setConfirmPassword] = React.useState("");
+  const [changingPass, setChangingPass] = React.useState(false);
 
   React.useEffect(() => {
     if (!open || !profile) return;
@@ -224,12 +228,39 @@ export function ProfileModal({
 
   const handleCopyInvite = (code: string) => {
     try {
-      const link = `${window.location.origin}/chart?invite=${encodeURIComponent(code)}`;
+      const link = `${window.location.origin}/intro?invite=${encodeURIComponent(code)}`;
       void navigator.clipboard?.writeText(link);
       setCopiedCode(code);
       setTimeout(() => setCopiedCode(null), 2000);
     } catch {
       // ignore clipboard restriction
+    }
+  };
+
+  const handleChangePassword = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    if (newPassword.length < 6) {
+      setErrorMsg(tx("كلمة المرور يجب أن لا تقل عن 6 أحرف", "Password must be at least 6 characters"));
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg(tx("كلمتا المرور غير متطابقتين", "Passwords do not match"));
+      return;
+    }
+    setChangingPass(true);
+    try {
+      const { error } = await sb.auth.updateUser({ password: newPassword });
+      if (error) throw error;
+      setNewPassword("");
+      setConfirmPassword("");
+      setStatusMsg(tx("تم تحديث كلمة المرور بنجاح.", "Password updated successfully."));
+    } catch (err: any) {
+      setErrorMsg(err?.message || tx("تعذر تحديث كلمة المرور", "Failed to update password"));
+    } finally {
+      setChangingPass(false);
     }
   };
 
@@ -436,6 +467,43 @@ export function ProfileModal({
             >
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               {tx("حفظ التغييرات", "Save Changes")}
+            </button>
+          </div>
+
+          <div className="border-t border-border pt-4 space-y-2.5">
+            <div className="flex items-center gap-1.5 font-semibold text-text">
+              <Lock className="w-3.5 h-3.5 text-accent" />
+              <span>{tx("تغيير كلمة المرور", "Change Password")}</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="password"
+                dir="ltr"
+                minLength={6}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                placeholder={tx("كلمة المرور الجديدة", "New password")}
+                className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-text outline-none focus:border-accent"
+              />
+              <input
+                type="password"
+                dir="ltr"
+                minLength={6}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder={tx("تأكيد كلمة المرور", "Confirm password")}
+                className="w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-text outline-none focus:border-accent"
+              />
+            </div>
+            <button
+              type="button"
+              disabled={changingPass || !newPassword || !confirmPassword}
+              onClick={handleChangePassword}
+              className="px-3 py-1.5 rounded border border-border bg-surface text-text font-medium hover:border-accent disabled:opacity-40"
+            >
+              {changingPass
+                ? tx("جارٍ التحديث…", "Updating…")
+                : tx("تحديث كلمة المرور", "Update Password")}
             </button>
           </div>
 

@@ -14,8 +14,16 @@ spot quotes, and OHLCV waterfall resolution across:
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+_COINGECKO_ID_RE = re.compile(r"^[a-z0-9-]{1,64}$")
+_MEXC_CONTRACT_RE = re.compile(r"^[A-Z0-9_]{2,32}$")
+_GT_NETWORK_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+_GT_ADDR_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+_PAIR_CHARS_RE = re.compile(r"^[A-Za-z0-9]{1,24}$")
+SUB_MINUTE_INTERVALS = ("5s", "10s", "15s", "30s")
 
 import httpx
 
@@ -680,35 +688,61 @@ def _pair_variants(raw_body: str) -> Tuple[str, str]:
 
 
 async def _ohlcv_binance_spot(
-    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+    client: httpx.AsyncClient,
+    body: str,
+    interval: str,
+    end_time: Optional[int] = None,
+    cache_get: Optional[Callable[[str], Any]] = None,
+    cache_set: Optional[Callable[[str, Any, float], None]] = None,
 ) -> Optional[Dict[str, Any]]:
-    if _binance_vision_in_cooldown():
+    if _binance_vision_in_cooldown(cache_get):
         return None
     base, quote = _pair_variants(body)
+    if not _PAIR_CHARS_RE.match(base) or not _PAIR_CHARS_RE.match(quote):
+        return None
     pair = f"{base}{quote}"
     valid = {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"}
-    req_tf = "1M" if interval == "1Y" else ("1m" if interval not in valid else interval)
-    params: Dict[str, str] = {"symbol": pair, "interval": req_tf, "limit": "300"}
+    if interval in SUB_MINUTE_INTERVALS:
+        req_tf = "1s"
+        limit_str = "1000"
+    elif interval == "1Y":
+        req_tf = "1M"
+        limit_str = "300"
+    elif interval in valid:
+        req_tf = interval
+        limit_str = "300"
+    else:
+        return None
+    params: Dict[str, str] = {"symbol": pair, "interval": req_tf, "limit": limit_str}
     if end_time and end_time > 0:
         params["endTime"] = str(int(end_time))
     r = await client.get("https://data-api.binance.vision/api/v3/klines", params=params)
-    _mark_binance_vision_cooldown(r.status_code)
+    _mark_binance_vision_cooldown(r.status_code, cache_set)
     rows = _json_or_none(r)
     if not isinstance(rows, list) or not rows:
         return None
     bars = [_normalize_binance_bar(row) for row in rows]
-    if interval == "1Y":
-        bars = resample_candles(bars, TARGET_SECONDS["1Y"])
+    if interval in SUB_MINUTE_INTERVALS or interval == "1Y":
+        bars = resample_candles(bars, TARGET_SECONDS[interval])
     return {"source": "binance_spot", "resolved_symbol": pair, "candles": bars}
 
 
 async def _ohlcv_binance_futures(
     client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
 ) -> Optional[Dict[str, Any]]:
+    if interval in SUB_MINUTE_INTERVALS:
+        return None
     base, quote = _pair_variants(body)
+    if not _PAIR_CHARS_RE.match(base) or not _PAIR_CHARS_RE.match(quote):
+        return None
     pair = f"{base}{quote}"
     valid = {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"}
-    req_tf = "1M" if interval == "1Y" else ("1m" if interval not in valid else interval)
+    if interval == "1Y":
+        req_tf = "1M"
+    elif interval in valid:
+        req_tf = interval
+    else:
+        return None
     params: Dict[str, str] = {"symbol": pair, "interval": req_tf, "limit": "300"}
     if end_time and end_time > 0:
         params["endTime"] = str(int(end_time))
@@ -725,7 +759,11 @@ async def _ohlcv_binance_futures(
 async def _ohlcv_mexc_spot(
     client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
 ) -> Optional[Dict[str, Any]]:
+    if interval in SUB_MINUTE_INTERVALS:
+        return None
     base, quote = _pair_variants(body)
+    if not _PAIR_CHARS_RE.match(base) or not _PAIR_CHARS_RE.match(quote):
+        return None
     pair = f"{base}{quote}"
     tf_map = {
         "1m": ("1m", 60),
@@ -763,8 +801,12 @@ async def _ohlcv_mexc_spot(
 async def _ohlcv_mexc_futures(
     client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
 ) -> Optional[Dict[str, Any]]:
+    if interval in SUB_MINUTE_INTERVALS:
+        return None
     base, quote = _pair_variants(body)
     contract = f"{base}_{quote}"
+    if not _MEXC_CONTRACT_RE.match(contract):
+        return None
     tf_map = {
         "1m": ("Min1", 60),
         "3m": ("Min1", 60),
@@ -825,7 +867,11 @@ async def _ohlcv_mexc_futures(
 async def _ohlcv_bybit(
     client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
 ) -> Optional[Dict[str, Any]]:
+    if interval in SUB_MINUTE_INTERVALS:
+        return None
     base, quote = _pair_variants(body)
+    if not _PAIR_CHARS_RE.match(base) or not _PAIR_CHARS_RE.match(quote):
+        return None
     pair = f"{base}{quote}"
     tf_map = {
         "1m": ("1", 60),
@@ -872,7 +918,11 @@ async def _ohlcv_bybit(
 async def _ohlcv_okx(
     client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
 ) -> Optional[Dict[str, Any]]:
+    if interval in SUB_MINUTE_INTERVALS:
+        return None
     base, quote = _pair_variants(body)
+    if not _PAIR_CHARS_RE.match(base) or not _PAIR_CHARS_RE.match(quote):
+        return None
     inst = f"{base}-{quote}"
     tf_map = {
         "1m": ("1m", 60),
@@ -919,7 +969,11 @@ async def _ohlcv_okx(
 async def _ohlcv_gate(
     client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
 ) -> Optional[Dict[str, Any]]:
+    if interval in SUB_MINUTE_INTERVALS:
+        return None
     base, quote = _pair_variants(body)
+    if not _PAIR_CHARS_RE.match(base) or not _PAIR_CHARS_RE.match(quote):
+        return None
     pair = f"{base}_{quote}"
     tf_map = {
         "1m": ("1m", 60),
@@ -976,6 +1030,8 @@ async def _ohlcv_gate(
 async def _ohlcv_coingecko(
     client: httpx.AsyncClient, coin_id_or_sym: str, interval: str, end_time: Optional[int] = None
 ) -> Optional[Dict[str, Any]]:
+    if interval in SUB_MINUTE_INTERVALS:
+        return None
     raw = coin_id_or_sym.strip()
     if not raw:
         return None
@@ -983,6 +1039,8 @@ async def _ohlcv_coingecko(
     coin_id = raw.lower()
 
     async def _fetch_cg_bars(cid: str) -> Optional[List[Any]]:
+        if not _COINGECKO_ID_RE.match(cid):
+            return None
         res = await client.get(
             f"https://api.coingecko.com/api/v3/coins/{cid}/ohlc",
             params={"vs_currency": "usd", "days": days},
@@ -1032,6 +1090,8 @@ async def _ohlcv_coingecko(
 async def _ohlcv_geckoterminal(
     client: httpx.AsyncClient, pool_or_sym: str, interval: str, end_time: Optional[int] = None
 ) -> Optional[Dict[str, Any]]:
+    if interval in SUB_MINUTE_INTERVALS:
+        return None
     network = ""
     address = ""
     if "/" in pool_or_sym:
@@ -1047,6 +1107,8 @@ async def _ohlcv_geckoterminal(
                 network = str((((pools[0].get("relationships") or {}).get("network") or {}).get("data") or {}).get("id") or "")
                 address = str(attrs.get("address") or "")
     if not network or not address:
+        return None
+    if not _GT_NETWORK_RE.match(network) or not _GT_ADDR_RE.match(address):
         return None
 
     if interval in ("1m", "3m", "5m", "15m", "30m"):
@@ -1118,7 +1180,12 @@ async def fetch_keyless_crypto_ohlcv(
         res: Optional[Dict[str, Any]] = None
         if pref_ex and pref_ex in _EXCHANGE_OHLCV_MAP:
             try:
-                res = await _EXCHANGE_OHLCV_MAP[pref_ex](client, body, interval, end_time)
+                if pref_ex == "BINANCE":
+                    res = await _ohlcv_binance_spot(
+                        client, body, interval, end_time, cache_get=cache_get, cache_set=cache_set
+                    )
+                else:
+                    res = await _EXCHANGE_OHLCV_MAP[pref_ex](client, body, interval, end_time)
             except Exception:
                 res = None
         else:
@@ -1139,7 +1206,12 @@ async def fetch_keyless_crypto_ohlcv(
                 waterfall.sort(key=lambda item: 0 if item[0] == cached_provider else 1)
             for pname, fn in waterfall:
                 try:
-                    candidate = await fn(client, body, interval, end_time)
+                    if pname == "BINANCE":
+                        candidate = await _ohlcv_binance_spot(
+                            client, body, interval, end_time, cache_get=cache_get, cache_set=cache_set
+                        )
+                    else:
+                        candidate = await fn(client, body, interval, end_time)
                 except Exception:
                     candidate = None
                 if candidate and candidate.get("candles"):

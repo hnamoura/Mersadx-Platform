@@ -8,6 +8,7 @@ import { useChartStore, type Timeframe } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { MobileNav } from "@/components/layout/MobileNav";
+import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
 import { fetchMarketQuotes, fetchMarketQuoteSingle, fetchMarketFundamentals } from "@/lib/market-data";
 import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
 import { formatCompactUsd } from "@mersadx/shared";
@@ -227,6 +228,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
           >
             {locale === "ar" ? "EN" : "AR"}
           </button>
+          <AccountHeaderButton />
           <button
             onClick={() =>
               inWatchlist ? removeFromWatchlist(decodedSymbol) : addToWatchlist(decodedSymbol)

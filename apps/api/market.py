@@ -10,13 +10,25 @@ Render's 512 MB memory budget.
 import asyncio
 import calendar
 import os
+import re
+import sys
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 
+from auth_core import (
+    INTRO_PREVIEW_RATE_BUCKETS,
+    MARKET_RATE_BUCKETS,
+    check_sliding_window,
+    extract_client_ip,
+    get_site_config,
+)
 from crypto_providers import (
+    SUB_MINUTE_INTERVALS,
     fetch_keyless_crypto_ohlcv,
     fetch_keyless_crypto_quote,
     search_keyless_crypto,
@@ -26,6 +38,58 @@ from crypto_providers import (
 
 router = APIRouter(prefix="/api/v1/market", tags=["market"])
 
+_YAHOO_SYM_RE = re.compile(r"^[A-Za-z0-9.^=_-]{1,32}$")
+INTRO_PREVIEW_STRIP_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "GC=F", "EURUSD=X", "BTC.D", "TOTAL")
+INTRO_PREVIEW_CHART_SYMBOLS = ("BTCUSDT", "BTC.D", "GC=F", "EURUSD=X")
+
+
+def _validate_yahoo_symbol(sym: str) -> str:
+    clean = (sym or "").strip()
+    if not _YAHOO_SYM_RE.match(clean) or ".." in clean:
+        raise HTTPException(status_code=400, detail="Invalid market symbol")
+    return clean
+
+
+async def _require_market_access(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+) -> Optional[Dict[str, Any]]:
+    main_mod = sys.modules.get("main")
+    supa_url = getattr(main_mod, "SUPABASE_URL", "") if main_mod else ""
+    srv_key = getattr(main_mod, "SUPABASE_SERVICE_ROLE_KEY", "") if main_mod else ""
+    anon_key = getattr(main_mod, "SUPABASE_ANON_KEY", "") if main_mod else ""
+    client_ip = extract_client_ip(request.headers, request.client.host if request.client else None)
+
+    if supa_url and (srv_key or anon_key) and main_mod is not None:
+        cfg = await get_site_config(supa_url, srv_key, anon_key)
+        flags = cfg.get("feature_flags_json") or {}
+        if not flags.get("public_market_api", False):
+            req_active = getattr(main_mod, "require_active_user", None)
+            verify_jwt = getattr(main_mod, "verify_supabase_jwt", None)
+            overrides = getattr(getattr(main_mod, "app", None), "dependency_overrides", {}) or {}
+            if req_active in overrides:
+                fn = overrides[req_active]
+                res = fn()
+                tok = await res if asyncio.iscoroutine(res) else res
+            elif req_active is not None:
+                if verify_jwt in overrides:
+                    fn = overrides[verify_jwt]
+                    res = fn()
+                    base_tok = await res if asyncio.iscoroutine(res) else res
+                elif verify_jwt is not None:
+                    base_tok = await asyncio.to_thread(verify_jwt, authorization)
+                else:
+                    raise HTTPException(status_code=401, detail="Authentication required")
+                tok = await req_active(authorization=authorization, token=base_tok)
+            else:
+                raise HTTPException(status_code=401, detail="Authentication required")
+            uid = str((tok or {}).get("sub") or client_ip)
+            check_sliding_window(MARKET_RATE_BUCKETS, f"mkt_u:{uid}", 120, 60.0, "Market rate limit exceeded")
+            return tok
+
+    check_sliding_window(MARKET_RATE_BUCKETS, f"mkt_ip:{client_ip}", 90, 60.0, "Market rate limit exceeded")
+    return None
+
 YAHOO_HOSTS = ("https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com")
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -34,32 +98,35 @@ USER_AGENT = (
 SEC_USER_AGENT = "MersadX/1.0 (https://mersadx-platform.vercel.app; contact@mersadx.app)"
 _stale_global_payload: Optional[Dict[str, Any]] = None
 
-# ── Cache (in-memory, bounded) ──────────────────────────────────────────────
+# ── Cache (in-memory, bounded; dedicated catalog store never evicted by LRU) ─
 INTRADAY_TTL = 60          # 60s for intraday intervals
 SLOW_TTL = 300             # 5m for daily / weekly / monthly
 MAX_CACHE_ENTRIES = 512    # hard cap to protect the 512 MB budget
 
 # key -> (expires_at_monotonic, value)
 _cache: Dict[str, Tuple[float, Any]] = {}
+_catalog_cache: Dict[str, Tuple[float, Any]] = {}
 
 
 def _cache_get(key: str) -> Any:
-    entry = _cache.get(key)
+    store = _catalog_cache if key.startswith("cat:") else _cache
+    entry = store.get(key)
     if entry is None:
         return None
     expires_at, value = entry
     if time.monotonic() >= expires_at:
-        _cache.pop(key, None)
+        store.pop(key, None)
         return None
     return value
 
 
 def _cache_set(key: str, value: Any, ttl: float) -> None:
-    if len(_cache) >= MAX_CACHE_ENTRIES:
+    store = _catalog_cache if key.startswith("cat:") else _cache
+    if not key.startswith("cat:") and len(store) >= MAX_CACHE_ENTRIES:
         # Evict the entry that will expire soonest.
-        oldest_key = min(_cache, key=lambda k: _cache[k][0])
-        _cache.pop(oldest_key, None)
-    _cache[key] = (time.monotonic() + ttl, value)
+        oldest_key = min(store, key=lambda k: store[k][0])
+        store.pop(oldest_key, None)
+    store[key] = (time.monotonic() + ttl, value)
 
 
 def cache_ttl(interval: str) -> float:
@@ -461,6 +528,11 @@ async def fetch_crypto_index_ohlcv(
     symbol: str, interval: str = "1d", limit: int = 300, end_time: Optional[int] = None
 ) -> Dict[str, Any]:
     """Compute historical + spot-anchored crypto dominance and total market-cap candles."""
+    if interval in SUB_MINUTE_INTERVALS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Sub-minute interval '{interval}' is not supported for crypto indices; select 1m or higher",
+        )
     sym = normalize_crypto_index(symbol)
     if not sym or sym not in CRYPTO_INDEX_META:
         raise HTTPException(status_code=404, detail=f"Unknown crypto index: {symbol}")
@@ -589,19 +661,25 @@ async def fetch_ohlcv(
         crypto_payload = await fetch_keyless_crypto_ohlcv(symbol, interval, _cache_get, _cache_set, end_time=end_time)
         if crypto_payload is not None:
             return crypto_payload
+        if interval in SUB_MINUTE_INTERVALS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Sub-minute interval '{interval}' is only supported on Binance Spot live feeds; select 1m or higher",
+            )
         if asset_class == "crypto":
             raise HTTPException(status_code=404, detail=f"Crypto market data not found for {symbol}")
 
+    clean_yahoo = _validate_yahoo_symbol(symbol)
     y_interval, y_range, base_seconds = YAHOO_PLAN.get(interval, DEFAULT_PLAN)
     target_seconds = TARGET_SECONDS.get(interval, 3600)
 
-    cache_key = f"ohlcv:{symbol}:{interval}:{int(end_time or 0)}"
+    cache_key = f"ohlcv:{clean_yahoo}:{interval}:{int(end_time or 0)}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
 
     if not end_time:
-        rt = await _fetch_sanctioned_realtime_ohlcv(symbol.strip().upper(), interval)
+        rt = await _fetch_sanctioned_realtime_ohlcv(clean_yahoo.upper(), interval)
         if rt is not None:
             _cache_set(cache_key, rt, cache_ttl(interval))
             return rt
@@ -619,12 +697,12 @@ async def fetch_ohlcv(
     else:
         params["range"] = y_range
     async with httpx.AsyncClient(timeout=15.0, headers={"User-Agent": USER_AGENT}) as client:
-        data = await _yahoo_get(client, f"/v8/finance/chart/{symbol}", params)
+        data = await _yahoo_get(client, f"/v8/finance/chart/{clean_yahoo}", params)
 
     try:
         result = data["chart"]["result"][0]
     except (KeyError, IndexError, TypeError):
-        raise HTTPException(status_code=404, detail=f"No data for symbol {symbol}")
+        raise HTTPException(status_code=404, detail=f"No data for symbol {clean_yahoo}")
 
     timestamps = result.get("timestamp") or []
     quote = (result.get("indicators") or {}).get("quote", [{}])[0]
@@ -635,7 +713,9 @@ async def fetch_ohlcv(
     volumes = quote.get("volume") or []
 
     base: List[Dict[str, Any]] = []
-    for i, ts in enumerate(timestamps):
+    bar_count = min(len(timestamps), len(opens), len(highs), len(lows), len(closes))
+    for i in range(bar_count):
+        ts = timestamps[i]
         o, h, l, c = opens[i], highs[i], lows[i], closes[i]
         if None in (o, h, l, c):
             continue
@@ -698,9 +778,10 @@ async def _fetch_quote(client: httpx.AsyncClient, symbol: str, name_en: str, nam
         except Exception:
             return None
     try:
+        clean_y = _validate_yahoo_symbol(symbol)
         data = await _yahoo_get(
             client,
-            f"/v8/finance/chart/{symbol}",
+            f"/v8/finance/chart/{clean_y}",
             {"interval": "1d", "range": "1d", "includePrePost": "false"},
         )
         meta = data["chart"]["result"][0]["meta"]
@@ -756,7 +837,89 @@ async def fetch_quotes(asset_class: str) -> Dict[str, Any]:
 
 
 # ── Routes ──────────────────────────────────────────────────────────────────
-@router.get("/crypto-indices")
+@router.get("/intro-preview")
+async def market_intro_preview(
+    request: Request,
+    symbol: str = Query("BTCUSDT", description="Preview ticker: BTCUSDT|BTC.D|GC=F|EURUSD=X"),
+):
+    """Publicly cached & strictly whitelisted market preview for / and /intro."""
+    client_ip = extract_client_ip(request.headers, request.client.host if request.client else None)
+    check_sliding_window(
+        INTRO_PREVIEW_RATE_BUCKETS,
+        f"intro:{client_ip}",
+        30,
+        60.0,
+        "Preview rate limit reached; please sign in for unlimited charting",
+    )
+    selected = symbol.strip().upper()
+    if selected not in INTRO_PREVIEW_CHART_SYMBOLS:
+        raise HTTPException(
+            status_code=400,
+            detail="Preview symbol must be one of BTCUSDT, BTC.D, GC=F, EURUSD=X",
+        )
+
+    cache_key = f"intro_preview:{selected}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    async def _safe_strip_quote(sym: str) -> Dict[str, Any]:
+        meta_labels = {
+            "BTCUSDT": ("BTC/USDT", False, False),
+            "ETHUSDT": ("ETH/USDT", False, False),
+            "SOLUSDT": ("SOL/USDT", False, False),
+            "GC=F": ("GOLD", False, False),
+            "EURUSD=X": ("EUR/USD", False, False),
+            "BTC.D": ("BTC.D", True, False),
+            "TOTAL": ("TOTAL", False, True),
+        }
+        label, is_pct, is_b = meta_labels[sym]
+        try:
+            if sym in ("BTC.D", "TOTAL"):
+                idx_d = await fetch_crypto_index_ohlcv(sym, "1d", limit=50)
+                bars = idx_d.get("candles") or []
+                if bars:
+                    last = bars[-1]
+                    prev = bars[-2] if len(bars) >= 2 else last
+                    p = float(last["close"])
+                    pc = float(prev["close"]) or p
+                    return {"symbol": sym, "label": label, "price": p, "changePercent": ((p - pc) / pc * 100.0) if pc else 0.0, "isPctMetric": is_pct, "isBillions": is_b}
+            elif sym in ("BTCUSDT", "ETHUSDT", "SOLUSDT"):
+                q = await fetch_keyless_crypto_quote(sym, _cache_get, _cache_set)
+                if q:
+                    return {"symbol": sym, "label": label, "price": q.get("price"), "changePercent": q.get("changePercent"), "isPctMetric": is_pct, "isBillions": is_b}
+            else:
+                async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": USER_AGENT}) as client:
+                    q = await _fetch_quote(client, sym, label, label)
+                    if q:
+                        return {"symbol": sym, "label": label, "price": q.get("price"), "changePercent": q.get("changePercent"), "isPctMetric": is_pct, "isBillions": is_b}
+        except Exception:
+            pass
+        return {"symbol": sym, "label": label, "price": None, "changePercent": None, "isPctMetric": is_pct, "isBillions": is_b}
+
+    async def _load_preview_candles() -> List[Dict[str, Any]]:
+        try:
+            cls = "crypto" if selected == "BTCUSDT" else "indices" if selected == "BTC.D" else "metals" if selected == "GC=F" else "forex"
+            res = await fetch_ohlcv(selected, "1h", asset_class=cls)
+            return list((res.get("candles") or [])[-72:])
+        except Exception:
+            return []
+
+    strip_res, candles = await asyncio.gather(
+        asyncio.gather(*[_safe_strip_quote(s) for s in INTRO_PREVIEW_STRIP_SYMBOLS]),
+        _load_preview_candles(),
+    )
+    payload = {
+        "symbol": selected,
+        "strip": list(strip_res),
+        "candles": candles,
+        "updatedAt": int(time.time() * 1000),
+    }
+    _cache_set(cache_key, payload, INTRADAY_TTL)
+    return payload
+
+
+@router.get("/crypto-indices", dependencies=[Depends(_require_market_access)])
 async def market_crypto_indices(
     symbol: str = Query("BTC.D", description="BTC.D|ETH.D|USDT.D|TOTAL|TOTAL2|TOTAL3|OTHERS|OTHERS.D"),
     interval: str = Query("1d"),
@@ -766,7 +929,7 @@ async def market_crypto_indices(
     return await fetch_crypto_index_ohlcv(symbol, interval, limit=limit, end_time=end_time)
 
 
-@router.get("/crypto-indices/quotes")
+@router.get("/crypto-indices/quotes", dependencies=[Depends(_require_market_access)])
 async def market_crypto_indices_quotes():
     cache_key = "crypto_indices_quotes"
     cached = _cache_get(cache_key)
@@ -801,7 +964,7 @@ async def market_crypto_indices_quotes():
     return payload
 
 
-@router.get("/ohlcv")
+@router.get("/ohlcv", dependencies=[Depends(_require_market_access)])
 async def market_ohlcv(
     symbol: str = Query(..., description="Symbol, e.g. AAPL, EURUSD=X, BTC.D, MEXC:KASUSDT, BYBIT:HYPEUSDT"),
     interval: str = Query("1h", description="1m|3m|5m|15m|30m|1h|2h|4h|6h|8h|12h|1d|3d|1w|1M|1Y"),
@@ -823,7 +986,7 @@ async def market_ohlcv(
     return payload
 
 
-@router.get("/search")
+@router.get("/search", dependencies=[Depends(_require_market_access)])
 async def market_search(
     q: str = Query("", description="Search coin, ticker, or index (e.g. BTC.D, KAS, HYPE, AAPL)"),
     kind: str = Query("all", description="all|crypto|traditional"),
@@ -974,7 +1137,7 @@ async def market_search(
     return payload
 
 
-@router.get("/quotes")
+@router.get("/quotes", dependencies=[Depends(_require_market_access)])
 async def market_quotes(
     asset_class: str = Query(..., description="forex|us|metals|indices|egx"),
 ):
@@ -1107,12 +1270,12 @@ async def fetch_market_news(query: str = "BTCUSDT") -> Dict[str, Any]:
     return payload
 
 
-@router.get("/global")
+@router.get("/global", dependencies=[Depends(_require_market_access)])
 async def market_global():
     return await fetch_global_crypto()
 
 
-@router.get("/news")
+@router.get("/news", dependencies=[Depends(_require_market_access)])
 async def market_news(
     q: str = Query("crypto OR bitcoin OR forex OR gold", description="Headline search query"),
 ):
@@ -1207,12 +1370,12 @@ async def _fetch_sec_fundamentals(client: httpx.AsyncClient, ticker: str) -> Opt
         return None
 
 
-@router.get("/fundamentals")
+@router.get("/fundamentals", dependencies=[Depends(_require_market_access)])
 async def market_fundamentals(
     symbol: str = Query(..., description="US Equity symbol e.g. AAPL, NVDA"),
 ):
-    clean = symbol.strip().upper()
-    if not clean or len(clean) > 16:
+    clean = _validate_yahoo_symbol(symbol.strip().upper())
+    if len(clean) > 16:
         raise HTTPException(status_code=400, detail="Invalid symbol")
     cache_key = f"fund:{clean}"
     cached = _cache_get(cache_key)
@@ -1275,7 +1438,7 @@ async def market_fundamentals(
             return {"symbol": clean, "name": clean, "marketCap": None}
 
 
-@router.get("/quote-one")
+@router.get("/quote-one", dependencies=[Depends(_require_market_access)])
 async def market_quote_single(
     symbol: str = Query(..., description="Any ticker, e.g. AAPL, BTC.D, MEXC:KASUSDT, BYBIT:HYPEUSDT, EURUSD=X"),
     asset_class: Optional[str] = Query(None),
@@ -1311,7 +1474,7 @@ async def market_quote_single(
     return q
 
 
-@router.get("/calendar")
+@router.get("/calendar", dependencies=[Depends(_require_market_access)])
 async def market_calendar():
     """Fetch verified current-week macroeconomic calendar events with short failure TTL."""
     cache_key = "macro_calendar_v1"
@@ -1358,7 +1521,11 @@ async def market_calendar():
             # Backup XML calendar feed if JSON endpoint is rate-limited
             if not events:
                 import xml.etree.ElementTree as ET
-                from datetime import datetime, timezone
+
+                try:
+                    ny_tz: Any = ZoneInfo("America/New_York")
+                except ZoneInfoNotFoundError:
+                    ny_tz = timezone(timedelta(hours=-5))
 
                 xml_resp = await client.get("https://nfs.faireconomy.media/ff_calendar_thisweek.xml")
                 if xml_resp.status_code == 200 and xml_resp.text.strip().startswith("<"):
@@ -1372,10 +1539,14 @@ async def market_calendar():
                         if not title or not date_raw:
                             continue
                         try:
-                            dt = datetime.strptime(
-                                f"{date_raw} {time_raw or '00:00'}", "%m-%d-%Y %I:%M%p"
-                            ).replace(tzinfo=timezone.utc)
-                            date_ms = int(dt.timestamp() * 1000)
+                            lower_t = time_raw.lower()
+                            if not time_raw or lower_t in ("all day", "tentative", "day"):
+                                dt = datetime.strptime(date_raw, "%m-%d-%Y").replace(tzinfo=ny_tz)
+                            else:
+                                dt = datetime.strptime(
+                                    f"{date_raw} {time_raw}", "%m-%d-%Y %I:%M%p"
+                                ).replace(tzinfo=ny_tz)
+                            date_ms = int(dt.astimezone(timezone.utc).timestamp() * 1000)
                         except Exception:
                             continue
                         events.append(
@@ -1388,7 +1559,7 @@ async def market_calendar():
                                 "dateMs": date_ms,
                                 "forecast": (ev.findtext("forecast") or "").strip(),
                                 "previous": (ev.findtext("previous") or "").strip(),
-                                "actual": "",
+                                "actual": (ev.findtext("actual") or "").strip(),
                             }
                         )
                     if events:

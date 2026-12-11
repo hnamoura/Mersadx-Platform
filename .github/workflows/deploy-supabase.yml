@@ -36,10 +36,6 @@ jobs:
           print(f"Verified {len(files)} Supabase migrations cleanly.")
           EOF
 
-      - uses: supabase/setup-cli@v3
-        with:
-          version: v2.stable
-
       - name: Push Supabase migrations
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
@@ -47,11 +43,8 @@ jobs:
           SUPABASE_PROJECT_ID: ${{ secrets.SUPABASE_PROJECT_ID }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
         run: |
-          if [ -n "$SUPABASE_DB_URL" ]; then
-            cd infra
-            supabase db push --db-url "$SUPABASE_DB_URL" --yes
-          elif [ -n "$SUPABASE_ACCESS_TOKEN" ]; then
-            python3 -m pip install --quiet httpx
+          if [ -n "$SUPABASE_DB_URL" ] || [ -n "$SUPABASE_ACCESS_TOKEN" ]; then
+            python3 -m pip install --quiet httpx "psycopg[binary]>=3.2.0"
             cd apps/api
             python3 - << 'EOF'
           import asyncio

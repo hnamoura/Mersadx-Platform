@@ -41,6 +41,12 @@ _LEGACY_MARKERS: Dict[str, str] = {
         "and to_regprocedure('public.list_public_scripts(integer)') is not null) as ok;"
     ),
     "20261211000007_security_and_hardening.sql": "select to_regclass('public.portfolio_lots') is not null as ok;",
+    "20261211000008_alerts_worker_and_ecosystem.sql": "select to_regclass('public.analyst_predictions') is not null as ok;",
+    "20261212000009_sync_and_alerts_fixes.sql": (
+        "select exists(select 1 from information_schema.columns "
+        "where table_schema='public' and table_name='user_preferences' "
+        "and column_name='custom_scripts_json') as ok;"
+    ),
 }
 
 
@@ -97,7 +103,7 @@ def _run_postgres_migrations_sync(db_url: str, files: List[Path]) -> Dict[str, A
 
     applied_now: List[str] = []
     baselined: List[str] = []
-    with psycopg.connect(db_url, autocommit=False) as conn:
+    with psycopg.connect(db_url, autocommit=True) as conn:
         conn.execute(f"select pg_advisory_lock({_MIGRATION_LOCK_KEY});")
         try:
             with conn.transaction():
@@ -121,8 +127,8 @@ def _run_postgres_migrations_sync(db_url: str, files: List[Path]) -> Dict[str, A
                                 )
                             baselined.append(fname)
                             continue
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.warning("legacy marker check failed for %s: %s", fname, exc)
                 sql_text = fpath.read_text(encoding="utf-8")
                 with conn.transaction():
                     conn.execute(sql_text)
@@ -135,8 +141,8 @@ def _run_postgres_migrations_sync(db_url: str, files: List[Path]) -> Dict[str, A
         finally:
             try:
                 conn.execute(f"select pg_advisory_unlock({_MIGRATION_LOCK_KEY});")
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("pg_advisory_unlock skipped: %s", exc)
     return {
         "ok": True,
         "status": "applied",
@@ -212,8 +218,8 @@ async def apply_pending_migrations(
                     )
                     baselined.append(fname)
                     continue
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("legacy marker check failed for %s: %s", fname, exc)
 
         sql_text = fpath.read_text(encoding="utf-8")
         safe_name = fname.replace("'", "''")

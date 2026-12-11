@@ -7,13 +7,13 @@ import { MobileNav } from "@/components/layout/MobileNav";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient, type Script } from "@/lib/supabase";
+import { getApiBaseUrl } from "@/lib/api";
 import { parseScriptInputDefs, resolveScriptInputValues, extractScriptCredit } from "@/lib/scripting/inputs";
 import { CURATED_STORE_ITEMS, type StoreListing } from "@/lib/store-catalog";
 import { parse } from "@/lib/scripting/mersadscript/parser";
 import { evaluate } from "@/lib/scripting/mersadscript/evaluator";
 import { useToast } from "@/lib/toast";
-import { Store as StoreIcon, CheckCircle2, Star, ArrowUpRight, User, Lock } from "lucide-react";
-import { fetchUnifiedQuote } from "@/lib/market-data";
+import { Store as StoreIcon, CheckCircle2, Star, ArrowUpRight, User, Lock, ShieldCheck, RefreshCw } from "lucide-react";
 
 const SAMPLE_PREVIEW_BARS = Array.from({ length: 32 }, (_, i) => {
   const base = 100 + Math.sin(i * 0.35) * 6 + i * 0.45;
@@ -97,6 +97,91 @@ export default function StorePage() {
       return [];
     }
   });
+  const [reviewsMap, setReviewsMap] = React.useState<
+    Record<string, { avg: number; count: number; myRating?: number; myComment?: string }>
+  >({});
+  const [reviewSlug, setReviewSlug] = React.useState<string | null>(null);
+  const [reviewStars, setReviewStars] = React.useState(5);
+  const [reviewText, setReviewText] = React.useState("");
+  const [reviewSaving, setReviewSaving] = React.useState(false);
+  const [verifyingPredId, setVerifyingPredId] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    let active = true;
+    void sb
+      .from("script_reviews")
+      .select("target_slug,user_id,rating,comment")
+      .then(({ data }) => {
+        if (!active || !Array.isArray(data)) return;
+        const grouped: Record<string, { sum: number; count: number; myRating?: number; myComment?: string }> = {};
+        for (const r of data as any[]) {
+          const slug = String(r.target_slug || "");
+          if (!slug) continue;
+          if (!grouped[slug]) grouped[slug] = { sum: 0, count: 0 };
+          grouped[slug].sum += Number(r.rating || 0);
+          grouped[slug].count += 1;
+          if (profile && String(r.user_id || "") === profile.id) {
+            grouped[slug].myRating = Number(r.rating || 5);
+            grouped[slug].myComment = r.comment ? String(r.comment) : "";
+          }
+        }
+        const out: typeof reviewsMap = {};
+        for (const [k, v] of Object.entries(grouped)) {
+          out[k] = {
+            avg: v.count > 0 ? Number((v.sum / v.count).toFixed(1)) : 0,
+            count: v.count,
+            myRating: v.myRating,
+            myComment: v.myComment,
+          };
+        }
+        setReviewsMap(out);
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile]);
+
+  const submitReview = async (item: StoreListing) => {
+    const sb = getSupabaseClient();
+    if (!sb || !profile) {
+      addToast({ title: tx("سجّل دخولك أولاً لتقييم السكربت", "Sign in to submit a rating"), type: "warning" });
+      return;
+    }
+    setReviewSaving(true);
+    try {
+      const { error } = await sb.from("script_reviews").upsert(
+        {
+          target_slug: item.slug,
+          script_id: item.scriptId ?? null,
+          user_id: profile.id,
+          rating: reviewStars,
+          comment: reviewText.trim() || null,
+        },
+        { onConflict: "target_slug,user_id" }
+      );
+      if (error) throw error;
+      setReviewsMap((prev) => {
+        const cur = prev[item.slug];
+        const hadMine = Boolean(cur?.myRating);
+        const nextCount = hadMine ? (cur?.count ?? 1) : (cur?.count ?? 0) + 1;
+        const prevSum = (cur?.avg ?? 0) * (cur?.count ?? 0) - (cur?.myRating ?? 0);
+        const nextAvg = Number(((prevSum + reviewStars) / Math.max(1, nextCount)).toFixed(1));
+        return {
+          ...prev,
+          [item.slug]: { avg: nextAvg, count: nextCount, myRating: reviewStars, myComment: reviewText.trim() },
+        };
+      });
+      setReviewSlug(null);
+      setReviewText("");
+      addToast({ title: tx("تم حفظ تقييمك بنجاح", "Review Saved"), type: "success" });
+    } catch (err: any) {
+      addToast({ title: tx("تعذر حفظ التقييم", "Review Failed"), description: err?.message, type: "error" });
+    } finally {
+      setReviewSaving(false);
+    }
+  };
 
   React.useEffect(() => {
     const sb = getSupabaseClient();
@@ -121,13 +206,16 @@ export default function StorePage() {
         }
         if (!active || rows.length === 0) return;
         const ownerIds = Array.from(new Set(rows.map((r) => r.owner_id).filter(Boolean)));
-        const authorMap: Record<string, string> = {};
+        const authorMap: Record<string, { name: string; verified: boolean }> = {};
         if (ownerIds.length > 0) {
           try {
             const { data: authors } = await sb.rpc("list_public_script_authors", { p_owner_ids: ownerIds });
             if (Array.isArray(authors)) {
               for (const a of authors as any[]) {
-                authorMap[String(a.id)] = String(a.display_name || a.username || "Creator");
+                authorMap[String(a.id)] = {
+                  name: String(a.display_name || a.username || "Creator"),
+                  verified: Boolean(a.is_verified_creator),
+                };
               }
             }
           } catch {
@@ -136,19 +224,22 @@ export default function StorePage() {
         }
         if (!active) return;
         setCommunityItems(
-          rows.map((s) => ({
+          rows.map((s: any) => ({
             slug: `community-${s.id}`,
             scriptId: s.id,
             ownerId: s.owner_id,
             developerKey: s.owner_id,
-            developer: authorMap[s.owner_id] || `Dev ${s.owner_id.slice(0, 6)}`,
+            developer: authorMap[s.owner_id]?.name || `Dev ${String(s.owner_id).slice(0, 6)}`,
+            developerVerified: Boolean(authorMap[s.owner_id]?.verified),
+            isFeatured: Boolean(s.is_featured),
             titleAr: s.title,
             titleEn: s.title,
             kind: s.kind === "strategy" ? "strategy" : s.kind === "tool" ? "tool" : "indicator",
             language: s.language === "js_wasm" ? "js_wasm" : "mersadscript",
             isOverlay: Boolean(s.is_overlay),
             isPrivateRuntime: Boolean(s.is_private_runtime),
-            rating: null,
+            rating: typeof s.rating_avg === "number" ? Number(Number(s.rating_avg).toFixed(1)) : null,
+            ratingCount: Number(s.rating_count ?? 0),
             users: Number(s.downloads ?? 0),
             priceLabelAr: "مجتمع (مجاني)",
             priceLabelEn: "Community Free",
@@ -316,7 +407,17 @@ export default function StorePage() {
 
         <div className="grid md:grid-cols-2 gap-6">
           {visible.map((item) => {
-            const isClaimed = claimedSlugs.includes(item.slug);
+            const isOnLiveChart = customScripts.some(
+              (cs) =>
+                (item.scriptId && cs.scriptId === item.scriptId) ||
+                cs.title === item.titleEn ||
+                cs.title === item.titleAr ||
+                (!item.isPrivateRuntime && item.source && (cs.source ?? "").trim() === item.source.trim())
+            );
+            const revStat = reviewsMap[item.slug];
+            const displayRating = revStat?.count ? revStat.avg : item.rating;
+            const displayReviewCount = revStat?.count ?? item.ratingCount ?? 0;
+            const isReviewOpen = reviewSlug === item.slug;
             return (
               <div key={item.slug} className="rounded-2xl liquid-card p-5 flex flex-col justify-between gap-4">
                 <div className="space-y-2">
@@ -388,54 +489,130 @@ export default function StorePage() {
                   })()}
                 </div>
 
-                <div className="flex items-center justify-between pt-2 border-t border-border/60 text-xs gap-2 flex-wrap">
-                  <div className="flex items-center gap-3 text-muted">
-                    <Link
-                      href={`/developers/${encodeURIComponent(item.developerKey)}`}
-                      className="inline-flex items-center gap-1 hover:text-accent transition-colors font-medium"
-                    >
-                      <User className="w-3.5 h-3.5" />
-                      <span>{item.developer}</span>
-                    </Link>
-                    {item.rating !== null && (
-                      <span className="inline-flex items-center gap-0.5 text-amber-400 font-mono">
-                        <Star className="w-3.5 h-3.5 fill-amber-400" />
-                        {item.rating}
-                      </span>
-                    )}
-                    <span className="font-mono">{item.users} {tx("تثبيت", "installs")}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {isClaimed && (
+                <div className="space-y-3 pt-2 border-t border-border/60 text-xs">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-3 text-muted flex-wrap">
                       <Link
-                        href="/chart"
-                        className="px-2.5 py-1.5 rounded-lg border border-border bg-surface hover:border-accent text-text font-medium"
+                        href={`/developers/${encodeURIComponent(item.developerKey)}`}
+                        className="inline-flex items-center gap-1 hover:text-accent transition-colors font-medium"
                       >
-                        {tx("فتح الشارت", "Open Chart")}
+                        <User className="w-3.5 h-3.5" />
+                        <span>{item.developer}</span>
+                        {item.developerVerified && (
+                          <span title={tx("مطور موثق", "Verified Creator")}>
+                            <ShieldCheck className="w-3.5 h-3.5 text-up" />
+                          </span>
+                        )}
                       </Link>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleClaim(item)}
-                      className={`flex items-center gap-1 px-3.5 py-1.5 rounded-lg font-semibold transition-colors ${
-                        isClaimed
-                          ? "bg-up/15 border border-up/40 text-up"
-                          : "bg-accent text-white hover:bg-accent-hover"
-                      }`}
-                    >
-                      {isClaimed ? (
-                        <>
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>{tx("مضاف للشارت", "On Chart")}</span>
-                        </>
+                      {displayRating !== null ? (
+                        <span className="inline-flex items-center gap-1 text-amber-400 font-mono">
+                          <Star className="w-3.5 h-3.5 fill-amber-400" />
+                          <span>{displayRating}</span>
+                          {displayReviewCount > 0 && (
+                            <span className="text-[10px] text-muted">({displayReviewCount})</span>
+                          )}
+                        </span>
                       ) : (
-                        <>
-                          <span>{tx("تفعيل على الشارت", "Add to Chart")}</span>
-                          <ArrowUpRight className="w-3.5 h-3.5" />
-                        </>
+                        <span className="text-[11px] text-muted/80">{tx("بلا تقييمات", "No reviews")}</span>
                       )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isReviewOpen) {
+                            setReviewSlug(null);
+                          } else {
+                            setReviewSlug(item.slug);
+                            setReviewStars(revStat?.myRating ?? 5);
+                            setReviewText(revStat?.myComment ?? "");
+                          }
+                        }}
+                        className="text-[11px] text-accent hover:underline"
+                      >
+                        {revStat?.myRating ? tx("تعديل تقييمك", "Edit Review") : tx("أضف تقييم", "Rate")}
+                      </button>
+                      <span className="font-mono">{item.users} {tx("تثبيت", "installs")}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {isOnLiveChart && (
+                        <Link
+                          href="/chart"
+                          className="px-2.5 py-1.5 rounded-lg border border-border bg-surface hover:border-accent text-text font-medium"
+                        >
+                          {tx("فتح الشارت", "Open Chart")}
+                        </Link>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleClaim(item)}
+                        className={`flex items-center gap-1 px-3.5 py-1.5 rounded-lg font-semibold transition-colors ${
+                          isOnLiveChart
+                            ? "bg-up/15 border border-up/40 text-up"
+                            : "bg-accent text-white hover:bg-accent-hover"
+                        }`}
+                      >
+                        {isOnLiveChart ? (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{tx("مضاف للشارت", "On Chart")}</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>{tx("تفعيل على الشارت", "Add to Chart")}</span>
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
+
+                  {isReviewOpen && (
+                    <div className="p-3 rounded-xl border border-border bg-surface space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted">{tx("تقييمك (1-5 نجوم)", "Your Rating")}</span>
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => setReviewStars(n)}
+                              className="p-0.5"
+                              aria-label={`${n} stars`}
+                            >
+                              <Star
+                                className={`w-4 h-4 ${
+                                  n <= reviewStars ? "fill-amber-400 text-amber-400" : "text-muted/40"
+                                }`}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <input
+                        type="text"
+                        value={reviewText}
+                        onChange={(e) => setReviewText(e.target.value)}
+                        placeholder={tx("تعليق مختصر (اختياري)…", "Short feedback (optional)…")}
+                        className="w-full rounded border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text outline-none focus:border-accent"
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setReviewSlug(null)}
+                          className="px-2.5 py-1 rounded border border-border text-muted hover:text-text text-[11px]"
+                        >
+                          {tx("إلغاء", "Cancel")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={reviewSaving}
+                          onClick={() => void submitReview(item)}
+                          className="px-3 py-1 rounded bg-accent text-white font-semibold text-[11px] disabled:opacity-50"
+                        >
+                          {reviewSaving ? tx("جاري الحفظ…", "Saving…") : tx("حفظ التقييم", "Submit")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             );
@@ -566,45 +743,52 @@ export default function StorePage() {
               {predictions.map((p) => {
                 const rr = Math.abs(p.target_price - p.entry_price) / Math.max(1e-9, Math.abs(p.entry_price - p.stop_price));
                 const isAuthor = Boolean(profile && p.user_id === profile.id);
-                const resolveCall = async (nextStatus: "hit_target" | "stopped" | "closed", refPrice?: number) => {
-                  const calcExit =
-                    nextStatus === "hit_target"
-                      ? p.target_price
-                      : nextStatus === "stopped"
-                        ? p.stop_price
-                        : refPrice ?? p.entry_price;
-                  const pnlPct =
-                    p.direction === "long"
-                      ? ((calcExit - p.entry_price) / p.entry_price) * 100
-                      : ((p.entry_price - calcExit) / p.entry_price) * 100;
-                  const rounded = Number(pnlPct.toFixed(2));
-                  const nowIso = new Date().toISOString();
-                  setPredictions((prev) =>
-                    prev.map((row) =>
-                      row.id === p.id ? { ...row, status: nextStatus, pnl_pct: rounded } : row
-                    )
-                  );
+                const verifyOnServer = async (action: "auto" | "close") => {
                   const sb = getSupabaseClient();
-                  if (sb) {
-                    await sb
-                      .from("analyst_predictions")
-                      .update({ status: nextStatus, pnl_pct: rounded, resolved_at: nowIso })
-                      .eq("id", p.id);
+                  const token = sb ? (await sb.auth.getSession()).data.session?.access_token : null;
+                  if (!token) {
+                    addToast({ title: tx("سجّل دخولك للتحقق", "Sign in required"), type: "warning" });
+                    return;
                   }
-                  addToast({ title: tx("تم تحديث حالة التوقع", "Prediction Resolved"), type: "info" });
-                };
-                const autoVerifyCall = async () => {
-                  const q = await fetchUnifiedQuote(p.symbol);
-                  const last = q?.price;
-                  if (!last) return;
-                  if (p.direction === "long") {
-                    if (last >= p.target_price) await resolveCall("hit_target", last);
-                    else if (last <= p.stop_price) await resolveCall("stopped", last);
-                    else await resolveCall("closed", last);
-                  } else {
-                    if (last <= p.target_price) await resolveCall("hit_target", last);
-                    else if (last >= p.stop_price) await resolveCall("stopped", last);
-                    else await resolveCall("closed", last);
+                  setVerifyingPredId(p.id);
+                  try {
+                    const resp = await fetch(
+                      `${getApiBaseUrl()}/api/v1/predictions/${encodeURIComponent(p.id)}/verify`,
+                      {
+                        method: "POST",
+                        headers: {
+                          "Content-Type": "application/json",
+                          Authorization: `Bearer ${token}`,
+                        },
+                        body: JSON.stringify({ action }),
+                      }
+                    );
+                    const json = await resp.json().catch(() => ({}));
+                    if (!resp.ok) throw new Error(json.detail || `Error ${resp.status}`);
+                    if (json.resolved && json.prediction) {
+                      setPredictions((prev) =>
+                        prev.map((row) => (row.id === p.id ? { ...row, ...json.prediction } : row))
+                      );
+                      addToast({
+                        title: tx("تم التحقق الموثق من الخادم", "Server Verification Complete"),
+                        description: `${json.prediction.status} (${json.prediction.pnl_pct}%)`,
+                        type: "success",
+                      });
+                    } else {
+                      addToast({
+                        title: tx("التوقع ما زال مفتوحاً", "Call Still Active"),
+                        description: `${tx("آخر سعر:", "Last price:")} ${json.last_price} (${json.unrealized_pnl_pct >= 0 ? "+" : ""}${json.unrealized_pnl_pct}%)`,
+                        type: "info",
+                      });
+                    }
+                  } catch (err: any) {
+                    addToast({
+                      title: tx("فشل التحقق", "Verification Failed"),
+                      description: err?.message,
+                      type: "error",
+                    });
+                  } finally {
+                    setVerifyingPredId(null);
                   }
                 };
                 return (
@@ -629,28 +813,24 @@ export default function StorePage() {
                         <span className="px-1.5 py-0.5 rounded bg-surface-2 uppercase text-accent">{p.status}</span>
                       </div>
                     </div>
-                    {isAuthor && p.status === "open" && (
-                      <div className="flex items-center gap-1 pt-1 border-t border-border/50 text-[10px] font-sans">
+                    {(isAuthor || profile?.role === "admin") && p.status === "open" && (
+                      <div className="flex items-center gap-1.5 pt-1 border-t border-border/50 text-[10px] font-sans">
                         <button
                           type="button"
-                          onClick={() => void resolveCall("hit_target")}
-                          className="px-1.5 py-0.5 rounded bg-up/15 text-up hover:bg-up/25"
+                          disabled={verifyingPredId === p.id}
+                          onClick={() => void verifyOnServer("auto")}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-accent/15 text-accent hover:bg-accent/25 disabled:opacity-50"
                         >
-                          {tx("هدف", "Target")}
+                          <RefreshCw className={`w-3 h-3 ${verifyingPredId === p.id ? "animate-spin" : ""}`} />
+                          <span>{tx("تحقق بالشموع الحية", "Verify Live Price")}</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => void resolveCall("stopped")}
-                          className="px-1.5 py-0.5 rounded bg-down/15 text-down hover:bg-down/25"
+                          disabled={verifyingPredId === p.id}
+                          onClick={() => void verifyOnServer("close")}
+                          className="px-2 py-0.5 rounded border border-border bg-surface-2 text-muted hover:text-text ms-auto disabled:opacity-50"
                         >
-                          {tx("وقف", "Stop")}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void autoVerifyCall()}
-                          className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-muted hover:text-text ms-auto"
-                        >
-                          {tx("فحص بالسعر الحالي", "Check Live")}
+                          {tx("إغلاق بالسعر الحالي", "Close at Market")}
                         </button>
                       </div>
                     )}

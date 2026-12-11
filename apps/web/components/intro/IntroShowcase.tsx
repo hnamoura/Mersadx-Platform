@@ -5,12 +5,12 @@ import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { IntroChartPreview } from "@/components/intro/IntroChartPreview";
 import { useChartStore } from "@/lib/store";
+import { useSiteConfig } from "@/lib/site-config";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import {
-  fetchCryptoIndicesQuotes,
-  fetchMarketQuotes,
-  type MarketQuote,
+  fetchIntroPreview,
+  type IntroPreviewPayload,
 } from "@/lib/market-data";
 import {
   ArrowRight,
@@ -21,13 +21,12 @@ import {
   Code2,
   Compass,
   Globe2,
+  KeyRound,
   Layers,
   LogIn,
   Play,
   ShieldCheck,
   Sparkles,
-  Store,
-  Trophy,
   UserPlus,
 } from "lucide-react";
 
@@ -42,39 +41,38 @@ type TickerPill = {
 
 export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/intro" }) {
   const { tx } = useLocale();
-  const { profile, setAuthModalOpen } = useChartStore();
+  const { profile, authLoading, setAuthModalOpen } = useChartStore();
+  const { siteConfig } = useSiteConfig();
   const { tickers } = useBinanceTickers();
 
   const [selectedSymbol, setSelectedSymbol] = React.useState("BTCUSDT");
-  const [extQuotes, setExtQuotes] = React.useState<Record<string, MarketQuote>>({});
+  const [stripQuotes, setStripQuotes] = React.useState<IntroPreviewPayload["strip"]>([]);
   const [inviteCode, setInviteCode] = React.useState<string | null>(null);
+  const nextAutoPromptRef = React.useRef(false);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
-    const inv = new URLSearchParams(window.location.search).get("invite");
+    const sp = new URLSearchParams(window.location.search);
+    const inv = sp.get("invite");
     if (inv && inv.trim()) {
       setInviteCode(inv.trim());
     }
-  }, []);
+    const nextTarget = sp.get("next");
+    if (nextTarget && !profile && !authLoading && !nextAutoPromptRef.current) {
+      nextAutoPromptRef.current = true;
+      setAuthModalOpen(true);
+    }
+  }, [profile, authLoading, setAuthModalOpen]);
 
   React.useEffect(() => {
     let active = true;
-    void Promise.allSettled([
-      fetchCryptoIndicesQuotes(),
-      fetchMarketQuotes("metals"),
-      fetchMarketQuotes("forex"),
-    ]).then(([idxRes, metRes, fxRes]) => {
-      if (!active) return;
-      const next: Record<string, MarketQuote> = {};
-      for (const r of [idxRes, metRes, fxRes]) {
-        if (r.status === "fulfilled") {
-          for (const q of r.value) {
-            next[q.symbol] = q;
-          }
+    if (typeof fetchIntroPreview === "function") {
+      void fetchIntroPreview("BTCUSDT").then((res) => {
+        if (active && res && Array.isArray(res.strip)) {
+          setStripQuotes(res.strip);
         }
-      }
-      setExtQuotes(next);
-    });
+      });
+    }
     return () => {
       active = false;
     };
@@ -88,54 +86,62 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
     return m;
   }, [tickers]);
 
+  const previewQuoteMap = React.useMemo(() => {
+    const m = new Map<string, { price?: number | null; pct?: number | null }>();
+    for (const item of stripQuotes) {
+      m.set(item.symbol, { price: item.price, pct: item.changePercent });
+    }
+    return m;
+  }, [stripQuotes]);
+
   const stripItems: TickerPill[] = React.useMemo(
     () => [
       {
         sym: "BTCUSDT",
         label: "BTC/USDT",
-        price: binanceMap.get("BTCUSDT")?.price,
-        pct: binanceMap.get("BTCUSDT")?.pct,
+        price: binanceMap.get("BTCUSDT")?.price ?? previewQuoteMap.get("BTCUSDT")?.price ?? undefined,
+        pct: binanceMap.get("BTCUSDT")?.pct ?? previewQuoteMap.get("BTCUSDT")?.pct ?? undefined,
       },
       {
         sym: "ETHUSDT",
         label: "ETH/USDT",
-        price: binanceMap.get("ETHUSDT")?.price,
-        pct: binanceMap.get("ETHUSDT")?.pct,
+        price: binanceMap.get("ETHUSDT")?.price ?? previewQuoteMap.get("ETHUSDT")?.price ?? undefined,
+        pct: binanceMap.get("ETHUSDT")?.pct ?? previewQuoteMap.get("ETHUSDT")?.pct ?? undefined,
       },
       {
         sym: "SOLUSDT",
         label: "SOL/USDT",
-        price: binanceMap.get("SOLUSDT")?.price,
-        pct: binanceMap.get("SOLUSDT")?.pct,
+        price: binanceMap.get("SOLUSDT")?.price ?? previewQuoteMap.get("SOLUSDT")?.price ?? undefined,
+        pct: binanceMap.get("SOLUSDT")?.pct ?? previewQuoteMap.get("SOLUSDT")?.pct ?? undefined,
       },
       {
         sym: "GC=F",
         label: "GOLD",
-        price: extQuotes["GC=F"]?.price,
-        pct: extQuotes["GC=F"]?.changePercent,
+        price: previewQuoteMap.get("GC=F")?.price ?? undefined,
+        pct: previewQuoteMap.get("GC=F")?.pct ?? undefined,
       },
       {
         sym: "EURUSD=X",
         label: "EUR/USD",
-        price: extQuotes["EURUSD=X"]?.price,
-        pct: extQuotes["EURUSD=X"]?.changePercent,
+        price: previewQuoteMap.get("EURUSD=X")?.price ?? undefined,
+        pct: previewQuoteMap.get("EURUSD=X")?.pct ?? undefined,
       },
       {
         sym: "BTC.D",
         label: "BTC.D",
-        price: extQuotes["BTC.D"]?.price,
-        pct: extQuotes["BTC.D"]?.changePercent,
+        price: previewQuoteMap.get("BTC.D")?.price ?? undefined,
+        pct: previewQuoteMap.get("BTC.D")?.pct ?? undefined,
         isPctMetric: true,
       },
       {
         sym: "TOTAL",
         label: "TOTAL",
-        price: extQuotes["TOTAL"]?.price,
-        pct: extQuotes["TOTAL"]?.changePercent,
+        price: previewQuoteMap.get("TOTAL")?.price ?? undefined,
+        pct: previewQuoteMap.get("TOTAL")?.pct ?? undefined,
         isBillions: true,
       },
     ],
-    [binanceMap, extQuotes]
+    [binanceMap, previewQuoteMap]
   );
 
   const pillars = [
@@ -279,6 +285,13 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                 )}
               </p>
 
+              {siteConfig.require_invite_code && !profile && (
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs font-medium">
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>{tx("الدخول والتسجيل بالدعوات الخاصة حالياً", "Invite-Only Registration Enabled")}</span>
+                </div>
+              )}
+
               {inviteCode && !profile && (
                 <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-300 flex items-center justify-between gap-2">
                   <span>
@@ -350,20 +363,35 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                         <span>{tx("إنشاء حساب جديد", "Create Account")}</span>
                       </button>
                     </div>
-                    <Link
-                      href="/chart"
-                      className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border bg-surface text-sm font-medium text-text hover:border-accent/60 hover:bg-surface-2 transition-colors"
-                    >
-                      <Compass className="w-4 h-4 text-sky-400" />
-                      <span>{tx("جرّب الشارت بدون تسجيل (ضيف)", "Try Chart as Guest")}</span>
-                      <ArrowRight className="w-4 h-4 text-muted rtl:rotate-180" />
-                    </Link>
-                    <p className="text-[11px] text-muted text-center">
-                      {tx(
-                        "التصفح كضيف يعمل فوراً — سجّل لاحقاً لحفظ السكربتات والتنبيهات 24/7 والمزامنة السحابية.",
-                        "Guest charting launches instantly — sign in anytime to sync workspaces, scripts & 24/7 server alerts."
-                      )}
-                    </p>
+                    {siteConfig.allow_guest_demo ? (
+                      <>
+                        <Link
+                          href="/chart"
+                          className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border bg-surface text-sm font-medium text-text hover:border-accent/60 hover:bg-surface-2 transition-colors"
+                        >
+                          <Compass className="w-4 h-4 text-sky-400" />
+                          <span>{tx("جرّب الشارت بدون تسجيل (ضيف)", "Try Chart as Guest")}</span>
+                          <ArrowRight className="w-4 h-4 text-muted rtl:rotate-180" />
+                        </Link>
+                        <p className="text-[11px] text-muted text-center">
+                          {tx(
+                            "التصفح كضيف متاح مؤقتاً — سجّل لحفظ السكربتات والتنبيهات 24/7 والمزامنة السحابية.",
+                            "Guest preview is active — sign in anytime to sync workspaces, scripts & 24/7 alerts."
+                          )}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-[11px] text-muted text-center">
+                        {tx(
+                          siteConfig.require_invite_code
+                            ? "يتطلب فتح المنصة تسجيل الدخول بحساب مسجل وكود دعوة صالح."
+                            : "يتطلب فتح المنصة وأدوات الشارت تسجيل الدخول أو إنشاء حساب مجاني.",
+                          siteConfig.require_invite_code
+                            ? "An active registered account with a valid invite code is required to enter the terminal."
+                            : "Sign in or create a free account to open the charting workspace, AI Copilot, and 24/7 alerts."
+                        )}
+                      </p>
+                    )}
                   </>
                 )}
               </div>
@@ -437,33 +465,48 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
               </h3>
               <p className="text-xs text-muted">
                 {tx(
-                  "افتح الشارت التفاعلي كضيف أو أنشئ حسابك السحابي في ثوانٍ.",
-                  "Launch the interactive chart as a guest or sign in for full cloud sync."
+                  siteConfig.allow_guest_demo
+                    ? "افتح الشارت التفاعلي كضيف أو أنشئ حسابك السحابي في ثوانٍ."
+                    : "أنشئ حسابك المجاني الآن وابدأ التحليل السحابي المتكامل.",
+                  siteConfig.allow_guest_demo
+                    ? "Launch the interactive chart as a guest or sign in for full cloud sync."
+                    : "Create your free account in seconds to unlock the full terminal and cloud sync."
                 )}
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <Link
-                href="/store"
+                href="/docs"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-border bg-surface text-xs font-semibold hover:border-accent/50"
               >
-                <Store className="w-3.5 h-3.5 text-accent" />
-                <span>{tx("متجر المؤشرات وسجل المحللين", "Indicator Store")}</span>
+                <BookOpen className="w-3.5 h-3.5 text-accent" />
+                <span>{tx("مرجع MersadScript", "MersadScript Docs")}</span>
               </Link>
               <Link
-                href="/challenges"
+                href="/plans"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-border bg-surface text-xs font-semibold hover:border-accent/50"
               >
-                <Trophy className="w-3.5 h-3.5 text-amber-400" />
-                <span>{tx("التحديات", "Challenges")}</span>
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
+                <span>{tx("الباقات", "Plans")}</span>
               </Link>
-              <Link
-                href="/chart"
-                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-hover"
-              >
-                <span>{tx("افتح الشارت الآن", "Open Chart Now")}</span>
-                <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
-              </Link>
+              {profile || siteConfig.allow_guest_demo ? (
+                <Link
+                  href="/chart"
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-hover"
+                >
+                  <span>{tx("افتح الشارت الآن", "Open Chart Now")}</span>
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAuthModalOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-hover"
+                >
+                  <span>{tx("ابدأ الآن — تسجيل الدخول", "Get Started — Sign In")}</span>
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                </button>
+              )}
             </div>
           </div>
         </section>

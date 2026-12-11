@@ -12,12 +12,21 @@ serve(async (req: Request) => {
   }
 
   const apiBase = (Deno.env.get("MERSADX_API_URL") ?? "").replace(/\/+$/, "");
-  const cronSecret = Deno.env.get("CRON_SECRET") ?? "";
+  const cronSecret = (Deno.env.get("CRON_SECRET") ?? "").trim();
   if (!apiBase || !cronSecret) {
     return new Response(
       JSON.stringify({ ok: false, error: "MERSADX_API_URL or CRON_SECRET not configured" }),
       { status: 500, headers: { "Content-Type": "application/json" } }
     );
+  }
+
+  const xCron = (req.headers.get("x-cron-secret") ?? "").trim();
+  const bearer = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
+  if (xCron !== cronSecret && bearer !== cronSecret) {
+    return new Response(JSON.stringify({ ok: false, error: "Unauthorized" }), {
+      status: 401,
+      headers: { "Content-Type": "application/json" },
+    });
   }
 
   const upstream = await fetch(`${apiBase}/api/v1/alerts/evaluate-due`, {

@@ -1703,11 +1703,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     };
   }, [bidAskVisible, delayed, isPrimary, symbol, chartReadyTick]);
 
-  // Re-evaluate custom scripts automatically when candles reload OR script inputs change
+  // Re-evaluate custom scripts automatically when candles reload, replay moves, OR script inputs change
   React.useEffect(() => {
     if (!isPrimary || allKlinesRef.current.length === 0 || customScripts.length === 0) return;
 
-    const candleSlice = allKlinesRef.current.slice(-500).map((k) => ({
+    const visibleRaw = replayMode
+      ? allKlinesRef.current.slice(0, Math.min(allKlinesRef.current.length, Math.max(10, replayVisibleCount)))
+      : allKlinesRef.current;
+    const candleSlice = visibleRaw.slice(-500).map((k) => ({
       time: k.openTime,
       open: k.open,
       high: k.high,
@@ -1715,13 +1718,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       close: k.close,
       volume: k.volume,
     }));
+    const replaySig = replayMode ? `r:${visibleRaw.length}:${replayCutoffTs ?? 0}` : "live";
     const timestamps = candleSlice.map((c) => c.time);
     let cancelled = false;
 
     const evalTheme: "dark" | "light" = theme === "light" ? "light" : "dark";
     for (const scr of customScripts) {
       if (scr.isPrivateRuntime && scr.scriptId) {
-        const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:private:${scr.scriptId}:${JSON.stringify(scr.inputs ?? {})}`;
+        const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${replaySig}:private:${scr.scriptId}:${JSON.stringify(scr.inputs ?? {})}`;
         if (renderedEvalSigRef.current.get(scr.id) === evalSig) continue;
         renderedEvalSigRef.current.set(scr.id, evalSig);
         void (async () => {
@@ -1791,18 +1795,40 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         continue;
       }
       if (!scr.source || !scr.language) continue;
-      const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${scr.language}:${scr.source.length}:${JSON.stringify(scr.inputs ?? {})}`;
+      const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${replaySig}:${scr.barMagnifier ? "bm" : "nobm"}:${scr.language}:${scr.source.length}:${JSON.stringify(scr.inputs ?? {})}`;
       if (renderedEvalSigRef.current.get(scr.id) === evalSig) continue;
       renderedEvalSigRef.current.set(scr.id, evalSig);
 
       void (async () => {
         try {
           const otherCandles = await loadOtherCandlesForScript(scr.source!, interval);
+          let subCandles: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }> | undefined;
+          if (scr.barMagnifier && scr.language === "mersadscript") {
+            const ltfMap: Record<string, string> = { "15m": "1m", "30m": "1m", "1h": "5m", "4h": "15m", "1d": "1h" };
+            const ltf = ltfMap[interval];
+            if (ltf) {
+              try {
+                const { klines: subRaw } = await fetchUnifiedKlines(symbol, ltf, 1000);
+                const clippedSub = replayMode && replayCutoffTs ? subRaw.filter((k) => k.openTime <= replayCutoffTs) : subRaw;
+                subCandles = clippedSub.map((k) => ({
+                  time: k.openTime,
+                  open: k.open,
+                  high: k.high,
+                  low: k.low,
+                  close: k.close,
+                  volume: k.volume,
+                }));
+              } catch {
+                // fallback gracefully without lower-TF bars
+              }
+            }
+          }
           const res = await scriptEngine.run(scr.language!, scr.source!, {
             candles: candleSlice,
             inputs: scr.inputs ?? {},
             symbol,
             otherCandles,
+            subCandles,
             theme: evalTheme,
           });
           if (cancelled) return;
@@ -1841,7 +1867,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isPrimary, symbol, interval, theme, chartReadyTick, scriptEvalTick, customScripts, updateCustomScriptResult, addToast, tx]);
+  }, [isPrimary, symbol, interval, theme, chartReadyTick, scriptEvalTick, replayMode, replayVisibleCount, replayCutoffTs, customScripts, updateCustomScriptResult, addToast, tx]);
 
   // Sync Custom Scripts onto the chart (only on matching primary symbol pane)
   React.useEffect(() => {
@@ -2263,6 +2289,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             }
           : d.tool === "fib-retracement" || d.tool === "fib-extension"
           ? { fibLevels: d.fibLevels }
+          : d.tool === "regression-channel"
+          ? {
+              label: d.label,
+              bars: allKlinesRef.current.slice(-600).map((k) => ({
+                time: k.openTime,
+                close: k.close,
+              })),
+            }
           : d.label,
         styles: {
           line: {

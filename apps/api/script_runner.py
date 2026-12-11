@@ -524,17 +524,21 @@ def _roc(values: List[Optional[float]], length: int = 9) -> List[Optional[float]
 def _rsi(values: List[Optional[float]], length: int) -> List[Optional[float]]:
     n = max(1, int(length))
     out: List[Optional[float]] = [None] * len(values)
-    if len(values) < 2:
+    if len(values) <= n:
         return out
-    gains, losses = [0.0], [0.0]
+    gains: List[float] = [0.0]
+    losses: List[float] = [0.0]
     for i in range(1, len(values)):
         a, b = values[i], values[i - 1]
         d = (float(a) - float(b)) if _is_num(a) and _is_num(b) else 0.0  # type: ignore[arg-type]
         gains.append(d if d > 0 else 0.0)
         losses.append(-d if d < 0 else 0.0)
-    for i in range(n, len(values)):
-        ag = sum(gains[i - n + 1 : i + 1]) / n
-        al = sum(losses[i - n + 1 : i + 1]) / n
+    ag = sum(gains[1 : n + 1]) / n
+    al = sum(losses[1 : n + 1]) / n
+    out[n] = 100.0 if al == 0.0 else 100.0 - 100.0 / (1.0 + ag / al)
+    for i in range(n + 1, len(values)):
+        ag = (ag * (n - 1) + gains[i]) / n
+        al = (al * (n - 1) + losses[i]) / n
         out[i] = 100.0 if al == 0.0 else 100.0 - 100.0 / (1.0 + ag / al)
     return out
 
@@ -637,11 +641,18 @@ def _choice_index(options: List[str], text: str) -> int:
     return -1
 
 
-def _tokenize(src: str) -> List[Tuple[str, Any]]:
+MAX_STRING_LEN = 4096
+
+
+def _tokenize(src: str, deadline: Optional[float] = None) -> List[Tuple[str, Any]]:
     tokens: List[Tuple[str, Any]] = []
     pos, n = 0, len(src)
     paren_depth = 0
+    step_count = 0
     while pos < n:
+        step_count += 1
+        if deadline is not None and (step_count & 255) == 0 and time.monotonic() > deadline:
+            raise TimeoutError("Lexer deadline exceeded")
         ch = src[pos]
         if ch in " \t\r\u200f\u200e":
             pos += 1
@@ -700,6 +711,8 @@ def _tokenize(src: str) -> List[Tuple[str, Any]]:
                         buf.append(esc)
                 else:
                     buf.append(src[pos])
+                if len(buf) > MAX_STRING_LEN:
+                    raise ValueError(f"String literal exceeds maximum length of {MAX_STRING_LEN} characters")
                 pos += 1
             if pos >= n:
                 raise ValueError("Unterminated string literal")
@@ -821,10 +834,11 @@ _BUILTIN_FUNCS = {
 
 
 class _Parser:
-    def __init__(self, tokens: List[Tuple[str, Any]]):
+    def __init__(self, tokens: List[Tuple[str, Any]], deadline: Optional[float] = None):
         self.tokens = tokens
         self.pos = 0
         self.current_group: Optional[str] = None
+        self.deadline = deadline
         self.choices: Dict[str, List[str]] = {}
 
     def cur(self) -> Tuple[str, Any]:
@@ -878,6 +892,8 @@ class _Parser:
 
         self.skip_nl()
         while self.cur()[0] != "EOF":
+            if self.deadline is not None and time.monotonic() > self.deadline:
+                raise TimeoutError("Parser deadline exceeded")
             ct = self.cur()[0]
             if ct == "OPTION":
                 self.pos += 1
@@ -1647,8 +1663,8 @@ def execute_mersadscript(
 ) -> Dict[str, Any]:
     """Parse and evaluate MersadScript with strict wall-clock budget."""
     deadline = time.monotonic() + (max(100, timeout_ms) / 1000.0)
-    tokens = _tokenize(source_code or "")
-    ast = _Parser(tokens).parse()
+    tokens = _tokenize(source_code or "", deadline=deadline)
+    ast = _Parser(tokens, deadline=deadline).parse()
 
     n = len(candles)
     if n == 0:
@@ -1808,6 +1824,7 @@ def execute_mersadscript(
     has_any_order = is_strategy
     trades: List[Dict[str, Any]] = []
     equity_curve: List[float] = []
+    total_fees = 0.0
 
     def _calc_fee(notional: float) -> float:
         return abs(notional) * fee_pct / 100.0
@@ -1816,13 +1833,14 @@ def execute_mersadscript(
         return cash + qty * px
 
     def _close_pos(px: float, bar_idx: int, reason: str) -> None:
-        nonlocal cash, qty, entry_price, entry_bar, entry_time, stop_level, target_level
+        nonlocal cash, qty, entry_price, entry_bar, entry_time, stop_level, target_level, total_fees
         if qty == 0.0:
             return
         side = "buy" if qty > 0 else "sell"
         abs_q = abs(qty)
         e_fee = _calc_fee(abs_q * entry_price)
         x_fee = _calc_fee(abs_q * px)
+        total_fees += e_fee + x_fee
         cash += qty * px - x_fee
         gross = (px - entry_price) * abs_q if side == "buy" else (entry_price - px) * abs_q
         pnl = gross - e_fee - x_fee
@@ -2224,16 +2242,23 @@ def execute_mersadscript(
             _arg_at(0, 0)
             if cur_bar < ln:
                 return None
-            gains = []
-            losses = []
-            for k in range(ln):
-                c0, c1 = _arg_at(0, k), _arg_at(0, k + 1)
+            # Wilder smoothing: seed with simple average, then smooth over up to 5*ln prior bars
+            depth = min(cur_bar, ln * 6)
+            ag = al = 0.0
+            seeded = 0
+            for off in range(depth, 0, -1):
+                c0, c1 = _arg_at(0, off - 1), _arg_at(0, off)
                 if not _is_num(c0) or not _is_num(c1):
                     return None
                 d = float(c0) - float(c1)
-                gains.append(d if d > 0 else 0.0)
-                losses.append(-d if d < 0 else 0.0)
-            ag, al = sum(gains) / ln, sum(losses) / ln
+                g, l = (d if d > 0 else 0.0), (-d if d < 0 else 0.0)
+                if seeded < ln:
+                    ag += g / ln
+                    al += l / ln
+                    seeded += 1
+                else:
+                    ag = (ag * (ln - 1) + g) / ln
+                    al = (al * (ln - 1) + l) / ln
             return 100.0 if al == 0.0 else 100.0 - 100.0 / (1.0 + ag / al)
 
         if fn == "true_range":
@@ -2394,11 +2419,26 @@ def execute_mersadscript(
         if fn == "log":
             return math.log(float(args[0])) if args and _is_num(args[0]) and float(args[0]) > 0 else None
         if fn == "exp":
-            return math.exp(float(args[0])) if args and _is_num(args[0]) else None
+            if not args or not _is_num(args[0]):
+                return None
+            x = float(args[0])
+            if x > 709.0:
+                return None
+            try:
+                res = math.exp(x)
+                return res if math.isfinite(res) else None
+            except OverflowError:
+                return None
         if fn == "sign":
             return (1.0 if float(args[0]) > 0 else -1.0 if float(args[0]) < 0 else 0.0) if args and _is_num(args[0]) else None
         if fn == "pow":
-            return (float(args[0]) ** float(args[1])) if len(args) > 1 and _is_num(args[0]) and _is_num(args[1]) else None
+            if len(args) <= 1 or not _is_num(args[0]) or not _is_num(args[1]):
+                return None
+            try:
+                res = float(args[0]) ** float(args[1])
+                return res if isinstance(res, float) and math.isfinite(res) else None
+            except (OverflowError, ZeroDivisionError, ValueError):
+                return None
         if fn == "round":
             if not args or not _is_num(args[0]):
                 return None
@@ -2515,8 +2555,6 @@ def execute_mersadscript(
                     buckets[-1]["low"] = min(buckets[-1]["low"], lows[j])
                     buckets[-1]["close"] = closes[j]
                     buckets[-1]["volume"] = buckets[-1].get("volume", 0.0) + vol
-                    buckets[-1]["low"] = min(buckets[-1]["low"], lows[j])
-                    buckets[-1]["close"] = closes[j]
             st["upto"] = cur_bar
             target_idx = len(buckets) - 1 - back
             return buckets[target_idx][field] if 0 <= target_idx < len(buckets) else None
@@ -2919,7 +2957,10 @@ def execute_mersadscript(
                     return op == "NOTEQ"
                 return (lval == rval) if op == "EQEQ" else (lval != rval)
             if op == "PLUS" and (isinstance(lval, str) or isinstance(rval, str)):
-                return _to_text(lval) + _to_text(rval)
+                joined = _to_text(lval) + _to_text(rval)
+                if len(joined) > MAX_STRING_LEN:
+                    raise ValueError(f"String concatenation exceeds maximum length of {MAX_STRING_LEN} characters")
+                return joined
             if not _is_num(lval) or not _is_num(rval):
                 return None if op in ("PLUS", "MINUS", "STAR", "SLASH", "MOD", "CARET") else False
             lf, rf = float(lval), float(rval)
@@ -2934,8 +2975,11 @@ def execute_mersadscript(
             if op == "MOD":
                 return None if rf == 0.0 else lf % rf
             if op == "CARET":
-                res = lf ** rf
-                return res if math.isfinite(res) else None
+                try:
+                    res = lf ** rf
+                except (OverflowError, ZeroDivisionError, ValueError):
+                    return None
+                return res if isinstance(res, float) and math.isfinite(res) else None
             if op == "GT":
                 return lf > rf
             if op == "LT":
@@ -3208,8 +3252,26 @@ def execute_mersadscript(
                     max_dd = dd
         final_eq = _cur_equity(closes[-1]) if n > 0 else init_cap
         wins = [tr for tr in trades if tr["pnl"] > 0]
+        losses_tr = [tr for tr in trades if tr["pnl"] < 0]
         gross_win = sum(tr["pnl"] for tr in wins)
-        gross_loss = abs(sum(tr["pnl"] for tr in trades if tr["pnl"] < 0))
+        gross_loss = abs(sum(tr["pnl"] for tr in losses_tr))
+        avg_win = (gross_win / len(wins)) if wins else 0.0
+        avg_loss = -(gross_loss / len(losses_tr)) if losses_tr else 0.0
+        wr_frac = (len(wins) / len(trades)) if trades else 0.0
+        expectancy = wr_frac * avg_win + (1.0 - wr_frac) * avg_loss
+        longs = [tr for tr in trades if tr["side"] == "buy"]
+        shorts = [tr for tr in trades if tr["side"] == "sell"]
+        long_wins = sum(1 for tr in longs if tr["pnl"] > 0)
+        short_wins = sum(1 for tr in shorts if tr["pnl"] > 0)
+        rets = [float(tr["pnlPct"]) for tr in trades]
+        mean_ret = (sum(rets) / len(rets)) if rets else 0.0
+        var_ret = (
+            sum((r - mean_ret) ** 2 for r in rets) / (len(rets) - 1)
+            if len(rets) > 1
+            else 0.0
+        )
+        std_ret = math.sqrt(var_ret)
+        sharpe = (mean_ret / std_ret) * math.sqrt(len(rets)) if std_ret > 1e-9 else 0.0
         strategy_out = {
             "totalTrades": len(trades),
             "winRate": round((len(wins) / len(trades)) * 100.0, 2) if trades else 0.0,
@@ -3217,6 +3279,15 @@ def execute_mersadscript(
             "netProfitPct": round(((final_eq - init_cap) / init_cap) * 100.0, 2) if init_cap > 0 else 0.0,
             "maxDrawdownPct": round(max_dd, 2),
             "profitFactor": round(gross_win / gross_loss, 2) if gross_loss > 0 else (round(gross_win, 2) if gross_win > 0 else 0.0),
+            "sharpeRatio": round(sharpe, 2),
+            "expectancy": round(expectancy, 2),
+            "avgWin": round(avg_win, 2),
+            "avgLoss": round(avg_loss, 2),
+            "longTrades": len(longs),
+            "longWinRate": round((long_wins / len(longs)) * 100.0, 1) if longs else 0.0,
+            "shortTrades": len(shorts),
+            "shortWinRate": round((short_wins / len(shorts)) * 100.0, 1) if shorts else 0.0,
+            "totalFees": round(total_fees, 2),
             "equityCurve": equity_curve or [init_cap],
             "trades": trades,
         }

@@ -4,7 +4,34 @@ import * as React from "react";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
-import { Download, Terminal } from "lucide-react";
+import { Download, Terminal, Search, BookOpen, Languages, Cpu } from "lucide-react";
+
+type DocFunction = {
+  signature: string;
+  name: string;
+  category: string;
+  meaning: string;
+  example?: string;
+};
+
+type DocSeries = {
+  name: string;
+  arabic: string;
+  meaning: string;
+};
+
+type DocAlias = {
+  arabic: string;
+  english: string;
+  type: string;
+};
+
+type DocsCatalog = {
+  series: DocSeries[];
+  functions: DocFunction[];
+  arabicAliases: DocAlias[];
+  counts?: { series: number; functions: number; arabicAliases: number };
+};
 
 const KEYWORDS_TABLE = [
   { en: 'indicator / expert / tool "Title" [overlay|pane]', ar: 'مؤشر / خبير / أداة "العنوان"', descAr: "تعريف مؤشر، خبير تداول بوقف/هدف، أو أداة رسم تفاعلية بنقاط الشارت", descEn: "Declares an indicator, backtested expert strategy, or interactive chart drawing tool" },
@@ -23,11 +50,72 @@ const KEYWORDS_TABLE = [
 
 export default function DocsPage() {
   const { tx } = useLocale();
+  const [catalog, setCatalog] = React.useState<DocsCatalog | null>(null);
+  const [activeTab, setActiveTab] = React.useState<"functions" | "series" | "aliases">("functions");
+  const [fnCat, setFnCat] = React.useState("all");
+  const [query, setQuery] = React.useState("");
+
+  React.useEffect(() => {
+    let active = true;
+    fetch("/catalog/docs.json")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data) setCatalog(data as DocsCatalog);
+      })
+      .catch(() => {
+        // Ignore fetch failure; static overview remains interactive
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const fnCategories = React.useMemo(() => {
+    if (!catalog?.functions) return ["all"];
+    return ["all", ...Array.from(new Set(catalog.functions.map((f) => f.category)))];
+  }, [catalog]);
+
+  const qLower = query.trim().toLowerCase();
+  const filteredFunctions = React.useMemo(() => {
+    if (!catalog?.functions) return [];
+    return catalog.functions.filter((f) => {
+      if (fnCat !== "all" && f.category !== fnCat) return false;
+      if (!qLower) return true;
+      return (
+        f.signature.toLowerCase().includes(qLower) ||
+        f.name.toLowerCase().includes(qLower) ||
+        f.category.toLowerCase().includes(qLower) ||
+        f.meaning.toLowerCase().includes(qLower)
+      );
+    });
+  }, [catalog, fnCat, qLower]);
+
+  const filteredSeries = React.useMemo(() => {
+    if (!catalog?.series) return [];
+    if (!qLower) return catalog.series;
+    return catalog.series.filter(
+      (s) =>
+        s.name.toLowerCase().includes(qLower) ||
+        s.arabic.toLowerCase().includes(qLower) ||
+        s.meaning.toLowerCase().includes(qLower)
+    );
+  }, [catalog, qLower]);
+
+  const filteredAliases = React.useMemo(() => {
+    if (!catalog?.arabicAliases) return [];
+    if (!qLower) return catalog.arabicAliases;
+    return catalog.arabicAliases.filter(
+      (a) =>
+        a.arabic.toLowerCase().includes(qLower) ||
+        a.english.toLowerCase().includes(qLower) ||
+        a.type.toLowerCase().includes(qLower)
+    );
+  }, [catalog, qLower]);
 
   return (
     <div className="min-h-screen bg-surface text-text flex flex-col">
       <MarketingNav activePath="/docs" />
-      <main className="max-w-5xl mx-auto px-6 py-10 space-y-8 flex-1 w-full">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-8 flex-1 w-full">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-6">
           <div>
             <h1 className="text-3xl font-bold tracking-tight flex items-center gap-2">
@@ -61,7 +149,7 @@ export default function DocsPage() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-surface-2/60 overflow-hidden">
+        <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-surface-2 border-b border-border text-muted">
               <tr>
@@ -82,11 +170,185 @@ export default function DocsPage() {
           </table>
         </div>
 
+        {catalog && (
+          <section className="space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-xl font-bold text-text flex items-center gap-2">
+                  <BookOpen className="w-5 h-5 text-accent" />
+                  <span>{tx("المرجع التفاعلي الشامل للغة", "Interactive Standard Library Reference")}</span>
+                </h2>
+                <p className="text-xs text-muted mt-0.5">
+                  {tx(
+                    `${catalog.functions.length} دالة مدمجة · ${catalog.series.length} سلاسل سعرية وزمنية · ${catalog.arabicAliases.length} كلمة ومكافئ عربي`,
+                    `${catalog.functions.length} Built-in Functions · ${catalog.series.length} Series Variables · ${catalog.arabicAliases.length} Arabic Aliases`
+                  )}
+                </p>
+              </div>
+              <div className="relative w-full md:w-72">
+                <Search className="w-4 h-4 text-muted absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={tx("ابحث عن دالة أو سلسلة أو كلمة عربية…", "Search function, series, or Arabic keyword…")}
+                  className="w-full ps-9 pe-3 py-2 rounded-lg border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setActiveTab("functions")}
+                className={`px-3.5 py-2 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                  activeTab === "functions"
+                    ? "bg-accent text-white border-accent"
+                    : "bg-surface-2 text-muted border-border hover:text-text"
+                }`}
+              >
+                <Cpu className="w-3.5 h-3.5" />
+                <span>
+                  {tx("الدوال المدمجة", "Functions")} ({catalog.functions.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("series")}
+                className={`px-3.5 py-2 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                  activeTab === "series"
+                    ? "bg-accent text-white border-accent"
+                    : "bg-surface-2 text-muted border-border hover:text-text"
+                }`}
+              >
+                <Terminal className="w-3.5 h-3.5" />
+                <span>
+                  {tx("السلاسل المدمجة", "Built-in Series")} ({catalog.series.length})
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("aliases")}
+                className={`px-3.5 py-2 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                  activeTab === "aliases"
+                    ? "bg-accent text-white border-accent"
+                    : "bg-surface-2 text-muted border-border hover:text-text"
+                }`}
+              >
+                <Languages className="w-3.5 h-3.5" />
+                <span>
+                  {tx("القاموس العربي", "Arabic Aliases")} ({catalog.arabicAliases.length})
+                </span>
+              </button>
+            </div>
+
+            {activeTab === "functions" && (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {fnCategories.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setFnCat(cat)}
+                      className={`px-2.5 py-1 rounded-md border text-[11px] transition-colors ${
+                        fnCat === cat
+                          ? "border-accent bg-accent/15 text-accent font-semibold"
+                          : "border-border bg-surface-2 text-muted hover:text-text"
+                      }`}
+                    >
+                      {cat === "all" ? tx("كل الفئات", "All Categories") : cat}
+                    </button>
+                  ))}
+                </div>
+                <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto max-h-[540px] overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-surface-2 border-b border-border text-muted sticky top-0">
+                      <tr>
+                        <th className="p-3 text-start">{tx("التوقيع", "Signature")}</th>
+                        <th className="p-3 text-start">{tx("الفئة", "Category")}</th>
+                        <th className="p-3 text-start">{tx("الشرح والمثال", "Description & Example")}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/50">
+                      {filteredFunctions.map((fn, idx) => (
+                        <tr key={`${fn.name}-${idx}`} className="hover:bg-surface/40 align-top">
+                          <td className="p-3 font-mono text-accent whitespace-nowrap" dir="ltr">
+                            {fn.signature}
+                          </td>
+                          <td className="p-3">
+                            <span className="px-2 py-0.5 rounded bg-surface border border-border text-[10px] font-mono text-muted">
+                              {fn.category}
+                            </span>
+                          </td>
+                          <td className="p-3 space-y-1">
+                            <div className="text-text">{fn.meaning}</div>
+                            {fn.example && (
+                              <code className="block text-[11px] font-mono text-muted bg-surface px-2 py-1 rounded border border-border/60" dir="ltr">
+                                {fn.example}
+                              </code>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {activeTab === "series" && (
+              <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-surface-2 border-b border-border text-muted">
+                    <tr>
+                      <th className="p-3 text-start">{tx("السلسلة", "Series")}</th>
+                      <th className="p-3 text-start">{tx("الاسم العربي", "Arabic")}</th>
+                      <th className="p-3 text-start">{tx("الوصف", "Description")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/50">
+                    {filteredSeries.map((s) => (
+                      <tr key={s.name} className="hover:bg-surface/40">
+                        <td className="p-3 font-mono text-accent font-semibold">{s.name}</td>
+                        <td className="p-3 font-mono text-text">{s.arabic}</td>
+                        <td className="p-3 text-muted">{s.meaning}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {activeTab === "aliases" && (
+              <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto max-h-[500px] overflow-y-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-surface-2 border-b border-border text-muted sticky top-0">
+                    <tr>
+                      <th className="p-3 text-start">{tx("الكلمة العربية", "Arabic Token")}</th>
+                      <th className="p-3 text-start">{tx("المكافئ الإنجليزي", "English Token")}</th>
+                      <th className="p-3 text-start">{tx("النوع", "Kind")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/50">
+                    {filteredAliases.map((a, i) => (
+                      <tr key={`${a.arabic}-${i}`} className="hover:bg-surface/40">
+                        <td className="p-3 font-mono text-text font-semibold">{a.arabic}</td>
+                        <td className="p-3 font-mono text-accent">{a.english}</td>
+                        <td className="p-3 text-muted font-mono text-[11px]">{a.type}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-text">
             {tx("مقارنة بيئات التشغيل (MersadScript مقابل Pro JS)", "Runtime Compatibility Matrix (MersadScript vs. Pro JS)")}
           </h2>
-          <div className="rounded-xl border border-border bg-surface-2/60 overflow-hidden">
+          <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-surface-2 border-b border-border text-muted">
                 <tr>

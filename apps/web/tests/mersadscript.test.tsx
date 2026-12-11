@@ -760,4 +760,44 @@ draw s name "S" color sky
     const mixedRes = evaluate(parse(mixed), bars.slice(0, 5), {});
     expect(mixedRes.series[0].values[0]).toBe(12);
   });
+
+  it("computes extended StrategyReport analytics and ships clean catalog JSON assets", () => {
+    const bars: Candle[] = Array.from({ length: 40 }, (_, i) => ({
+      time: 1_733_000_000_000 + i * 3_600_000,
+      open: 100 + (i % 6) * 2,
+      high: 105 + (i % 6) * 2,
+      low: 98 + (i % 6) * 2,
+      close: 101 + (i % 5) * 3,
+      volume: 500,
+    }));
+    const stratSrc = `expert "Metrics Parity" overlay
+option capital 10000
+option fee 0.1
+option size 50
+if bar % 6 == 0 then
+  buy
+end
+if bar % 6 == 3 then
+  sell
+end`;
+    const res = evaluate(parse(stratSrc), bars, {});
+    const st = res.strategy!;
+    expect(st).toBeDefined();
+    expect(st.totalTrades).toBeGreaterThanOrEqual(2);
+    expect(st.totalFees).toBeGreaterThan(0);
+    expect(typeof st.sharpeRatio).toBe("number");
+    expect(typeof st.expectancy).toBe("number");
+    expect(typeof st.avgWin).toBe("number");
+    expect(typeof st.avgLoss).toBe("number");
+    expect(st.longTrades).toBeGreaterThanOrEqual(1);
+    expect(st.shortTrades).toBeGreaterThanOrEqual(1);
+
+    const catDir = path.resolve(__dirname, "../public/catalog");
+    const studies = JSON.parse(fs.readFileSync(path.join(catDir, "studies.json"), "utf8"));
+    const examples = JSON.parse(fs.readFileSync(path.join(catDir, "examples.json"), "utf8"));
+    const docs = JSON.parse(fs.readFileSync(path.join(catDir, "docs.json"), "utf8"));
+    expect(studies.studies.length).toBeGreaterThanOrEqual(40);
+    expect(examples.examples.length).toBeGreaterThanOrEqual(58);
+    expect(docs.functions.length).toBeGreaterThanOrEqual(100);
+  });
 });

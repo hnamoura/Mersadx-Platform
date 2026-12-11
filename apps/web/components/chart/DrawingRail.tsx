@@ -3,6 +3,8 @@
 import * as React from "react";
 import { useChartStore, type DrawingTool } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { useToast } from "@/lib/toast";
+import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { DRAWING_CATEGORIES } from "@/lib/drawing-catalog";
 import {
   Crosshair,
@@ -67,7 +69,51 @@ export const DrawingRail: React.FC = () => {
     customScripts,
     activeScriptToolId,
     setActiveScriptToolId,
+    addCustomScriptToChart,
   } = useChartStore();
+  const { tx } = useLocale();
+  const { add: addToast } = useToast();
+  const MERSAD_TOOL_PRESETS = React.useMemo(
+    () => [
+      {
+        id: "preset-impulse-fib",
+        title: tx("أداة فيبوناتشي بنقطتين", "2-Pt Impulse Fib Tool"),
+        source: `tool "Impulse Fib 2-Pt" overlay
+input a = point "Swing Start"
+input b = point "Swing End"
+let col = input color "Color" = sky
+if a > 0 and b > 0 then
+  new_line(a_bar, a_price, b_bar, b_price, col, 2, "solid", "none")
+  let mid = (a_price + b_price) / 2
+  let g618 = b_price - (b_price - a_price) * 0.618
+  hline(mid, "50% Mid", gold, "dashed", 1, a_bar)
+  hline(g618, "61.8%", mint, "dashed", 1, a_bar)
+end`,
+      },
+      {
+        id: "preset-zone-box",
+        title: tx("صندوق سيولة العرض/الطلب", "Liquidity Box Projection"),
+        source: `tool "Liquidity Zone Box" overlay
+input a = point "Zone Start"
+input b = point "Zone End"
+let col = input color "Box Color" = mint
+if a > 0 and b > 0 then
+  new_box(a_bar, a_price, b_bar + 12, b_price, col, fade(col, 0.16))
+  new_label(b_bar, max(a_price, b_price), "Zone", col, "above", white, "small")
+end`,
+      },
+      {
+        id: "preset-auto-sr",
+        title: tx("حزمة دعوم ومقاومات تلقائية", "Auto S/R Channels (0-Pt)"),
+        source: `tool "Auto Pivot S/R" overlay
+let hi = highest(high, 30)
+let lo = lowest(low, 30)
+draw hi name "30-Bar High" color rose width 1 style dashed
+draw lo name "30-Bar Low" color mint width 1 style dashed`,
+      },
+    ],
+    [tx]
+  );
   const toolScripts = React.useMemo(
     () =>
       customScripts.filter(
@@ -75,7 +121,6 @@ export const DrawingRail: React.FC = () => {
       ),
     [customScripts]
   );
-  const { tx } = useLocale();
   const [openCategoryId, setOpenCategoryId] = React.useState<string | null>(null);
   const [activeToolPerCat, setActiveToolPerCat] = React.useState<Record<string, DrawingTool>>({
     lines: "trendline",
@@ -209,38 +254,36 @@ export const DrawingRail: React.FC = () => {
           );
         })}
 
-        {toolScripts.length > 0 && (
-          <div className="relative flex items-center justify-center w-full pt-1 border-t border-border/50">
-            <button
-              type="button"
-              className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
-                activeScriptToolId || openCategoryId === "__script_tools__"
-                  ? "bg-amber-500 text-white border-amber-500 shadow-sm"
-                  : "border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
-              }`}
-              onClick={() =>
-                setOpenCategoryId((prev) => (prev === "__script_tools__" ? null : "__script_tools__"))
-              }
-              title={tx("أدوات السكربت التفاعلية", "Interactive Script Tools")}
-              aria-label={tx("أدوات السكربت", "Script tools")}
-            >
-              <Wand2 className="w-4 h-4" />
-              <ChevronRight className="w-2.5 h-2.5 absolute bottom-0.5 end-0.5 opacity-80 rtl:rotate-180" />
-            </button>
-          </div>
-        )}
+        <div className="relative flex items-center justify-center w-full pt-1 border-t border-border/50">
+          <button
+            type="button"
+            className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+              activeScriptToolId || openCategoryId === "__script_tools__"
+                ? "bg-amber-500 text-white border-amber-500 shadow-sm"
+                : "border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+            }`}
+            onClick={() =>
+              setOpenCategoryId((prev) => (prev === "__script_tools__" ? null : "__script_tools__"))
+            }
+            title={tx("أدوات مرصاد التفاعلية", "Mersad Tools & Presets")}
+            aria-label={tx("أدوات مرصاد", "Mersad Tools")}
+          >
+            <Wand2 className="w-4 h-4" />
+            <ChevronRight className="w-2.5 h-2.5 absolute bottom-0.5 end-0.5 opacity-80 rtl:rotate-180" />
+          </button>
+        </div>
       </div>
 
-      {/* Interactive Custom Script Tools Flyout */}
-      {openCategoryId === "__script_tools__" && toolScripts.length > 0 && (
+      {/* Mersad Tools Flyout */}
+      {openCategoryId === "__script_tools__" && (
         <div
           className="absolute top-2 start-full ms-1.5 z-50 w-64 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
           role="menu"
-          aria-label={tx("أدوات السكربت", "Script tools")}
+          aria-label={tx("أدوات مرصاد", "Mersad Tools")}
         >
           <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
-            <span className="font-semibold text-amber-400">{tx("أدوات السكربت التفاعلية", "Interactive Script Tools")}</span>
-            <span className="text-[11px] font-mono text-muted">{toolScripts.length}</span>
+            <span className="font-semibold text-amber-400">{tx("أدوات مرصاد التفاعلية", "Mersad Tools")}</span>
+            <span className="text-[11px] font-mono text-muted">{toolScripts.length + MERSAD_TOOL_PRESETS.length}</span>
           </div>
           <div className="max-h-72 overflow-y-auto space-y-1">
             {toolScripts.map((scr) => {
@@ -251,6 +294,17 @@ export const DrawingRail: React.FC = () => {
                   key={scr.id}
                   type="button"
                   onClick={() => {
+                    if (ptCount === 0) {
+                      setActiveScriptToolId(null);
+                      setOpenCategoryId(null);
+                      addToast({
+                        title: scr.title,
+                        description: tx("تم تطبيق أداة 0-نقطة تلقائياً بدون نقر يدوي.", "Auto-rendered 0-point tool directly on chart."),
+                        type: "info",
+                        duration: 2500,
+                      });
+                      return;
+                    }
                     setActiveScriptToolId(isActive ? null : scr.id);
                     setOpenCategoryId(null);
                   }}
@@ -262,13 +316,60 @@ export const DrawingRail: React.FC = () => {
                 >
                   <span className="font-medium truncate">{scr.title}</span>
                   <span className="text-[10px] font-mono text-muted shrink-0 ms-2">
-                    {isActive
-                      ? tx("جاري التحديد…", "Picking…")
-                      : `${ptCount} ${tx("نقاط", "pts")}`}
+                    {ptCount === 0
+                      ? tx("تلقائي", "Auto")
+                      : isActive
+                        ? tx("جاري التحديد…", "Picking…")
+                        : `${ptCount} ${tx("نقاط", "pts")}`}
                   </span>
                 </button>
               );
             })}
+            <div className="px-2 pt-1 text-[10px] font-semibold uppercase text-muted">
+              {tx("قوالب جاهزة", "Quick Presets")}
+            </div>
+            {MERSAD_TOOL_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => {
+                  const inputDefs = parseScriptInputDefs("mersadscript", preset.source);
+                  const inputs = resolveScriptInputValues(inputDefs, {});
+                  const ptCount = inputDefs.filter((d) => d.kind === "point").length;
+                  const existing = customScripts.find((s) => s.title === preset.title);
+                  if (existing) {
+                    if (ptCount > 0) setActiveScriptToolId(existing.id);
+                    setOpenCategoryId(null);
+                    return;
+                  }
+                  const newId = addCustomScriptToChart({
+                    title: preset.title,
+                    overlay: true,
+                    scriptKind: "tool",
+                    source: preset.source,
+                    language: "mersadscript",
+                    inputs,
+                    inputDefs,
+                    result: { series: [], markers: [], alerts: [] },
+                  });
+                  if (ptCount > 0 && newId) {
+                    setActiveScriptToolId(newId);
+                  } else {
+                    addToast({
+                      title: preset.title,
+                      description: tx("تم تشغيل الأداة التلقائية على الشارت.", "Auto-tool added directly to chart."),
+                      type: "success",
+                      duration: 2500,
+                    });
+                  }
+                  setOpenCategoryId(null);
+                }}
+                className="w-full flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-surface-2 text-text text-start transition-colors"
+              >
+                <span className="font-medium truncate">{preset.title}</span>
+                <span className="text-[10px] font-mono text-accent shrink-0 ms-2">+ {tx("تفعيل", "Use")}</span>
+              </button>
+            ))}
           </div>
         </div>
       )}

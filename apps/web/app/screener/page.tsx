@@ -23,6 +23,7 @@ import {
 } from "@mersadx/shared";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
 import { MobileNav } from "@/components/layout/MobileNav";
+import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
 import { ArrowRight, TrendingUp, TrendingDown, Bell, Search, Sun, Moon } from "lucide-react";
 
 const VOL_FILTERS = [
@@ -92,6 +93,12 @@ export default function ScreenerPage() {
   const [queryText, setQueryText] = React.useState("");
   const [lastUpdatedAt, setLastUpdatedAt] = React.useState<number>(Date.now());
   const [secsAgo, setSecsAgo] = React.useState(0);
+  const [page, setPage] = React.useState(0);
+  const PAGE_SIZE = 25;
+
+  React.useEffect(() => {
+    setPage(0);
+  }, [activeClass, minVolStr, filter, sector, queryText, sort, order]);
 
   const isCrypto = activeClass === "crypto";
   const quotesQuery = useQuery({
@@ -259,6 +266,7 @@ export default function ScreenerPage() {
           >
             {locale === "ar" ? "EN" : "AR"}
           </button>
+          <AccountHeaderButton />
         </div>
       </header>
 
@@ -517,7 +525,7 @@ export default function ScreenerPage() {
                 </tr>
               </thead>
               <tbody className="text-sm divide-y divide-border">
-                {data.slice(0, 200).map((t) => {
+                {data.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((t) => {
                   const up = t.priceChangePercent >= 0;
                   const volStr = isCrypto
                     ? formatCompactUsd(t.quoteVolume)
@@ -621,15 +629,40 @@ export default function ScreenerPage() {
               </tbody>
             </table>
           </div>
-          <div className="px-3 py-2 text-[11px] text-muted border-t border-border flex items-center justify-between gap-2">
+          <div className="px-3 py-2 text-[11px] text-muted border-t border-border flex flex-wrap items-center justify-between gap-2">
             <span>
               {isCrypto
                 ? tx("بيانات مباشرة من Binance Vision لأزواج USDT · للأغراض التعليمية فقط.", "Live Binance Vision USDT spot data · For information & learning only.")
                 : tx("بيانات الأسواق العالمية عبر Yahoo Finance (متأخرة) · للأغراض التعليمية فقط.", "Global market quotes from Yahoo Finance (delayed) · For information & learning only.")}
             </span>
-            <span className="font-mono shrink-0" dir="ltr">
-              {data.length} {tx("زوج", "pairs")}
-            </span>
+            <div className="flex items-center gap-2">
+              {data.length > PAGE_SIZE && (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={page <= 0}
+                    onClick={() => setPage((p) => Math.max(0, p - 1))}
+                    className="px-2 py-0.5 rounded border border-border bg-surface hover:border-accent disabled:opacity-40"
+                  >
+                    {tx("السابق", "Prev")}
+                  </button>
+                  <span className="font-mono">
+                    {page + 1}/{Math.ceil(data.length / PAGE_SIZE)}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={(page + 1) * PAGE_SIZE >= data.length}
+                    onClick={() => setPage((p) => p + 1)}
+                    className="px-2 py-0.5 rounded border border-border bg-surface hover:border-accent disabled:opacity-40"
+                  >
+                    {tx("التالي", "Next")}
+                  </button>
+                </div>
+              )}
+              <span className="font-mono shrink-0" dir="ltr">
+                {data.length} {tx("زوج", "pairs")}
+              </span>
+            </div>
           </div>
         </main>
       </div>

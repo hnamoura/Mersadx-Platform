@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 
-from main import app, verify_supabase_jwt, get_llm_provider, GroqProvider
+from main import app, verify_supabase_jwt, require_active_user, get_llm_provider, GroqProvider
 import market
 
 # ── Fixtures ────────────────────────────────────────────────────────────────
@@ -15,15 +15,17 @@ import market
 @pytest.fixture
 def auth_token():
     """Mock valid Supabase JWT payload."""
-    return {"sub": "test-user-123", "email": "test@example.com"}
+    return {"sub": "test-user-123", "email": "test@example.com", "role": "authenticated", "aud": "authenticated"}
 
 
 @pytest.fixture
 def auth_override(auth_token):
-    """Override the Supabase JWT dependency for protected routes."""
+    """Override the Supabase JWT & active-user dependencies for protected routes."""
     app.dependency_overrides[verify_supabase_jwt] = lambda: auth_token
+    app.dependency_overrides[require_active_user] = lambda: auth_token
     yield auth_token
     app.dependency_overrides.pop(verify_supabase_jwt, None)
+    app.dependency_overrides.pop(require_active_user, None)
 
 
 @pytest.fixture
@@ -388,44 +390,77 @@ def admin_data(monkeypatch):
     """Patch the service-role Supabase helpers used by the admin router."""
     import admin
 
+    u1_id = "11111111-1111-4111-8111-111111111111"
+    u2_id = "22222222-2222-4222-8222-222222222222"
+    s1_id = "33333333-3333-4333-8333-333333333333"
+    all_profiles = [
+        {
+            "id": u1_id,
+            "display_name": "Admin",
+            "email": "admin@mersadx.com",
+            "plan_tier": "pro",
+            "role": "admin",
+            "status": "active",
+            "ai_daily_used": 3,
+            "created_at": "2026-01-01T00:00:00Z",
+        },
+        {
+            "id": u2_id,
+            "display_name": "Trader Two",
+            "email": "u2@mersadx.com",
+            "plan_tier": "free",
+            "role": "user",
+            "status": "active",
+            "ai_daily_used": 0,
+            "created_at": "2026-01-02T00:00:00Z",
+        },
+    ]
+
     async def _fake_get(path, params=None, prefer=None):
+        p = params or {}
         if path.startswith("profiles"):
-            if params and params.get("select", "").startswith("id,display_name"):
-                return (
-                    [
-                        {
-                            "id": "u1",
-                            "display_name": "Admin",
-                            "plan_tier": "pro",
-                            "role": "admin",
-                            "ai_daily_used": 3,
-                            "created_at": "2026-01-01T00:00:00Z",
-                        }
-                    ],
-                    1,
-                )
-            return (
-                [
-                    {"id": "u1", "plan_tier": "pro"},
-                    {"id": "u2", "plan_tier": "free"},
-                ],
-                2,
-            )
+            rows = list(all_profiles)
+            if p.get("id", "").startswith("eq."):
+                tid = p["id"][3:]
+                rows = [r for r in rows if r["id"] == tid]
+            if p.get("plan_tier", "").startswith("eq."):
+                tier = p["plan_tier"][3:]
+                rows = [r for r in rows if r["plan_tier"] == tier]
+            if p.get("status", "").startswith("eq."):
+                st = p["status"][3:]
+                rows = [r for r in rows if r["status"] == st]
+            elif p.get("status", "").startswith("in."):
+                rows = []
+            if p.get("role", "").startswith("eq."):
+                rl = p["role"][3:]
+                rows = [r for r in rows if r["role"] == rl]
+            if p.get("or") and "adm" in p["or"]:
+                rows = [r for r in rows if "adm" in r["display_name"].lower()]
+            return rows, len(rows)
         if path.startswith("ai_analyses"):
             return ([{"id": "a1"}], 1)
         if path.startswith("scripts"):
-            return ([{"id": "s1", "title": "EMA"}], 1)
+            if p.get("moderation_status"):
+                return ([], 0)
+            return ([{"id": s1_id, "title": "EMA"}], 1)
         return ([], 0)
 
+    async def _fake_post(path, payload, prefer="return=representation"):
+        return [payload] if isinstance(payload, dict) else payload
+
     async def _fake_patch(path, payload):
-        return None
+        return [{"id": path.split("eq.")[-1], **payload}]
 
     async def _fake_delete(path):
-        return None
+        return [{"id": path.split("eq.")[-1]}]
 
     monkeypatch.setattr(admin, "_admin_get", _fake_get)
+    monkeypatch.setattr(admin, "_admin_post", _fake_post)
     monkeypatch.setattr(admin, "_admin_patch", _fake_patch)
     monkeypatch.setattr(admin, "_admin_delete", _fake_delete)
+    admin._U1_ID = u1_id
+    admin._U2_ID = u2_id
+    admin._S1_ID = s1_id
     return admin
 
 
@@ -481,22 +516,22 @@ async def test_admin_stats_as_admin(admin_data):
 
 @pytest.mark.asyncio
 async def test_admin_users_and_update(admin_data):
-    app.dependency_overrides[admin_data.require_admin] = lambda: {"sub": "admin-1"}
+    app.dependency_overrides[admin_data.require_admin] = lambda: {"sub": admin_data._U1_ID}
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             users = await client.get("/api/v1/admin/users?search=adm")
             assert users.status_code == 200
-            assert users.json()["users"][0]["id"] == "u1"
+            assert users.json()["users"][0]["id"] == admin_data._U1_ID
 
             patch = await client.patch(
-                "/api/v1/admin/users/u2",
+                f"/api/v1/admin/users/{admin_data._U2_ID}",
                 json={"plan_tier": "premium", "reset_ai_quota": True},
             )
             assert patch.status_code == 200
             assert patch.json()["ok"] is True
 
             bad = await client.patch(
-                "/api/v1/admin/users/u2", json={"plan_tier": "gold"}
+                f"/api/v1/admin/users/{admin_data._U2_ID}", json={"plan_tier": "gold"}
             )
             assert bad.status_code == 400
     finally:
@@ -505,14 +540,14 @@ async def test_admin_users_and_update(admin_data):
 
 @pytest.mark.asyncio
 async def test_admin_scripts_moderation(admin_data):
-    app.dependency_overrides[admin_data.require_admin] = lambda: {"sub": "admin-1"}
+    app.dependency_overrides[admin_data.require_admin] = lambda: {"sub": admin_data._U1_ID}
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             listing = await client.get("/api/v1/admin/scripts")
             assert listing.status_code == 200
-            assert listing.json()["scripts"][0]["id"] == "s1"
+            assert listing.json()["scripts"][0]["id"] == admin_data._S1_ID
 
-            deleted = await client.delete("/api/v1/admin/scripts/s1")
+            deleted = await client.delete(f"/api/v1/admin/scripts/{admin_data._S1_ID}")
             assert deleted.status_code == 200
             assert deleted.json()["ok"] is True
     finally:
@@ -527,7 +562,15 @@ def test_verify_jwt_es256(monkeypatch):
     from cryptography.hazmat.primitives.asymmetric import ec
 
     key = ec.generate_private_key(ec.SECP256R1())
-    token = pyjwt.encode({"sub": "u-es256"}, key, algorithm="ES256")
+    token = pyjwt.encode(
+        {
+            "sub": "11111111-1111-4111-8111-111111111111",
+            "role": "authenticated",
+            "aud": "authenticated",
+        },
+        key,
+        algorithm="ES256",
+    )
 
     class _FakeKey:
         pass
@@ -541,7 +584,7 @@ def test_verify_jwt_es256(monkeypatch):
 
     monkeypatch.setattr(main, "_jwks_client", _FakeClient())
     payload = main.verify_supabase_jwt(f"Bearer {token}")
-    assert payload["sub"] == "u-es256"
+    assert payload["sub"] == "11111111-1111-4111-8111-111111111111"
 
 
 def test_verify_jwt_hs256_fallback(monkeypatch):
@@ -549,10 +592,19 @@ def test_verify_jwt_hs256_fallback(monkeypatch):
     import jwt as pyjwt
 
     monkeypatch.setattr(main, "_jwks_client", None)
-    monkeypatch.setattr(main, "SUPABASE_JWT_SECRET", "top-secret")
-    token = pyjwt.encode({"sub": "u-hs"}, "top-secret", algorithm="HS256")
+    secret = "top-secret-hmac-key-at-least-32-bytes!"
+    monkeypatch.setattr(main, "SUPABASE_JWT_SECRET", secret)
+    token = pyjwt.encode(
+        {
+            "sub": "22222222-2222-4222-8222-222222222222",
+            "role": "authenticated",
+            "aud": "authenticated",
+        },
+        secret,
+        algorithm="HS256",
+    )
     payload = main.verify_supabase_jwt(f"Bearer {token}")
-    assert payload["sub"] == "u-hs"
+    assert payload["sub"] == "22222222-2222-4222-8222-222222222222"
 
 
 def test_verify_jwt_rejects_garbage():
@@ -965,21 +1017,29 @@ async def test_support_ticket_endpoint_and_admin_tickets_tab(monkeypatch):
 
     captured_params = {}
 
+    t1_id = "44444444-4444-4444-8444-444444444444"
+    u2_id = "22222222-2222-4222-8222-222222222222"
+
     async def _fake_admin_get(path, params=None, prefer=None):
         captured_params["path"] = path
         captured_params["params"] = params or {}
         if path == "support_tickets":
-            return ([{"id": "t1", "user_id": "u2", "category": "plan_upgrade", "subject": "Pro", "message": "Pls", "status": "open", "created_at": "2026-01-01"}], 1)
+            return ([{"id": t1_id, "user_id": u2_id, "category": "plan_upgrade", "subject": "Pro", "message": "Pls", "status": "open", "created_at": "2026-01-01"}], 1)
         return ([], 0)
 
     patched = []
 
     async def _fake_admin_patch(path, payload):
         patched.append((path, payload))
+        return [{"id": t1_id, **payload}]
+
+    async def _fake_admin_post(path, payload, prefer="return=representation"):
+        return [payload] if isinstance(payload, dict) else payload
 
     monkeypatch.setattr(admin_mod, "_admin_get", _fake_admin_get)
     monkeypatch.setattr(admin_mod, "_admin_patch", _fake_admin_patch)
-    app.dependency_overrides[admin_mod.require_admin] = lambda: {"sub": "admin-1"}
+    monkeypatch.setattr(admin_mod, "_admin_post", _fake_admin_post)
+    app.dependency_overrides[admin_mod.require_admin] = lambda: {"sub": "11111111-1111-4111-8111-111111111111"}
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
             r_search = await client.get("/api/v1/admin/users?search=hamed")
@@ -988,14 +1048,14 @@ async def test_support_ticket_endpoint_and_admin_tickets_tab(monkeypatch):
 
             r_tkt = await client.get("/api/v1/admin/tickets")
             assert r_tkt.status_code == 200
-            assert r_tkt.json()["tickets"][0]["id"] == "t1"
+            assert r_tkt.json()["tickets"][0]["id"] == t1_id
 
             r_upg = await client.patch(
-                "/api/v1/admin/tickets/t1",
+                f"/api/v1/admin/tickets/{t1_id}",
                 json={"grant_plan_tier": "pro"},
             )
             assert r_upg.status_code == 200
-            assert ("profiles?id=eq.u2", {"plan_tier": "pro", "updated_at": patched[0][1]["updated_at"]}) in patched
+            assert (f"profiles?id=eq.{u2_id}", {"plan_tier": "pro", "updated_at": patched[0][1]["updated_at"]}) in patched
     finally:
         app.dependency_overrides.pop(admin_mod.require_admin, None)
 
@@ -1129,9 +1189,12 @@ async def test_health_metrics_alerts_worker_and_script_tool_parity(monkeypatch):
     import alerts_worker
     from script_runner import execute_mersadscript
 
-    # 1. /health-metrics endpoint exposes request/error metrics
+    # 1. /health-metrics endpoint denies anonymous requests and exposes metrics to admin/cron
+    monkeypatch.setenv("CRON_SECRET", "top-cron-secret")
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-        hm = await client.get("/health-metrics")
+        hm_anon = await client.get("/health-metrics")
+        assert hm_anon.status_code == 401
+        hm = await client.get("/health-metrics", headers={"X-Cron-Secret": "top-cron-secret"})
     assert hm.status_code == 200
     hm_data = hm.json()
     assert hm_data["status"] == "ok"
@@ -1619,7 +1682,8 @@ async def test_migrator_baselines_legacy_and_runs_pending_sql(monkeypatch):
     assert mig_dir is not None
     res1 = await migrator.apply_pending_migrations(mig_dir, exec_fn=_fake_exec)
     assert res1["ok"] is True
-    assert "20261212000009_sync_and_alerts_fixes.sql" in res1["applied"]
+    assert "20261213000010_access_admin_and_platform_control.sql" in res1["applied"]
+    assert "20261212000009_sync_and_alerts_fixes.sql" in res1["baselined"]
     assert "20261201000001_init.sql" in res1["baselined"]
 
     # Second run is a clean idempotent no-op
@@ -1791,7 +1855,7 @@ async def test_migrator_baseline_000006_and_atomic_tx(monkeypatch):
             return [{"ok": True}]
         return []
 
-    # Trigger _run_via_management_api behavior from env vars when exec_fn is omitted
+    # Trigger management API mode from env vars when exec_fn is omitted
     monkeypatch.setenv("SUPABASE_ACCESS_TOKEN", "pat-123")
     monkeypatch.setenv("SUPABASE_URL", "https://refdemo.supabase.co")
     monkeypatch.delenv("SUPABASE_DB_URL", raising=False)
@@ -2239,6 +2303,388 @@ def test_complete_ai_spec_and_skill_zip_examples():
             src = zf.read(ex_name).decode("utf-8")
             out = execute_mersadscript(src, bars, {}, other_candles=others)
             assert isinstance(out, dict)
+
+
+@pytest.mark.asyncio
+async def test_site_config_public_intro_and_private_market_gate(monkeypatch):
+    import main
+    import auth_core
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_SERVICE_ROLE_KEY", "srv-secret")
+
+    async def _fake_site_config(*_a, **_kw):
+        return {
+            "require_auth_for_app": True,
+            "allow_guest_demo": False,
+            "require_invite_code": False,
+            "approval_required_on_signup": False,
+            "maintenance_mode": False,
+            "maintenance_message_ar": "",
+            "maintenance_message_en": "",
+            "announcement_enabled": False,
+            "announcement_text_ar": "",
+            "announcement_text_en": "",
+            "feature_flags_json": {"ai": True, "store": True, "challenges": True, "live": True},
+        }
+
+    async def _fake_ohlcv(symbol, interval="1h", asset_class=None, end_time=None):
+        return {
+            "symbol": symbol,
+            "interval": interval,
+            "source": "MockPreview",
+            "candles": [
+                {"timestamp": 1733000000000, "open": 95000.0, "high": 95500.0, "low": 94800.0, "close": 95400.0, "volume": 100.0},
+                {"timestamp": 1733003600000, "open": 95400.0, "high": 96200.0, "low": 95100.0, "close": 96100.0, "volume": 140.0},
+            ],
+        }
+
+    async def _fake_indices(interval="1d", limit=300, end_time=None):
+        return {
+            sym: {
+                "symbol": sym,
+                "candles": [
+                    {"timestamp": 1732913600000, "open": 55.0, "high": 56.0, "low": 54.0, "close": 55.0, "volume": 0},
+                    {"timestamp": 1733000000000, "open": 55.0, "high": 56.5, "low": 54.8, "close": 56.2, "volume": 0},
+                ],
+            }
+            for sym in ("BTC.D", "ETH.D", "USDT.D", "TOTAL", "TOTAL2", "TOTAL3", "OTHERS", "OTHERS.D")
+        }
+
+    monkeypatch.setattr(auth_core, "get_site_config", _fake_site_config)
+    monkeypatch.setattr(market, "get_site_config", _fake_site_config)
+    monkeypatch.setattr(main, "get_site_config", _fake_site_config)
+    monkeypatch.setattr(market, "fetch_ohlcv", _fake_ohlcv)
+    monkeypatch.setattr(market, "_compute_all_crypto_indices_ohlcv", _fake_indices)
+    market._cache.clear()
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        cfg_res = await client.get("/api/v1/site-config")
+        intro_res = await client.get("/api/v1/market/intro-preview?symbol=BTCUSDT")
+        blocked_ohlcv = await client.get("/api/v1/market/ohlcv?symbol=BTCUSDT&interval=1h&asset_class=crypto")
+        blocked_metrics = await client.get("/health-metrics")
+
+    assert cfg_res.status_code == 200
+    assert cfg_res.json()["require_auth_for_app"] is True
+    assert intro_res.status_code == 200
+    assert len(intro_res.json()["candles"]) == 2
+    assert len(intro_res.json()["strip"]) >= 2
+    assert blocked_ohlcv.status_code == 401
+    assert blocked_metrics.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_admin_endpoints_rbac_404_and_cache_invalidation(monkeypatch):
+    import admin
+    import auth_core
+
+    monkeypatch.setattr(admin, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(admin, "SUPABASE_SERVICE_ROLE_KEY", "srv-secret")
+
+    regular_user = {
+        "sub": "11111111-1111-4111-8111-111111111111",
+        "email": "user@example.com",
+        "_profile": {"id": "11111111-1111-4111-8111-111111111111", "role": "user", "status": "active"},
+    }
+    admin_user = {
+        "sub": "22222222-2222-4222-8222-222222222222",
+        "email": "admin@example.com",
+        "_profile": {"id": "22222222-2222-4222-8222-222222222222", "role": "admin", "status": "active"},
+    }
+
+    auth_core.invalidate_user_status_cache(regular_user["sub"])
+    auth_core._USER_STATUS_CACHE[regular_user["sub"]] = (9999999999.0, {"id": regular_user["sub"], "status": "active"})
+    auth_core.invalidate_user_status_cache(regular_user["sub"])
+    assert regular_user["sub"] not in auth_core._USER_STATUS_CACHE
+
+    class _Resp:
+        def __init__(self, status_code, data=None):
+            self.status_code = status_code
+            self._data = data
+
+        def json(self):
+            return self._data
+
+    class _EmptyPatchClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def patch(self, url, headers=None, params=None, json=None):
+            return _Resp(200, [])
+
+        async def post(self, url, headers=None, json=None):
+            return _Resp(201, [json])
+
+    monkeypatch.setattr(admin.httpx, "AsyncClient", _EmptyPatchClient)
+
+    async def _regular_profile(uid: str, access_token=None):
+        return regular_user["_profile"]
+
+    monkeypatch.setattr(admin, "verify_supabase_jwt", lambda auth: {"sub": regular_user["sub"], "email": regular_user["email"]})
+    monkeypatch.setattr(admin, "fetch_profile", _regular_profile)
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_forbidden = await client.get("/api/v1/admin/stats", headers={"Authorization": "Bearer fake-token"})
+        assert r_forbidden.status_code == 403
+
+        app.dependency_overrides[admin.require_admin] = lambda: admin_user
+        app.dependency_overrides[require_active_user] = lambda: admin_user
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_self = await client.patch(
+                f"/api/v1/admin/users/{admin_user['sub']}",
+                json={"status": "banned"},
+            )
+            r_not_found = await client.patch(
+                f"/api/v1/admin/users/{regular_user['sub']}",
+                json={"plan_tier": "pro"},
+            )
+        assert r_self.status_code == 400
+        assert r_not_found.status_code == 404
+    finally:
+        app.dependency_overrides.pop(admin.require_admin, None)
+        app.dependency_overrides.pop(require_active_user, None)
+
+
+@pytest.mark.asyncio
+async def test_predictions_verify_and_challenge_endpoints(monkeypatch):
+    import main
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_SERVICE_ROLE_KEY", "srv-secret")
+
+    user_uid = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    pred_uuid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    run_uuid = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    user_claims = {
+        "sub": user_uid,
+        "email": "trader@example.com",
+        "_profile": {"id": user_uid, "role": "user", "status": "active"},
+    }
+    bars = [
+        {"timestamp": 1733000000000 + i * 3600_000, "open": 100.0 + i, "high": 106.0 + i, "low": 98.0 + i, "close": 105.0 + i, "volume": 500.0}
+        for i in range(80)
+    ]
+
+    async def _fake_ohlcv(symbol, interval, asset_class=None, end_time=None):
+        return {"symbol": symbol, "interval": interval, "candles": bars}
+
+    monkeypatch.setattr(main, "market_fetch_ohlcv", _fake_ohlcv)
+
+    stored_run = None
+
+    class _Resp:
+        def __init__(self, status_code, data=None):
+            self.status_code = status_code
+            self._data = data
+
+        def json(self):
+            return self._data
+
+    class _Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            if url.endswith("/analyst_predictions"):
+                return _Resp(200, [{
+                    "id": pred_uuid,
+                    "user_id": user_uid,
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "direction": "long",
+                    "entry_price": 100.0,
+                    "stop_price": 90.0,
+                    "target_price": 115.0,
+                    "status": "open",
+                    "created_at": "2024-12-01T00:00:00Z",
+                }])
+            if url.endswith("/challenge_scores"):
+                return _Resp(200, [{"user_id": user_uid, "rating": 1200, "wins": 0, "losses": 0, "streak": 0}])
+            if url.endswith("/challenge_runs"):
+                return _Resp(200, [stored_run] if stored_run else [])
+            return _Resp(200, [])
+
+        async def post(self, url, headers=None, params=None, json=None):
+            nonlocal stored_run
+            if url.endswith("/challenge_scores"):
+                return _Resp(201, [json])
+            if url.endswith("/challenge_runs"):
+                row = {"id": run_uuid, **(json or {})}
+                stored_run = row
+                return _Resp(201, [row])
+            return _Resp(201, [json])
+
+        async def patch(self, url, headers=None, params=None, json=None):
+            nonlocal stored_run
+            if url.endswith("/analyst_predictions"):
+                return _Resp(200, [{"id": pred_uuid, "user_id": user_uid, **(json or {})}])
+            if url.endswith("/challenge_runs") and stored_run is not None:
+                stored_run = {**stored_run, **(json or {})}
+                return _Resp(200, [stored_run])
+            return _Resp(200, [])
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", _Client)
+    app.dependency_overrides[require_active_user] = lambda: user_claims
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            pv = await client.post(f"/api/v1/predictions/{pred_uuid}/verify", json={"action": "auto"})
+            pz = await client.post("/api/v1/challenges/puzzle-result", json={"symbol": "BTCUSDT", "timeframe": "4h", "start": 0, "guess": "up"})
+            fs = await client.post("/api/v1/challenges/funded", json={"symbol": "BTCUSDT", "timeframe": "1h"})
+            fa = await client.patch("/api/v1/challenges/funded", json={"run_id": run_uuid, "action": "next_bar", "risk_pct": 30})
+        assert pv.status_code == 200
+        assert pv.json()["resolved"] is True
+        assert pv.json()["prediction"]["status"] == "hit_target"
+        assert pz.status_code == 200
+        assert pz.json()["won"] is True
+        assert pz.json()["score"]["rating"] == 1218
+        assert fs.status_code == 200
+        assert len(fs.json()["run"]["visible_bars"]) == 41
+        assert fa.status_code == 200
+        assert len(fa.json()["run"]["visible_bars"]) == 42
+    finally:
+        app.dependency_overrides.pop(require_active_user, None)
+
+
+@pytest.mark.asyncio
+async def test_alerts_worker_channel_direction_cooldown_and_telemetry(monkeypatch):
+    import alerts_worker
+
+    candles = [
+        {"timestamp": 1733000000000 + i * 3600_000, "open": 100.0, "high": 105.0, "low": 98.0, "close": 100.0 + (i if i < 18 else 120 - i), "volume": 10.0}
+        for i in range(25)
+    ]
+    assert alerts_worker.evaluate_single_rule(
+        "channel_enter",
+        100.0,
+        [
+            {"close": 95.0, "high": 96.0, "low": 94.0, "open": 95.0},
+            {"close": 104.0, "high": 106.0, "low": 99.0, "open": 99.0},
+        ],
+        drawing_points=[{"value": 100.0}, {"value": 110.0}],
+    ) is True
+    assert alerts_worker.evaluate_single_rule(
+        "indicator_cross",
+        50.0,
+        candles,
+        indicator_cfg={"indicatorName": "SMA", "period": 3, "direction": "up"},
+    ) is False
+
+    posted_runs = []
+
+    class _Resp:
+        def __init__(self, status_code, data=None):
+            self.status_code = status_code
+            self._data = data
+
+        def json(self):
+            return self._data
+
+    class _Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            if url.endswith("/alerts"):
+                if params and params.get("offset") != "0":
+                    return _Resp(200, [])
+                return _Resp(200, [{
+                    "id": "al-wl-1",
+                    "user_id": "u-1",
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "condition_type": "price_above",
+                    "target_value": 100,
+                    "repeat": True,
+                    "watchlist_wide": True,
+                    "symbol_cooldowns_json": {"BTCUSDT": "2099-01-01T00:00:00Z"},
+                    "status": "active",
+                }])
+            if url.endswith("/user_preferences"):
+                return _Resp(200, [{"user_id": "u-1", "watchlists_json": [{"items": ["BTCUSDT", "ETHUSDT"]}]}])
+            if url.endswith("/profiles"):
+                return _Resp(200, [{"id": "u-1"}])
+            return _Resp(200, [])
+
+        async def patch(self, *a, **kw):
+            return _Resp(204, None)
+
+        async def post(self, url, headers=None, json=None):
+            if url.endswith("/worker_runs") and json:
+                posted_runs.append(json)
+            return _Resp(201, json)
+
+    async def _fake_bars(sym, tf="1h", limit=300):
+        return [{"timestamp": 1733000000000, "open": 95, "high": 115, "low": 94, "close": 110, "volume": 10}]
+
+    monkeypatch.setattr(alerts_worker, "fetch_symbol_candles", _fake_bars)
+    monkeypatch.setattr(alerts_worker.httpx, "AsyncClient", _Client)
+    res = await alerts_worker.run_due_alerts_cycle("https://mock.supabase.co", "srv", AsyncMock(return_value={"ok": True, "status": 200}))
+    # BTCUSDT is in cooldown until 2099, so only ETHUSDT triggers cleanly
+    assert res["triggered"] == 1
+    assert len(posted_runs) == 1
+    assert posted_runs[0]["job_name"] == "alerts_due_cycle"
+
+
+def test_script_runner_wilder_rsi_overflow_limits_and_strategy_metrics():
+    from script_runner import execute_mersadscript, _rsi
+
+    series_vals = [float(i) for i in range(1, 30)]
+    w_rsi = _rsi(series_vals, 14)
+    assert w_rsi[14] == pytest.approx(100.0, abs=1e-6)
+
+    bars = [
+        {"timestamp": 1733000000000 + i * 3600_000, "open": 100.0 + (i % 7), "high": 108.0 + (i % 7), "low": 98.0 + (i % 7), "close": 102.0 + (i % 5) * 2.0, "volume": 100.0}
+        for i in range(40)
+    ]
+    safe_ovf = execute_mersadscript(
+        'indicator "Overflow Guard" overlay\nlet a = pow(10, 5000)\nlet b = exp(9999)\ndraw nz(a, 1) + nz(b, 2) name "Safe" color sky',
+        bars[:5],
+        {},
+    )
+    assert safe_ovf["series"][0]["values"][0] == pytest.approx(3.0, abs=1e-6)
+
+    with pytest.raises(ValueError):
+        execute_mersadscript(f'indicator "TooLong" overlay\nlet s = "{"x" * 4500}"\ndraw close name "C" color sky', bars[:3], {})
+
+    strat = execute_mersadscript(
+        """expert "Extended Metrics" overlay
+option capital 10000
+option fee 0.1
+option size 50
+if bar % 6 == 0 then
+  buy
+end
+if bar % 6 == 3 then
+  sell
+end""",
+        bars,
+        {},
+    )
+    st = strat["strategy"]
+    assert st["totalTrades"] >= 2
+    assert st["totalFees"] > 0
+    for key in ("sharpeRatio", "expectancy", "avgWin", "avgLoss", "longTrades", "longWinRate", "shortTrades", "shortWinRate", "totalFees"):
+        assert key in st
+
 
 
 

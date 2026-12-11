@@ -118,34 +118,128 @@ export const IndicatorsModal: React.FC = () => {
     setLiveBtRunning(true);
     try {
       const bars = await loadCandlesForScript(symbol, timeframe, 300);
-      if (bars.length < 30) return;
-      const p = Number(
-        activeInstance(ind.id)?.params?.[ind.params[0]?.key ?? "period"] ??
-          ind.params[0]?.default ??
-          14
-      );
-      const len = Math.max(2, Math.round(Number.isFinite(p) ? p : 14));
+      if (bars.length < 35) return;
+      const instParams = activeInstance(ind.id)?.params ?? {};
+      const firstParam = Number(instParams[ind.params[0]?.key ?? "period"] ?? ind.params[0]?.default ?? 14);
+      const len = Math.max(2, Math.round(Number.isFinite(firstParam) ? firstParam : 14));
+      const closes = bars.map((b) => b.close);
+      const family = ind.id.toLowerCase();
+
+      const sma = (arr: number[], period: number) =>
+        arr.map((_, i) => {
+          if (i < period - 1) return null;
+          let sum = 0;
+          for (let j = 0; j < period; j++) sum += arr[i - j];
+          return sum / period;
+        });
+
+      const ema = (arr: number[], period: number) => {
+        const k = 2 / (period + 1);
+        const out: number[] = [arr[0]];
+        for (let i = 1; i < arr.length; i++) out.push(arr[i] * k + out[i - 1] * (1 - k));
+        return out;
+      };
+
+      const rsi = (arr: number[], period: number) => {
+        const out: Array<number | null> = Array(arr.length).fill(null);
+        if (arr.length <= period) return out;
+        let ag = 0;
+        let al = 0;
+        for (let i = 1; i <= period; i++) {
+          const d = arr[i] - arr[i - 1];
+          ag += (d > 0 ? d : 0) / period;
+          al += (d < 0 ? -d : 0) / period;
+        }
+        out[period] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+        for (let i = period + 1; i < arr.length; i++) {
+          const d = arr[i] - arr[i - 1];
+          ag = (ag * (period - 1) + (d > 0 ? d : 0)) / period;
+          al = (al * (period - 1) + (d < 0 ? -d : 0)) / period;
+          out[i] = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+        }
+        return out;
+      };
+
+      let buySignals: boolean[] = Array(bars.length).fill(false);
+      let sellSignals: boolean[] = Array(bars.length).fill(false);
+
+      if (family.includes("rsi") || family.includes("mfi") || family.includes("cci") || family.includes("willr")) {
+        const rArr = rsi(closes, len);
+        for (let i = len + 1; i < bars.length; i++) {
+          const cur = rArr[i];
+          const prev = rArr[i - 1];
+          if (cur === null || prev === null) continue;
+          if (prev <= 30 && cur > 30) buySignals[i] = true;
+          if (prev >= 70 && cur < 70) sellSignals[i] = true;
+        }
+      } else if (family.includes("stoch")) {
+        const kArr: Array<number | null> = bars.map((_, i) => {
+          if (i < len - 1) return null;
+          let hh = -Infinity;
+          let ll = Infinity;
+          for (let j = i - len + 1; j <= i; j++) {
+            if (bars[j].high > hh) hh = bars[j].high;
+            if (bars[j].low < ll) ll = bars[j].low;
+          }
+          return hh === ll ? 50 : ((closes[i] - ll) / (hh - ll)) * 100;
+        });
+        for (let i = len; i < bars.length; i++) {
+          const cur = kArr[i];
+          const prev = kArr[i - 1];
+          if (cur === null || prev === null) continue;
+          if (prev <= 20 && cur > 20) buySignals[i] = true;
+          if (prev >= 80 && cur < 80) sellSignals[i] = true;
+        }
+      } else if (family.includes("macd")) {
+        const eFast = ema(closes, Number(instParams.fast ?? 12));
+        const eSlow = ema(closes, Number(instParams.slow ?? 26));
+        const macdLine = eFast.map((v, i) => v - eSlow[i]);
+        const sigLine = ema(macdLine, Number(instParams.signal ?? 9));
+        for (let i = 27; i < bars.length; i++) {
+          if (macdLine[i - 1] <= sigLine[i - 1] && macdLine[i] > sigLine[i]) buySignals[i] = true;
+          if (macdLine[i - 1] >= sigLine[i - 1] && macdLine[i] < sigLine[i]) sellSignals[i] = true;
+        }
+      } else if (family.includes("boll") || family === "bb" || family.includes("kc") || family.includes("env")) {
+        const mid = sma(closes, len);
+        for (let i = len + 1; i < bars.length; i++) {
+          const m = mid[i];
+          if (m === null) continue;
+          let varSum = 0;
+          for (let j = i - len + 1; j <= i; j++) varSum += (closes[j] - m) ** 2;
+          const sigma = Math.sqrt(varSum / len);
+          const lower = m - 2 * sigma;
+          const upper = m + 2 * sigma;
+          if (closes[i - 1] <= lower && closes[i] > lower) buySignals[i] = true;
+          if (closes[i - 1] >= upper || (closes[i - 1] <= m && closes[i] > upper)) sellSignals[i] = true;
+        }
+      } else if (family.includes("ema") || family.includes("wma") || family.includes("hma") || family.includes("dema")) {
+        const eArr = ema(closes, len);
+        for (let i = len; i < bars.length; i++) {
+          if (closes[i - 1] <= eArr[i - 1] && closes[i] > eArr[i]) buySignals[i] = true;
+          if (closes[i - 1] >= eArr[i - 1] && closes[i] < eArr[i]) sellSignals[i] = true;
+        }
+      } else {
+        const mArr = sma(closes, len);
+        for (let i = len + 1; i < bars.length; i++) {
+          const cur = mArr[i];
+          const prev = mArr[i - 1];
+          if (cur === null || prev === null) continue;
+          if (closes[i - 1] <= prev && closes[i] > cur) buySignals[i] = true;
+          if (closes[i - 1] >= prev && closes[i] < cur) sellSignals[i] = true;
+        }
+      }
+
       let equity = 10000;
       let peak = 10000;
       let maxDd = 0;
       let entry = 0;
       let trades = 0;
       let wins = 0;
-      const smaArr = bars.map((_, i) => {
-        if (i < len) return null;
-        let s = 0;
-        for (let j = 0; j < len; j++) s += bars[i - j].close;
-        return s / len;
-      });
-      for (let i = len + 1; i < bars.length; i++) {
+      for (let i = 1; i < bars.length; i++) {
         const cur = bars[i].close;
-        const prev = bars[i - 1].close;
-        const mCur = smaArr[i];
-        const mPrev = smaArr[i - 1];
-        if (mCur === null || mPrev === null) continue;
-        if (entry === 0 && prev <= mPrev && cur > mCur) {
+        if (entry === 0 && buySignals[i]) {
           entry = cur;
-        } else if (entry > 0 && ((prev >= mPrev && cur < mCur) || i === bars.length - 1)) {
+        } else if (entry > 0 && (sellSignals[i] || i === bars.length - 1)) {
           const ret = (cur - entry) / entry;
           equity = equity * (1 + ret);
           if (ret > 0) wins++;
@@ -200,7 +294,7 @@ export const IndicatorsModal: React.FC = () => {
     (def: IndicatorDef) => {
       const cap = profile
         ? (TIER_LIMITS[profile.plan_tier]?.indicators ?? TIER_LIMITS.free.indicators)
-        : TIER_LIMITS.premium.indicators;
+        : TIER_LIMITS.free.indicators;
       if (activeIndicators.length >= cap) {
         add({
           title: tx("تم بلوغ الحد الأقصى", "Indicator limit reached"),

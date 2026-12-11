@@ -105,14 +105,57 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         {drawing.lineStyle === "dashed" ? "---" : "───"}
       </button>
 
-      <input
-        type="text"
-        value={drawing.label ?? ""}
-        onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
-        placeholder={tx("تسمية / BOS…", "Label / BOS…")}
-        className="w-24 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] text-text outline-none focus:border-accent"
-        aria-label={tx("تسمية الرسم", "Drawing label")}
-      />
+      {drawing.tool === "emoji" ? (
+        <div className="flex items-center gap-1">
+          {["🔥", "🚀", "🎯", "⚠️", "💎", "🐂", "🐻", "📌", "✅"].map((em) => (
+            <button
+              key={em}
+              type="button"
+              onClick={() => updateDrawing(drawing.id, { label: em })}
+              className={`w-5 h-5 rounded text-xs flex items-center justify-center border ${
+                drawing.label === em ? "border-accent bg-accent/15" : "border-border bg-surface-2 hover:border-accent/60"
+              }`}
+            >
+              {em}
+            </button>
+          ))}
+          <input
+            type="text"
+            value={drawing.label ?? "🔥"}
+            onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
+            className="w-12 rounded border border-border bg-surface-2 px-1 py-0.5 text-[11px] text-center text-text outline-none focus:border-accent"
+            aria-label={tx("رمز تعبيري", "Emoji")}
+          />
+        </div>
+      ) : drawing.tool === "table-note" ? (
+        <textarea
+          rows={2}
+          value={drawing.label ?? "Setup | Bullish\nR:R | 1:3"}
+          onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
+          placeholder={tx("سطر 1 | قيمة\nسطر 2 | قيمة", "Row 1 | Val\nRow 2 | Val")}
+          className="w-40 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-mono text-text outline-none focus:border-accent resize-none leading-tight"
+          aria-label={tx("محتوى الجدول", "Table content")}
+        />
+      ) : drawing.tool === "image-overlay" ? (
+        <input
+          type="url"
+          dir="ltr"
+          value={drawing.label ?? ""}
+          onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
+          placeholder={tx("رابط الصورة https://… أو وصف", "https://image-url… or caption")}
+          className="w-40 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] font-mono text-text outline-none focus:border-accent"
+          aria-label={tx("رابط الصورة", "Image URL or label")}
+        />
+      ) : (
+        <input
+          type="text"
+          value={drawing.label ?? ""}
+          onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
+          placeholder={tx("تسمية / BOS…", "Label / BOS…")}
+          className="w-24 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] text-text outline-none focus:border-accent"
+          aria-label={tx("تسمية الرسم", "Drawing label")}
+        />
+      )}
 
       {drawing.tool.startsWith("elliott") && (
         <select

@@ -6,6 +6,8 @@ import { ToastProvider } from "@/lib/toast";
 import { LocaleProvider } from "@/lib/locale";
 import { ThemeProvider } from "@/lib/theme-provider";
 import { ChartProvider } from "@/lib/store";
+import { SiteConfigProvider } from "@/lib/site-config";
+import { AuthGate } from "@/components/auth/AuthGate";
 import { ServiceWorkerRegistration } from "@/lib/sw-registration";
 
 const cairo = Cairo({ subsets: ["arabic", "latin"], variable: "--font-cairo" });
@@ -50,12 +52,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <ToastProvider>
           <QueryProviders>
             <LocaleProvider defaultLocale="ar">
-              <ChartProvider>
-                <ThemeProvider>
-                  <ServiceWorkerRegistration />
-                  {children}
-                </ThemeProvider>
-              </ChartProvider>
+              <SiteConfigProvider>
+                <ChartProvider>
+                  <ThemeProvider>
+                    <ServiceWorkerRegistration />
+                    <AuthGate>{children}</AuthGate>
+                  </ThemeProvider>
+                </ChartProvider>
+              </SiteConfigProvider>
             </LocaleProvider>
           </QueryProviders>
         </ToastProvider>

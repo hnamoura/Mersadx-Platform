@@ -15,6 +15,8 @@ const CONDITION_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   cross: { ar: "اختراق السعر", en: "Crossing" },
   changeAbove: { ar: "التغيير أعلى من", en: "Change above" },
   changeBelow: { ar: "التغيير أقل من", en: "Change below" },
+  channelEnter: { ar: "دخول القناة/النطاق", en: "Enter channel / box" },
+  channelExit: { ar: "خروج القناة/النطاق", en: "Exit channel / box" },
   drawingTouch: { ar: "ملامسة خط رسم", en: "Drawing line touch" },
   indicatorCross: { ar: "تقاطع مؤشر", en: "Indicator cross" },
   scriptAlert: { ar: "تنبيه سكربت", en: "Script alert" },
@@ -51,6 +53,7 @@ export const AlertsModal: React.FC = () => {
   const [selectedScriptId, setSelectedScriptId] = React.useState("");
   const [selectedIndicatorName, setSelectedIndicatorName] = React.useState("");
   const [indicatorPeriod, setIndicatorPeriod] = React.useState("");
+  const [indicatorDirection, setIndicatorDirection] = React.useState<"both" | "up" | "down">("both");
   const [delayedLivePrice, setDelayedLivePrice] = React.useState<number | null>(null);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">("unsupported");
@@ -155,12 +158,16 @@ export const AlertsModal: React.FC = () => {
       value: num,
       repeat,
       webhookUrl: webhookUrl.trim() || undefined,
-      drawingId: condition === "drawingTouch" && selectedDrawingId ? selectedDrawingId : undefined,
+      drawingId:
+        (condition === "drawingTouch" || condition === "channelEnter" || condition === "channelExit") && selectedDrawingId
+          ? selectedDrawingId
+          : undefined,
       scriptId: condition === "scriptAlert" && selectedScriptId ? selectedScriptId : undefined,
       indicatorConfig:
         condition === "indicatorCross" && selectedIndicatorName
           ? {
               indicatorName: selectedIndicatorName,
+              direction: indicatorDirection,
               period:
                 indicatorPeriod.trim() && Number.isFinite(Number(indicatorPeriod))
                   ? Math.max(2, Math.min(250, Math.round(Number(indicatorPeriod))))
@@ -195,6 +202,7 @@ export const AlertsModal: React.FC = () => {
     setCustomMessage("");
     setSelectedIndicatorName("");
     setIndicatorPeriod("");
+    setIndicatorDirection("both");
     setExtraRules([]);
     setNlInput("");
   };
@@ -209,6 +217,11 @@ export const AlertsModal: React.FC = () => {
     setSelectedScriptId(a.scriptId ?? "");
     setSelectedIndicatorName(a.indicatorConfig?.indicatorName ?? "");
     setIndicatorPeriod(a.indicatorConfig?.period ? String(a.indicatorConfig.period) : "");
+    setIndicatorDirection(
+      a.indicatorConfig?.direction === "up" || a.indicatorConfig?.direction === "down"
+        ? a.indicatorConfig.direction
+        : "both"
+    );
     setWatchlistWide(Boolean(a.watchlistWide));
     setCustomMessage(a.customMessage ?? "");
     if (a.rulesJson?.rules && a.rulesJson.rules.length > 1) {
@@ -483,7 +496,7 @@ export const AlertsModal: React.FC = () => {
                 </button>
               )}
             </div>
-              {condition === "drawingTouch" && (
+              {(condition === "drawingTouch" || condition === "channelEnter" || condition === "channelExit") && (
                 <select
                   value={selectedDrawingId}
                   onChange={(e) => {
@@ -495,7 +508,7 @@ export const AlertsModal: React.FC = () => {
                   }}
                   className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
                 >
-                  <option value="">{tx("اختر رسماً على الشارت…", "Pick drawing…")}</option>
+                  <option value="">{tx("اختر رسماً أو قناة على الشارت…", "Pick drawing / channel…")}</option>
                   {drawings.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.label || d.tool}
@@ -504,7 +517,7 @@ export const AlertsModal: React.FC = () => {
                 </select>
               )}
               {condition === "indicatorCross" && (
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <select
                     value={selectedIndicatorName}
                     onChange={(e) => {
@@ -514,7 +527,7 @@ export const AlertsModal: React.FC = () => {
                         setIndicatorPeriod(val === "RSI" ? "14" : "20");
                       }
                     }}
-                    className="flex-1 py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
+                    className="flex-1 min-w-[140px] py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
                   >
                     <option value="">{tx("اختر مؤشراً (أو تقاطع السعر)…", "Pick active indicator…")}</option>
                     {activeIndicators.map((ind) => (
@@ -534,8 +547,17 @@ export const AlertsModal: React.FC = () => {
                     value={indicatorPeriod}
                     onChange={(e) => setIndicatorPeriod(e.target.value)}
                     placeholder={tx("الفترة (14)", "Period (14)")}
-                    className="w-28 py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
+                    className="w-24 py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
                   />
+                  <select
+                    value={indicatorDirection}
+                    onChange={(e) => setIndicatorDirection(e.target.value as "both" | "up" | "down")}
+                    className="w-28 py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
+                  >
+                    <option value="both">{tx("كلا الاتجاهين", "Both")}</option>
+                    <option value="up">{tx("تقاطع صعوداً", "Cross Up")}</option>
+                    <option value="down">{tx("تقاطع هبوطاً", "Cross Down")}</option>
+                  </select>
                 </div>
               )}
               {condition === "scriptAlert" && (

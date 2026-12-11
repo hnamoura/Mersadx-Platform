@@ -3757,23 +3757,77 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       if (coordinates.length < 2) return [];
       const [p1, p2] = coordinates;
       const color = (overlay.styles as any)?.line?.color || "#06b6d4";
-      const band = Math.max(18, Math.abs(p2.y - p1.y) * 0.35);
+      const pts = overlay.points ?? [];
+      const extBars: Array<{ time: number; close: number }> =
+        (overlay.extendData && typeof overlay.extendData === "object" && Array.isArray((overlay.extendData as any).bars))
+          ? (overlay.extendData as any).bars
+          : [];
+
+      let midStartY = p1.y;
+      let midEndY = p2.y;
+      let bandPx = Math.max(16, Math.abs(p2.y - p1.y) * 0.35);
+
+      if (extBars.length >= 3 && pts.length >= 2) {
+        const tA = Number(pts[0].timestamp ?? 0);
+        const tB = Number(pts[1].timestamp ?? 0);
+        const tMin = Math.min(tA, tB);
+        const tMax = Math.max(tA, tB);
+        const spanBars = extBars.filter((b) => b.time >= tMin && b.time <= tMax);
+        const v0 = Number(pts[0].value ?? 0);
+        const v1 = Number(pts[1].value ?? 0);
+        if (spanBars.length >= 3 && Math.abs(v1 - v0) > 1e-9) {
+          const m = spanBars.length;
+          let sumX = 0;
+          let sumY = 0;
+          let sumXX = 0;
+          let sumXY = 0;
+          for (let i = 0; i < m; i++) {
+            const y = spanBars[i].close;
+            sumX += i;
+            sumY += y;
+            sumXX += i * i;
+            sumXY += i * y;
+          }
+          const denom = m * sumXX - sumX * sumX;
+          if (Math.abs(denom) > 1e-9) {
+            const slope = (m * sumXY - sumX * sumY) / denom;
+            const intercept = (sumY - slope * sumX) / m;
+            let sse = 0;
+            for (let i = 0; i < m; i++) {
+              const resid = spanBars[i].close - (intercept + slope * i);
+              sse += resid * resid;
+            }
+            const sigma = Math.sqrt(sse / m);
+            const leftPrice = intercept;
+            const rightPrice = intercept + slope * (m - 1);
+            const isLeftFirst = p1.x <= p2.x;
+            const startPrice = isLeftFirst ? leftPrice : rightPrice;
+            const endPrice = isLeftFirst ? rightPrice : leftPrice;
+            const pxPerUnit = (p2.y - p1.y) / (v1 - v0);
+            const toY = (price: number) => p1.y + (price - v0) * pxPerUnit;
+            midStartY = toY(startPrice);
+            midEndY = toY(endPrice);
+            bandPx = Math.max(6, Math.abs(2.0 * sigma * pxPerUnit));
+          }
+        }
+      }
+
       return [
         {
           type: "polygon",
           attrs: {
             coordinates: [
-              { x: p1.x, y: p1.y - band },
-              { x: p2.x, y: p2.y - band },
-              { x: p2.x, y: p2.y + band },
-              { x: p1.x, y: p1.y + band },
+              { x: p1.x, y: midStartY - bandPx },
+              { x: p2.x, y: midEndY - bandPx },
+              { x: p2.x, y: midEndY + bandPx },
+              { x: p1.x, y: midStartY + bandPx },
             ],
           },
           styles: { style: "fill", color: `${color}1f` },
         },
-        { type: "line", attrs: { coordinates: [{ x: p1.x, y: p1.y - band }, { x: p2.x, y: p2.y - band }] }, styles: { color, size: 1 } },
-        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size: 1.5, style: "dashed" } },
-        { type: "line", attrs: { coordinates: [{ x: p1.x, y: p1.y + band }, { x: p2.x, y: p2.y + band }] }, styles: { color, size: 1 } },
+        { type: "line", attrs: { coordinates: [{ x: p1.x, y: midStartY - bandPx }, { x: p2.x, y: midEndY - bandPx }] }, styles: { color, size: 1 } },
+        { type: "line", attrs: { coordinates: [{ x: p1.x, y: midStartY }, { x: p2.x, y: midEndY }] }, styles: { color, size: 1.5, style: "dashed" } },
+        { type: "line", attrs: { coordinates: [{ x: p1.x, y: midStartY + bandPx }, { x: p2.x, y: midEndY + bandPx }] }, styles: { color, size: 1 } },
       ];
     },
   });

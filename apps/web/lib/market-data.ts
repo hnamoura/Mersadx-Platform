@@ -8,7 +8,7 @@ import {
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
 export type { Kline };
-import { getApiBaseUrl } from "@/lib/api";
+import { getApiBaseUrl, getAuthFetchHeaders } from "@/lib/api";
 
 export interface MarketCandle {
   timestamp: number;
@@ -63,6 +63,31 @@ export function toEpochMs(ts: number): number {
   return ts < 1e12 ? ts * 1000 : ts;
 }
 
+export interface IntroPreviewPayload {
+  symbol: string;
+  strip: Array<{
+    symbol: string;
+    label: string;
+    price?: number | null;
+    changePercent?: number | null;
+    isPctMetric?: boolean;
+    isBillions?: boolean;
+  }>;
+  candles: MarketCandle[];
+  updatedAt?: number;
+}
+
+export async function fetchIntroPreview(symbol = "BTCUSDT"): Promise<IntroPreviewPayload | null> {
+  try {
+    const qs = new URLSearchParams({ symbol: symbol.trim().toUpperCase() });
+    const res = await fetch(`${marketApiBase()}/api/v1/market/intro-preview?${qs}`);
+    if (!res.ok) return null;
+    return (await res.json()) as IntroPreviewPayload;
+  } catch {
+    return null;
+  }
+}
+
 // Fetch OHLCV from the FastAPI proxy (supports delayed markets, crypto indices,
 // and keyless multi-exchange crypto fallback).
 export async function fetchMarketOhlcv(
@@ -77,7 +102,9 @@ export async function fetchMarketOhlcv(
     params.end_time = String(Math.floor(endTime));
   }
   const qs = new URLSearchParams(params);
-  const res = await fetch(`${marketApiBase()}/api/v1/market/ohlcv?${qs}`);
+  const res = await fetch(`${marketApiBase()}/api/v1/market/ohlcv?${qs}`, {
+    headers: await getAuthFetchHeaders(),
+  });
   if (!res.ok) throw new Error(`Market proxy ${res.status} ${res.statusText}`);
   const data = await res.json();
   return ((data.candles ?? []) as MarketCandle[]).map((c) => ({
@@ -88,7 +115,9 @@ export async function fetchMarketOhlcv(
 
 export async function fetchCryptoIndicesQuotes(): Promise<MarketQuote[]> {
   try {
-    const res = await fetch(`${marketApiBase()}/api/v1/market/crypto-indices/quotes`);
+    const res = await fetch(`${marketApiBase()}/api/v1/market/crypto-indices/quotes`, {
+      headers: await getAuthFetchHeaders(),
+    });
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data?.quotes) ? (data.quotes as MarketQuote[]) : [];
@@ -105,7 +134,10 @@ export async function fetchMarketSearch(
 ): Promise<MarketSearchResult[]> {
   try {
     const qs = new URLSearchParams({ q: q.trim(), kind, limit: String(limit) });
-    const res = await fetch(`${marketApiBase()}/api/v1/market/search?${qs}`, { signal });
+    const res = await fetch(`${marketApiBase()}/api/v1/market/search?${qs}`, {
+      signal,
+      headers: await getAuthFetchHeaders(),
+    });
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data?.results) ? (data.results as MarketSearchResult[]) : [];
@@ -136,7 +168,9 @@ export async function fetchUnifiedKlines(
       qsObj.end_time = String(Math.floor(endTime));
     }
     const qs = new URLSearchParams(qsObj);
-    const res = await fetch(`${marketApiBase()}/api/v1/market/crypto-indices?${qs}`);
+    const res = await fetch(`${marketApiBase()}/api/v1/market/crypto-indices?${qs}`, {
+      headers: await getAuthFetchHeaders(),
+    });
     if (!res.ok) throw new Error(`Crypto index error ${res.status}`);
     const data = await res.json();
     const klines = ((data?.candles ?? []) as MarketCandle[]).map(marketCandleToKline);
@@ -191,7 +225,9 @@ export async function fetchMarketQuotes(
   assetClass: NonCryptoAssetClass
 ): Promise<MarketQuote[]> {
   const qs = new URLSearchParams({ asset_class: assetClass });
-  const res = await fetch(`${marketApiBase()}/api/v1/market/quotes?${qs}`);
+  const res = await fetch(`${marketApiBase()}/api/v1/market/quotes?${qs}`, {
+    headers: await getAuthFetchHeaders(),
+  });
   if (!res.ok) throw new Error(`Market proxy ${res.status} ${res.statusText}`);
   const data = await res.json();
   return (data.quotes ?? []) as MarketQuote[];
@@ -255,7 +291,9 @@ export interface LiveMacroEvent {
 export async function fetchMarketFundamentals(symbol: string): Promise<MarketFundamentals | null> {
   try {
     const qs = new URLSearchParams({ symbol: symbol.trim().toUpperCase() });
-    const res = await fetch(`${marketApiBase()}/api/v1/market/fundamentals?${qs}`);
+    const res = await fetch(`${marketApiBase()}/api/v1/market/fundamentals?${qs}`, {
+      headers: await getAuthFetchHeaders(),
+    });
     if (!res.ok) return null;
     return (await res.json()) as MarketFundamentals;
   } catch {
@@ -272,7 +310,9 @@ export async function fetchMarketQuoteSingle(
     const params: Record<string, string> = { symbol: clean };
     if (assetClass) params.asset_class = assetClass;
     const qs = new URLSearchParams(params);
-    const res = await fetch(`${marketApiBase()}/api/v1/market/quote-one?${qs}`);
+    const res = await fetch(`${marketApiBase()}/api/v1/market/quote-one?${qs}`, {
+      headers: await getAuthFetchHeaders(),
+    });
     if (!res.ok) return null;
     return (await res.json()) as MarketQuote;
   } catch {
@@ -282,7 +322,9 @@ export async function fetchMarketQuoteSingle(
 
 export async function fetchMarketCalendar(): Promise<LiveMacroEvent[]> {
   try {
-    const res = await fetch(`${marketApiBase()}/api/v1/market/calendar`);
+    const res = await fetch(`${marketApiBase()}/api/v1/market/calendar`, {
+      headers: await getAuthFetchHeaders(),
+    });
     if (!res.ok) return [];
     const data = await res.json();
     return Array.isArray(data?.events) ? (data.events as LiveMacroEvent[]) : [];

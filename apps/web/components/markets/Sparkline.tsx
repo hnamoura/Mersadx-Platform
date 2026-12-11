@@ -6,9 +6,34 @@ import { fetchUnifiedKlines } from "@/lib/market-data";
 const cache = new Map<string, { data: number[]; ts: number }>();
 
 export const Sparkline: React.FC<{ symbol: string }> = ({ symbol }) => {
-  const [points, setPoints] = React.useState<number[] | null>(null);
+  const hostRef = React.useRef<HTMLDivElement>(null);
+  const [inView, setInView] = React.useState(false);
+  const [points, setPoints] = React.useState<number[] | null>(() => {
+    const cached = cache.get(symbol);
+    return cached && Date.now() - cached.ts < 60000 ? cached.data : null;
+  });
 
   React.useEffect(() => {
+    const el = hostRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "120px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [symbol]);
+
+  React.useEffect(() => {
+    if (!inView) return;
     let active = true;
     const cached = cache.get(symbol);
     if (cached && Date.now() - cached.ts < 60000) {
@@ -30,9 +55,11 @@ export const Sparkline: React.FC<{ symbol: string }> = ({ symbol }) => {
     return () => {
       active = false;
     };
-  }, [symbol]);
+  }, [symbol, inView]);
 
-  if (!points || points.length < 2) return null;
+  if (!points || points.length < 2) {
+    return <div ref={hostRef} className="w-[96px] h-[20px] rounded bg-surface-2/40" aria-hidden="true" />;
+  }
 
   const min = Math.min(...points);
   const max = Math.max(...points);
@@ -53,9 +80,10 @@ export const Sparkline: React.FC<{ symbol: string }> = ({ symbol }) => {
   const last = points[points.length - 1];
   const first = points[0];
   const direction = last >= first ? "text-up" : "text-down";
+  const pct = first !== 0 ? ((last - first) / first) * 100 : 0;
 
   return (
-    <div className="flex items-center gap-1">
+    <div ref={hostRef} className="flex items-center gap-1">
       <svg width={width} height={height} className="text-muted" style={{ display: "block" }}>
         <path
           d={path}
@@ -66,7 +94,7 @@ export const Sparkline: React.FC<{ symbol: string }> = ({ symbol }) => {
         />
       </svg>
       <span dir="ltr" className={`text-[10px] font-mono ${direction}`}>
-        {((last - first) / first) * 100 >= 0 ? "+" : ""}{(((last - first) / first) * 100).toFixed(1)}%
+        {pct >= 0 ? "+" : ""}{pct.toFixed(1)}%
       </span>
     </div>
   );

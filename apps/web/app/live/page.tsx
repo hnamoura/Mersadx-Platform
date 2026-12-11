@@ -6,12 +6,51 @@ import { useRouter } from "next/navigation";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
-import { Radio, ArrowRight, Play, ShieldCheck, Globe2, Users } from "lucide-react";
+import { getSupabaseClient } from "@/lib/supabase";
+import { Radio, ArrowRight, Play, ShieldCheck, Globe2, Users, RefreshCw } from "lucide-react";
+
+type LiveRoomItem = {
+  id: string;
+  host_name: string;
+  title: string;
+  symbol: string;
+  timeframe: string;
+  viewer_count: number;
+  updated_at: string;
+};
 
 export default function LiveBroadcastPage() {
   const router = useRouter();
   const { tx } = useLocale();
   const [roomCode, setRoomCode] = React.useState("");
+  const [rooms, setRooms] = React.useState<LiveRoomItem[]>([]);
+  const [loadingRooms, setLoadingRooms] = React.useState(true);
+
+  const loadRooms = React.useCallback(async () => {
+    const sb = getSupabaseClient();
+    if (!sb) {
+      setLoadingRooms(false);
+      return;
+    }
+    setLoadingRooms(true);
+    try {
+      const { data } = await sb
+        .from("live_rooms")
+        .select("id,host_name,title,symbol,timeframe,viewer_count,updated_at")
+        .eq("is_active", true)
+        .order("updated_at", { ascending: false })
+        .limit(24);
+      if (Array.isArray(data)) setRooms(data as LiveRoomItem[]);
+    } catch {
+      // ignore if unauthenticated or offline
+    } finally {
+      setLoadingRooms(false);
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadRooms();
+  }, [loadRooms]);
 
   const joinRoom = (e: React.FormEvent) => {
     e.preventDefault();
@@ -36,8 +75,8 @@ export default function LiveBroadcastPage() {
             </h1>
             <p className="text-sm text-muted leading-relaxed">
               {tx(
-                "افتح جلسة بث مباشر من شريط الشارت العلوي لمزامنة الرمز والإطار الزمني ونوع الشموع تلقائياً عبر رابط الغرفة.",
-                "Launch a live broadcast directly from the chart TopBar to sync symbol, timeframe, and chart style instantly across every viewer."
+                "افتح جلسة بث مباشر من شريط الشارت العلوي لمزامنة الرمز والإطار الزمني ونوع الشموع والرسومات تلقائياً.",
+                "Launch a live broadcast directly from the chart TopBar to sync symbol, timeframe, chart style, and drawings in real time."
               )}
             </p>
             <div className="flex flex-wrap gap-3 pt-2">
@@ -81,6 +120,55 @@ export default function LiveBroadcastPage() {
               <ArrowRight className="w-4 h-4 rtl:rotate-180" />
             </button>
           </form>
+        </section>
+
+        {/* Active Broadcast Directory */}
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xl font-bold flex items-center gap-2">
+              <Radio className="w-5 h-5 text-down" />
+              <span>{tx("الغرف النشطة الآن", "Active Broadcast Rooms")}</span>
+            </h2>
+            <button
+              type="button"
+              onClick={() => void loadRooms()}
+              className="px-3 py-1.5 rounded-lg border border-border bg-surface-2 text-xs text-muted hover:text-text flex items-center gap-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingRooms ? "animate-spin" : ""}`} />
+              <span>{tx("تحديث", "Refresh")}</span>
+            </button>
+          </div>
+          {rooms.length === 0 ? (
+            <div className="p-8 rounded-2xl border border-border bg-surface-2/40 text-center text-xs text-muted">
+              {loadingRooms
+                ? tx("جاري البحث عن غرف بث مباشرة…", "Scanning active broadcast rooms…")
+                : tx("لا توجد غرف بث نشطة حالياً. يمكنك بدء بث جديد مباشرة من شريط الشارت العلوي.", "No live streams active right now. Start one anytime from the Chart TopBar.")}
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {rooms.map((rm) => (
+                <div key={rm.id} className="p-4 rounded-2xl liquid-card flex flex-col justify-between gap-3">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs font-mono">
+                      <span className="px-2 py-0.5 rounded bg-down/15 text-down font-bold">LIVE · {rm.id}</span>
+                      <span className="text-muted flex items-center gap-1">
+                        <Users className="w-3.5 h-3.5" />
+                        {rm.viewer_count}
+                      </span>
+                    </div>
+                    <div className="font-bold text-text">{rm.symbol} · {rm.timeframe}</div>
+                    <div className="text-xs text-muted">{tx("المحلل:", "Host:")} {rm.host_name}</div>
+                  </div>
+                  <Link
+                    href={`/chart?live=${encodeURIComponent(rm.id)}`}
+                    className="w-full py-2 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-hover text-center"
+                  >
+                    {tx("مشاهدة البث", "Watch Live")}
+                  </Link>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         <section className="grid sm:grid-cols-3 gap-5">

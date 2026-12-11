@@ -25,8 +25,11 @@ export function isSupabaseConfigured(): boolean {
   return hasSupabase;
 }
 
+export type ProfileStatus = "active" | "pending" | "pending_invite" | "suspended" | "banned";
+
 export type Profile = {
   id: string;
+  email?: string | null;
   display_name?: string | null;
   username?: string | null;
   bio?: string | null;
@@ -36,6 +39,13 @@ export type Profile = {
   theme: string;
   plan_tier: string;
   role?: string;
+  status?: ProfileStatus;
+  ban_reason?: string | null;
+  suspended_until?: string | null;
+  force_logout_at?: string | null;
+  is_verified_creator?: boolean;
+  ai_daily_limit_override?: number | null;
+  invite_code_used?: string | null;
   ai_daily_used: number;
   ai_quota_reset_at: string;
   invite_quota: number;
@@ -161,11 +171,56 @@ export type AIAnalysis = {
   created_at: string;
 };
 
+export async function fetchServerProfileMe(
+  accessToken: string,
+  apiBaseOverride?: string
+): Promise<{ profile: Profile | null; forceLoggedOut: boolean }> {
+  const configuredBase = (
+    apiBaseOverride ||
+    process.env.NEXT_PUBLIC_API_URL?.trim() ||
+    "https://mersadx-api.onrender.com"
+  ).replace(/\/+$/, "");
+  try {
+    const res = await fetch(`${configuredBase}/api/v1/auth/me`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: "no-store",
+    });
+    if (res.status === 401) {
+      return { profile: null, forceLoggedOut: true };
+    }
+    if (res.ok) {
+      const data = await res.json();
+      return { profile: (data?.profile as Profile) ?? null, forceLoggedOut: false };
+    }
+  } catch {
+    // Fallback cleanly to direct Supabase query if API is cold-starting
+  }
+  return { profile: null, forceLoggedOut: false };
+}
+
 export async function ensureUserProfile(
   supabase: SupabaseClient,
   user: User,
   displayNameOverride?: string
 ): Promise<Profile | null> {
+  // Always reconcile with server /api/v1/auth/me first so ADMIN_EMAILS & status stay authoritative
+  try {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData.session?.access_token;
+    if (token) {
+      const srv = await fetchServerProfileMe(token);
+      if (srv.forceLoggedOut) {
+        await supabase.auth.signOut();
+        return null;
+      }
+      if (srv.profile) {
+        return srv.profile;
+      }
+    }
+  } catch {
+    // ignore and check Supabase table directly
+  }
+
   const { data: existing, error: selErr } = await supabase
     .from("profiles")
     .select("*")
@@ -185,20 +240,23 @@ export async function ensureUserProfile(
 
   const { data: inserted, error: insErr } = await supabase
     .from("profiles")
-    .upsert(
-      {
-        id: user.id,
-        display_name: displayName,
-        locale: "ar",
-        theme: "dark",
-        plan_tier: "free",
-      },
-      { onConflict: "id" }
-    )
+    .insert({
+      id: user.id,
+      display_name: displayName,
+      locale: "ar",
+      theme: "dark",
+    })
     .select("*")
     .single();
 
-  if (insErr) return null;
+  if (insErr) {
+    const { data: retryRow } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("id", user.id)
+      .maybeSingle();
+    return (retryRow as Profile) ?? null;
+  }
   return inserted as Profile;
 }
 

@@ -7,9 +7,8 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
-import { CRYPTO_ASSETS, type Kline } from "@mersadx/shared";
+import { CURATED_ASSETS, type Kline } from "@mersadx/shared";
 import { fetchUnifiedKlines } from "@/lib/market-data";
-import { AuthModal } from "@/components/auth/AuthModal";
 import { MobileNav } from "@/components/layout/MobileNav";
 import {
   Sparkles,
@@ -67,9 +66,7 @@ export default function AIPage() {
     setAIAnalysisLoading,
     setSymbol: setStoreSymbol,
     profile,
-    setProfile,
     signOut,
-    authModalOpen,
     setAuthModalOpen,
     theme,
     setTheme,
@@ -102,6 +99,7 @@ export default function AIPage() {
   const [selectedRange, setSelectedRange] = React.useState<[number, number] | null>(null);
   const [scanSweeping, setScanSweeping] = React.useState(false);
   const [copilotInput, setCopilotInput] = React.useState("");
+  const [copilotLoading, setCopilotLoading] = React.useState(false);
   const [copilotSetup, setCopilotSetup] = React.useState<{
     symbol: string;
     side: "buy" | "sell";
@@ -109,81 +107,233 @@ export default function AIPage() {
     stop: number;
     target: number;
     thesis: string;
+    sourceLabel: string;
   } | null>(null);
 
-  const runCopilotPlan = (queryText: string) => {
+  const allAiAssets = React.useMemo(
+    () => [
+      ...CURATED_ASSETS.crypto,
+      ...CURATED_ASSETS.metals,
+      ...CURATED_ASSETS.forex,
+      ...CURATED_ASSETS.us,
+      ...CURATED_ASSETS.indices,
+      ...CURATED_ASSETS.egx,
+    ],
+    []
+  );
+
+  const runCopilotPlan = async (queryText: string) => {
     const q = queryText.trim();
     if (!q || demoCandles.length < 15) return;
-    const isShort = /\b(short|sell|bear|bearish)\b|بيع|هبوط|شورت/i.test(q);
+    const isShortPrompt = /\b(short|sell|bear|bearish)\b|بيع|هبوط|شورت/i.test(q);
+    const isLongPrompt = /\b(long|buy|bull|bullish)\b|شراء|صعود|لونج/i.test(q);
+    const recent = demoCandles.slice(-30);
     const last = demoCandles[demoCandles.length - 1];
-    const recentLo = Math.min(...demoCandles.slice(-20).map((b) => b.low));
-    const recentHi = Math.max(...demoCandles.slice(-20).map((b) => b.high));
-    const atrApprox = Math.max(last.close * 0.008, (recentHi - recentLo) * 0.22);
+    const recentLo = Math.min(...recent.map((b) => b.low));
+    const recentHi = Math.max(...recent.map((b) => b.high));
+    const avgTr =
+      recent.slice(1).reduce((sum, b, idx) => {
+        const prev = recent[idx];
+        return sum + Math.max(b.high - b.low, Math.abs(b.high - prev.close), Math.abs(b.low - prev.close));
+      }, 0) / Math.max(1, recent.length - 1);
+    const riskSpan = Math.max(last.close * 0.006, avgTr * 1.6);
+
+    const session = configured && supabase ? (await supabase.auth.getSession())?.data : null;
+    const token = session?.session?.access_token;
+    if (token) {
+      setCopilotLoading(true);
+      try {
+        const resp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            symbol,
+            timeframe,
+            school: isShortPrompt || isLongPrompt ? school : "smc",
+            locale,
+            candles: demoCandles.map((k) => ({
+              timestamp: k.openTime,
+              open: k.open,
+              high: k.high,
+              low: k.low,
+              close: k.close,
+              volume: k.volume,
+            })),
+          }),
+        });
+        if (resp.ok) {
+          const data = await resp.json();
+          setQuotaRemaining(data.quota_remaining ?? null);
+          const aiBullish = data.bias === "bullish";
+          const aiBearish = data.bias === "bearish";
+          const side: "buy" | "sell" = isShortPrompt
+            ? "sell"
+            : isLongPrompt
+              ? "buy"
+              : aiBearish && !aiBullish
+                ? "sell"
+                : "buy";
+          const zones = Array.isArray(data.zones) ? data.zones : [];
+          const primaryZone = zones[0];
+          const entry = Number(last.close.toPrecision(6));
+          const zoneSl =
+            side === "buy"
+              ? primaryZone?.price_low
+                ? Math.min(entry - riskSpan * 0.6, Number(primaryZone.price_low) - avgTr * 0.3)
+                : Math.max(recentLo - avgTr * 0.25, entry - riskSpan)
+              : primaryZone?.price_high
+                ? Math.max(entry + riskSpan * 0.6, Number(primaryZone.price_high) + avgTr * 0.3)
+                : Math.min(recentHi + avgTr * 0.25, entry + riskSpan);
+          const stop = Number(zoneSl.toPrecision(6));
+          const rDist = Math.max(entry * 0.003, Math.abs(entry - stop));
+          const target = Number((side === "buy" ? entry + rDist * 2.2 : entry - rDist * 2.2).toPrecision(6));
+          setCalcEntry(String(entry));
+          setCalcStop(String(stop));
+          setCalcTarget(String(target));
+          setCopilotSetup({
+            symbol,
+            side,
+            entry,
+            stop,
+            target,
+            thesis: locale === "ar" ? data.summary_ar : data.summary_en,
+            sourceLabel: tx("توصية AI + هيكل السوق", "Live AI Analysis"),
+          });
+          void refreshProfile();
+          return;
+        }
+      } catch {
+        // fallback cleanly to explicit offline structural scan below
+      } finally {
+        setCopilotLoading(false);
+      }
+    }
+
+    const side: "buy" | "sell" = isShortPrompt ? "sell" : "buy";
     const entry = Number(last.close.toPrecision(6));
-    const stop = Number((isShort ? entry + atrApprox : entry - atrApprox).toPrecision(6));
-    const target = Number((isShort ? entry - atrApprox * 2.2 : entry + atrApprox * 2.2).toPrecision(6));
+    const stop = Number(
+      (side === "buy" ? Math.max(recentLo * 0.998, entry - riskSpan) : Math.min(recentHi * 1.002, entry + riskSpan)).toPrecision(6)
+    );
+    const target = Number(
+      (side === "buy" ? entry + Math.abs(entry - stop) * 2.2 : entry - Math.abs(stop - entry) * 2.2).toPrecision(6)
+    );
     setCalcEntry(String(entry));
     setCalcStop(String(stop));
     setCalcTarget(String(target));
     setCopilotSetup({
       symbol,
-      side: isShort ? "sell" : "buy",
+      side,
       entry,
       stop,
       target,
-      thesis: isShort
-        ? tx("كسر هيكل هابط مع R:R 1:2.2 وتحديد وقف أعلى القمة.", "Bearish Copilot setup (1:2.2 R:R) above local liquidity swing.")
-        : tx("ارتداد طلب صاعد مع R:R 1:2.2 ووقف أسفل القاع.", "Bullish Copilot setup (1:2.2 R:R) anchored below swing low."),
+      thesis:
+        side === "sell"
+          ? tx(
+              `تقدير هيكلي غير متصل (قمة مرجعية ${recentHi.toFixed(2)}): R:R 1:2.2.`,
+              `Offline structural estimate anchored above swing high ${recentHi.toFixed(2)} (1:2.2 R:R).`
+            )
+          : tx(
+              `تقدير هيكلي غير متصل (قاع مرجعي ${recentLo.toFixed(2)}): R:R 1:2.2.`,
+              `Offline structural estimate anchored below swing low ${recentLo.toFixed(2)} (1:2.2 R:R).`
+            ),
+      sourceLabel: tx("تقدير هيكلي محلي (بدون اتصال AI)", "Offline Structural Estimate"),
     });
   };
 
   const runClientZoneAnalysis = React.useCallback(
     (rawKlines: Kline[], chosenSchool: string) => {
       if (rawKlines.length < 10) return;
-      const hi = Math.max(...rawKlines.map((k) => k.high));
-      const lo = Math.min(...rawKlines.map((k) => k.low));
-      const span = Math.max(1e-6, hi - lo);
-      const first = rawKlines[0];
       const last = rawKlines[rawKlines.length - 1];
-      const tStart = first.openTime;
-      const tEnd = last.openTime;
+      const first = rawKlines[0];
+      const hi = Math.max(...rawKlines.map((k) => k.high));
       const bullish = last.close >= first.open;
-      const zones = [
-        {
-          type: chosenSchool === "fibonacci" ? "OTE" : "OB",
-          label: bullish
-            ? tx("منطقة طلب (Order Block)", "Bullish Order Block")
-            : tx("منطقة عرض (Supply OB)", "Bearish Order Block"),
-          price_high: Number((lo + span * 0.28).toPrecision(6)),
-          price_low: Number((lo + span * 0.1).toPrecision(6)),
-          time_start: tStart,
-          time_end: tEnd,
-          color: "#22c55e",
-        },
-        {
+
+      // Scan actual 3-bar Fair Value Gaps (FVG) & swing Order Blocks from real candles
+      const detectedZones: Array<{
+        type: string;
+        label: string;
+        price_high: number;
+        price_low: number;
+        time_start: number;
+        time_end: number;
+        color: string;
+      }> = [];
+
+      let latestBullFvg: { lo: number; hi: number; ts: number } | null = null;
+      let latestBearFvg: { lo: number; hi: number; ts: number } | null = null;
+      let swingObBull: { lo: number; hi: number; ts: number } | null = null;
+      let swingObBear: { lo: number; hi: number; ts: number } | null = null;
+
+      for (let i = 2; i < rawKlines.length; i++) {
+        const c0 = rawKlines[i - 2];
+        const c1 = rawKlines[i - 1];
+        const c2 = rawKlines[i];
+        if (c2.low > c0.high && c1.close > c1.open) {
+          latestBullFvg = { lo: c0.high, hi: c2.low, ts: c0.openTime };
+          if (rawKlines[i - 2].close < rawKlines[i - 2].open) {
+            swingObBull = { lo: c0.low, hi: c0.high, ts: c0.openTime };
+          }
+        }
+        if (c2.high < c0.low && c1.close < c1.open) {
+          latestBearFvg = { lo: c2.high, hi: c0.low, ts: c0.openTime };
+          if (rawKlines[i - 2].close > rawKlines[i - 2].open) {
+            swingObBear = { lo: c0.low, hi: c0.high, ts: c0.openTime };
+          }
+        }
+      }
+
+      const pivotWindow = rawKlines.slice(-20);
+      const pivotLowCandle = pivotWindow.reduce((best, cur) => (cur.low < best.low ? cur : best), pivotWindow[0]);
+      const pivotHighCandle = pivotWindow.reduce((best, cur) => (cur.high > best.high ? cur : best), pivotWindow[0]);
+
+      const demandOb = swingObBull ?? {
+        lo: pivotLowCandle.low,
+        hi: Math.max(pivotLowCandle.open, pivotLowCandle.close),
+        ts: pivotLowCandle.openTime,
+      };
+      detectedZones.push({
+        type: chosenSchool === "fibonacci" ? "OTE" : "OB",
+        label: tx("منطقة طلب فعلية (Offline OB)", "Order Block (Offline Scan)"),
+        price_high: Number(demandOb.hi.toPrecision(6)),
+        price_low: Number(demandOb.lo.toPrecision(6)),
+        time_start: demandOb.ts,
+        time_end: last.openTime,
+        color: "#22c55e",
+      });
+
+      const fvgZone = bullish ? latestBullFvg ?? latestBearFvg : latestBearFvg ?? latestBullFvg;
+      if (fvgZone) {
+        detectedZones.push({
           type: "FVG",
-          label: tx("فجوة قيمة عادلة (FVG)", "Fair Value Gap"),
-          price_high: Number((lo + span * 0.56).toPrecision(6)),
-          price_low: Number((lo + span * 0.44).toPrecision(6)),
-          time_start: tStart,
-          time_end: tEnd,
+          label: tx("فجوة قيمة عادلة مكتشفة (Offline FVG)", "Detected 3-Bar FVG (Offline)"),
+          price_high: Number(fvgZone.hi.toPrecision(6)),
+          price_low: Number(fvgZone.lo.toPrecision(6)),
+          time_start: fvgZone.ts,
+          time_end: last.openTime,
           color: "#7c3aed",
-        },
-        {
-          type: "SR",
-          label: tx("سيولة قمة النطاق", "Range Liquidity Sweep"),
-          price_high: Number(hi.toPrecision(6)),
-          price_low: Number((hi - span * 0.14).toPrecision(6)),
-          time_start: tStart,
-          time_end: tEnd,
-          color: "#ef4444",
-        },
-      ];
+        });
+      }
+
+      const supplyOb = swingObBear ?? {
+        lo: Math.min(pivotHighCandle.open, pivotHighCandle.close),
+        hi: pivotHighCandle.high,
+        ts: pivotHighCandle.openTime,
+      };
+      detectedZones.push({
+        type: "SR",
+        label: tx("قمة سيولة/عرض (Offline S/R)", "Swing Supply / Liquidity High"),
+        price_high: Number(supplyOb.hi.toPrecision(6)),
+        price_low: Number(supplyOb.lo.toPrecision(6)),
+        time_start: supplyOb.ts,
+        time_end: last.openTime,
+        color: "#ef4444",
+      });
+
       setAIAnalysis(
-        zones,
+        detectedZones,
         bullish ? "bullish" : "bearish",
-        `تم مسح ${rawKlines.length} شمعة (${symbol} · ${timeframe}) وفق مدرسة ${chosenSchool.toUpperCase()}: السعر ${last.close.toLocaleString()} يظهر هيكلًا ${bullish ? "صاعدًا" : "هابطًا"} مع منطقة طلب حول ${zones[0].price_low.toLocaleString()} ومقاومة سيولة عند ${hi.toLocaleString()}.`,
-        `Scanned ${rawKlines.length} candles (${symbol} · ${timeframe}) using ${chosenSchool.toUpperCase()}: Close ${last.close.toLocaleString()} shows ${bullish ? "bullish" : "bearish"} market structure with Demand/OB near ${zones[0].price_low.toLocaleString()} and liquidity high at ${hi.toLocaleString()}.`
+        `[مسح هيكلي محلي غير متصل — ${symbol} · ${timeframe}] تم تحليل ${rawKlines.length} شمعة (${chosenSchool.toUpperCase()}): السعر ${last.close.toLocaleString()}، قاع الطلب المكتشف حول ${demandOb.lo.toLocaleString()} وقمة السيولة عند ${hi.toLocaleString()}.`,
+        `[Offline Structural Scan — ${symbol} · ${timeframe}] Audited ${rawKlines.length} real bars (${chosenSchool.toUpperCase()}): Close ${last.close.toLocaleString()}, swing demand near ${demandOb.lo.toLocaleString()}, liquidity high at ${hi.toLocaleString()}.`
       );
     },
     [symbol, timeframe, setAIAnalysis, tx]
@@ -402,15 +552,6 @@ export default function AIPage() {
 
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
-      <AuthModal
-        open={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={(p) => {
-          setProfile(p);
-          setAuthModalOpen(false);
-        }}
-      />
-
       <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
         <div className="flex items-center gap-3">
           <Link
@@ -628,18 +769,35 @@ export default function AIPage() {
 
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div>
-            <label className="text-xs text-muted block mb-1">{tx("الرمز", "Symbol")}</label>
-            <select
-              className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
+            <label className="text-xs text-muted block mb-1">{tx("الرمز (جميع الأسواق)", "Symbol (All Markets)")}</label>
+            <input
+              list="ai-multi-assets"
               value={symbol}
-              onChange={(e) => setSymbol(e.target.value)}
-            >
-              {CRYPTO_ASSETS.map((a) => (
+              onChange={(e) => setSymbol(e.target.value.toUpperCase())}
+              placeholder="BTCUSDT, BTC.D, GC=F, NVDA…"
+              className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm font-mono text-text outline-none focus:border-accent"
+            />
+            <datalist id="ai-multi-assets">
+              {allAiAssets.map((a) => (
                 <option key={a.symbol} value={a.symbol}>
-                  {a.symbol}
+                  {locale === "ar" ? a.nameAr : a.nameEn}
                 </option>
               ))}
-            </select>
+            </datalist>
+            <div className="flex flex-wrap gap-1 mt-1.5">
+              {["BTCUSDT", "BTC.D", "GC=F", "EURUSD=X", "NVDA", "COMI.CA"].map((quick) => (
+                <button
+                  key={quick}
+                  type="button"
+                  onClick={() => setSymbol(quick)}
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+                    symbol === quick ? "border-accent bg-accent/15 text-accent" : "border-border bg-surface text-muted hover:text-text"
+                  }`}
+                >
+                  {quick}
+                </button>
+              ))}
+            </div>
           </div>
           <div>
             <label className="text-xs text-muted block mb-1">
@@ -759,7 +917,7 @@ export default function AIPage() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                runCopilotPlan(copilotInput);
+                void runCopilotPlan(copilotInput);
               }}
               className="flex items-center gap-2"
             >
@@ -772,16 +930,20 @@ export default function AIPage() {
               />
               <button
                 type="submit"
-                className="px-3 py-1.5 rounded bg-accent text-white text-xs font-medium hover:bg-accent-hover"
+                disabled={copilotLoading}
+                className="px-3 py-1.5 rounded bg-accent text-white text-xs font-medium hover:bg-accent-hover disabled:opacity-50"
               >
-                {tx("اقتراح صفقة", "Build R:R")}
+                {copilotLoading ? tx("جاري…", "Planning…") : tx("اقتراح صفقة", "Build R:R")}
               </button>
             </form>
             {copilotSetup && (
               <div className="p-2.5 rounded border border-accent/50 bg-accent/10 text-xs space-y-2">
-                <div className="flex items-center justify-between font-mono">
+                <div className="flex items-center justify-between gap-2 flex-wrap font-mono">
                   <span className={copilotSetup.side === "buy" ? "text-up font-bold" : "text-down font-bold"}>
                     {copilotSetup.symbol} · {copilotSetup.side.toUpperCase()} @ {copilotSetup.entry}
+                  </span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-border text-muted font-sans">
+                    {copilotSetup.sourceLabel}
                   </span>
                   <span className="text-muted">SL {copilotSetup.stop} · TP {copilotSetup.target}</span>
                 </div>

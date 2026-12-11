@@ -119,6 +119,8 @@ export type AlertCondition =
   | "cross"
   | "changeAbove"
   | "changeBelow"
+  | "channelEnter"
+  | "channelExit"
   | "drawingTouch"
   | "indicatorCross"
   | "scriptAlert";
@@ -234,6 +236,8 @@ export interface CustomChartScript {
   scriptId?: string;
   scriptKind?: "indicator" | "strategy" | "expert" | "tool";
   isPrivateRuntime?: boolean;
+  deepBacktest?: boolean;
+  barMagnifier?: boolean;
   inputs?: Record<string, number | string | boolean>;
   inputDefs?: ScriptInputDef[];
   timestamps?: number[];
@@ -502,7 +506,7 @@ export interface ChartState {
 
   // custom scripts plotted on chart
   customScripts: CustomChartScript[];
-  addCustomScriptToChart: (script: Omit<CustomChartScript, "id" | "visible">) => void;
+  addCustomScriptToChart: (script: Omit<CustomChartScript, "id" | "visible">) => string;
   removeCustomScriptFromChart: (id: string) => void;
   toggleCustomScript: (id: string) => void;
   updateCustomScriptInputs: (id: string, inputs: Record<string, number | string | boolean>) => void;
@@ -794,6 +798,10 @@ function conditionToDb(
       return { condition_type: "change_above", message: "changeAbove", repeat };
     case "changeBelow":
       return { condition_type: "change_below", message: "changeBelow", repeat };
+    case "channelEnter":
+      return { condition_type: "channel_enter", message: "channelEnter", repeat };
+    case "channelExit":
+      return { condition_type: "channel_exit", message: "channelExit", repeat };
     case "drawingTouch":
       return { condition_type: "drawing_touch", message: "drawingTouch", repeat };
     case "indicatorCross":
@@ -807,6 +815,8 @@ function conditionFromDb(conditionType: string, message?: string | null): AlertC
   const base = (message ?? "").split(":")[0];
   if (base === "cross") return "cross";
   if (conditionType === "drawing_touch" || base === "drawingTouch") return "drawingTouch";
+  if (conditionType === "channel_enter" || base === "channelEnter") return "channelEnter";
+  if (conditionType === "channel_exit" || base === "channelExit") return "channelExit";
   if (conditionType === "indicator_cross" || base === "indicatorCross") return "indicatorCross";
   if (conditionType === "script_alert" || base === "scriptAlert") return "scriptAlert";
   if (conditionType === "change_above" || base === "changeAbove") return "changeAbove";
@@ -814,6 +824,49 @@ function conditionFromDb(conditionType: string, message?: string | null): AlertC
   if (conditionType === "cross_up" || conditionType === "cross_down") return "cross";
   if (conditionType === "price_below" || base === "priceBelow") return "priceBelow";
   return "priceAbove";
+}
+
+function computeWilderRsiLastTwo(closes: number[], period = 14): [number, number] | null {
+  const n = Math.max(2, Math.min(100, Math.round(period)));
+  if (closes.length <= n + 1) return null;
+  let ag = 0;
+  let al = 0;
+  for (let i = 1; i <= n; i++) {
+    const d = closes[i] - closes[i - 1];
+    ag += (d > 0 ? d : 0) / n;
+    al += (d < 0 ? -d : 0) / n;
+  }
+  let prevRsi = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  let curRsi = prevRsi;
+  for (let i = n + 1; i < closes.length; i++) {
+    prevRsi = curRsi;
+    const d = closes[i] - closes[i - 1];
+    ag = (ag * (n - 1) + (d > 0 ? d : 0)) / n;
+    al = (al * (n - 1) + (d < 0 ? -d : 0)) / n;
+    curRsi = al === 0 ? 100 : 100 - 100 / (1 + ag / al);
+  }
+  return [prevRsi, curRsi];
+}
+
+function computeMaLastTwo(closes: number[], kind: "SMA" | "EMA", period = 20): [number, number] | null {
+  const n = Math.max(2, Math.min(250, Math.round(period)));
+  if (closes.length < n + 1) return null;
+  if (kind === "SMA") {
+    const curSlice = closes.slice(-n);
+    const prevSlice = closes.slice(-n - 1, -1);
+    return [
+      prevSlice.reduce((s, v) => s + v, 0) / n,
+      curSlice.reduce((s, v) => s + v, 0) / n,
+    ];
+  }
+  const k = 2 / (n + 1);
+  let ema = closes[0];
+  let prev = ema;
+  for (let i = 1; i < closes.length; i++) {
+    prev = ema;
+    ema = closes[i] * k + ema * (1 - k);
+  }
+  return [prev, ema];
 }
 
 export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
@@ -961,6 +1014,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [authLoading, setAuthLoading] = React.useState<boolean>(() => isSupabaseConfigured());
   const workspaceIdRef = React.useRef<string | null>(null);
   const cloudHydratedRef = React.useRef(false);
+  const lastHydratedUserIdRef = React.useRef<string | null>(null);
+  const suppressAccountPersistRef = React.useRef(false);
+  const [persistResetTick, setPersistResetTick] = React.useState(0);
 
   // cloud-synced templates, notes & portfolio
   const [indicatorTemplates, setIndicatorTemplates] = React.useState<IndicatorTemplate[]>([]);
@@ -1514,7 +1570,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [indicatorTemplates, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !localHydrated) return;
+    if (typeof window === "undefined" || !localHydrated || suppressAccountPersistRef.current) return;
     try {
       localStorage.setItem("mersadx:notes", JSON.stringify(symbolNotes));
     } catch {
@@ -1523,7 +1579,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [symbolNotes, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !localHydrated) return;
+    if (typeof window === "undefined" || !localHydrated || suppressAccountPersistRef.current) return;
     try {
       localStorage.setItem("mersadx:portfolio", JSON.stringify(portfolioEntries));
     } catch {
@@ -1532,7 +1588,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [portfolioEntries, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !localHydrated) return;
+    if (typeof window === "undefined" || !localHydrated || suppressAccountPersistRef.current) return;
     try {
       localStorage.setItem("mersadx:alertLogs", JSON.stringify(alertLogs.slice(0, 100)));
     } catch {
@@ -1552,7 +1608,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [favoriteDrawingTools, drawingTemplates, defaultDrawingStyles, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !localHydrated || !paperHydratedRef.current) return;
+    if (
+      typeof window === "undefined" ||
+      !localHydrated ||
+      !paperHydratedRef.current ||
+      suppressAccountPersistRef.current
+    ) {
+      return;
+    }
     try {
       localStorage.setItem(
         "mersadx:paper",
@@ -1564,7 +1627,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [paperAccount, paperOrders, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !localHydrated) return;
+    if (typeof window === "undefined" || !localHydrated || suppressAccountPersistRef.current) return;
     try {
       const serializable = customScripts.map(({ result: _r, timestamps: _t, ...rest }) => rest);
       localStorage.setItem("mersadx:customScripts", JSON.stringify(serializable));
@@ -1583,7 +1646,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [symbolFlags, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !localHydrated) return;
+    if (typeof window === "undefined" || !localHydrated || suppressAccountPersistRef.current) return;
     try {
       localStorage.setItem("mersadx:watchlist", JSON.stringify(watchlist));
       localStorage.setItem(
@@ -1596,7 +1659,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [watchlist, watchlists, activeWatchlistId, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !localHydrated) return;
+    if (typeof window === "undefined" || !localHydrated || suppressAccountPersistRef.current) return;
     try {
       localStorage.setItem("mersadx:layouts", JSON.stringify(savedLayouts));
     } catch {
@@ -1640,13 +1703,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [replayMode, replayVisibleCount, symbol, timeframe, localHydrated]);
 
   React.useEffect(() => {
-    if (typeof window === "undefined" || !localHydrated) return;
+    if (typeof window === "undefined" || !localHydrated || suppressAccountPersistRef.current) return;
     try {
       localStorage.setItem("mersadx:alerts", JSON.stringify(alerts));
     } catch {
       // ignore
     }
   }, [alerts, localHydrated]);
+
+  React.useEffect(() => {
+    if (persistResetTick > 0) {
+      suppressAccountPersistRef.current = false;
+    }
+  }, [persistResetTick]);
 
   const refreshAIHistory = React.useCallback(async () => {
     const supabase = getSupabaseClient();
@@ -1672,6 +1741,61 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, []);
 
+  const resetAccountScopedState = React.useCallback((clearStorage: boolean) => {
+    workspaceIdRef.current = null;
+    cloudHydratedRef.current = false;
+    lastHydratedUserIdRef.current = null;
+    setProfileState(null);
+    setAIHistory([]);
+    setAlerts([]);
+    setAlertLogs([]);
+    setCustomScripts([]);
+    setPortfolioEntries([]);
+    paperOrdersRef.current = [];
+    setPaperOrders([]);
+    setPaperAccount({ balance: 100000, initialBalance: 100000 });
+    paperAccountRef.current = { balance: 100000, initialBalance: 100000 };
+    setDrawings([]);
+    setSymbolNotesState({});
+    setActiveIndicators([]);
+    setSavedLayouts([]);
+    setReplayProgressMap({});
+    setWatchlists([{ id: "default", name: "Main", symbols: [
+      { symbol: "BTCUSDT", order: 0 },
+      { symbol: "ETHUSDT", order: 1 },
+      { symbol: "SOLUSDT", order: 2 },
+      { symbol: "BNBUSDT", order: 3 },
+    ] }]);
+    setActiveWatchlistId("default");
+    if (clearStorage && typeof window !== "undefined") {
+      suppressAccountPersistRef.current = true;
+      setPersistResetTick((n) => n + 1);
+      try {
+        for (const k of [
+          "mersadx:portfolio",
+          "mersadx:notes",
+          "mersadx:replay",
+          "mersadx:paper",
+          "mersadx:lastAI",
+          "mersadx:script-draft",
+          "mersadx:pendingLibraryScript",
+          "mersadx:storeClaims",
+          "mersadx:firstWeek",
+          "mersadx:alerts",
+          "mersadx:alertLogs",
+          "mersadx:customScripts",
+          "mersadx:layouts",
+          "mersadx:watchlist",
+          "mersadx:watchlists",
+        ]) {
+          localStorage.removeItem(k);
+        }
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, []);
+
   // Restore Supabase session & load user's cloud workspace, alerts, and AI history
   React.useEffect(() => {
     const supabase = getSupabaseClient();
@@ -1682,6 +1806,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     let active = true;
 
     const hydrateUserCloud = async (user: any) => {
+      if (lastHydratedUserIdRef.current && lastHydratedUserIdRef.current !== user.id) {
+        resetAccountScopedState(true);
+      }
+      lastHydratedUserIdRef.current = user.id;
       const prof = await ensureUserProfile(supabase, user);
       if (!active) return;
       if (prof) {
@@ -1871,6 +1999,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               entryPrice: Number(r.entry_price),
               limitPrice: r.limit_price ? Number(r.limit_price) : undefined,
               sl: r.sl ? Number(r.sl) : undefined,
+              initialSl: r.sl ? Number(r.sl) : undefined,
               tp: r.tp ? Number(r.tp) : undefined,
               trailingStop: Boolean(r.trailing_stop),
               trailingDistance: r.trailing_distance ? Number(r.trailing_distance) : undefined,
@@ -1968,10 +2097,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       if (session?.user) {
         void hydrateUserCloud(session.user);
       } else {
-        workspaceIdRef.current = null;
-        cloudHydratedRef.current = false;
-        setProfileState(null);
-        setAIHistory([]);
+        resetAccountScopedState(true);
       }
     });
 
@@ -1979,7 +2105,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       active = false;
       sub.subscription.unsubscribe();
     };
-  }, []);
+  }, [resetAccountScopedState]);
 
   // Load cloud drawings when user + symbol + timeframe changes
   React.useEffect(() => {
@@ -2152,11 +2278,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     if (supabase) {
       await supabase.auth.signOut();
     }
-    workspaceIdRef.current = null;
-    cloudHydratedRef.current = false;
-    setProfileState(null);
-    setAIHistory([]);
-  }, []);
+    resetAccountScopedState(true);
+  }, [resetAccountScopedState]);
 
   const value = React.useMemo<ChartState>(
     () => ({
@@ -2173,7 +2296,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const neededPanes = (c || 1) * (r || 1);
         const maxPanes = profile
           ? (TIER_LIMITS[profile.plan_tier]?.splitPanes ?? TIER_LIMITS.free.splitPanes)
-          : TIER_LIMITS.premium.splitPanes;
+          : TIER_LIMITS.free.splitPanes;
         if (neededPanes > maxPanes) {
           setLimitNotice(`split:${maxPanes}`);
           return;
@@ -2314,8 +2437,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setLockTerminalRails(true);
       },
       applyIndicatorTemplate: (items) => {
+        const cap = profile
+          ? (TIER_LIMITS[profile.plan_tier]?.indicators ?? TIER_LIMITS.free.indicators)
+          : TIER_LIMITS.free.indicators;
+        if (items.length > cap) {
+          setLimitNotice(`indicators:${cap}`);
+        }
         setActiveIndicators(
-          items.map((item, idx) => ({
+          items.slice(0, cap).map((item, idx) => ({
             ...item,
             id: `${item.defId}-tpl-${Date.now()}-${idx}`,
           }))
@@ -2335,8 +2464,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (!def) return;
         const cap = profile
           ? (TIER_LIMITS[profile.plan_tier]?.indicators ?? TIER_LIMITS.free.indicators)
-          : TIER_LIMITS.premium.indicators;
-        if (activeIndicators.length >= cap) return;
+          : TIER_LIMITS.free.indicators;
+        if (activeIndicators.length >= cap) {
+          setLimitNotice(`indicators:${cap}`);
+          return;
+        }
         const mergedParams = {
           ...(Object.fromEntries(def.params.map((p) => [p.key, p.default])) as Record<
             string,
@@ -2438,6 +2570,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           setActiveScriptPointKeyState(null);
           setActiveScriptToolIdState(id);
         }
+        return id;
       },
       removeCustomScriptFromChart: (id) => {
         setCustomScripts((prev) => prev.filter((s) => s.id !== id));
@@ -3064,7 +3197,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       addAlert: (alert) => {
         const cap = profile
           ? (TIER_LIMITS[profile.plan_tier]?.alerts ?? TIER_LIMITS.free.alerts)
-          : TIER_LIMITS.premium.alerts;
+          : TIER_LIMITS.free.alerts;
         if (alerts.length >= cap) {
           setLimitNotice(`alerts:${cap}`);
           return;
@@ -3240,58 +3373,43 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             const candidateSymbols = a.watchlistWide
               ? Object.keys(tickers)
               : [a.symbol];
-            let matchedTicker: TickerView | undefined;
-            for (const candSym of candidateSymbols) {
-              const tk = tickers[candSym.split("#")[0]];
-              if (!tk) continue;
+
+            const evaluateRuleForTicker = (tk: TickerView, cond: AlertCondition, val: number): boolean => {
               const prevP = prevAlertPriceRef.current[tk.symbol];
-              const evalCond = (cond: AlertCondition, val: number) => {
-                if (cond === "priceAbove") return tk.lastPrice >= val;
-                if (cond === "priceBelow") return tk.lastPrice <= val;
-                if (cond === "cross") {
-                  return (prevP !== undefined && ((prevP < val && tk.lastPrice >= val) || (prevP > val && tk.lastPrice <= val))) || tk.lastPrice === val;
-                }
-                if (cond === "changeAbove") return tk.priceChangePercent >= val;
-                if (cond === "changeBelow") return tk.priceChangePercent <= val;
-                return false;
-              };
-              if (a.rulesJson?.rules?.length) {
-                const subOk = a.rulesJson.rules.map((r) => evalCond(r.condition, r.value));
-                if (a.rulesJson.mode === "any" ? subOk.some(Boolean) : subOk.every(Boolean)) {
-                  matchedTicker = tk;
-                  break;
-                }
-              } else if (
-                (a.condition === "priceAbove" || a.condition === "priceBelow" || a.condition === "cross" || a.condition === "changeAbove" || a.condition === "changeBelow") &&
-                evalCond(a.condition, a.value)
-              ) {
-                matchedTicker = tk;
-                break;
+              if (cond === "priceAbove") return tk.lastPrice >= val;
+              if (cond === "priceBelow") return tk.lastPrice <= val;
+              if (cond === "cross") {
+                return (
+                  (prevP !== undefined &&
+                    ((prevP < val && tk.lastPrice >= val) || (prevP > val && tk.lastPrice <= val))) ||
+                  tk.lastPrice === val
+                );
               }
-            }
-            const t = tickers[a.symbol.split("#")[0]];
-            if (!t && !matchedTicker) return a;
-            let fired = Boolean(matchedTicker);
-            if (!fired && t && !a.rulesJson?.rules?.length) {
-              switch (a.condition) {
-              case "priceAbove":
-                fired = t.lastPrice >= a.value;
-                break;
-              case "priceBelow":
-                fired = t.lastPrice <= a.value;
-                break;
-              case "cross": {
-                const prevPrice = prevAlertPriceRef.current[a.symbol];
-                fired =
-                  (prevPrice !== undefined &&
-                    ((prevPrice < a.value && t.lastPrice >= a.value) ||
-                      (prevPrice > a.value && t.lastPrice <= a.value))) ||
-                  t.lastPrice === a.value;
-                break;
+              if (cond === "changeAbove") return tk.priceChangePercent >= val;
+              if (cond === "changeBelow") return tk.priceChangePercent <= val;
+              if (cond === "channelEnter" || cond === "channelExit") {
+                let loBound = val * 0.99;
+                let hiBound = val * 1.01;
+                if (a.drawingId) {
+                  const found = drawingsRef.current.find((d) => d.id === a.drawingId);
+                  const pts = found?.points?.filter(
+                    (p): p is { timestamp: number; value: number } =>
+                      typeof p === "object" && p !== null && Number.isFinite(p.value)
+                  );
+                  if (pts && pts.length >= 2) {
+                    loBound = Math.min(...pts.map((p) => p.value));
+                    hiBound = Math.max(...pts.map((p) => p.value));
+                  } else if (pts && pts.length === 1) {
+                    loBound = pts[0].value * 0.995;
+                    hiBound = pts[0].value * 1.005;
+                  }
+                }
+                const nowInside = tk.lastPrice >= loBound && tk.lastPrice <= hiBound;
+                const prevInside = prevP !== undefined ? prevP >= loBound && prevP <= hiBound : !nowInside;
+                return cond === "channelEnter" ? !prevInside && nowInside : prevInside && !nowInside;
               }
-              case "drawingTouch": {
-                const prevPrice = prevAlertPriceRef.current[a.symbol];
-                let targetPrice = a.value;
+              if (cond === "drawingTouch") {
+                let targetPrice = val;
                 if (a.drawingId) {
                   const found = drawingsRef.current.find((d) => d.id === a.drawingId);
                   const pts = found?.points?.filter(
@@ -3306,16 +3424,41 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   }
                 }
                 const tol = Math.abs(targetPrice) * 0.0005;
-                fired =
-                  (prevPrice !== undefined &&
-                    ((prevPrice < targetPrice && t.lastPrice >= targetPrice) ||
-                      (prevPrice > targetPrice && t.lastPrice <= targetPrice))) ||
-                  Math.abs(t.lastPrice - targetPrice) <= tol;
-                break;
+                return (
+                  (prevP !== undefined &&
+                    ((prevP < targetPrice && tk.lastPrice >= targetPrice) ||
+                      (prevP > targetPrice && tk.lastPrice <= targetPrice))) ||
+                  Math.abs(tk.lastPrice - targetPrice) <= tol
+                );
               }
-              case "indicatorCross": {
-                const indList = context?.indicatorsBySymbol?.[a.symbol];
-                const wantedName = String(a.indicatorConfig?.indicatorName || "").toUpperCase();
+              if (cond === "indicatorCross") {
+                const cfg = a.indicatorConfig ?? {};
+                const dir = String(cfg.direction || "both");
+                const wantUp = dir === "up" || dir === "both";
+                const wantDown = dir === "down" || dir === "both";
+                const wantedName = String(cfg.indicatorName || "").toUpperCase();
+                const period = Number(cfg.period) || (wantedName.includes("RSI") ? 14 : 20);
+                const snap = chartActionsRef.current?.getSnapshot?.();
+                if (snap && snap.symbol === tk.symbol && snap.bars.length >= 20 && wantedName) {
+                  const closes = snap.bars.map((b) => b.close);
+                  let pair: [number, number] | null = null;
+                  if (wantedName.includes("RSI")) pair = computeWilderRsiLastTwo(closes, period);
+                  else if (wantedName.includes("EMA")) pair = computeMaLastTwo(closes, "EMA", period);
+                  else if (wantedName.includes("SMA") || wantedName === "MA") pair = computeMaLastTwo(closes, "SMA", period);
+                  if (pair) {
+                    const [vPrev, vCur] = pair;
+                    const hitVal = wantedName.includes("EMA") || wantedName.includes("SMA") || wantedName === "MA" ? closes[closes.length - 1] : val;
+                    if (wantedName.includes("RSI")) {
+                      return (wantUp && vPrev < val && vCur >= val) || (wantDown && vPrev > val && vCur <= val);
+                    }
+                    const cPrev = closes[closes.length - 2];
+                    return (
+                      (wantUp && cPrev < vPrev && hitVal >= vCur) ||
+                      (wantDown && cPrev > vPrev && hitVal <= vCur)
+                    );
+                  }
+                }
+                const indList = context?.indicatorsBySymbol?.[tk.symbol];
                 const matchedInd = wantedName
                   ? indList?.find((x) => x.name.toUpperCase().includes(wantedName) || x.id.toUpperCase().includes(wantedName))
                   : indList?.[0];
@@ -3328,40 +3471,49 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   if (firstKey) {
                     const vPrev = Number(prevRow[firstKey]);
                     const vCur = Number(lastRow[firstKey]);
-                    fired =
-                      (vPrev < a.value && vCur >= a.value) ||
-                      (vPrev > a.value && vCur <= a.value);
-                    break;
+                    return (wantUp && vPrev < val && vCur >= val) || (wantDown && vPrev > val && vCur <= val);
                   }
                 }
-                const prevPrice = prevAlertPriceRef.current[a.symbol];
-                fired =
-                  prevPrice !== undefined &&
-                  ((prevPrice < a.value && t.lastPrice >= a.value) ||
-                    (prevPrice > a.value && t.lastPrice <= a.value));
-                break;
+                return (
+                  prevP !== undefined &&
+                  ((wantUp && prevP < val && tk.lastPrice >= val) ||
+                    (wantDown && prevP > val && tk.lastPrice <= val))
+                );
               }
-              case "scriptAlert": {
-                const setForSym = context?.scriptAlertsBySymbol?.[a.symbol];
+              if (cond === "scriptAlert") {
+                const setForSym = context?.scriptAlertsBySymbol?.[tk.symbol];
                 if (setForSym) {
-                  fired = a.scriptId ? setForSym.has(a.scriptId) : setForSym.size > 0;
-                } else if (a.scriptId || a.indicatorConfig?.localScriptId) {
+                  return a.scriptId ? setForSym.has(a.scriptId) : setForSym.size > 0;
+                }
+                if (a.scriptId || a.indicatorConfig?.localScriptId) {
                   const targetSid = a.scriptId || String(a.indicatorConfig?.localScriptId);
                   const found = customScriptsRef.current.find(
                     (s) => s.id === targetSid || s.scriptId === targetSid
                   );
-                  fired = Boolean(found && (found.result.alerts?.length ?? 0) > 0);
+                  return Boolean(found && (found.result.alerts?.length ?? 0) > 0);
                 }
+              }
+              return false;
+            };
+
+            let matchedTicker: TickerView | undefined;
+            for (const candSym of candidateSymbols) {
+              const tk = tickers[candSym.split("#")[0]];
+              if (!tk) continue;
+              if (a.rulesJson?.rules?.length) {
+                const subOk = a.rulesJson.rules.map((r) => evaluateRuleForTicker(tk, r.condition, r.value));
+                if (a.rulesJson.mode === "any" ? subOk.some(Boolean) : subOk.every(Boolean)) {
+                  matchedTicker = tk;
+                  break;
+                }
+              } else if (evaluateRuleForTicker(tk, a.condition, a.value)) {
+                matchedTicker = tk;
                 break;
               }
-              case "changeAbove":
-                fired = t.priceChangePercent >= a.value;
-                break;
-              case "changeBelow":
-                fired = t.priceChangePercent <= a.value;
-                break;
             }
-            }
+            const t = tickers[a.symbol.split("#")[0]];
+            if (!t && !matchedTicker) return a;
+            const fired = Boolean(matchedTicker);
             if (fired && !a.triggered) {
               changed = true;
               const supabase = getSupabaseClient();
@@ -3572,6 +3724,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
         const supabase = getSupabaseClient();
+        const targetOrder = paperOrdersRef.current.find((o) => o.id === id);
         if (supabase && profile) {
           const dbPatch: Record<string, any> = {};
           if (patch.sl !== undefined) dbPatch.sl = patch.sl > 0 ? patch.sl : null;
@@ -3579,6 +3732,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (patch.entryPrice !== undefined) dbPatch.entry_price = patch.entryPrice;
           if (patch.limitPrice !== undefined) dbPatch.limit_price = patch.limitPrice;
           if (patch.note !== undefined) dbPatch.note = patch.note;
+          const nextSlVal = patch.sl !== undefined ? (patch.sl > 0 ? patch.sl : undefined) : targetOrder?.sl;
+          if (targetOrder?.trailingStop && nextSlVal && nextSlVal > 0) {
+            dbPatch.trailing_distance = Math.abs((patch.entryPrice ?? targetOrder.entryPrice) - nextSlVal);
+          }
           if (Object.keys(dbPatch).length > 0) {
             void supabase.from("paper_orders").update(dbPatch).eq("id", id).eq("user_id", profile.id);
           }

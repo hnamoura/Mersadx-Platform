@@ -11,7 +11,7 @@ import { getSupabaseClient, type Script } from "@/lib/supabase";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { useToast } from "@/lib/toast";
 import { CURATED_STORE_ITEMS, type StoreListing } from "@/lib/store-catalog";
-import { User, ArrowLeft, ArrowUpRight, Code2, Lock, Download } from "lucide-react";
+import { User, ArrowLeft, ArrowUpRight, Code2, Lock, Download, ShieldCheck, Star } from "lucide-react";
 
 const CURATED_BIOS: Record<string, { ar: string; en: string }> = {
   MersadLab: {
@@ -22,7 +22,7 @@ const CURATED_BIOS: Record<string, { ar: string; en: string }> = {
     ar: "فريق أبحاث كمّية متخصص في استراتيجيات الارتداد المتوسط والحجم القياسي.",
     en: "Quantitative research team focused on VWAP mean-reversion and systematic backtests.",
   },
-  "Dr. Mahdy Lab": {
+  "MersadX Session Lab": {
     ar: "أدوات اختراق الجلسات العالمية والانضباط السعري للذهب والفوركس.",
     en: "Session range contraction & breakout precision tools for FX and metals.",
   },
@@ -41,8 +41,10 @@ export default function DeveloperProfilePage() {
 
   const [devName, setDevName] = React.useState(devKey);
   const [devBio, setDevBio] = React.useState<string | null>(null);
+  const [devVerified, setDevVerified] = React.useState<boolean>(() => Boolean(CURATED_BIOS[devKey]));
   const [joinedAt, setJoinedAt] = React.useState<string | null>(null);
   const [communityScripts, setCommunityScripts] = React.useState<StoreListing[]>([]);
+  const [reviewsMap, setReviewsMap] = React.useState<Record<string, { avg: number; count: number }>>({});
   const [loading, setLoading] = React.useState(true);
 
   const curatedMatches = React.useMemo(
@@ -68,6 +70,7 @@ export default function DeveloperProfilePage() {
         if (!active) return;
         if (dev) {
           setDevName(dev.display_name || dev.username || devKey);
+          setDevVerified(Boolean(dev.is_verified_creator));
           if (dev.bio) setDevBio(dev.bio);
           if (dev.created_at) setJoinedAt(dev.created_at);
           let scriptsData: Script[] = [];
@@ -86,19 +89,21 @@ export default function DeveloperProfilePage() {
           }
           if (active && scriptsData.length > 0) {
             setCommunityScripts(
-              scriptsData.map((s) => ({
+              scriptsData.map((s: any) => ({
                 slug: `community-${s.id}`,
                 scriptId: s.id,
                 ownerId: s.owner_id,
                 developerKey: dev.id,
                 developer: dev.display_name || dev.username || devKey,
+                developerVerified: Boolean(dev.is_verified_creator),
                 titleAr: s.title,
                 titleEn: s.title,
                 kind: s.kind === "strategy" ? "strategy" : s.kind === "tool" ? "tool" : "indicator",
                 language: s.language === "js_wasm" ? "js_wasm" : "mersadscript",
                 isOverlay: Boolean(s.is_overlay),
                 isPrivateRuntime: Boolean(s.is_private_runtime),
-                rating: null,
+                rating: typeof s.rating_avg === "number" ? Number(Number(s.rating_avg).toFixed(1)) : null,
+                ratingCount: Number(s.rating_count ?? 0),
                 users: Number(s.downloads ?? 0),
                 priceLabelAr: "مجاني",
                 priceLabelEn: "Free",
@@ -109,6 +114,22 @@ export default function DeveloperProfilePage() {
               }))
             );
           }
+        }
+        const { data: revRows } = await sb.from("script_reviews").select("target_slug,rating");
+        if (active && Array.isArray(revRows)) {
+          const grp: Record<string, { sum: number; count: number }> = {};
+          for (const r of revRows as any[]) {
+            const slug = String(r.target_slug || "");
+            if (!slug) continue;
+            if (!grp[slug]) grp[slug] = { sum: 0, count: 0 };
+            grp[slug].sum += Number(r.rating || 0);
+            grp[slug].count += 1;
+          }
+          const map: Record<string, { avg: number; count: number }> = {};
+          for (const [k, v] of Object.entries(grp)) {
+            if (v.count > 0) map[k] = { avg: Number((v.sum / v.count).toFixed(1)), count: v.count };
+          }
+          setReviewsMap(map);
         }
       } catch {
         // Offline or RPC unavailable
@@ -172,6 +193,12 @@ export default function DeveloperProfilePage() {
                 <h1 className="text-2xl font-bold text-text flex items-center gap-2">
                   <User className="w-5 h-5 text-accent" />
                   <span>{devName}</span>
+                  {devVerified && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-up/15 text-up text-xs font-medium">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      <span>{tx("مطور موثق", "Verified")}</span>
+                    </span>
+                  )}
                 </h1>
               </div>
               <p className="text-sm text-muted max-w-2xl">
@@ -234,9 +261,17 @@ export default function DeveloperProfilePage() {
                     <p className="text-xs text-muted">{tx(s.descAr, s.descEn)}</p>
                   </div>
                   <div className="flex items-center justify-between pt-2 border-t border-border/50 text-xs">
-                    <span className="text-muted font-mono">
-                      {s.users} {tx("تثبيت", "installs")}
-                    </span>
+                    <div className="flex items-center gap-2.5 text-muted font-mono">
+                      <span>
+                        {s.users} {tx("تثبيت", "installs")}
+                      </span>
+                      {(reviewsMap[s.slug]?.count || s.rating !== null) && (
+                        <span className="inline-flex items-center gap-0.5 text-amber-400">
+                          <Star className="w-3 h-3 fill-amber-400" />
+                          <span>{reviewsMap[s.slug]?.avg ?? s.rating}</span>
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-2">
                       <button
                         type="button"

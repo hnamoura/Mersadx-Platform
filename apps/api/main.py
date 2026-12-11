@@ -25,10 +25,22 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
-from market import router as market_router
+from market import router as market_router, fetch_ohlcv as market_fetch_ohlcv
 from migrator import run_startup_migrations
 from script_runner import execute_mersadscript
 from alerts_worker import run_due_alerts_cycle
+from auth_core import (
+    AI_RATE_BUCKETS,
+    PRIVATE_EXEC_RATE_BUCKETS,
+    check_sliding_window,
+    check_token_not_force_logged_out,
+    enforce_active_user,
+    ensure_and_bootstrap_profile,
+    get_site_config,
+    invalidate_user_status_cache,
+    is_valid_uuid,
+    parse_admin_emails,
+)
 
 logger = logging.getLogger("mersadx.api")
 if not logger.handlers:
@@ -39,11 +51,47 @@ logger.setLevel(logging.INFO)
 load_dotenv()
 
 
+async def _safe_dispatch_hook(url: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        return await _send_ssrf_safe_webhook(url, body)
+    except HTTPException as exc:
+        return {"ok": False, "status": exc.status_code, "error": str(exc.detail)}
+
+
+async def _in_process_alerts_scheduler(interval_sec: int) -> None:
+    while True:
+        await asyncio.sleep(interval_sec)
+        try:
+            await run_due_alerts_cycle(
+                SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, _safe_dispatch_hook
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("In-process alerts scheduler tick failed: %s", exc)
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    alerts_task: Optional[asyncio.Task] = None
     if not os.getenv("PYTEST_CURRENT_TEST"):
+        if SUPABASE_URL and not SUPABASE_SERVICE_ROLE_KEY:
+            logger.warning(
+                "SUPABASE_URL is configured without SUPABASE_SERVICE_ROLE_KEY; server admin/quota/auth status checks require the service role key."
+            )
         await run_startup_migrations()
-    yield
+        if (os.getenv("ENABLE_IN_PROCESS_ALERTS_LOOP") or "").strip().lower() in ("1", "true", "yes"):
+            interval = max(30, int((os.getenv("ALERTS_LOOP_INTERVAL_SEC") or "60").strip() or "60"))
+            alerts_task = asyncio.create_task(_in_process_alerts_scheduler(interval))
+    try:
+        yield
+    finally:
+        if alerts_task is not None:
+            alerts_task.cancel()
+            try:
+                await alerts_task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(title="MersadX API", version="0.1.0", lifespan=lifespan)
@@ -123,6 +171,11 @@ SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")
 # Server-side only: bypasses RLS for admin data access. Never exposed to clients.
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+ADMIN_EMAILS_ENV = os.getenv("ADMIN_EMAILS", "")
+
+
+def get_admin_emails() -> set[str]:
+    return parse_admin_emails(os.getenv("ADMIN_EMAILS", "") or ADMIN_EMAILS_ENV)
 
 # ── Plan Entitlements (from docs/DATA_MODELS.md) ────────────────────────────
 
@@ -173,7 +226,7 @@ class GroqProvider(LLMProvider):
 
     async def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
         if not self.api_key:
-            raise HTTPException(status_code=500, detail="GROQ_API_KEY not configured")
+            raise HTTPException(status_code=503, detail="GROQ_API_KEY not configured")
 
         async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(
@@ -193,7 +246,8 @@ class GroqProvider(LLMProvider):
                 },
             )
             if resp.status_code != 200:
-                raise HTTPException(status_code=502, detail=f"Groq API error: {resp.text}")
+                logger.warning("Groq API error status=%s body=%s", resp.status_code, resp.text[:300])
+                raise HTTPException(status_code=502, detail="AI upstream service error")
             data = resp.json()
             return data["choices"][0]["message"]["content"]
 
@@ -204,7 +258,7 @@ def get_llm_provider() -> LLMProvider:
     global llm_provider
     if llm_provider is None:
         if not GROQ_API_KEY:
-            raise HTTPException(status_code=500, detail="GROQ_API_KEY not configured")
+            raise HTTPException(status_code=503, detail="GROQ_API_KEY not configured")
         llm_provider = GroqProvider(GROQ_API_KEY, GROQ_MODEL)
     return llm_provider
 
@@ -231,22 +285,20 @@ def _get_jwks_client() -> Optional[Any]:
 
 
 def _validate_supabase_claims(payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Ensure verified JWT belongs to an authenticated user, rejecting anon/service keys."""
+    """Ensure verified JWT belongs to an authenticated user with valid UUID, role, and audience."""
     sub = str(payload.get("sub") or "").strip()
-    role = payload.get("role")
-    if not sub:
+    if not is_valid_uuid(sub):
         raise HTTPException(status_code=401, detail="Invalid token subject")
-    if role is not None and role != "authenticated":
+    if payload.get("role") != "authenticated":
         raise HTTPException(status_code=401, detail="Invalid token role")
     aud = payload.get("aud")
-    if aud is not None:
-        valid_aud = (
-            aud == "authenticated"
-            if isinstance(aud, str)
-            else (isinstance(aud, list) and "authenticated" in aud)
-        )
-        if not valid_aud:
-            raise HTTPException(status_code=401, detail="Invalid token audience")
+    valid_aud = (
+        aud == "authenticated"
+        if isinstance(aud, str)
+        else (isinstance(aud, list) and "authenticated" in aud)
+    )
+    if not valid_aud:
+        raise HTTPException(status_code=401, detail="Invalid token audience")
     return payload
 
 
@@ -307,8 +359,28 @@ async def health():
 
 
 @app.get("/health-metrics")
-async def health_metrics():
-    """Structured runtime telemetry summary for uptime & latency monitoring."""
+async def health_metrics(
+    authorization: Optional[str] = Header(None),
+    x_cron_secret: Optional[str] = Header(None, alias="X-Cron-Secret"),
+):
+    """Structured runtime telemetry summary restricted to admins or valid cron secret."""
+    expected_cron = (os.getenv("CRON_SECRET") or "").strip()
+    cron_ok = bool(
+        expected_cron
+        and x_cron_secret
+        and secrets.compare_digest(x_cron_secret.strip(), expected_cron)
+    )
+    if not cron_ok:
+        from admin import require_admin as _require_admin
+
+        override_admin = app.dependency_overrides.get(_require_admin)
+        if override_admin is not None:
+            res_admin = override_admin()
+            if asyncio.iscoroutine(res_admin):
+                await res_admin
+        else:
+            await _require_admin(authorization=authorization)
+
     return {
         "status": "ok",
         "uptime_sec": round(time.monotonic() - _BOOT_MONO, 1),
@@ -340,12 +412,13 @@ async def health_db():
                 return {"status": "ok", "db": "connected"}
             raise HTTPException(
                 status_code=503,
-                detail=f"Database health check failed ({resp.status_code})",
+                detail="Database health check failed",
             )
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=503, detail=f"Database unreachable: {exc}")
+        logger.warning("health-db unreachable: %s", exc)
+        raise HTTPException(status_code=503, detail="Database temporarily unavailable")
 
 # ── Pydantic Schemas ────────────────────────────────────────────────────────
 
@@ -363,7 +436,7 @@ class ChartAnalyzeRequest(BaseModel):
     timeframe: str
     school: str = Field(default="general", pattern="^(smc|ict|sr|fibonacci|general)$")
     locale: str = Field(default="en", pattern="^(ar|en)$")
-    candles: List[CandlePoint]
+    candles: List[CandlePoint] = Field(..., max_length=2000)
 
 
 class Zone(BaseModel):
@@ -668,7 +741,7 @@ async def save_ai_analysis(
         return
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
-            await client.post(
+            resp = await client.post(
                 f"{SUPABASE_URL}/rest/v1/ai_analyses",
                 headers=get_supabase_headers(access_token),
                 json={
@@ -682,8 +755,10 @@ async def save_ai_analysis(
                     "summary_en": summary_en,
                 },
             )
-    except Exception:
-        pass
+            if resp.status_code not in (200, 201):
+                logger.warning("save_ai_analysis failed status=%s", resp.status_code)
+    except Exception as exc:
+        logger.warning("save_ai_analysis exception: %s", exc)
 
 
 async def fetch_script_record(
@@ -713,7 +788,7 @@ async def fetch_script_record(
             headers=headers,
             params={
                 "id": f"eq.{script_uuid}",
-                "select": "id,owner_id,title,language,source_code,is_public,is_private_runtime",
+                "select": "id,owner_id,title,language,source_code,is_public,is_private_runtime,moderation_status",
             },
         )
         if resp.status_code != 200:
@@ -724,17 +799,126 @@ async def fetch_script_record(
         return rows[0] if rows else None
 
 
+async def require_active_user(
+    authorization: Optional[str] = Header(None),
+    token: Dict[str, Any] = Depends(verify_supabase_jwt),
+) -> Dict[str, Any]:
+    """Validate token and enforce 30s-cached active user status, suspension/ban & force_logout_at."""
+    return await enforce_active_user(
+        token,
+        authorization,
+        supabase_url=SUPABASE_URL,
+        service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+        anon_key=SUPABASE_ANON_KEY,
+        fetch_profile_fn=fetch_profile,
+        admin_emails=get_admin_emails(),
+    )
+
+
+class RedeemInviteRequest(BaseModel):
+    code: str = Field(..., min_length=2, max_length=64)
+
+
+@app.get("/api/v1/site-config")
+async def site_config():
+    """Publicly cached site access and feature-flag configuration (15s TTL)."""
+    return await get_site_config(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY)
+
+
+@app.get("/api/v1/auth/me")
+async def auth_me(
+    authorization: Optional[str] = Header(None),
+    token: Dict[str, Any] = Depends(verify_supabase_jwt),
+):
+    """Return caller profile across all moderation states and auto-promote ADMIN_EMAILS."""
+    user_id = str(token.get("sub") or "").strip()
+    access_token = (
+        authorization[7:]
+        if authorization and authorization.startswith("Bearer ")
+        else None
+    )
+    if not SUPABASE_URL:
+        return {"profile": None, "server_time": datetime.now(timezone.utc).isoformat()}
+    profile = await ensure_and_bootstrap_profile(
+        user_id,
+        token,
+        access_token,
+        SUPABASE_URL,
+        SUPABASE_SERVICE_ROLE_KEY,
+        SUPABASE_ANON_KEY,
+        fetch_profile,
+        get_admin_emails(),
+    )
+    check_token_not_force_logged_out(profile, token)
+    return {
+        "profile": profile,
+        "server_time": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+@app.post("/api/v1/auth/redeem-invite")
+async def auth_redeem_invite(
+    req: RedeemInviteRequest,
+    authorization: Optional[str] = Header(None),
+    token: Dict[str, Any] = Depends(verify_supabase_jwt),
+):
+    """Redeem an invite code for an authenticated user stuck in pending_invite (OAuth flow)."""
+    user_id = str(token.get("sub") or "").strip()
+    if not is_valid_uuid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(status_code=503, detail="Invite service is not configured")
+
+    access_token = (
+        authorization[7:]
+        if authorization and authorization.startswith("Bearer ")
+        else None
+    )
+    profile = await fetch_profile(user_id, access_token)
+    check_token_not_force_logged_out(profile, token)
+    if profile and str(profile.get("status") or "") in ("banned", "suspended"):
+        raise HTTPException(status_code=403, detail="Account is restricted")
+
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(
+                f"{SUPABASE_URL}/rest/v1/rpc/redeem_user_invite_code",
+                headers=get_service_role_headers(),
+                json={"p_user_id": user_id, "p_code": req.code.strip().upper()},
+            )
+    except Exception as exc:
+        logger.warning("redeem-invite RPC error: %s", exc)
+        raise HTTPException(status_code=503, detail="Invite validation service unavailable")
+    if resp.status_code != 200:
+        raise HTTPException(status_code=502, detail="Invite service error")
+    rows = resp.json() or []
+    row = rows[0] if isinstance(rows, list) and rows else rows
+    if not isinstance(row, dict) or not row.get("ok"):
+        reason = (row or {}).get("reason", "invalid") if isinstance(row, dict) else "invalid"
+        raise HTTPException(status_code=400, detail=f"Invite code rejected ({reason})")
+
+    invalidate_user_status_cache(user_id)
+    updated_profile = await fetch_profile(user_id, access_token)
+    return {
+        "ok": True,
+        "status": row.get("new_status"),
+        "invite_code": row.get("invite_code"),
+        "profile": updated_profile,
+    }
+
+
 # ── AI Endpoints ────────────────────────────────────────────────────────────
 
 @app.post("/api/v1/ai/chart-analyze", response_model=ChartAnalyzeResponse)
 async def chart_analyze(
     req: ChartAnalyzeRequest,
     authorization: Optional[str] = Header(None),
-    token: Dict[str, Any] = Depends(verify_supabase_jwt),
+    token: Dict[str, Any] = Depends(require_active_user),
 ):
     user_id = token.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token subject")
+    check_sliding_window(AI_RATE_BUCKETS, f"ai:{user_id}", 20, 60.0, "Too many AI requests; slow down")
     access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
 
     next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
@@ -746,6 +930,9 @@ async def chart_analyze(
         raise HTTPException(status_code=400, detail="No candles provided")
 
     closes = [c.close for c in candles]
+    if closes[0] <= 0:
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
+        raise HTTPException(status_code=400, detail="Invalid zero starting close")
     highs = [c.high for c in candles]
     lows = [c.low for c in candles]
 
@@ -793,6 +980,8 @@ Provide structured zones aligned to the real timestamps and a summary in {req.lo
                 parsed = json.loads(llm_response[start:end])
             else:
                 raise HTTPException(status_code=502, detail="Invalid LLM response")
+        if not isinstance(parsed, dict):
+            raise HTTPException(status_code=502, detail="Invalid LLM response shape")
 
         zones = [
             Zone(
@@ -804,7 +993,8 @@ Provide structured zones aligned to the real timestamps and a summary in {req.lo
                 time_end=z.get("time_end", candles[-1].timestamp),
                 color=z.get("color", "#f59e0b"),
             )
-            for z in parsed.get("zones", [])
+            for z in (parsed.get("zones") or [])
+            if isinstance(z, dict)
         ]
 
         analysis_id = str(uuid.uuid4())
@@ -836,18 +1026,20 @@ Provide structured zones aligned to the real timestamps and a summary in {req.lo
         raise
     except Exception as e:
         await _refund_reserved_quota(user_id, used_atomic_rpc)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("chart_analyze unexpected failure: %s", e)
+        raise HTTPException(status_code=500, detail="AI analysis failed")
 
 
 @app.post("/api/v1/ai/generate-script", response_model=GenerateScriptResponse)
 async def generate_script(
     req: GenerateScriptRequest,
     authorization: Optional[str] = Header(None),
-    token: Dict[str, Any] = Depends(verify_supabase_jwt),
+    token: Dict[str, Any] = Depends(require_active_user),
 ):
     user_id = token.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token subject")
+    check_sliding_window(AI_RATE_BUCKETS, f"ai:{user_id}", 20, 60.0, "Too many AI requests; slow down")
     access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
 
     next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
@@ -903,6 +1095,8 @@ Target language: {req.target_language}"""
                 parsed = json.loads(llm_response[start:end])
             else:
                 raise HTTPException(status_code=502, detail="Invalid LLM response")
+        if not isinstance(parsed, dict):
+            raise HTTPException(status_code=502, detail="Invalid LLM response shape")
 
         if not used_atomic_rpc:
             await increment_ai_quota(user_id, access_token, profile)
@@ -920,7 +1114,8 @@ Target language: {req.target_language}"""
         raise
     except Exception as e:
         await _refund_reserved_quota(user_id, used_atomic_rpc)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.warning("generate_script unexpected failure: %s", e)
+        raise HTTPException(status_code=500, detail="Script generation failed")
 
 async def _fetch_missing_other_candles(
     source_code: str, existing: Dict[str, List[Dict[str, Any]]], timeframe: str
@@ -975,10 +1170,17 @@ async def _fetch_missing_other_candles(
 async def execute_private(
     req: ExecutePrivateRequest,
     authorization: Optional[str] = Header(None),
-    token: Dict[str, Any] = Depends(verify_supabase_jwt),
+    token: Dict[str, Any] = Depends(require_active_user),
 ):
     """Execute a private/store script server-side with 2000ms timeout."""
     user_id = token.get("sub", "")
+    check_sliding_window(
+        PRIVATE_EXEC_RATE_BUCKETS,
+        f"exec:{user_id}",
+        60,
+        60.0,
+        "Too many private script executions; slow down",
+    )
     access_token = (
         authorization[7:]
         if authorization and authorization.startswith("Bearer ")
@@ -992,12 +1194,16 @@ async def execute_private(
 
     if len(req.candles) > 25000:
         raise HTTPException(status_code=400, detail="Too many candles (max 25000)")
+    if len(req.other_candles) > 6 or any(len(v) > 25000 for v in req.other_candles.values()):
+        raise HTTPException(status_code=400, detail="Too many other_candles series (max 6 x 25000)")
 
     script = await fetch_script_record(req.script_id, access_token)
     if not script:
         raise HTTPException(status_code=404, detail="Script not found")
 
-    if script.get("owner_id") != user_id and not script.get("is_public"):
+    if script.get("owner_id") != user_id and (
+        not script.get("is_public") or script.get("moderation_status") == "rejected"
+    ):
         raise HTTPException(status_code=403, detail="Not authorized to run this script")
 
     if script.get("language") != "mersadscript":
@@ -1166,7 +1372,7 @@ async def _verify_alert_ownership(
         else get_supabase_headers(access_token)
     )
     if not headers.get("apikey"):
-        return
+        raise HTTPException(status_code=503, detail="Alert verification backend misconfigured")
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.get(
@@ -1174,10 +1380,11 @@ async def _verify_alert_ownership(
                 headers=headers,
                 params={"id": f"eq.{alert_uuid}", "select": "id,user_id"},
             )
-    except Exception:
-        return
+    except Exception as exc:
+        logger.warning("Alert ownership check unreachable: %s", exc)
+        raise HTTPException(status_code=503, detail="Unable to verify alert ownership")
     if resp.status_code != 200:
-        return
+        raise HTTPException(status_code=503, detail="Unable to verify alert ownership")
     rows = resp.json() or []
     if not rows:
         raise HTTPException(status_code=404, detail="Alert not found")
@@ -1216,18 +1423,19 @@ async def _send_ssrf_safe_webhook(url: str, payload: Dict[str, Any]) -> Dict[str
 async def dispatch_alert_webhook(
     req: WebhookAlertRequest,
     authorization: Optional[str] = Header(None),
-    token: Dict[str, Any] = Depends(verify_supabase_jwt),
+    token: Dict[str, Any] = Depends(require_active_user),
 ):
     """Dispatch a public HTTPS alert webhook with async SNI-safe SSRF IP pinning."""
     user_id = str(token.get("sub") or "")
     _check_webhook_rate_limit(user_id or "anon")
+    if not req.alert_id or not req.alert_id.strip():
+        raise HTTPException(status_code=400, detail="alert_id is required")
     access_token = (
         authorization[7:]
         if authorization and authorization.startswith("Bearer ")
         else None
     )
-    if req.alert_id:
-        await _verify_alert_ownership(req.alert_id, user_id, access_token)
+    await _verify_alert_ownership(req.alert_id.strip(), user_id, access_token)
     payload = {
         "source": "mersadx",
         "user_id": user_id,
@@ -1252,12 +1460,6 @@ async def evaluate_due_alerts(
     srv_ok = bool(SUPABASE_SERVICE_ROLE_KEY and bearer and secrets.compare_digest(bearer, SUPABASE_SERVICE_ROLE_KEY))
     if not cron_ok and not srv_ok:
         raise HTTPException(status_code=401, detail="Valid X-Cron-Secret or service key required")
-
-    async def _safe_dispatch_hook(url: str, body: Dict[str, Any]) -> Dict[str, Any]:
-        try:
-            return await _send_ssrf_safe_webhook(url, body)
-        except HTTPException as exc:
-            return {"ok": False, "status": exc.status_code, "error": str(exc.detail)}
 
     return await run_due_alerts_cycle(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, _safe_dispatch_hook)
 
@@ -1350,6 +1552,581 @@ async def submit_support_ticket(
     rows = resp.json() or []
     ticket_id = str(rows[0].get("id") or "OK")[:8] if rows else "OK"
     return {"ok": True, "ticket_id": ticket_id}
+
+def _parse_iso_epoch_ms(raw: Optional[str]) -> int:
+    if not raw:
+        return 0
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        return int(dt.timestamp() * 1000)
+    except Exception:
+        return 0
+
+
+def _timeframe_to_ms(tf: str) -> int:
+    clean = (tf or "1h").strip()
+    unit_map = {"s": 1000, "m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
+    if len(clean) >= 2 and clean[-1].lower() in unit_map and clean[:-1].isdigit():
+        return int(clean[:-1]) * unit_map[clean[-1].lower()]
+    return 3_600_000
+
+
+def _compute_funded_equity(
+    cash: float, pos: Optional[Dict[str, Any]], bar: Dict[str, Any]
+) -> Tuple[float, float, Optional[str]]:
+    """Compute mark-to-market equity and detect intrabar SL/TP hit (stop takes precedence on tie)."""
+    close_px = float(bar.get("close") or 0.0)
+    hi_px = float(bar.get("high") or close_px)
+    lo_px = float(bar.get("low") or close_px)
+    if not pos:
+        return cash, cash, None
+    side = str(pos.get("side") or "long")
+    qty = float(pos.get("qty") or 0.0)
+    entry = float(pos.get("entry") or close_px)
+    sl = pos.get("sl")
+    tp = pos.get("tp")
+
+    hit_exit: Optional[Tuple[str, float]] = None
+    if side == "long":
+        if sl is not None and lo_px <= float(sl):
+            hit_exit = ("stop_loss", float(sl))
+        elif tp is not None and hi_px >= float(tp):
+            hit_exit = ("take_profit", float(tp))
+    else:
+        if sl is not None and hi_px >= float(sl):
+            hit_exit = ("stop_loss", float(sl))
+        elif tp is not None and lo_px <= float(tp):
+            hit_exit = ("take_profit", float(tp))
+
+    if hit_exit is not None:
+        reason, exit_px = hit_exit
+        pnl = (exit_px - entry) * qty if side == "long" else (entry - exit_px) * qty
+        next_cash = cash + pnl
+        return next_cash, next_cash, reason
+
+    unrealized = (close_px - entry) * qty if side == "long" else (entry - close_px) * qty
+    return cash, cash + unrealized, None
+
+
+async def _adjust_challenge_score(
+    client: httpx.AsyncClient, user_id: str, delta: int, won: Optional[bool]
+) -> Dict[str, Any]:
+    headers = get_service_role_headers("return=representation")
+    cur_resp = await client.get(
+        f"{SUPABASE_URL}/rest/v1/challenge_scores",
+        headers=headers,
+        params={"user_id": f"eq.{user_id}", "select": "*"},
+    )
+    existing = (cur_resp.json() or [None])[0] if cur_resp.status_code == 200 else None
+    cur_rating = int((existing or {}).get("rating") or 1200)
+    cur_wins = int((existing or {}).get("wins") or 0)
+    cur_losses = int((existing or {}).get("losses") or 0)
+    cur_streak = int((existing or {}).get("streak") or 0)
+
+    next_rating = max(800, cur_rating + delta)
+    if won is True:
+        next_wins = cur_wins + 1
+        next_losses = cur_losses
+        next_streak = cur_streak + 1
+    elif won is False:
+        next_wins = cur_wins
+        next_losses = cur_losses + 1
+        next_streak = 0
+    else:
+        next_wins = cur_wins
+        next_losses = cur_losses
+        next_streak = cur_streak
+
+    payload = {
+        "user_id": user_id,
+        "rating": next_rating,
+        "wins": next_wins,
+        "losses": next_losses,
+        "streak": next_streak,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    upsert_headers = {**headers, "Prefer": "resolution=merge-duplicates,return=representation"}
+    up_resp = await client.post(
+        f"{SUPABASE_URL}/rest/v1/challenge_scores",
+        headers=upsert_headers,
+        params={"on_conflict": "user_id"},
+        json=payload,
+    )
+    if up_resp.status_code in (200, 201) and (up_resp.json() or []):
+        return up_resp.json()[0]
+    return payload
+
+
+class PredictionVerifyRequest(BaseModel):
+    action: str = Field("auto", pattern="^(auto|close)$")
+
+
+@app.post("/api/v1/predictions/{prediction_id}/verify")
+async def verify_analyst_prediction(
+    prediction_id: str,
+    req: PredictionVerifyRequest = PredictionVerifyRequest(),
+    user: dict = Depends(require_active_user),
+):
+    """Server-authoritative analyst call verification against real OHLCV candles."""
+    if not is_valid_uuid(prediction_id):
+        raise HTTPException(status_code=400, detail="Invalid prediction identifier")
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(status_code=503, detail="Prediction verification storage is not configured")
+
+    headers = get_service_role_headers("return=representation")
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        resp = await client.get(
+            f"{SUPABASE_URL}/rest/v1/analyst_predictions",
+            headers=headers,
+            params={"id": f"eq.{prediction_id}", "select": "*"},
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Supabase error ({resp.status_code})")
+        rows = resp.json() or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Prediction not found")
+        row = rows[0]
+
+        profile_role = str((user.get("_profile") or {}).get("role") or "")
+        if str(row.get("user_id") or "") != user["sub"] and profile_role != "admin":
+            raise HTTPException(status_code=403, detail="Only the prediction author or an admin can verify it")
+
+        if str(row.get("status") or "") != "open":
+            return {"ok": True, "resolved": True, "already_resolved": True, "prediction": row}
+
+        symbol = str(row.get("symbol") or "BTCUSDT").strip()
+        timeframe = str(row.get("timeframe") or "1h").strip()
+        ohlcv = await market_fetch_ohlcv(symbol, timeframe)
+        candles = ohlcv.get("candles") or []
+        if not candles:
+            raise HTTPException(status_code=503, detail=f"No live OHLCV data available for {symbol}")
+
+        entry = float(row.get("entry_price") or 0.0)
+        stop = float(row.get("stop_price") or 0.0)
+        target = float(row.get("target_price") or 0.0)
+        direction = str(row.get("direction") or "long").lower()
+        if entry <= 0:
+            raise HTTPException(status_code=422, detail="Invalid entry price on prediction")
+
+        created_ms = _parse_iso_epoch_ms(row.get("created_at"))
+        tf_ms = _timeframe_to_ms(timeframe)
+
+        def _bar_ms(c: dict) -> int:
+            raw_ts = int(c.get("timestamp") or c.get("time") or 0)
+            return raw_ts * 1000 if 0 < raw_ts < 10_000_000_000 else raw_ts
+
+        relevant = [c for c in candles if _bar_ms(c) >= max(0, created_ms - tf_ms)]
+        if not relevant:
+            relevant = candles[-1:]
+
+        resolved_status: Optional[str] = None
+        exit_px = float(candles[-1].get("close") or entry)
+        for bar in relevant:
+            hi = float(bar.get("high") or exit_px)
+            lo = float(bar.get("low") or exit_px)
+            if direction == "long":
+                if lo <= stop:
+                    resolved_status, exit_px = "stopped", stop
+                    break
+                if hi >= target:
+                    resolved_status, exit_px = "hit_target", target
+                    break
+            else:
+                if hi >= stop:
+                    resolved_status, exit_px = "stopped", stop
+                    break
+                if lo <= target:
+                    resolved_status, exit_px = "hit_target", target
+                    break
+
+        last_close = float(candles[-1].get("close") or exit_px)
+        if resolved_status is None:
+            if req.action == "close":
+                resolved_status = "closed"
+                exit_px = last_close
+            else:
+                live_pnl = (
+                    ((last_close - entry) / entry) * 100.0
+                    if direction == "long"
+                    else ((entry - last_close) / entry) * 100.0
+                )
+                return {
+                    "ok": True,
+                    "resolved": False,
+                    "last_price": last_close,
+                    "unrealized_pnl_pct": round(live_pnl, 2),
+                    "prediction": row,
+                }
+
+        pnl_pct = (
+            ((exit_px - entry) / entry) * 100.0
+            if direction == "long"
+            else ((entry - exit_px) / entry) * 100.0
+        )
+        patch_payload = {
+            "status": resolved_status,
+            "pnl_pct": round(pnl_pct, 2),
+            "resolved_at": datetime.now(timezone.utc).isoformat(),
+        }
+        upd = await client.patch(
+            f"{SUPABASE_URL}/rest/v1/analyst_predictions",
+            headers=headers,
+            params={"id": f"eq.{prediction_id}"},
+            json=patch_payload,
+        )
+        if upd.status_code not in (200, 204):
+            raise HTTPException(status_code=502, detail=f"Supabase error ({upd.status_code})")
+        updated_row = (upd.json() or [{**row, **patch_payload}])[0]
+        return {
+            "ok": True,
+            "resolved": True,
+            "last_price": exit_px,
+            "prediction": updated_row,
+        }
+
+
+class PuzzleResultRequest(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=32)
+    timeframe: str = Field("4h", min_length=1, max_length=16)
+    start: int = Field(..., ge=0, le=1000)
+    guess: str = Field(..., pattern="^(up|down|flat)$")
+
+
+@app.post("/api/v1/challenges/puzzle-result")
+async def resolve_puzzle_challenge(
+    req: PuzzleResultRequest,
+    user: dict = Depends(require_active_user),
+):
+    """Server-authoritative blind puzzle scoring & ELO update."""
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(status_code=503, detail="Challenge storage is not configured")
+
+    symbol = req.symbol.strip()
+    timeframe = req.timeframe.strip()
+    ohlcv = await market_fetch_ohlcv(symbol, timeframe)
+    bars = (ohlcv.get("candles") or [])[-300:]
+    if len(bars) < 52:
+        raise HTTPException(status_code=422, detail=f"Insufficient OHLCV history for {symbol}")
+
+    max_start = max(0, len(bars) - 52)
+    start = max(0, min(max_start, req.start))
+    cut_price = float(bars[start + 37]["close"])
+    end_price = float(bars[start + 49]["close"])
+    pct = ((end_price - cut_price) / cut_price) * 100.0 if cut_price > 0 else 0.0
+    actual = "up" if pct > 1.2 else ("down" if pct < -1.2 else "flat")
+    won = req.guess == actual
+    delta = 18 if won else -14
+
+    headers = get_service_role_headers("return=representation")
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        updated_score = await _adjust_challenge_score(client, user["sub"], delta, won)
+        await client.post(
+            f"{SUPABASE_URL}/rest/v1/challenge_runs",
+            headers=headers,
+            json={
+                "user_id": user["sub"],
+                "mode": "puzzle",
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "status": "completed",
+                "initial_balance": 100000,
+                "equity": 100000,
+                "peak_equity": 100000,
+                "max_drawdown_pct": 0,
+                "state_json": {
+                    "start": start,
+                    "guess": req.guess,
+                    "actual": actual,
+                    "won": won,
+                    "pct": round(pct, 2),
+                    "delta": delta,
+                    "cut_price": cut_price,
+                    "end_price": end_price,
+                },
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+    return {
+        "ok": True,
+        "guess": req.guess,
+        "actual": actual,
+        "won": won,
+        "delta": delta,
+        "pct": round(pct, 2),
+        "cut_price": cut_price,
+        "end_price": end_price,
+        "score": updated_score,
+    }
+
+
+def _sanitize_funded_run(row: Dict[str, Any]) -> Dict[str, Any]:
+    state = dict(row.get("state_json") or {})
+    series = list(state.get("series") or [])
+    idx = max(0, min(len(series) - 1, int(state.get("idx") or 40))) if series else 0
+    visible_bars = series[: idx + 1] if series else []
+    return {
+        "id": row.get("id"),
+        "symbol": row.get("symbol"),
+        "timeframe": row.get("timeframe"),
+        "status": row.get("status"),
+        "initial_balance": float(row.get("initial_balance") or 100000.0),
+        "equity": float(row.get("equity") or 100000.0),
+        "peak_equity": float(row.get("peak_equity") or 100000.0),
+        "max_drawdown_pct": float(row.get("max_drawdown_pct") or 0.0),
+        "idx": idx,
+        "bars_total": len(series),
+        "cash": float(state.get("cash") or 100000.0),
+        "pos": state.get("pos"),
+        "last_event": state.get("last_event"),
+        "visible_bars": visible_bars,
+        "created_at": row.get("created_at"),
+        "updated_at": row.get("updated_at"),
+    }
+
+
+class FundedStartRequest(BaseModel):
+    symbol: str = Field("BTCUSDT", min_length=1, max_length=32)
+    timeframe: str = Field("1h", min_length=1, max_length=16)
+
+
+class FundedActionRequest(BaseModel):
+    run_id: str
+    action: str = Field(..., pattern="^(next_bar|buy|sell|close)$")
+    risk_pct: float = Field(30.0, ge=5.0, le=95.0)
+    stop_loss: Optional[float] = Field(None, gt=0)
+    take_profit: Optional[float] = Field(None, gt=0)
+
+
+@app.get("/api/v1/challenges/funded")
+async def get_funded_challenge_state(user: dict = Depends(require_active_user)):
+    """Load the user's active or latest server-persisted funded challenge run without lookahead bars."""
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(status_code=503, detail="Challenge storage is not configured")
+
+    headers = get_service_role_headers("return=representation")
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        resp = await client.get(
+            f"{SUPABASE_URL}/rest/v1/challenge_runs",
+            headers=headers,
+            params={
+                "user_id": f"eq.{user['sub']}",
+                "mode": "eq.funded",
+                "order": "created_at.desc",
+                "limit": "5",
+            },
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Supabase error ({resp.status_code})")
+        rows = resp.json() or []
+    active_row = next((r for r in rows if r.get("status") == "active"), None) or (rows[0] if rows else None)
+    return {
+        "ok": True,
+        "run": _sanitize_funded_run(active_row) if active_row else None,
+        "recent_count": len(rows),
+    }
+
+
+@app.post("/api/v1/challenges/funded")
+async def start_funded_challenge(
+    req: FundedStartRequest = FundedStartRequest(),
+    user: dict = Depends(require_active_user),
+):
+    """Initialize a fresh $100K funded prop evaluation anchored to real market candles."""
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(status_code=503, detail="Challenge storage is not configured")
+
+    symbol = req.symbol.strip()
+    timeframe = req.timeframe.strip()
+    ohlcv = await market_fetch_ohlcv(symbol, timeframe)
+    series = [
+        {
+            "time": int(c.get("timestamp") or c.get("time") or 0),
+            "open": float(c["open"]),
+            "high": float(c["high"]),
+            "low": float(c["low"]),
+            "close": float(c["close"]),
+            "volume": float(c.get("volume") or 0.0),
+        }
+        for c in (ohlcv.get("candles") or [])[-140:]
+    ]
+    if len(series) < 60:
+        raise HTTPException(status_code=422, detail=f"Insufficient OHLCV bars for {symbol}")
+
+    headers = get_service_role_headers("return=representation")
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        # Close out any prior unfinished funded challenge runs cleanly
+        await client.patch(
+            f"{SUPABASE_URL}/rest/v1/challenge_runs",
+            headers=headers,
+            params={
+                "user_id": f"eq.{user['sub']}",
+                "mode": "eq.funded",
+                "status": "eq.active",
+            },
+            json={
+                "status": "completed",
+                "completed_at": datetime.now(timezone.utc).isoformat(),
+            },
+        )
+        ins = await client.post(
+            f"{SUPABASE_URL}/rest/v1/challenge_runs",
+            headers=headers,
+            json={
+                "user_id": user["sub"],
+                "mode": "funded",
+                "symbol": symbol,
+                "timeframe": timeframe,
+                "status": "active",
+                "initial_balance": 100000,
+                "equity": 100000,
+                "peak_equity": 100000,
+                "max_drawdown_pct": 0,
+                "state_json": {
+                    "idx": 40,
+                    "cash": 100000.0,
+                    "pos": None,
+                    "last_event": None,
+                    "series": series,
+                },
+            },
+        )
+        if ins.status_code not in (200, 201) or not (ins.json() or []):
+            raise HTTPException(status_code=502, detail=f"Supabase error ({ins.status_code})")
+        row = ins.json()[0]
+    return {"ok": True, "run": _sanitize_funded_run(row)}
+
+
+@app.patch("/api/v1/challenges/funded")
+async def step_funded_challenge(
+    req: FundedActionRequest,
+    user: dict = Depends(require_active_user),
+):
+    """Execute one trade action or bar advance inside a funded prop challenge."""
+    if not is_valid_uuid(req.run_id):
+        raise HTTPException(status_code=400, detail="Invalid challenge run identifier")
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        raise HTTPException(status_code=503, detail="Challenge storage is not configured")
+
+    headers = get_service_role_headers("return=representation")
+    async with httpx.AsyncClient(timeout=12.0) as client:
+        resp = await client.get(
+            f"{SUPABASE_URL}/rest/v1/challenge_runs",
+            headers=headers,
+            params={"id": f"eq.{req.run_id}", "select": "*"},
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Supabase error ({resp.status_code})")
+        rows = resp.json() or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Challenge run not found")
+        row = rows[0]
+        if str(row.get("user_id") or "") != user["sub"]:
+            raise HTTPException(status_code=403, detail="Not authorized for this challenge run")
+        if str(row.get("status") or "") != "active":
+            return {"ok": True, "run": _sanitize_funded_run(row)}
+
+        state = dict(row.get("state_json") or {})
+        series = list(state.get("series") or [])
+        if not series:
+            raise HTTPException(status_code=422, detail="Challenge bar series missing")
+        idx = max(0, min(len(series) - 1, int(state.get("idx") or 40)))
+        cash = float(state.get("cash") or 100000.0)
+        pos = dict(state["pos"]) if isinstance(state.get("pos"), dict) else None
+        last_event: Optional[str] = None
+        cur_bar = series[idx]
+        cur_px = float(cur_bar["close"])
+
+        if req.action in ("buy", "sell"):
+            if pos and pos.get("side") != ("long" if req.action == "buy" else "short"):
+                # Close opposite position cleanly before reversing
+                pnl = (
+                    (cur_px - float(pos["entry"])) * float(pos["qty"])
+                    if pos["side"] == "long"
+                    else (float(pos["entry"]) - cur_px) * float(pos["qty"])
+                )
+                cash += pnl
+                pos = None
+            if not pos and cur_px > 0 and cash > 0:
+                alloc = cash * (req.risk_pct / 100.0)
+                pos = {
+                    "side": "long" if req.action == "buy" else "short",
+                    "qty": round(alloc / cur_px, 6),
+                    "entry": cur_px,
+                    "sl": req.stop_loss,
+                    "tp": req.take_profit,
+                }
+                last_event = f"opened_{pos['side']}"
+        elif req.action == "close":
+            if pos:
+                pnl = (
+                    (cur_px - float(pos["entry"])) * float(pos["qty"])
+                    if pos["side"] == "long"
+                    else (float(pos["entry"]) - cur_px) * float(pos["qty"])
+                )
+                cash += pnl
+                pos = None
+                last_event = "closed_manual"
+        elif req.action == "next_bar":
+            if idx < len(series) - 1:
+                idx += 1
+                cur_bar = series[idx]
+                cash, _, hit_reason = _compute_funded_equity(cash, pos, cur_bar)
+                if hit_reason:
+                    pos = None
+                    last_event = hit_reason
+            else:
+                last_event = "end_of_series"
+
+        _, equity, _ = _compute_funded_equity(cash, pos, series[idx])
+        equity = round(equity, 2)
+        cash = round(cash, 2)
+        peak_equity = round(max(float(row.get("peak_equity") or 100000.0), equity), 2)
+        dd_from_peak = ((peak_equity - equity) / peak_equity) * 100.0 if peak_equity > 0 else 0.0
+        max_dd = round(max(float(row.get("max_drawdown_pct") or 0.0), dd_from_peak), 2)
+
+        next_status = "active"
+        if equity <= 96000.0:
+            next_status = "breached"
+            pos = None
+            last_event = "breached_drawdown"
+        elif equity >= 108000.0:
+            next_status = "passed"
+            pos = None
+            last_event = "passed_target"
+        elif idx >= len(series) - 1 and req.action == "next_bar":
+            next_status = "completed"
+
+        patch_data: Dict[str, Any] = {
+            "status": next_status,
+            "equity": equity,
+            "peak_equity": peak_equity,
+            "max_drawdown_pct": max_dd,
+            "state_json": {
+                "idx": idx,
+                "cash": cash,
+                "pos": pos,
+                "last_event": last_event,
+                "series": series,
+            },
+        }
+        if next_status != "active":
+            patch_data["completed_at"] = datetime.now(timezone.utc).isoformat()
+
+        upd = await client.patch(
+            f"{SUPABASE_URL}/rest/v1/challenge_runs",
+            headers=headers,
+            params={"id": f"eq.{req.run_id}"},
+            json=patch_data,
+        )
+        if upd.status_code not in (200, 204):
+            raise HTTPException(status_code=502, detail=f"Supabase error ({upd.status_code})")
+        updated_row = (upd.json() or [{**row, **patch_data}])[0]
+        if next_status == "passed":
+            await _adjust_challenge_score(client, user["sub"], 35, True)
+        elif next_status == "breached":
+            await _adjust_challenge_score(client, user["sub"], -15, False)
+    return {"ok": True, "run": _sanitize_funded_run(updated_row)}
+
 
 # ── Admin Router (imported last to avoid circular import with main helpers) ──
 from admin import router as admin_router  # noqa: E402
