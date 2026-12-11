@@ -25,10 +25,10 @@ export default function DocsPage() {
   const { tx } = useLocale();
 
   const downloadAiSpec = () => {
-    const spec = `# MersadScript (Via 0.5 Compatible) AI Prompt Spec
+    const spec = `# MersadScript (v2 Bilingual) AI Prompt Spec
 
-Generate valid MersadScript / Via 0.5 code using this exact syntax:
-- Comments: # Via comment (also supports // and /* ... */)
+Generate valid MersadScript code using this exact syntax:
+- Comments: # comment (also supports // and /* ... */)
 - Header: indicator "Name" [overlay|pane], expert "Name" overlay, strategy "Name" overlay, or tool "Name" overlay
 - Metadata & Backtest Options: info credit "Author", option capital 10000, option fee 0.05, option size 50, option shorts true
 - Inputs: input x = 14 "Label" (1..200), input a = point "Anchor", let c = input color "Color" = sky, let m = input ("EMA","SMA") = "EMA", input bool/symbol/time

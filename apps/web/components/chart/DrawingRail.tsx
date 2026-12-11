@@ -214,14 +214,14 @@ export const DrawingRail: React.FC = () => {
             <button
               type="button"
               className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
-                activeScriptToolId || openCategoryId === "__via_tools__"
+                activeScriptToolId || openCategoryId === "__script_tools__"
                   ? "bg-amber-500 text-white border-amber-500 shadow-sm"
                   : "border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
               }`}
               onClick={() =>
-                setOpenCategoryId((prev) => (prev === "__via_tools__" ? null : "__via_tools__"))
+                setOpenCategoryId((prev) => (prev === "__script_tools__" ? null : "__script_tools__"))
               }
-              title={tx("أدوات السكربت التفاعلية (Via Tools)", "Interactive Script Tools (Via Tools)")}
+              title={tx("أدوات السكربت التفاعلية", "Interactive Script Tools")}
               aria-label={tx("أدوات السكربت", "Script tools")}
             >
               <Wand2 className="w-4 h-4" />
@@ -231,15 +231,15 @@ export const DrawingRail: React.FC = () => {
         )}
       </div>
 
-      {/* Via Custom Script Tools Flyout */}
-      {openCategoryId === "__via_tools__" && toolScripts.length > 0 && (
+      {/* Interactive Custom Script Tools Flyout */}
+      {openCategoryId === "__script_tools__" && toolScripts.length > 0 && (
         <div
           className="absolute top-2 start-full ms-1.5 z-50 w-64 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
           role="menu"
           aria-label={tx("أدوات السكربت", "Script tools")}
         >
           <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
-            <span className="font-semibold text-amber-400">{tx("أدوات ڤيا التفاعلية", "Via Script Tools")}</span>
+            <span className="font-semibold text-amber-400">{tx("أدوات السكربت التفاعلية", "Interactive Script Tools")}</span>
             <span className="text-[11px] font-mono text-muted">{toolScripts.length}</span>
           </div>
           <div className="max-h-72 overflow-y-auto space-y-1">
@@ -273,7 +273,7 @@ export const DrawingRail: React.FC = () => {
         </div>
       )}
 
-      {/* Category Flyout Drawer (Matches Chartavia Flyout Layout) */}
+      {/* Category Flyout Drawer */}
       {openCat && (
         <div
           className="absolute top-2 start-full ms-1.5 z-50 w-60 rounded-xl liquid-panel p-2 text-xs space-y-1.5"

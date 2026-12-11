@@ -9,7 +9,7 @@
 | `/` | Landing |
 | `/intro` | Landing page & value proposition |
 | `/chart` | Main KLineChart v10 workbench (20 chart types, 21 timeframes, 66+ quant indicators w/ 34 candle patterns, 6 Pivot types R1-R5, letter TPO & lower-TF Footprint, `1x1`–`4x2` 8-pane splits, Replay `1x–100x`, Paper Trading terminal, grouped pro drawing rail, Compare) |
-| `/chart/script` | Standalone full-viewport Via 0.5 / MersadScript + Pro JS WASM IDE Studio (`tool`, `paint`, `table`, Deep 20k Backtest, Bar Magnifier) |
+| `/chart/script` | Standalone full-viewport MersadScript v2 + Pro JS WASM IDE Studio (`tool`, `paint`, `table`, Deep 20k Backtest, Bar Magnifier) |
 | `/ai` | Interactive canvas & region-based AI chart analysis (SMC, ICT, S/R, Fibonacci) |
 | `/markets` | Multi-asset market directory & live overview |
 | `/market/[symbol]` | Individual asset detail, fundamentals & quick-chart page |
@@ -55,8 +55,8 @@
 - **Quantitative Indicators & Pro Drawing Suite:** 34 bilingual Candlestick patterns with filters, 6 Pivot Point models (`Classic`, `Fibonacci`, `Camarilla`, `Woodie`, `Traditional`, `DM`, `R1-R5`, `1D–1Y`, NY 5pm boundary), 30-min letter TPO Market Profile, zoom-adaptive lower-TF Footprint (`>= 3x` imbalances + PoC box), duplicate indicator instances with drag-to-reorder `#1/#2` legend, Anchored VWAP (`±1σ`), Fixed Range VP, Gann Star, Rotated Rect, Polyline, Pin/Emoji/TableNote, Eraser & Spotlight cursors, Coordinate (`Price + Bar #`), Fib level editor, Save-as-Default templates, 4-state TF visibility, and collapsible Watchlist sections + `#WORKSPACE` symbol variants
 - **24/7 Always-On External Alerts:** Supabase Edge Function `alerts-cron` → `POST /api/v1/alerts/evaluate-due` (secured by `X-Cron-Secret`) evaluating price, indicator-cross, compound `rules_json` (up to 4 AND/OR rules), watchlist-wide alerts, and MersadScript signals 24/7 across Telegram (`TELEGRAM_BOT_TOKEN`), Email (`RESEND_API_KEY`), Push, and SSRF-hardened Webhooks (`_PinnedIPBackend`) with exponential backoff
 - **Unified Paper Trading & `/ai` Copilot:** StrictMode-safe paper trading engine (`market/limit/stop`, partial close, BE, trailing stops, risk-% sizing, draggable SL/TP brackets, Auto Execution Coach, Monte Carlo Fan Chart) plus Natural-Language Chart Copilot on `/ai` with 1-click Paper order execution and automated Store live previews, Verified Analyst Predictions ledger, and First-Week Onboarding checklist
-- **Via 0.5 Bilingual DSL + Pro JS WASM Parity:** Exact parity across client MersadScript, QuickJS WASM, and server Python runner (`roc=9`, `round(x, nd)`, backward-only binary-search `other()` alignment) plus custom `tool` scripts (`أدوات ڤيا`), candle `paint`, `table` HUD dashboards, `/chart/script` standalone Studio, Deep 20k Backtest, and lower-TF Bar Magnifier
-- **Multi-Asset Universe & Sanctioned Feeds:** Crypto + Dominance indices (`BTC.D`, `ETH.D`, `USDT.D`, `TOTAL`, `TOTAL2`, `TOTAL3`), plus US Stocks, Forex, Metals, Indices & EGX via Yahoo Finance / SEC EDGAR fallbacks (and optional env-configured real-time keys: `TWELVE_DATA_API_KEY`, `FINNHUB_API_KEY`, `ALPACA_API_KEY`)
+- **MersadScript v2 Bilingual DSL + Pro JS WASM Parity:** Exact parity across client MersadScript, QuickJS WASM, and server Python runner (`roc=9`, `round(x, nd)`, backward-only binary-search `other()` alignment) plus custom `tool` scripts (`أدوات رسم`), candle `paint`, `table` HUD dashboards, `/chart/script` standalone Studio, Deep 20k Backtest, and lower-TF Bar Magnifier
+- **Multi-Asset Universe & Sanctioned Feeds:** Crypto + Dominance indices (`BTC.D`, `ETH.D`, `USDT.D`, `TOTAL`, `TOTAL2`, `TOTAL3`), plus US Stocks, Forex, Metals, Indices & EGX through Yahoo Finance / SEC EDGAR fallbacks (and optional env-configured real-time keys: `TWELVE_DATA_API_KEY`, `FINNHUB_API_KEY`, `ALPACA_API_KEY`)
 
 ## Project Structure
 
@@ -107,7 +107,7 @@ cd Mersadx-Platform
 npm install
 ```
 
-This builds the `@mersadx/shared` package via `postinstall`.
+This builds the `@mersadx/shared` package during `postinstall`.
 
 ### Develop
 

@@ -504,18 +504,19 @@ describe("ChartStore", () => {
     expect(JSON.parse(storeMap["mersadx:drawings:BTCUSDT:all"] ?? "[]")).toHaveLength(1);
   });
 
-  it("supports Via tool point-picking state, 8-pane layout modes, and live chart snapshot replacement", () => {
+  it("supports script tool point-picking state, single-point repick, 8-pane layout modes, and live chart snapshot replacement", () => {
     function Phase5Consumer() {
       const store = useChartStore();
       return (
         <div>
           <span data-testid="layout">{store.splitLayout}</span>
           <span data-testid="active-script-tool">{store.activeScriptToolId ?? "none"}</span>
+          <span data-testid="active-point-key">{store.activeScriptPointKey ?? "none"}</span>
           <span data-testid="script-count">{store.customScripts.length}</span>
           <span data-testid="ind-count">{store.activeIndicators.length}</span>
           <button data-testid="set-4x2" onClick={() => store.setSplitLayout("4x2")} />
           <button
-            data-testid="add-via-tool"
+            data-testid="add-script-tool"
             onClick={() =>
               store.addCustomScriptToChart({
                 title: "Fib Anchors",
@@ -527,6 +528,10 @@ describe("ChartStore", () => {
                 result: { series: [], markers: [], alerts: [] },
               })
             }
+          />
+          <button
+            data-testid="repick-point-a"
+            onClick={() => store.setActiveScriptToolId(store.customScripts[0]?.id ?? null, "a")}
           />
           <button data-testid="pick-builtin-tool" onClick={() => store.setSelectedTool("trendline")} />
           <button
@@ -552,12 +557,16 @@ describe("ChartStore", () => {
     fireEvent.click(getByTestId("set-4x2"));
     expect(getByTestId("layout").textContent).toBe("4x2");
 
-    fireEvent.click(getByTestId("add-via-tool"));
+    fireEvent.click(getByTestId("add-script-tool"));
     expect(getByTestId("script-count").textContent).toBe("1");
     expect(getByTestId("active-script-tool").textContent).not.toBe("none");
 
+    fireEvent.click(getByTestId("repick-point-a"));
+    expect(getByTestId("active-point-key").textContent).toBe("a");
+
     fireEvent.click(getByTestId("pick-builtin-tool"));
     expect(getByTestId("active-script-tool").textContent).toBe("none");
+    expect(getByTestId("active-point-key").textContent).toBe("none");
 
     fireEvent.click(getByTestId("apply-live"));
     expect(getByTestId("ind-count").textContent).toBe("1");

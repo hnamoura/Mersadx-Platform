@@ -62,7 +62,7 @@ export function toEpochMs(ts: number): number {
   return ts < 1e12 ? ts * 1000 : ts;
 }
 
-// Fetch OHLCV via the FastAPI proxy (supports delayed markets, crypto indices,
+// Fetch OHLCV from the FastAPI proxy (supports delayed markets, crypto indices,
 // and keyless multi-exchange crypto fallback).
 export async function fetchMarketOhlcv(
   symbol: string,

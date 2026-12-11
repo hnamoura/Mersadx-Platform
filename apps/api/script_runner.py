@@ -1,4 +1,4 @@
-"""Server-side MersadScript / Via 0.5 compatible evaluator with 2000ms execution deadline."""
+"""Server-side MersadScript evaluator with 2000ms execution deadline."""
 
 from bisect import bisect_right
 from datetime import datetime, timezone
@@ -173,7 +173,9 @@ KEYWORDS: Dict[str, str] = {
     "or": "OR",
     "not": "NOT",
     "true": "TRUE",
+    "yes": "TRUE",
     "false": "FALSE",
+    "no": "FALSE",
     "none": "NONE",
     "na": "NONE",
     "null": "NONE",
@@ -191,7 +193,7 @@ KEYWORDS: Dict[str, str] = {
     "احفظ": "KEEP",
     "ارسم": "DRAW",
     "مستوى": "LEVEL",
-    "تلوين": "PAINT", "لون_شمعة": "PAINT",
+    "تلوين": "PAINT", "لون_شمعة": "PAINT", "لوّن": "PAINT",
     "جدول": "TABLE",
     "باسم": "NAME", "اسم": "NAME",
     "بلون": "COLOR", "لون": "COLOR",
@@ -229,7 +231,7 @@ KEYWORDS: Dict[str, str] = {
     "و": "AND",
     "أو": "OR", "او": "OR",
     "ليس": "NOT",
-    "صح": "TRUE", "صحيح": "TRUE",
+    "صح": "TRUE", "صحيح": "TRUE", "نعم": "TRUE",
     "خطأ": "FALSE", "خطا": "FALSE",
     "لا": "FALSE",
     "لاشيء": "NONE",
@@ -607,6 +609,29 @@ def _is_hex_color(src: str, pos: int) -> bool:
     return bool(re.match(r"^#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_])", src[pos : pos + 11]))
 
 
+def _parse_script_date(text: str) -> Optional[float]:
+    m = re.match(r"^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$", text.strip())
+    if not m:
+        return None
+    y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    h, mi = int(m.group(4) or 0), int(m.group(5) or 0)
+    try:
+        dt = datetime(y, mo, d, h, mi, tzinfo=timezone.utc)
+        return float(int(dt.timestamp() * 1000))
+    except ValueError:
+        return None
+
+
+def _choice_index(options: List[str], text: str) -> int:
+    t = text.strip().lower()
+    for idx, opt in enumerate(options):
+        if opt.lower() == t:
+            return idx
+        if any(part.strip().lower() == t for part in opt.split(" · ")):
+            return idx
+    return -1
+
+
 def _tokenize(src: str) -> List[Tuple[str, Any]]:
     tokens: List[Tuple[str, Any]] = []
     pos, n = 0, len(src)
@@ -657,10 +682,10 @@ def _tokenize(src: str) -> List[Tuple[str, Any]]:
             tokens.append(("STRING", "".join(buf)))
             continue
         if ch.isdigit() or (ch == "." and pos + 1 < n and src[pos + 1].isdigit()):
-            m = re.match(r"\d+(?:\.\d+)?", src[pos:])
+            m = re.match(r"(?:\d[\d_]*(?:\.\d[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?", src[pos:])
             num_str = m.group(0) if m else "0"
             pos += len(num_str)
-            tokens.append(("NUMBER", float(num_str)))
+            tokens.append(("NUMBER", float(num_str.replace("_", ""))))
             continue
         if src[pos : pos + 2] == "..":
             tokens.append(("DOTDOT", ".."))
@@ -760,6 +785,7 @@ class _Parser:
         self.tokens = tokens
         self.pos = 0
         self.current_group: Optional[str] = None
+        self.choices: Dict[str, List[str]] = {}
 
     def cur(self) -> Tuple[str, Any]:
         return self.tokens[min(self.pos, len(self.tokens) - 1)]
@@ -815,12 +841,15 @@ class _Parser:
             if ct == "OPTION":
                 self.pos += 1
                 opt_name = str(self.cur()[1]).lower()
-                if opt_name in ("GROUP", "IN"):
+                if opt_name in ("group", "in", "قسم"):
                     opt_name = "group"
                 self.pos += 1
+                self.match("EQ")
                 if opt_name == "group" and self.cur()[0] == "STRING":
                     self.current_group = str(self.cur()[1])
                     self.pos += 1
+                elif self.cur()[0] == "NL" or self.cur()[0] == "EOF":
+                    options[opt_name] = True
                 else:
                     val = self._parse_literal_or_bool()
                     options[opt_name] = val
@@ -1014,16 +1043,58 @@ class _Parser:
         if self.cur()[0] == "STRING":
             label = str(self.cur()[1])
             self.pos += 1
+        if self.cur()[0] == "STRING" and re.match(r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?$", str(self.cur()[1]).strip()):
+            parsed_dt = _parse_script_date(str(self.cur()[1]))
+            if parsed_dt is None:
+                raise ValueError("Invalid date format (expected YYYY-MM-DD[ HH:MM])")
+            default_val = parsed_dt
+            self.pos += 1
         if self.cur()[0] == "LPAREN":
             self.pos += 1
-            if self.cur()[0] == "NUMBER":
-                min_v = float(self.cur()[1])
-                self.pos += 1
+            if self.cur()[0] in ("NUMBER", "MINUS"):
+                neg_min = self.match("MINUS")
+                min_v = float(self.expect("NUMBER")[1]) * (-1.0 if neg_min else 1.0)
                 self.expect("DOTDOT")
-                max_v = float(self.expect("NUMBER")[1])
+                neg_max = self.match("MINUS")
+                max_v = float(self.expect("NUMBER")[1]) * (-1.0 if neg_max else 1.0)
             self.match("RPAREN")
+        elif self.cur()[0] in ("NUMBER", "MINUS"):
+            neg_min = self.match("MINUS")
+            min_v = float(self.expect("NUMBER")[1]) * (-1.0 if neg_min else 1.0)
+            self.expect("DOTDOT")
+            neg_max = self.match("MINUS")
+            max_v = float(self.expect("NUMBER")[1]) * (-1.0 if neg_max else 1.0)
+        group_override: Optional[str] = self.current_group
+        while self.cur()[0] in ("IDENT", "OPTION"):
+            w_raw = str(self.cur()[1])
+            w_low = w_raw.lower()
+            if w_low in ("group", "قسم"):
+                self.pos += 1
+                group_override = str(self.expect("STRING")[1])
+            elif self.cur()[0] == "OPTION" or w_low in ("options", "اختيارات"):
+                self.pos += 1
+                kind_override = "options"
+                raw_opts = str(self.expect("STRING")[1])
+                opts = [x.strip() for x in raw_opts.split("|") if x.strip()]
+                if min_v is None:
+                    min_v = 0.0
+                if max_v is None:
+                    max_v = float(max(0, len(opts) - 1))
+            else:
+                break
         if self.match("EQ"):
             default_val = self._parse_literal_or_bool()
+        if isinstance(default_val, str) and re.match(r"^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2})?$", default_val.strip()):
+            parsed_dt = _parse_script_date(default_val)
+            if parsed_dt is not None:
+                default_val = parsed_dt
+        if opts is not None:
+            self.choices[key] = opts
+            if isinstance(default_val, str) and kind_override == "options":
+                idx_c = _choice_index(opts, default_val)
+                if idx_c < 0:
+                    raise ValueError(f'Choice "{default_val}" not found in options for {key}')
+                default_val = float(idx_c)
 
         out: Dict[str, Any] = {
             "key": key,
@@ -1037,8 +1108,8 @@ class _Parser:
             out["max"] = max_v
         if opts is not None:
             out["options"] = opts
-        if self.current_group:
-            out["group"] = self.current_group
+        if group_override:
+            out["group"] = group_override
         return out
 
     def _parse_block(self, inputs: List[Dict[str, Any]], counter: int, stop_tokens: set) -> Tuple[List[Dict[str, Any]], int]:
@@ -1268,8 +1339,20 @@ class _Parser:
 
         if ct == "REPEAT":
             self.pos += 1
+            if self.cur()[0] == "IDENT" and self.peek_type(1) == "FROM":
+                var = str(self.expect("IDENT")[1])
+                self.expect("FROM")
+                start = self._parse_expr()
+                self.expect("TO")
+                end_expr = self._parse_expr()
+                if not self.match("DO"):
+                    self.match("THEN")
+                body, counter = self._parse_block(inputs, counter, {"END"})
+                self.expect("END")
+                return {"kind": "for", "var": var, "start": start, "end": end_expr, "step": None, "body": body}, counter
             count_expr = self._parse_expr()
-            self.match("DO")
+            if not self.match("DO"):
+                self.match("THEN")
             body, counter = self._parse_block(inputs, counter, {"END"})
             self.expect("END")
             return {"kind": "repeat", "count": count_expr, "body": body}, counter
@@ -1306,9 +1389,25 @@ class _Parser:
         self.expect("IF")
         cond = self._parse_expr()
         has_brace = self.match("LBRACE")
+        has_then = False
         if not has_brace:
-            self.match("THEN")
-        body, counter = self._parse_block(inputs, counter, {"RBRACE"} if has_brace else {"ELIF", "ELSE", "END"})
+            has_then = self.match("THEN")
+        if not has_brace and has_then and self.cur()[0] not in ("NL", "EOF"):
+            body = []
+            while self.cur()[0] not in ("NL", "EOF", "END", "ELSE", "ELIF"):
+                res = self._parse_statement(inputs, counter)
+                if isinstance(res, tuple):
+                    st_node, counter = res
+                    if st_node is not None:
+                        body.append(st_node)
+                elif res is not None:
+                    body.append(res)
+            if self.cur()[0] in ("NL", "EOF"):
+                if self.cur()[0] == "NL":
+                    self.pos += 1
+                return {"kind": "if", "condition": cond, "body": body, "elseBody": None}, counter
+        else:
+            body, counter = self._parse_block(inputs, counter, {"RBRACE"} if has_brace else {"ELIF", "ELSE", "END"})
         else_body: Optional[List[Dict[str, Any]]] = None
         if has_brace:
             self.expect("RBRACE")
@@ -1377,6 +1476,17 @@ class _Parser:
             return {"kind": "ternary", "condition": left, "thenExpr": then_e, "elseExpr": else_e}
         return left
 
+    def _resolve_choice_expr(self, expr: Dict[str, Any], other: Dict[str, Any]) -> Dict[str, Any]:
+        if expr.get("kind") != "literal" or not isinstance(expr.get("value"), str) or other.get("kind") != "ident":
+            return expr
+        opts = self.choices.get(str(other.get("name")))
+        if not opts:
+            return expr
+        idx = _choice_index(opts, str(expr["value"]))
+        if idx < 0:
+            return expr
+        return {"kind": "literal", "value": float(idx)}
+
     def _parse_binop(self, min_prec: int) -> Dict[str, Any]:
         left = self._parse_unary()
         while True:
@@ -1387,6 +1497,10 @@ class _Parser:
             self.pos += 1
             right_min = prec if t == "CARET" else prec + 1
             right = self._parse_binop(right_min)
+            if t in ("EQEQ", "NOTEQ"):
+                l2 = self._resolve_choice_expr(left, right)
+                r2 = self._resolve_choice_expr(right, left)
+                left, right = l2, r2
             left = {"kind": "binary", "op": t, "left": left, "right": right}
         return left
 
@@ -1474,6 +1588,7 @@ class _ReturnSignal(Exception):
 MAX_OBJECTS = 500
 MAX_LIST = 10_000
 MAX_PANELS = 8
+MAX_MARKS = 500
 
 
 def execute_mersadscript(
@@ -1485,7 +1600,7 @@ def execute_mersadscript(
     other_candles: Optional[Dict[str, List[Dict[str, Any]]]] = None,
     theme: str = "dark",
 ) -> Dict[str, Any]:
-    """Parse and evaluate MersadScript / Via 0.5 with strict wall-clock budget."""
+    """Parse and evaluate MersadScript with strict wall-clock budget."""
     deadline = time.monotonic() + (max(100, timeout_ms) / 1000.0)
     tokens = _tokenize(source_code or "")
     ast = _Parser(tokens).parse()
@@ -1533,6 +1648,12 @@ def execute_mersadscript(
     for inp in ast["inputs"]:
         raw_v = inputs.get(inp["key"], inp["default"])
         v = raw_v
+        if inp.get("options") and isinstance(inp.get("default"), (int, float)) and isinstance(v, str):
+            idx_c = _choice_index(inp["options"], v)
+            if idx_c >= 0:
+                v = float(idx_c)
+            elif v.strip().isdigit():
+                v = float(v.strip())
         if _is_num(v):
             fv = float(v)
             if "min" in inp and inp["min"] is not None:
@@ -1758,6 +1879,8 @@ def execute_mersadscript(
             return _cur_equity(closes[bar_idx])
         if nm == "profit":
             return qty * (closes[bar_idx] - entry_price) if qty != 0 else 0.0
+        if nm == "pi":
+            return math.pi
         return "__UNSET__"
 
     def _resolve_ident(nm: str, locals_env: Dict[str, Any], offset: int = 0) -> Any:
@@ -2135,6 +2258,56 @@ def execute_mersadscript(
                 st["obv"] = st.get("obv", 0.0) - volumes[cur_bar]
             return st.get("obv", 0.0)
 
+        if fn == "adx":
+            ln = max(1, round(float(args[0] if args and _is_num(args[0]) else 14)))
+            if cur_bar == 0:
+                return [None, None, None]
+            if st.get("bar") != cur_bar:
+                st["p_tr"] = st.get("tr")
+                st["p_plus"] = st.get("plus")
+                st["p_minus"] = st.get("minus")
+                st["p_dx"] = st.get("dx")
+                st["bar"] = cur_bar
+            pc = closes[cur_bar - 1]
+            tr = max(highs[cur_bar] - lows[cur_bar], abs(highs[cur_bar] - pc), abs(lows[cur_bar] - pc))
+            up = highs[cur_bar] - highs[cur_bar - 1]
+            dn = lows[cur_bar - 1] - lows[cur_bar]
+            pdm = up if (up > dn and up > 0) else 0.0
+            mdm = dn if (dn > up and dn > 0) else 0.0
+            alpha = 1.0 / ln
+            st["tr"] = tr if st.get("p_tr") is None else st["p_tr"] * (1.0 - alpha) + tr * alpha
+            st["plus"] = pdm if st.get("p_plus") is None else st["p_plus"] * (1.0 - alpha) + pdm * alpha
+            st["minus"] = mdm if st.get("p_minus") is None else st["p_minus"] * (1.0 - alpha) + mdm * alpha
+            p_di = (100.0 * st["plus"] / st["tr"]) if st["tr"] > 0 else 0.0
+            m_di = (100.0 * st["minus"] / st["tr"]) if st["tr"] > 0 else 0.0
+            dx = (100.0 * abs(p_di - m_di) / (p_di + m_di)) if (p_di + m_di) > 0 else 0.0
+            st["dx"] = dx if st.get("p_dx") is None else st["p_dx"] * (1.0 - alpha) + dx * alpha
+            return [None, p_di, m_di] if cur_bar < ln else [st["dx"], p_di, m_di]
+
+        if fn == "cci":
+            ln = max(1, round(float(args[0] if args and _is_num(args[0]) else 20)))
+            if cur_bar < ln - 1:
+                return None
+            tps = [(highs[j] + lows[j] + closes[j]) / 3.0 for j in range(cur_bar - ln + 1, cur_bar + 1)]
+            m = sum(tps) / ln
+            md = sum(abs(x - m) for x in tps) / ln
+            return 0.0 if md == 0.0 else (tps[-1] - m) / (0.015 * md)
+
+        if fn == "mfi":
+            ln = max(1, round(float(args[0] if args and _is_num(args[0]) else 14)))
+            if cur_bar < ln:
+                return None
+            pos_f, neg_f = 0.0, 0.0
+            for j in range(cur_bar - ln + 1, cur_bar + 1):
+                tp = (highs[j] + lows[j] + closes[j]) / 3.0
+                pt = (highs[j - 1] + lows[j - 1] + closes[j - 1]) / 3.0
+                flow = tp * volumes[j]
+                if tp > pt:
+                    pos_f += flow
+                elif tp < pt:
+                    neg_f += flow
+            return 100.0 if neg_f == 0.0 else 100.0 - 100.0 / (1.0 + pos_f / neg_f)
+
         # Math
         if fn == "abs":
             return abs(float(args[0])) if args and _is_num(args[0]) else None
@@ -2452,16 +2625,34 @@ def execute_mersadscript(
         if fn == "restyle":
             obj = objects_map.get(round(float(args[0]))) if args and _is_num(args[0]) else None
             if obj:
-                if len(args) > 1 and args[1] in ("solid", "dashed", "dotted"):
-                    obj["style"] = args[1]
-                if len(args) > 2 and _is_num(args[2]):
-                    obj["width"] = max(1, min(4, round(float(args[2]))))
+                if len(args) > 1:
+                    if _is_num(args[1]):
+                        obj["width"] = max(1, min(4, round(float(args[1]))))
+                    elif args[1] in ("solid", "dashed", "dotted"):
+                        obj["style"] = args[1]
+                if len(args) > 2:
+                    if args[2] in ("solid", "dashed", "dotted"):
+                        obj["style"] = args[2]
+                    elif _is_num(args[2]):
+                        obj["width"] = max(1, min(4, round(float(args[2]))))
                 if len(args) > 3 and args[3] in ("none", "right", "left", "both"):
                     obj["extend"] = args[3]
+                if len(args) > 4 and isinstance(args[4], str):
+                    obj["size"] = args[4]
                 return obj["id"]
             return None
         if fn == "erase":
-            oid = round(float(args[0])) if args and _is_num(args[0]) else None
+            target_arg = args[0] if args else None
+            if isinstance(target_arg, list):
+                for item in target_arg:
+                    if _is_num(item):
+                        oid = round(float(item))
+                        ob = objects_map.pop(oid, None)
+                        if ob and oid in per_type_ids[ob["type"]]:
+                            per_type_ids[ob["type"]].remove(oid)
+                target_arg.clear()
+                return None
+            oid = round(float(target_arg)) if _is_num(target_arg) else None
             if oid is not None and oid in objects_map:
                 ob = objects_map.pop(oid)
                 if oid in per_type_ids[ob["type"]]:
@@ -2478,7 +2669,7 @@ def execute_mersadscript(
             obj = objects_map.get(round(float(args[0]))) if args and _is_num(args[0]) else None
             return obj.get(fn[:2]) if obj else None
 
-        # Multi-panel HUD (0-indexed panels & cells matching TS Via 0.5 evaluator)
+        # Multi-panel HUD (0-indexed panels & cells matching TS MersadScript evaluator)
         if fn == "panel":
             if args and isinstance(args[0], str):
                 panel_states[0]["where"] = args[0]
@@ -2608,10 +2799,12 @@ def execute_mersadscript(
                 return True if _is_truthy(_eval_expr(expr["left"], locals_env)) else _is_truthy(_eval_expr(expr["right"], locals_env))
             lval = _eval_expr(expr["left"], locals_env)
             rval = _eval_expr(expr["right"], locals_env)
-            if op == "EQEQ":
-                return lval == rval
-            if op == "NOTEQ":
-                return lval != rval
+            if op in ("EQEQ", "NOTEQ"):
+                if lval is None or rval is None:
+                    return False
+                if isinstance(lval, bool) != isinstance(rval, bool):
+                    return op == "NOTEQ"
+                return (lval == rval) if op == "EQEQ" else (lval != rval)
             if op == "PLUS" and (isinstance(lval, str) or isinstance(rval, str)):
                 return _to_text(lval) + _to_text(rval)
             if not _is_num(lval) or not _is_num(rval):
@@ -2700,14 +2893,15 @@ def execute_mersadscript(
                         col = _resolve_color(_eval_expr(s["colorExpr"], locals_env), 0, theme) if s.get("colorExpr") else "#94a3b8"
                         levels_map[lv_idx] = {"value": float(v), "color": col, "dashed": bool(s.get("dashed", True)), **({"name": s["name"]} if s.get("name") else {})}
             elif sk == "mark":
-                col = _resolve_color(_eval_expr(s["colorExpr"], locals_env), 0, theme) if s.get("colorExpr") else ("#22c55e" if s["position"] == "below" else "#ef4444")
-                markers.append({
-                    "time": times[cur_bar],
-                    "price": float(highs[cur_bar] if s["position"] == "above" else lows[cur_bar]),
-                    "symbol": s["symbol"],
-                    "color": col,
-                    "position": s["position"],
-                })
+                if len(markers) < MAX_MARKS:
+                    col = _resolve_color(_eval_expr(s["colorExpr"], locals_env), 0, theme) if s.get("colorExpr") else ("#22c55e" if s["position"] == "below" else "#ef4444")
+                    markers.append({
+                        "time": times[cur_bar],
+                        "price": float(highs[cur_bar] if s["position"] == "above" else lows[cur_bar]),
+                        "symbol": s["symbol"],
+                        "color": col,
+                        "position": s["position"],
+                    })
             elif sk == "paint":
                 col = _resolve_color(_eval_expr(s["colorExpr"], locals_env), 0, theme)
                 paint_map[cur_bar] = col
@@ -2718,13 +2912,29 @@ def execute_mersadscript(
             elif sk == "alert":
                 if cur_bar == n - 1:
                     tpl = s["template"]
+                    dt_str = datetime.fromtimestamp(times[cur_bar] / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d %H:%M")
                     tpl = (
                         tpl.replace("{close}", str(round(closes[cur_bar], 6)))
                         .replace("{open}", str(round(opens[cur_bar], 6)))
                         .replace("{high}", str(round(highs[cur_bar], 6)))
                         .replace("{low}", str(round(lows[cur_bar], 6)))
                         .replace("{volume}", str(round(volumes[cur_bar], 2)))
+                        .replace("{time}", dt_str)
                     )
+                    def _interp_alert_var(m: re.Match) -> str:
+                        nm = m.group(1).strip()
+                        known = (
+                            nm in locals_env
+                            or nm in resolved_inputs
+                            or nm in keep_hist
+                            or nm in let_hist
+                            or _resolve_series_builtin(nm, cur_bar) != "__UNSET__"
+                        )
+                        if not known:
+                            return m.group(0)
+                        val = _resolve_ident(nm, locals_env, 0)
+                        return _to_text(val)
+                    tpl = re.sub(r"\{([^{}]+)\}", _interp_alert_var, tpl)
                     alerts.append({"time": times[cur_bar], "price": float(closes[cur_bar]), "message": tpl})
             elif sk in ("buy", "sell"):
                 has_any_order = True
@@ -2789,7 +2999,7 @@ def execute_mersadscript(
                     i_v += step_v
             elif sk == "repeat":
                 cv = _eval_expr(s["count"], locals_env)
-                cnt = max(0, min(2000, round(float(cv)))) if _is_num(cv) else 0
+                cnt = max(0, min(2000, math.floor(float(cv)))) if _is_num(cv) else 0
                 for _ in range(cnt):
                     try:
                         _exec_block(s["body"], locals_env)

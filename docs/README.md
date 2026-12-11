@@ -24,18 +24,18 @@ This `docs/` package is structured for **Antigravity Spec-Driven Development**. 
 
 Use the following reference routes to inspect visual hierarchy, RTL/LTR spacing, dark-theme contrast, and interactive UX patterns. **All branding, copy, domain names, and proprietary code must be 100% original to MersadX (مرصاد إكس).**
 
-| MersadX Route | Reference URL | Primary Purpose |
+| MersadX Route | Path | Primary Purpose |
 | :--- | :--- | :--- |
-| `/` & `/intro` | `https://chartavia.com/intro` | Landing page, value proposition, invite/waitlist onboarding |
-| `/chart` | `https://chartavia.com/chart` | Main KLineChart trading workbench, drawing tools, indicators, split-view |
-| `/ai` | `https://chartavia.com/ai` | Region-based AI chart analysis (SMC, ICT, S/R, Fibonacci) |
-| `/markets` | `https://chartavia.com/markets` | Multi-asset market directory & live overview |
-| `/market/[symbol]` | `https://chartavia.com/market` | Individual asset detail & quick-chart page |
-| `/screener` | `https://chartavia.com/screener` | Filterable/sortable pair screener with URL-persisted state |
-| `/heatmap` | `https://chartavia.com/heatmap` | Live volume/performance treemap with sector filters |
-| `/features` | `https://chartavia.com/features` | Categorized platform capabilities showcase |
-| `/plans` | `https://chartavia.com/plans` | Free / Pro / Premium feature-gating matrix |
-| `/changelog` | `https://chartavia.com/changelog` | Chronological product release notes |
+| `/` & `/intro` | `/intro` | Landing page, value proposition, invite/waitlist onboarding |
+| `/chart` | `/chart` | Main KLineChart trading workbench, drawing tools, indicators, split-view |
+| `/ai` | `/ai` | Region-based AI chart analysis (SMC, ICT, S/R, Fibonacci) |
+| `/markets` | `/markets` | Multi-asset market directory & live overview |
+| `/market/[symbol]` | `/market` | Individual asset detail & quick-chart page |
+| `/screener` | `/screener` | Filterable/sortable pair screener with URL-persisted state |
+| `/heatmap` | `/heatmap` | Live volume/performance treemap with sector filters |
+| `/features` | `/features` | Categorized platform capabilities showcase |
+| `/plans` | `/plans` | Free / Pro / Premium feature-gating matrix |
+| `/changelog` | `/changelog` | Chronological product release notes |
 
 ---
 

@@ -6,6 +6,7 @@ import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 import { Copy, Check, Code2, ArrowUpRight } from "lucide-react";
+import { extractScriptCredit } from "@/lib/scripting/inputs";
 
 const LIBRARY_STUDIES = [
   {
@@ -115,7 +116,7 @@ draw hma(close, 16) name "HMA 16" color blue width 2`,
     category: "Momentum",
     author: "Quant Desk",
     descAr: "يقيس نسبة التسارع السعري عبر roc() ويرسم إشارة تنعطف إيجابياً فوق خط الصفر.",
-    descEn: "Tracks percentage price velocity via roc() with zero-line impulse marks.",
+    descEn: "Tracks percentage price velocity using roc() with zero-line impulse marks.",
     code: `indicator "ROC Impulse" pane
 input len = 12 "ROC Period" (2..60)
 let r = roc(close, len)
@@ -126,15 +127,15 @@ if crossup(r, 0) then
 end`,
   },
   {
-    id: "via-anchor-fib-tool",
-    titleAr: "أداة فيبوناتشي والمرتكز التفاعلية (Via Tool)",
+    id: "anchor-fib-tool",
+    titleAr: "أداة فيبوناتشي والمرتكز التفاعلية (MersadScript Tool)",
     titleEn: "Anchor Fib & Projection Tool",
-    category: "Via Tool",
-    author: "MersadX / Via",
+    category: "Drawing Tools",
+    author: "MersadX Core",
     descAr: "أداة رسم تفاعلية بنقطتين على الشارت ترسم الاتجاه ومستوى 50% ودائرة النطاق ولوحة HUD.",
-    descEn: "2-point interactive Via 0.5 chart tool plotting trend vector, mid-level, circle, and live delta panel.",
+    descEn: "2-point interactive MersadScript chart tool plotting trend vector, mid-level, circle, and live delta panel.",
     code: `tool "Anchor Fib Tool" overlay
-info credit "Chartavia / Via 0.5"
+info credit "MersadX Quant Lab"
 input a = point "Anchor Start"
 input b = point "Anchor End"
 let col = input color "Vector Color" = sky
@@ -153,14 +154,14 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(round(b_price - a_price, 4))) : 
   },
   {
     id: "astro-mercury-cycle",
-    titleAr: "مؤشر الكواكب وتراجع عطارد (Via Astro)",
+    titleAr: "مؤشر الكواكب وتراجع عطارد (Astro)",
     titleEn: "Planetary Longitude & Mercury Retrograde",
     category: "Astronomy",
     author: "Cycle Research",
     descAr: "يتتبع زاوية الكوكب بالدرجات وفترات تراجع عطارد والزهرة عبر الدوال الفلكية.",
     descEn: "Tracks ecliptic planetary longitude and Mercury retrograde regimes with HUD status panel.",
     code: `indicator "Astro Mercury Cycle" pane
-info credit "Via 0.5 Astro"
+info credit "MersadX Cycle Research"
 let merc = planet("mercury")
 let retro = retrograde("mercury")
 draw merc name "Mercury °" as dots color (retro ? rose : sky) width 2
@@ -171,12 +172,12 @@ cell_in(p, 0, 1, (retro ? "RETRO" : "DIRECT"), (retro ? rose : mint), null, "rig
   },
   {
     id: "htf-structure-box",
-    titleAr: "صناديق السيولة والإطار الأعلى (Via HTF)",
+    titleAr: "صناديق السيولة والإطار الأعلى (HTF)",
     titleEn: "4H Structure Band & Dynamic Box",
     category: "Multi-Asset",
     author: "MersadX Core",
     descAr: "يرسم نطاق الإطار الأعلى 4 ساعات عبر htf() مع خط امتداد لآخر شمعة.",
-    descEn: "Projects 4H high/low range via htf() with live session HUD readout.",
+    descEn: "Projects 4H high/low range using htf() with live session HUD readout.",
     code: `indicator "4H HTF Range" overlay
 let hi4 = htf("high", 240, 0)
 let lo4 = htf("low", 240, 0)
@@ -260,6 +261,30 @@ export default function LibraryPage() {
                   </span>
                   <h2 className="text-lg font-bold text-text mt-1.5">{tx(study.titleAr, study.titleEn)}</h2>
                   <p className="text-xs text-muted mt-1">{tx(study.descAr, study.descEn)}</p>
+                  {(() => {
+                    const attr = extractScriptCredit(study.code);
+                    if (!attr.credit && !attr.sourceUrl) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 mt-2 text-[10px] text-muted">
+                        {attr.credit && (
+                          <span className="px-2 py-0.5 rounded-full border border-border bg-surface text-text/90">
+                            {tx("فكرة / إسناد:", "Original Idea / Credit:")} {attr.credit}
+                          </span>
+                        )}
+                        {attr.sourceUrl && (
+                          <a
+                            href={attr.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 text-accent hover:underline"
+                          >
+                            <span>{tx("المصدر", "Source")}</span>
+                            <ArrowUpRight className="w-2.5 h-2.5" />
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
               <pre

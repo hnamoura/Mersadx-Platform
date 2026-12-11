@@ -443,7 +443,7 @@ draw o name "OTHER"
     expect(res.series[2].values[6]).toBe(60);
   });
 
-  it("supports Via 0.5 tool header, candle paint, and dashboard table outputs", () => {
+  it("supports tool header, candle paint, and dashboard table outputs", () => {
     const seq: Candle[] = Array.from({ length: 6 }, (_, i) => ({
       time: (i + 1) * 60_000,
       open: 100,
@@ -472,7 +472,7 @@ table "Last Close" close color yellow
     expect(res.tables).toEqual([{ name: "Last Close", value: "104", color: "#f59e0b" }]);
   });
 
-  it("supports full Via 0.5 syntax: # comments, keep+:=, repeat, while without do, single-line fn, tuple unpacking, expert options & stop/target", () => {
+  it("supports full MersadScript v2 syntax: # comments, keep+:=, repeat, while without do, single-line fn, tuple unpacking, expert options & stop/target", () => {
     const seq: Candle[] = Array.from({ length: 12 }, (_, i) => ({
       time: 1_700_000_000_000 + i * 3_600_000,
       open: 100 + i,
@@ -481,9 +481,9 @@ table "Last Close" close color yellow
       close: i >= 6 ? 108 + i : 98 + i,
       volume: 1000 + i * 10,
     }));
-    const viaSource = `
-# Via 0.5 expert test with header info & options
-expert "Via 0.5 Expert" overlay
+    const expertSource = `
+# MersadScript v2 expert test with header info & options
+expert "MersadScript v2 Expert" overlay
 info author "MersadX"
 option capital = 20000
 option fee = 0.05
@@ -523,7 +523,7 @@ if bar == 9 then
   exit
 end
 `;
-    const def = parse(viaSource);
+    const def = parse(expertSource);
     expect(def.kind).toBe("expert");
     expect(def.overlay).toBe(true);
     expect(def.info.author).toBe("MersadX");
@@ -542,7 +542,7 @@ end
     expect(res.strategy!.trades[0].entryPrice).toBe(104);
   });
 
-  it("supports Via 0.5 lists, chart drawing objects, multi-panel HUD grids, htf, and astronomy", () => {
+  it("supports lists, chart drawing objects, multi-panel HUD grids, htf, and astronomy", () => {
     const seq: Candle[] = Array.from({ length: 16 }, (_, i) => ({
       time: 1_733_000_000_000 + i * 3_600_000,
       open: 100 + i,
@@ -552,7 +552,7 @@ end
       volume: 500,
     }));
     const source = `
-indicator "Via Objects & HUD" overlay
+indicator "Script Objects & HUD" overlay
 keep xs = list()
 push(xs, close)
 let mx = list_max(xs)
@@ -587,5 +587,45 @@ draw merc name "Mercury" color rose as dots
     expect(res.panels?.[1]?.where).toBe("top_left");
     expect(res.panels?.[1]?.cells[0]?.rows).toBe(1);
     expect(res.panels?.[1]?.cells[0]?.cols).toBe(2);
+  });
+
+  it("handles repeat 0 / countdown, optional '=' on option, bilingual choice equality, and MAX_MARKS 500", () => {
+    const seq: Candle[] = Array.from({ length: 550 }, (_, i) => ({
+      time: 1_733_000_000_000 + i * 60_000,
+      open: 100 + i * 0.1,
+      high: 102 + i * 0.1,
+      low: 99 + i * 0.1,
+      close: 101 + i * 0.1,
+      volume: 100,
+    }));
+    const src = `
+indicator "Edge Checks" overlay
+option scale main
+input mode = "سريع" "Mode" options "Fast · سريع|Slow · بطيء"
+
+let zeroCnt = 0
+repeat 0
+  zeroCnt = zeroCnt + 1
+end
+repeat -2
+  zeroCnt = zeroCnt + 1
+end
+
+let downSum = 0
+repeat k from 3 to 1
+  downSum = downSum + k
+end
+
+mark below "▲" color mint
+draw (mode == "Fast" ? downSum + zeroCnt : -1) name "Out" color sky
+`;
+    const def = parse(src);
+    expect(def.options.scale).toBe("main");
+    const res = evaluate(def, seq, {});
+    expect(res.markers).toHaveLength(500);
+    expect(res.series[0].values[0]).toBe(6);
+
+    const slowRes = evaluate(def, seq.slice(0, 5), { mode: "Slow" });
+    expect(slowRes.series[0].values[0]).toBe(-1);
   });
 });

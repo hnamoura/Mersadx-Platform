@@ -1,6 +1,6 @@
 """External 24/7 alert evaluation & multi-channel delivery worker.
 
-Designed to be invoked externally via POST /api/v1/alerts/evaluate-due by
+Designed to be invoked externally through POST /api/v1/alerts/evaluate-due by
 Supabase Edge Functions / Cron so alerts deliver Telegram, Email, Web Push, and
 SSRF-hardened Webhooks overnight without relying on open browser tabs.
 """
@@ -89,7 +89,7 @@ def _compute_sma(closes: List[float], period: int) -> List[float]:
 
 
 async def fetch_symbol_candles(symbol: str, interval: str = "1h", limit: int = 120) -> List[Dict[str, Any]]:
-    """Fetch closed+latest OHLCV bars via unified keyless market feeds & index calculator."""
+    """Fetch closed+latest OHLCV bars from unified keyless market feeds & index calculator."""
     clean = symbol.split("#")[0].strip().upper()
     try:
         payload = await fetch_ohlcv(clean, interval)

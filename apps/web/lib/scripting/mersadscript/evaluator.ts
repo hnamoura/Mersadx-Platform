@@ -1,9 +1,10 @@
-import type {
-  IndicatorDef,
-  Statement,
-  Expr,
-  DrawStmt,
-  InfoMeta,
+import {
+  choiceIndex,
+  type IndicatorDef,
+  type Statement,
+  type Expr,
+  type DrawStmt,
+  type InfoMeta,
 } from "./parser";
 import {
   moonPhaseAt,
@@ -53,7 +54,7 @@ export interface LevelResult {
   dashed: boolean;
 }
 
-export interface ViaDrawingObject {
+export interface ScriptDrawingObject {
   id: number;
   type: "line" | "box" | "label" | "vline" | "hline" | "circle";
   x1: number;
@@ -73,7 +74,7 @@ export interface ViaDrawingObject {
   size?: string;
 }
 
-export interface ViaPanelCell {
+export interface ScriptPanelCell {
   row: number;
   col: number;
   text: string;
@@ -86,13 +87,13 @@ export interface ViaPanelCell {
   cols?: number;
 }
 
-export interface ViaPanelOutput {
+export interface ScriptPanelOutput {
   id: number;
   where: string;
   size?: string;
   frame?: { color?: string; width: number };
   border?: { color?: string; width: number };
-  cells: ViaPanelCell[];
+  cells: ScriptPanelCell[];
 }
 
 export interface StrategyTrade {
@@ -134,8 +135,8 @@ export interface EvalResult {
   markers: MarkerResult[];
   alerts: AlertResult[];
   levels?: LevelResult[];
-  drawings?: ViaDrawingObject[];
-  panels?: ViaPanelOutput[];
+  drawings?: ScriptDrawingObject[];
+  panels?: ScriptPanelOutput[];
   paintBars?: PaintBarResult[];
   tables?: TableResult[];
   info?: InfoMeta;
@@ -347,6 +348,7 @@ const MAX_OBJECTS = 500;
 const MAX_PANELS = 8;
 const MAX_CELL_ROWS = 30;
 const MAX_CELL_COLS = 12;
+const MAX_MARKS = 500;
 
 export function evaluate(
   def: IndicatorDef,
@@ -364,11 +366,16 @@ export function evaluate(
   const theme = options?.theme;
   const symbol = (options?.symbol ?? "BTCUSDT").toUpperCase();
 
-  // Initialize inputs & Via point auxiliary inputs (<name>_price, <name>_bar)
+  // Initialize inputs & point auxiliary inputs (<name>_price, <name>_bar)
   const resolvedInputs: Record<string, any> = {};
   for (const inp of def.inputs) {
     const rawVal = inputs[inp.key] ?? inp.default;
     let v: any = rawVal;
+    if (inp.options && inp.options.length > 0 && typeof inp.default === "number" && typeof v === "string") {
+      const idx = choiceIndex(inp.options, v);
+      if (idx >= 0) v = idx;
+      else if (/^\d+$/.test(v.trim())) v = Number(v.trim());
+    }
     if (typeof v === "number" && !Number.isFinite(v)) v = inp.default;
     if (typeof v === "number") {
       if (inp.min !== undefined) v = Math.max(inp.min, v);
@@ -461,20 +468,20 @@ export function evaluate(
   const paintMap = new Map<number, string>();
   const tablesMap = new Map<string, TableResult>();
 
-  // Drawing objects store (Via 0.5)
-  const objectsMap = new Map<number, ViaDrawingObject>();
-  const perTypeIds: Record<ViaDrawingObject["type"], number[]> = {
+  // Drawing objects store (MersadScript 0.5)
+  const objectsMap = new Map<number, ScriptDrawingObject>();
+  const perTypeIds: Record<ScriptDrawingObject["type"], number[]> = {
     line: [], box: [], label: [], vline: [], hline: [], circle: [],
   };
   let nextObjId = 1;
 
-  // Multi-panel corner grid HUD states (Via 0.3 / 0.5)
+  // Multi-panel corner grid HUD states
   type PanelInternal = {
     where: string;
     size?: string;
     frame?: { color?: string; width: number };
     border?: { color?: string; width: number };
-    cells: Map<string, ViaPanelCell>;
+    cells: Map<string, ScriptPanelCell>;
     merges: Map<string, [number, number]>;
   };
   const makePanel = (where = "top_right", size?: string): PanelInternal => ({
@@ -644,10 +651,10 @@ export function evaluate(
     return best;
   };
 
-  const addDrawingObj = (obj: Omit<ViaDrawingObject, "id" | "t1" | "t2">): number => {
+  const addDrawingObj = (obj: Omit<ScriptDrawingObject, "id" | "t1" | "t2">): number => {
     if (def.kind === "tool" && curBar < n - 1) return 0;
     const id = nextObjId++;
-    const full: ViaDrawingObject = {
+    const full: ScriptDrawingObject = {
       ...obj,
       id,
       t1: timeOfBarIndex(times, obj.x1),
@@ -1428,8 +1435,8 @@ export function evaluate(
       }
       case "erase": eraseDrawingObj(args[0]); return null;
       case "erase_all": {
-        const t = typeof args[0] === "string" ? (args[0] as ViaDrawingObject["type"]) : null;
-        for (const key of t ? [t] : (Object.keys(perTypeIds) as ViaDrawingObject["type"][])) {
+        const t = typeof args[0] === "string" ? (args[0] as ScriptDrawingObject["type"]) : null;
+        for (const key of t ? [t] : (Object.keys(perTypeIds) as ScriptDrawingObject["type"][])) {
           for (const id of perTypeIds[key] ?? []) objectsMap.delete(id);
           perTypeIds[key] = [];
         }
@@ -1683,14 +1690,16 @@ export function evaluate(
         continue;
       }
       if (stmt.kind === "mark") {
-        const c = stmt.colorExpr ? evalExpr(stmt.colorExpr, locals, `${sp}/c`) : undefined;
-        markers.push({
-          time: times[curBar],
-          price: stmt.position === "below" ? lows[curBar] : highs[curBar],
-          symbol: stmt.symbol,
-          color: resolveColor(c, 0, theme),
-          position: stmt.position,
-        });
+        if (markers.length < MAX_MARKS) {
+          const c = stmt.colorExpr ? evalExpr(stmt.colorExpr, locals, `${sp}/c`) : undefined;
+          markers.push({
+            time: times[curBar],
+            price: stmt.position === "below" ? lows[curBar] : highs[curBar],
+            symbol: stmt.symbol,
+            color: resolveColor(c, 0, theme),
+            position: stmt.position,
+          });
+        }
         continue;
       }
       if (stmt.kind === "alert") {
@@ -1737,6 +1746,17 @@ export function evaluate(
         continue;
       }
       if (stmt.kind === "for") {
+        if (stmt.countOnly) {
+          const cntRaw = evalExpr(stmt.endExpr, locals, `${sp}/c`);
+          if (!isNum(cntRaw)) continue;
+          const cnt = Math.min(MAX_LOOP_ITER, Math.floor(cntRaw));
+          for (let k = 0; k < cnt; k++) {
+            const sig = execBlock(stmt.body, locals, sp);
+            if (sig?.type === "return") return sig;
+            if (sig?.type === "break") break;
+          }
+          continue;
+        }
         const sRaw = evalExpr(stmt.startExpr, locals, `${sp}/s`);
         const eRaw = evalExpr(stmt.endExpr, locals, `${sp}/e`);
         if (!isNum(sRaw) || !isNum(eRaw)) continue;
@@ -1836,7 +1856,7 @@ export function evaluate(
       color,
     }));
 
-  const panelsOut: ViaPanelOutput[] = [];
+  const panelsOut: ScriptPanelOutput[] = [];
   panelStates.forEach((ps, pId) => {
     if (ps.cells.size === 0) return;
     const cellsCopy = new Map(ps.cells);
@@ -1855,7 +1875,7 @@ export function evaluate(
       spans.set(key, [r1 - r0, c1 - c0]);
       if (!cellsCopy.has(key)) cellsCopy.set(key, { row: r0, col: c0, text: "" });
     }
-    const sortedCells: ViaPanelCell[] = [];
+    const sortedCells: ScriptPanelCell[] = [];
     for (const [key, c] of cellsCopy) {
       if (covered.has(key)) continue;
       const sp = spans.get(key);

@@ -28,7 +28,7 @@ Full-viewport terminal shell (`flex h-dvh flex-col overflow-x-clip`):
 ---
 
 ## 3. Indicators Modal (3-Pane RTL Layout)
-*   **Top Bar:** Search input (`/` shortcut, searches by name or abbreviation e.g. `RSI`, `EMA`, `Bollinger`) + Active Indicators chip bar (`على الشارت N` with eye visibility toggle and `×` remove).
+*   **Top Bar:** Search input (`/` shortcut, searches by name or ticker e.g. `RSI`, `EMA`, `Bollinger`) + Active Indicators chip bar (`على الشارت N` with eye visibility toggle and `×` remove).
 *   **Right Sidebar (RTL) / Left Sidebar (LTR):**
     *   **Views:** All (`الكل`), On Chart (`على الشارت`), Favorites (`المفضلة`).
     *   **Sources:** Built-in (`المدمجة`), My Scripts (`سكربتاتي`), Store (`منتجاتي من المتجر`).

@@ -1,4 +1,4 @@
-// Supabase Edge Function scheduled externally (e.g. every 1 minute via Supabase Cron / pg_cron)
+// Supabase Edge Function scheduled externally (e.g. every 1 minute using Supabase Cron / pg_cron)
 // Triggers the always-on FastAPI alert evaluation cycle cleanly so alerts never depend on browser tabs.
 
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";

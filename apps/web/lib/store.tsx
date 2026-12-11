@@ -535,7 +535,8 @@ export interface ChartState {
   selectedTool: DrawingTool | null;
   setSelectedTool: (tool: DrawingTool | null) => void;
   activeScriptToolId: string | null;
-  setActiveScriptToolId: (id: string | null) => void;
+  activeScriptPointKey: string | null;
+  setActiveScriptToolId: (id: string | null, pointKey?: string | null) => void;
   selectedDrawingId: string | null;
   setSelectedDrawingId: (id: string | null) => void;
   addDrawing: (drawing: Drawing) => void;
@@ -902,6 +903,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
   const [selectedTool, setSelectedToolState] = React.useState<DrawingTool | null>(null);
   const [activeScriptToolId, setActiveScriptToolIdState] = React.useState<string | null>(null);
+  const [activeScriptPointKey, setActiveScriptPointKeyState] = React.useState<string | null>(null);
   const [selectedDrawingId, setSelectedDrawingId] = React.useState<string | null>(null);
 
   // replay mode
@@ -2425,12 +2427,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const hasUnsetPoint = ptDefs.some((d) => !script.inputs?.[d.key]);
         if ((inferredKind === "tool" || hasUnsetPoint) && ptDefs.length > 0) {
           setSelectedToolState(null);
+          setActiveScriptPointKeyState(null);
           setActiveScriptToolIdState(id);
         }
       },
       removeCustomScriptFromChart: (id) => {
         setCustomScripts((prev) => prev.filter((s) => s.id !== id));
-        setActiveScriptToolIdState((cur) => (cur === id ? null : cur));
+        setActiveScriptToolIdState((cur) => {
+          if (cur === id) setActiveScriptPointKeyState(null);
+          return cur === id ? null : cur;
+        });
       },
       toggleCustomScript: (id) => {
         setCustomScripts((prev) =>
@@ -2550,13 +2556,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           setMagnetEnabled((prev) => !prev);
           return;
         }
-        if (tool) setActiveScriptToolIdState(null);
+        if (tool) {
+          setActiveScriptToolIdState(null);
+          setActiveScriptPointKeyState(null);
+        }
         setSelectedToolState(tool);
       },
       activeScriptToolId,
-      setActiveScriptToolId: (id) => {
+      activeScriptPointKey,
+      setActiveScriptToolId: (id, pointKey = null) => {
         if (id) setSelectedToolState(null);
         setActiveScriptToolIdState(id);
+        setActiveScriptPointKeyState(id ? pointKey : null);
       },
       selectedDrawingId,
       setSelectedDrawingId,
@@ -3839,6 +3850,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       magnetEnabled,
       selectedTool,
       activeScriptToolId,
+      activeScriptPointKey,
       selectedDrawingId,
       replayMode,
       replayVisibleCount,

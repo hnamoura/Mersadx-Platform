@@ -58,3 +58,36 @@ export function resolveScriptInputValues(
   }
   return out;
 }
+
+export interface ScriptAttribution {
+  credit?: string;
+  sourceUrl?: string;
+}
+
+export function extractScriptCredit(source: string): ScriptAttribution {
+  if (!source?.trim()) return {};
+  let credit: string | undefined;
+  let rawSource: string | undefined;
+  try {
+    const def = parse(source);
+    credit = def.info?.credit?.trim() || undefined;
+    rawSource = def.info?.source?.trim() || undefined;
+  } catch {
+    const cMatch = /^\s*info\s+credit\s+"([^"]+)"/im.exec(source);
+    const sMatch = /^\s*info\s+source\s+"([^"]+)"/im.exec(source);
+    credit = cMatch?.[1]?.trim() || undefined;
+    rawSource = sMatch?.[1]?.trim() || undefined;
+  }
+  let sourceUrl: string | undefined;
+  if (rawSource && rawSource.toLowerCase().startsWith("https://")) {
+    try {
+      const parsed = new URL(rawSource);
+      if (parsed.protocol === "https:") {
+        sourceUrl = parsed.toString();
+      }
+    } catch {
+      sourceUrl = undefined;
+    }
+  }
+  return { ...(credit ? { credit } : {}), ...(sourceUrl ? { sourceUrl } : {}) };
+}

@@ -116,7 +116,7 @@ for non-admins (`401` when unauthenticated). Data access uses the server-side
 ---
 
 ## 3. Supabase Client Direct CRUD (Browser -> Supabase)
-Handled directly via `@supabase/supabase-js` with RLS:
+Handled directly through `@supabase/supabase-js` with RLS:
 *   `workspaces`: Load/save default layout, active indicators, and watchlist.
 *   `drawings`: Fetch/upsert/delete drawings filtered by `(user_id, symbol, timeframe)`.
 *   `scripts`: CRUD for user's `MersadScript` and `Pro JS` indicators.

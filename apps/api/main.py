@@ -11,6 +11,7 @@ import asyncio
 import secrets
 import logging
 import ipaddress
+from contextlib import asynccontextmanager
 from collections import defaultdict, deque
 from typing import Any, Dict, List, Optional, Tuple
 from datetime import datetime, timezone
@@ -25,6 +26,7 @@ from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
 from market import router as market_router
+from migrator import run_startup_migrations
 from script_runner import execute_mersadscript
 from alerts_worker import run_due_alerts_cycle
 
@@ -36,7 +38,15 @@ logger.setLevel(logging.INFO)
 
 load_dotenv()
 
-app = FastAPI(title="MersadX API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        await run_startup_migrations()
+    yield
+
+
+app = FastAPI(title="MersadX API", version="0.1.0", lifespan=lifespan)
 
 _BOOT_MONO = time.monotonic()
 _METRICS: Dict[str, Any] = {
@@ -226,7 +236,7 @@ def _validate_supabase_claims(payload: Dict[str, Any]) -> Dict[str, Any]:
 def verify_supabase_jwt(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
     """Verify a Supabase Bearer JWT.
 
-    Prefers Supabase's rotating ECC (P-256 / ES256) signing keys via the JWKS
+    Prefers Supabase's rotating ECC (P-256 / ES256) signing keys from the JWKS
     endpoint, and falls back to the legacy shared ``SUPABASE_JWT_SECRET`` (HS256).
     """
     if not authorization or not authorization.startswith("Bearer "):
@@ -237,7 +247,7 @@ def verify_supabase_jwt(authorization: Optional[str] = Header(None)) -> Dict[str
     if _jwt is None:
         raise HTTPException(status_code=500, detail="PyJWT not installed")
 
-    # 1) ES256 via Supabase JWKS (current default signing algorithm).
+    # 1) ES256 using Supabase JWKS (current default signing algorithm).
     client = _get_jwks_client()
     if client is not None:
         try:
@@ -511,7 +521,7 @@ async def fetch_profile_strict(user_id: str, access_token: Optional[str] = None)
 
 
 async def consume_ai_quota_rpc(user_id: str) -> Tuple[bool, int, str]:
-    """Atomically reserve one AI quota slot via Postgres service-role RPC."""
+    """Atomically reserve one AI quota slot through Postgres service-role RPC."""
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
@@ -801,10 +811,10 @@ async def generate_script(
     provider = get_llm_provider()
 
     if req.target_language == "mersadscript":
-        system_prompt = f"""You are an expert MersadScript (Via 0.5 compatible bilingual) developer. Generate a MersadScript / Via 0.5 indicator, expert strategy, or drawing tool based on the user's prompt.
+        system_prompt = f"""You are an expert MersadScript (bilingual English/Arabic) developer. Generate a MersadScript indicator, expert strategy, or drawing tool based on the user's prompt.
 
 Grammar:
-- Comments: # Via comment (or // and /* ... */); hex colors #rrggbb / #rrggbbaa supported as unquoted literals
+- Comments: # comment (or // and /* ... */); hex colors #rrggbb / #rrggbbaa supported as unquoted literals
 - Header: indicator "<title>" [overlay | pane], expert "<title>" [overlay | pane], strategy "<title>" overlay, OR tool "<title>" overlay
 - Metadata & Backtest Options: info credit "<author>", option capital 10000, option fee 0.05, option size 50, option shorts true
 - Rich Inputs: input len = 14 "Period" (2..200), input a = point "Anchor", let col = input color "Color" = sky, let mode = input ("EMA","SMA") = "EMA", input bool/symbol/time

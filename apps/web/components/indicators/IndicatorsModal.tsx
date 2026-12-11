@@ -1086,6 +1086,10 @@ export const IndicatorsModal: React.FC = () => {
                     setActiveScriptToolId(selectedCustomScript.id);
                     setIndicatorsModalOpen(false);
                   }}
+                  onPickSinglePoint={(pointKey) => {
+                    setActiveScriptToolId(selectedCustomScript.id, pointKey);
+                    setIndicatorsModalOpen(false);
+                  }}
                 />
                 {selectedCustomScript.source && selectedCustomScript.language && (
                   <button

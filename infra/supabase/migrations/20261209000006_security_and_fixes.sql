@@ -4,7 +4,7 @@
 alter table public.alerts
   add column if not exists updated_at timestamptz not null default now();
 
--- 2. Restrict direct SELECT on public.scripts so non-owners cannot query private-runtime source_code via REST
+-- 2. Restrict direct SELECT on public.scripts so non-owners cannot query private-runtime source_code through REST
 drop policy if exists "scripts_select_own_or_public" on public.scripts;
 create policy "scripts_select_own_or_public" on public.scripts
   for select using (

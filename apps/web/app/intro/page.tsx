@@ -22,7 +22,7 @@ export default function IntroPage() {
           <p className="text-lg text-muted leading-relaxed">
             {tx(
               "مرصاد إكس هي منصة رسم بياني وتحليل فني متكاملة للعملات الرقمية والأسواق العالمية تعتمد على بيانات باينانس فيجن العامة المباشرة دون أي بيانات وهمية. كل سطح (/chart، /screener، /heatmap) يقرأ مباشرة من باينانس فيجن عبر REST وWebSocket.",
-              "MersadX is a charting and technical analysis workbench built on live public Binance Vision data with zero mock data. Every surface (/chart, /screener, /heatmap) streams directly from Binance Vision via REST and WebSocket."
+              "MersadX is a charting and technical analysis workbench built on live public Binance Vision data with zero mock data. Every surface (/chart, /screener, /heatmap) streams directly from Binance Vision over REST and WebSocket."
             )}
           </p>
         </section>

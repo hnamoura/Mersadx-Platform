@@ -7,7 +7,7 @@ import { MobileNav } from "@/components/layout/MobileNav";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient, type Script } from "@/lib/supabase";
-import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
+import { parseScriptInputDefs, resolveScriptInputValues, extractScriptCredit } from "@/lib/scripting/inputs";
 import { CURATED_STORE_ITEMS, type StoreListing } from "@/lib/store-catalog";
 import { parse } from "@/lib/scripting/mersadscript/parser";
 import { evaluate } from "@/lib/scripting/mersadscript/evaluator";
@@ -208,7 +208,7 @@ export default function StorePage() {
     { id: "draw", ar: "رسم خط اتجاه أو فيبوناتشي", en: "Draw 1st trendline or Fib", done: drawings.length > 0 || completedChecklist.includes("draw") },
     { id: "alert", ar: "ضبط تنبيه سعري أو تيليجرام", en: "Configure 1st price/Telegram alert", done: alerts.length > 0 || completedChecklist.includes("alert") },
     { id: "paper", ar: "فتح أول صفقة تجريبية", en: "Execute 1st paper trade", done: paperOrders.length > 0 || completedChecklist.includes("paper") },
-    { id: "via", ar: "تفعيل سكربت من المتجر أو محرر Via", en: "Claim/Run 1st Via Script", done: customScripts.length > 0 || claimedSlugs.length > 0 || completedChecklist.includes("via") },
+    { id: "script", ar: "تفعيل سكربت من المتجر أو محرر MersadScript", en: "Claim/Run 1st MersadScript", done: customScripts.length > 0 || claimedSlugs.length > 0 || completedChecklist.includes("script") },
   ];
 
   const toggleOnboardingStep = (stepId: string) => {
@@ -297,7 +297,7 @@ export default function StorePage() {
                 { id: "all", ar: "الكل", en: "All" },
                 { id: "indicator", ar: "المؤشرات", en: "Indicators" },
                 { id: "strategy", ar: "الاستراتيجيات", en: "Experts" },
-                { id: "tool", ar: "أدوات ڤيا", en: "Tools" },
+                { id: "tool", ar: "أدوات الرسم", en: "Tools" },
               ] as const
             ).map((f) => (
               <button
@@ -326,7 +326,7 @@ export default function StorePage() {
                         {item.kind === "strategy"
                           ? tx("استراتيجية", "Expert")
                           : (item.kind as string) === "tool"
-                            ? tx("أداة ڤيا", "Via Tool")
+                            ? tx("أداة رسم", "Drawing Tool")
                             : tx("مؤشر", "Indicator")}
                       </span>
                       {item.isPrivateRuntime && (
@@ -340,6 +340,30 @@ export default function StorePage() {
                   </div>
                   <h2 className="text-lg font-bold text-text">{tx(item.titleAr, item.titleEn)}</h2>
                   <p className="text-xs text-muted leading-relaxed">{tx(item.descAr, item.descEn)}</p>
+                  {(() => {
+                    const attr = extractScriptCredit(item.source);
+                    if (!attr.credit && !attr.sourceUrl) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted">
+                        {attr.credit && (
+                          <span className="px-2 py-0.5 rounded-full border border-border bg-surface text-text/90">
+                            {tx("فكرة / إسناد:", "Original Idea / Credit:")} {attr.credit}
+                          </span>
+                        )}
+                        {attr.sourceUrl && (
+                          <a
+                            href={attr.sourceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-0.5 text-accent hover:underline"
+                          >
+                            <span>{tx("المصدر", "Source")}</span>
+                            <ArrowUpRight className="w-2.5 h-2.5" />
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {(() => {
                     const prev = buildListingPreview(item);
                     return (

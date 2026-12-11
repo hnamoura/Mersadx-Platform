@@ -94,6 +94,7 @@ export interface ForStmt {
   varName: string;
   startExpr: Expr;
   endExpr: Expr;
+  countOnly?: boolean;
   body: Statement[];
 }
 
@@ -229,7 +230,7 @@ const DRAW_STYLE_MAP: Record<string, "line" | "columns" | "dots" | "area" | "ste
   "درجات": "steps",
 };
 
-export function parseViaDate(text: string): number | null {
+export function parseScriptDate(text: string): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?$/.exec(text.trim());
   if (!m) return null;
   const [y, mo, d, h = "0", mi = "0"] = m.slice(1);
@@ -247,7 +248,7 @@ export function parseViaDate(text: string): number | null {
   return t;
 }
 
-export function viaChoiceIndex(options: string[], text: string): number {
+export function choiceIndex(options: string[], text: string): number {
   const t = text.trim().toLowerCase();
   return options.findIndex(
     (o) =>
@@ -342,8 +343,14 @@ export class Parser {
         inputs.push(this.parseInput());
       } else if (this.match("OPTION")) {
         const name = String(this.consume("IDENT", "Expected option name after 'option'").value);
-        this.consume("EQ", "Expected '=' after option name");
-        options[name] = this.readStaticLiteral();
+        this.match("EQ");
+        if (this.check("NL") || this.check("EOF")) {
+          options[name] = true;
+        } else if (this.check("IDENT")) {
+          options[name] = String(this.advance().value);
+        } else {
+          options[name] = this.readStaticLiteral();
+        }
       } else if (this.match("INFO")) {
         const field = String(this.consume("IDENT", "Expected info field name").value);
         const val = String(this.consume("STRING", "Expected info string value").value);
@@ -483,7 +490,7 @@ export class Parser {
       kind = isPoint ? "point" : "time";
       defaultValue = 0;
       if (this.check("STRING") && DATE_STR_RE.test(String(this.peek().value).trim())) {
-        const parsed = parseViaDate(String(this.advance().value));
+        const parsed = parseScriptDate(String(this.advance().value));
         if (parsed === null) this.error("Invalid date format (expected YYYY-MM-DD[ HH:MM])");
         defaultValue = parsed;
       }
@@ -561,7 +568,7 @@ export class Parser {
     if (options) {
       this.choices.set(key, options);
       if (textChoiceDefault !== undefined) {
-        const idx = viaChoiceIndex(options, textChoiceDefault);
+        const idx = choiceIndex(options, textChoiceDefault);
         if (idx < 0) this.error(`Choice "${textChoiceDefault}" not found in options for ${key}`);
         defaultValue = idx;
       }
@@ -737,11 +744,23 @@ export class Parser {
   }
 
   private parseRepeat(): ForStmt {
-    const varName = this.consume("IDENT", "Expected counter variable after 'repeat'").value as string;
-    this.consume("FROM", "Expected 'from' after repeat counter");
-    const startExpr = this.parseExpression();
-    this.consume("TO", "Expected 'to' in repeat range");
-    const endExpr = this.parseExpression();
+    if (this.check("IDENT") && this.tokens[this.pos + 1]?.type === "FROM") {
+      const varName = this.consume("IDENT", "Expected counter variable after 'repeat'").value as string;
+      this.consume("FROM", "Expected 'from' after repeat counter");
+      const startExpr = this.parseExpression();
+      this.consume("TO", "Expected 'to' in repeat range");
+      const endExpr = this.parseExpression();
+      this.match("DO", "THEN");
+      this.skipNl();
+      const body: Statement[] = [];
+      while (!this.check("EOF") && !this.check("END")) {
+        body.push(this.parseStatement(true));
+        this.skipNl();
+      }
+      this.consume("END", "Expected 'end' to close repeat block");
+      return { kind: "for", varName, startExpr, endExpr, body };
+    }
+    const countExpr = this.parseExpression();
     this.match("DO", "THEN");
     this.skipNl();
     const body: Statement[] = [];
@@ -750,7 +769,14 @@ export class Parser {
       this.skipNl();
     }
     this.consume("END", "Expected 'end' to close repeat block");
-    return { kind: "for", varName, startExpr, endExpr, body };
+    return {
+      kind: "for",
+      varName: "__repeat_idx",
+      startExpr: { kind: "literal", value: 0 },
+      endExpr: countExpr,
+      countOnly: true,
+      body,
+    };
   }
 
   private parseWhile(): WhileStmt {
@@ -837,7 +863,7 @@ export class Parser {
     if (e.kind !== "literal" || typeof e.value !== "string" || other.kind !== "ident") return e;
     const opts = this.choices.get(other.name);
     if (!opts) return e;
-    const idx = viaChoiceIndex(opts, e.value);
+    const idx = choiceIndex(opts, e.value);
     if (idx < 0) return e;
     return { kind: "literal", value: idx };
   }

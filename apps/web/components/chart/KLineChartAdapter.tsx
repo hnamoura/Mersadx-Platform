@@ -31,7 +31,7 @@ import {
 import { isDrawingVisibleForTimeframe, type OhlcBarInput } from "@/lib/quant-indicators";
 import { scriptEngine } from "@/lib/scripting/engine";
 import { loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
-import type { ViaPanelOutput } from "@/lib/scripting/mersadscript/evaluator";
+import type { ScriptPanelOutput } from "@/lib/scripting/mersadscript/evaluator";
 import { marketFeedBus } from "@/lib/market-feed-bus";
 import { useToast } from "@/lib/toast";
 
@@ -529,6 +529,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     updateCustomScriptInputs,
     updateCustomScriptResult,
     activeScriptToolId,
+    activeScriptPointKey,
     setActiveScriptToolId,
     compareSymbols,
     aiZones,
@@ -579,6 +580,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const [barCountdownText, setBarCountdownText] = React.useState("");
   const [hoverAxis, setHoverAxis] = React.useState<{ y: number; price: number } | null>(null);
   const [spotlightPos, setSpotlightPos] = React.useState<{ x: number; y: number } | null>(null);
+  const [mobileHudExpanded, setMobileHudExpanded] = React.useState(false);
   const shiftKeyRef = React.useRef(false);
   const selectedToolRef = React.useRef<DrawingTool | null>(selectedTool);
   selectedToolRef.current = selectedTool;
@@ -1852,6 +1854,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     }
 
     chart.removeOverlay({ groupId: "script-markers" });
+    chart.removeOverlay({ groupId: "script-tool-anchors" });
 
     const renderTheme: "dark" | "light" = theme === "light" ? "light" : "dark";
     for (const s of visibleScripts) {
@@ -1918,6 +1921,46 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }
 
       if (isPrimary) {
+        const ptDefs = (s.inputDefs ?? []).filter((d) => d.kind === "point");
+        for (const ptDef of ptDefs) {
+          const tsVal = Number(s.inputs?.[ptDef.key] ?? ptDef.default ?? 0);
+          const pxVal = Number(s.inputs?.[`${ptDef.key}_price`] ?? ptDef.pointPrice ?? 0);
+          if (tsVal > 0 && pxVal > 0) {
+            chart.createOverlay({
+              id: `tool-pt-${s.id}-${ptDef.key}`,
+              name: "mxToolAnchor",
+              groupId: "script-tool-anchors",
+              lock: false,
+              points: [{ timestamp: tsVal, value: pxVal }],
+              extendData: { label: ptDef.label || ptDef.key, color: "#f59e0b" },
+              onPressedMoveEnd: (ev: any) => {
+                const mvPt = ev?.overlay?.points?.[0];
+                const nextVal = mvPt?.value;
+                let nextTs = Number(mvPt?.timestamp ?? 0);
+                if (!nextTs && typeof mvPt?.dataIndex === "number" && allKlinesRef.current.length >= 2) {
+                  const bars = allKlinesRef.current;
+                  const stepMs = Math.max(1000, bars[bars.length - 1].openTime - bars[bars.length - 2].openTime);
+                  const idx = Math.round(mvPt.dataIndex);
+                  nextTs =
+                    idx >= 0 && idx < bars.length
+                      ? bars[idx].openTime
+                      : idx < 0
+                        ? bars[0].openTime + idx * stepMs
+                        : bars[bars.length - 1].openTime + (idx - (bars.length - 1)) * stepMs;
+                }
+                if (nextTs > 0 && typeof nextVal === "number" && Number.isFinite(nextVal)) {
+                  updateCustomScriptInputs(s.id, {
+                    [ptDef.key]: nextTs,
+                    [`${ptDef.key}_price`]: roundAssetValue(nextVal, symbol),
+                  });
+                }
+              },
+            });
+          }
+        }
+      }
+
+      if (isPrimary) {
         const strat = s.result.strategy;
         if (strat && strat.totalTrades > 0) {
           const stratKey = `strat:${s.id}:${symbol}:${strat.totalTrades}:${strat.netProfitPct.toFixed(2)}`;
@@ -1945,7 +1988,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
     }
-  }, [customScripts, isMatchingPrimary, isPrimary, symbol, theme, chartReadyTick, addToast, tx]);
+  }, [customScripts, isMatchingPrimary, isPrimary, symbol, theme, chartReadyTick, updateCustomScriptInputs, addToast, tx]);
 
   // Sync Compare Symbols onto the chart
   React.useEffect(() => {
@@ -2458,14 +2501,16 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 );
               }
             }
-            const ptDef = activeToolPoints[scriptPointIdx];
-            if (ptDef && pickedTs > 0) {
+            const targetPtDef = activeScriptPointKey
+              ? activeToolPoints.find((p) => p.key === activeScriptPointKey) ?? activeToolPoints[scriptPointIdx]
+              : activeToolPoints[scriptPointIdx];
+            if (targetPtDef && pickedTs > 0) {
               updateCustomScriptInputs(activeToolScript.id, {
-                [ptDef.key]: pickedTs,
-                [`${ptDef.key}_price`]: roundAssetValue(pickedPrice, symbol),
+                [targetPtDef.key]: pickedTs,
+                [`${targetPtDef.key}_price`]: roundAssetValue(pickedPrice, symbol),
               });
-              if (scriptPointIdx + 1 >= activeToolPoints.length) {
-                setActiveScriptToolId(null);
+              if (activeScriptPointKey || scriptPointIdx + 1 >= activeToolPoints.length) {
+                setActiveScriptToolId(null, null);
                 setScriptPointIdx(0);
                 addToast({
                   title: activeToolScript.title,
@@ -2552,15 +2597,26 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         <div className="pointer-events-auto absolute top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-amber-500/60 bg-surface/95 backdrop-blur px-3 py-1 text-[11px] shadow-xl">
           <span className="font-semibold text-amber-400">{activeToolScript.title}</span>
           <span className="text-text">
-            {tx("انقر لتحديد النقطة", "Click point")} {scriptPointIdx + 1}/{activeToolPoints.length}:{" "}
-            <strong className="font-mono text-amber-300">
-              {activeToolPoints[scriptPointIdx]?.label || activeToolPoints[scriptPointIdx]?.key}
-            </strong>
+            {activeScriptPointKey ? (
+              <>
+                {tx("انقر لتحديث النقطة:", "Click to move point:")}{" "}
+                <strong className="font-mono text-amber-300">
+                  {activeToolPoints.find((p) => p.key === activeScriptPointKey)?.label || activeScriptPointKey}
+                </strong>
+              </>
+            ) : (
+              <>
+                {tx("انقر لتحديد النقطة", "Click point")} {scriptPointIdx + 1}/{activeToolPoints.length}:{" "}
+                <strong className="font-mono text-amber-300">
+                  {activeToolPoints[scriptPointIdx]?.label || activeToolPoints[scriptPointIdx]?.key}
+                </strong>
+              </>
+            )}
           </span>
           <button
             type="button"
             onClick={() => {
-              setActiveScriptToolId(null);
+              setActiveScriptToolId(null, null);
               setScriptPointIdx(0);
             }}
             className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-muted hover:text-text text-[10px]"
@@ -2582,7 +2638,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             bottom_center: "bottom-10 left-1/2 -translate-x-1/2 items-center",
             bottom_right: "bottom-10 end-16 items-end",
           };
-          const groupedPanels = new Map<string, Array<{ title: string; panel: ViaPanelOutput }>>();
+          const groupedPanels = new Map<string, Array<{ title: string; panel: ScriptPanelOutput }>>();
           for (const scr of customScripts) {
             if (!scr.visible || !scr.result.panels?.length) continue;
             for (const p of scr.result.panels) {
@@ -2603,11 +2659,29 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           const tableScripts = customScripts
             .filter((s) => s.visible && (s.result.tables?.length ?? 0) > 0)
             .slice(0, 2);
+          const hudPanelCount =
+            tableScripts.length +
+            Array.from(groupedPanels.values()).reduce((acc, arr) => acc + arr.length, 0);
 
           return (
             <>
+              {hudPanelCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMobileHudExpanded((v) => !v)}
+                  className="pointer-events-auto sm:hidden absolute bottom-2 end-16 z-30 rounded-full border border-border bg-surface/95 backdrop-blur px-2.5 py-1 text-[10px] font-mono font-semibold text-text shadow-lg"
+                >
+                  {mobileHudExpanded
+                    ? tx("إخفاء اللوحات", "Hide HUD")
+                    : `${tx("اللوحات", "HUD")} (${hudPanelCount})`}
+                </button>
+              )}
               {tableScripts.length > 0 && (
-                <div className="pointer-events-none absolute bottom-10 start-3 z-20 flex flex-col gap-1.5">
+                <div
+                  className={`pointer-events-none absolute bottom-10 start-3 z-20 flex-col gap-1.5 ${
+                    mobileHudExpanded ? "flex" : "hidden sm:flex"
+                  }`}
+                >
                   {tableScripts.map((scr) => (
                     <div
                       key={`tbl-${scr.id}`}
@@ -2631,7 +2705,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               {Array.from(groupedPanels.entries()).map(([where, items]) => (
                 <div
                   key={`hud-corner-${where}`}
-                  className={`pointer-events-none absolute z-20 flex flex-col gap-1.5 ${panelCorners[where]}`}
+                  className={`pointer-events-none absolute z-20 flex-col gap-1.5 ${panelCorners[where]} ${
+                    mobileHudExpanded ? "flex" : "hidden sm:flex"
+                  }`}
                 >
                   {items.map(({ title: scrTitle, panel }, idx) => {
                     const maxCol = Math.max(

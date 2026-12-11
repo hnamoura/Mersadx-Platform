@@ -11,6 +11,7 @@ interface ScriptInputsFormProps {
   onChange: (patch: Record<string, number | string | boolean>) => void;
   compact?: boolean;
   onPickPoints?: () => void;
+  onPickSinglePoint?: (pointKey: string) => void;
 }
 
 const NAMED_HEX_MAP: Record<string, string> = {
@@ -55,6 +56,7 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
   onChange,
   compact = false,
   onPickPoints,
+  onPickSinglePoint,
 }) => {
   const { tx } = useLocale();
   if (defs.length === 0) return null;
@@ -86,14 +88,21 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
     }
 
     if (isOptions) {
+      const opts = inp.options ?? [];
+      const isIndexed = typeof inp.default === "number";
+      const selectedVal = isIndexed
+        ? String(Number.isFinite(Number(curVal)) ? Math.trunc(Number(curVal)) : 0)
+        : String(curVal ?? opts[0] ?? "");
       return (
         <select
-          value={String(curVal ?? inp.options?.[0] ?? "")}
-          onChange={(e) => onChange({ [inp.key]: e.target.value })}
+          value={selectedVal}
+          onChange={(e) =>
+            onChange({ [inp.key]: isIndexed ? Number(e.target.value) : e.target.value })
+          }
           className={`${compact ? "w-28 py-0.5 px-1.5 text-xs" : "w-full py-1.5 px-2 text-sm"} rounded border border-border bg-surface text-text outline-none focus:border-accent`}
         >
-          {(inp.options ?? []).map((opt) => (
-            <option key={opt} value={opt}>
+          {opts.map((opt, idx) => (
+            <option key={`${opt}-${idx}`} value={isIndexed ? String(idx) : opt}>
               {opt}
             </option>
           ))}
@@ -163,10 +172,10 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
             placeholder={tx("السعر", "Price")}
             className="w-20 px-1.5 py-0.5 rounded border border-border bg-surface font-mono text-[11px] text-text outline-none focus:border-accent"
           />
-          {onPickPoints && (
+          {(onPickSinglePoint || onPickPoints) && (
             <button
               type="button"
-              onClick={onPickPoints}
+              onClick={() => (onPickSinglePoint ? onPickSinglePoint(inp.key) : onPickPoints?.())}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/50 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20 text-[10px]"
               title={tx("اختيار النقطة من الشارت", "Pick point on chart")}
             >

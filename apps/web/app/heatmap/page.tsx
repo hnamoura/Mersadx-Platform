@@ -533,7 +533,10 @@ export default function HeatmapPage() {
 
         <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted" dir="ltr">
           <span>-8%</span>
-          <div className="w-28 h-2.5 rounded-full bg-gradient-to-r from-[#dc2626] via-[#374151] to-[#16a34a] border border-border/60" />
+          <div
+            className="w-28 h-2.5 rounded-full border border-border/60"
+            style={{ background: "linear-gradient(to right, #dc2626, #374151, #16a34a)" }}
+          />
           <span>+8%</span>
         </div>
       </div>

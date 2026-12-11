@@ -552,7 +552,8 @@ export default function AIPage() {
             {scanSweeping && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 w-1/4 bg-gradient-to-r from-transparent via-accent/35 to-transparent mx-scan-beam z-20 flex items-center justify-center"
+                className="pointer-events-none absolute inset-y-0 left-0 w-1/4 text-accent mx-scan-beam z-20 flex items-center justify-center"
+                style={{ background: "linear-gradient(to right, transparent, color-mix(in srgb, currentColor 35%, transparent), transparent)" }}
               >
                 <div className="w-2.5 h-2.5 rounded-full bg-accent ring-4 ring-accent/30 animate-ping" />
               </div>

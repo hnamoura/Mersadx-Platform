@@ -18,7 +18,7 @@
 ## 2. Backend (Single Docker Container on Render Free Tier)
 *   **Runtime:** Python 3.12 + **FastAPI** + `uvicorn`
 *   **Validation:** Pydantic v2 (strict request/response schemas)
-*   **AI Inference:** Free-tier / low-cost structured-output LLM API (Groq `llama-3.3-70b-versatile` or Google Gemini Flash) via `httpx` async client for both Chart Analysis and AI Script Generation.
+*   **AI Inference:** Free-tier / low-cost structured-output LLM API (Groq `llama-3.3-70b-versatile` or Google Gemini Flash) over `httpx` async client for both Chart Analysis and AI Script Generation.
 *   **Auth Verification:** Supabase JWT validation (`PyJWT` / JWKS) on all protected routes.
 *   **Containerization:** Multi-stage `Dockerfile` (`python:3.12-slim`) exposing port `8000` with `GET /health` for UptimeRobot.
 

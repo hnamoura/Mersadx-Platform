@@ -50,7 +50,7 @@ test("RTL/LTR toggle flips dir attribute", async ({ page }) => {
   }
 });
 
-test("indicators modal opens via top bar", async ({ page }) => {
+test("indicators modal opens from top bar", async ({ page }) => {
   await page.goto("/chart");
   await page.waitForTimeout(2000);
 
@@ -61,7 +61,7 @@ test("indicators modal opens via top bar", async ({ page }) => {
   }
 });
 
-test("indicators modal opens via / shortcut", async ({ page }) => {
+test("indicators modal opens with / shortcut", async ({ page }) => {
   await page.goto("/chart");
   await page.waitForTimeout(2000);
 
@@ -104,7 +104,7 @@ test("screener page loads and persists URL filters", async ({ page }) => {
   // Screener should render
   await expect(page.locator("h1, h2, [role='main'], main")).toBeVisible({ timeout: 10000 });
 
-  // Apply a filter via URL query params
+  // Apply a filter using URL query params
   await page.goto("/screener?minVol=10000000&sort=change_desc", { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(3000);
 

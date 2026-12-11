@@ -625,7 +625,7 @@ export default function ScreenerPage() {
             <span>
               {isCrypto
                 ? tx("بيانات مباشرة من Binance Vision لأزواج USDT · للأغراض التعليمية فقط.", "Live Binance Vision USDT spot data · For information & learning only.")
-                : tx("بيانات الأسواق العالمية عبر Yahoo Finance (متأخرة) · للأغراض التعليمية فقط.", "Global market quotes via Yahoo Finance (delayed) · For information & learning only.")}
+                : tx("بيانات الأسواق العالمية عبر Yahoo Finance (متأخرة) · للأغراض التعليمية فقط.", "Global market quotes from Yahoo Finance (delayed) · For information & learning only.")}
             </span>
             <span className="font-mono shrink-0" dir="ltr">
               {data.length} {tx("زوج", "pairs")}

@@ -79,7 +79,7 @@ const KEYWORDS: Record<string, TokenType> = {
   false: "FALSE",
   no: "FALSE",
   none: "NONE",
-  // Arabic bilingual Via keywords
+  // Arabic bilingual keywords
   "مؤشر": "INDICATOR",
   "استراتيجية": "STRATEGY",
   "خبير": "EXPERT",

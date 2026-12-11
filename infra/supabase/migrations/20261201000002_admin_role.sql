@@ -10,7 +10,7 @@ alter table public.profiles
 -- apply: a user can read/update only their own row. Admin data access is done
 -- server-side by the FastAPI backend using the service role key, which bypasses
 -- RLS. The role column itself is only writable through the service role, so a
--- user cannot self-promote via the anon client.
+-- user cannot self-promote using the anon client.
 
 -- Promote an account to admin by email (run in the Supabase SQL editor):
 --

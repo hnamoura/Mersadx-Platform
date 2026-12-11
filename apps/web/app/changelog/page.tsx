@@ -15,18 +15,18 @@ const RELEASES: Array<{
   {
     version: "v2.5",
     date: "2026-12-11",
-    titleAr: "دعم عبر جميع المنصات بدون مفاتيح، مؤشرات الهيمنة الكاملة، وتوافق Via 0.5",
-    titleEn: "Keyless Multi-Exchange Crypto Feeds, Dominance Indices & Via 0.5 Runtime Parity",
+    titleAr: "دعم جميع المنصات بدون مفاتيح، مؤشرات الهيمنة الكاملة، وتوافق MersadScript v2",
+    titleEn: "Keyless Multi-Exchange Crypto Feeds, Dominance Indices & MersadScript v2 Parity",
     highlightsAr: [
       "توسيع البحث والرسوم البيانية لتشمل Binance Spot/Futures، MEXC Spot/Futures، Bybit، OKX، Gate.io، CoinGecko وGeckoTerminal مجاناً وبدون مفاتيح API.",
       "إصلاح بحث واضافة مؤشرات الهيمنة والسيولة الرقمية (BTC.D, ETH.D, USDT.D, TOTAL, TOTAL2, TOTAL3, OTHERS, OTHERS.D) إلى قائمة المراقبة والمقارنة.",
-      "ترقية لغة MersadScript إلى التوافق الكامل مع Via 0.5: أوامر expert وtool التفاعلية بالنقاط، متغيرات keep و:=، لوحات HUD بـ 9 زوايا، الحسابات الفلكية للكواكب وتراجع عطارد.",
+      "ترقية لغة MersadScript إلى التوافق الكامل مع محرك MersadScript v2: أوامر expert وtool التفاعلية بالنقاط، متغيرات keep و:=، لوحات HUD بـ 9 زوايا، الحسابات الفلكية للكواكب وتراجع عطارد.",
       "دعم إشعارات الدفع الفورية Web Push والبريد الاختياري والتنبيهات المائلة للرسم.",
     ],
     highlightsEn: [
       "Expanded zero-cost, zero-API-key crypto search and OHLCV waterfalls across Binance Spot/Futures, MEXC Spot/Futures, Bybit v5, OKX v5, Gate.io v4, CoinGecko, CoinPaprika, and GeckoTerminal.",
       "Fixed Watchlist '+ Add', CompareBar, and Symbol Search for crypto global dominance/cap indices (BTC.D, ETH.D, USDT.D, TOTAL, TOTAL2, TOTAL3, OTHERS, OTHERS.D).",
-      "Upgraded TypeScript & Python MersadScript runtimes to full Via 0.5 parity: interactive chart-point tools, expert strategies with stop/target fills, keep/:=, 9-corner HUD panels, levels, drawings, and planetary astro.",
+      "Upgraded TypeScript & Python MersadScript runtimes to full MersadScript v2 parity: interactive chart-point tools, expert strategies with stop/target fills, keep/:=, 9-corner HUD panels, levels, drawings, and planetary astro.",
       "End-to-end 8-pane workspace layout sync, custom script cloud persistence, sloped trendline alerts, and browser Web Push notifications.",
     ],
   },

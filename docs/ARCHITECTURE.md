@@ -57,7 +57,7 @@ MersadX eliminates expensive market-data and script-execution servers by routing
 
 ### B. Workspace Persistence (Client -> Supabase)
 1. User adds drawings, changes indicators, or updates layout splits (`1 / 2 / 4`).
-2. Zustand store updates UI optimistically (0ms latency) and debounces writes (1500ms) to Supabase `workspaces` and `drawings` tables via authenticated RLS.
+2. Zustand store updates UI optimistically (0ms latency) and debounces writes (1500ms) to Supabase `workspaces` and `drawings` tables using authenticated RLS.
 
 ### C. AI Chart Analysis & AI Script Generator (Client -> Render FastAPI -> LLM)
 1. **Chart Analysis:** User selects a candle range + analytical school (`SMC`, `ICT`, `S/R`, `Fibonacci`) -> `POST /api/v1/ai/chart-analyze` -> returns structured JSON zones (`OB`, `FVG`, `OTE`, `S/R`) rendered as custom `klinecharts` overlays.

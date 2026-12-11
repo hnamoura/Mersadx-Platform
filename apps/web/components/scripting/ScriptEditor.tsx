@@ -672,12 +672,12 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                         ? "border-amber-500/60 bg-amber-500/15 text-amber-400"
                         : "border-border bg-surface text-muted hover:text-text"
                   }`}
-                  title={tx("نوع السكربت (مؤشر / استراتيجية / أداة ڤيا)", "Script Kind (Indicator / Strategy / Via Tool)")}
+                  title={tx("نوع السكربت (مؤشر / استراتيجية / أداة رسم)", "Script Kind (Indicator / Strategy / Drawing Tool)")}
                 >
                   {scriptKind === "strategy"
                     ? tx("استراتيجية", "Strategy")
                     : scriptKind === "tool"
-                      ? tx("أداة ڤيا", "Via Tool")
+                      ? tx("أداة رسم", "Tool")
                       : tx("مؤشر", "Indicator")}
                 </button>
                 <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer" title={tx("اختبار عميق حتى 20,000 شمعة", "Deep Backtest up to 20,000 bars")}>
@@ -829,7 +829,7 @@ cell_in(p, 0, 0, "Trend", gray)
 cell_in(p, 0, 1, (f > s ? "BULL" : "BEAR"), (f > s ? mint : rose), null, "right", "small", true)`);
                   }}
                   className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-accent hover:border-accent"
-                  title={tx("قالب استراتيجية تداول آلي (Via 0.5 Expert)", "Load Via 0.5 Expert Strategy Example")}
+                  title={tx("قالب استراتيجية تداول آلي (MersadScript Expert)", "Load MersadScript Expert Strategy Example")}
                 >
                   {tx("استراتيجية", "Expert")}
                 </button>
@@ -839,7 +839,7 @@ cell_in(p, 0, 1, (f > s ? "BULL" : "BEAR"), (f > s ? mint : rose), null, "right"
                     setLanguage("mersadscript");
                     setScriptKind("tool");
                     setIsOverlay(true);
-                    setTitle("Via Anchor Impulse Tool");
+                    setTitle("Anchor Impulse Tool");
                     setSource(`tool "Anchor Impulse Fib" overlay
 
 input a = point "Anchor Low/Start"
@@ -859,9 +859,9 @@ cell_in(p, 0, 0, "Anchor Bars", gray)
 cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts"), sky, null, "right", "small", true)`);
                   }}
                   className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-amber-400 hover:border-amber-400"
-                  title={tx("مثال أداة ڤيا التفاعلية بنقاط الشارت", "Load Interactive Via 0.5 Point Drawing Tool Example")}
+                  title={tx("مثال أداة الرسم التفاعلية بنقاط الشارت", "Load Interactive Point Drawing Tool Example")}
                 >
-                  {tx("أداة ڤيا", "Tool")}
+                  {tx("أداة رسم", "Tool")}
                 </button>
                 {!standalone && (
                   <Link
@@ -875,7 +875,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                 <button
                   type="button"
                   onClick={() => {
-                    const spec = `# MersadScript (Via 0.5 Compatible) Reference for AI\n\n- Header: indicator "Name" [overlay|pane] OR strategy "Name" overlay\n- Inputs: input len = 14 "Length" (2..200)\n- Functions: fn myFn(x, n) ... return res end\n- Cross-Symbol: other("BTCUSDT", "close")\n- Helpers: symbol(), symbol_has("BTC"), moon_phase(), sma/ema/wma/hma/rsi/atr/stdev/highest/lowest/change/roc/crossup/crossdown\n- Loops/Branch: if <cond> then ... end, while <cond> do ... break/continue ... end\n- Outputs: draw expr name "Label" color blue width 2, mark below "▲" color green, alert "msg", buy, sell, close_pos\n- Arabic aliases supported: مؤشر، استراتيجية، متغير، مدخل، ارسم، دالة، ارجع، شراء، بيع، اذا، طالما، نهاية.`;
+                    const spec = `# MersadScript (Bilingual Reference for AI)\n\n- Header: indicator "Name" [overlay|pane] OR strategy "Name" overlay\n- Inputs: input len = 14 "Length" (2..200)\n- Functions: fn myFn(x, n) ... return res end\n- Cross-Symbol: other("BTCUSDT", "close")\n- Helpers: symbol(), symbol_has("BTC"), moon_phase(), sma/ema/wma/hma/rsi/atr/stdev/highest/lowest/change/roc/crossup/crossdown\n- Loops/Branch: if <cond> then ... end, while <cond> do ... break/continue ... end\n- Outputs: draw expr name "Label" color blue width 2, mark below "▲" color green, alert "msg", buy, sell, close_pos\n- Arabic aliases supported: مؤشر، استراتيجية، متغير، مدخل، ارسم، دالة، ارجع، شراء، بيع، اذا، طالما، نهاية.`;
                     const blob = new Blob([spec], { type: "text/markdown" });
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement("a");

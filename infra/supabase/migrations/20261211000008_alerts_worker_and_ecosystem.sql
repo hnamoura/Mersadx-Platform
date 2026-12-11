@@ -63,7 +63,7 @@ drop policy if exists "predictions_update_own" on public.analyst_predictions;
 create policy "predictions_update_own" on public.analyst_predictions
   for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
 
--- 6. Allow Via 0.5 custom tool scripts ('tool' alongside 'indicator' / 'strategy')
+-- 6. Allow custom tool scripts ('tool' alongside 'indicator' / 'strategy')
 alter table public.scripts drop constraint if exists scripts_kind_check;
 alter table public.scripts
   add constraint scripts_kind_check

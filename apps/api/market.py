@@ -1164,7 +1164,7 @@ async def market_fundamentals(
         except HTTPException as yahoo_exc:
             sec_payload = await _fetch_sec_fundamentals(client, clean)
             if sec_payload is not None:
-                # Best-effort spot price via chart API so marketCap & PE can be estimated
+                # Best-effort spot price from chart API so marketCap & PE can be estimated
                 try:
                     chart_raw = await _yahoo_get(
                         client, f"/v8/finance/chart/{clean}", {"interval": "1d", "range": "5d"}

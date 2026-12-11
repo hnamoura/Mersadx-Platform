@@ -14,13 +14,13 @@ export default function PrivacyPage() {
         <p className="text-sm text-muted leading-relaxed">
           {tx(
             "تحترم منصة مرصاد إكس خصوصيتك بالكامل. يتم حفظ مساحات العمل والرسومات والتنبيهات والملاحظات الخاصة بك في قاعدة بيانات آمنة مرتبطة بحسابك فقط عبر سياسات Row-Level Security.",
-            "MersadX stores your chart workspaces, drawings, alerts, notes, and paper trading journal strictly isolated to your authenticated Supabase user account via Row-Level Security."
+            "MersadX stores your chart workspaces, drawings, alerts, notes, and paper trading journal strictly isolated to your authenticated Supabase user account using Row-Level Security."
           )}
         </p>
         <p className="text-sm text-muted leading-relaxed">
           {tx(
             "البيانات المحلية في وضع الزائر تُخزَّن في المتصفح (localStorage) فقط، ويمكنك حذف جميع بياناتك السحابية في أي وقت عبر مراسلة الدعم الفني.",
-            "Guest mode preferences stay exclusively in your browser localStorage, and you can request full account deletion at any time via support."
+            "Guest mode preferences stay exclusively in your browser localStorage, and you can request full account deletion at any time through support."
           )}
         </p>
       </main>

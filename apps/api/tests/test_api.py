@@ -1081,7 +1081,7 @@ async def test_crypto_indices_and_python_other_backward_alignment(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_health_metrics_alerts_worker_and_via_tool_parity(monkeypatch):
+async def test_health_metrics_alerts_worker_and_script_tool_parity(monkeypatch):
     import main
     import alerts_worker
     from script_runner import execute_mersadscript
@@ -1094,7 +1094,7 @@ async def test_health_metrics_alerts_worker_and_via_tool_parity(monkeypatch):
     assert hm_data["status"] == "ok"
     assert hm_data["requests_total"] >= 1
 
-    # 2. Via 0.5 Python parity: tool + paint + table
+    # 2. Python parity: tool + paint + table
     candles = [
         {"timestamp": 60_000, "open": 99, "high": 102, "low": 98, "close": 100, "volume": 100},
         {"timestamp": 120_000, "open": 100, "high": 107, "low": 99, "close": 106, "volume": 120},
@@ -1356,7 +1356,7 @@ async def test_keyless_multi_exchange_crypto_search_and_ohlcv(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_python_via05_features_and_execute_private_outputs(auth_override, monkeypatch):
+async def test_python_mersadscript_v2_features_and_execute_private_outputs(auth_override, monkeypatch):
     from script_runner import execute_mersadscript
     import main
 
@@ -1371,9 +1371,9 @@ async def test_python_via05_features_and_execute_private_outputs(auth_override, 
         }
         for i in range(40)
     ]
-    via_code = """
-# Via 0.5 comprehensive backend check
-expert "Via Parity Expert" overlay
+    script_code = """
+# MersadScript v2 comprehensive backend check
+expert "MersadScript Parity Expert" overlay
 info credit "MersadX QA"
 option capital 5000
 option fee 0.05
@@ -1413,7 +1413,7 @@ let p = new_panel("top_right", "small")
 cell_in(p, 0, 0, "Hits", gray)
 cell_in(p, 0, 1, to_text(hits), mint, null, "right", "small", true)
 """
-    res = execute_mersadscript(via_code, candles, {})
+    res = execute_mersadscript(script_code, candles, {})
     assert res["info"]["credit"] == "MersadX QA"
     assert [s["drawStyle"] for s in res["series"]] == ["columns", "dots"]
     assert res["levels"][0]["value"] == 110.0
@@ -1428,18 +1428,18 @@ cell_in(p, 0, 1, to_text(hits), mint, null, "right", "small", true)
         "fetch_script_record",
         AsyncMock(
             return_value={
-                "id": "priv-via-1",
+                "id": "priv-script-1",
                 "owner_id": "test-user-123",
                 "is_public": False,
                 "language": "mersadscript",
-                "source_code": via_code,
+                "source_code": script_code,
             }
         ),
     )
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(
             "/api/v1/scripts/execute-private",
-            json={"script_id": "priv-via-1", "candles": candles, "inputs": {}},
+            json={"script_id": "priv-script-1", "candles": candles, "inputs": {}},
             headers={"Authorization": "Bearer fake-token"},
         )
     assert resp.status_code == 200
@@ -1547,4 +1547,158 @@ async def test_alerts_worker_watchlists_sloped_drawing_and_email_push(monkeypatc
     assert any(p.endswith("/user_preferences") for p in seen_rest_paths)
     assert len(sent_emails) == 1 and sent_emails[0][0] == "trader@mersadx.app"
     assert "MEXC:KASUSDT" in sent_emails[0][2]
+
+
+@pytest.mark.asyncio
+async def test_migrator_baselines_legacy_and_runs_pending_sql(monkeypatch):
+    import migrator
+
+    assert migrator.resolve_supabase_project_ref("https://abcxyz.supabase.co", "") == "abcxyz"
+    assert migrator.resolve_supabase_project_ref("https://abcxyz.supabase.co", "manualref") == "manualref"
+
+    executed_sql = []
+    recorded_versions = set()
+
+    async def _fake_exec(sql: str):
+        executed_sql.append(sql)
+        if "select version from public._mersadx_schema_migrations" in sql:
+            return [{"version": v} for v in sorted(recorded_versions)]
+        if "as ok" in sql:
+            return [{"ok": True}]
+        if "insert into public._mersadx_schema_migrations" in sql:
+            import re
+            m = re.search(r"values \('([^']+)'\)", sql)
+            if m:
+                recorded_versions.add(m.group(1))
+        return []
+
+    mig_dir = migrator.find_migrations_dir()
+    assert mig_dir is not None
+    res1 = await migrator.apply_pending_migrations(mig_dir, exec_fn=_fake_exec)
+    assert res1["ok"] is True
+    assert "20261212000009_sync_and_alerts_fixes.sql" in res1["applied"]
+    assert "20261201000001_init.sql" in res1["baselined"]
+
+    # Second run is a clean idempotent no-op
+    res2 = await migrator.apply_pending_migrations(mig_dir, exec_fn=_fake_exec)
+    assert res2["ok"] is True
+    assert res2["applied"] == []
+
+    # Verify Management API SQL runner posts expected query & bearer auth
+    posted = []
+
+    class _MockMgmtClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            posted.append((url, headers, json))
+            class _R:
+                status_code = 200
+                text = "[]"
+                def json(self):
+                    return [{"ok": True}]
+            return _R()
+
+    monkeypatch.setattr(migrator.httpx, "AsyncClient", _MockMgmtClient)
+    out = await migrator._exec_management_sql("projref", "sbp_tok", "select 1;")
+    assert out == [{"ok": True}]
+    assert posted[0][0] == "https://api.supabase.com/v1/projects/projref/database/query"
+    assert posted[0][1]["Authorization"] == "Bearer sbp_tok"
+
+
+def test_python_mersadscript_parity_edge_cases():
+    from script_runner import execute_mersadscript
+
+    candles = [
+        {
+            "timestamp": 1733000000000 + i * 3600_000,
+            "open": 100.0 + i,
+            "high": 104.0 + i * 1.1,
+            "low": 98.0 + i * 0.9,
+            "close": 101.0 + i * 1.05,
+            "volume": 500.0 + i * 25,
+        }
+        for i in range(600)
+    ]
+
+    src = """
+indicator "Parity Edge Checks" overlay
+option scale = "main"
+input mode = "سريع" "Mode" options "Fast · سريع|Slow · بطيء"
+input period = 14 "Period" 2..100
+
+let p_val = pi
+let big_n = 1_000 + 2e2
+let flag = yes
+let off = no
+let ar_ok = نعم
+let none_eq = (none == none)
+let none_ne = (none != 5)
+let is_fast = (mode == "Fast")
+
+let (adx_v, pdi, mdi) = adx(14)
+let cci_v = cci(20)
+let mfi_v = mfi(14)
+
+let sum_range = 0
+repeat i from 3 to 1
+  sum_range = sum_range + i
+end
+
+let zero_runs = 0
+repeat 0
+  zero_runs = zero_runs + 1
+end
+
+if flag and not off and ar_ok then big_n = big_n + sum_range + zero_runs
+
+mark below "▲" color mint
+
+let lbl_ids = list()
+if last then
+  let id1 = new_label(bar - 2, low, "Tmp", sky, "below", white, "small")
+  push(lbl_ids, id1)
+  erase(lbl_ids)
+  let id2 = new_label(bar, high, "Keep", gold, "above", ink, "small")
+  restyle(id2, 3, "dashed", "right", "large")
+  panel_frame(0, "#222222", 2, "#555555")
+  cell(0, 0, to_text(is_fast), mint)
+  alert "Mode={is_fast} Big={big_n} At={time}"
+end
+
+draw adx_v name "ADX" color sky
+draw cci_v name "CCI" color gold
+draw mfi_v name "MFI" color mint
+draw (none_eq or none_ne) ? 1 : 0 name "NoneCmp" color rose
+draw p_val name "Pi" color purple
+"""
+    res = execute_mersadscript(src, candles[:600], {})
+    # MAX_MARKS = 500 cap from 600 bars
+    assert len(res["markers"]) == 500
+    # none comparisons always evaluate to False -> 0
+    assert res["series"][3]["values"][-1] == 0
+    # pi constant
+    assert res["series"][4]["values"][-1] == pytest.approx(3.14159265, abs=1e-5)
+    # ADX, CCI, MFI produce finite values on later bars
+    assert res["series"][0]["values"][-1] is not None
+    assert res["series"][1]["values"][-1] is not None
+    assert res["series"][2]["values"][-1] is not None
+    # erase(list) deleted id1, kept id2 with size="large"
+    assert len(res["drawings"]) == 1
+    assert res["drawings"][0]["size"] == "large"
+    # panel_frame 4-arg border + bilingual choice equality
+    assert res["panels"][0]["border"]["color"] == "#555555"
+    assert res["panels"][0]["cells"][0]["text"] == "true"
+    # Alert variable & {time} interpolation + repeat i from 3 to 1 (6) + repeat 0 (0) => 1206
+    assert len(res["alerts"]) == 1
+    assert "Big=1206" in res["alerts"][0]["message"]
+    assert "{time}" not in res["alerts"][0]["message"]
+
 

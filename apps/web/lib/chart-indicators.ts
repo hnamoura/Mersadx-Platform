@@ -4,7 +4,7 @@ import type {
   LevelResult,
   PaintBarResult,
   SeriesResult,
-  ViaDrawingObject,
+  ScriptDrawingObject,
 } from "@/lib/scripting/mersadscript/evaluator";
 import {
   computeFootprintSeries,
@@ -1624,7 +1624,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     timestamps?: number[];
     paintBars?: PaintBarResult[];
     levels?: LevelResult[];
-    drawings?: ViaDrawingObject[];
+    drawings?: ScriptDrawingObject[];
     theme?: "dark" | "light";
   };
 
@@ -1655,7 +1655,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     y2: number,
     left: number,
     right: number,
-    extend: ViaDrawingObject["extend"]
+    extend: ScriptDrawingObject["extend"]
   ): [number, number, number, number] {
     if (extend === "none") return [x1, y1, x2, y2];
     const dx = x2 - x1;
@@ -1690,7 +1690,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     return [sx1, sy1, sx2, sy2];
   }
 
-  function fontPxForViaSize(size?: string): number {
+  function fontPxForLabelSize(size?: string): number {
     switch (size) {
       case "tiny":
         return 9;
@@ -1821,10 +1821,10 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       ctx.rect(bounding.left, bounding.top, bounding.width, bounding.height);
       ctx.clip();
 
-      // 1. Paint bars highlight bands
+      // 1. Paint bars highlight (wick + candle body)
       if (ext?.paintBars?.length) {
         const paintByTs = new Map<number, string>(ext.paintBars.map((p) => [p.time, p.color]));
-        const w = Math.max(2, Math.min(18, barStep * 0.7));
+        const w = Math.max(2, Math.min(18, barStep * 0.72));
         for (let i = from; i <= to; i++) {
           const bar = dataList[i];
           const col = paintByTs.get(bar.timestamp);
@@ -1832,9 +1832,18 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           const x = xAxis.convertToPixel(i);
           const yHi = yAxis.convertToPixel(bar.high);
           const yLo = yAxis.convertToPixel(bar.low);
-          ctx.globalAlpha = 0.28;
+          const yOp = yAxis.convertToPixel(bar.open);
+          const yCl = yAxis.convertToPixel(bar.close);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = Math.max(1, Math.min(2.2, barStep * 0.14));
+          ctx.globalAlpha = 0.92;
+          ctx.beginPath();
+          ctx.moveTo(x, yHi);
+          ctx.lineTo(x, yLo);
+          ctx.stroke();
           ctx.fillStyle = col;
-          ctx.fillRect(x - w / 2, Math.min(yHi, yLo), w, Math.max(4, Math.abs(yLo - yHi)));
+          ctx.globalAlpha = 0.88;
+          ctx.fillRect(x - w / 2, Math.min(yOp, yCl), w, Math.max(2, Math.abs(yCl - yOp)));
         }
         ctx.globalAlpha = 1;
       }
@@ -2003,7 +2012,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         ctx.restore();
       }
 
-      // 4. Via 0.5 Script Drawing Objects (line, box, label, vline, hline, circle)
+      // 4. MersadScript 0.5 Drawing Objects (line, box, label, vline, hline, circle)
       const rightEdge = bounding.left + bounding.width;
       const bottomEdge = bounding.top + bounding.height;
       for (const obj of ext?.drawings ?? []) {
@@ -2096,7 +2105,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         } else if (obj.type === "label" && obj.text) {
           const lx = resolveBarX(obj.t1, obj.x1);
           const ly = yAxis.convertToPixel(obj.y1);
-          const fPx = fontPxForViaSize(obj.size);
+          const fPx = fontPxForLabelSize(obj.size);
           ctx.font = `600 ${fPx}px sans-serif`;
           const tw = ctx.measureText(obj.text).width;
           const padX = 6;
@@ -2126,7 +2135,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     },
   });
 
-  // Extended Chartavia 66+ Technical Studies Registry
+  // Extended MersadX 66+ Technical Studies Registry
   kc.registerIndicator({
     name: "MX_ALMA",
     shortName: "ALMA",
@@ -3983,6 +3992,44 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             color,
             size: 12,
             backgroundColor: "transparent",
+          },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxToolAnchor",
+    totalStep: 2,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const ext = (overlay.extendData ?? {}) as { label?: string; color?: string };
+      const col = ext.color || "#f59e0b";
+      const lbl = (ext.label || "P").trim();
+      const { x, y } = coordinates[0];
+      return [
+        {
+          type: "circle",
+          attrs: { x, y, r: 5.5 },
+          styles: { style: "stroke_fill", color: col, borderColor: "#ffffff", borderSize: 1.5 },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x, y: y - 12, text: lbl, align: "center", baseline: "bottom" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            backgroundColor: col,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+            size: 10,
           },
         },
       ];

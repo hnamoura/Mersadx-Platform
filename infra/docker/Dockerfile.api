@@ -30,8 +30,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=deps /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=deps /usr/local/bin /usr/local/bin
 
-# Copy the whole API package so all routers/modules (market.py, admin.py, ...) are in /app
+# Copy API runtime code and SQL migrations so redeploys can auto-apply schema updates
 COPY apps/api/ .
+COPY infra/supabase/migrations/ ./migrations/
 
 EXPOSE 8000
 

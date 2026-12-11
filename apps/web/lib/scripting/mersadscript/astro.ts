@@ -1,5 +1,5 @@
 /**
- * Astronomical calculations for MersadScript / Via 0.5:
+ * Astronomical calculations for MersadScript:
  * ecliptic planet longitudes, retrograde motion, moon phase, and next moon events.
  */
 
