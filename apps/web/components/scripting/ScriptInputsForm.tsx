@@ -35,6 +35,9 @@ const NAMED_HEX_MAP: Record<string, string> = {
 function toHexColor(val: unknown): string {
   if (typeof val !== "string") return "#3b82f6";
   const t = val.trim().toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(t)) {
+    return `#${t[1]}${t[1]}${t[2]}${t[2]}${t[3]}${t[3]}`;
+  }
   if (/^#[0-9a-f]{6}$/i.test(t)) return t;
   if (/^#[0-9a-f]{8}$/i.test(t)) return t.slice(0, 7);
   return NAMED_HEX_MAP[t] ?? "#3b82f6";
@@ -137,11 +140,13 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
           type="datetime-local"
           value={isoVal}
           onChange={(e) => {
-            if (!e.target.value) {
+            const raw = e.target.value;
+            if (!raw) {
               onChange({ [inp.key]: 0 });
               return;
             }
-            const parsed = Date.parse(`${e.target.value}:00Z`);
+            const isoNormalized = /T\d{2}:\d{2}:\d{2}/.test(raw) ? `${raw}Z` : `${raw}:00Z`;
+            const parsed = Date.parse(isoNormalized);
             if (Number.isFinite(parsed)) onChange({ [inp.key]: parsed });
           }}
           className={`${compact ? "py-0.5 px-1.5 text-[11px]" : "w-full py-1.5 px-2 text-xs"} font-mono rounded border border-border bg-surface text-text outline-none focus:border-accent`}

@@ -147,6 +147,7 @@ export interface EvalResult {
 export interface EvaluateOptions {
   symbol?: string;
   otherCandles?: Record<string, Candle[]>;
+  subCandles?: Candle[];
   theme?: "dark" | "light";
 }
 
@@ -415,7 +416,7 @@ export function evaluate(
         const fnLets: string[] = [];
         const walkFn = (list: Statement[]) => {
           for (const fs of list) {
-            if (fs.kind === "let") fnLets.push(...(fs.names ?? [fs.name]));
+            if (fs.kind === "let" && !fs.isReassign) fnLets.push(...(fs.names ?? [fs.name]));
             else if (fs.kind === "if") {
               walkFn(fs.body);
               if (fs.elseBody) walkFn(fs.elseBody);
@@ -463,6 +464,7 @@ export function evaluate(
   }));
 
   const levels: LevelResult[] = [];
+  const levelIdxMap = new Map<string, number>();
   const markers: MarkerResult[] = [];
   const alerts: AlertResult[] = [];
   const paintMap = new Map<number, string>();
@@ -713,7 +715,7 @@ export function evaluate(
   const evalCall = (expr: Extract<Expr, { kind: "call" }>, locals: Map<string, any> | null, path: string): any => {
     const stripped = expr.callee.replace(/^(ta|math)\./, "");
     const fn = FUNC_AR[stripped] ?? stripped;
-    const siteKey = `${path}:${expr.callId}:${fn}`;
+    const siteKey = `${path}:d${callDepth}:${expr.callId}:${fn}`;
     let slot = callState.get(siteKey);
     if (!slot) {
       slot = { bufs: [] as number[][], st: {} as Record<string, any> };
@@ -1209,23 +1211,28 @@ export function evaluate(
       case "low_between":
         return extremeBetween(args[0], args[1], false);
       case "htf": {
-        const field = String(args[0] ?? "close") as "open" | "high" | "low" | "close";
+        const fieldRaw = String(args[0] ?? "close").toLowerCase();
+        const field = (["open", "high", "low", "close", "volume"].includes(fieldRaw)
+          ? fieldRaw
+          : "close") as "open" | "high" | "low" | "close" | "volume";
         const mins = Math.max(1, Math.round(Number(args[1] ?? 60)));
         const back = isNum(args[2]) ? Math.max(0, Math.trunc(args[2])) : 0;
         const msUnit = mins * 60_000;
         const shift = msUnit % (7 * 864e5) === 0 ? 4 * 864e5 : 0;
-        const buckets: Array<{ k: number; open: number; high: number; low: number; close: number }> = (st.bk ??= []);
+        const buckets: Array<{ k: number; open: number; high: number; low: number; close: number; volume: number }> = (st.bk ??= []);
         for (let j = (st.upto ?? -1) + 1; j <= curBar; j++) {
           const tsMs = times[j] > 1e11 ? times[j] : times[j] * 1000;
           const bucketKey = Math.floor((tsMs - shift) / msUnit);
           const last = buckets[buckets.length - 1];
+          const vol = volumes[j] || 0;
           if (!last || last.k !== bucketKey) {
-            buckets.push({ k: bucketKey, open: opens[j], high: highs[j], low: lows[j], close: closes[j] });
+            buckets.push({ k: bucketKey, open: opens[j], high: highs[j], low: lows[j], close: closes[j], volume: vol });
             if (buckets.length > 1000) buckets.shift();
           } else {
             last.high = Math.max(last.high, highs[j]);
             last.low = Math.min(last.low, lows[j]);
             last.close = closes[j];
+            last.volume += vol;
           }
         }
         st.upto = curBar;
@@ -1532,7 +1539,7 @@ export function evaluate(
         if (expr.target.kind === "ident") {
           return resolveIdent(expr.target.name, locals, off);
         }
-        const key = `${path}:idx`;
+        const key = `${path}:d${callDepth}:idx`;
         let buf: { bar: number; vals: any[] } | undefined = callState.get(key);
         if (!buf) {
           buf = { bar: -1, vals: [] };
@@ -1550,8 +1557,13 @@ export function evaluate(
       case "binary": {
         if (expr.op === "=" && expr.left.kind === "ident") {
           const rhs = evalExpr(expr.right, locals, path);
-          if (locals?.has(expr.left.name)) locals.set(expr.left.name, rhs);
-          else env.set(expr.left.name, rhs);
+          if (locals?.has(expr.left.name)) {
+            locals.set(expr.left.name, rhs);
+            const kKey = locals.get(`__keep_${expr.left.name}`);
+            if (typeof kKey === "string") callState.set(kKey, rhs);
+          } else {
+            env.set(expr.left.name, rhs);
+          }
           return rhs;
         }
         if (expr.op === "and") {
@@ -1621,7 +1633,14 @@ export function evaluate(
         return { type: "return", value: stmt.value ? evalExpr(stmt.value, locals, sp) : null };
       }
       if (stmt.kind === "keep") {
-        if (!env.has(stmt.name)) {
+        if (locals) {
+          const kKey = `${path}:keep:${stmt.name}`;
+          locals.set(`__keep_${stmt.name}`, kKey);
+          if (!callState.has(kKey)) {
+            callState.set(kKey, evalExpr(stmt.value, locals, sp));
+          }
+          locals.set(stmt.name, callState.get(kKey));
+        } else if (!env.has(stmt.name)) {
           env.set(stmt.name, evalExpr(stmt.value, locals, sp));
         }
         continue;
@@ -1632,6 +1651,8 @@ export function evaluate(
         const put = (nm: string, v: any) => {
           if (locals && (locals.has(nm) || !stmt.isReassign)) {
             locals.set(nm, v);
+            const kKey = locals.get(`__keep_${nm}`);
+            if (typeof kKey === "string") callState.set(kKey, v);
           } else {
             env.set(nm, v);
           }
@@ -1663,13 +1684,22 @@ export function evaluate(
         continue;
       }
       if (stmt.kind === "level") {
-        if (curBar === 0) {
-          const v = evalExpr(stmt.expr, locals, sp);
-          if (isNum(v)) {
-            const col = stmt.colorExpr
-              ? resolveColor(evalExpr(stmt.colorExpr, locals, `${sp}/c`), levels.length, theme)
-              : "#94a3b8";
-            levels.push({ value: v, name: stmt.name, color: col, dashed: stmt.dashed });
+        const v = evalExpr(stmt.expr, locals, sp);
+        if (isNum(v)) {
+          const prevIdx = levelIdxMap.get(sp);
+          const col = stmt.colorExpr
+            ? resolveColor(
+                evalExpr(stmt.colorExpr, locals, `${sp}/c`),
+                prevIdx !== undefined ? prevIdx : levels.length,
+                theme
+              )
+            : "#94a3b8";
+          const entry: LevelResult = { value: v, name: stmt.name, color: col, dashed: stmt.dashed };
+          if (prevIdx !== undefined) {
+            levels[prevIdx] = entry;
+          } else {
+            levelIdxMap.set(sp, levels.length);
+            levels.push(entry);
           }
         }
         continue;
@@ -1751,7 +1781,7 @@ export function evaluate(
           if (!isNum(cntRaw)) continue;
           const cnt = Math.min(MAX_LOOP_ITER, Math.floor(cntRaw));
           for (let k = 0; k < cnt; k++) {
-            const sig = execBlock(stmt.body, locals, sp);
+            const sig = execBlock(stmt.body, locals, `${sp}#${k}`);
             if (sig?.type === "return") return sig;
             if (sig?.type === "break") break;
           }
@@ -1762,13 +1792,18 @@ export function evaluate(
         if (!isNum(sRaw) || !isNum(eRaw)) continue;
         const sIdx = Math.round(sRaw);
         const eIdx = Math.round(eRaw);
-        const step = eIdx >= sIdx ? 1 : -1;
+        let step = eIdx >= sIdx ? 1 : -1;
+        if (stmt.stepExpr) {
+          const stepRaw = evalExpr(stmt.stepExpr, locals, `${sp}/st`);
+          if (!isNum(stepRaw) || Math.round(stepRaw) === 0) continue;
+          step = Math.round(stepRaw);
+        }
         let guard = 0;
         for (let k = sIdx; step > 0 ? k <= eIdx : k >= eIdx; k += step) {
           if (++guard > MAX_LOOP_ITER) break;
           if (locals) locals.set(stmt.varName, k);
           else env.set(stmt.varName, k);
-          const sig = execBlock(stmt.body, locals, sp);
+          const sig = execBlock(stmt.body, locals, `${sp}#${guard}`);
           if (sig?.type === "return") return sig;
           if (sig?.type === "break") break;
         }
@@ -1777,7 +1812,7 @@ export function evaluate(
       if (stmt.kind === "while") {
         let guard = 0;
         while (guard++ < MAX_LOOP_ITER && truthy(evalExpr(stmt.condition, locals, `${sp}/w`))) {
-          const sig = execBlock(stmt.body, locals, sp);
+          const sig = execBlock(stmt.body, locals, `${sp}#${guard}`);
           if (sig?.type === "return") return sig;
           if (sig?.type === "break") break;
         }
@@ -1786,6 +1821,13 @@ export function evaluate(
     }
     return null;
   };
+
+  const toMs = (t: number) => (t > 1e11 ? t : t * 1000);
+  const subBarsSorted = Array.isArray(options?.subCandles) && options.subCandles.length > 0
+    ? [...options.subCandles].sort((a, b) => toMs(a.time) - toMs(b.time))
+    : null;
+  const inferredStepMs = n > 1 ? Math.max(1000, Math.abs(toMs(times[n - 1]) - toMs(times[0])) / (n - 1)) : 60_000;
+  let subCursor = 0;
 
   for (curBar = 0; curBar < n; curBar++) {
     // 1) Process pending orders from previous bar at this bar's open (no look-ahead bias)
@@ -1802,15 +1844,43 @@ export function evaluate(
         if (qty === 0 && allowShorts) openPosition("sell", ord.sizePct ?? defaultSizePct, openPx, curBar);
       }
     }
-    // 2) Check intrabar stop & target (conservative: stop wins if both touched on same bar)
+    // 2) Check intrabar stop & target (use real Bar Magnifier sub-candles when provided; conservative stop-first fallback)
     if (qty !== 0) {
       const isLong = qty > 0;
-      const hitStop = stopLevel !== null && (isLong ? lows[curBar] <= stopLevel : highs[curBar] >= stopLevel);
-      const hitTarget = targetLevel !== null && (isLong ? highs[curBar] >= targetLevel : lows[curBar] <= targetLevel);
-      if (hitStop && stopLevel !== null) {
-        closePosition(isLong ? Math.min(openPx, stopLevel) : Math.max(openPx, stopLevel), curBar, "stop");
-      } else if (hitTarget && targetLevel !== null) {
-        closePosition(isLong ? Math.max(openPx, targetLevel) : Math.min(openPx, targetLevel), curBar, "target");
+      const barStartMs = toMs(times[curBar]);
+      const barEndMs = curBar + 1 < n ? toMs(times[curBar + 1]) : barStartMs + inferredStepMs;
+      let resolvedSub = false;
+      if (subBarsSorted) {
+        while (subCursor < subBarsSorted.length && toMs(subBarsSorted[subCursor].time) < barStartMs) {
+          subCursor++;
+        }
+        let sIdx = subCursor;
+        while (sIdx < subBarsSorted.length && toMs(subBarsSorted[sIdx].time) < barEndMs) {
+          const sb = subBarsSorted[sIdx++];
+          const subHitStop = stopLevel !== null && (isLong ? sb.low <= stopLevel : sb.high >= stopLevel);
+          const subHitTarget = targetLevel !== null && (isLong ? sb.high >= targetLevel : sb.low <= targetLevel);
+          if (subHitStop && stopLevel !== null) {
+            closePosition(isLong ? Math.min(sb.open, stopLevel) : Math.max(sb.open, stopLevel), curBar, "stop");
+            resolvedSub = true;
+            break;
+          }
+          if (subHitTarget && targetLevel !== null) {
+            closePosition(isLong ? Math.max(sb.open, targetLevel) : Math.min(sb.open, targetLevel), curBar, "target");
+            resolvedSub = true;
+            break;
+          }
+          resolvedSub = true;
+        }
+        subCursor = sIdx;
+      }
+      if (!resolvedSub) {
+        const hitStop = stopLevel !== null && (isLong ? lows[curBar] <= stopLevel : highs[curBar] >= stopLevel);
+        const hitTarget = targetLevel !== null && (isLong ? highs[curBar] >= targetLevel : lows[curBar] <= targetLevel);
+        if (hitStop && stopLevel !== null) {
+          closePosition(isLong ? Math.min(openPx, stopLevel) : Math.max(openPx, stopLevel), curBar, "stop");
+        } else if (hitTarget && targetLevel !== null) {
+          closePosition(isLong ? Math.max(openPx, targetLevel) : Math.min(openPx, targetLevel), curBar, "target");
+        }
       }
     }
 

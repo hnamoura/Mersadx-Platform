@@ -174,6 +174,7 @@ export function AlertsChecker() {
         if ((s.result.alerts?.length ?? 0) > 0) {
           if (!scriptAlertsBySymbol[snap.symbol]) scriptAlertsBySymbol[snap.symbol] = new Set();
           scriptAlertsBySymbol[snap.symbol].add(s.id);
+          if (s.scriptId) scriptAlertsBySymbol[snap.symbol].add(s.scriptId);
         }
       }
     }

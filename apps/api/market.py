@@ -223,6 +223,15 @@ _CURATED_NON_CRYPTO_SET = {
 }
 
 
+_COMMON_CRYPTO_BASES = {
+    "BTC", "ETH", "SOL", "BNB", "XRP", "DOGE", "ADA", "AVAX", "TRX", "LINK",
+    "DOT", "NEAR", "TAO", "KAS", "HYPE", "TON", "SUI", "PEPE", "SHIB", "WIF",
+    "BONK", "APT", "ARB", "OP", "PI", "TRUMP", "PENGU", "FARTCOIN", "XLM",
+    "HBAR", "UNI", "AAVE", "LTC", "BCH", "ETC", "FIL", "ATOM", "INJ", "SEI",
+    "RENDER", "FET", "JUP", "ENA", "ONDO", "MNT", "OKB",
+}
+
+
 def _looks_like_crypto_symbol(raw_symbol: str) -> bool:
     pref_ex, body = strip_tag_and_prefix(raw_symbol)
     if pref_ex is not None:
@@ -233,7 +242,15 @@ def _looks_like_crypto_symbol(raw_symbol: str) -> bool:
     if upper.endswith((".CA", "=F", "=X")) or upper.startswith("^"):
         return False
     _, quote = split_base_quote(upper)
-    return bool(quote)
+    if quote:
+        return True
+    if upper in _COMMON_CRYPTO_BASES:
+        return True
+    for cat_key in ("cat:binance_spot", "cat:mexc_spot", "cat:bybit_spot"):
+        rows = _cache_get(cat_key) or []
+        if any(row.get("base") == upper for row in rows):
+            return True
+    return False
 
 # ── Interval planning ───────────────────────────────────────────────────────
 # target interval -> (yahoo interval, yahoo range, base interval seconds)
@@ -304,39 +321,47 @@ def _resample(candles: List[Dict[str, Any]], target_seconds: int) -> List[Dict[s
     return [buckets[k] for k in sorted(buckets.keys())]
 
 
-async def fetch_crypto_index_ohlcv(symbol: str, interval: str = "1d", limit: int = 300) -> Dict[str, Any]:
-    """Compute historical + spot-anchored crypto dominance and total market-cap candles."""
-    sym = normalize_crypto_index(symbol)
-    if not sym or sym not in CRYPTO_INDEX_META:
-        raise HTTPException(status_code=404, detail=f"Unknown crypto index: {symbol}")
-
+async def _compute_all_crypto_indices_ohlcv(
+    interval: str = "1d", limit: int = 300, end_time: Optional[int] = None
+) -> Dict[str, Dict[str, Any]]:
+    """Fetch shared benchmarks ONCE and compute candles for all 8 global crypto indices."""
     limit_clamped = max(50, min(500, int(limit)))
-    cache_key = f"crypto_idx:{sym}:{interval}:{limit_clamped}"
-    cached = _cache_get(cache_key)
-    if cached is not None:
-        return cached
-
     binance_tf = "1M" if interval == "1Y" else ("1m" if interval in ("5s", "10s", "15s", "30s") else interval)
     if binance_tf not in ("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"):
         binance_tf = "1h"
 
     async def _get_binance_bars(client: httpx.AsyncClient, pair: str) -> List[Dict[str, float]]:
-        resp = await client.get(
-            "https://data-api.binance.vision/api/v3/klines",
-            params={"symbol": pair, "interval": binance_tf, "limit": str(limit_clamped)},
-        )
-        if resp.status_code != 200:
-            return []
+        params: Dict[str, str] = {"symbol": pair, "interval": binance_tf, "limit": str(limit_clamped)}
+        if end_time and end_time > 0:
+            params["endTime"] = str(int(end_time))
+        resp = await client.get("https://data-api.binance.vision/api/v3/klines", params=params)
+        if resp.status_code == 200:
+            raw_rows = resp.json() or []
+            if raw_rows:
+                return [
+                    {
+                        "t": int(r[0]),
+                        "o": float(r[1]),
+                        "h": float(r[2]),
+                        "l": float(r[3]),
+                        "c": float(r[4]),
+                        "v": float(r[5]),
+                    }
+                    for r in raw_rows
+                ]
+        # Fallback to keyless MEXC/Bybit/OKX if Binance Vision blocks or fails
+        fb = await fetch_keyless_crypto_ohlcv(f"MEXC:{pair}", binance_tf, _cache_get, _cache_set, end_time=end_time)
+        fb_bars = (fb or {}).get("candles") or []
         return [
             {
-                "t": int(r[0]),
-                "o": float(r[1]),
-                "h": float(r[2]),
-                "l": float(r[3]),
-                "c": float(r[4]),
-                "v": float(r[5]),
+                "t": int(b["timestamp"]),
+                "o": float(b["open"]),
+                "h": float(b["high"]),
+                "l": float(b["low"]),
+                "c": float(b["close"]),
+                "v": float(b.get("volume") or 0.0),
             }
-            for r in (resp.json() or [])
+            for b in fb_bars[-limit_clamped:]
         ]
 
     try:
@@ -380,60 +405,78 @@ async def fetch_crypto_index_ohlcv(symbol: str, interval: str = "1d", limit: int
     sol_ref = (sol_bars[-1]["c"] if sol_bars else 100.0) or 1.0
     bnb_ref = (bnb_bars[-1]["c"] if bnb_bars else 500.0) or 1.0
 
-    candles: List[Dict[str, Any]] = []
+    out_map: Dict[str, Dict[str, Any]] = {}
+    candles_by_sym: Dict[str, List[Dict[str, Any]]] = {sym: [] for sym in CRYPTO_INDEX_META}
     for b in btc_bars:
         ts = b["t"]
         e = eth_map.get(ts, eth_bars[-1])
         s = sol_map.get(ts, sol_bars[-1] if sol_bars else {"o": sol_ref, "h": sol_ref, "l": sol_ref, "c": sol_ref})
         nb = bnb_map.get(ts, bnb_bars[-1] if bnb_bars else {"o": bnb_ref, "h": bnb_ref, "l": bnb_ref, "c": bnb_ref})
+        vol_v = float(b.get("v") or 0.0)
 
-        def _calc_val(k: str) -> float:
+        vals_for_key: Dict[str, Dict[str, float]] = {"o": {}, "h": {}, "l": {}, "c": {}}
+        for k in ("o", "h", "l", "c"):
             b_cap = btc_now_cap * (b[k] / btc_ref)
             e_cap = eth_now_cap * (e[k] / eth_ref)
             alt_ratio = 0.5 * (s[k] / sol_ref) + 0.5 * (nb[k] / bnb_ref)
             a_cap = alt_now_cap * alt_ratio
             others_cap = max(1.0, 0.45 * a_cap)
             tot = max(1.0, b_cap + e_cap + a_cap + usdt_now_cap)
-            if sym == "BTC.D":
-                return round((b_cap / tot) * 100.0, 2)
-            if sym == "ETH.D":
-                return round((e_cap / tot) * 100.0, 2)
-            if sym == "USDT.D":
-                return round((usdt_now_cap / tot) * 100.0, 2)
-            if sym == "OTHERS.D":
-                return round((others_cap / tot) * 100.0, 2)
-            if sym == "TOTAL":
-                return round(tot, 2)
-            if sym == "TOTAL2":
-                return round(max(1.0, tot - b_cap), 2)
-            if sym == "OTHERS":
-                return round(others_cap, 2)
-            return round(max(1.0, tot - b_cap - e_cap), 2)
-
-        vo = _calc_val("o")
-        vc = _calc_val("c")
-        vh = max(vo, vc, _calc_val("h"))
-        vl = min(vo, vc, _calc_val("l"))
-        candles.append(
-            {
-                "timestamp": ts,
-                "open": vo,
-                "high": vh,
-                "low": vl,
-                "close": vc,
-                "volume": float(b.get("v") or 0.0),
+            vals_for_key[k] = {
+                "BTC.D": round((b_cap / tot) * 100.0, 2),
+                "ETH.D": round((e_cap / tot) * 100.0, 2),
+                "USDT.D": round((usdt_now_cap / tot) * 100.0, 2),
+                "OTHERS.D": round((others_cap / tot) * 100.0, 2),
+                "TOTAL": round(tot, 2),
+                "TOTAL2": round(max(1.0, tot - b_cap), 2),
+                "OTHERS": round(others_cap, 2),
+                "TOTAL3": round(max(1.0, tot - b_cap - e_cap), 2),
             }
-        )
 
-    payload = {
-        "symbol": sym,
-        "interval": interval,
-        "asset_class": "indices",
-        "delayed": False,
-        "source": "crypto_indices",
-        "candles": candles,
-    }
-    _cache_set(cache_key, payload, cache_ttl(interval))
+        for sym in CRYPTO_INDEX_META:
+            vo = vals_for_key["o"][sym]
+            vc = vals_for_key["c"][sym]
+            vh = max(vo, vc, vals_for_key["h"][sym])
+            vl = min(vo, vc, vals_for_key["l"][sym])
+            candles_by_sym[sym].append(
+                {"timestamp": ts, "open": vo, "high": vh, "low": vl, "close": vc, "volume": vol_v}
+            )
+
+    for sym, series_bars in candles_by_sym.items():
+        payload = {
+            "symbol": sym,
+            "interval": interval,
+            "asset_class": "indices",
+            "delayed": False,
+            "source": "crypto_indices",
+            "candles": series_bars,
+        }
+        if not end_time:
+            _cache_set(f"crypto_idx:{sym}:{interval}:{limit_clamped}", payload, cache_ttl(interval))
+        out_map[sym] = payload
+    return out_map
+
+
+async def fetch_crypto_index_ohlcv(
+    symbol: str, interval: str = "1d", limit: int = 300, end_time: Optional[int] = None
+) -> Dict[str, Any]:
+    """Compute historical + spot-anchored crypto dominance and total market-cap candles."""
+    sym = normalize_crypto_index(symbol)
+    if not sym or sym not in CRYPTO_INDEX_META:
+        raise HTTPException(status_code=404, detail=f"Unknown crypto index: {symbol}")
+
+    limit_clamped = max(50, min(500, int(limit)))
+    cache_key = f"crypto_idx:{sym}:{interval}:{limit_clamped}:{int(end_time or 0)}"
+    if not end_time:
+        cache_key = f"crypto_idx:{sym}:{interval}:{limit_clamped}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    all_map = await _compute_all_crypto_indices_ohlcv(interval, limit_clamped, end_time=end_time)
+    payload = all_map[sym]
+    if end_time:
+        _cache_set(cache_key, payload, cache_ttl(interval))
     return payload
 
 
@@ -535,13 +578,15 @@ async def _fetch_sanctioned_realtime_ohlcv(symbol: str, interval: str) -> Option
     return None
 
 
-async def fetch_ohlcv(symbol: str, interval: str, asset_class: Optional[str] = None) -> Dict[str, Any]:
+async def fetch_ohlcv(
+    symbol: str, interval: str, asset_class: Optional[str] = None, end_time: Optional[int] = None
+) -> Dict[str, Any]:
     norm_idx = normalize_crypto_index(symbol)
     if norm_idx:
-        return await fetch_crypto_index_ohlcv(norm_idx, interval)
+        return await fetch_crypto_index_ohlcv(norm_idx, interval, end_time=end_time)
 
     if asset_class == "crypto" or (asset_class is None and _looks_like_crypto_symbol(symbol)):
-        crypto_payload = await fetch_keyless_crypto_ohlcv(symbol, interval, _cache_get, _cache_set)
+        crypto_payload = await fetch_keyless_crypto_ohlcv(symbol, interval, _cache_get, _cache_set, end_time=end_time)
         if crypto_payload is not None:
             return crypto_payload
         if asset_class == "crypto":
@@ -550,22 +595,29 @@ async def fetch_ohlcv(symbol: str, interval: str, asset_class: Optional[str] = N
     y_interval, y_range, base_seconds = YAHOO_PLAN.get(interval, DEFAULT_PLAN)
     target_seconds = TARGET_SECONDS.get(interval, 3600)
 
-    cache_key = f"ohlcv:{symbol}:{interval}"
+    cache_key = f"ohlcv:{symbol}:{interval}:{int(end_time or 0)}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
 
-    rt = await _fetch_sanctioned_realtime_ohlcv(symbol.strip().upper(), interval)
-    if rt is not None:
-        _cache_set(cache_key, rt, cache_ttl(interval))
-        return rt
+    if not end_time:
+        rt = await _fetch_sanctioned_realtime_ohlcv(symbol.strip().upper(), interval)
+        if rt is not None:
+            _cache_set(cache_key, rt, cache_ttl(interval))
+            return rt
 
-    params = {
+    params: Dict[str, Any] = {
         "interval": y_interval,
-        "range": y_range,
         "includePrePost": "false",
         "events": "div,splits",
     }
+    if end_time and end_time > 0:
+        p2 = max(60, int(end_time // 1000))
+        lookback = max(base_seconds * 400, 86400 * 30 if base_seconds < 86400 else 86400 * 365)
+        params["period1"] = str(max(0, p2 - lookback))
+        params["period2"] = str(p2)
+    else:
+        params["range"] = y_range
     async with httpx.AsyncClient(timeout=15.0, headers={"User-Agent": USER_AGENT}) as client:
         data = await _yahoo_get(client, f"/v8/finance/chart/{symbol}", params)
 
@@ -709,8 +761,9 @@ async def market_crypto_indices(
     symbol: str = Query("BTC.D", description="BTC.D|ETH.D|USDT.D|TOTAL|TOTAL2|TOTAL3|OTHERS|OTHERS.D"),
     interval: str = Query("1d"),
     limit: int = Query(300, ge=50, le=500),
+    end_time: Optional[int] = Query(None, gt=0),
 ):
-    return await fetch_crypto_index_ohlcv(symbol, interval, limit=limit)
+    return await fetch_crypto_index_ohlcv(symbol, interval, limit=limit, end_time=end_time)
 
 
 @router.get("/crypto-indices/quotes")
@@ -719,14 +772,30 @@ async def market_crypto_indices_quotes():
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
-    async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}) as client:
-        quotes = await asyncio.gather(
-            *[
-                _fetch_quote(client, sym, meta[0], meta[1])
-                for sym, meta in CRYPTO_INDEX_META.items()
-            ]
-        )
-    valid = [q for q in quotes if q is not None]
+    all_map = await _compute_all_crypto_indices_ohlcv("1d", 300)
+    valid: List[Dict[str, Any]] = []
+    for sym, meta in CRYPTO_INDEX_META.items():
+        bars = (all_map.get(sym) or {}).get("candles") or []
+        if not bars:
+            continue
+        last = bars[-1]
+        prev = bars[-2] if len(bars) >= 2 else last
+        price = float(last["close"])
+        prev_c = float(prev["close"]) or price
+        chg = round(price - prev_c, 4)
+        chg_pct = round((chg / prev_c) * 100, 2) if prev_c else 0.0
+        valid.append({
+            "symbol": sym,
+            "nameEn": meta[0],
+            "nameAr": meta[1],
+            "price": round(price, 4),
+            "change": chg,
+            "changePercent": chg_pct,
+            "high": round(float(last["high"]), 4),
+            "low": round(float(last["low"]), 4),
+            "volume": float(last.get("volume") or 0.0),
+            "delayed": False,
+        })
     payload = {"asset_class": "indices", "delayed": False, "quotes": valid}
     _cache_set(cache_key, payload, INTRADAY_TTL)
     return payload
@@ -737,6 +806,7 @@ async def market_ohlcv(
     symbol: str = Query(..., description="Symbol, e.g. AAPL, EURUSD=X, BTC.D, MEXC:KASUSDT, BYBIT:HYPEUSDT"),
     interval: str = Query("1h", description="1m|3m|5m|15m|30m|1h|2h|4h|6h|8h|12h|1d|3d|1w|1M|1Y"),
     asset_class: str = Query(..., description="crypto|forex|us|metals|indices|egx"),
+    end_time: Optional[int] = Query(None, gt=0),
 ):
     if asset_class not in VALID_ASSET_CLASSES:
         raise HTTPException(
@@ -747,7 +817,7 @@ async def market_ohlcv(
         asset_class == "crypto" and interval in ("5s", "10s", "15s", "30s")
     ):
         raise HTTPException(status_code=400, detail="Unsupported interval")
-    payload = await fetch_ohlcv(symbol.strip(), interval, asset_class=asset_class)
+    payload = await fetch_ohlcv(symbol.strip(), interval, asset_class=asset_class, end_time=end_time)
     if not payload.get("asset_class"):
         payload["asset_class"] = asset_class
     return payload
@@ -874,12 +944,30 @@ async def market_search(
         )
         yahoo_task = _search_yahoo()
         crypto_hits, yahoo_hits = await asyncio.gather(crypto_task, yahoo_task)
+        combined: List[Dict[str, Any]] = []
         for row in [*(crypto_hits or []), *(yahoo_hits or [])]:
             sym_key = str(row["symbol"]).upper()
             if sym_key in seen:
                 continue
             seen.add(sym_key)
-            results.append(row)
+            combined.append(row)
+
+        def _search_rank(item: Dict[str, Any]) -> Tuple[int, float]:
+            sym_u = str(item.get("symbol") or "").upper()
+            base_u = sym_u.split(":", 1)[-1].replace("-", "").replace("_", "").replace("/", "")
+            exact = (
+                1000
+                if (sym_u == q_upper or base_u == q_upper or base_u == f"{q_upper}USDT")
+                else 500
+                if (sym_u.startswith(q_upper) or base_u.startswith(q_upper))
+                else 100
+            )
+            idx_bonus = 250 if (item.get("assetClass") == "indices" and normalize_crypto_index(query) == sym_u) else 0
+            crypto_exact = 80 if (item.get("assetClass") == "crypto" and base_u in (q_upper, f"{q_upper}USDT")) else 0
+            return (exact + idx_bonus + crypto_exact, float(item.get("quoteVolume") or 0.0))
+
+        merged_all = sorted([*results, *combined], key=_search_rank, reverse=True)
+        results = merged_all[:limit]
 
     payload = {"query": query, "results": results[:limit]}
     _cache_set(cache_key, payload, 45.0)

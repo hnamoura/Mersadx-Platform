@@ -12,6 +12,8 @@ import httpx
 
 logger = logging.getLogger("mersadx.migrator")
 
+_MIGRATION_LOCK_KEY = 88421009
+
 _TRACK_TABLE_SQL = """
 create table if not exists public._mersadx_schema_migrations (
   version text primary key,
@@ -34,8 +36,9 @@ _LEGACY_MARKERS: Dict[str, str] = {
         "where table_schema='public' and table_name='scripts' and column_name='description') as ok;"
     ),
     "20261209000006_security_and_fixes.sql": (
-        "select exists(select 1 from information_schema.columns "
-        "where table_schema='public' and table_name='profiles' and column_name='ai_quota_reset_at') as ok;"
+        "select (exists(select 1 from information_schema.columns "
+        "where table_schema='public' and table_name='alerts' and column_name='updated_at') "
+        "and to_regprocedure('public.list_public_scripts(integer)') is not null) as ok;"
     ),
     "20261211000007_security_and_hardening.sql": "select to_regclass('public.portfolio_lots') is not null as ok;",
 }
@@ -88,16 +91,59 @@ async def _exec_management_sql(
     return data if isinstance(data, list) else []
 
 
-def _exec_postgres_sql_sync(db_url: str, sql: str) -> List[Dict[str, Any]]:
+def _run_postgres_migrations_sync(db_url: str, files: List[Path]) -> Dict[str, Any]:
+    """Hold a single persistent psycopg session + advisory lock across all pending migrations."""
     import psycopg  # type: ignore
 
-    with psycopg.connect(db_url, autocommit=True) as conn:
-        with conn.cursor() as cur:
-            cur.execute(sql)
-            if cur.description:
-                cols = [d.name for d in cur.description]
-                return [dict(zip(cols, row)) for row in cur.fetchall()]
-    return []
+    applied_now: List[str] = []
+    baselined: List[str] = []
+    with psycopg.connect(db_url, autocommit=False) as conn:
+        conn.execute(f"select pg_advisory_lock({_MIGRATION_LOCK_KEY});")
+        try:
+            with conn.transaction():
+                conn.execute(_TRACK_TABLE_SQL)
+            rows = conn.execute("select version from public._mersadx_schema_migrations;").fetchall()
+            applied_set: Set[str] = {str(r[0]) for r in rows if r and r[0]}
+            for fpath in files:
+                fname = fpath.name
+                if fname in applied_set:
+                    continue
+                marker_sql = _LEGACY_MARKERS.get(fname)
+                if marker_sql:
+                    try:
+                        m_row = conn.execute(marker_sql).fetchone()
+                        if m_row and m_row[0] is True:
+                            with conn.transaction():
+                                conn.execute(
+                                    "insert into public._mersadx_schema_migrations (version) "
+                                    "values (%s) on conflict (version) do nothing;",
+                                    (fname,),
+                                )
+                            baselined.append(fname)
+                            continue
+                    except Exception:
+                        pass
+                sql_text = fpath.read_text(encoding="utf-8")
+                with conn.transaction():
+                    conn.execute(sql_text)
+                    conn.execute(
+                        "insert into public._mersadx_schema_migrations (version) "
+                        "values (%s) on conflict (version) do nothing;",
+                        (fname,),
+                    )
+                applied_now.append(fname)
+        finally:
+            try:
+                conn.execute(f"select pg_advisory_unlock({_MIGRATION_LOCK_KEY});")
+            except Exception:
+                pass
+    return {
+        "ok": True,
+        "status": "applied",
+        "mode": "postgres",
+        "applied": applied_now,
+        "baselined": baselined,
+    }
 
 
 async def apply_pending_migrations(
@@ -113,24 +159,19 @@ async def apply_pending_migrations(
     if not files:
         return {"ok": True, "status": "no_migration_files", "applied": []}
 
-    runner: Optional[Callable[[str], Any]] = exec_fn
-    mode = "custom"
-
-    if runner is None:
+    if exec_fn is None:
         db_url = (os.getenv("SUPABASE_DB_URL") or os.getenv("DATABASE_URL") or "").strip()
         if db_url:
             try:
                 import psycopg  # type: ignore  # noqa: F401
                 import asyncio
 
-                mode = "postgres"
-
-                async def _pg_runner(sql: str) -> List[Dict[str, Any]]:
-                    return await asyncio.to_thread(_exec_postgres_sql_sync, db_url, sql)
-
-                runner = _pg_runner
+                return await asyncio.to_thread(_run_postgres_migrations_sync, db_url, files)
             except ImportError:
-                runner = None
+                pass
+
+    runner: Optional[Callable[[str], Any]] = exec_fn
+    mode = "custom"
 
     if runner is None:
         token = (os.getenv("SUPABASE_ACCESS_TOKEN") or "").strip()
@@ -175,12 +216,23 @@ async def apply_pending_migrations(
                 pass
 
         sql_text = fpath.read_text(encoding="utf-8")
-        await runner(sql_text)
         safe_name = fname.replace("'", "''")
-        await runner(
-            f"insert into public._mersadx_schema_migrations (version) "
-            f"values ('{safe_name}') on conflict (version) do nothing;"
-        )
+        if mode == "management_api":
+            atomic_sql = (
+                f"begin;\n"
+                f"select pg_advisory_xact_lock({_MIGRATION_LOCK_KEY});\n"
+                f"{sql_text}\n"
+                f"insert into public._mersadx_schema_migrations (version) "
+                f"values ('{safe_name}') on conflict (version) do nothing;\n"
+                f"commit;"
+            )
+            await runner(atomic_sql)
+        else:
+            await runner(sql_text)
+            await runner(
+                f"insert into public._mersadx_schema_migrations (version) "
+                f"values ('{safe_name}') on conflict (version) do nothing;"
+            )
         applied_now.append(fname)
 
     return {

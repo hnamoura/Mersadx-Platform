@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { scriptEngine, type ScriptLanguage } from "@/lib/scripting/engine";
+import { parse as parseMersadScript } from "@/lib/scripting/mersadscript/parser";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import type { Candle } from "@/lib/scripting/mersadscript/evaluator";
 import {
@@ -139,6 +140,31 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       // ignore storage quota
     }
   }, [source, title, language, isOverlay, editingScriptId]);
+
+  const parsedHeaderInfo = React.useMemo(() => {
+    if (language !== "mersadscript") return null;
+    try {
+      const def = parseMersadScript(source);
+      return {
+        overlay: def.overlay,
+        kind: (def.kind === "expert" || def.kind === "strategy" ? "strategy" : def.kind === "tool" ? "tool" : "indicator") as
+          | "indicator"
+          | "strategy"
+          | "tool",
+      };
+    } catch {
+      return null;
+    }
+  }, [language, source]);
+
+  const lastParsedOverlayRef = React.useRef<boolean | null>(null);
+  React.useEffect(() => {
+    if (!parsedHeaderInfo || editingScriptId) return;
+    if (lastParsedOverlayRef.current !== parsedHeaderInfo.overlay) {
+      lastParsedOverlayRef.current = parsedHeaderInfo.overlay;
+      setIsOverlay(parsedHeaderInfo.overlay);
+    }
+  }, [parsedHeaderInfo, editingScriptId]);
 
   const parsedInputDefs = React.useMemo(
     () => parseScriptInputDefs(language, source),
@@ -284,24 +310,28 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
         setCandles(runCandles);
       }
 
-      const otherCandles = await loadOtherCandlesForScript(source, timeframe);
+      const otherCandles = await loadOtherCandlesForScript(source, timeframe, runCandles.length);
+      let subBars: typeof runCandles | undefined;
+      if (barMagnifier) {
+        const ltfMap: Record<string, string> = { "15m": "1m", "30m": "1m", "1h": "5m", "4h": "15m", "1d": "1h" };
+        const ltf = ltfMap[timeframe];
+        if (ltf) {
+          subBars = await loadCandlesForScript(symbol, ltf, 1000);
+        }
+      }
 
       const res = await scriptEngine.run(language, source, {
         candles: runCandles,
         inputs: resolvedInputs,
         symbol,
         otherCandles,
+        subCandles: subBars,
         theme: theme === "light" ? "light" : "dark",
       });
       setEvalTime(res.evalTimeMs);
       if (res.ok && res.result) {
-        if (barMagnifier && res.result.strategy && res.result.strategy.totalTrades > 0) {
-          const ltfMap: Record<string, string> = { "15m": "1m", "30m": "1m", "1h": "5m", "4h": "15m", "1d": "1h" };
-          const ltf = ltfMap[timeframe];
-          if (ltf) {
-            const subBars = await loadCandlesForScript(symbol, ltf, 600);
-            addConsoleLog(`[Bar Magnifier] Verified intra-bar paths using ${subBars.length} ${ltf} sub-candles.`);
-          }
+        if (barMagnifier && subBars && subBars.length > 0 && res.result.strategy && res.result.strategy.totalTrades > 0) {
+          addConsoleLog(`[Bar Magnifier] Evaluated intra-bar SL/TP sequence using ${subBars.length} sub-candles.`);
         }
         setResult(res.result);
         addConsoleLog(
@@ -420,12 +450,13 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       return;
     }
     setIsSaving(true);
+    const trimmedSrc = source.trim();
     const detectedKind =
-      language === "mersadscript" && /^\s*(?:strategy|استراتيجية)\b/im.test(source)
+      language === "mersadscript" && /^\s*(?:expert|خبير|strategy|استراتيجية)(?=\s|"|'|“|$)/im.test(trimmedSrc)
         ? "strategy"
-        : language === "mersadscript" && /^\s*(?:tool|اداة)\b/im.test(source)
+        : language === "mersadscript" && /^\s*(?:tool|أداة|اداة)(?=\s|"|'|“|$)/im.test(trimmedSrc)
           ? "tool"
-          : scriptKind;
+          : parsedHeaderInfo?.kind ?? scriptKind;
     try {
       if (editingScriptId) {
         const existingVer = myScripts.find((s) => s.id === editingScriptId)?.version ?? 1;
@@ -528,6 +559,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const handleAddToChart = () => {
     if (!result) return;
     onAddToChart?.({
+      ...(editingScriptId ? { scriptId: editingScriptId } : {}),
       title,
       overlay: isOverlay,
       result,
@@ -872,24 +904,24 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                     Studio ↗
                   </Link>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    const spec = `# MersadScript (Bilingual Reference for AI)\n\n- Header: indicator "Name" [overlay|pane] OR strategy "Name" overlay\n- Inputs: input len = 14 "Length" (2..200)\n- Functions: fn myFn(x, n) ... return res end\n- Cross-Symbol: other("BTCUSDT", "close")\n- Helpers: symbol(), symbol_has("BTC"), moon_phase(), sma/ema/wma/hma/rsi/atr/stdev/highest/lowest/change/roc/crossup/crossdown\n- Loops/Branch: if <cond> then ... end, while <cond> do ... break/continue ... end\n- Outputs: draw expr name "Label" color blue width 2, mark below "▲" color green, alert "msg", buy, sell, close_pos\n- Arabic aliases supported: مؤشر، استراتيجية، متغير، مدخل، ارسم، دالة، ارجع، شراء، بيع، اذا، طالما، نهاية.`;
-                    const blob = new Blob([spec], { type: "text/markdown" });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = "mersadscript-ai-spec.md";
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  }}
+                <a
+                  href="/mersadscript-ai-spec.md"
+                  download="mersadscript-ai-spec.md"
                   className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-muted hover:text-text flex items-center gap-1"
                   title={tx("تحميل ملف مواصفة اللغة للذكاء الاصطناعي", "Download AI Reference Spec")}
                 >
                   <Download className="w-3 h-3" />
                   <span className="hidden lg:inline">AI Spec</span>
-                </button>
+                </a>
+                <a
+                  href="/Mersadx-mersad-skill.zip"
+                  download="Mersadx-mersad-skill.zip"
+                  className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-muted hover:text-text flex items-center gap-1"
+                  title={tx("تحميل حزمة مهارة الذكاء الاصطناعي (.zip)", "Download Mersad AI Skill (.zip)")}
+                >
+                  <Download className="w-3 h-3 text-accent" />
+                  <span className="hidden xl:inline">Skill .zip</span>
+                </a>
                 <button
                   className="px-2.5 h-7 rounded border border-accent bg-accent text-white text-xs flex items-center gap-1 disabled:opacity-50 hover:bg-accent-hover transition-colors"
                   onClick={() => void handleRun()}
@@ -976,6 +1008,14 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                   defs={parsedInputDefs}
                   values={resolvedInputs}
                   onChange={(patch) => setInputOverrides((prev) => ({ ...prev, ...patch }))}
+                  onPickSinglePoint={(pointKey) => {
+                    add({
+                      title: tx("أضف للشارت أولاً لاختيار النقطة", "Add to chart first to pick anchor points"),
+                      description: pointKey,
+                      type: "info",
+                      duration: 2500,
+                    });
+                  }}
                   compact
                 />
               </div>

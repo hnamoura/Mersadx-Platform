@@ -96,10 +96,16 @@ export default function MarketClient({ symbol }: MarketClientProps) {
     retry: 1,
   });
 
+  const cryptoTicker = !delayed
+    ? tickers.find((t) => t.symbol === decodedSymbol)
+    : undefined;
+
   const singleQuoteQuery = useQuery({
-    queryKey: ["market-quote-single", decodedSymbol],
-    queryFn: () => fetchMarketQuoteSingle(decodedSymbol),
-    enabled: delayed && !quotesQuery.isLoading && !quotesQuery.data?.some((q) => q.symbol.toUpperCase() === decodedSymbol.toUpperCase()),
+    queryKey: ["market-quote-single", decodedSymbol, assetClass],
+    queryFn: () => fetchMarketQuoteSingle(decodedSymbol, assetClass === "crypto" ? "crypto" : undefined),
+    enabled: delayed
+      ? !quotesQuery.isLoading && !quotesQuery.data?.some((q) => q.symbol.toUpperCase() === decodedSymbol.toUpperCase())
+      : !cryptoTicker && !(cryptoLoading && tickers.length === 0),
     retry: 1,
   });
 
@@ -110,16 +116,14 @@ export default function MarketClient({ symbol }: MarketClientProps) {
     retry: 1,
   });
 
-  const cryptoTicker = !delayed
-    ? tickers.find((t) => t.symbol === decodedSymbol)
-    : undefined;
   const delayedQuote = delayed
     ? (quotesQuery.data?.find((q) => q.symbol.toUpperCase() === decodedSymbol.toUpperCase()) ?? singleQuoteQuery.data ?? undefined)
-    : undefined;
+    : (!cryptoTicker ? (singleQuoteQuery.data ?? undefined) : undefined);
 
   const isLoading = delayed
     ? quotesQuery.isLoading || (singleQuoteQuery.isLoading && !delayedQuote)
-    : cryptoLoading && tickers.length === 0;
+    : (!cryptoTicker && singleQuoteQuery.isLoading && !delayedQuote) ||
+      (cryptoLoading && tickers.length === 0 && !delayedQuote);
 
   if (isLoading) {
     return (

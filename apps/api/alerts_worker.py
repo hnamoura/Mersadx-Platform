@@ -88,9 +88,91 @@ def _compute_sma(closes: List[float], period: int) -> List[float]:
     return out
 
 
-async def fetch_symbol_candles(symbol: str, interval: str = "1h", limit: int = 120) -> List[Dict[str, Any]]:
+def _normalize_alert_symbol(raw: str) -> str:
+    clean = str(raw or "").split("#")[0].strip()
+    if not clean:
+        return ""
+    up = clean.upper()
+    if up.startswith("CG:"):
+        return "CG:" + clean[3:]
+    if up.startswith("GT:"):
+        return "GT:" + clean[3:]
+    return up
+
+
+def _compute_macd(
+    closes: List[float], fast: int = 12, slow: int = 26, signal: int = 9
+) -> Tuple[List[float], List[float], List[float]]:
+    if not closes:
+        return ([], [], [])
+    ema_f = _compute_ema(closes, max(1, fast))
+    ema_s = _compute_ema(closes, max(1, slow))
+    macd_line = [f - s for f, s in zip(ema_f, ema_s)]
+    sig_line = _compute_ema(macd_line, max(1, signal))
+    hist = [m - s for m, s in zip(macd_line, sig_line)]
+    return (macd_line, sig_line, hist)
+
+
+_INTERVAL_SECONDS_MAP: Dict[str, int] = {
+    "1m": 60,
+    "3m": 180,
+    "5m": 300,
+    "15m": 900,
+    "30m": 1800,
+    "1h": 3600,
+    "2h": 7200,
+    "4h": 14400,
+    "6h": 21600,
+    "8h": 28800,
+    "12h": 43200,
+    "1d": 86400,
+    "3d": 259200,
+    "1w": 604800,
+    "1M": 2592000,
+}
+
+
+def _is_alert_in_cooldown(
+    alert: Dict[str, Any],
+    candles: List[Dict[str, Any]],
+    tf: str,
+    now_dt: datetime,
+) -> bool:
+    last_raw = alert.get("last_triggered_at") or alert.get("triggered_at")
+    if not last_raw:
+        return False
+    try:
+        last_dt = datetime.fromisoformat(str(last_raw).replace("Z", "+00:00"))
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return False
+
+    conds = {str(alert.get("condition_type") or "")}
+    rules_cfg = alert.get("rules_json")
+    if isinstance(rules_cfg, dict) and isinstance(rules_cfg.get("rules"), list):
+        for r in rules_cfg["rules"][:4]:
+            if isinstance(r, dict) and r.get("condition_type"):
+                conds.add(str(r["condition_type"]))
+
+    if "indicator_cross" in conds or "script_alert" in conds:
+        if candles:
+            bar_ts = float(candles[-1].get("timestamp") or candles[-1].get("time") or 0.0)
+            bar_sec = bar_ts / 1000.0 if bar_ts > 1e12 else bar_ts
+            if bar_sec > 0 and last_dt.timestamp() >= bar_sec:
+                return True
+        return False
+
+    bar_seconds = _INTERVAL_SECONDS_MAP.get(tf, 3600)
+    cooldown_sec = max(300.0, bar_seconds / 4.0)
+    return (now_dt - last_dt).total_seconds() < cooldown_sec
+
+
+async def fetch_symbol_candles(symbol: str, interval: str = "1h", limit: int = 300) -> List[Dict[str, Any]]:
     """Fetch closed+latest OHLCV bars from unified keyless market feeds & index calculator."""
-    clean = symbol.split("#")[0].strip().upper()
+    clean = _normalize_alert_symbol(symbol)
+    if not clean:
+        return []
     try:
         payload = await fetch_ohlcv(clean, interval)
         bars = list(payload.get("candles") or [])
@@ -134,6 +216,8 @@ def evaluate_single_rule(
     script_source: Optional[str] = None,
     script_inputs: Optional[Dict[str, Any]] = None,
     drawing_points: Optional[List[Dict[str, Any]]] = None,
+    symbol: str = "BTCUSDT",
+    other_candles: Optional[Dict[str, List[Dict[str, Any]]]] = None,
 ) -> bool:
     """Evaluate a single alert condition over the latest closed/active candles."""
     if not candles:
@@ -191,12 +275,38 @@ def evaluate_single_rule(
             if len(closes) >= max(2, period):
                 ema = _compute_ema(closes, period)
                 return (prev_close < ema[-2] and close >= ema[-1]) or (prev_close > ema[-2] and close <= ema[-1])
+        elif "MACD" in ind_name:
+            fast_p = max(2, min(100, int(cfg.get("fast") or 12)))
+            slow_p = max(fast_p + 1, min(200, int(cfg.get("slow") or 26)))
+            sig_p = max(2, min(100, int(cfg.get("signal") or 9)))
+            if len(closes) >= max(2, slow_p):
+                macd_line, sig_line, _ = _compute_macd(closes, fast_p, slow_p, sig_p)
+                prev_m, cur_m = macd_line[-2], macd_line[-1]
+                prev_s, cur_s = sig_line[-2], sig_line[-1]
+                if target_val == 0:
+                    return (
+                        (prev_m < prev_s and cur_m >= cur_s)
+                        or (prev_m > prev_s and cur_m <= cur_s)
+                        or (prev_m < 0 <= cur_m)
+                        or (prev_m > 0 >= cur_m)
+                    )
+                return (prev_m < target_val <= cur_m) or (prev_m > target_val >= cur_m)
         return (prev_close < target_val <= close) or (prev_close > target_val >= close)
 
     if cond_type == "script_alert" and script_source:
-        res = execute_mersadscript(script_source, candles, script_inputs or {})
-        alerts = res.get("alerts") or []
-        return len(alerts) > 0
+        try:
+            res = execute_mersadscript(
+                script_source,
+                candles,
+                script_inputs or {},
+                timeout_ms=1500,
+                symbol=symbol,
+                other_candles=other_candles,
+            )
+            alerts = res.get("alerts") or []
+            return len(alerts) > 0
+        except Exception:
+            return False
 
     return False
 
@@ -207,6 +317,8 @@ def evaluate_alert_record(
     script_source: Optional[str] = None,
     script_inputs: Optional[Dict[str, Any]] = None,
     drawing_points: Optional[List[Dict[str, Any]]] = None,
+    symbol: str = "BTCUSDT",
+    other_candles: Optional[Dict[str, List[Dict[str, Any]]]] = None,
 ) -> bool:
     """Evaluate an alert (single condition OR up to 4 compound rules_json entries)."""
     rules_cfg = alert.get("rules_json")
@@ -220,6 +332,8 @@ def evaluate_alert_record(
                 script_source,
                 script_inputs,
                 drawing_points,
+                symbol=symbol,
+                other_candles=other_candles,
             )
             for r in rules_cfg["rules"][:4]
         ]
@@ -234,6 +348,8 @@ def evaluate_alert_record(
         script_source,
         script_inputs,
         drawing_points,
+        symbol=symbol,
+        other_candles=other_candles,
     )
 
 
@@ -320,13 +436,19 @@ def _extract_watchlist_symbols(raw_list: Any) -> List[str]:
         return out
     for entry in raw_list:
         if isinstance(entry, dict):
-            syms = entry.get("symbols") or []
+            if isinstance(entry.get("symbol"), str):
+                syms: List[Any] = [entry["symbol"]]
+            else:
+                syms = entry.get("items") or entry.get("symbols") or []
         elif isinstance(entry, str):
             syms = [entry]
         else:
             syms = []
         for sym in syms:
-            clean_s = str(sym).split("#")[0].strip().upper()
+            raw_sym = sym.get("symbol") if isinstance(sym, dict) else sym
+            if not isinstance(raw_sym, str):
+                continue
+            clean_s = _normalize_alert_symbol(raw_sym)
             if clean_s and not clean_s.startswith("---") and not clean_s.startswith("===") and clean_s not in out:
                 out.append(clean_s)
     return out
@@ -445,15 +567,17 @@ async def run_due_alerts_cycle(
     candle_cache: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     evaluated = 0
     triggered = 0
-    now_iso = datetime.now(timezone.utc).isoformat()
+    now_dt = datetime.now(timezone.utc)
+    now_iso = now_dt.isoformat()
 
     for a in alerts:
         uid = str(a.get("user_id") or "")
         tf = str(a.get("timeframe") or "1h")
+        base_sym = _normalize_alert_symbol(str(a.get("symbol") or "BTCUSDT")) or "BTCUSDT"
         targets = (
-            watchlist_map.get(uid, [str(a.get("symbol") or "BTCUSDT")])[:12]
+            (watchlist_map.get(uid) or [base_sym])[:12]
             if a.get("watchlist_wide")
-            else [str(a.get("symbol") or "BTCUSDT")]
+            else [base_sym]
         )
         scr = scripts_map.get(str(a.get("script_id") or ""))
         drw = drawings_map.get(str(a.get("drawing_id") or ""))
@@ -462,22 +586,57 @@ async def run_due_alerts_cycle(
             (a.get("indicator_config") or {}).get("inputs") if isinstance(a.get("indicator_config"), dict) else None
         )
 
+        # Preload any other(...) / رمز_آخر(...) cross-symbol candles once per script alert
+        other_candles_map: Optional[Dict[str, List[Dict[str, Any]]]] = None
+        if scr and scr.get("source_code"):
+            import re as _re
+            from script_runner import _normalize_other_sym
+
+            refs = list(
+                dict.fromkeys(
+                    _normalize_alert_symbol(s)
+                    for s in _re.findall(r"""(?:other|رمز_آخر)\(\s*["']([^"']+)["']""", str(scr.get("source_code") or ""))
+                    if _normalize_alert_symbol(s)
+                )
+            )[:4]
+            if refs:
+                other_candles_map = {}
+                for raw_ref in refs:
+                    resolved_ref = _normalize_other_sym(raw_ref)
+                    ref_key = (resolved_ref, tf)
+                    if ref_key not in candle_cache:
+                        candle_cache[ref_key] = await fetch_symbol_candles(resolved_ref, tf, limit=300)
+                    bars_ref = candle_cache[ref_key]
+                    if bars_ref:
+                        other_candles_map[raw_ref] = bars_ref
+                        other_candles_map[resolved_ref] = bars_ref
+                        other_candles_map[raw_ref.upper()] = bars_ref
+
         for sym in targets:
             evaluated += 1
             key = (sym, tf)
             if key not in candle_cache:
-                candle_cache[key] = await fetch_symbol_candles(sym, tf)
+                candle_cache[key] = await fetch_symbol_candles(sym, tf, limit=300)
             candles = candle_cache[key]
             if not candles:
                 continue
 
-            if not evaluate_alert_record(
-                a,
-                candles,
-                scr.get("source_code") if scr else None,
-                script_inputs,
-                drw_pts if isinstance(drw_pts, list) else None,
-            ):
+            if _is_alert_in_cooldown(a, candles, tf, now_dt):
+                continue
+
+            try:
+                is_hit = evaluate_alert_record(
+                    a,
+                    candles,
+                    scr.get("source_code") if scr else None,
+                    script_inputs,
+                    drw_pts if isinstance(drw_pts, list) else None,
+                    symbol=sym,
+                    other_candles=other_candles_map,
+                )
+            except Exception:
+                continue
+            if not is_hit:
                 continue
 
             triggered += 1
@@ -491,6 +650,7 @@ async def run_due_alerts_cycle(
             )
 
             channels: List[str] = []
+            configured_channels = 0
             last_err: Optional[str] = None
             retries = 0
             wh_status: Optional[int] = None
@@ -499,6 +659,7 @@ async def run_due_alerts_cycle(
             # 1. Hardened Webhook delivery
             wh_url = (a.get("webhook_url") or "").strip()
             if wh_url:
+                configured_channels += 1
                 res = await safe_webhook_fn(
                     wh_url,
                     {
@@ -520,6 +681,7 @@ async def run_due_alerts_cycle(
             # 2. Telegram delivery
             tg_chat = prof.get("telegram_chat_id")
             if tg_chat:
+                configured_channels += 1
                 ok_tg, tg_retries, tg_err = await deliver_with_backoff(
                     lambda cid=str(tg_chat): send_telegram_alert(cid, f"MersadX Alert · {sym}\n{msg}")
                 )
@@ -542,6 +704,7 @@ async def run_due_alerts_cycle(
                         to_email = ""
                     auth_email_cache[uid] = to_email or None
                 if to_email:
+                    configured_channels += 1
                     ok_em, em_retries, em_err = await deliver_with_backoff(
                         lambda addr=to_email: send_resend_email(addr, f"MersadX Alert · {sym}", msg)
                     )
@@ -554,6 +717,7 @@ async def run_due_alerts_cycle(
             # 4. VAPID Web Push delivery (when configured + profile subscription present)
             push_sub = prof.get("push_subscription_json")
             if isinstance(push_sub, dict) and push_sub.get("endpoint"):
+                configured_channels += 1
                 ok_wp, wp_retries, wp_err = await deliver_with_backoff(
                     lambda sub=push_sub: send_web_push_alert(sub, f"MersadX · {sym}", msg)
                 )
@@ -563,6 +727,12 @@ async def run_due_alerts_cycle(
                 elif wp_err and wp_err != "push_not_configured":
                     last_err = wp_err
 
+            delivery_status = (
+                "sent"
+                if (channels or configured_channels == 0)
+                else "failed"
+            )
+
             # Persist status update & delivery log
             async with httpx.AsyncClient(timeout=8.0) as client:
                 if not a.get("repeat"):
@@ -570,14 +740,21 @@ async def run_due_alerts_cycle(
                         f"{base_rest}/alerts",
                         headers=headers,
                         params={"id": f"eq.{a['id']}"},
-                        json={"status": "triggered", "last_triggered_at": now_iso},
+                        json={
+                            "status": "triggered",
+                            "last_triggered_at": now_iso,
+                            "triggered_at": now_iso,
+                        },
                     )
                 else:
                     await client.patch(
                         f"{base_rest}/alerts",
                         headers=headers,
                         params={"id": f"eq.{a['id']}"},
-                        json={"last_triggered_at": now_iso},
+                        json={
+                            "last_triggered_at": now_iso,
+                            "triggered_at": now_iso,
+                        },
                     )
                 await client.post(
                     f"{base_rest}/alert_logs",
@@ -590,7 +767,7 @@ async def run_due_alerts_cycle(
                         "message": msg,
                         "webhook_status": wh_status,
                         "delivery_channel": ",".join(channels) if channels else "in_app",
-                        "delivery_status": "sent" if (channels or not wh_url) else "failed",
+                        "delivery_status": delivery_status,
                         "delivery_error": last_err,
                         "retry_count": retries,
                         "triggered_at": now_iso,

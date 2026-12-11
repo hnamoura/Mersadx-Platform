@@ -469,6 +469,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const chartRef = React.useRef<any>(null);
   const disposeRef = React.useRef<(() => void) | null>(null);
   const [chartReadyTick, setChartReadyTick] = React.useState(0);
+  const [scriptEvalTick, setScriptEvalTick] = React.useState(0);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const allKlinesRef = React.useRef<Kline[]>([]);
   const loadKlinesRef = React.useRef<((endTime?: number) => Promise<Kline[]>) | null>(null);
@@ -981,6 +982,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               if (disposed) return;
               if (klines.length > 0) {
                 allKlinesRef.current = [...klines, ...allKlinesRef.current];
+                barsLoadSeqRef.current += 1;
+                setScriptEvalTick((t) => t + 1);
               }
               const formatted = toChartData(transformChartKlines(klines, chartTypeRef.current));
               callback(formatted, { forward: klines.length >= 500 });
@@ -1343,6 +1346,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             const older = await loadKlinesRef.current(timestamp ? timestamp - 1 : undefined);
             if (older.length > 0) {
               allKlinesRef.current = [...older, ...allKlinesRef.current];
+              barsLoadSeqRef.current += 1;
+              setScriptEvalTick((t) => t + 1);
             }
             const olderFmt = toChartData(transformChartKlines(older, chartType));
             callback(olderFmt, { forward: older.length >= 500 });
@@ -1836,7 +1841,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isPrimary, symbol, interval, theme, chartReadyTick, customScripts, updateCustomScriptResult, addToast, tx]);
+  }, [isPrimary, symbol, interval, theme, chartReadyTick, scriptEvalTick, customScripts, updateCustomScriptResult, addToast, tx]);
 
   // Sync Custom Scripts onto the chart (only on matching primary symbol pane)
   React.useEffect(() => {
@@ -2629,7 +2634,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         (() => {
           const panelCorners: Record<string, string> = {
             top_left: "top-12 start-3 items-start",
-            top_center: "top-12 left-1/2 -translate-x-1/2 items-center",
+            top_center: "top-16 left-1/2 -translate-x-1/2 items-center",
             top_right: "top-12 end-16 items-end",
             middle_left: "top-1/2 -translate-y-1/2 start-3 items-start",
             middle_center: "top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 items-center",
@@ -2659,9 +2664,67 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           const tableScripts = customScripts
             .filter((s) => s.visible && (s.result.tables?.length ?? 0) > 0)
             .slice(0, 2);
+          const bottomLeftPanels = groupedPanels.get("bottom_left") ?? [];
+          const otherCorners = Array.from(groupedPanels.entries()).filter(([w]) => w !== "bottom_left");
           const hudPanelCount =
             tableScripts.length +
             Array.from(groupedPanels.values()).reduce((acc, arr) => acc + arr.length, 0);
+
+          const renderHudPanel = (scrTitle: string, panel: ScriptPanelOutput, idx: number) => {
+            const maxCol = Math.max(
+              1,
+              ...panel.cells.map((c) => c.col + Math.max(1, c.cols ?? 1))
+            );
+            const frameStyle: React.CSSProperties | undefined = panel.frame
+              ? {
+                  borderColor: panel.frame.color || undefined,
+                  borderWidth: panel.frame.width ? `${panel.frame.width}px` : undefined,
+                }
+              : undefined;
+            return (
+              <div
+                key={`vp-${panel.where}-${panel.id}-${idx}`}
+                className="rounded-lg border border-border bg-surface/90 backdrop-blur px-2 py-1.5 shadow-lg overflow-hidden"
+                style={frameStyle}
+              >
+                <div
+                  className="grid gap-1 font-mono"
+                  style={{ gridTemplateColumns: `repeat(${maxCol}, minmax(0, auto))` }}
+                  title={scrTitle}
+                >
+                  {panel.cells.map((cell, cIdx) => {
+                    const alignCls =
+                      cell.align === "center"
+                        ? "text-center"
+                        : cell.align === "right"
+                          ? "text-end"
+                          : "text-start";
+                    const borderStyle: React.CSSProperties = {};
+                    if (panel.border && panel.border.width > 0) {
+                      borderStyle.border = `${panel.border.width}px solid ${panel.border.color || "rgba(148,163,184,0.35)"}`;
+                    }
+                    return (
+                      <div
+                        key={`${cell.row}-${cell.col}-${cIdx}`}
+                        className={`px-1.5 py-0.5 rounded-sm ${sizeClass(cell.size || panel.size)} ${
+                          cell.bold ? "font-bold" : ""
+                        } ${alignCls}`}
+                        style={{
+                          gridRow: `${cell.row + 1} / span ${Math.max(1, cell.rows ?? 1)}`,
+                          gridColumn: `${cell.col + 1} / span ${Math.max(1, cell.cols ?? 1)}`,
+                          color: cell.color || undefined,
+                          backgroundColor: cell.bg || undefined,
+                          ...borderStyle,
+                        }}
+                      >
+                        {cell.text}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          };
 
           return (
             <>
@@ -2676,12 +2739,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     : `${tx("اللوحات", "HUD")} (${hudPanelCount})`}
                 </button>
               )}
-              {tableScripts.length > 0 && (
+              {(tableScripts.length > 0 || bottomLeftPanels.length > 0) && (
                 <div
-                  className={`pointer-events-none absolute bottom-10 start-3 z-20 flex-col gap-1.5 ${
+                  className={`pointer-events-none absolute bottom-10 start-3 z-20 flex-col gap-1.5 items-start ${
                     mobileHudExpanded ? "flex" : "hidden sm:flex"
                   }`}
                 >
+                  {bottomLeftPanels.map(({ title: scrTitle, panel }, idx) =>
+                    renderHudPanel(scrTitle, panel, idx)
+                  )}
                   {tableScripts.map((scr) => (
                     <div
                       key={`tbl-${scr.id}`}
@@ -2702,68 +2768,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   ))}
                 </div>
               )}
-              {Array.from(groupedPanels.entries()).map(([where, items]) => (
+              {otherCorners.map(([where, items]) => (
                 <div
                   key={`hud-corner-${where}`}
                   className={`pointer-events-none absolute z-20 flex-col gap-1.5 ${panelCorners[where]} ${
                     mobileHudExpanded ? "flex" : "hidden sm:flex"
                   }`}
                 >
-                  {items.map(({ title: scrTitle, panel }, idx) => {
-                    const maxCol = Math.max(
-                      1,
-                      ...panel.cells.map((c) => c.col + Math.max(1, c.cols ?? 1))
-                    );
-                    const frameStyle: React.CSSProperties | undefined = panel.frame
-                      ? {
-                          borderColor: panel.frame.color || undefined,
-                          borderWidth: panel.frame.width ? `${panel.frame.width}px` : undefined,
-                        }
-                      : undefined;
-                    return (
-                      <div
-                        key={`vp-${panel.id}-${idx}`}
-                        className="rounded-lg border border-border bg-surface/90 backdrop-blur px-2 py-1.5 shadow-lg overflow-hidden"
-                        style={frameStyle}
-                      >
-                        <div
-                          className="grid gap-1 font-mono"
-                          style={{ gridTemplateColumns: `repeat(${maxCol}, minmax(0, auto))` }}
-                          title={scrTitle}
-                        >
-                          {panel.cells.map((cell, cIdx) => {
-                            const alignCls =
-                              cell.align === "center"
-                                ? "text-center"
-                                : cell.align === "right"
-                                  ? "text-end"
-                                  : "text-start";
-                            const borderStyle: React.CSSProperties = {};
-                            if (panel.border && panel.border.width > 0) {
-                              borderStyle.border = `${panel.border.width}px solid ${panel.border.color || "rgba(148,163,184,0.35)"}`;
-                            }
-                            return (
-                              <div
-                                key={`${cell.row}-${cell.col}-${cIdx}`}
-                                className={`px-1.5 py-0.5 rounded-sm ${sizeClass(cell.size || panel.size)} ${
-                                  cell.bold ? "font-bold" : ""
-                                } ${alignCls}`}
-                                style={{
-                                  gridRow: `${cell.row + 1} / span ${Math.max(1, cell.rows ?? 1)}`,
-                                  gridColumn: `${cell.col + 1} / span ${Math.max(1, cell.cols ?? 1)}`,
-                                  color: cell.color || undefined,
-                                  backgroundColor: cell.bg || undefined,
-                                  ...borderStyle,
-                                }}
-                              >
-                                {cell.text}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {items.map(({ title: scrTitle, panel }, idx) => renderHudPanel(scrTitle, panel, idx))}
                 </div>
               ))}
             </>

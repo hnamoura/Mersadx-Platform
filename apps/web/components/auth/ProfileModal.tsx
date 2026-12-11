@@ -53,6 +53,7 @@ export function ProfileModal({
   const [timezoneVal, setTimezoneVal] = React.useState<TimeZoneOption>("UTC");
   const [defaultChartType, setDefaultChartType] = React.useState<ChartType>("candles");
   const [telegramChatId, setTelegramChatId] = React.useState("");
+  const [notificationEmail, setNotificationEmail] = React.useState("");
   const [pushSubscribed, setPushSubscribed] = React.useState(false);
   const [pushBusy, setPushBusy] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -68,6 +69,7 @@ export function ProfileModal({
     setUsername(profile.username || "");
     setBio(profile.bio || "");
     setTelegramChatId(profile.telegram_chat_id || "");
+    setNotificationEmail(profile.notification_email || "");
     setPushSubscribed(Boolean(profile.push_subscription_json && (profile.push_subscription_json as any).endpoint));
     setTimezoneVal((profile.timezone as TimeZoneOption) || "UTC");
     setDefaultChartType((profile.default_chart_type as ChartType) || "candles");
@@ -122,6 +124,7 @@ export function ProfileModal({
         timezone: timezoneVal,
         default_chart_type: defaultChartType,
         telegram_chat_id: telegramChatId.trim() || null,
+        notification_email: notificationEmail.trim() || null,
         updated_at: new Date().toISOString(),
       };
       const { data, error } = await sb
@@ -361,6 +364,20 @@ export function ProfileModal({
                 onChange={(e) => setTelegramChatId(e.target.value)}
                 placeholder="e.g. 123456789"
                 className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text font-mono outline-none focus:border-accent"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="flex items-center justify-between text-muted mb-1">
+                <span>{tx("بريد إشعارات التنبيهات 24/7", "24/7 Alerts Notification Email")}</span>
+                <span className="text-[10px] text-muted">{tx("اختياري — بديل لبريد الحساب", "Optional override")}</span>
+              </label>
+              <input
+                type="email"
+                dir="ltr"
+                value={notificationEmail}
+                onChange={(e) => setNotificationEmail(e.target.value)}
+                placeholder="alerts@example.com"
+                className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text outline-none focus:border-accent"
               />
             </div>
             <div className="sm:col-span-2 flex items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3 py-2">

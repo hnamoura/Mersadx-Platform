@@ -7,6 +7,7 @@ export interface ScriptEngineOptions {
   inputs: Record<string, number | string | boolean>;
   symbol?: string;
   otherCandles?: Record<string, Candle[]>;
+  subCandles?: Candle[];
   theme?: "dark" | "light";
 }
 
@@ -83,6 +84,13 @@ abstract class BaseWorkerEngine {
         const p = this.pending.get(id);
         if (!p) return;
         this.pending.delete(id);
+        this.worker?.terminate();
+        this.worker = null;
+        for (const [otherId, otherP] of this.pending.entries()) {
+          clearTimeout(otherP.timer);
+          this.pending.delete(otherId);
+          otherP.resolve({ ok: false, error: "Script worker reset after timeout", evalTimeMs: WORKER_TIMEOUT_MS });
+        }
         resolve({ ok: false, error: "Script worker timed out", evalTimeMs: WORKER_TIMEOUT_MS });
       }, WORKER_TIMEOUT_MS);
       this.pending.set(id, { resolve, timer });
@@ -93,6 +101,7 @@ abstract class BaseWorkerEngine {
         inputs: opts.inputs,
         symbol: opts.symbol,
         otherCandles: opts.otherCandles,
+        subCandles: opts.subCandles,
         theme: opts.theme,
       });
     });

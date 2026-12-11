@@ -6,6 +6,7 @@ access uses the server-side Supabase service role key to bypass RLS; it is never
 exposed to the browser.
 """
 
+import asyncio
 import re
 import uuid
 from datetime import datetime, timezone
@@ -47,7 +48,7 @@ def _is_uuid(value: str) -> bool:
 
 # ── Dependency: require authenticated admin ─────────────────────────────────
 async def require_admin(authorization: Optional[str] = Header(None)) -> Dict[str, Any]:
-    token = verify_supabase_jwt(authorization)
+    token = await asyncio.to_thread(verify_supabase_jwt, authorization)
     user_id = token.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token")
@@ -91,9 +92,10 @@ def _parse_total(resp: httpx.Response) -> Optional[int]:
 async def _admin_get(
     path: str, params: Optional[Dict[str, Any]] = None, prefer: Optional[str] = None
 ):
+    base = SUPABASE_URL.rstrip("/")
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.get(
-            f"{SUPABASE_URL}/rest/v1/{path}", params=params, headers=_admin_headers(prefer)
+            f"{base}/rest/v1/{path}", params=params, headers=_admin_headers(prefer)
         )
     if resp.status_code != 200:
         raise HTTPException(status_code=502, detail=f"Supabase error ({resp.status_code})")
@@ -105,9 +107,10 @@ async def _admin_get(
 
 
 async def _admin_patch(path: str, payload: Dict[str, Any]):
+    base = SUPABASE_URL.rstrip("/")
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.patch(
-            f"{SUPABASE_URL}/rest/v1/{path}",
+            f"{base}/rest/v1/{path}",
             json=payload,
             headers=_admin_headers("return=representation"),
         )
@@ -116,9 +119,10 @@ async def _admin_patch(path: str, payload: Dict[str, Any]):
 
 
 async def _admin_delete(path: str):
+    base = SUPABASE_URL.rstrip("/")
     async with httpx.AsyncClient(timeout=15.0) as client:
         resp = await client.delete(
-            f"{SUPABASE_URL}/rest/v1/{path}", headers=_admin_headers("return=minimal")
+            f"{base}/rest/v1/{path}", headers=_admin_headers("return=minimal")
         )
     if resp.status_code not in (200, 204):
         raise HTTPException(status_code=502, detail=f"Supabase error ({resp.status_code})")

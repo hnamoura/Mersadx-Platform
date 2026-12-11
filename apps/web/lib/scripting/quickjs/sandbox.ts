@@ -5,6 +5,7 @@ import type { QuickJSContext, QuickJSHandle, QuickJSSyncVariant, QuickJSWASMModu
 import { newQuickJSWASMModuleFromVariant, newVariant, shouldInterruptAfterDeadline } from "quickjs-emscripten";
 import { QuickJSFFI } from "@jitl/quickjs-wasmfile-release-sync/ffi";
 import QuickJSRaw from "@jitl/quickjs-wasmfile-release-sync/emscripten-module";
+import { normalizeOtherScriptSymbol } from "../other-aliases";
 
 export type QuickJSCandle = {
   time: number;
@@ -49,7 +50,9 @@ export type QuickJSSandboxOutput = {
     color: string;
     width: number;
     style?: "solid" | "dashed" | "histogram";
+    drawStyle?: "line" | "columns" | "dots" | "area" | "steps";
     values: (number | null)[];
+    colors?: (string | null)[];
   }>;
   markers: Array<{
     time: number;
@@ -63,6 +66,12 @@ export type QuickJSSandboxOutput = {
     price: number;
     message: string;
   }>;
+  levels?: Array<{ value: number; name?: string; color: string; dashed: boolean }>;
+  drawings?: Array<Record<string, any>>;
+  panels?: Array<Record<string, any>>;
+  paintBars?: Array<{ bar: number; time: number; color: string }>;
+  tables?: Array<{ name: string; value: string; color: string }>;
+  info?: Record<string, string>;
   logs?: string[];
   strategy?: {
     trades: Array<{
@@ -377,16 +386,25 @@ function createStaticVariant(): QuickJSSyncVariant {
   };
   const isNodeRuntime =
     typeof process === "object" && Boolean((process as { versions?: { node?: string } })?.versions?.node);
-  if (
-    !isNodeRuntime &&
-    typeof self !== "undefined" &&
-    typeof self.location?.origin === "string" &&
-    self.location.origin !== "null" &&
-    self.location.origin.startsWith("http")
-  ) {
-    return newVariant(baseVariant, {
-      wasmLocation: `${self.location.origin}/wasm/quickjs-emscripten.wasm`,
-    });
+  if (!isNodeRuntime && typeof self !== "undefined") {
+    let workerOrigin =
+      typeof self.location?.origin === "string" &&
+      self.location.origin !== "null" &&
+      self.location.origin.startsWith("http")
+        ? self.location.origin
+        : "";
+    if (!workerOrigin && typeof self.location?.href === "string" && self.location.href.startsWith("blob:http")) {
+      try {
+        workerOrigin = new URL(self.location.href.slice(5)).origin;
+      } catch {
+        workerOrigin = "";
+      }
+    }
+    if (workerOrigin) {
+      return newVariant(baseVariant, {
+        wasmLocation: `${workerOrigin}/wasm/quickjs-emscripten.wasm`,
+      });
+    }
   }
   return baseVariant;
 }
@@ -413,14 +431,22 @@ export function injectCtx(
   context: QuickJSContext,
   candles: QuickJSCtx["candles"],
   inputs: Record<string, number | string | boolean>,
-  options?: { symbol?: string; otherCandles?: Record<string, QuickJSCandle[]>; logs?: string[] }
+  options?: {
+    symbol?: string;
+    otherCandles?: Record<string, QuickJSCandle[]>;
+    logs?: string[];
+    theme?: "dark" | "light";
+  }
 ): QuickJSHandle {
   const ctx = context.newObject();
 
   setPropAndDispose(context, ctx, "symbol", context.newString(options?.symbol ?? "BTCUSDT"));
+  setPropAndDispose(context, ctx, "theme", context.newString(options?.theme ?? "dark"));
 
+  const maxArrLen = Math.max(candles.length * 4, 25000);
   const readNullableSeries = (handle: QuickJSHandle): (number | null)[] => {
-    const len = handle ? (context.getLength(handle) ?? 0) : 0;
+    const rawLen = handle ? (context.getLength(handle) ?? 0) : 0;
+    const len = Math.min(Math.max(0, rawLen), maxArrLen);
     const out: (number | null)[] = [];
     for (let i = 0; i < len; i++) {
       const v = context.getProp(handle, i);
@@ -481,10 +507,19 @@ export function injectCtx(
     context,
     ctx,
     "other",
-    context.newFunction("other", (symH: QuickJSHandle, fieldH?: QuickJSHandle) => {
-      const sym = String(symH ? context.dump(symH) : "").toUpperCase();
-      const field = (fieldH ? String(context.dump(fieldH)) : "close") as "open" | "high" | "low" | "close" | "volume";
-      const srcRaw = options?.otherCandles?.[sym];
+    context.newFunction("other", (symH: QuickJSHandle, fieldH?: QuickJSHandle, backH?: QuickJSHandle) => {
+      const rawSym = String(symH ? context.dump(symH) : "").trim();
+      const upperSym = rawSym.toUpperCase();
+      const normSym = normalizeOtherScriptSymbol(rawSym);
+      const fieldRaw = (fieldH ? String(context.dump(fieldH)) : "close").toLowerCase();
+      const field = (["open", "high", "low", "close", "volume"].includes(fieldRaw)
+        ? fieldRaw
+        : "close") as "open" | "high" | "low" | "close" | "volume";
+      const back = backH && context.typeof(backH) === "number" ? Math.max(0, Math.trunc(context.getNumber(backH))) : 0;
+      const srcRaw =
+        options?.otherCandles?.[normSym] ??
+        options?.otherCandles?.[upperSym] ??
+        options?.otherCandles?.[rawSym];
       const src = srcRaw && srcRaw.length > 0 ? [...srcRaw].sort((a, b) => a.time - b.time) : null;
       const arr = context.newArray();
       for (let i = 0; i < candles.length; i++) {
@@ -502,7 +537,8 @@ export function injectCtx(
               hi = mid - 1;
             }
           }
-          if (best >= 0) m = src[best];
+          const matchedIdx = best - back;
+          if (best >= 0 && matchedIdx >= 0) m = src[matchedIdx];
         }
         const val = m ? m[field] ?? m.close : null;
         if (val === null || val === undefined || !Number.isFinite(val)) {
@@ -546,10 +582,14 @@ export function injectCtx(
   // ctx.ta — pure TA helper functions (QuickJS passes variadic args)
   const taObj = context.newObject();
 
-  const wrapSeriesTA = (fn: (values: (number | null)[], len: number) => (number | null)[]) =>
+  const wrapSeriesTA = (
+    fn: (values: (number | null)[], len: number) => (number | null)[],
+    defaultLen = 14
+  ) =>
     context.newFunction("ta_fn", (valuesHandle: QuickJSHandle, lenHandle: QuickJSHandle) => {
       const values = readNullableSeries(valuesHandle);
-      const n = lenHandle && context.typeof(lenHandle) === "number" ? context.getNumber(lenHandle) : 14;
+      const rawN = lenHandle && context.typeof(lenHandle) === "number" ? context.getNumber(lenHandle) : defaultLen;
+      const n = Number.isFinite(rawN) ? Math.max(1, Math.min(5000, Math.round(rawN))) : defaultLen;
       const result = fn(values, n);
       const arr = context.newArray();
       for (let i = 0; i < result.length; i++) {
@@ -591,9 +631,9 @@ export function injectCtx(
 
   const wrapCrossTA = (fn: (a: (number | null)[] | number, b: (number | null)[] | number) => boolean[]) =>
     context.newFunction("ta_cross", (aH: QuickJSHandle, bH: QuickJSHandle) => {
-      const aLen = aH && context.typeof(aH) !== "number" ? (context.getLength(aH) ?? candles.length) : candles.length;
-      const bLen = bH && context.typeof(bH) !== "number" ? (context.getLength(bH) ?? candles.length) : candles.length;
-      const maxLen = Math.max(aLen, bLen);
+      const aLen = aH && context.typeof(aH) !== "number" ? Math.min(context.getLength(aH) ?? candles.length, maxArrLen) : candles.length;
+      const bLen = bH && context.typeof(bH) !== "number" ? Math.min(context.getLength(bH) ?? candles.length, maxArrLen) : candles.length;
+      const maxLen = Math.min(Math.max(aLen, bLen), maxArrLen);
       const a = readSeriesOrScalar(aH, maxLen);
       const b = readSeriesOrScalar(bH, maxLen);
       const res = fn(a, b);
@@ -608,24 +648,34 @@ export function injectCtx(
     fn: (candles: Array<{ high: number; low: number; close: number }>, len: number) => (number | null)[]
   ) =>
     context.newFunction("ta_fn", (candlesHandle: QuickJSHandle, lenHandle: QuickJSHandle) => {
-      const len = candlesHandle ? (context.getLength(candlesHandle) ?? 0) : 0;
+      const rawLen = candlesHandle ? (context.getLength(candlesHandle) ?? 0) : 0;
+      const len = Math.min(Math.max(0, rawLen), maxArrLen);
       const cs: Array<{ high: number; low: number; close: number }> = [];
       for (let i = 0; i < len; i++) {
         const c = context.getProp(candlesHandle, i);
+        if (!c || context.typeof(c) !== "object") {
+          c?.dispose();
+          cs.push({ high: 0, low: 0, close: 0 });
+          continue;
+        }
         const hiH = context.getProp(c, "high");
         const loH = context.getProp(c, "low");
         const clH = context.getProp(c, "close");
+        const hV = context.typeof(hiH) === "number" ? context.getNumber(hiH) : 0;
+        const lV = context.typeof(loH) === "number" ? context.getNumber(loH) : 0;
+        const cV = context.typeof(clH) === "number" ? context.getNumber(clH) : 0;
         cs.push({
-          high: context.getNumber(hiH),
-          low: context.getNumber(loH),
-          close: context.getNumber(clH),
+          high: Number.isFinite(hV) ? hV : 0,
+          low: Number.isFinite(lV) ? lV : 0,
+          close: Number.isFinite(cV) ? cV : 0,
         });
         hiH.dispose();
         loH.dispose();
         clH.dispose();
         c.dispose();
       }
-      const n = lenHandle ? context.getNumber(lenHandle) : 14;
+      const rawN = lenHandle && context.typeof(lenHandle) === "number" ? context.getNumber(lenHandle) : 14;
+      const n = Number.isFinite(rawN) ? Math.max(1, Math.min(500, Math.round(rawN))) : 14;
       const result = fn(cs, n);
       const arr = context.newArray();
       for (let i = 0; i < result.length; i++) {
@@ -639,17 +689,17 @@ export function injectCtx(
       return arr;
     });
 
-  setPropAndDispose(context, taObj, "ema", wrapSeriesTA(TA_HELPERS.ema));
-  setPropAndDispose(context, taObj, "sma", wrapSeriesTA(TA_HELPERS.sma));
-  setPropAndDispose(context, taObj, "wma", wrapSeriesTA(TA_HELPERS.wma));
-  setPropAndDispose(context, taObj, "hma", wrapSeriesTA(TA_HELPERS.hma));
-  setPropAndDispose(context, taObj, "rsi", wrapSeriesTA(TA_HELPERS.rsi));
+  setPropAndDispose(context, taObj, "ema", wrapSeriesTA(TA_HELPERS.ema, 14));
+  setPropAndDispose(context, taObj, "sma", wrapSeriesTA(TA_HELPERS.sma, 14));
+  setPropAndDispose(context, taObj, "wma", wrapSeriesTA(TA_HELPERS.wma, 14));
+  setPropAndDispose(context, taObj, "hma", wrapSeriesTA(TA_HELPERS.hma, 9));
+  setPropAndDispose(context, taObj, "rsi", wrapSeriesTA(TA_HELPERS.rsi, 14));
   setPropAndDispose(context, taObj, "atr", wrapAtr(TA_HELPERS.atr));
-  setPropAndDispose(context, taObj, "stdev", wrapSeriesTA(TA_HELPERS.stdev));
-  setPropAndDispose(context, taObj, "change", wrapSeriesTA(TA_HELPERS.change));
-  setPropAndDispose(context, taObj, "roc", wrapSeriesTA(TA_HELPERS.roc));
-  setPropAndDispose(context, taObj, "highest", wrapSeriesTA(TA_HELPERS.highest));
-  setPropAndDispose(context, taObj, "lowest", wrapSeriesTA(TA_HELPERS.lowest));
+  setPropAndDispose(context, taObj, "stdev", wrapSeriesTA(TA_HELPERS.stdev, 20));
+  setPropAndDispose(context, taObj, "change", wrapSeriesTA(TA_HELPERS.change, 1));
+  setPropAndDispose(context, taObj, "roc", wrapSeriesTA(TA_HELPERS.roc, 9));
+  setPropAndDispose(context, taObj, "highest", wrapSeriesTA(TA_HELPERS.highest, 14));
+  setPropAndDispose(context, taObj, "lowest", wrapSeriesTA(TA_HELPERS.lowest, 14));
   setPropAndDispose(context, taObj, "crossup", wrapCrossTA(TA_HELPERS.crossup));
   setPropAndDispose(context, taObj, "crossdown", wrapCrossTA(TA_HELPERS.crossdown));
   const toArgScalarOrSeries = (handle?: QuickJSHandle): (number | null)[] | number | null => {
@@ -715,7 +765,7 @@ export async function runQuickJSSandbox(
   source: string,
   candles: QuickJSCtx["candles"],
   inputs: Record<string, number | string | boolean> = {},
-  options?: { symbol?: string; otherCandles?: Record<string, QuickJSCandle[]> }
+  options?: { symbol?: string; otherCandles?: Record<string, QuickJSCandle[]>; theme?: "dark" | "light" }
 ): Promise<QuickJSSandboxOutput> {
   const qjs = await ensureQuickJSModule();
 
@@ -764,20 +814,32 @@ export async function runQuickJSSandbox(
         color: String(s.color ?? "#3b82f6"),
         width: Number(s.width ?? 2),
         ...(s.style === "solid" || s.style === "dashed" || s.style === "histogram" ? { style: s.style } : {}),
+        ...(s.drawStyle === "line" || s.drawStyle === "columns" || s.drawStyle === "dots" || s.drawStyle === "area" || s.drawStyle === "steps"
+          ? { drawStyle: s.drawStyle }
+          : {}),
         values: Array.isArray(s.values) ? s.values : [],
+        ...(Array.isArray(s.colors) ? { colors: s.colors } : {}),
       })),
       markers: Array.isArray(jsResult.markers) ? jsResult.markers : [],
       alerts: Array.isArray(jsResult.alerts) ? jsResult.alerts : [],
+      ...(Array.isArray(jsResult.levels) ? { levels: jsResult.levels } : {}),
+      ...(Array.isArray(jsResult.drawings) ? { drawings: jsResult.drawings } : {}),
+      ...(Array.isArray(jsResult.panels) ? { panels: jsResult.panels } : {}),
+      ...(Array.isArray(jsResult.paintBars) ? { paintBars: jsResult.paintBars } : {}),
+      ...(Array.isArray(jsResult.tables) ? { tables: jsResult.tables } : {}),
+      ...(jsResult.info && typeof jsResult.info === "object" ? { info: jsResult.info } : {}),
       ...(logs.length > 0 ? { logs } : {}),
       ...(jsResult.strategy ? { strategy: jsResult.strategy } : {}),
     };
   } catch (err: any) {
+    const rawMsg = String(err?.message || "");
+    const lowerMsg = rawMsg.toLowerCase();
     const msg =
-      err?.message?.includes("interrupted") || err?.name === "InternalError"
-        ? `Script exceeded ${LIMITS.deadlineMs}ms execution limit`
-        : err?.message?.includes("memory") || err?.message?.includes("stack")
-          ? "Script exceeded resource limits"
-          : err?.message || String(err);
+      lowerMsg.includes("memory") || lowerMsg.includes("stack") || lowerMsg.includes("out of memory")
+        ? "Script exceeded resource limits"
+        : lowerMsg.includes("interrupted") || err?.name === "InternalError"
+          ? `Script exceeded ${LIMITS.deadlineMs}ms execution limit`
+          : rawMsg || String(err);
     throw new Error(msg);
   } finally {
     if (resultHandle) {

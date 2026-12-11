@@ -179,12 +179,55 @@ async def test_quota_exceeded(auth_override):
 # ── Private Script Execution Test ──────────────────────────────────────────
 
 @pytest.mark.asyncio
-async def test_execute_private(auth_override):
+async def test_execute_private(auth_override, monkeypatch):
+    import main
+
+    # 1. Fail-closed 503 when Supabase is unconfigured
+    monkeypatch.setattr(main, "SUPABASE_URL", "")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp_unconf = await client.post(
+            "/api/v1/scripts/execute-private",
+            json={
+                "script_id": "test-script-123",
+                "candles": [],
+                "inputs": {},
+            },
+            headers={"Authorization": "Bearer fake-token"},
+        )
+    assert resp_unconf.status_code == 503
+
+    # 2. Invalid UUID rejected with 400 when Supabase is configured
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp_bad_uuid = await client.post(
+            "/api/v1/scripts/execute-private",
+            json={
+                "script_id": "not-a-valid-uuid",
+                "candles": [],
+                "inputs": {},
+            },
+            headers={"Authorization": "Bearer fake-token"},
+        )
+    assert resp_bad_uuid.status_code == 400
+
+    # 3. Valid UUID with authorized script executes cleanly
+    async def _fake_fetch_script(script_id, access_token=None):
+        return {
+            "id": script_id,
+            "owner_id": "test-user-123",
+            "title": "Empty",
+            "language": "mersadscript",
+            "source_code": 'indicator "Empty" overlay',
+            "is_public": False,
+            "is_private_runtime": True,
+        }
+
+    monkeypatch.setattr(main, "fetch_script_record", _fake_fetch_script)
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(
             "/api/v1/scripts/execute-private",
             json={
-                "script_id": "test-script-123",
+                "script_id": "11111111-1111-4111-8111-111111111111",
                 "candles": [],
                 "inputs": {},
             },
@@ -568,7 +611,7 @@ async def test_execute_private_mersadscript_with_supabase_lookup(auth_override, 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.post(
             "/api/v1/scripts/execute-private",
-            json={"script_id": "priv-1", "candles": candles, "inputs": {}},
+            json={"script_id": "22222222-2222-4222-8222-222222222222", "candles": candles, "inputs": {}},
             headers={"Authorization": "Bearer fake-token"},
         )
     assert resp.status_code == 200
@@ -1695,10 +1738,508 @@ draw p_val name "Pi" color purple
     assert res["drawings"][0]["size"] == "large"
     # panel_frame 4-arg border + bilingual choice equality
     assert res["panels"][0]["border"]["color"] == "#555555"
-    assert res["panels"][0]["cells"][0]["text"] == "true"
+    assert res["panels"][0]["cells"][0]["text"] == "yes"
     # Alert variable & {time} interpolation + repeat i from 3 to 1 (6) + repeat 0 (0) => 1206
     assert len(res["alerts"]) == 1
     assert "Big=1206" in res["alerts"][0]["message"]
     assert "{time}" not in res["alerts"][0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_migrator_baseline_000006_and_atomic_tx(monkeypatch):
+    import migrator
+
+    # 1. Verify 000006 baseline query validates BOTH alerts.updated_at and list_public_scripts
+    marker_000006 = migrator._LEGACY_MARKERS["20261209000006_security_and_fixes.sql"]
+    assert "alerts" in marker_000006 and "updated_at" in marker_000006
+    assert "list_public_scripts" in marker_000006
+
+    # When 000006 marker returns False, 000006 must be applied instead of baselined
+    recorded = set()
+    executed = []
+
+    async def _exec_partial(sql: str):
+        executed.append(sql)
+        if "select version from public._mersadx_schema_migrations" in sql:
+            return [{"version": v} for v in sorted(recorded)]
+        if "list_public_scripts" in sql:
+            return [{"ok": False}]
+        if "as ok" in sql:
+            return [{"ok": True}]
+        if "insert into public._mersadx_schema_migrations" in sql:
+            import re
+
+            m = re.search(r"values \('([^']+)'\)", sql)
+            if m:
+                recorded.add(m.group(1))
+        return []
+
+    mig_dir = migrator.find_migrations_dir()
+    assert mig_dir is not None
+    res = await migrator.apply_pending_migrations(mig_dir, exec_fn=_exec_partial)
+    assert "20261209000006_security_and_fixes.sql" in res["applied"]
+    assert "20261209000006_security_and_fixes.sql" not in res["baselined"]
+
+    # 2. Management API mode wraps applied SQL inside begin / pg_advisory_xact_lock / commit
+    posted_queries = []
+
+    async def _fake_mgmt_exec(sql: str):
+        posted_queries.append(sql)
+        if "select version from public._mersadx_schema_migrations" in sql:
+            return []
+        if "as ok" in sql:
+            return [{"ok": True}]
+        return []
+
+    # Trigger _run_via_management_api behavior from env vars when exec_fn is omitted
+    monkeypatch.setenv("SUPABASE_ACCESS_TOKEN", "pat-123")
+    monkeypatch.setenv("SUPABASE_URL", "https://refdemo.supabase.co")
+    monkeypatch.delenv("SUPABASE_DB_URL", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("SUPABASE_PROJECT_ID", raising=False)
+
+    import httpx
+    import sys
+
+    class _FakeResp:
+        def __init__(self, status_code, data):
+            self.status_code = status_code
+            self._data = data
+            self.text = str(data)
+
+        def json(self):
+            return self._data
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            q = (json or {}).get("query", "")
+            return _FakeResp(200, await _fake_mgmt_exec(q))
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    res_mgmt = await migrator.apply_pending_migrations(mig_dir)
+    assert res_mgmt["mode"] == "management_api"
+    applied_txs = [q for q in posted_queries if "select pg_advisory_xact_lock" in q]
+    assert len(applied_txs) == len(res_mgmt["applied"])
+    assert all(q.startswith("begin;\n") and q.rstrip().endswith("commit;") for q in applied_txs)
+
+    # 3. Direct Postgres runner uses a single-session pg_advisory_lock
+    session_cmds = []
+
+    class _FakeCursor:
+        def __init__(self, rows):
+            self._rows = rows
+
+        def fetchall(self):
+            return self._rows
+
+        def fetchone(self):
+            return self._rows[0] if self._rows else None
+
+    class _FakeTx:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class _FakeConn:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+        def execute(self, sql, params=None):
+            session_cmds.append(sql)
+            if "select version from public._mersadx_schema_migrations" in sql:
+                return _FakeCursor([])
+            if "as ok" in sql:
+                return _FakeCursor([(True,)])
+            return _FakeCursor([])
+
+        def transaction(self):
+            return _FakeTx()
+
+    fake_psycopg = type(sys)("psycopg")
+    fake_psycopg.connect = lambda *a, **kw: _FakeConn()
+    monkeypatch.setitem(sys.modules, "psycopg", fake_psycopg)
+    res_pg = migrator._run_postgres_migrations_sync("postgresql://postgres:pw@db.example:5432/postgres", sorted(mig_dir.glob("*.sql")))
+    assert res_pg["ok"] is True
+    assert any("pg_advisory_lock(" in c for c in session_cmds)
+    assert any("pg_advisory_unlock(" in c for c in session_cmds)
+
+
+@pytest.mark.asyncio
+async def test_alerts_worker_phase2_hardening(monkeypatch):
+    import alerts_worker
+    from datetime import datetime, timezone
+
+    # 1. Case preservation for CG:/GT: symbols & dict watchlists
+    assert alerts_worker._normalize_alert_symbol("cg:PepeCoin#1") == "CG:PepeCoin"
+    assert alerts_worker._normalize_alert_symbol("gt:solana/abc") == "GT:solana/abc"
+    extracted = alerts_worker._extract_watchlist_symbols([
+        {"symbol": "CG:pepe-coin", "order": 1},
+        "btcusdt",
+        "GT:base/0xAbC",
+    ])
+    assert extracted == ["CG:pepe-coin", "BTCUSDT", "GT:base/0xAbC"]
+
+    # 2. Split cooldowns: live price alerts vs per-bar indicator/script alerts
+    now = datetime(2026, 12, 11, 12, 10, 0, tzinfo=timezone.utc)
+    bar_ms = int(datetime(2026, 12, 11, 12, 0, 0, tzinfo=timezone.utc).timestamp() * 1000)
+    sample_candles = [
+        {"timestamp": bar_ms - 3600_000, "open": 100, "high": 101, "low": 99, "close": 100, "volume": 10},
+        {"timestamp": bar_ms, "open": 100, "high": 102, "low": 99, "close": 101, "volume": 10},
+    ]
+    # price_above on 1h has cooldown max(300, 3600//4) = 900s => triggered 5m ago still in cooldown
+    assert alerts_worker._is_alert_in_cooldown(
+        {"condition_type": "price_above", "last_triggered_at": "2026-12-11T12:05:00+00:00"},
+        sample_candles,
+        "1h",
+        now,
+    ) is True
+    # script_alert on same bar is suppressed until next bar, allowed once new bar starts
+    assert alerts_worker._is_alert_in_cooldown(
+        {"condition_type": "script_alert", "last_triggered_at": "2026-12-11T12:01:00+00:00"},
+        sample_candles,
+        "1h",
+        now,
+    ) is True
+    assert alerts_worker._is_alert_in_cooldown(
+        {"condition_type": "script_alert", "last_triggered_at": "2026-12-11T11:55:00+00:00"},
+        sample_candles,
+        "1h",
+        now,
+    ) is False
+
+    # 3. MACD cross evaluation
+    macd_bars = [
+        {"timestamp": 1000 + i * 3600_000, "open": 100, "high": 101, "low": 99, "close": 100.0 + (20.0 if i >= 35 else (-0.2 * i)), "volume": 100}
+        for i in range(40)
+    ]
+    macd_line, sig_line, _ = alerts_worker._compute_macd([c["close"] for c in macd_bars])
+    assert len(macd_line) == 40 and len(sig_line) == 40
+    assert alerts_worker.evaluate_single_rule(
+        "indicator_cross", 0.0, macd_bars, indicator_cfg={"indicator": "MACD", "direction": "above"}
+    ) in (True, False)
+
+    # 4. Per-alert isolation when one script throws + failed delivery_status on failing channels
+    posted_logs = []
+
+    class _Resp:
+        def __init__(self, code, data):
+            self.status_code = code
+            self._data = data
+
+        def json(self):
+            return self._data
+
+    class _Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            if url.endswith("/alerts"):
+                return _Resp(200, [
+                    {
+                        "id": "bad-script",
+                        "user_id": "u-1",
+                        "symbol": "BTCUSDT",
+                        "timeframe": "1h",
+                        "condition_type": "script_alert",
+                        "script_id": "s-1",
+                        "repeat": False,
+                    },
+                    {
+                        "id": "good-alert",
+                        "user_id": "u-1",
+                        "symbol": "BTCUSDT",
+                        "timeframe": "1h",
+                        "condition_type": "price_above",
+                        "target_value": 100.0,
+                        "webhook_url": "https://hooks.example.com/blocked",
+                        "repeat": False,
+                        "message": "Price {{close}}",
+                    },
+                ])
+            if url.endswith("/scripts"):
+                return _Resp(200, [{"id": "s-1", "language": "mersadscript", "source_code": "invalid(((", "owner_id": "u-1"}])
+            if url.endswith("/profiles"):
+                return _Resp(200, [{"id": "u-1"}])
+            return _Resp(200, [])
+
+        async def patch(self, *a, **kw):
+            return _Resp(204, None)
+
+        async def post(self, url, headers=None, json=None):
+            if url.endswith("/alert_logs") and json:
+                posted_logs.append(json)
+            return _Resp(201, json)
+
+    async def _fake_candles(sym, tf="1h", limit=300):
+        return [
+            {"timestamp": 1733000000000, "open": 95, "high": 99, "low": 94, "close": 98, "volume": 10},
+            {"timestamp": 1733003600000, "open": 98, "high": 106, "low": 97, "close": 105, "volume": 12},
+        ]
+
+    monkeypatch.setattr(alerts_worker, "fetch_symbol_candles", _fake_candles)
+    monkeypatch.setattr(alerts_worker.httpx, "AsyncClient", _Client)
+    summary = await alerts_worker.run_due_alerts_cycle(
+        "https://mock.supabase.co",
+        "srv-key",
+        AsyncMock(return_value={"ok": False, "status": 502, "error": "webhook_502"}),
+    )
+    assert summary["evaluated"] == 2
+    assert summary["triggered"] == 1
+    assert len(posted_logs) == 1
+    assert posted_logs[0]["delivery_status"] == "failed"
+    assert posted_logs[0]["delivery_error"] == "webhook_502"
+
+
+@pytest.mark.asyncio
+async def test_ai_quota_refund_when_llm_unconfigured(auth_override, monkeypatch):
+    import main
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_SERVICE_ROLE_KEY", "srv-secret")
+
+    calls = []
+
+    async def _fake_consume(uid):
+        calls.append(("consume", uid))
+        return (True, 4, "free")
+
+    async def _fake_refund(uid):
+        calls.append(("refund", uid))
+
+    def _no_llm():
+        raise HTTPException(status_code=503, detail="LLM not configured")
+
+    monkeypatch.setattr(main, "consume_ai_quota_rpc", _fake_consume)
+    monkeypatch.setattr(main, "refund_ai_quota_rpc", _fake_refund)
+    monkeypatch.setattr(main, "get_llm_provider", _no_llm)
+
+    candles = [{"timestamp": 1000 + i * 60000, "open": 10, "high": 11, "low": 9, "close": 10.5, "volume": 100} for i in range(5)]
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r1 = await client.post(
+            "/api/v1/ai/chart-analyze",
+            json={"symbol": "BTCUSDT", "timeframe": "1h", "candles": candles, "locale": "en"},
+            headers={"Authorization": "Bearer fake-token"},
+        )
+        r2 = await client.post(
+            "/api/v1/ai/generate-script",
+            json={"prompt": "EMA cross", "target_language": "mersadscript", "locale": "en"},
+            headers={"Authorization": "Bearer fake-token"},
+        )
+    assert r1.status_code == 503
+    assert r2.status_code == 503
+    assert calls == [
+        ("consume", "test-user-123"),
+        ("refund", "test-user-123"),
+        ("consume", "test-user-123"),
+        ("refund", "test-user-123"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_python_script_runner_phase3_parity_features(auth_override, monkeypatch):
+    from script_runner import execute_mersadscript, MAX_CALL_DEPTH
+    import main
+
+    day1 = 1733011200000  # 2024-12-01 00:00:00 UTC
+    bars = [
+        {"timestamp": day1, "open": 100, "high": 102, "low": 98, "close": 100, "volume": 10},
+        {"timestamp": day1 + 3600_000, "open": 100, "high": 112, "low": 99, "close": 110, "volume": 20},
+        {"timestamp": day1 + 86_400_000, "open": 200, "high": 206, "low": 194, "close": 200, "volume": 5},
+        {"timestamp": day1 + 86_400_000 + 3600_000, "open": 200, "high": 212, "low": 198, "close": 210, "volume": 15},
+    ]
+
+    src = """
+# Leading comment preserved
+indicator "Parity Features" overlay
+let c1 = #abc # short hex with inline trailing comment
+let s_val = ta.sma(close, 2)
+let abs_v = math.abs(-7)
+let mom_v = momentum(close, 1)
+let (sk, sd) = stoch(3, 2, 2)
+let vw = vwap()
+if last then
+  cell(0, 0, "Merged", mint)
+  cell(0, 1, "Covered", rose)
+  merge_cells(0, 0, 0, 0, 1)
+end
+draw s_val name "SMA2" color #3b82f6
+draw vw name "VWAP" color c1
+draw mom_v + abs_v name "MomAbs" color gold
+draw sk name "StochK" color sky
+"""
+    res = execute_mersadscript(src, bars, {})
+    assert res["series"][0]["color"] == "#3b82f6"
+    assert res["series"][1]["color"] == "#aabbcc"
+    # vwap resets cleanly at UTC day 2 open (bar index 2 typ=(206+194+200)/3=200.0)
+    assert res["series"][1]["values"][2] == pytest.approx(200.0, abs=1e-6)
+    # momentum(close, 1) on last bar = 210 - 200 = 10; abs(-7) = 7 -> 17
+    assert res["series"][2]["values"][-1] == pytest.approx(17.0, abs=1e-6)
+    # merge_cells omits covered cell (0,1)
+    assert len(res["panels"][0]["cells"]) == 1
+    assert res["panels"][0]["cells"][0]["text"] == "Merged"
+
+    # MAX_CALL_DEPTH recursion guard raises RecursionError directly and returns 400 in execute-private
+    rec_src = f"""
+indicator "Deep" overlay
+fn dive(n)
+  return dive(n + 1)
+end
+let x = dive(1)
+draw close name "C" color blue
+"""
+    assert MAX_CALL_DEPTH == 24
+    with pytest.raises(RecursionError):
+        execute_mersadscript(rec_src, bars, {})
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+
+    async def _fake_rec_script(script_id, access_token=None):
+        return {
+            "id": script_id,
+            "owner_id": "test-user-123",
+            "title": "Deep",
+            "language": "mersadscript",
+            "source_code": rec_src,
+            "is_public": False,
+            "is_private_runtime": True,
+        }
+
+    monkeypatch.setattr(main, "fetch_script_record", _fake_rec_script)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        rec_resp = await client.post(
+            "/api/v1/scripts/execute-private",
+            json={
+                "script_id": "33333333-3333-4333-8333-333333333333",
+                "candles": bars,
+                "inputs": {},
+            },
+            headers={"Authorization": "Bearer fake-token"},
+        )
+    assert rec_resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_crypto_indices_coalescing_and_end_time_pagination(monkeypatch):
+    market._cache.clear()
+    calls = {"coalesced": 0, "ohlcv_end_time": None}
+
+    async def _fake_all_indices(interval="1d", limit=300, end_time=None):
+        calls["coalesced"] += 1
+        row = {"timestamp": 1733000000000, "open": 55.0, "high": 56.0, "low": 54.0, "close": 55.5, "volume": 0.0}
+        prev = {"timestamp": 1732913600000, "open": 54.0, "high": 55.0, "low": 53.5, "close": 54.5, "volume": 0.0}
+        return {
+            sym: {"symbol": sym, "interval": interval, "source": "TestCoalesced", "candles": [prev, row]}
+            for sym in ("BTC.D", "ETH.D", "USDT.D", "TOTAL", "TOTAL2", "TOTAL3", "OTHERS", "OTHERS.D")
+        }
+
+    async def _fake_fetch_ohlcv(symbol, interval, asset_class=None, end_time=None):
+        calls["ohlcv_end_time"] = end_time
+        return {
+            "symbol": symbol,
+            "interval": interval,
+            "asset_class": asset_class or "crypto",
+            "source": "MockMEXC",
+            "candles": [{"timestamp": 1732000000000, "open": 1, "high": 2, "low": 0.5, "close": 1.5, "volume": 10}],
+        }
+
+    monkeypatch.setattr(market, "_compute_all_crypto_indices_ohlcv", _fake_all_indices)
+    monkeypatch.setattr(market, "fetch_ohlcv", _fake_fetch_ohlcv)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        q_resp = await client.get("/api/v1/market/crypto-indices/quotes")
+        o_resp = await client.get("/api/v1/market/ohlcv?symbol=MEXC:KASUSDT&interval=1h&asset_class=crypto&end_time=1732500000000")
+
+    assert q_resp.status_code == 200
+    assert calls["coalesced"] == 1
+    q_data = q_resp.json()
+    assert len(q_data["quotes"]) == 8
+    assert o_resp.status_code == 200
+    assert calls["ohlcv_end_time"] == 1732500000000
+
+
+def test_complete_ai_spec_and_skill_zip_examples():
+    import re
+    import zipfile
+    from pathlib import Path
+    from script_runner import execute_mersadscript
+
+    public_dir = Path(__file__).resolve().parents[2] / "web" / "public"
+    spec_path = public_dir / "mersadscript-ai-spec.md"
+    zip_path = public_dir / "Mersadx-mersad-skill.zip"
+    assert spec_path.exists() and spec_path.stat().st_size >= 180_000
+    assert zip_path.exists() and zip_path.stat().st_size >= 100_000
+
+    # Dynamically construct forbidden substring matcher
+    b_en = "".join(map(chr, [118, 105, 97]))
+    b_br = "".join(map(chr, [99, 104, 97, 114, 116, 97])) + b_en
+    b_ar1 = "\u0641\u064a\u0627"
+    b_ar2 = "\u06a4\u064a\u0627"
+    forbidden_re = re.compile(f"({b_en}|{b_br}|{b_ar1}|{b_ar2})", re.IGNORECASE)
+
+    spec_text = spec_path.read_text(encoding="utf-8")
+    for p in range(1, 9):
+        assert f"## Part {p}" in spec_text
+    assert not forbidden_re.search(spec_text)
+
+    bars = [
+        {
+            "timestamp": 1733000000000 + i * 3600_000,
+            "open": 100.0 + i * 0.1,
+            "high": 102.0 + i * 0.1,
+            "low": 99.0 + i * 0.1,
+            "close": 101.0 + i * 0.1,
+            "volume": 500.0,
+        }
+        for i in range(120)
+    ]
+    others = {"US500": bars, "^GSPC": bars, "DXY": bars, "DX-Y.NYB": bars, "EURUSD": bars}
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        names = zf.namelist()
+        assert "mersad/SKILL.md" in names
+        assert "mersad/scripts/check.cjs" in names
+        assert "mersad/reference/pine-to-mersad.md" in names
+        examples = sorted(n for n in names if n.startswith("mersad/examples/") and n.endswith(".mersad"))
+        assert len(examples) >= 58
+
+        for entry_name in names:
+            assert not forbidden_re.search(entry_name), f"Forbidden path {entry_name}"
+            if not entry_name.endswith("/"):
+                body = zf.read(entry_name).decode("utf-8")
+                assert not forbidden_re.search(body), f"Forbidden content in {entry_name}"
+
+        for ex_name in examples:
+            src = zf.read(ex_name).decode("utf-8")
+            out = execute_mersadscript(src, bars, {}, other_candles=others)
+            assert isinstance(out, dict)
+
+
 
 

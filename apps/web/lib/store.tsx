@@ -1920,10 +1920,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   }
                 : undefined,
             watchlistWide: Boolean(row.watchlist_wide),
-            customMessage:
-              typeof row.message === "string" && row.message.includes("{{")
-                ? row.message
-                : undefined,
+            customMessage: (() => {
+              if (typeof row.message !== "string") return undefined;
+              const trimmed = row.message.trim();
+              if (!trimmed) return undefined;
+              const mappedCond = conditionFromDb(
+                String(row.condition_type || "price_above"),
+                row.message
+              );
+              const autoDefault = conditionToDb(mappedCond, Boolean(row.repeat)).message;
+              return trimmed !== autoDefault ? trimmed : undefined;
+            })(),
             active: row.status === "active",
             triggered: row.status === "triggered",
             createdAt: new Date(row.created_at).getTime(),
@@ -2411,11 +2418,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       customScripts,
       addCustomScriptToChart: (script) => {
         const id = `script-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const trimmedSrc = (script.source ?? "").trim();
         const inferredKind =
           script.scriptKind ??
-          (script.source && /^(tool|أداة|اداة)\b/im.test(script.source.trim())
+          (/^(?:tool|أداة|اداة)(?=\s|"|'|“|$)/im.test(trimmedSrc)
             ? "tool"
-            : script.source && /^(expert|خبير|strategy|استراتيجية)\b/im.test(script.source.trim())
+            : /^(?:expert|خبير|strategy|استراتيجية)(?=\s|"|'|“|$)/im.test(trimmedSrc)
               ? "strategy"
               : "indicator");
         const nextOverlay = inferredKind === "tool" ? true : script.overlay;
@@ -3160,14 +3168,28 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         );
         const supabase = getSupabaseClient();
         if (supabase && profile) {
+          const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
           const patch: Record<string, any> = {};
           if (partial.symbol !== undefined) patch.symbol = partial.symbol;
           if (partial.value !== undefined) patch.target_value = partial.value;
           if (partial.timeframe !== undefined) patch.timeframe = partial.timeframe;
           if (partial.webhookUrl !== undefined) patch.webhook_url = partial.webhookUrl.trim() || null;
-          if (partial.scriptId !== undefined) patch.script_id = partial.scriptId || null;
-          if (partial.drawingId !== undefined) patch.drawing_id = partial.drawingId || null;
-          if (partial.indicatorConfig !== undefined) patch.indicator_config = partial.indicatorConfig || null;
+          if (partial.drawingId !== undefined) {
+            patch.drawing_id = partial.drawingId && UUID_RE.test(partial.drawingId) ? partial.drawingId : null;
+          }
+          if (partial.indicatorConfig !== undefined) {
+            patch.indicator_config = partial.indicatorConfig || null;
+          }
+          if (partial.scriptId !== undefined) {
+            const dbSid = partial.scriptId && UUID_RE.test(partial.scriptId) ? partial.scriptId : null;
+            patch.script_id = dbSid;
+            if (partial.scriptId && !dbSid) {
+              patch.indicator_config = {
+                ...(patch.indicator_config ?? existing?.indicatorConfig ?? {}),
+                localScriptId: partial.scriptId,
+              };
+            }
+          }
           if (partial.watchlistWide !== undefined) patch.watchlist_wide = Boolean(partial.watchlistWide);
           if (partial.rulesJson !== undefined) {
             patch.rules_json = partial.rulesJson?.rules?.length
@@ -3182,16 +3204,24 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 }
               : null;
           }
-          if (partial.customMessage !== undefined) {
-            patch.message = partial.customMessage.trim() || conditionToDb(partial.condition ?? existing?.condition ?? "priceAbove", Boolean(partial.repeat ?? existing?.repeat)).message;
-          }
+          const resolvedCustom =
+            partial.customMessage !== undefined
+              ? partial.customMessage.trim()
+              : existing?.customMessage?.trim() ?? "";
           if (partial.condition !== undefined || partial.repeat !== undefined) {
             const cond = partial.condition ?? existing?.condition ?? "priceAbove";
             const rep = partial.repeat ?? Boolean(existing?.repeat);
             const mapped = conditionToDb(cond, rep);
             patch.condition_type = mapped.condition_type;
             patch.repeat = mapped.repeat;
-            patch.message = mapped.message;
+            patch.message = resolvedCustom || mapped.message;
+          } else if (partial.customMessage !== undefined) {
+            patch.message =
+              resolvedCustom ||
+              conditionToDb(
+                existing?.condition ?? "priceAbove",
+                Boolean(existing?.repeat)
+              ).message;
           }
           if (partial.active !== undefined || partial.triggered !== undefined || shouldResetTrigger) {
             patch.status = nextStatus;
@@ -3336,9 +3366,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               changed = true;
               const supabase = getSupabaseClient();
               if (supabase && profile) {
+                const nowIso = new Date().toISOString();
                 void supabase
                   .from("alerts")
-                  .update({ status: "triggered", triggered_at: new Date().toISOString() })
+                  .update(
+                    a.repeat
+                      ? { triggered_at: nowIso, last_triggered_at: nowIso }
+                      : { status: "triggered", triggered_at: nowIso, last_triggered_at: nowIso }
+                  )
                   .eq("id", a.id)
                   .eq("user_id", profile.id);
               }

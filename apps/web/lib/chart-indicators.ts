@@ -1751,6 +1751,8 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             size: s.width || 2,
           }),
         }));
+      } else {
+        indicator.figures = [];
       }
       const timeIndexMap =
         Array.isArray(tsList) && tsList.length > 0
@@ -1821,8 +1823,12 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       ctx.rect(bounding.left, bounding.top, bounding.width, bounding.height);
       ctx.clip();
 
-      // 1. Paint bars highlight (wick + candle body)
-      if (ext?.paintBars?.length) {
+      // 1. Paint bars highlight (only on main price pane + candle/OHLC modes)
+      const isPricePane = (indicator as any).paneId === "candle_pane" || !indicator.paneId || indicator.paneId === "candle_pane";
+      const candleStyleType = String((chart.getStyles?.() as any)?.candle?.type ?? "candle_solid");
+      const canPaintCandleBars =
+        isPricePane && candleStyleType !== "area" && candleStyleType !== "line";
+      if (canPaintCandleBars && ext?.paintBars?.length) {
         const paintByTs = new Map<number, string>(ext.paintBars.map((p) => [p.time, p.color]));
         const w = Math.max(2, Math.min(18, barStep * 0.72));
         for (let i = from; i <= to; i++) {

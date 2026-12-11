@@ -94,6 +94,7 @@ export interface ForStmt {
   varName: string;
   startExpr: Expr;
   endExpr: Expr;
+  stepExpr?: Expr;
   countOnly?: boolean;
   body: Statement[];
 }
@@ -208,7 +209,12 @@ export interface ExprLiteral {
 
 export type Expr = ExprBinary | ExprUnary | ExprTernary | ExprIndex | ExprCall | ExprIdent | ExprLiteral;
 
-const COLOR_HEX_RE = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
+const COLOR_HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const NAMED_COLOR_INPUTS = new Set([
+  "blue", "white", "ink", "gray", "sky", "gold", "sand", "rose", "mint", "violet",
+  "red", "green", "yellow", "orange", "purple", "cyan", "pink", "teal", "amber", "black",
+  "أزرق", "سماوي", "أخضر", "أحمر", "ذهبي", "بنفسجي", "رمادي", "أبيض", "وردي", "برتقالي",
+]);
 const DATE_STR_RE = /^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2})?$/;
 const GROUP_WORDS = new Set(["group", "قسم"]);
 const OPTION_WORDS = new Set(["options", "اختيارات"]);
@@ -262,6 +268,8 @@ export class Parser {
   private pos = 0;
   private callSeq = 0;
   private choices = new Map<string, string[]>();
+
+  private parsedInputs: InputDef[] = [];
 
   constructor(tokens: Token[]) {
     this.tokens = tokens;
@@ -332,7 +340,7 @@ export class Parser {
       overlay = false;
     }
 
-    const inputs: InputDef[] = [];
+    this.parsedInputs = [];
     const options: Record<string, number | boolean | string> = {};
     const info: InfoMeta = {};
     const statements: Statement[] = [];
@@ -340,7 +348,7 @@ export class Parser {
     this.skipNl();
     while (!this.check("EOF")) {
       if (this.match("INPUT")) {
-        inputs.push(this.parseInput());
+        this.parsedInputs.push(this.parseInput());
       } else if (this.match("OPTION")) {
         const name = String(this.consume("IDENT", "Expected option name after 'option'").value);
         this.match("EQ");
@@ -361,7 +369,7 @@ export class Parser {
       this.skipNl();
     }
 
-    return { title, kind, overlay, inputs, options, info, statements };
+    return { title, kind, overlay, inputs: this.parsedInputs, options, info, statements };
   }
 
   private parseStatement(insideBlock = false): Statement {
@@ -467,15 +475,147 @@ export class Parser {
     this.error("Expected literal value");
   }
 
-  private parseInput(): InputDef {
-    const keyTok = this.consume("IDENT", "Expected input variable name");
-    const key = keyTok.value as string;
-    this.consume("EQ", "Expected '=' after input name");
+  private sanitizeInputKey(raw: string, fallbackPrefix: string): string {
+    const cleaned = raw
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_\u0600-\u06ff]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    return cleaned || `${fallbackPrefix}_${this.parsedInputs.length + 1}`;
+  }
 
+  private parseInput(explicitKey?: string): InputDef {
+    let key = explicitKey ?? "";
     let defaultValue: number | string | boolean = 0;
     let kind: InputKind = "number";
+    let label = "";
+    let min: number | undefined;
+    let max: number | undefined;
+    let options: string[] | undefined;
+    let group: string | undefined;
     let pointPrice: number | undefined;
     let textChoiceDefault: string | undefined;
+
+    // 1) Color input syntax: `input color "Color" = sky` / `let col = input color "Color" = sky` / `input col color "Color" = sky`
+    const isLeadingColor = this.match("COLOR");
+    let colorAfterKey = false;
+    if (!isLeadingColor && !explicitKey && this.check("IDENT")) {
+      const nxt = this.tokens[this.pos + 1];
+      const nxt2 = this.tokens[this.pos + 2];
+      if (
+        nxt &&
+        (nxt.type === "EQ" ||
+          nxt.type === "LPAREN" ||
+          nxt.type === "COLOR" ||
+          (nxt.type === "STRING" && nxt2?.type === "LPAREN"))
+      ) {
+        key = String(this.advance().value);
+        colorAfterKey = this.match("COLOR");
+      }
+    }
+
+    if (isLeadingColor && !explicitKey && this.check("IDENT") && this.tokens[this.pos + 1]?.type === "EQ") {
+      key = String(this.advance().value);
+    }
+
+    if (isLeadingColor || colorAfterKey) {
+      kind = "color";
+      defaultValue = "#3b82f6";
+      if (this.check("STRING")) {
+        const sVal = String(this.advance().value);
+        if (COLOR_HEX_RE.test(sVal)) defaultValue = sVal.toLowerCase();
+        else label = sVal;
+      }
+      if (this.match("EQ")) {
+        if (this.check("STRING") || this.check("IDENT")) {
+          defaultValue = String(this.advance().value);
+        } else {
+          defaultValue = this.readStaticLiteral();
+        }
+      } else if (this.check("IDENT") && NAMED_COLOR_INPUTS.has(String(this.peek().value).toLowerCase())) {
+        defaultValue = String(this.advance().value);
+      }
+      if (!label && this.check("STRING")) {
+        label = String(this.advance().value);
+      }
+      while (this.check("IDENT") && GROUP_WORDS.has(String(this.peek().value))) {
+        this.advance();
+        group = String(this.consume("STRING", "Expected section name in quotes").value);
+      }
+      key = key || this.sanitizeInputKey(label, "color");
+      return {
+        key,
+        label: label || key,
+        default: defaultValue,
+        kind,
+        ...(group ? { group } : {}),
+      };
+    }
+
+    // 2) Tuple-choice input syntax: `let m = input ("EMA","SMA") = "EMA"` / `input m ("EMA","SMA") = "EMA"` / `input ("EMA","SMA") = "EMA"`
+    if (this.check("STRING") && this.tokens[this.pos + 1]?.type === "LPAREN") {
+      label = String(this.advance().value);
+    }
+    if (this.match("LPAREN")) {
+      kind = "options";
+      const opts: string[] = [];
+      if (!this.check("RPAREN")) {
+        do {
+          if (this.check("STRING") || this.check("IDENT") || this.check("NUMBER")) {
+            opts.push(String(this.advance().value));
+          } else {
+            this.error("Expected option choice inside input (...)");
+          }
+        } while (this.match("COMMA"));
+      }
+      this.consume("RPAREN", "Expected ')' after input options");
+      options = opts;
+      min = 0;
+      max = Math.max(0, options.length - 1);
+      defaultValue = 0;
+      if (this.match("EQ")) {
+        if (this.check("STRING") || this.check("IDENT")) {
+          textChoiceDefault = String(this.advance().value);
+        } else if (this.check("NUMBER")) {
+          defaultValue = this.advance().value as number;
+        } else {
+          defaultValue = this.readStaticLiteral();
+        }
+      }
+      if (this.check("STRING")) {
+        label = String(this.advance().value);
+      }
+      while (this.check("IDENT") && GROUP_WORDS.has(String(this.peek().value))) {
+        this.advance();
+        group = String(this.consume("STRING", "Expected section name in quotes").value);
+      }
+      key = key || this.sanitizeInputKey(label, "choice");
+      this.choices.set(key, options);
+      if (textChoiceDefault !== undefined) {
+        const idx = choiceIndex(options, textChoiceDefault);
+        if (idx < 0) this.error(`Choice "${textChoiceDefault}" not found in options for ${key}`);
+        defaultValue = idx;
+      }
+      return {
+        key,
+        label: label || key,
+        default: defaultValue,
+        min,
+        max,
+        kind,
+        options,
+        ...(group ? { group } : {}),
+      };
+    }
+
+    // 3) Standard `input name = default ...` (or inline `let name = input default ...`)
+    if (!key) {
+      const keyTok = this.consume("IDENT", "Expected input variable name");
+      key = keyTok.value as string;
+      this.consume("EQ", "Expected '=' after input name");
+    } else if (!explicitKey) {
+      this.consume("EQ", "Expected '=' after input name");
+    }
 
     if (this.check("IDENT") && SYMBOL_WORDS.has(String(this.peek().value))) {
       this.advance();
@@ -522,17 +662,19 @@ export class Parser {
         kind = "bool";
         defaultValue = false;
       } else {
+        const sDef = String(defTok.value);
+        if (NAMED_COLOR_INPUTS.has(sDef.toLowerCase())) {
+          kind = "color";
+        }
         defaultValue = defTok.value;
       }
     }
 
-    let label = key;
+    label = key;
     if (this.check("STRING")) {
       label = String(this.advance().value);
     }
 
-    let min: number | undefined;
-    let max: number | undefined;
     if ((kind as InputKind) === "number" || (kind as InputKind) === "options") {
       if (this.match("LPAREN")) {
         if (this.check("NUMBER") || this.check("MINUS")) min = this.readSignedNumber();
@@ -546,8 +688,6 @@ export class Parser {
       }
     }
 
-    let options: string[] | undefined;
-    let group: string | undefined;
     while (this.check("IDENT") || this.check("OPTION")) {
       const w = String(this.peek().value);
       if (GROUP_WORDS.has(w)) {
@@ -683,7 +823,12 @@ export class Parser {
       ) {
         inlineBody.push(this.parseStatement(true));
       }
-      if (this.match("NL") || this.check("EOF")) {
+      if (this.match("NL")) {
+        this.skipNl();
+        if (!this.check("ELIF") && !this.check("ELSE")) {
+          return { kind: "if", condition, body: inlineBody };
+        }
+      } else if (this.check("EOF")) {
         return { kind: "if", condition, body: inlineBody };
       }
       let elseBody: Statement[] | undefined;
@@ -732,6 +877,14 @@ export class Parser {
     const startExpr = this.parseExpression();
     this.consume("TO", "Expected 'to' in for loop");
     const endExpr = this.parseExpression();
+    let stepExpr: Expr | undefined;
+    if (
+      this.check("IDENT") &&
+      ["step", "خطوة", "بخطوة"].includes(String(this.peek().value).toLowerCase())
+    ) {
+      this.advance();
+      stepExpr = this.parseExpression();
+    }
     this.match("DO", "THEN");
     this.skipNl();
     const body: Statement[] = [];
@@ -740,7 +893,7 @@ export class Parser {
       this.skipNl();
     }
     this.consume("END", "Expected 'end' to close for block");
-    return { kind: "for", varName, startExpr, endExpr, body };
+    return { kind: "for", varName, startExpr, endExpr, ...(stepExpr ? { stepExpr } : {}), body };
   }
 
   private parseRepeat(): ForStmt {
@@ -804,6 +957,16 @@ export class Parser {
       names.push(this.consume("IDENT", "Expected variable name after 'let'").value as string);
     }
     this.consume("EQ", "Expected '=' after variable name(s)");
+    if (names.length === 1 && this.match("INPUT")) {
+      const inp = this.parseInput(names[0]);
+      this.parsedInputs.push(inp);
+      return {
+        kind: "let",
+        name: "__expr_tmp",
+        names: ["__expr_tmp"],
+        value: { kind: "literal", value: null },
+      };
+    }
     const value = this.parseExpression();
     return { kind: "let", name: names[0], names, value };
   }

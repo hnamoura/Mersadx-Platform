@@ -9,6 +9,7 @@ import { ProfileModal } from "@/components/auth/ProfileModal";
 import { Sun, Moon, Lock, User, Menu, X } from "lucide-react";
 
 const NAV_ITEMS = [
+  { href: "/intro", ar: "الجولة", en: "Intro" },
   { href: "/markets", ar: "الأسواق", en: "Markets" },
   { href: "/screener", ar: "الفرص", en: "Screener" },
   { href: "/heatmap", ar: "الحرارة", en: "Heatmap" },

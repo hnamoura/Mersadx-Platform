@@ -494,7 +494,25 @@ export default function StorePage() {
                   const entryP = Number(predEntry);
                   const stopP = Number(predStop);
                   const targetP = Number(predTarget);
-                  if (!predSym.trim() || !Number.isFinite(entryP) || entryP <= 0) return;
+                  if (
+                    !predSym.trim() ||
+                    !Number.isFinite(entryP) ||
+                    entryP <= 0 ||
+                    !Number.isFinite(stopP) ||
+                    stopP <= 0 ||
+                    !Number.isFinite(targetP) ||
+                    targetP <= 0
+                  ) {
+                    addToast({
+                      title: tx("بيانات غير صالحة", "Invalid Prediction"),
+                      description: tx(
+                        "يرجى إدخال رمز وسعر دخول ووقف وهدف أكبر من صفر.",
+                        "Please enter a symbol and positive entry, stop, and target prices."
+                      ),
+                      type: "warning",
+                    });
+                    return;
+                  }
                   const row = {
                     id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `pred-${Date.now()}`,
                     user_id: profile.id,
@@ -507,11 +525,19 @@ export default function StorePage() {
                     target_price: targetP,
                     status: "open",
                   };
-                  setPredictions((prev) => [row, ...prev]);
                   const sb = getSupabaseClient();
                   if (sb) {
-                    await sb.from("analyst_predictions").insert(row);
+                    const { error } = await sb.from("analyst_predictions").insert(row);
+                    if (error) {
+                      addToast({
+                        title: tx("فشل نشر التوقع", "Prediction Failed"),
+                        description: error.message,
+                        type: "error",
+                      });
+                      return;
+                    }
                   }
+                  setPredictions((prev) => [row, ...prev]);
                   addToast({ title: tx("تم نشر التوقع الموثق", "Prediction Logged"), type: "success" });
                 }}
                 className="flex flex-wrap items-center gap-1.5 text-xs"

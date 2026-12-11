@@ -14,6 +14,7 @@ spot quotes, and OHLCV waterfall resolution across:
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
@@ -24,6 +25,33 @@ USER_AGENT = (
 )
 
 CATALOG_TTL = 300.0
+_BINANCE_VISION_BLOCKED_UNTIL = 0.0
+_BINANCE_COOLDOWN_SEC = 180.0
+
+
+def _binance_vision_in_cooldown(cache_get: Optional[Callable[[str], Any]] = None) -> bool:
+    if cache_get and cache_get("neg:binance_vision_blocked"):
+        return True
+    return time.monotonic() < _BINANCE_VISION_BLOCKED_UNTIL
+
+
+def _mark_binance_vision_cooldown(
+    status_code: int, cache_set: Optional[Callable[[str, Any, float], None]] = None
+) -> None:
+    global _BINANCE_VISION_BLOCKED_UNTIL
+    if status_code in (429, 451):
+        _BINANCE_VISION_BLOCKED_UNTIL = time.monotonic() + _BINANCE_COOLDOWN_SEC
+        if cache_set:
+            cache_set("neg:binance_vision_blocked", True, _BINANCE_COOLDOWN_SEC)
+
+
+def _json_or_none(resp: httpx.Response) -> Any:
+    if resp.status_code != 200:
+        return None
+    try:
+        return resp.json()
+    except Exception:
+        return None
 QUOTE_COOLDOWN_SUFFIXES = (
     "USDT",
     "USDC",
@@ -75,10 +103,18 @@ def strip_tag_and_prefix(raw_symbol: str) -> Tuple[Optional[str], str]:
 
 
 def split_base_quote(raw_sym: str) -> Tuple[str, str]:
-    upper = (raw_sym or "").strip().upper()
+    clean = (raw_sym or "").strip()
+    if clean.upper().startswith(("GT:", "CG:")):
+        return clean, ""
+    upper = clean.upper()
+    if "/" in upper and len(upper) > 24:
+        # e.g. GeckoTerminal pool path `solana/address...`
+        return clean, ""
     for sep in ("-", "_", "/"):
         if sep in upper:
             parts = [p for p in upper.split(sep) if p]
+            if len(parts) >= 3 and parts[-1] in ("SWAP", "PERP", "FUT", "FUTURE", "USDT", "USDC"):
+                return parts[0], parts[1]
             if len(parts) == 2:
                 return parts[0], parts[1]
     for q in QUOTE_COOLDOWN_SUFFIXES:
@@ -154,11 +190,15 @@ async def _fetch_binance_spot_catalog(
     cached = cache_get("cat:binance_spot")
     if cached is not None:
         return cached
+    if _binance_vision_in_cooldown(cache_get):
+        return []
     out: List[Dict[str, Any]] = []
     try:
         r = await client.get("https://data-api.binance.vision/api/v3/ticker/24hr")
-        if r.status_code == 200 and isinstance(r.json(), list):
-            for row in r.json():
+        _mark_binance_vision_cooldown(r.status_code, cache_set)
+        rows = _json_or_none(r)
+        if isinstance(rows, list):
+            for row in rows:
                 sym = str(row.get("symbol") or "").upper()
                 base, quote = split_base_quote(sym)
                 if not sym or not quote:
@@ -196,8 +236,9 @@ async def _fetch_mexc_spot_catalog(
     out: List[Dict[str, Any]] = []
     try:
         r = await client.get("https://api.mexc.com/api/v3/ticker/24hr")
-        if r.status_code == 200 and isinstance(r.json(), list):
-            for row in r.json():
+        rows = _json_or_none(r)
+        if isinstance(rows, list):
+            for row in rows:
                 sym = str(row.get("symbol") or "").upper()
                 base, quote = split_base_quote(sym)
                 if not sym or not quote:
@@ -355,8 +396,9 @@ async def _fetch_gate_spot_catalog(
     out: List[Dict[str, Any]] = []
     try:
         r = await client.get("https://api.gateio.ws/api/v4/spot/tickers")
-        if r.status_code == 200 and isinstance(r.json(), list):
-            for row in r.json():
+        rows = _json_or_none(r)
+        if isinstance(rows, list):
+            for row in rows:
                 pair = str(row.get("currency_pair") or "").upper()
                 base, quote = split_base_quote(pair)
                 price = _safe_float(row.get("last"))
@@ -393,8 +435,9 @@ async def _fetch_binance_futures_catalog(
     out: List[Dict[str, Any]] = []
     try:
         r = await client.get("https://fapi.binance.com/fapi/v1/ticker/24hr")
-        if r.status_code == 200 and isinstance(r.json(), list):
-            for row in r.json():
+        rows = _json_or_none(r)
+        if isinstance(rows, list):
+            for row in rows:
                 sym = str(row.get("symbol") or "").upper()
                 base, quote = split_base_quote(sym)
                 price = _safe_float(row.get("lastPrice"))
@@ -424,25 +467,32 @@ async def _fetch_binance_futures_catalog(
 
 def _score_search_item(item: Dict[str, Any], q_upper: str, preferred_exchange: Optional[str]) -> int:
     sym = str(item.get("rawSymbol") or item.get("symbol") or "").upper()
+    sym_compact = sym.replace("-", "").replace("_", "").replace("/", "")
     base = str(item.get("base") or "").upper()
     ex = str(item.get("exchange") or "").upper()
     score = 0
     if preferred_exchange and ex == preferred_exchange:
         score += 500
-    if sym == q_upper or base == q_upper or item.get("symbol", "").upper() == q_upper:
-        score += 300
-    elif base.startswith(q_upper) or sym.startswith(q_upper):
+    if sym_compact == q_upper or sym == q_upper or str(item.get("symbol") or "").upper() == q_upper:
+        score += 450
+    elif sym_compact == f"{q_upper}USDT":
+        score += 420
+    elif base == q_upper:
+        score += 360
+    elif base.startswith(q_upper) or sym_compact.startswith(q_upper):
         score += 180
-    elif q_upper in sym or q_upper in str(item.get("displaySymbol") or "").upper():
+    elif q_upper in sym_compact or q_upper in str(item.get("displaySymbol") or "").upper():
         score += 90
     else:
         return -1
+    if any(base.endswith(suf) for suf in ("UP", "DOWN", "3L", "3S", "5L", "5S")) and base != q_upper:
+        score -= 120
     if item.get("quote") == "USDT":
-        score += 35
+        score += 40
     elif item.get("quote") in ("USDC", "FDUSD"):
         score += 20
     # Prefer Binance spot / MEXC spot / Bybit / OKX / Gate slightly over futures/aggregates unless explicit
-    ex_bonus = {"BINANCE": 40, "MEXC": 32, "BYBIT": 28, "OKX": 26, "GATE": 22, "BINANCEF": 18, "MEXCF": 16}
+    ex_bonus = {"BINANCE": 45, "MEXC": 34, "BYBIT": 30, "OKX": 26, "GATE": 22, "BINANCEF": 18, "MEXCF": 16}
     score += ex_bonus.get(ex, 5)
     return score
 
@@ -629,41 +679,52 @@ def _pair_variants(raw_body: str) -> Tuple[str, str]:
     return base, (quote or "USDT")
 
 
-async def _ohlcv_binance_spot(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+async def _ohlcv_binance_spot(
+    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
+    if _binance_vision_in_cooldown():
+        return None
     base, quote = _pair_variants(body)
     pair = f"{base}{quote}"
     valid = {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"}
     req_tf = "1M" if interval == "1Y" else ("1m" if interval not in valid else interval)
-    r = await client.get(
-        "https://data-api.binance.vision/api/v3/klines",
-        params={"symbol": pair, "interval": req_tf, "limit": "300"},
-    )
-    if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+    params: Dict[str, str] = {"symbol": pair, "interval": req_tf, "limit": "300"}
+    if end_time and end_time > 0:
+        params["endTime"] = str(int(end_time))
+    r = await client.get("https://data-api.binance.vision/api/v3/klines", params=params)
+    _mark_binance_vision_cooldown(r.status_code)
+    rows = _json_or_none(r)
+    if not isinstance(rows, list) or not rows:
         return None
-    bars = [_normalize_binance_bar(row) for row in r.json()]
+    bars = [_normalize_binance_bar(row) for row in rows]
     if interval == "1Y":
         bars = resample_candles(bars, TARGET_SECONDS["1Y"])
     return {"source": "binance_spot", "resolved_symbol": pair, "candles": bars}
 
 
-async def _ohlcv_binance_futures(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+async def _ohlcv_binance_futures(
+    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
     base, quote = _pair_variants(body)
     pair = f"{base}{quote}"
     valid = {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"}
     req_tf = "1M" if interval == "1Y" else ("1m" if interval not in valid else interval)
-    r = await client.get(
-        "https://fapi.binance.com/fapi/v1/klines",
-        params={"symbol": pair, "interval": req_tf, "limit": "300"},
-    )
-    if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+    params: Dict[str, str] = {"symbol": pair, "interval": req_tf, "limit": "300"}
+    if end_time and end_time > 0:
+        params["endTime"] = str(int(end_time))
+    r = await client.get("https://fapi.binance.com/fapi/v1/klines", params=params)
+    rows = _json_or_none(r)
+    if not isinstance(rows, list) or not rows:
         return None
-    bars = [_normalize_binance_bar(row) for row in r.json()]
+    bars = [_normalize_binance_bar(row) for row in rows]
     if interval == "1Y":
         bars = resample_candles(bars, TARGET_SECONDS["1Y"])
     return {"source": "binance_futures", "resolved_symbol": f"BINANCEF:{pair}", "candles": bars}
 
 
-async def _ohlcv_mexc_spot(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+async def _ohlcv_mexc_spot(
+    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
     base, quote = _pair_variants(body)
     pair = f"{base}{quote}"
     tf_map = {
@@ -685,20 +746,23 @@ async def _ohlcv_mexc_spot(client: httpx.AsyncClient, body: str, interval: str) 
         "1Y": ("1M", 2592000),
     }
     mexc_tf, base_sec = tf_map.get(interval, ("60m", 3600))
-    r = await client.get(
-        "https://api.mexc.com/api/v3/klines",
-        params={"symbol": pair, "interval": mexc_tf, "limit": "300"},
-    )
-    if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+    params: Dict[str, str] = {"symbol": pair, "interval": mexc_tf, "limit": "300"}
+    if end_time and end_time > 0:
+        params["endTime"] = str(int(end_time))
+    r = await client.get("https://api.mexc.com/api/v3/klines", params=params)
+    rows = _json_or_none(r)
+    if not isinstance(rows, list) or not rows:
         return None
-    bars = [_normalize_binance_bar(row) for row in r.json()]
+    bars = [_normalize_binance_bar(row) for row in rows]
     res_sec = _should_resample(base_sec, interval)
     if res_sec:
         bars = resample_candles(bars, res_sec)
     return {"source": "mexc_spot", "resolved_symbol": f"MEXC:{pair}", "candles": bars}
 
 
-async def _ohlcv_mexc_futures(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+async def _ohlcv_mexc_futures(
+    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
     base, quote = _pair_variants(body)
     contract = f"{base}_{quote}"
     tf_map = {
@@ -750,13 +814,17 @@ async def _ohlcv_mexc_futures(client: httpx.AsyncClient, body: str, interval: st
     if not bars:
         return None
     bars.sort(key=lambda b: b["timestamp"])
+    if end_time and end_time > 0:
+        bars = [b for b in bars if b["timestamp"] <= end_time]
     res_sec = _should_resample(base_sec, interval)
     if res_sec:
         bars = resample_candles(bars, res_sec)
-    return {"source": "mexc_futures", "resolved_symbol": f"MEXCF:{contract}", "candles": bars[-300:]}
+    return {"source": "mexc_futures", "resolved_symbol": f"MEXCF:{contract}", "candles": bars[-300:]} if bars else None
 
 
-async def _ohlcv_bybit(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+async def _ohlcv_bybit(
+    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
     base, quote = _pair_variants(body)
     pair = f"{base}{quote}"
     tf_map = {
@@ -779,14 +847,15 @@ async def _ohlcv_bybit(client: httpx.AsyncClient, body: str, interval: str) -> O
     }
     bb_tf, base_sec = tf_map.get(interval, ("60", 3600))
     for category in ("spot", "linear"):
+        bb_params: Dict[str, str] = {"category": category, "symbol": pair, "interval": bb_tf, "limit": "300"}
+        if end_time and end_time > 0:
+            bb_params["end"] = str(int(end_time))
         r = await client.get(
             "https://api.bybit.com/v5/market/kline",
-            params={"category": category, "symbol": pair, "interval": bb_tf, "limit": "300"},
+            params=bb_params,
         )
-        if r.status_code != 200:
-            continue
-        j = r.json() or {}
-        if j.get("retCode") != 0:
+        j = _json_or_none(r)
+        if not isinstance(j, dict) or j.get("retCode") != 0:
             continue
         rows = (j.get("result") or {}).get("list") or []
         if not rows:
@@ -800,7 +869,9 @@ async def _ohlcv_bybit(client: httpx.AsyncClient, body: str, interval: str) -> O
     return None
 
 
-async def _ohlcv_okx(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+async def _ohlcv_okx(
+    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
     base, quote = _pair_variants(body)
     inst = f"{base}-{quote}"
     tf_map = {
@@ -823,14 +894,15 @@ async def _ohlcv_okx(client: httpx.AsyncClient, body: str, interval: str) -> Opt
     }
     okx_tf, base_sec = tf_map.get(interval, ("1H", 3600))
     for suffix_inst in (inst, f"{inst}-SWAP"):
+        okx_params: Dict[str, str] = {"instId": suffix_inst, "bar": okx_tf, "limit": "300"}
+        if end_time and end_time > 0:
+            okx_params["after"] = str(int(end_time))
         r = await client.get(
             "https://www.okx.com/api/v5/market/candles",
-            params={"instId": suffix_inst, "bar": okx_tf, "limit": "300"},
+            params=okx_params,
         )
-        if r.status_code != 200:
-            continue
-        j = r.json() or {}
-        if j.get("code") != "0":
+        j = _json_or_none(r)
+        if not isinstance(j, dict) or j.get("code") != "0":
             continue
         rows = j.get("data") or []
         if not rows:
@@ -844,7 +916,9 @@ async def _ohlcv_okx(client: httpx.AsyncClient, body: str, interval: str) -> Opt
     return None
 
 
-async def _ohlcv_gate(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+async def _ohlcv_gate(
+    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
     base, quote = _pair_variants(body)
     pair = f"{base}_{quote}"
     tf_map = {
@@ -866,15 +940,19 @@ async def _ohlcv_gate(client: httpx.AsyncClient, body: str, interval: str) -> Op
         "1Y": ("30d", 2592000),
     }
     gate_tf, base_sec = tf_map.get(interval, ("1h", 3600))
+    gate_params: Dict[str, str] = {"currency_pair": pair, "interval": gate_tf, "limit": "300"}
+    if end_time and end_time > 0:
+        gate_params["to"] = str(int(end_time // 1000))
     r = await client.get(
         "https://api.gateio.ws/api/v4/spot/candlesticks",
-        params={"currency_pair": pair, "interval": gate_tf, "limit": "300"},
+        params=gate_params,
     )
-    if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+    rows = _json_or_none(r)
+    if not isinstance(rows, list) or not rows:
         return None
     # Gate.io row format: [timestamp_s, quote_volume, close, high, low, open, base_volume, is_closed]
     bars: List[Dict[str, Any]] = []
-    for row in r.json():
+    for row in rows:
         if len(row) < 6:
             continue
         ts = int(row[0])
@@ -895,7 +973,9 @@ async def _ohlcv_gate(client: httpx.AsyncClient, body: str, interval: str) -> Op
     return {"source": "gate_spot", "resolved_symbol": f"GATE:{pair}", "candles": bars}
 
 
-async def _ohlcv_coingecko(client: httpx.AsyncClient, coin_id_or_sym: str, interval: str) -> Optional[Dict[str, Any]]:
+async def _ohlcv_coingecko(
+    client: httpx.AsyncClient, coin_id_or_sym: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
     raw = coin_id_or_sym.strip()
     if not raw:
         return None
@@ -907,9 +987,8 @@ async def _ohlcv_coingecko(client: httpx.AsyncClient, coin_id_or_sym: str, inter
             f"https://api.coingecko.com/api/v3/coins/{cid}/ohlc",
             params={"vs_currency": "usd", "days": days},
         )
-        if res.status_code == 200 and isinstance(res.json(), list) and res.json():
-            return res.json()
-        return None
+        rows = _json_or_none(res)
+        return rows if isinstance(rows, list) and rows else None
 
     raw_rows: Optional[List[Any]] = None
     if not raw.isupper():
@@ -943,10 +1022,16 @@ async def _ohlcv_coingecko(client: httpx.AsyncClient, coin_id_or_sym: str, inter
     if not bars:
         return None
     bars.sort(key=lambda b: b["timestamp"])
+    if end_time and end_time > 0:
+        bars = [b for b in bars if b["timestamp"] <= end_time]
+        if not bars:
+            return None
     return {"source": "coingecko", "resolved_symbol": f"CG:{coin_id}", "candles": bars}
 
 
-async def _ohlcv_geckoterminal(client: httpx.AsyncClient, pool_or_sym: str, interval: str) -> Optional[Dict[str, Any]]:
+async def _ohlcv_geckoterminal(
+    client: httpx.AsyncClient, pool_or_sym: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
     network = ""
     address = ""
     if "/" in pool_or_sym:
@@ -971,9 +1056,12 @@ async def _ohlcv_geckoterminal(client: httpx.AsyncClient, pool_or_sym: str, inte
     else:
         gt_tf, agg = ("day", "1")
 
+    gt_params: Dict[str, str] = {"aggregate": agg, "limit": "300"}
+    if end_time and end_time > 0:
+        gt_params["before_timestamp"] = str(int(end_time // 1000))
     r = await client.get(
         f"https://api.geckoterminal.com/api/v2/networks/{network}/pools/{address}/ohlcv/{gt_tf}",
-        params={"aggregate": agg, "limit": "300"},
+        params=gt_params,
     )
     if r.status_code != 200:
         return None
@@ -1016,11 +1104,12 @@ async def fetch_keyless_crypto_ohlcv(
     interval: str,
     cache_get: Callable[[str], Any],
     cache_set: Callable[[str, Any, float], None],
+    end_time: Optional[int] = None,
 ) -> Optional[Dict[str, Any]]:
     pref_ex, body = strip_tag_and_prefix(symbol)
     if not body:
         return None
-    cache_key = f"kcrypto_ohlcv:{pref_ex or 'AUTO'}:{body}:{interval}"
+    cache_key = f"kcrypto_ohlcv:{pref_ex or 'AUTO'}:{body}:{interval}:{int(end_time or 0)}"
     cached = cache_get(cache_key)
     if cached is not None:
         return cached
@@ -1029,7 +1118,7 @@ async def fetch_keyless_crypto_ohlcv(
         res: Optional[Dict[str, Any]] = None
         if pref_ex and pref_ex in _EXCHANGE_OHLCV_MAP:
             try:
-                res = await _EXCHANGE_OHLCV_MAP[pref_ex](client, body, interval)
+                res = await _EXCHANGE_OHLCV_MAP[pref_ex](client, body, interval, end_time)
             except Exception:
                 res = None
         else:
@@ -1050,7 +1139,7 @@ async def fetch_keyless_crypto_ohlcv(
                 waterfall.sort(key=lambda item: 0 if item[0] == cached_provider else 1)
             for pname, fn in waterfall:
                 try:
-                    candidate = await fn(client, body, interval)
+                    candidate = await fn(client, body, interval, end_time)
                 except Exception:
                     candidate = None
                 if candidate and candidate.get("candles"):
@@ -1093,10 +1182,13 @@ async def fetch_keyless_crypto_quote(
 
     async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": USER_AGENT}) as client:
         async def _try_binance_spot() -> Optional[Dict[str, Any]]:
-            r = await client.get("https://data-api.binance.vision/api/v3/ticker/24hr", params={"symbol": pair})
-            if r.status_code != 200:
+            if _binance_vision_in_cooldown(cache_get):
                 return None
-            row = r.json() or {}
+            r = await client.get("https://data-api.binance.vision/api/v3/ticker/24hr", params={"symbol": pair})
+            _mark_binance_vision_cooldown(r.status_code, cache_set)
+            row = _json_or_none(r)
+            if not isinstance(row, dict):
+                return None
             price = _safe_float(row.get("lastPrice"))
             if price <= 0:
                 return None
@@ -1244,9 +1336,10 @@ async def fetch_keyless_crypto_quote(
         async def _try_gate() -> Optional[Dict[str, Any]]:
             gpair = f"{base}_{quote}"
             r = await client.get("https://api.gateio.ws/api/v4/spot/tickers", params={"currency_pair": gpair})
-            if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+            rows = _json_or_none(r)
+            if not isinstance(rows, list) or not rows:
                 return None
-            row = r.json()[0]
+            row = rows[0]
             price = _safe_float(row.get("last"))
             if price <= 0:
                 return None
@@ -1274,7 +1367,10 @@ async def fetch_keyless_crypto_quote(
             "OKX": _try_okx,
             "GATE": _try_gate,
         }
-        if pref_ex and pref_ex in providers:
+        if pref_ex in ("CG", "GT"):
+            # Direct CG/GT resolution — skip probing centralized CEX orderbooks
+            quote_out = None
+        elif pref_ex and pref_ex in providers:
             try:
                 quote_out = await providers[pref_ex]()
             except Exception:
@@ -1300,10 +1396,11 @@ async def fetch_keyless_crypto_quote(
                     price = float(last["close"])
                     pclose = float(prev["close"]) or price
                     chg = price - pclose
+                    display_title = body if pref_ex in ("CG", "GT") else base
                     quote_out = {
                         "symbol": clean,
-                        "nameEn": base,
-                        "nameAr": base,
+                        "nameEn": display_title,
+                        "nameAr": display_title,
                         "price": price,
                         "change": chg,
                         "changePercent": (chg / pclose * 100.0) if pclose else 0.0,

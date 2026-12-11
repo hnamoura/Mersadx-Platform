@@ -8,6 +8,7 @@ type ScriptRequest = {
   inputs: Record<string, number | string | boolean>;
   symbol?: string;
   otherCandles?: Record<string, Candle[]>;
+  subCandles?: Candle[];
   theme?: "dark" | "light";
 };
 
@@ -20,23 +21,24 @@ type ScriptResponse = {
 };
 
 self.onmessage = (e: MessageEvent<ScriptRequest>) => {
-  const { id, source, candles, inputs, symbol, otherCandles, theme } = e.data;
+  const { id, source, candles, inputs, symbol, otherCandles, subCandles, theme } = e.data;
   const start = Date.now();
 
   try {
     const def = parse(source);
-    const result = evaluate(def, candles, inputs, { symbol, otherCandles, theme });
+    const result = evaluate(def, candles, inputs, { symbol, otherCandles, subCandles, theme });
     const response: ScriptResponse = {
       id,
       result,
       evalTimeMs: Date.now() - start,
     };
     (self as unknown as any).postMessage(response);
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const errMsg = err instanceof Error ? err.message : String(err);
     const response: ScriptResponse = {
       id,
-      error: err.message,
-      parseError: err.message,
+      error: errMsg,
+      parseError: errMsg,
       evalTimeMs: Date.now() - start,
     };
     (self as unknown as any).postMessage(response);

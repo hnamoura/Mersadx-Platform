@@ -3031,6 +3031,9 @@ export const Footer: React.FC = () => {
             </span>
           ))}
         </div>
+        <Link href="/intro" className="hover:text-text hidden xl:inline">
+          {tx("الجولة", "Intro")}
+        </Link>
         <Link href="/features" className="hover:text-text hidden xl:inline">
           {tx("الميزات", "Features")}
         </Link>

@@ -7,6 +7,7 @@ import {
   type Kline,
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
+export type { Kline };
 import { getApiBaseUrl } from "@/lib/api";
 
 export interface MarketCandle {
@@ -68,10 +69,14 @@ export async function fetchMarketOhlcv(
   symbol: string,
   interval: string,
   assetClass: AssetClass,
-  _endTime?: number
+  endTime?: number
 ): Promise<MarketCandle[]> {
   const baseSym = symbol.split("#")[0].trim();
-  const qs = new URLSearchParams({ symbol: baseSym, interval, asset_class: assetClass });
+  const params: Record<string, string> = { symbol: baseSym, interval, asset_class: assetClass };
+  if (typeof endTime === "number" && Number.isFinite(endTime) && endTime > 0) {
+    params.end_time = String(Math.floor(endTime));
+  }
+  const qs = new URLSearchParams(params);
   const res = await fetch(`${marketApiBase()}/api/v1/market/ohlcv?${qs}`);
   if (!res.ok) throw new Error(`Market proxy ${res.status} ${res.statusText}`);
   const data = await res.json();
@@ -122,11 +127,15 @@ export async function fetchUnifiedKlines(
 ): Promise<UnifiedKlinesResult> {
   const desc = parseSymbolDescriptor(symbol);
   if (desc.sourceKind === "crypto_index") {
-    const qs = new URLSearchParams({
+    const qsObj: Record<string, string> = {
       symbol: desc.canonical,
       interval,
       limit: String(Math.min(500, Math.max(50, limit))),
-    });
+    };
+    if (typeof endTime === "number" && Number.isFinite(endTime) && endTime > 0) {
+      qsObj.end_time = String(Math.floor(endTime));
+    }
+    const qs = new URLSearchParams(qsObj);
     const res = await fetch(`${marketApiBase()}/api/v1/market/crypto-indices?${qs}`);
     if (!res.ok) throw new Error(`Crypto index error ${res.status}`);
     const data = await res.json();
@@ -145,10 +154,7 @@ export async function fetchUnifiedKlines(
     } catch {
       // Pair not listed on Binance Vision Spot — transparently fall back to keyless MEXC/CEX/CG waterfall
     }
-    if (endTime) {
-      return { klines: [], source: "crypto_proxy", delayed: false, supportsWs: false };
-    }
-    const fallbackCandles = await fetchMarketOhlcv(desc.canonical, interval, "crypto");
+    const fallbackCandles = await fetchMarketOhlcv(desc.canonical, interval, "crypto", endTime);
     return {
       klines: fallbackCandles.map(marketCandleToKline),
       source: "crypto_proxy",
@@ -158,10 +164,7 @@ export async function fetchUnifiedKlines(
   }
 
   if (desc.sourceKind === "crypto_proxy") {
-    if (endTime) {
-      return { klines: [], source: "crypto_proxy", delayed: false, supportsWs: false };
-    }
-    const candles = await fetchMarketOhlcv(desc.canonical, interval, "crypto");
+    const candles = await fetchMarketOhlcv(desc.canonical, interval, "crypto", endTime);
     return {
       klines: candles.map(marketCandleToKline),
       source: "crypto_proxy",
@@ -170,10 +173,12 @@ export async function fetchUnifiedKlines(
     };
   }
 
-  if (endTime) {
-    return { klines: [], source: "delayed_proxy", delayed: true, supportsWs: false };
-  }
-  const candles = await fetchMarketOhlcv(desc.canonical, interval, desc.assetClass as NonCryptoAssetClass);
+  const candles = await fetchMarketOhlcv(
+    desc.canonical,
+    interval,
+    desc.assetClass as NonCryptoAssetClass,
+    endTime
+  );
   return {
     klines: candles.map(marketCandleToKline),
     source: "delayed_proxy",

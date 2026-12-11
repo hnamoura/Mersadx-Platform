@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import * as fs from "fs";
+import * as path from "path";
 import { Lexer } from "@/lib/scripting/mersadscript/lexer";
 import { parse } from "@/lib/scripting/mersadscript/parser";
 import { evaluate, type Candle } from "@/lib/scripting/mersadscript/evaluator";
@@ -627,5 +629,135 @@ draw (mode == "Fast" ? downSum + zeroCnt : -1) name "Out" color sky
 
     const slowRes = evaluate(def, seq.slice(0, 5), { mode: "Slow" });
     expect(slowRes.series[0].values[0]).toBe(-1);
+  });
+
+  it("handles deterministic #hex vs #comment, a..b range, standalone '.', inline inputs, for..step, fn isolation, and Bar Magnifier subCandles", () => {
+    // 1. Lexer determinism: #hex colors vs #comments, a..b identifier range, standalone '.'
+    const lexSrc = `# Full-line comment
+let c = #abc # trailing comment
+for k in a..b
+let d = .`;
+    const toks = Lexer.tokenize(lexSrc);
+    expect(toks.some((t) => t.type === "STRING" && t.value === "#aabbcc")).toBe(true);
+    expect(toks.some((t) => String(t.value).includes("trailing"))).toBe(false);
+    const rangeIdx = toks.findIndex((t) => t.type === "RANGE");
+    expect(rangeIdx).toBeGreaterThan(0);
+    expect(toks[rangeIdx - 1]).toMatchObject({ type: "IDENT", value: "a" });
+    expect(toks[rangeIdx + 1]).toMatchObject({ type: "IDENT", value: "b" });
+    expect(toks[toks.length - 2]).toMatchObject({ type: "NUMBER", value: 0 });
+
+    // 2. Inline let inputs + for..step + fn outer mutation & loop/callState isolation
+    const bars: Candle[] = Array.from({ length: 10 }, (_, i) => ({
+      time: 1_733_000_000_000 + i * 3_600_000,
+      open: 100 + i,
+      high: 102 + i,
+      low: 99 + i,
+      close: 100 + i,
+      volume: 500,
+    }));
+    const dsl = `
+indicator "Phase3 Parity" overlay
+let col = input color "Color" = sky
+let m = input ("EMA","SMA") = "EMA"
+let outerCnt = 0
+fn bump(v)
+  outerCnt = outerCnt + v
+  keep localAcc = 0
+  localAcc = localAcc + 1
+  return ema(close, 2) + localAcc
+end
+let stepSum = 0
+for idx = 10 to 2 step -3
+  stepSum = stepSum + idx
+end
+let callA = bump(1)
+let callB = bump(2)
+draw callA + callB + stepSum + (m == "EMA" ? 1 : 0) name "Mix" color col
+`;
+    const def = parse(dsl);
+    expect(def.inputs.find((i) => i.key === "col")).toMatchObject({ kind: "color", default: "sky" });
+    expect(def.inputs.find((i) => i.key === "m")).toMatchObject({ kind: "options", default: 0, options: ["EMA", "SMA"] });
+    const evalRes = evaluate(def, bars, {});
+    expect(evalRes.series[0].color).toBe("#6fa8ff");
+    // 10 + 7 + 4 = 21 for step -3; bar 0: callA=100+1=101, callB=100+1=101, stepSum=21, m="EMA"(1) => 224
+    expect(evalRes.series[0].values[0]).toBeCloseTo(224, 4);
+    // callState keeps callA vs callB independent; bar 9 closes=109, localAcc=10 => (108.5? exact>0)
+    expect(evalRes.series[0].values[9]).toBeGreaterThan(240);
+
+    // 3. Real Bar Magnifier sequential subCandles: TP-before-SL vs SL-before-TP inside an ambiguous candle
+    const stratSrc = `
+strategy "Magnifier SL/TP" overlay
+if bar == 0 then
+  buy
+  stop 95
+  target 110
+end
+`;
+    const macroBars: Candle[] = [
+      { time: 1_733_000_000_000, open: 100, high: 101, low: 99, close: 100, volume: 10 },
+      // Bar 1 opens at 100 (fill at 100 -> stop=95, target=110), spans [90, 115] ambiguously
+      { time: 1_733_003_600_000, open: 100, high: 115, low: 90, close: 105, volume: 50 },
+      { time: 1_733_007_200_000, open: 105, high: 106, low: 104, close: 105, volume: 20 },
+    ];
+    const tpFirstSub: Candle[] = [
+      { time: 1_733_003_600_000, open: 100, high: 112, low: 99, close: 111, volume: 20 },
+      { time: 1_733_004_500_000, open: 111, high: 112, low: 92, close: 93, volume: 30 },
+    ];
+    const slFirstSub: Candle[] = [
+      { time: 1_733_003_600_000, open: 100, high: 101, low: 92, close: 93, volume: 20 },
+      { time: 1_733_004_500_000, open: 93, high: 114, low: 92, close: 113, volume: 30 },
+    ];
+    const stratDef = parse(stratSrc);
+    const tpRes = evaluate(stratDef, macroBars, {}, { subCandles: tpFirstSub });
+    const slRes = evaluate(stratDef, macroBars, {}, { subCandles: slFirstSub });
+    expect(tpRes.strategy?.trades[0]?.reason).toBe("target");
+    expect(slRes.strategy?.trades[0]?.reason).toBe("stop");
+  });
+
+  it("parses and evaluates every Part 6 example in public/mersadscript-ai-spec.md and supports step as input + loop clause", () => {
+    const specPath = path.resolve(__dirname, "../public/mersadscript-ai-spec.md");
+    const spec = fs.readFileSync(specPath, "utf8");
+    const p6Start = spec.indexOf("## Part 6.");
+    const p7Start = spec.indexOf("## Part 7.");
+    expect(p6Start).toBeGreaterThan(0);
+    expect(p7Start).toBeGreaterThan(p6Start);
+    const part6 = spec.slice(p6Start, p7Start);
+    const blocks = Array.from(part6.matchAll(/```mersadscript\r?\n([\s\S]*?)```/g))
+      .map((m) => m[1].trim())
+      .filter((s) => /^(indicator|expert|strategy|tool|مؤشر|خبير|أداة)\s+"/m.test(s));
+
+    expect(blocks.length).toBeGreaterThanOrEqual(58);
+    const bars: Candle[] = Array.from({ length: 120 }, (_, i) => ({
+      time: 1_733_000_000_000 + i * 3_600_000,
+      open: 100 + i * 0.1,
+      high: 102 + i * 0.1,
+      low: 99 + i * 0.1,
+      close: 101 + i * 0.1,
+      volume: 500,
+    }));
+    const otherMap = { US500: bars, "^GSPC": bars, DXY: bars, "DX-Y.NYB": bars, EURUSD: bars };
+    for (const src of blocks) {
+      const hdr = src.split(/\r?\n/).find((l) => /^(indicator|expert|strategy|tool|مؤشر|خبير|أداة)\b/.test(l)) ?? src.slice(0, 50);
+      try {
+        const def = parse(src);
+        const out = evaluate(def, bars, {}, { symbol: "BTCUSDT", otherCandles: otherMap });
+        expect(out, hdr).toBeDefined();
+      } catch (err) {
+        throw new Error(`Part 6 failure in [${hdr}]: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+
+    // Verify contextual step identifier coexists with `for i = a to b step s`
+    const mixed = `
+indicator "Step Coexist" overlay
+input step = 2 "Step" 1..10
+let s = 0
+for i = 0 to 6 step step
+  s = s + i
+end
+draw s name "S" color sky
+`;
+    const mixedRes = evaluate(parse(mixed), bars.slice(0, 5), {});
+    expect(mixedRes.series[0].values[0]).toBe(12);
   });
 });

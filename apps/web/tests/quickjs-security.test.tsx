@@ -104,4 +104,39 @@ describe("QuickJS-WASM Sandbox Security", () => {
     // round(3.14159, 2) + max(min(10,5), 2) + 1 = 3.14 + 5 + 1 = 9.14
     expect(res.series[2].values[0]).toBeCloseTo(9.14, 2);
   });
+
+  it("caps malicious array .length reads and normalizes GOLD/CG/GT with back offset on ctx.other", async () => {
+    const goldBars = SAMPLE_CANDLES.map((c, idx) => ({ ...c, close: 2600 + idx }));
+    const cgBars = SAMPLE_CANDLES.map((c, idx) => ({ ...c, close: 0.25 + idx * 0.01 }));
+
+    const source = `
+      function calculate(ctx) {
+        // Fake giant length object should be safely clamped, never crash or OOM
+        const hugeFake = { length: 1000000000, 0: 10, 1: 12 };
+        const emaSafe = ctx.ta.ema(hugeFake, 2);
+        const curGold = ctx.other("gold", "close", 0);
+        const prevGold = ctx.other("GC=F", "close", 1);
+        const cgSeries = ctx.other("cg:PepeCoin", "close");
+        return {
+          series: [
+            { name: "GOLD", color: "#38bdf8", width: 2, values: curGold },
+            { name: "PrevGOLD", color: "#f59e0b", width: 2, values: prevGold },
+            { name: "CG", color: "#22c55e", width: 2, values: cgSeries },
+            { name: "EmaSafeLen", color: "#a855f7", width: 1, values: [emaSafe.length] }
+          ],
+          markers: [],
+          alerts: []
+        };
+      }
+    `;
+    const res = await runQuickJSSandbox(source, SAMPLE_CANDLES, {}, {
+      symbol: "BTCUSDT",
+      otherCandles: { "GC=F": goldBars, "CG:PepeCoin": cgBars },
+    });
+    expect(res.series[0].values[5]).toBe(2605);
+    expect(res.series[1].values[0]).toBeNull();
+    expect(res.series[1].values[5]).toBe(2604);
+    expect(res.series[2].values[4]).toBeCloseTo(0.29, 4);
+    expect(Number(res.series[3].values[0])).toBeLessThanOrEqual(25_000);
+  });
 });

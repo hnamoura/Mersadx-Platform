@@ -40,6 +40,7 @@ export type Profile = {
   ai_quota_reset_at: string;
   invite_quota: number;
   telegram_chat_id?: string | null;
+  notification_email?: string | null;
   push_subscription_json?: Record<string, any> | null;
 };
 
@@ -123,6 +124,10 @@ export type AlertLogRow = {
   trigger_price: number | null;
   message: string | null;
   webhook_status: number | null;
+  delivery_channel?: string | null;
+  delivery_status?: string | null;
+  delivery_error?: string | null;
+  retry_count?: number | null;
   triggered_at: string;
 };
 

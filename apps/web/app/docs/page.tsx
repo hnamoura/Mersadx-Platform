@@ -24,34 +24,6 @@ const KEYWORDS_TABLE = [
 export default function DocsPage() {
   const { tx } = useLocale();
 
-  const downloadAiSpec = () => {
-    const spec = `# MersadScript (v2 Bilingual) AI Prompt Spec
-
-Generate valid MersadScript code using this exact syntax:
-- Comments: # comment (also supports // and /* ... */)
-- Header: indicator "Name" [overlay|pane], expert "Name" overlay, strategy "Name" overlay, or tool "Name" overlay
-- Metadata & Backtest Options: info credit "Author", option capital 10000, option fee 0.05, option size 50, option shorts true
-- Inputs: input x = 14 "Label" (1..200), input a = point "Anchor", let c = input color "Color" = sky, let m = input ("EMA","SMA") = "EMA", input bool/symbol/time
-- Persistent State & Destructuring: keep hits = 0; hits := hits + 1; let (macdLine, sig, hist) = macd(close, 12, 26, 9)
-- Functions: fn weightedMid(a, b) = (a + b) / 2  OR  fn calc(x) ... return x end
-- Cross-symbol & HTF: other("GOLD", "close"), htf("close", 240), bar_time(bar + 10), bar_date(bar), high_between(a_bar, b_bar), low_between(a_bar, b_bar)
-- Astronomy: moon_phase(), next_moon(time, 0.5), planet("mercury"), retrograde("venus")
-- Loops & Logic: repeat N ... end, while cond ... break / continue ... end, for i = 1 to 10 step 1 ... end, if ... elif ... else ... end, ternary cond ? a : b, and, or, not / !
-- Builtins: open, high, low, close, volume, time, bar, last, hl2, hlc3, ohlc4, sma, avg, ema, smooth, wma, hma, rsi, atr, macd, bands, stoch, stdev, highest, lowest, sum, change, roc, crossup, crossdown, rising, falling, bars_since, abs, round, clamp, min, max, sqrt, nz, na, fade, to_text, list/push/pop/get/len
-- Plots, Levels & Paint: draw x name "EMA" as line|columns|dots|area|steps color sky width 2, level 50 name "Mid" color gray dashed, paint rose, mark below "▲" color mint, alert "Crossed {close}"
-- Drawings & Corner Panels: new_line, new_box, new_label, vline, hline, new_circle, panel("top_right"), cell_in(p, 0, 0, "Text", mint)
-- Calm Palette: blue, white, ink, gray, sky, gold, sand, rose, mint, violet (or #rrggbb / #rrggbbaa / fade(col, 0.2))
-- Orders: buy [size%], sell [size%], exit / close_pos, stop px, target px (filled at next bar open; stop wins if both hit)
-- Bilingual Arabic aliases supported cleanly throughout.`;
-    const blob = new Blob([spec], { type: "text/markdown" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "mersadscript-ai-reference.md";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
   return (
     <div className="min-h-screen bg-surface text-text flex flex-col">
       <MarketingNav activePath="/docs" />
@@ -69,14 +41,24 @@ Generate valid MersadScript code using this exact syntax:
               )}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={downloadAiSpec}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-hover shrink-0"
-          >
-            <Download className="w-4 h-4" />
-            <span>{tx("تحميل ملف المواصفة للذكاء الاصطناعي", "Download AI Reference File")}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href="/mersadscript-ai-spec.md"
+              download="mersadscript-ai-spec.md"
+              className="flex items-center gap-2 px-4 py-2 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-hover shrink-0"
+            >
+              <Download className="w-4 h-4" />
+              <span>{tx("تحميل ملف المواصفة للذكاء الاصطناعي", "Download AI Reference File")}</span>
+            </a>
+            <a
+              href="/Mersadx-mersad-skill.zip"
+              download="Mersadx-mersad-skill.zip"
+              className="flex items-center gap-2 px-4 py-2 rounded-lg border border-border bg-surface-2 text-text text-xs font-semibold hover:border-accent/60 hover:bg-surface shrink-0"
+            >
+              <Download className="w-4 h-4 text-accent" />
+              <span>{tx("تحميل حزمة المهارة (ZIP)", "Download AI Skill (.zip)")}</span>
+            </a>
+          </div>
         </div>
 
         <div className="rounded-xl border border-border bg-surface-2/60 overflow-hidden">

@@ -49,12 +49,15 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="MersadX API", version="0.1.0", lifespan=lifespan)
 
 _BOOT_MONO = time.monotonic()
+_MAX_METRIC_ROUTES = 200
 _METRICS: Dict[str, Any] = {
     "requests_total": 0,
     "errors_5xx": 0,
     "last_latency_ms": 0.0,
     "routes": defaultdict(int),
 }
+_FALLBACK_QUOTA_USED: Dict[Tuple[str, str], int] = {}
+_WEBHOOK_RATE_BUCKETS: Dict[str, deque] = defaultdict(deque)
 
 
 @app.middleware("http")
@@ -71,7 +74,12 @@ async def structured_json_logging_middleware(request: Request, call_next):
         elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
         _METRICS["requests_total"] += 1
         _METRICS["last_latency_ms"] = elapsed_ms
-        _METRICS["routes"][request.url.path] += 1
+        route_key = (
+            request.url.path
+            if (request.url.path in _METRICS["routes"] or len(_METRICS["routes"]) < _MAX_METRIC_ROUTES)
+            else "__other__"
+        )
+        _METRICS["routes"][route_key] += 1
         if status_code >= 500:
             _METRICS["errors_5xx"] += 1
         logger.info(
@@ -110,7 +118,7 @@ app.include_router(market_router)
 # ── Environment ─────────────────────────────────────────────────────────────
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-SUPABASE_URL = os.getenv("SUPABASE_URL", "")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")
 # Server-side only: bypasses RLS for admin data access. Never exposed to clients.
@@ -135,7 +143,7 @@ PLAN_ENTITLEMENTS = {
     },
     "premium": {
         "indicators_per_chart": 30,
-        "split_panes": 4,
+        "split_panes": 8,
         "daily_ai_requests": float("inf"),
         "saved_scripts": float("inf"),
         "active_alerts": 1000,
@@ -230,6 +238,15 @@ def _validate_supabase_claims(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise HTTPException(status_code=401, detail="Invalid token subject")
     if role is not None and role != "authenticated":
         raise HTTPException(status_code=401, detail="Invalid token role")
+    aud = payload.get("aud")
+    if aud is not None:
+        valid_aud = (
+            aud == "authenticated"
+            if isinstance(aud, str)
+            else (isinstance(aud, list) and "authenticated" in aud)
+        )
+        if not valid_aud:
+            raise HTTPException(status_code=401, detail="Invalid token audience")
     return payload
 
 
@@ -430,6 +447,25 @@ def _needs_daily_reset(profile: Dict[str, Any]) -> bool:
         return False
 
 
+def _today_quota_key() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _cleanup_old_fallback_quotas(today_key: str) -> None:
+    stale = [k for k in _FALLBACK_QUOTA_USED if k[0] != today_key]
+    for k in stale:
+        _FALLBACK_QUOTA_USED.pop(k, None)
+
+
+def _refund_fallback_quota(user_id: str) -> None:
+    key = (_today_quota_key(), user_id)
+    cur = _FALLBACK_QUOTA_USED.get(key, 0)
+    if cur > 1:
+        _FALLBACK_QUOTA_USED[key] = cur - 1
+    else:
+        _FALLBACK_QUOTA_USED.pop(key, None)
+
+
 def get_quota_remaining(
     user_id: str,
     plan_tier: str = "free",
@@ -442,8 +478,11 @@ def get_quota_remaining(
         return UNLIMITED_QUOTA
 
     daily_limit = int(raw_limit)
-    used = reset_daily_quota_if_needed(profile) if profile else 0
-    return max(0, daily_limit - used)
+    today_key = _today_quota_key()
+    _cleanup_old_fallback_quotas(today_key)
+    db_used = reset_daily_quota_if_needed(profile) if profile else 0
+    mem_used = _FALLBACK_QUOTA_USED.get((today_key, user_id), 0)
+    return max(0, daily_limit - (db_used + mem_used))
 
 
 def reset_daily_quota_if_needed(profile: Dict[str, Any]) -> int:
@@ -479,13 +518,21 @@ def get_service_role_headers(prefer: Optional[str] = None) -> Dict[str, str]:
 
 async def fetch_profile(user_id: str, access_token: Optional[str] = None) -> Optional[Dict[str, Any]]:
     """Fetch user profile from Supabase to check plan tier and quota."""
-    if not SUPABASE_URL or not SUPABASE_ANON_KEY:
+    if not SUPABASE_URL:
+        return None
+    headers = (
+        get_service_role_headers()
+        if SUPABASE_SERVICE_ROLE_KEY
+        else get_supabase_headers(access_token)
+    )
+    if not headers.get("apikey"):
         return None
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
-                f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{user_id}&select=*",
-                headers=get_supabase_headers(access_token),
+                f"{SUPABASE_URL}/rest/v1/profiles",
+                headers=headers,
+                params={"id": f"eq.{user_id}", "select": "*"},
             )
             if resp.status_code == 200:
                 data = resp.json()
@@ -509,8 +556,9 @@ async def fetch_profile_strict(user_id: str, access_token: Optional[str] = None)
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
-                f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{user_id}&select=*",
+                f"{SUPABASE_URL}/rest/v1/profiles",
                 headers=headers,
+                params={"id": f"eq.{user_id}", "select": "*"},
             )
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Profile lookup failed: {exc}")
@@ -555,6 +603,13 @@ async def refund_ai_quota_rpc(user_id: str) -> None:
         pass
 
 
+async def _refund_reserved_quota(user_id: str, used_atomic_rpc: bool) -> None:
+    if used_atomic_rpc:
+        await refund_ai_quota_rpc(user_id)
+    else:
+        _refund_fallback_quota(user_id)
+
+
 async def reserve_ai_quota(
     user_id: str, access_token: Optional[str]
 ) -> Tuple[int, bool, Optional[Dict[str, Any]]]:
@@ -570,17 +625,21 @@ async def reserve_ai_quota(
             return UNLIMITED_QUOTA, True, None
         return max(0, remaining), True, None
 
+    today_key = _today_quota_key()
+    _cleanup_old_fallback_quotas(today_key)
     if SUPABASE_URL and SUPABASE_ANON_KEY:
         profile = await fetch_profile_strict(user_id, access_token)
         plan_tier = (profile or {}).get("plan_tier", "free")
         rem = get_quota_remaining(user_id, plan_tier, access_token, profile)
         if rem <= 0:
             raise HTTPException(status_code=429, detail="Daily AI quota exceeded")
+        _FALLBACK_QUOTA_USED[(today_key, user_id)] = _FALLBACK_QUOTA_USED.get((today_key, user_id), 0) + 1
         return max(0, rem - 1), False, profile
 
     rem = get_quota_remaining(user_id, "free", access_token, None)
     if rem <= 0:
         raise HTTPException(status_code=429, detail="Daily AI quota exceeded")
+    _FALLBACK_QUOTA_USED[(today_key, user_id)] = _FALLBACK_QUOTA_USED.get((today_key, user_id), 0) + 1
     return max(0, rem - 1), False, None
 
 
@@ -589,29 +648,10 @@ async def increment_ai_quota(
     access_token: Optional[str] = None,
     profile: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Increment ai_daily_used (with daily reset support) and return updated profile."""
-    if not SUPABASE_URL or not SUPABASE_ANON_KEY or not access_token:
+    """Return profile without attempting RLS-blocked client PATCH writes."""
+    if not SUPABASE_URL:
         return None
-    now_iso = datetime.now(timezone.utc).isoformat()
-    current_used = reset_daily_quota_if_needed(profile) if profile else 0
-    payload: Dict[str, Any] = {
-        "ai_daily_used": current_used + 1,
-        "updated_at": now_iso,
-    }
-    if not profile or _needs_daily_reset(profile) or not profile.get("ai_quota_reset_at"):
-        payload["ai_quota_reset_at"] = now_iso
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.patch(
-                f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{user_id}",
-                headers=get_supabase_headers(access_token),
-                json=payload,
-            )
-            if resp.status_code in (200, 204):
-                return await fetch_profile(user_id, access_token)
-    except Exception:
-        pass
-    return None
+    return profile
 
 
 async def save_ai_analysis(
@@ -652,6 +692,10 @@ async def fetch_script_record(
     """Fetch a script row from Supabase using service role (preferred) or caller JWT."""
     if not SUPABASE_URL:
         return None
+    try:
+        script_uuid = str(uuid.UUID(script_id))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid script identifier")
     if SUPABASE_SERVICE_ROLE_KEY:
         headers = {
             "apikey": SUPABASE_SERVICE_ROLE_KEY,
@@ -665,8 +709,12 @@ async def fetch_script_record(
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.get(
-            f"{SUPABASE_URL}/rest/v1/scripts?id=eq.{script_id}&select=id,owner_id,title,language,source_code,is_public,is_private_runtime",
+            f"{SUPABASE_URL}/rest/v1/scripts",
             headers=headers,
+            params={
+                "id": f"eq.{script_uuid}",
+                "select": "id,owner_id,title,language,source_code,is_public,is_private_runtime",
+            },
         )
         if resp.status_code != 200:
             raise HTTPException(
@@ -691,13 +739,10 @@ async def chart_analyze(
 
     next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
 
-    provider = get_llm_provider()
-
     # Build candle summary for the LLM
     candles = req.candles
     if not candles:
-        if used_atomic_rpc:
-            await refund_ai_quota_rpc(user_id)
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
         raise HTTPException(status_code=400, detail="No candles provided")
 
     closes = [c.close for c in candles]
@@ -735,6 +780,7 @@ Sampled OHLC [ts, o, h, l, c]: {sampled}
 Provide structured zones aligned to the real timestamps and a summary in {req.locale}."""
 
     try:
+        provider = get_llm_provider()
         llm_response = await provider.generate(system_prompt, user_prompt)
         # Parse LLM JSON response
         try:
@@ -786,12 +832,10 @@ Provide structured zones aligned to the real timestamps and a summary in {req.lo
             summary_en=summary_en,
         )
     except HTTPException:
-        if used_atomic_rpc:
-            await refund_ai_quota_rpc(user_id)
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
         raise
     except Exception as e:
-        if used_atomic_rpc:
-            await refund_ai_quota_rpc(user_id)
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
         raise HTTPException(status_code=500, detail=str(e))
 
 
@@ -808,8 +852,6 @@ async def generate_script(
 
     next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
 
-    provider = get_llm_provider()
-
     if req.target_language == "mersadscript":
         system_prompt = f"""You are an expert MersadScript (bilingual English/Arabic) developer. Generate a MersadScript indicator, expert strategy, or drawing tool based on the user's prompt.
 
@@ -825,7 +867,7 @@ Grammar:
 - Corner HUD Panels (0-indexed up to 8 panels, 9 anchors): let p = new_panel("top_right", "small"); cell_in(p, 0, 0, "Label", gray); cell_in(p, 0, 1, val, mint)
 - Orders (expert / strategy only, next-bar-open fill): buy [size%] | sell [size%] | exit | close_pos | stop price | target price
 - Control Flow: if ... then ... [elif ... then ...] [else ...] end; repeat N ... end; while cond ... [break | continue] ... end; for i = 1 to 10 [step s] ... end
-- Built-ins: open, high, low, close, volume, time, bar, last, hl2, hlc3, ohlc4, sma, avg, ema, smooth, wma, hma, rsi, atr, macd, bands, stoch, stdev, highest, lowest, sum, change, roc, crossup, crossdown, rising, falling, bars_since, htf("close", 240), other("GOLD", "close"), symbol(), symbol_has("BTC"), bar_time, time_bar, bar_date, high_between, low_between, planet("mercury"), retrograde("venus"), moon_phase(), next_moon(), list/push/pop/get/len, fade(col, 0.2), to_text, abs, min, max, sqrt, round, clamp, nz, na
+- Built-ins: open, high, low, close, volume, time, bar, last, hl2/median, hlc3/typical, ohlc4, sma, avg, ema, smooth, wma, hma/hull, rsi, atr, true_range, macd, bands, stoch, adx, cci, mfi, obv, willr, momentum, stdev, highest, lowest, sum, change, roc, pct, crossup, crossdown, rising, falling, bars_since, htf("close", 240, 1), other("GOLD", "close", 0), symbol(), symbol_has("BTC"), timeframe(), bar_minutes(), bar_time, time_bar, bar_date, high_between, low_between, planet("mercury"), retrograde("venus"), moon_phase(), next_moon(), list/push/pop/get/len, fade(col, 0.2), to_text, abs, min, max, sqrt, round, clamp, nz/either, na (use na(x), never x == none)
 - Calm Palette: blue, white, ink, gray, sky, gold, sand, rose, mint, violet (Arabic keywords/functions also supported cleanly).
 
 Return ONLY valid JSON with keys: title, language, is_overlay, source_code, explanation.
@@ -850,6 +892,7 @@ Existing code: {req.existing_code or "(none)"}
 Target language: {req.target_language}"""
 
     try:
+        provider = get_llm_provider()
         llm_response = await provider.generate(system_prompt, user_prompt)
         try:
             parsed = json.loads(llm_response)
@@ -873,12 +916,10 @@ Target language: {req.target_language}"""
             quota_remaining=next_remaining,
         )
     except HTTPException:
-        if used_atomic_rpc:
-            await refund_ai_quota_rpc(user_id)
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
         raise
     except Exception as e:
-        if used_atomic_rpc:
-            await refund_ai_quota_rpc(user_id)
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
         raise HTTPException(status_code=500, detail=str(e))
 
 async def _fetch_missing_other_candles(
@@ -890,7 +931,7 @@ async def _fetch_missing_other_candles(
 
     refs = set(
         s.strip().upper()
-        for s in re.findall(r"""other\(\s*["']([^"']+)["']""", source_code or "")
+        for s in re.findall(r"""(?:other|رمز_آخر)\(\s*["']([^"']+)["']""", source_code or "")
         if s.strip()
     )
     missing = [s for s in refs if s not in existing and _normalize_other_sym(s) not in existing][:4]
@@ -945,11 +986,12 @@ async def execute_private(
     )
 
     if not SUPABASE_URL:
-        if not req.candles:
-            return ExecutePrivateResponse(series=[], markers=[], alerts=[])
         raise HTTPException(
             status_code=503, detail="Supabase is not configured for private scripts"
         )
+
+    if len(req.candles) > 25000:
+        raise HTTPException(status_code=400, detail="Too many candles (max 25000)")
 
     script = await fetch_script_record(req.script_id, access_token)
     if not script:
@@ -973,7 +1015,8 @@ async def execute_private(
         script.get("source_code", ""), other_dicts, req.timeframe
     )
     try:
-        out = execute_mersadscript(
+        out = await asyncio.to_thread(
+            execute_mersadscript,
             script["source_code"],
             candle_dicts,
             req.inputs,
@@ -983,7 +1026,7 @@ async def execute_private(
         )
     except TimeoutError as exc:
         raise HTTPException(status_code=408, detail=str(exc))
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
     return ExecutePrivateResponse(
@@ -1060,8 +1103,8 @@ def _is_forbidden_ip(ip_obj: ipaddress.IPv4Address | ipaddress.IPv6Address) -> b
     return False
 
 
-async def _resolve_and_pin_public_ip(host: str, port: int) -> str:
-    """Resolve host asynchronously and validate every address against SSRF rules."""
+async def _resolve_and_pin_public_ips(host: str, port: int) -> List[str]:
+    """Resolve host asynchronously, validate every IP against SSRF rules, IPv4-first."""
     loop = asyncio.get_running_loop()
     try:
         resolved = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
@@ -1070,20 +1113,80 @@ async def _resolve_and_pin_public_ip(host: str, port: int) -> str:
     if not resolved:
         raise HTTPException(status_code=400, detail="Unresolvable webhook hostname")
 
-    pinned_ip: Optional[str] = None
+    valid_ips: List[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    seen: set[str] = set()
     for entry in resolved:
         raw_ip = str(entry[4][0]).split("%", 1)[0]
         ip_obj = ipaddress.ip_address(raw_ip)
         if _is_forbidden_ip(ip_obj):
             raise HTTPException(status_code=400, detail="Resolved private IP forbidden")
-        if pinned_ip is None:
-            pinned_ip = str(ip_obj)
-    assert pinned_ip is not None
-    return pinned_ip
+        ip_str = str(ip_obj)
+        if ip_str not in seen:
+            seen.add(ip_str)
+            valid_ips.append(ip_obj)
+    if not valid_ips:
+        raise HTTPException(status_code=400, detail="Unresolvable webhook hostname")
+    valid_ips.sort(key=lambda ip: 0 if ip.version == 4 else 1)
+    return [str(ip) for ip in valid_ips]
+
+
+async def _resolve_and_pin_public_ip(host: str, port: int) -> str:
+    """Resolve host and return primary validated public IP (IPv4-preferred)."""
+    return (await _resolve_and_pin_public_ips(host, port))[0]
+
+
+def _check_webhook_rate_limit(user_key: str, limit: int = 20, window_sec: float = 60.0) -> None:
+    now = time.monotonic()
+    for k in list(_WEBHOOK_RATE_BUCKETS.keys()):
+        b = _WEBHOOK_RATE_BUCKETS[k]
+        while b and (now - b[0]) > window_sec:
+            b.popleft()
+        if not b and k != user_key:
+            _WEBHOOK_RATE_BUCKETS.pop(k, None)
+    if user_key not in _WEBHOOK_RATE_BUCKETS and len(_WEBHOOK_RATE_BUCKETS) >= 5000:
+        _WEBHOOK_RATE_BUCKETS.pop(next(iter(_WEBHOOK_RATE_BUCKETS)), None)
+    bucket = _WEBHOOK_RATE_BUCKETS[user_key]
+    if len(bucket) >= limit:
+        raise HTTPException(status_code=429, detail="Too many webhook dispatches; please slow down")
+    bucket.append(now)
+
+
+async def _verify_alert_ownership(
+    alert_id: str, user_id: str, access_token: Optional[str] = None
+) -> None:
+    if not SUPABASE_URL:
+        return
+    try:
+        alert_uuid = str(uuid.UUID(alert_id))
+    except (ValueError, AttributeError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid alert identifier")
+    headers = (
+        get_service_role_headers()
+        if SUPABASE_SERVICE_ROLE_KEY
+        else get_supabase_headers(access_token)
+    )
+    if not headers.get("apikey"):
+        return
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                f"{SUPABASE_URL}/rest/v1/alerts",
+                headers=headers,
+                params={"id": f"eq.{alert_uuid}", "select": "id,user_id"},
+            )
+    except Exception:
+        return
+    if resp.status_code != 200:
+        return
+    rows = resp.json() or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    if str(rows[0].get("user_id") or "") != user_id:
+        raise HTTPException(status_code=403, detail="Not authorized for this alert")
 
 
 async def _send_ssrf_safe_webhook(url: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Validate URL + public DNS IP + SNI-pinned TLS and POST webhook JSON without redirects."""
+    """Validate URL + public DNS IPs + SNI-pinned TLS and POST webhook JSON without redirects."""
     clean_url = url.strip()
     parsed = urlparse(clean_url)
     if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
@@ -1094,28 +1197,40 @@ async def _send_ssrf_safe_webhook(url: str, payload: Dict[str, Any]) -> Dict[str
         raise HTTPException(status_code=400, detail="Private/loopback webhook hosts are forbidden")
 
     port = parsed.port or 443
-    pinned_ip = await _resolve_and_pin_public_ip(host, port)
-    try:
-        transport = httpx.AsyncHTTPTransport()
-        transport._pool._network_backend = _PinnedIPBackend(pinned_ip)
-        async with httpx.AsyncClient(
-            timeout=6.0, transport=transport, follow_redirects=False
-        ) as client:
-            resp = await client.post(clean_url, json=payload)
-        return {"ok": resp.status_code < 400, "status": resp.status_code}
-    except Exception as exc:
-        return {"ok": False, "status": 0, "error": str(exc)}
+    pinned_ips = await _resolve_and_pin_public_ips(host, port)
+    for pinned_ip in pinned_ips:
+        try:
+            transport = httpx.AsyncHTTPTransport()
+            transport._pool._network_backend = _PinnedIPBackend(pinned_ip)
+            async with httpx.AsyncClient(
+                timeout=6.0, transport=transport, follow_redirects=False
+            ) as client:
+                resp = await client.post(clean_url, json=payload)
+            return {"ok": resp.status_code < 400, "status": resp.status_code}
+        except Exception:
+            continue
+    return {"ok": False, "status": 0, "error": "Webhook delivery failed"}
 
 
 @app.post("/api/v1/alerts/dispatch-webhook")
 async def dispatch_alert_webhook(
     req: WebhookAlertRequest,
+    authorization: Optional[str] = Header(None),
     token: Dict[str, Any] = Depends(verify_supabase_jwt),
 ):
     """Dispatch a public HTTPS alert webhook with async SNI-safe SSRF IP pinning."""
+    user_id = str(token.get("sub") or "")
+    _check_webhook_rate_limit(user_id or "anon")
+    access_token = (
+        authorization[7:]
+        if authorization and authorization.startswith("Bearer ")
+        else None
+    )
+    if req.alert_id:
+        await _verify_alert_ownership(req.alert_id, user_id, access_token)
     payload = {
         "source": "mersadx",
-        "user_id": token.get("sub"),
+        "user_id": user_id,
         "alert_id": req.alert_id,
         "symbol": req.symbol,
         "price": req.price,
@@ -1154,9 +1269,15 @@ VALID_TICKET_CATEGORIES = ("support", "bug", "feature", "plan_upgrade")
 
 def _check_support_rate_limit(client_key: str, limit: int = 5, window_sec: float = 300.0) -> None:
     now = time.monotonic()
+    for k in list(_SUPPORT_RATE_BUCKETS.keys()):
+        b = _SUPPORT_RATE_BUCKETS[k]
+        while b and (now - b[0]) > window_sec:
+            b.popleft()
+        if not b and k != client_key:
+            _SUPPORT_RATE_BUCKETS.pop(k, None)
+    if client_key not in _SUPPORT_RATE_BUCKETS and len(_SUPPORT_RATE_BUCKETS) >= 5000:
+        _SUPPORT_RATE_BUCKETS.pop(next(iter(_SUPPORT_RATE_BUCKETS)), None)
     bucket = _SUPPORT_RATE_BUCKETS[client_key]
-    while bucket and (now - bucket[0]) > window_sec:
-        bucket.popleft()
     if len(bucket) >= limit:
         raise HTTPException(status_code=429, detail="Too many support requests; please try later")
     bucket.append(now)
@@ -1180,8 +1301,9 @@ async def submit_support_ticket(
     if req.website and req.website.strip():
         return {"ok": True, "ticket_id": "ACCEPTED"}
 
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
     client_ip = (
-        (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        (xff.split(",")[-1].strip() if xff else "")
         or (request.client.host if request.client else "unknown")
     )
     _check_support_rate_limit(client_ip)
@@ -1193,7 +1315,7 @@ async def submit_support_ticket(
     user_id: Optional[str] = None
     if authorization and authorization.startswith("Bearer "):
         try:
-            claims = verify_supabase_jwt(authorization)
+            claims = await asyncio.to_thread(verify_supabase_jwt, authorization)
             user_id = claims.get("sub")
         except HTTPException:
             user_id = None

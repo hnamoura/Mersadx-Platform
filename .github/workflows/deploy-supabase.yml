@@ -51,6 +51,7 @@ jobs:
             cd infra
             supabase db push --db-url "$SUPABASE_DB_URL" --yes
           elif [ -n "$SUPABASE_ACCESS_TOKEN" ]; then
+            python3 -m pip install --quiet httpx
             cd apps/api
             python3 - << 'EOF'
           import asyncio
@@ -61,5 +62,5 @@ jobs:
               raise SystemExit(1)
           EOF
           else
-            echo "Warning: Neither SUPABASE_DB_URL nor SUPABASE_ACCESS_TOKEN is configured."
+            echo "::warning::Neither SUPABASE_DB_URL nor SUPABASE_ACCESS_TOKEN is configured in GitHub Secrets; relying on API startup auto-migrations."
           fi

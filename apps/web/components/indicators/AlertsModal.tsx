@@ -50,6 +50,7 @@ export const AlertsModal: React.FC = () => {
   const [selectedDrawingId, setSelectedDrawingId] = React.useState("");
   const [selectedScriptId, setSelectedScriptId] = React.useState("");
   const [selectedIndicatorName, setSelectedIndicatorName] = React.useState("");
+  const [indicatorPeriod, setIndicatorPeriod] = React.useState("");
   const [delayedLivePrice, setDelayedLivePrice] = React.useState<number | null>(null);
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">("unsupported");
@@ -158,7 +159,15 @@ export const AlertsModal: React.FC = () => {
       scriptId: condition === "scriptAlert" && selectedScriptId ? selectedScriptId : undefined,
       indicatorConfig:
         condition === "indicatorCross" && selectedIndicatorName
-          ? { indicatorName: selectedIndicatorName }
+          ? {
+              indicatorName: selectedIndicatorName,
+              period:
+                indicatorPeriod.trim() && Number.isFinite(Number(indicatorPeriod))
+                  ? Math.max(2, Math.min(250, Math.round(Number(indicatorPeriod))))
+                  : selectedIndicatorName === "RSI"
+                    ? 14
+                    : 20,
+            }
           : undefined,
       rulesJson:
         compoundList.length > 0
@@ -184,6 +193,8 @@ export const AlertsModal: React.FC = () => {
     setWebhookUrl("");
     setWatchlistWide(false);
     setCustomMessage("");
+    setSelectedIndicatorName("");
+    setIndicatorPeriod("");
     setExtraRules([]);
     setNlInput("");
   };
@@ -196,6 +207,8 @@ export const AlertsModal: React.FC = () => {
     setWebhookUrl(a.webhookUrl ?? "");
     setSelectedDrawingId(a.drawingId ?? "");
     setSelectedScriptId(a.scriptId ?? "");
+    setSelectedIndicatorName(a.indicatorConfig?.indicatorName ?? "");
+    setIndicatorPeriod(a.indicatorConfig?.period ? String(a.indicatorConfig.period) : "");
     setWatchlistWide(Boolean(a.watchlistWide));
     setCustomMessage(a.customMessage ?? "");
     if (a.rulesJson?.rules && a.rulesJson.rules.length > 1) {
@@ -491,21 +504,39 @@ export const AlertsModal: React.FC = () => {
                 </select>
               )}
               {condition === "indicatorCross" && (
-                <select
-                  value={selectedIndicatorName}
-                  onChange={(e) => setSelectedIndicatorName(e.target.value)}
-                  className="w-full py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
-                >
-                  <option value="">{tx("اختر مؤشراً (أو تقاطع السعر)…", "Pick active indicator…")}</option>
-                  {activeIndicators.map((ind) => (
-                    <option key={ind.id} value={ind.defId.toUpperCase()}>
-                      {ind.defId.toUpperCase()} ({ind.panel})
-                    </option>
-                  ))}
-                  <option value="RSI">RSI</option>
-                  <option value="MACD">MACD</option>
-                  <option value="EMA">EMA</option>
-                </select>
+                <div className="flex gap-2">
+                  <select
+                    value={selectedIndicatorName}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setSelectedIndicatorName(val);
+                      if (!indicatorPeriod && val) {
+                        setIndicatorPeriod(val === "RSI" ? "14" : "20");
+                      }
+                    }}
+                    className="flex-1 py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
+                  >
+                    <option value="">{tx("اختر مؤشراً (أو تقاطع السعر)…", "Pick active indicator…")}</option>
+                    {activeIndicators.map((ind) => (
+                      <option key={ind.id} value={ind.defId.toUpperCase()}>
+                        {ind.defId.toUpperCase()} ({ind.panel})
+                      </option>
+                    ))}
+                    <option value="RSI">RSI</option>
+                    <option value="MACD">MACD</option>
+                    <option value="EMA">EMA</option>
+                    <option value="SMA">SMA</option>
+                  </select>
+                  <input
+                    type="number"
+                    min={2}
+                    max={250}
+                    value={indicatorPeriod}
+                    onChange={(e) => setIndicatorPeriod(e.target.value)}
+                    placeholder={tx("الفترة (14)", "Period (14)")}
+                    className="w-28 py-1.5 px-2 rounded border border-border bg-surface-2 text-xs text-text outline-none"
+                  />
+                </div>
               )}
               {condition === "scriptAlert" && (
                 <select

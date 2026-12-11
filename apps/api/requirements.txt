@@ -6,6 +6,7 @@ python-dotenv>=1.0.0
 # Supabase JWT verification: JWKS (ES256/ECC) with HS256 fallback
 PyJWT[crypto]>=2.9.0
 psycopg[binary]>=3.2.0
+pywebpush>=2.0.0
 
 # Test dependencies
 pytest>=8.0.0

@@ -157,7 +157,6 @@ KEYWORDS: Dict[str, str] = {
     "repeat": "REPEAT",
     "from": "FROM",
     "to": "TO",
-    "step": "STEP",
     "break": "BREAK",
     "continue": "CONTINUE",
     "fn": "FN",
@@ -184,12 +183,12 @@ KEYWORDS: Dict[str, str] = {
     "استراتيجية": "STRATEGY",
     "خبير": "EXPERT",
     "أداة": "TOOL", "اداة": "TOOL",
-    "على_السعر": "OVERLAY",
+    "على_السعر": "OVERLAY", "تراكب": "OVERLAY",
     "نافذة": "PANE", "منفصل": "PANE",
     "مدخل": "INPUT",
     "خيار": "OPTION",
-    "معلومات": "INFO",
-    "متغير": "LET",
+    "معلومة": "INFO", "معلومات": "INFO",
+    "متغير": "LET", "اجعل": "LET",
     "احفظ": "KEEP",
     "ارسم": "DRAW",
     "مستوى": "LEVEL",
@@ -434,17 +433,18 @@ def _to_text(v: Any, decimals: Optional[int] = None) -> str:
     if v is None:
         return "—"
     if isinstance(v, bool):
-        return "true" if v else "false"
+        return "yes" if v else "no"
+    if isinstance(v, (list, tuple)):
+        return "[" + ", ".join(_to_text(x, decimals) for x in v) + "]"
     if _is_num(v):
         f = float(v)
         if decimals is not None:
-            d = max(0, min(8, int(decimals)))
+            d = max(0, min(10, int(decimals)))
             return f"{f:.{d}f}"
-        if abs(f) >= 1000:
-            return f"{f:.2f}"
-        if abs(f - round(f)) < 1e-9:
-            return str(int(round(f)))
-        return str(round(f, 4))
+        rounded = round(f, 6)
+        if abs(rounded - round(rounded)) < 1e-9:
+            return str(int(round(rounded)))
+        return f"{rounded:.6f}".rstrip("0").rstrip(".")
     return str(v)
 
 
@@ -605,6 +605,11 @@ def _crossdown(a: List[Optional[float]], b: List[Optional[float]]) -> List[bool]
 
 # ── Lexer ─────────────────────────────────────────────────────────────────────
 
+_HEX_COLOR_PREV_TOKENS = {
+    "COLOR", "EQ", "COLONEQ", "COMMA", "LPAREN", "QMARK", "COLON", "PAINT", "RETURN", "EQEQ", "NOTEQ"
+}
+
+
 def _is_hex_color(src: str, pos: int) -> bool:
     return bool(re.match(r"^#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-zA-Z_])", src[pos : pos + 11]))
 
@@ -658,23 +663,43 @@ def _tokenize(src: str) -> List[Tuple[str, Any]]:
             pos = end + 2
             continue
         if ch == "#":
-            if _is_hex_color(src, pos):
+            prev_nl = src.rfind("\n", 0, pos)
+            at_line_start = src[prev_nl + 1 : pos].strip(" \t\r\u200f\u200e") == ""
+            prev_tok = tokens[-1][0] if tokens else None
+            if (not at_line_start) and (prev_tok in _HEX_COLOR_PREV_TOKENS) and _is_hex_color(src, pos):
                 m = re.match(r"^#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})", src[pos:])
                 if m:
-                    tokens.append(("STRING", m.group(0)))
+                    raw_hex = m.group(1).lower()
+                    hex_val = (
+                        f"#{raw_hex[0]*2}{raw_hex[1]*2}{raw_hex[2]*2}"
+                        if len(raw_hex) == 3
+                        else f"#{raw_hex}"
+                    )
+                    tokens.append(("STRING", hex_val))
                     pos += len(m.group(0))
                     continue
             nl = src.find("\n", pos)
             pos = n if nl == -1 else nl
             continue
-        if ch in '"\'':
+        if ch in '"\'“”':
             q = ch
+            close_set = {'"', "“", "”"} if q in ("“", "”") else {q}
             pos += 1
             buf: List[str] = []
-            while pos < n and src[pos] != q:
+            while pos < n and src[pos] not in close_set:
                 if src[pos] == "\\" and pos + 1 < n:
                     pos += 1
-                buf.append(src[pos])
+                    esc = src[pos]
+                    if esc == "n":
+                        buf.append("\n")
+                    elif esc == "t":
+                        buf.append("\t")
+                    elif esc == "r":
+                        buf.append("\r")
+                    else:
+                        buf.append(esc)
+                else:
+                    buf.append(src[pos])
                 pos += 1
             if pos >= n:
                 raise ValueError("Unterminated string literal")
@@ -730,21 +755,36 @@ def _tokenize(src: str) -> List[Tuple[str, Any]]:
             continue
         if ch.isalpha() or ch == "_" or ord(ch) > 127:
             end = pos
-            while end < n and (src[end].isalnum() or src[end] == "_" or ord(src[end]) > 127):
+            while end < n and (
+                src[end].isalnum()
+                or src[end] == "_"
+                or ord(src[end]) > 127
+                or (
+                    src[end] == "."
+                    and end + 1 < n
+                    and src[end + 1] != "."
+                    and (src[end + 1].isalnum() or src[end + 1] == "_" or ord(src[end + 1]) > 127)
+                )
+            ):
                 end += 1
             word = src[pos:end]
             pos = end
+            base_word = word[3:] if word.startswith("ta.") else (word[5:] if word.startswith("math.") else word)
             kw = KEYWORDS.get(word) or KEYWORDS.get(word.lower())
             if kw:
                 tokens.append((kw, word))
             elif word.lower() in NAMED_COLORS or word in NAMED_COLORS:
                 tokens.append(("IDENT", word.lower() if word.lower() in NAMED_COLORS else word))
-            elif word in SERIES_AR:
-                tokens.append(("IDENT", SERIES_AR[word]))
-            elif word in FUNC_AR:
-                tokens.append(("IDENT", FUNC_AR[word]))
+            elif base_word in SERIES_AR:
+                tokens.append(("IDENT", SERIES_AR[base_word]))
+            elif base_word in FUNC_AR:
+                tokens.append(("IDENT", FUNC_AR[base_word]))
             else:
-                tokens.append(("IDENT", word))
+                tokens.append(("IDENT", base_word if (word.startswith("ta.") or word.startswith("math.")) else word))
+            continue
+        if ch == ".":
+            tokens.append(("NUMBER", 0.0))
+            pos += 1
             continue
         pos += 1
     tokens.append(("EOF", None))
@@ -824,6 +864,7 @@ class _Parser:
         if self.cur()[0] in ("INDICATOR", "STRATEGY", "EXPERT", "TOOL"):
             hk = self.cur()[0]
             kind = "expert" if hk == "EXPERT" else "strategy" if hk == "STRATEGY" else "tool" if hk == "TOOL" else "indicator"
+            overlay = kind != "indicator"
             self.pos += 1
             if self.cur()[0] == "STRING":
                 title = str(self.cur()[1])
@@ -1235,7 +1276,7 @@ class _Parser:
             expr = self._parse_expr()
             name: Optional[str] = None
             color_expr: Optional[Dict[str, Any]] = None
-            dashed = True
+            dashed = False
             while self.cur()[0] not in ("NL", "EOF", "END", "ELSE", "ELIF", "RBRACE"):
                 if self.match("NAME"):
                     if self.cur()[0] == "STRING":
@@ -1327,7 +1368,10 @@ class _Parser:
             start = self._parse_expr()
             self.expect("TO")
             end_expr = self._parse_expr()
-            step_expr = self._parse_expr() if self.match("STEP") else None
+            step_expr = None
+            if self.cur()[0] == "IDENT" and str(self.cur()[1]).lower() in ("step", "خطوة", "بخطوة"):
+                self.pos += 1
+                step_expr = self._parse_expr()
             if self.match("LBRACE"):
                 body, counter = self._parse_block(inputs, counter, {"RBRACE"})
                 self.expect("RBRACE")
@@ -1589,6 +1633,7 @@ MAX_OBJECTS = 500
 MAX_LIST = 10_000
 MAX_PANELS = 8
 MAX_MARKS = 500
+MAX_CALL_DEPTH = 24
 
 
 def execute_mersadscript(
@@ -1699,7 +1744,7 @@ def execute_mersadscript(
 
                 def _walk_fn(flist: List[Dict[str, Any]]) -> None:
                     for fs in flist:
-                        if fs["kind"] == "let":
+                        if fs["kind"] == "let" and fs.get("is_decl", True):
                             fn_lets.extend(fs.get("names") or [fs["name"]])
                         elif fs["kind"] == "if":
                             _walk_fn(fs["body"])
@@ -1822,6 +1867,7 @@ def execute_mersadscript(
     arg_hist: Dict[Tuple[int, int], List[Any]] = {}
     cur_bar = 0
     step_count = 0
+    call_depth = 0
 
     def _check_budget() -> None:
         nonlocal step_count
@@ -1947,13 +1993,14 @@ def execute_mersadscript(
             arr[cur_bar] = val
             return val
 
-        def _arg_at(a_idx: int, offset: int) -> Any:
-            if offset == 0:
+        def _arg_at(a_idx: int, offset: Any) -> Any:
+            off_i = int(round(float(offset))) if _is_num(offset) else 0
+            if off_i == 0:
                 return _rec_arg(a_idx, args[a_idx] if a_idx < len(args) else None)
             if a_idx < len(arg_exprs) and arg_exprs[a_idx]["kind"] == "ident":
-                return _resolve_ident(arg_exprs[a_idx]["name"], locals_env, offset)
+                return _resolve_ident(arg_exprs[a_idx]["name"], locals_env, off_i)
             arr = arg_hist.get((call_id, a_idx))
-            idx = cur_bar - offset
+            idx = cur_bar - off_i
             return arr[idx] if arr is not None and 0 <= idx < n else None
 
         def _win(a_idx: int, length_val: Any) -> Optional[List[float]]:
@@ -1993,11 +2040,24 @@ def execute_mersadscript(
             if not _is_num(v):
                 return st.get("val")
             if st.get("bar") != cur_bar:
-                st["base"] = st.get("val")
+                st["prev_count"] = st.get("count", 0)
+                st["prev_sum"] = st.get("sum", 0.0)
+                st["prev_val"] = st.get("val")
                 st["bar"] = cur_bar
-            base = st.get("base")
             fv = float(v)
-            st["val"] = fv if base is None else (float(base) * (length - 1) + fv) / length
+            c_count = int(st.get("prev_count", 0)) + 1
+            if c_count < length:
+                st["count"] = c_count
+                st["sum"] = float(st.get("prev_sum", 0.0)) + fv
+                st["val"] = None
+            elif c_count == length:
+                st["count"] = c_count
+                st["sum"] = float(st.get("prev_sum", 0.0)) + fv
+                st["val"] = st["sum"] / length
+            else:
+                st["count"] = c_count
+                pv = float(st["prev_val"]) if _is_num(st.get("prev_val")) else fv
+                st["val"] = fv * (1.0 / length) + pv * (1.0 - 1.0 / length)
             return st["val"]
 
         if fn == "wma":
@@ -2009,7 +2069,7 @@ def execute_mersadscript(
 
         if fn in ("hull", "hma"):
             length = max(1, round(float(args[1] if len(args) > 1 and _is_num(args[1]) else 14)))
-            _arg_at(0, args[0] if args else None)
+            _arg_at(0, 0)
             src_arr = arg_hist.get((call_id, 0), [])
             if cur_bar < length - 1:
                 return None
@@ -2040,13 +2100,24 @@ def execute_mersadscript(
             return tot / (sq_len * (sq_len + 1) / 2.0)
 
         if fn == "vwap":
+            ts_ms = times[cur_bar] if times[cur_bar] > 1e11 else times[cur_bar] * 1000
+            day = int(ts_ms // 86_400_000)
+            if st.get("bar") != cur_bar:
+                st["prev_day"] = st.get("day", -1)
+                st["prev_pv"] = st.get("pv", 0.0)
+                st["prev_v"] = st.get("v", 0.0)
+                st["bar"] = cur_bar
             typ = (highs[cur_bar] + lows[cur_bar] + closes[cur_bar]) / 3.0
             vol = max(0.0, volumes[cur_bar])
-            pv = st.get("pv", 0.0) + typ * vol
-            vv = st.get("v", 0.0) + vol
-            st["pv"] = pv
-            st["v"] = vv
-            return pv / vv if vv > 0 else typ
+            if st.get("prev_day") == day:
+                st["day"] = day
+                st["pv"] = float(st.get("prev_pv", 0.0)) + typ * vol
+                st["v"] = float(st.get("prev_v", 0.0)) + vol
+            else:
+                st["day"] = day
+                st["pv"] = typ * vol
+                st["v"] = vol
+            return st["pv"] / st["v"] if st["v"] > 0 else None
 
         if fn == "sum":
             w = _win(0, args[1] if len(args) > 1 else 14)
@@ -2084,7 +2155,7 @@ def execute_mersadscript(
 
         if fn == "prev":
             off = max(1, round(float(args[1] if len(args) > 1 and _is_num(args[1]) else 1)))
-            _arg_at(0, args[0] if args else None)
+            _arg_at(0, 0)
             return _arg_at(0, off)
 
         if fn == "change":
@@ -2094,7 +2165,8 @@ def execute_mersadscript(
             return (float(a0) - float(a1)) if _is_num(a0) and _is_num(a1) else None
 
         if fn in ("roc", "pct"):
-            off = max(1, round(float(args[1] if len(args) > 1 and _is_num(args[1]) else 9)))
+            default_off = 1 if fn == "pct" else 9
+            off = max(1, round(float(args[1] if len(args) > 1 and _is_num(args[1]) else default_off)))
             a0 = _arg_at(0, 0)
             a1 = _arg_at(0, off)
             return ((float(a0) - float(a1)) / float(a1) * 100.0) if _is_num(a0) and _is_num(a1) and float(a1) != 0.0 else None
@@ -2149,7 +2221,7 @@ def execute_mersadscript(
 
         if fn == "rsi":
             ln = max(1, round(float(args[1] if len(args) > 1 and _is_num(args[1]) else 14)))
-            _arg_at(0, args[0] if args else None)
+            _arg_at(0, 0)
             if cur_bar < ln:
                 return None
             gains = []
@@ -2214,30 +2286,32 @@ def execute_mersadscript(
 
         if fn == "stoch":
             kl = max(1, round(float(args[0] if len(args) > 0 and _is_num(args[0]) else 14)))
-            dl = max(1, round(float(args[1] if len(args) > 1 and _is_num(args[1]) else 3)))
-            sm = max(1, round(float(args[2] if len(args) > 2 and _is_num(args[2]) else 3)))
+            sm = max(1, round(float(args[1] if len(args) > 1 and _is_num(args[1]) else 3)))
+            dl = max(1, round(float(args[2] if len(args) > 2 and _is_num(args[2]) else 3)))
             if cur_bar < kl - 1:
                 return [None, None]
             hh = max(highs[cur_bar - kl + 1 : cur_bar + 1])
             ll = min(lows[cur_bar - kl + 1 : cur_bar + 1])
             raw_k = 50.0 if hh == ll else (closes[cur_bar] - ll) / (hh - ll) * 100.0
-            rk_arr = st.setdefault("rk", [])
             if st.get("bar") != cur_bar:
-                rk_arr.append(raw_k)
-                if len(rk_arr) > sm:
-                    rk_arr.pop(0)
-                k_val = sum(rk_arr) / len(rk_arr) if len(rk_arr) == sm else None
-                d_arr = st.setdefault("darr", [])
-                if k_val is not None:
-                    d_arr.append(k_val)
-                    if len(d_arr) > dl:
-                        d_arr.pop(0)
-                st["kv"] = k_val
-                st["dv"] = (sum(d_arr) / len(d_arr)) if len(d_arr) == dl else None
+                st["prev_rk"] = list(st.get("rk", []))
+                st["prev_darr"] = list(st.get("darr", []))
                 st["bar"] = cur_bar
-            return [st.get("kv"), st.get("dv")]
+            rk_arr = (list(st.get("prev_rk", [])) + [raw_k])[-sm:]
+            k_val = sum(rk_arr) / len(rk_arr) if len(rk_arr) == sm else None
+            prev_darr = list(st.get("prev_darr", []))
+            d_arr = (prev_darr + ([k_val] if k_val is not None else []))[-dl:]
+            st["rk"] = rk_arr
+            st["darr"] = d_arr
+            d_val = (sum(d_arr) / len(d_arr)) if len(d_arr) == dl else None
+            return [k_val, d_val]
 
         if fn == "momentum":
+            if len(args) >= 2:
+                ln = max(1, round(float(args[1] if _is_num(args[1]) else 10)))
+                a0 = _arg_at(0, 0)
+                a1 = _arg_at(0, ln)
+                return (float(a0) - float(a1)) if _is_num(a0) and _is_num(a1) else None
             ln = max(1, round(float(args[0] if args and _is_num(args[0]) else 10)))
             return (closes[cur_bar] - closes[cur_bar - ln]) if cur_bar >= ln else None
 
@@ -2381,6 +2455,20 @@ def execute_mersadscript(
         if fn in ("bar_minutes", "tf_minutes"):
             step = _bar_step_ms()
             return step / 60_000.0 if step > 10000 else step / 60.0
+        if fn == "timeframe":
+            step = _bar_step_ms()
+            mins = round(step / 60_000.0) if step > 10000 else max(1, round(step / 60.0))
+            if mins >= 40000:
+                return "1M"
+            if mins >= 10080:
+                return "1w"
+            if mins >= 4320:
+                return "3d"
+            if mins >= 1440:
+                return "1d"
+            if mins >= 60 and mins % 60 == 0:
+                return f"{mins // 60}h"
+            return f"{max(1, mins)}m"
         if fn == "bar_time":
             return time_of_bar_index(float(args[0])) if args and _is_num(args[0]) else None
         if fn == "time_bar":
@@ -2398,15 +2486,15 @@ def execute_mersadscript(
             if len(args) < 2 or not _is_num(args[0]) or not _is_num(args[1]):
                 return None
             lo = max(0, min(round(float(args[0])), round(float(args[1]))))
-            hi = min(cur_bar, max(round(float(args[0])), round(float(args[1]))))
+            hi = min(n - 1, max(round(float(args[0])), round(float(args[1]))))
             if hi < lo:
                 return None
             arr_hl = highs if fn == "high_between" else lows
             return max(arr_hl[lo : hi + 1]) if fn == "high_between" else min(arr_hl[lo : hi + 1])
 
         if fn == "htf":
-            field = str(args[0] if args else "close")
-            if field not in ("open", "high", "low", "close"):
+            field = str(args[0] if args else "close").lower()
+            if field not in ("open", "high", "low", "close", "volume"):
                 field = "close"
             mins = max(1, round(float(args[1] if len(args) > 1 and _is_num(args[1]) else 60)))
             back = max(0, int(float(args[2]))) if len(args) > 2 and _is_num(args[2]) else 0
@@ -2417,12 +2505,16 @@ def execute_mersadscript(
             for j in range(upto + 1, cur_bar + 1):
                 ts_ms = times[j] if times[j] > 1e11 else times[j] * 1000
                 b_key = int((ts_ms - shift) // ms_unit)
+                vol = volumes[j]
                 if not buckets or buckets[-1]["k"] != b_key:
-                    buckets.append({"k": b_key, "open": opens[j], "high": highs[j], "low": lows[j], "close": closes[j]})
+                    buckets.append({"k": b_key, "open": opens[j], "high": highs[j], "low": lows[j], "close": closes[j], "volume": vol})
                     if len(buckets) > 1000:
                         buckets.pop(0)
                 else:
                     buckets[-1]["high"] = max(buckets[-1]["high"], highs[j])
+                    buckets[-1]["low"] = min(buckets[-1]["low"], lows[j])
+                    buckets[-1]["close"] = closes[j]
+                    buckets[-1]["volume"] = buckets[-1].get("volume", 0.0) + vol
                     buckets[-1]["low"] = min(buckets[-1]["low"], lows[j])
                     buckets[-1]["close"] = closes[j]
             st["upto"] = cur_bar
@@ -2659,9 +2751,24 @@ def execute_mersadscript(
                     per_type_ids[ob["type"]].remove(oid)
             return None
         if fn == "erase_all":
-            objects_map.clear()
-            for q in per_type_ids.values():
-                q.clear()
+            type_arg = str(args[0]).strip().lower() if args and isinstance(args[0], str) else ""
+            ar_type_map = {
+                "خط": "line",
+                "صندوق": "box",
+                "لافتة": "label",
+                "خط_رأسي": "vline",
+                "خط_أفقي": "hline",
+                "دائرة": "circle",
+            }
+            target_type = ar_type_map.get(type_arg, type_arg)
+            if target_type in per_type_ids:
+                for oid in list(per_type_ids[target_type]):
+                    objects_map.pop(oid, None)
+                per_type_ids[target_type].clear()
+            else:
+                objects_map.clear()
+                for q in per_type_ids.values():
+                    q.clear()
             return 0
         if fn == "exists":
             return round(float(args[0])) in objects_map if args and _is_num(args[0]) else False
@@ -2742,15 +2849,21 @@ def execute_mersadscript(
         uf = user_fns.get(fn)
         if uf is None:
             raise ValueError(f'Unknown function "{fn}"')
+        nonlocal call_depth
+        if call_depth >= MAX_CALL_DEPTH:
+            raise RecursionError("Max function recursion depth exceeded")
         fn_locals: Dict[str, Any] = {}
         for idx_p, pname in enumerate(uf["params"]):
             fn_locals[pname] = args[idx_p] if idx_p < len(args) else None
         for ln in uf["lets"]:
             fn_locals.setdefault(ln, None)
+        call_depth += 1
         try:
             _exec_block(uf["body"], fn_locals)
         except _ReturnSignal as ret:
             return ret.value
+        finally:
+            call_depth -= 1
         return None
 
     def _eval_expr(expr: Dict[str, Any], locals_env: Dict[str, Any]) -> Any:
@@ -2841,10 +2954,11 @@ def execute_mersadscript(
             if sk == "let":
                 val = _eval_expr(s["expr"], locals_env)
                 names = s.get("names")
-                if names and isinstance(val, (list, tuple)):
+                if names:
+                    seq_vals = val if isinstance(val, (list, tuple)) else []
                     for idx_n, nm in enumerate(names):
-                        v_i = val[idx_n] if idx_n < len(val) else None
-                        if nm in locals_env and not s.get("is_decl"):
+                        v_i = seq_vals[idx_n] if idx_n < len(seq_vals) else None
+                        if nm in locals_env:
                             locals_env[nm] = v_i
                         else:
                             let_hist.setdefault(nm, [None] * n)[cur_bar] = v_i
@@ -2887,11 +3001,10 @@ def execute_mersadscript(
                     slot["colors"][cur_bar] = c_val
             elif sk == "level":
                 lv_idx = id(s)
-                if lv_idx not in levels_map:
-                    v = _eval_expr(s["expr"], locals_env)
-                    if _is_num(v):
-                        col = _resolve_color(_eval_expr(s["colorExpr"], locals_env), 0, theme) if s.get("colorExpr") else "#94a3b8"
-                        levels_map[lv_idx] = {"value": float(v), "color": col, "dashed": bool(s.get("dashed", True)), **({"name": s["name"]} if s.get("name") else {})}
+                v = _eval_expr(s["expr"], locals_env)
+                if _is_num(v):
+                    col = _resolve_color(_eval_expr(s["colorExpr"], locals_env), 0, theme) if s.get("colorExpr") else "#94a3b8"
+                    levels_map[lv_idx] = {"value": float(v), "color": col, "dashed": bool(s.get("dashed", False)), **({"name": s["name"]} if s.get("name") else {})}
             elif sk == "mark":
                 if len(markers) < MAX_MARKS:
                     col = _resolve_color(_eval_expr(s["colorExpr"], locals_env), 0, theme) if s.get("colorExpr") else ("#22c55e" if s["position"] == "below" else "#ef4444")
@@ -3125,20 +3238,40 @@ def execute_mersadscript(
     for p in panel_states:
         if not p["cells"]:
             continue
+        cells_copy = dict(p["cells"])
+        covered: set = set()
+        spans: Dict[str, Tuple[int, int]] = {}
+        for m_key, (rows_m, cols_m) in p["merges"].items():
+            if m_key in covered:
+                continue
+            r0, c0 = (int(x) for x in m_key.split(":"))
+            r1 = min(40, r0 + rows_m)
+            c1 = min(16, c0 + cols_m)
+            for rr in range(r0, r1):
+                for cc in range(c0, c1):
+                    if rr != r0 or cc != c0:
+                        covered.add(f"{rr}:{cc}")
+            spans[m_key] = (r1 - r0, c1 - c0)
+            if m_key not in cells_copy:
+                cells_copy[m_key] = {"row": r0, "col": c0, "text": ""}
         cells_list = []
-        for k_c, c_obj in p["cells"].items():
-            merge_dims = p["merges"].get(k_c)
+        for k_c, c_obj in cells_copy.items():
+            if k_c in covered:
+                continue
+            merge_dims = spans.get(k_c)
             if merge_dims:
                 c_obj = {**c_obj, "rows": merge_dims[0], "cols": merge_dims[1]}
             cells_list.append(c_obj)
-        panels_out.append({
-            "id": p["id"],
-            "where": p["where"],
-            **({"size": p["size"]} if p["size"] else {}),
-            **({"frame": p["frame"]} if p["frame"] else {}),
-            **({"border": p["border"]} if p["border"] else {}),
-            "cells": cells_list,
-        })
+        cells_list.sort(key=lambda c: (int(c.get("row", 0)), int(c.get("col", 0))))
+        if cells_list:
+            panels_out.append({
+                "id": p["id"],
+                "where": p["where"],
+                **({"size": p["size"]} if p["size"] else {}),
+                **({"frame": p["frame"]} if p["frame"] else {}),
+                **({"border": p["border"]} if p["border"] else {}),
+                "cells": cells_list,
+            })
     if panels_out:
         out["panels"] = panels_out
     if ast["info"]:

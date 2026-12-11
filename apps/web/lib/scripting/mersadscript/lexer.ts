@@ -88,9 +88,11 @@ const KEYWORDS: Record<string, TokenType> = {
   "على_السعر": "OVERLAY",
   "تراكب": "OVERLAY",
   "نافذة": "PANE",
+  "منفصل": "PANE",
   "مدخل": "INPUT",
   "خيار": "OPTION",
   "معلومة": "INFO",
+  "معلومات": "INFO",
   "متغير": "LET",
   "اجعل": "LET",
   "احفظ": "KEEP",
@@ -98,6 +100,7 @@ const KEYWORDS: Record<string, TokenType> = {
   "مستوى": "LEVEL",
   "لون_شمعة": "PAINT",
   "لوّن": "PAINT",
+  "تلوين": "PAINT",
   "جدول": "TABLE",
   "باسم": "NAME",
   "اسم": "NAME",
@@ -155,11 +158,27 @@ const KEYWORDS: Record<string, TokenType> = {
   "او": "OR",
   "ليس": "NOT",
   "صحيح": "TRUE",
+  "صح": "TRUE",
   "نعم": "TRUE",
+  "خطأ": "FALSE",
   "خطا": "FALSE",
   "لا": "FALSE",
   "لاشيء": "NONE",
 };
+
+const HEX_COLOR_PREV_TOKENS = new Set<TokenType>([
+  "COLOR",
+  "EQ",
+  "COLONEQ",
+  "COMMA",
+  "LPAREN",
+  "QMARK",
+  "COLON",
+  "PAINT",
+  "RETURN",
+  "EQEQ",
+  "NOTEQ",
+]);
 
 const OPERATORS: Record<string, TokenType> = {
   "==": "EQEQ",
@@ -222,6 +241,19 @@ export class Lexer {
     return Boolean(m);
   }
 
+  private isAtLineStart(): boolean {
+    const prevNl = this.input.lastIndexOf("\n", this.pos - 1);
+    const segment = this.input.slice(prevNl + 1, this.pos);
+    return /^[ \t\r\u200f\u200e]*$/.test(segment);
+  }
+
+  private shouldLexHexColor(tokens: Token[]): boolean {
+    if (this.isAtLineStart()) return false;
+    const prev = tokens[tokens.length - 1];
+    if (!prev || prev.type === "NL") return false;
+    return HEX_COLOR_PREV_TOKENS.has(prev.type) && this.isHexColorLiteral();
+  }
+
   private skipInlineWhitespaceAndComments(tokens: Token[], parenDepth: number): void {
     while (this.pos < this.input.length) {
       const ch = this.peek();
@@ -254,7 +286,7 @@ export class Lexer {
           this.next();
           this.next();
         }
-      } else if (ch === "#" && !this.isHexColorLiteral()) {
+      } else if (ch === "#" && !this.shouldLexHexColor(tokens)) {
         while (this.pos < this.input.length && this.peek() !== "\n") {
           this.next();
         }
@@ -320,7 +352,11 @@ export class Lexer {
     let ident = "";
     while (
       this.pos < this.input.length &&
-      (/[\p{L}\p{N}\p{Mn}_]/u.test(this.peek()) || this.peek() === "." || this.peek() === "ـ")
+      (/[\p{L}\p{N}\p{Mn}_]/u.test(this.peek()) ||
+        (this.peek() === "." &&
+          this.input[this.pos + 1] !== "." &&
+          /[\p{L}\p{N}_]/u.test(this.input[this.pos + 1] ?? "")) ||
+        this.peek() === "ـ")
     ) {
       ident += this.next();
     }
@@ -344,7 +380,7 @@ export class Lexer {
 
       if (ch === '"' || ch === "'" || ch === "“" || ch === "”") {
         tokens.push(this.readString());
-      } else if (ch === "#" && this.isHexColorLiteral()) {
+      } else if (ch === "#" && this.shouldLexHexColor(tokens)) {
         const m = /^#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})/u.exec(
           this.input.slice(this.pos, this.pos + 10)
         )!;
@@ -363,7 +399,12 @@ export class Lexer {
         this.next();
         tokens.push({ type: "RANGE", value: "..", line: startLine, col: startCol });
       } else if (ch === ".") {
-        tokens.push(this.readNumber());
+        if (/[\d]/.test(this.input[this.pos + 1] ?? "")) {
+          tokens.push(this.readNumber());
+        } else {
+          this.next();
+          tokens.push({ type: "NUMBER", value: 0, line: startLine, col: startCol });
+        }
       } else if (ch === "(") {
         parenDepth++;
         this.next();

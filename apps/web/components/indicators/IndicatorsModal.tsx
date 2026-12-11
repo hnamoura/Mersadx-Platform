@@ -386,11 +386,13 @@ export const IndicatorsModal: React.FC = () => {
           inputs,
           symbol,
           otherCandles,
+          theme: theme === "light" ? "light" : "dark",
         });
         if (!res.ok || !res.result) {
           throw new Error(res.error || "Script execution error");
         }
         addCustomScriptToChart({
+          scriptId: script.id,
           title: script.title,
           overlay: script.is_overlay,
           result: res.result,
