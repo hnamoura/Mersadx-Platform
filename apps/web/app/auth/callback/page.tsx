@@ -31,6 +31,15 @@ export default function AuthCallbackPage() {
         }
         const { data } = await supabase.auth.getSession();
         if (data.session?.user) {
+          try {
+            const pendingInvite = localStorage.getItem("mersadx:pendingInviteCode");
+            if (pendingInvite) {
+              await supabase.rpc("redeem_invite_code", { p_code: pendingInvite });
+              localStorage.removeItem("mersadx:pendingInviteCode");
+            }
+          } catch {
+            // ignore invite redemption error
+          }
           const profile = await ensureUserProfile(supabase, data.session.user);
           if (active && profile) {
             setProfile(profile);

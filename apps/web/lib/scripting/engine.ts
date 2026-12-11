@@ -7,6 +7,7 @@ export interface ScriptEngineOptions {
   inputs: Record<string, number | string | boolean>;
   symbol?: string;
   otherCandles?: Record<string, Candle[]>;
+  theme?: "dark" | "light";
 }
 
 export interface ScriptRunResult {
@@ -92,6 +93,7 @@ abstract class BaseWorkerEngine {
         inputs: opts.inputs,
         symbol: opts.symbol,
         otherCandles: opts.otherCandles,
+        theme: opts.theme,
       });
     });
   }

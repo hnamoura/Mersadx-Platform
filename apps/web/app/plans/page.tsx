@@ -72,14 +72,14 @@ const TIERS = [
     popular: false,
     featuresAr: [
       "30 مؤشراً لكل رسم بياني",
-      "تقسيم أربع شاشات (2x2)",
+      "تقسيم حتى 8 شاشات (4x2)",
       "طلبات ذكاء اصطناعي غير محدودة",
       "سكريبتات محفوظة: غير محدودة",
       "تنبيهات نشطة: 1000",
     ],
     featuresEn: [
       "30 indicators per chart",
-      "Four-pane workspace (2x2)",
+      "Multi-pane workspace (up to 4x2)",
       "Unlimited AI analysis requests",
       "Saved custom scripts: Unlimited",
       "Active price alerts: 1,000",

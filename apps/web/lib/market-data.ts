@@ -1,7 +1,12 @@
 "use client";
 
-import type { Kline } from "@mersadx/shared";
-import type { NonCryptoAssetClass } from "@mersadx/shared";
+import {
+  fetchKlines,
+  parseSymbolDescriptor,
+  type AssetClass,
+  type Kline,
+  type NonCryptoAssetClass,
+} from "@mersadx/shared";
 import { getApiBaseUrl } from "@/lib/api";
 
 export interface MarketCandle {
@@ -23,7 +28,28 @@ export interface MarketQuote {
   high: number;
   low: number;
   volume: number;
-  delayed: true;
+  delayed: boolean;
+  source?: string;
+}
+
+export interface MarketSearchResult {
+  symbol: string;
+  displaySymbol: string;
+  nameEn: string;
+  nameAr: string;
+  assetClass: AssetClass;
+  exchange: string;
+  source: string;
+  delayed: boolean;
+  price?: number | null;
+  changePercent?: number | null;
+}
+
+export interface UnifiedKlinesResult {
+  klines: Kline[];
+  source: string;
+  delayed: boolean;
+  supportsWs: boolean;
 }
 
 export function marketApiBase(): string {
@@ -36,13 +62,12 @@ export function toEpochMs(ts: number): number {
   return ts < 1e12 ? ts * 1000 : ts;
 }
 
-// Fetch delayed OHLCV for a non-crypto symbol from the Render FastAPI proxy.
-// The proxy has no server-side pagination, so `endTime` is accepted for parity
-// but ignored (the full cached window is returned).
+// Fetch OHLCV via the FastAPI proxy (supports delayed markets, crypto indices,
+// and keyless multi-exchange crypto fallback).
 export async function fetchMarketOhlcv(
   symbol: string,
   interval: string,
-  assetClass: NonCryptoAssetClass,
+  assetClass: AssetClass,
   _endTime?: number
 ): Promise<MarketCandle[]> {
   const baseSym = symbol.split("#")[0].trim();
@@ -54,6 +79,107 @@ export async function fetchMarketOhlcv(
     ...c,
     timestamp: toEpochMs(Number(c.timestamp)),
   }));
+}
+
+export async function fetchCryptoIndicesQuotes(): Promise<MarketQuote[]> {
+  try {
+    const res = await fetch(`${marketApiBase()}/api/v1/market/crypto-indices/quotes`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.quotes) ? (data.quotes as MarketQuote[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchMarketSearch(
+  q: string,
+  kind: "all" | "crypto" | "traditional" = "all",
+  limit = 24,
+  signal?: AbortSignal
+): Promise<MarketSearchResult[]> {
+  try {
+    const qs = new URLSearchParams({ q: q.trim(), kind, limit: String(limit) });
+    const res = await fetch(`${marketApiBase()}/api/v1/market/search?${qs}`, { signal });
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data?.results) ? (data.results as MarketSearchResult[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Unified candlestick loader routing live Binance Spot, Crypto Global Indices,
+ * keyless Multi-Exchange Crypto (MEXC/Bybit/OKX/Gate/BinanceF/CoinGecko/GeckoTerminal),
+ * and Yahoo Finance delayed equities/FX through one reliable path.
+ */
+export async function fetchUnifiedKlines(
+  symbol: string,
+  interval: string,
+  limit = 500,
+  endTime?: number
+): Promise<UnifiedKlinesResult> {
+  const desc = parseSymbolDescriptor(symbol);
+  if (desc.sourceKind === "crypto_index") {
+    const qs = new URLSearchParams({
+      symbol: desc.canonical,
+      interval,
+      limit: String(Math.min(500, Math.max(50, limit))),
+    });
+    const res = await fetch(`${marketApiBase()}/api/v1/market/crypto-indices?${qs}`);
+    if (!res.ok) throw new Error(`Crypto index error ${res.status}`);
+    const data = await res.json();
+    const klines = ((data?.candles ?? []) as MarketCandle[]).map(marketCandleToKline);
+    return { klines, source: "crypto_indices", delayed: false, supportsWs: false };
+  }
+
+  if (desc.sourceKind === "binance_spot") {
+    try {
+      const klines = endTime
+        ? await fetchKlines(desc.symbolWithoutPrefix, interval, limit, endTime)
+        : await fetchKlines(desc.symbolWithoutPrefix, interval, limit);
+      if (klines.length > 0) {
+        return { klines, source: "binance_spot", delayed: false, supportsWs: true };
+      }
+    } catch {
+      // Pair not listed on Binance Vision Spot — transparently fall back to keyless MEXC/CEX/CG waterfall
+    }
+    if (endTime) {
+      return { klines: [], source: "crypto_proxy", delayed: false, supportsWs: false };
+    }
+    const fallbackCandles = await fetchMarketOhlcv(desc.canonical, interval, "crypto");
+    return {
+      klines: fallbackCandles.map(marketCandleToKline),
+      source: "crypto_proxy",
+      delayed: false,
+      supportsWs: false,
+    };
+  }
+
+  if (desc.sourceKind === "crypto_proxy") {
+    if (endTime) {
+      return { klines: [], source: "crypto_proxy", delayed: false, supportsWs: false };
+    }
+    const candles = await fetchMarketOhlcv(desc.canonical, interval, "crypto");
+    return {
+      klines: candles.map(marketCandleToKline),
+      source: "crypto_proxy",
+      delayed: false,
+      supportsWs: false,
+    };
+  }
+
+  if (endTime) {
+    return { klines: [], source: "delayed_proxy", delayed: true, supportsWs: false };
+  }
+  const candles = await fetchMarketOhlcv(desc.canonical, interval, desc.assetClass as NonCryptoAssetClass);
+  return {
+    klines: candles.map(marketCandleToKline),
+    source: "delayed_proxy",
+    delayed: true,
+    supportsWs: false,
+  };
 }
 
 export async function fetchMarketQuotes(
@@ -132,9 +258,15 @@ export async function fetchMarketFundamentals(symbol: string): Promise<MarketFun
   }
 }
 
-export async function fetchMarketQuoteSingle(symbol: string): Promise<MarketQuote | null> {
+export async function fetchMarketQuoteSingle(
+  symbol: string,
+  assetClass?: AssetClass
+): Promise<MarketQuote | null> {
   try {
-    const qs = new URLSearchParams({ symbol: symbol.trim().toUpperCase() });
+    const clean = symbol.split("#")[0].trim();
+    const params: Record<string, string> = { symbol: clean };
+    if (assetClass) params.asset_class = assetClass;
+    const qs = new URLSearchParams(params);
     const res = await fetch(`${marketApiBase()}/api/v1/market/quote-one?${qs}`);
     if (!res.ok) return null;
     return (await res.json()) as MarketQuote;
@@ -152,6 +284,47 @@ export async function fetchMarketCalendar(): Promise<LiveMacroEvent[]> {
   } catch {
     return [];
   }
+}
+
+export async function fetchUnifiedKlineChartPoints(
+  symbol: string,
+  interval: string,
+  limit = 500,
+  endTime?: number
+): Promise<Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }>> {
+  const { klines } = await fetchUnifiedKlines(symbol, interval, limit, endTime);
+  return klines.map((k) => ({
+    time: k.openTime,
+    open: k.open,
+    high: k.high,
+    low: k.low,
+    close: k.close,
+    volume: k.volume,
+  }));
+}
+
+export async function fetchUnifiedQuote(symbol: string): Promise<{ price: number; pct: number } | null> {
+  const desc = parseSymbolDescriptor(symbol);
+  const q = await fetchMarketQuoteSingle(
+    desc.canonical,
+    desc.isCryptoIndex ? "indices" : desc.assetClass
+  );
+  if (!q || !Number.isFinite(q.price)) return null;
+  return { price: q.price, pct: q.changePercent };
+}
+
+export function computePricePrecision(price: number | undefined, symbol: string): number {
+  const desc = parseSymbolDescriptor(symbol);
+  if (desc.isCryptoIndex) return 2;
+  if (desc.assetClass === "forex") return symbol.toUpperCase().includes("JPY") ? 3 : 5;
+  if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) {
+    return desc.delayed ? 4 : 2;
+  }
+  const abs = Math.abs(price);
+  if (abs >= 100) return 2;
+  if (abs >= 1) return 4;
+  if (abs >= 0.01) return 4;
+  return Math.min(10, Math.max(5, Math.ceil(-Math.log10(abs)) + 3));
 }
 
 // Adapt a delayed market candle into the Kline shape used by the chart pipeline.

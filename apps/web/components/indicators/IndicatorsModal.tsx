@@ -18,8 +18,8 @@ import { getApiBaseUrl } from "@/lib/api";
 import { scriptEngine } from "@/lib/scripting/engine";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { loadOtherCandlesForScript, loadCandlesForScript } from "@/lib/scripting/other-loader";
-import { fetchKlineChartPoints, detectAssetClass, isDelayedSymbol, type NonCryptoAssetClass } from "@mersadx/shared";
-import { fetchMarketOhlcv } from "@/lib/market-data";
+import { fetchUnifiedKlineChartPoints } from "@/lib/market-data";
+import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
 import { useToast } from "@/lib/toast";
 import {
   Search,
@@ -62,6 +62,7 @@ export const IndicatorsModal: React.FC = () => {
   const {
     symbol,
     timeframe,
+    theme,
     activeIndicators,
     favoriteIndicatorIds,
     toggleFavoriteIndicator,
@@ -91,6 +92,7 @@ export const IndicatorsModal: React.FC = () => {
     setIndicatorsModalOpen,
     setScriptEditorOpen,
     setScriptToEdit,
+    setActiveScriptToolId,
     profile,
     addCustomScriptToChart,
     applyIndicatorTemplate,
@@ -302,23 +304,7 @@ export const IndicatorsModal: React.FC = () => {
   const runAndAttachScript = async (script: Script) => {
     setRunningScriptId(script.id);
     try {
-      const delayed = isDelayedSymbol(symbol);
-      const candles = delayed
-        ? (
-            await fetchMarketOhlcv(
-              symbol,
-              timeframe,
-              detectAssetClass(symbol) as NonCryptoAssetClass
-            )
-          ).map((c) => ({
-            time: c.timestamp,
-            open: c.open,
-            high: c.high,
-            low: c.low,
-            close: c.close,
-            volume: c.volume,
-          }))
-        : await fetchKlineChartPoints(symbol, timeframe, 300);
+      const candles = await fetchUnifiedKlineChartPoints(symbol, timeframe, 300);
 
       const lang = script.language === "js_wasm" ? "js_wasm" : "mersadscript";
       const inputDefs = parseScriptInputDefs(lang, script.source_code);
@@ -1092,72 +1078,20 @@ export const IndicatorsModal: React.FC = () => {
                   />
                   <span>{tx("لوحة السعر", "Price panel")}</span>
                 </label>
-                {(selectedCustomScript.inputDefs ?? []).map((inp) => {
-                  const curVal = selectedCustomScript.inputs?.[inp.key] ?? inp.default;
-                  return (
-                    <div key={inp.key}>
-                      <label className="block text-xs text-text mb-1">{inp.label}</label>
-                      {typeof inp.default === "boolean" ? (
-                        <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(curVal)}
-                            onChange={(e) =>
-                              updateCustomScriptInputs(selectedCustomScript.id, {
-                                [inp.key]: e.target.checked,
-                              })
-                            }
-                          />
-                          <span>{Boolean(curVal) ? tx("مفعّل", "Enabled") : tx("معطّل", "Disabled")}</span>
-                        </label>
-                      ) : typeof inp.default === "number" ? (
-                        <input
-                          type="number"
-                          min={inp.min}
-                          max={inp.max}
-                          value={Number(curVal)}
-                          onChange={(e) => {
-                            const n = Number(e.target.value);
-                            if (!Number.isNaN(n)) {
-                              updateCustomScriptInputs(selectedCustomScript.id, { [inp.key]: n });
-                            }
-                          }}
-                          className="w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-text"
-                        />
-                      ) : (
-                        <input
-                          type="text"
-                          value={String(curVal)}
-                          onChange={(e) =>
-                            updateCustomScriptInputs(selectedCustomScript.id, { [inp.key]: e.target.value })
-                          }
-                          className="w-full py-1.5 px-2 rounded border border-border bg-surface text-sm text-text"
-                        />
-                      )}
-                    </div>
-                  );
-                })}
+                <ScriptInputsForm
+                  defs={selectedCustomScript.inputDefs ?? []}
+                  values={selectedCustomScript.inputs ?? {}}
+                  onChange={(patch) => updateCustomScriptInputs(selectedCustomScript.id, patch)}
+                  onPickPoints={() => {
+                    setActiveScriptToolId(selectedCustomScript.id);
+                    setIndicatorsModalOpen(false);
+                  }}
+                />
                 {selectedCustomScript.source && selectedCustomScript.language && (
                   <button
                     onClick={async () => {
                       try {
-                        const delayed = isDelayedSymbol(symbol);
-                        const candles = delayed
-                          ? (
-                              await fetchMarketOhlcv(
-                                symbol,
-                                timeframe,
-                                detectAssetClass(symbol) as NonCryptoAssetClass
-                              )
-                            ).map((c) => ({
-                              time: c.timestamp,
-                              open: c.open,
-                              high: c.high,
-                              low: c.low,
-                              close: c.close,
-                              volume: c.volume,
-                            }))
-                          : await fetchKlineChartPoints(symbol, timeframe, 300);
+                        const candles = await fetchUnifiedKlineChartPoints(symbol, timeframe, 300);
                         const otherCandles = await loadOtherCandlesForScript(selectedCustomScript.source!, timeframe);
                         const res = await scriptEngine.run(
                           selectedCustomScript.language!,
@@ -1167,6 +1101,7 @@ export const IndicatorsModal: React.FC = () => {
                             inputs: selectedCustomScript.inputs ?? {},
                             symbol,
                             otherCandles,
+                            theme: theme === "light" ? "light" : "dark",
                           }
                         );
                         if (res.ok && res.result) {

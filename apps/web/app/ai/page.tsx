@@ -7,7 +7,8 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
-import { fetchKlines, CRYPTO_ASSETS, type Kline } from "@mersadx/shared";
+import { CRYPTO_ASSETS, type Kline } from "@mersadx/shared";
+import { fetchUnifiedKlines } from "@/lib/market-data";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { MobileNav } from "@/components/layout/MobileNav";
 import {
@@ -190,8 +191,8 @@ export default function AIPage() {
 
   React.useEffect(() => {
     let active = true;
-    void fetchKlines(symbol, timeframe, 80)
-      .then((rows) => {
+    void fetchUnifiedKlines(symbol, timeframe, 80)
+      .then(({ klines: rows }) => {
         if (active) {
           setDemoCandles(rows);
           setSelectedRange(null);
@@ -323,7 +324,7 @@ export default function AIPage() {
   const runQuickQA = async (question: "trend" | "sr" | "momentum") => {
     setQaLoading(true);
     try {
-      const klines = await fetchKlines(symbol, timeframe, 100);
+      const { klines } = await fetchUnifiedKlines(symbol, timeframe, 100);
       if (klines.length < 20) {
         setQaAnswer(tx("لا توجد شموع كافية للقراءة الفورية.", "Not enough candles for quick read."));
         return;
@@ -389,7 +390,7 @@ export default function AIPage() {
 
   const runAnalysis = React.useCallback(async () => {
     try {
-      const rawKlines = await fetchKlines(symbol, timeframe, 120);
+      const { klines: rawKlines } = await fetchUnifiedKlines(symbol, timeframe, 120);
       await executeAnalyzeRequest(rawKlines, school);
     } catch (err: any) {
       const msg = err?.message || tx("فشل جلب بيانات الشموع للتحليل", "Failed to load candles for analysis");

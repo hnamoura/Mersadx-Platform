@@ -27,6 +27,7 @@ import {
   ChevronRight,
   Eraser,
   Sparkles,
+  Wand2,
 } from "lucide-react";
 
 const CATEGORY_ICONS: Record<string, React.ElementType> = {
@@ -63,7 +64,17 @@ export const DrawingRail: React.FC = () => {
     drawingRailCollapsed,
     setDrawingRailCollapsed,
     simpleChartMode,
+    customScripts,
+    activeScriptToolId,
+    setActiveScriptToolId,
   } = useChartStore();
+  const toolScripts = React.useMemo(
+    () =>
+      customScripts.filter(
+        (s) => s.scriptKind === "tool" || (s.inputDefs ?? []).some((d) => d.kind === "point")
+      ),
+    [customScripts]
+  );
   const { tx } = useLocale();
   const [openCategoryId, setOpenCategoryId] = React.useState<string | null>(null);
   const [activeToolPerCat, setActiveToolPerCat] = React.useState<Record<string, DrawingTool>>({
@@ -197,7 +208,70 @@ export const DrawingRail: React.FC = () => {
             </div>
           );
         })}
+
+        {toolScripts.length > 0 && (
+          <div className="relative flex items-center justify-center w-full pt-1 border-t border-border/50">
+            <button
+              type="button"
+              className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+                activeScriptToolId || openCategoryId === "__via_tools__"
+                  ? "bg-amber-500 text-white border-amber-500 shadow-sm"
+                  : "border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+              }`}
+              onClick={() =>
+                setOpenCategoryId((prev) => (prev === "__via_tools__" ? null : "__via_tools__"))
+              }
+              title={tx("أدوات السكربت التفاعلية (Via Tools)", "Interactive Script Tools (Via Tools)")}
+              aria-label={tx("أدوات السكربت", "Script tools")}
+            >
+              <Wand2 className="w-4 h-4" />
+              <ChevronRight className="w-2.5 h-2.5 absolute bottom-0.5 end-0.5 opacity-80 rtl:rotate-180" />
+            </button>
+          </div>
+        )}
       </div>
+
+      {/* Via Custom Script Tools Flyout */}
+      {openCategoryId === "__via_tools__" && toolScripts.length > 0 && (
+        <div
+          className="absolute top-2 start-full ms-1.5 z-50 w-64 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
+          role="menu"
+          aria-label={tx("أدوات السكربت", "Script tools")}
+        >
+          <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
+            <span className="font-semibold text-amber-400">{tx("أدوات ڤيا التفاعلية", "Via Script Tools")}</span>
+            <span className="text-[11px] font-mono text-muted">{toolScripts.length}</span>
+          </div>
+          <div className="max-h-72 overflow-y-auto space-y-1">
+            {toolScripts.map((scr) => {
+              const ptCount = (scr.inputDefs ?? []).filter((d) => d.kind === "point").length;
+              const isActive = activeScriptToolId === scr.id;
+              return (
+                <button
+                  key={scr.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveScriptToolId(isActive ? null : scr.id);
+                    setOpenCategoryId(null);
+                  }}
+                  className={`w-full flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors text-start ${
+                    isActive
+                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/50"
+                      : "hover:bg-surface-2 text-text"
+                  }`}
+                >
+                  <span className="font-medium truncate">{scr.title}</span>
+                  <span className="text-[10px] font-mono text-muted shrink-0 ms-2">
+                    {isActive
+                      ? tx("جاري التحديد…", "Picking…")
+                      : `${ptCount} ${tx("نقاط", "pts")}`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Category Flyout Drawer (Matches Chartavia Flyout Layout) */}
       {openCat && (

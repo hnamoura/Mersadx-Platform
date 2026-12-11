@@ -12,15 +12,13 @@ import { PaperTradingPanel } from "@/components/chart/PaperTradingPanel";
 import { AlertsChecker } from "@/components/chart/AlertsChecker";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
-import { fetchMarketOhlcv } from "@/lib/market-data";
+import { fetchUnifiedKlines } from "@/lib/market-data";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { useToast } from "@/lib/toast";
 import {
-  fetchKlines,
-  detectAssetClass,
-  isDelayedSymbol,
   CRYPTO_ASSETS,
-  type NonCryptoAssetClass,
+  CRYPTO_INDEX_ASSETS,
+  parseSymbolDescriptor,
 } from "@mersadx/shared";
 import { Play, Pause, SkipForward, SkipBack, X, Shuffle, Minimize2, Scissors, Link2, Unlink } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
@@ -111,6 +109,7 @@ export default function ChartPage() {
     paneIndicators,
     setPaneIndicators,
     activeIndicators,
+    applyLiveChartSnapshot,
     simpleChartMode,
     paperAccount,
     paperOrders,
@@ -222,12 +221,18 @@ export default function ChartPage() {
       if (payload?.symbol) setSymbol(String(payload.symbol));
       if (payload?.timeframe) setTimeframe(payload.timeframe as Timeframe);
       if (payload?.chartType) setChartType(payload.chartType);
+      if (Array.isArray(payload?.activeIndicators) || Array.isArray(payload?.drawings)) {
+        applyLiveChartSnapshot({
+          ...(Array.isArray(payload.activeIndicators) ? { activeIndicators: payload.activeIndicators } : {}),
+          ...(Array.isArray(payload.drawings) ? { drawings: payload.drawings } : {}),
+        });
+      }
     });
     ch.subscribe();
     return () => {
       void sb.removeChannel(ch);
     };
-  }, [liveViewerRoom, setSymbol, setTimeframe, setChartType]);
+  }, [liveViewerRoom, setSymbol, setTimeframe, setChartType, applyLiveChartSnapshot]);
 
   // Global keyboard shortcuts (/, Ctrl+K, ?, Ctrl+Z/Y, Delete, Escape)
   React.useEffect(() => {
@@ -490,23 +495,15 @@ export default function ChartPage() {
 
     setAIAnalysisLoading(true);
     try {
-      const delayed = isDelayedSymbol(symbol);
-      const candles = delayed
-        ? (
-            await fetchMarketOhlcv(
-              symbol,
-              timeframe,
-              detectAssetClass(symbol) as NonCryptoAssetClass
-            )
-          ).slice(-aiBarsLimit)
-        : (await fetchKlines(symbol, timeframe, aiBarsLimit)).map((k) => ({
-            timestamp: k.openTime,
-            open: k.open,
-            high: k.high,
-            low: k.low,
-            close: k.close,
-            volume: k.volume,
-          }));
+      const { klines } = await fetchUnifiedKlines(symbol, timeframe, aiBarsLimit);
+      const candles = klines.slice(-aiBarsLimit).map((k) => ({
+        timestamp: k.openTime,
+        open: k.open,
+        high: k.high,
+        low: k.low,
+        close: k.close,
+        volume: k.volume,
+      }));
 
       if (candles.length === 0) {
         throw new Error(tx("لا توجد بيانات شموع متاحة للتحليل.", "No candle data available for analysis."));
@@ -802,17 +799,39 @@ export default function ChartPage() {
                       >
                         {Array.from(
                           new Set([
-                            ...watchlist.map((w) => w.symbol),
+                            paneSym,
+                            ...watchlist
+                              .filter((w) => !w.symbol.startsWith("---") && !w.symbol.startsWith("==="))
+                              .map((w) => w.symbol),
+                            ...CRYPTO_INDEX_ASSETS.map((a) => a.symbol),
                             ...CRYPTO_ASSETS.map((a) => a.symbol),
                           ])
                         )
-                          .slice(0, 30)
+                          .slice(0, 48)
                           .map((s) => (
                             <option key={s} value={s}>
                               {s}
                             </option>
                           ))}
                       </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const typed = typeof window !== "undefined"
+                            ? window.prompt("Enter symbol (e.g. BTC.D, TOTAL, MEXC:KASUSDT, AAPL):", paneSym)
+                            : null;
+                          if (!typed?.trim()) return;
+                          const nextSym = parseSymbolDescriptor(typed).canonical;
+                          if (nextSym) {
+                            setPaneSymbols((prev) => prev.map((s, idx) => (idx === i ? nextSym : s)));
+                          }
+                        }}
+                        className="px-1 text-[10px] text-muted hover:text-accent"
+                        title="Custom symbol for this pane"
+                        aria-label={`Custom symbol for pane ${i + 1}`}
+                      >
+                        ✎
+                      </button>
                       {!linkPaneTimeframe && (
                         <select
                           value={paneTf}

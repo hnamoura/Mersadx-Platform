@@ -145,6 +145,38 @@ export function normalizeIntervalForBinance(value: string): string {
   return mapping[value] ?? value;
 }
 
+export const BINANCE_SUPPORTED_QUOTES = [
+  "USDT",
+  "USDC",
+  "FDUSD",
+  "BTC",
+  "ETH",
+  "BNB",
+  "EUR",
+  "TRY",
+] as const;
+
+export type BinanceQuoteAsset = (typeof BINANCE_SUPPORTED_QUOTES)[number];
+
+export function splitBinanceSymbol(symbol: string): { base: string; quote: string } {
+  const upper = symbol.toUpperCase();
+  for (const q of BINANCE_SUPPORTED_QUOTES) {
+    if (upper.length > q.length && upper.endsWith(q)) {
+      return { base: upper.slice(0, -q.length), quote: q };
+    }
+  }
+  return { base: upper, quote: "" };
+}
+
+export function isSupportedBinanceQuote(symbol: string): boolean {
+  const upper = symbol.toUpperCase();
+  return BINANCE_SUPPORTED_QUOTES.some((q) => upper.length > q.length && upper.endsWith(q));
+}
+
+export function filterSupportedBinanceTickers<T extends { symbol: string }>(tickers: T[]): T[] {
+  return tickers.filter((t) => isSupportedBinanceQuote(t.symbol));
+}
+
 export function isUSDTQuote(symbol: string): boolean {
   return symbol.endsWith("USDT");
 }

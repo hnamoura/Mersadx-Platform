@@ -7,15 +7,18 @@ import { useLocale } from "@/lib/locale";
 import { Download, Terminal } from "lucide-react";
 
 const KEYWORDS_TABLE = [
-  { en: 'indicator "Title" [overlay|pane]', ar: 'مؤشر "العنوان"', descAr: "تعريف مؤشر فني على السعر أو نافذة منفصلة", descEn: "Declares an overlay or sub-pane technical indicator" },
-  { en: 'strategy "Title" overlay', ar: 'استراتيجية "العنوان"', descAr: "تعريف استراتيجية باختبار خلفي وإشارات شراء/بيع", descEn: "Declares an automated strategy with backtest report" },
-  { en: 'input x = 14 "Label" (1..200)', ar: 'مدخل x = 14 "تسمية"', descAr: "متغير قابل للتعديل من واجهة الإعدادات", descEn: "Creates a configurable numeric/string/bool parameter" },
-  { en: "fn myFn(a, b) ... return ... end", ar: "دالة ... ارجع ... نهاية", descAr: "دوال متعددة الأسطر مع قيمة إرجاع", descEn: "Multi-line user function with return statement" },
-  { en: "while cond do ... break end", ar: "طالما ... نهاية", descAr: "حلقات تكرار شرطية مع break و continue", descEn: "Conditional loops supporting break and continue" },
-  { en: 'other("BTCUSDT", "close")', ar: 'other("BTCUSDT", "close")', descAr: "قراءة بيانات عملة أخرى على نفس الإطار", descEn: "Reads another asset series aligned bar-by-bar" },
-  { en: 'symbol() / symbol_has("BTC")', ar: 'symbol()', descAr: "التعرف على اسم الزوج المفتوح حالياً", descEn: "Detects current active ticker symbol" },
-  { en: "moon_phase()", ar: "moon_phase()", descAr: "حساب الطور الفلكي للقمر لكل شمعة", descEn: "Computes astronomical lunar phase [0..1] per bar" },
-  { en: "buy / sell / close_pos", ar: "شراء / بيع / اغلاق", descAr: "أوامر فتح وإغلاق الصفقات في الاستراتيجيات", descEn: "Strategy entry & exit orders inside conditions" },
+  { en: 'indicator / expert / tool "Title" [overlay|pane]', ar: 'مؤشر / خبير / أداة "العنوان"', descAr: "تعريف مؤشر، خبير تداول بوقف/هدف، أو أداة رسم تفاعلية بنقاط الشارت", descEn: "Declares an indicator, backtested expert strategy, or interactive chart drawing tool" },
+  { en: "option capital 10000 / fee 0.05 / size 50 / shorts false", ar: "خيار capital / fee / size", descAr: "تضبط رأس المال الافتراضي، العمولة، حجم الصفقة، والسماح بالبيع", descEn: "Configures backtester capital, fees, position sizing, and shorting" },
+  { en: 'input a = point "Anchor" | color | options | time | symbol', ar: 'مدخل a = point "نقطة" | لون | خيارات', descAr: "مدخلات تفاعلية: نقاط الشارت، الألوان، القوائم، التواريخ والرموز", descEn: "Rich inputs: interactive chart points, color pickers, selects, UTC timestamps, symbols" },
+  { en: "keep state = 0 / state := state + 1", ar: "احفظ state = 0 / :=", descAr: "متغيرات دائمة تحفظ قيمتها عبر الشموع المتعاقبة", descEn: "Persistent state variables carried forward bar-to-bar" },
+  { en: "fn f(a, b) = (a + b) / 2 OR fn f(a, b) ... return ... end", ar: "دالة f(a, b) ... ارجع ... نهاية", descAr: "دوال من سطر واحد أو متعددة الأسطر مع إرجاع متعدد", descEn: "Single-line or multi-line user functions supporting tuple destructuring" },
+  { en: "repeat N / while cond / for i = a to b step s ... end", ar: "كرر / طالما / لكل ... نهاية", descAr: "حلقات تكرار مرنة تدعم break و continue", descEn: "Loops with optional do keyword, repeat, step, break, and continue" },
+  { en: 'draw expr as line|columns|dots|area|steps + level 50 dashed', ar: "ارسم ... كـ أعمدة/نقاط/مساحة + مستوى", descAr: "أنماط رسم متعددة مع مستويات أفقية وألوان ديناميكية لكل شمعة", descEn: "Line, columns, dots, area, steps styles plus horizontal reference levels" },
+  { en: "new_line / new_box / new_label / vline / hline / new_circle", ar: "خط_جديد / صندوق_جديد / لافتة_جديدة / دائرة_جديدة", descAr: "كائنات رسم برمجية تدعم التمديد للمستقبل والتحديث والاختفاء", descEn: "Programmatic canvas drawings supporting future bars and live mutation" },
+  { en: 'panel("top_right") / cell_in(p, 0, 0, "Text", mint)', ar: "لوحة / خلية_في", descAr: "لوحات HUD شبكية حتى 8 لوحات في 9 زوايا مع دمج الخلايا", descEn: "Up to 8 corner HUD grid panels across 9 anchors with frame & cell spans" },
+  { en: 'htf("close", 240) / other("GOLD", "close")', ar: 'فريم_أعلى / رمز_آخر', descAr: "بيانات الإطارات الأعلى وتقارن الأصول المتقاطعة عبر كل المنصات", descEn: "Higher-timeframe resampling and multi-exchange cross-asset series" },
+  { en: 'planet("mercury") / retrograde("venus") / moon_phase() / next_moon()', ar: "كوكب / تراجع / طور_القمر / القمر_التالي", descAr: "حسابات فلكية دقيقة لخطوط الطول وتراجع الكواكب وأطوار القمر", descEn: "Orbital ecliptic longitudes, retrograde windows, lunar phase, and next phase" },
+  { en: "buy / sell / exit / stop px / target px", ar: "شراء / بيع / اخرج / وقف / هدف", descAr: "تنفيذ عند افتتاح الشمعة التالية مع التحقق اللحظي من الوقف والهدف", descEn: "Next-bar-open order fills with intrabar stop-wins-tie protection" },
 ];
 
 export default function DocsPage() {
@@ -24,19 +27,22 @@ export default function DocsPage() {
   const downloadAiSpec = () => {
     const spec = `# MersadScript (Via 0.5 Compatible) AI Prompt Spec
 
-Generate valid MersadScript code using this exact syntax:
-- Header: indicator "Name" [overlay|pane] OR strategy "Name" overlay
-- Inputs: input period = 14 "Period" (2..200)
-- Variables: let x = ema(close, period)
-- Functions: fn weightedMid(a, b) ... return (a + b) / 2 end
-- Cross-symbol: other("BTCUSDT", "close")
-- Astronomy & Meta: moon_phase(), symbol(), symbol_has("BTC")
-- Loops: while cond do ... break / continue ... end, for i = 1 to 10 do ... end
-- Control flow & Logic: if ... elif ... else ... end, ternary cond ? a : b, and, or, not / !
-- Builtins: open, high, low, close, volume, hl2, hlc3, ohlc4, sma, ema, wma, hma, rsi, atr, stdev, highest, lowest, change, roc, crossup, crossdown, abs, min, max, sqrt, round, nz, na
-- Plot & Signals: draw x name "EMA" color blue width 2, mark below "▲" color green, alert "Crossed {close}"
-- Strategy orders inside if blocks: buy, sell, close_pos
-- Bilingual Arabic aliases supported: مؤشر، استراتيجية، مدخل، متغير، دالة، ارجع، ارسم، شراء، بيع، اذا، طالما، نهاية.`;
+Generate valid MersadScript / Via 0.5 code using this exact syntax:
+- Comments: # Via comment (also supports // and /* ... */)
+- Header: indicator "Name" [overlay|pane], expert "Name" overlay, strategy "Name" overlay, or tool "Name" overlay
+- Metadata & Backtest Options: info credit "Author", option capital 10000, option fee 0.05, option size 50, option shorts true
+- Inputs: input x = 14 "Label" (1..200), input a = point "Anchor", let c = input color "Color" = sky, let m = input ("EMA","SMA") = "EMA", input bool/symbol/time
+- Persistent State & Destructuring: keep hits = 0; hits := hits + 1; let (macdLine, sig, hist) = macd(close, 12, 26, 9)
+- Functions: fn weightedMid(a, b) = (a + b) / 2  OR  fn calc(x) ... return x end
+- Cross-symbol & HTF: other("GOLD", "close"), htf("close", 240), bar_time(bar + 10), bar_date(bar), high_between(a_bar, b_bar), low_between(a_bar, b_bar)
+- Astronomy: moon_phase(), next_moon(time, 0.5), planet("mercury"), retrograde("venus")
+- Loops & Logic: repeat N ... end, while cond ... break / continue ... end, for i = 1 to 10 step 1 ... end, if ... elif ... else ... end, ternary cond ? a : b, and, or, not / !
+- Builtins: open, high, low, close, volume, time, bar, last, hl2, hlc3, ohlc4, sma, avg, ema, smooth, wma, hma, rsi, atr, macd, bands, stoch, stdev, highest, lowest, sum, change, roc, crossup, crossdown, rising, falling, bars_since, abs, round, clamp, min, max, sqrt, nz, na, fade, to_text, list/push/pop/get/len
+- Plots, Levels & Paint: draw x name "EMA" as line|columns|dots|area|steps color sky width 2, level 50 name "Mid" color gray dashed, paint rose, mark below "▲" color mint, alert "Crossed {close}"
+- Drawings & Corner Panels: new_line, new_box, new_label, vline, hline, new_circle, panel("top_right"), cell_in(p, 0, 0, "Text", mint)
+- Calm Palette: blue, white, ink, gray, sky, gold, sand, rose, mint, violet (or #rrggbb / #rrggbbaa / fade(col, 0.2))
+- Orders: buy [size%], sell [size%], exit / close_pos, stop px, target px (filled at next bar open; stop wins if both hit)
+- Bilingual Arabic aliases supported cleanly throughout.`;
     const blob = new Blob([spec], { type: "text/markdown" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

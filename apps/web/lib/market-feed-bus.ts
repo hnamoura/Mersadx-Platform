@@ -1,7 +1,7 @@
 "use client";
 
 import type { TickerView } from "@mersadx/shared";
-import { allMiniTickerWsUrl } from "@mersadx/shared";
+import { allMiniTickerWsUrl, isSupportedBinanceQuote } from "@mersadx/shared";
 
 export type MiniTickerListener = (tickers: Map<string, Partial<TickerView>>) => void;
 
@@ -63,7 +63,7 @@ class MarketFeedBus {
         if (!Array.isArray(arr)) return;
         for (const item of arr) {
           const symbol = item?.s;
-          if (!symbol || !symbol.endsWith("USDT")) continue;
+          if (!symbol || !isSupportedBinanceQuote(symbol)) continue;
           const close = Number(item.c);
           const open = Number(item.o);
           if (!Number.isFinite(close)) continue;

@@ -119,11 +119,69 @@ draw hma(close, 16) name "HMA 16" color blue width 2`,
     code: `indicator "ROC Impulse" pane
 input len = 12 "ROC Period" (2..60)
 let r = roc(close, len)
-draw r name "ROC %" color cyan width 2
-draw 0 name "Zero" color gray width 1 style dashed
+draw r name "ROC %" as area color (r > 0 ? mint : rose) width 2
+level 0 name "Zero" color gray dashed
 if crossup(r, 0) then
-  mark below "▲" color green
+  mark below "▲" color mint
 end`,
+  },
+  {
+    id: "via-anchor-fib-tool",
+    titleAr: "أداة فيبوناتشي والمرتكز التفاعلية (Via Tool)",
+    titleEn: "Anchor Fib & Projection Tool",
+    category: "Via Tool",
+    author: "MersadX / Via",
+    descAr: "أداة رسم تفاعلية بنقطتين على الشارت ترسم الاتجاه ومستوى 50% ودائرة النطاق ولوحة HUD.",
+    descEn: "2-point interactive Via 0.5 chart tool plotting trend vector, mid-level, circle, and live delta panel.",
+    code: `tool "Anchor Fib Tool" overlay
+info credit "Chartavia / Via 0.5"
+input a = point "Anchor Start"
+input b = point "Anchor End"
+let col = input color "Vector Color" = sky
+
+if a > 0 and b > 0 then
+  new_line(a_bar, a_price, b_bar, b_price, col, 2, "solid", "none")
+  let mid = (a_price + b_price) / 2
+  hline(mid, "50% Mid", gold, "dashed", 1, a_bar)
+  new_circle(a_bar, a_price, b_bar, b_price, col, fade(col, 0.12))
+  new_label(b_bar, b_price, "Δ " + to_text(round((b_price - a_price) / a_price * 100, 2)) + "%", col, "above", white, "small")
+end
+
+let p = new_panel("top_right", "small")
+cell_in(p, 0, 0, "Range", gray)
+cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(round(b_price - a_price, 4))) : "Click 2 pts"), sky, null, "right", "small", true)`,
+  },
+  {
+    id: "astro-mercury-cycle",
+    titleAr: "مؤشر الكواكب وتراجع عطارد (Via Astro)",
+    titleEn: "Planetary Longitude & Mercury Retrograde",
+    category: "Astronomy",
+    author: "Cycle Research",
+    descAr: "يتتبع زاوية الكوكب بالدرجات وفترات تراجع عطارد والزهرة عبر الدوال الفلكية.",
+    descEn: "Tracks ecliptic planetary longitude and Mercury retrograde regimes with HUD status panel.",
+    code: `indicator "Astro Mercury Cycle" pane
+info credit "Via 0.5 Astro"
+let merc = planet("mercury")
+let retro = retrograde("mercury")
+draw merc name "Mercury °" as dots color (retro ? rose : sky) width 2
+level 180 name "180°" color gray dashed
+let p = new_panel("top_right", "small")
+cell_in(p, 0, 0, "Mercury", gray)
+cell_in(p, 0, 1, (retro ? "RETRO" : "DIRECT"), (retro ? rose : mint), null, "right", "small", true)`,
+  },
+  {
+    id: "htf-structure-box",
+    titleAr: "صناديق السيولة والإطار الأعلى (Via HTF)",
+    titleEn: "4H Structure Band & Dynamic Box",
+    category: "Multi-Asset",
+    author: "MersadX Core",
+    descAr: "يرسم نطاق الإطار الأعلى 4 ساعات عبر htf() مع خط امتداد لآخر شمعة.",
+    descEn: "Projects 4H high/low range via htf() with live session HUD readout.",
+    code: `indicator "4H HTF Range" overlay
+let hi4 = htf("high", 240, 0)
+let lo4 = htf("low", 240, 0)
+draw hi4 name "4H High" as steps color gold width 1
+draw lo4 name "4H Low" as steps color mint width 1`,
   },
 ];
 

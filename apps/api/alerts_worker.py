@@ -1,23 +1,22 @@
 """External 24/7 alert evaluation & multi-channel delivery worker.
 
 Designed to be invoked externally via POST /api/v1/alerts/evaluate-due by
-Supabase Edge Functions / Cron so alerts deliver Telegram, Email, Push, and
+Supabase Edge Functions / Cron so alerts deliver Telegram, Email, Web Push, and
 SSRF-hardened Webhooks overnight without relying on open browser tabs.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import httpx
 
-from market import CRYPTO_INDEX_META, fetch_ohlcv
+from market import fetch_ohlcv
 from script_runner import execute_mersadscript
-
-BINANCE_VISION_KLINES = "https://data-api.binance.vision/api/v3/klines"
 
 
 def interpolate_alert_template(
@@ -41,24 +40,25 @@ def interpolate_alert_template(
 
 
 def _compute_rsi(closes: List[float], period: int = 14) -> Optional[float]:
-    if len(closes) <= period:
+    n = max(2, period)
+    if len(closes) <= n:
         return None
     gains = 0.0
     losses = 0.0
-    for i in range(1, period + 1):
+    for i in range(1, n + 1):
         diff = closes[i] - closes[i - 1]
         if diff >= 0:
             gains += diff
         else:
             losses -= diff
-    avg_g = gains / period
-    avg_l = losses / period
-    for i in range(period + 1, len(closes)):
+    avg_g = gains / n
+    avg_l = losses / n
+    for i in range(n + 1, len(closes)):
         diff = closes[i] - closes[i - 1]
         g = diff if diff > 0 else 0.0
         l = -diff if diff < 0 else 0.0
-        avg_g = (avg_g * (period - 1) + g) / period
-        avg_l = (avg_l * (period - 1) + l) / period
+        avg_g = (avg_g * (n - 1) + g) / n
+        avg_l = (avg_l * (n - 1) + l) / n
     if avg_l == 0:
         return 100.0
     rs = avg_g / avg_l
@@ -68,46 +68,62 @@ def _compute_rsi(closes: List[float], period: int = 14) -> Optional[float]:
 def _compute_ema(closes: List[float], period: int) -> List[float]:
     if not closes:
         return []
-    k = 2.0 / (period + 1.0)
+    n = max(1, period)
+    k = 2.0 / (n + 1.0)
     out = [closes[0]]
     for c in closes[1:]:
         out.append(c * k + out[-1] * (1.0 - k))
     return out
 
 
-async def fetch_symbol_candles(symbol: str, interval: str = "1h", limit: int = 120) -> List[Dict[str, Any]]:
-    """Fetch closed+latest OHLCV bars from Binance Vision (crypto) or market proxy."""
-    clean = symbol.split("#")[0].strip().upper()
-    is_crypto = clean.endswith("USDT") and clean not in CRYPTO_INDEX_META
-    if is_crypto:
-        try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.get(
-                    BINANCE_VISION_KLINES,
-                    params={"symbol": clean, "interval": interval, "limit": str(limit)},
-                )
-            if resp.status_code == 200:
-                rows = resp.json()
-                return [
-                    {
-                        "timestamp": int(r[0]),
-                        "open": float(r[1]),
-                        "high": float(r[2]),
-                        "low": float(r[3]),
-                        "close": float(r[4]),
-                        "volume": float(r[5]),
-                    }
-                    for r in rows
-                ]
-        except Exception:
-            return []
+def _compute_sma(closes: List[float], period: int) -> List[float]:
+    if not closes:
         return []
+    n = max(1, period)
+    out: List[float] = []
+    for i in range(len(closes)):
+        start = max(0, i - n + 1)
+        win = closes[start : i + 1]
+        out.append(sum(win) / len(win))
+    return out
 
+
+async def fetch_symbol_candles(symbol: str, interval: str = "1h", limit: int = 120) -> List[Dict[str, Any]]:
+    """Fetch closed+latest OHLCV bars via unified keyless market feeds & index calculator."""
+    clean = symbol.split("#")[0].strip().upper()
     try:
         payload = await fetch_ohlcv(clean, interval)
-        return list(payload.get("candles") or [])
+        bars = list(payload.get("candles") or [])
+        return bars[-limit:] if limit > 0 and len(bars) > limit else bars
     except Exception:
         return []
+
+
+def _resolve_drawing_target_price(
+    fallback_target: float,
+    drawing_points: Optional[List[Dict[str, Any]]],
+    bar_ts: float,
+) -> float:
+    """Resolve target price at `bar_ts` from either horizontal or 2-point sloped trendline."""
+    if not isinstance(drawing_points, list) or not drawing_points:
+        return fallback_target
+    pts = [
+        p
+        for p in drawing_points
+        if isinstance(p, dict) and isinstance(p.get("value"), (int, float))
+    ]
+    if len(pts) >= 2:
+        t0 = float(pts[0].get("timestamp") or 0)
+        t1 = float(pts[1].get("timestamp") or 0)
+        v0 = float(pts[0]["value"])
+        v1 = float(pts[1]["value"])
+        if t1 != t0 and bar_ts > 0:
+            slope = (v1 - v0) / (t1 - t0)
+            return v0 + slope * (bar_ts - t0)
+        return v0
+    if len(pts) == 1:
+        return float(pts[0]["value"])
+    return fallback_target
 
 
 def evaluate_single_rule(
@@ -117,6 +133,7 @@ def evaluate_single_rule(
     indicator_cfg: Optional[Dict[str, Any]] = None,
     script_source: Optional[str] = None,
     script_inputs: Optional[Dict[str, Any]] = None,
+    drawing_points: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
     """Evaluate a single alert condition over the latest closed/active candles."""
     if not candles:
@@ -124,6 +141,9 @@ def evaluate_single_rule(
     cur = candles[-1]
     prev = candles[-2] if len(candles) >= 2 else cur
     close = float(cur.get("close") or 0.0)
+    high = float(cur.get("high") or close)
+    low = float(cur.get("low") or close)
+    bar_ts = float(cur.get("timestamp") or cur.get("time") or 0.0)
     prev_close = float(prev.get("close") or close)
     open_p = float(cur.get("open") or close)
     pct_change = ((close - open_p) / open_p * 100.0) if open_p > 0 else 0.0
@@ -141,19 +161,36 @@ def evaluate_single_rule(
     if cond_type == "change_below":
         return pct_change <= target_val
     if cond_type == "drawing_touch":
-        return (prev_close < target_val <= close) or (prev_close > target_val >= close) or abs(close - target_val) <= abs(target_val) * 0.0005
+        resolved_target = _resolve_drawing_target_price(target_val, drawing_points, bar_ts)
+        tol = abs(resolved_target) * 0.0005
+        return (
+            (prev_close < resolved_target <= close)
+            or (prev_close > resolved_target >= close)
+            or (low <= resolved_target <= high)
+            or abs(close - resolved_target) <= tol
+        )
 
     if cond_type == "indicator_cross":
         closes = [float(c.get("close") or 0.0) for c in candles]
-        ind_name = str((indicator_cfg or {}).get("indicatorName") or "RSI").upper()
-        if ind_name == "RSI" and len(closes) > 15:
-            prev_rsi = _compute_rsi(closes[:-1], 14)
-            cur_rsi = _compute_rsi(closes, 14)
-            if prev_rsi is not None and cur_rsi is not None:
-                return (prev_rsi < target_val <= cur_rsi) or (prev_rsi > target_val >= cur_rsi)
-        elif ind_name == "EMA" and len(closes) >= 20:
-            ema20 = _compute_ema(closes, 20)
-            return (prev_close < ema20[-2] and close >= ema20[-1]) or (prev_close > ema20[-2] and close <= ema20[-1])
+        cfg = indicator_cfg or {}
+        ind_name = str(cfg.get("indicatorName") or "RSI").upper()
+        if "RSI" in ind_name:
+            period = max(2, min(100, int(cfg.get("period") or 14)))
+            if len(closes) > period + 1:
+                prev_rsi = _compute_rsi(closes[:-1], period)
+                cur_rsi = _compute_rsi(closes, period)
+                if prev_rsi is not None and cur_rsi is not None:
+                    return (prev_rsi < target_val <= cur_rsi) or (prev_rsi > target_val >= cur_rsi)
+        elif "SMA" in ind_name or "MA" == ind_name:
+            period = max(2, min(250, int(cfg.get("period") or 20)))
+            if len(closes) >= max(2, period):
+                sma = _compute_sma(closes, period)
+                return (prev_close < sma[-2] and close >= sma[-1]) or (prev_close > sma[-2] and close <= sma[-1])
+        elif "EMA" in ind_name:
+            period = max(2, min(250, int(cfg.get("period") or 20)))
+            if len(closes) >= max(2, period):
+                ema = _compute_ema(closes, period)
+                return (prev_close < ema[-2] and close >= ema[-1]) or (prev_close > ema[-2] and close <= ema[-1])
         return (prev_close < target_val <= close) or (prev_close > target_val >= close)
 
     if cond_type == "script_alert" and script_source:
@@ -169,6 +206,7 @@ def evaluate_alert_record(
     candles: List[Dict[str, Any]],
     script_source: Optional[str] = None,
     script_inputs: Optional[Dict[str, Any]] = None,
+    drawing_points: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
     """Evaluate an alert (single condition OR up to 4 compound rules_json entries)."""
     rules_cfg = alert.get("rules_json")
@@ -181,6 +219,7 @@ def evaluate_alert_record(
                 r.get("indicator_config") or alert.get("indicator_config"),
                 script_source,
                 script_inputs,
+                drawing_points,
             )
             for r in rules_cfg["rules"][:4]
         ]
@@ -194,6 +233,7 @@ def evaluate_alert_record(
         alert.get("indicator_config"),
         script_source,
         script_inputs,
+        drawing_points,
     )
 
 
@@ -231,6 +271,31 @@ async def send_resend_email(to_email: str, subject: str, text: str) -> Tuple[boo
         return False, str(exc)
 
 
+async def send_web_push_alert(subscription: Dict[str, Any], title: str, body: str) -> Tuple[bool, Optional[str]]:
+    """Dispatch optional VAPID Web Push notification when VAPID keys & pywebpush are configured."""
+    vapid_private = (os.getenv("VAPID_PRIVATE_KEY") or "").strip()
+    vapid_email = (os.getenv("VAPID_SUBJECT") or "mailto:alerts@mersadx.app").strip()
+    if not vapid_private or not subscription or not subscription.get("endpoint"):
+        return False, "push_not_configured"
+    try:
+        from pywebpush import webpush  # type: ignore
+    except ImportError:
+        return False, "push_not_configured"
+
+    payload = json.dumps({"title": title, "body": body, "url": "/chart"})
+    try:
+        await asyncio.to_thread(
+            webpush,
+            subscription_info=subscription,
+            data=payload,
+            vapid_private_key=vapid_private,
+            vapid_claims={"sub": vapid_email},
+        )
+        return True, None
+    except Exception as exc:
+        return False, str(exc)
+
+
 async def deliver_with_backoff(
     sender: Callable[[], Awaitable[Tuple[bool, Optional[str]]]],
     max_attempts: int = 3,
@@ -242,11 +307,29 @@ async def deliver_with_backoff(
         if ok:
             return True, attempt, None
         last_err = err
-        if err in ("telegram_not_configured", "email_not_configured"):
+        if err in ("telegram_not_configured", "email_not_configured", "push_not_configured"):
             return False, attempt, err
         if attempt + 1 < max_attempts:
             await asyncio.sleep(0.4 * (2 ** attempt))
     return False, max_attempts - 1, last_err
+
+
+def _extract_watchlist_symbols(raw_list: Any) -> List[str]:
+    out: List[str] = []
+    if not isinstance(raw_list, list):
+        return out
+    for entry in raw_list:
+        if isinstance(entry, dict):
+            syms = entry.get("symbols") or []
+        elif isinstance(entry, str):
+            syms = [entry]
+        else:
+            syms = []
+        for sym in syms:
+            clean_s = str(sym).split("#")[0].strip().upper()
+            if clean_s and not clean_s.startswith("---") and not clean_s.startswith("===") and clean_s not in out:
+                out.append(clean_s)
+    return out
 
 
 async def run_due_alerts_cycle(
@@ -255,7 +338,7 @@ async def run_due_alerts_cycle(
     safe_webhook_fn: Callable[[str, Dict[str, Any]], Awaitable[Dict[str, Any]]],
     limit: int = 120,
 ) -> Dict[str, Any]:
-    """Fetch active Supabase alerts, evaluate OHLCV + script conditions, and deliver notifications."""
+    """Fetch active Supabase alerts, evaluate OHLCV + script/drawing conditions, and deliver notifications."""
     if not supabase_url or not service_key:
         return {"ok": False, "evaluated": 0, "triggered": 0, "error": "supabase_not_configured"}
 
@@ -265,6 +348,7 @@ async def run_due_alerts_cycle(
         "Content-Type": "application/json",
     }
     base_rest = f"{supabase_url.rstrip('/')}/rest/v1"
+    base_auth_admin = f"{supabase_url.rstrip('/')}/auth/v1/admin/users"
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         alerts_res = await client.get(
@@ -279,12 +363,15 @@ async def run_due_alerts_cycle(
     if not alerts:
         return {"ok": True, "evaluated": 0, "triggered": 0}
 
-    # Fetch referenced scripts & user notification profiles in batches
     script_ids = {str(a["script_id"]) for a in alerts if a.get("script_id")}
+    drawing_ids = {str(a["drawing_id"]) for a in alerts if a.get("drawing_id")}
     user_ids = {str(a["user_id"]) for a in alerts if a.get("user_id")}
     scripts_map: Dict[str, Dict[str, Any]] = {}
+    drawings_map: Dict[str, Dict[str, Any]] = {}
     profiles_map: Dict[str, Dict[str, Any]] = {}
     watchlist_map: Dict[str, List[str]] = {}
+    auth_email_cache: Dict[str, Optional[str]] = {}
+    resend_configured = bool((os.getenv("RESEND_API_KEY") or "").strip())
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         if script_ids:
@@ -294,33 +381,66 @@ async def run_due_alerts_cycle(
                 headers=headers,
                 params={"id": f"in.({ids_csv})", "select": "id,source_code,inputs_json"},
             )
+            if s_res.status_code != 200:
+                s_res = await client.get(
+                    f"{base_rest}/scripts",
+                    headers=headers,
+                    params={"id": f"in.({ids_csv})", "select": "id,source_code"},
+                )
             if s_res.status_code == 200:
                 for row in s_res.json() or []:
                     scripts_map[str(row["id"])] = row
+        if drawing_ids:
+            dids_csv = ",".join(drawing_ids)
+            d_res = await client.get(
+                f"{base_rest}/drawings",
+                headers=headers,
+                params={"id": f"in.({dids_csv})", "select": "id,overlay_type,points_json"},
+            )
+            if d_res.status_code == 200:
+                for row in d_res.json() or []:
+                    drawings_map[str(row["id"])] = row
         if user_ids:
             uids_csv = ",".join(user_ids)
             p_res = await client.get(
                 f"{base_rest}/profiles",
                 headers=headers,
-                params={"id": f"in.({uids_csv})", "select": "id,telegram_chat_id"},
+                params={"id": f"in.({uids_csv})", "select": "id,telegram_chat_id,push_subscription_json,notification_email"},
             )
+            if p_res.status_code != 200:
+                p_res = await client.get(
+                    f"{base_rest}/profiles",
+                    headers=headers,
+                    params={"id": f"in.({uids_csv})", "select": "id,telegram_chat_id,push_subscription_json"},
+                )
             if p_res.status_code == 200:
                 for row in p_res.json() or []:
                     profiles_map[str(row["id"])] = row
             if any(a.get("watchlist_wide") for a in alerts):
-                w_res = await client.get(
-                    f"{base_rest}/watchlists",
+                pref_res = await client.get(
+                    f"{base_rest}/user_preferences",
                     headers=headers,
-                    params={"user_id": f"in.({uids_csv})", "select": "user_id,symbols"},
+                    params={"user_id": f"in.({uids_csv})", "select": "user_id,watchlists_json"},
                 )
-                if w_res.status_code == 200:
-                    for row in w_res.json() or []:
-                        uid = str(row["user_id"])
-                        watchlist_map.setdefault(uid, [])
-                        for sym in row.get("symbols") or []:
-                            clean_s = str(sym).split("#")[0].strip().upper()
-                            if clean_s and not clean_s.startswith("---") and not clean_s.startswith("===") and clean_s not in watchlist_map[uid]:
-                                watchlist_map[uid].append(clean_s)
+                if pref_res.status_code == 200:
+                    for row in pref_res.json() or []:
+                        uid_k = str(row["user_id"])
+                        watchlist_map.setdefault(uid_k, [])
+                        for s_sym in _extract_watchlist_symbols(row.get("watchlists_json")):
+                            if s_sym not in watchlist_map[uid_k]:
+                                watchlist_map[uid_k].append(s_sym)
+                ws_res = await client.get(
+                    f"{base_rest}/workspaces",
+                    headers=headers,
+                    params={"user_id": f"in.({uids_csv})", "select": "user_id,watchlist_json"},
+                )
+                if ws_res.status_code == 200:
+                    for row in ws_res.json() or []:
+                        uid_k = str(row["user_id"])
+                        watchlist_map.setdefault(uid_k, [])
+                        for s_sym in _extract_watchlist_symbols(row.get("watchlist_json")):
+                            if s_sym not in watchlist_map[uid_k]:
+                                watchlist_map[uid_k].append(s_sym)
 
     candle_cache: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     evaluated = 0
@@ -336,6 +456,11 @@ async def run_due_alerts_cycle(
             else [str(a.get("symbol") or "BTCUSDT")]
         )
         scr = scripts_map.get(str(a.get("script_id") or ""))
+        drw = drawings_map.get(str(a.get("drawing_id") or ""))
+        drw_pts = drw.get("points_json") if drw else None
+        script_inputs = (scr.get("inputs_json") if scr else None) or (
+            (a.get("indicator_config") or {}).get("inputs") if isinstance(a.get("indicator_config"), dict) else None
+        )
 
         for sym in targets:
             evaluated += 1
@@ -350,7 +475,8 @@ async def run_due_alerts_cycle(
                 a,
                 candles,
                 scr.get("source_code") if scr else None,
-                scr.get("inputs_json") if scr else None,
+                script_inputs,
+                drw_pts if isinstance(drw_pts, list) else None,
             ):
                 continue
 
@@ -368,6 +494,7 @@ async def run_due_alerts_cycle(
             last_err: Optional[str] = None
             retries = 0
             wh_status: Optional[int] = None
+            prof = profiles_map.get(uid) or {}
 
             # 1. Hardened Webhook delivery
             wh_url = (a.get("webhook_url") or "").strip()
@@ -391,7 +518,7 @@ async def run_due_alerts_cycle(
                     last_err = str(res.get("error") or f"webhook_{wh_status}")
 
             # 2. Telegram delivery
-            tg_chat = (profiles_map.get(uid) or {}).get("telegram_chat_id")
+            tg_chat = prof.get("telegram_chat_id")
             if tg_chat:
                 ok_tg, tg_retries, tg_err = await deliver_with_backoff(
                     lambda cid=str(tg_chat): send_telegram_alert(cid, f"MersadX Alert · {sym}\n{msg}")
@@ -401,6 +528,40 @@ async def run_due_alerts_cycle(
                     channels.append("telegram")
                 elif tg_err and tg_err != "telegram_not_configured":
                     last_err = tg_err
+
+            # 3. Resend Email delivery (when RESEND_API_KEY configured)
+            if resend_configured:
+                to_email = (prof.get("notification_email") or "").strip() or auth_email_cache.get(uid) or ""
+                if not to_email and uid and uid not in auth_email_cache:
+                    try:
+                        async with httpx.AsyncClient(timeout=5.0) as client:
+                            u_res = await client.get(f"{base_auth_admin}/{uid}", headers=headers)
+                            if u_res.status_code == 200:
+                                to_email = str((u_res.json() or {}).get("email") or "").strip()
+                    except Exception:
+                        to_email = ""
+                    auth_email_cache[uid] = to_email or None
+                if to_email:
+                    ok_em, em_retries, em_err = await deliver_with_backoff(
+                        lambda addr=to_email: send_resend_email(addr, f"MersadX Alert · {sym}", msg)
+                    )
+                    retries = max(retries, em_retries)
+                    if ok_em:
+                        channels.append("email")
+                    elif em_err and em_err != "email_not_configured":
+                        last_err = em_err
+
+            # 4. VAPID Web Push delivery (when configured + profile subscription present)
+            push_sub = prof.get("push_subscription_json")
+            if isinstance(push_sub, dict) and push_sub.get("endpoint"):
+                ok_wp, wp_retries, wp_err = await deliver_with_backoff(
+                    lambda sub=push_sub: send_web_push_alert(sub, f"MersadX · {sym}", msg)
+                )
+                retries = max(retries, wp_retries)
+                if ok_wp:
+                    channels.append("push")
+                elif wp_err and wp_err != "push_not_configured":
+                    last_err = wp_err
 
             # Persist status update & delivery log
             async with httpx.AsyncClient(timeout=8.0) as client:

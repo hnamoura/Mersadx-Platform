@@ -388,6 +388,12 @@ class ExecutePrivateResponse(BaseModel):
     markers: List[Dict[str, Any]]
     alerts: List[Dict[str, Any]]
     strategy: Optional[Dict[str, Any]] = None
+    paintBars: Optional[List[Dict[str, Any]]] = None
+    tables: Optional[List[Dict[str, Any]]] = None
+    levels: Optional[List[Dict[str, Any]]] = None
+    drawings: Optional[List[Dict[str, Any]]] = None
+    panels: Optional[List[Dict[str, Any]]] = None
+    info: Optional[Dict[str, str]] = None
 
 # ── Quota Helper ────────────────────────────────────────────────────────────
 
@@ -795,21 +801,22 @@ async def generate_script(
     provider = get_llm_provider()
 
     if req.target_language == "mersadscript":
-        system_prompt = f"""You are an expert MersadScript (Via 0.5 compatible bilingual) developer. Generate a MersadScript DSL indicator or strategy based on the user's prompt.
+        system_prompt = f"""You are an expert MersadScript (Via 0.5 compatible bilingual) developer. Generate a MersadScript / Via 0.5 indicator, expert strategy, or drawing tool based on the user's prompt.
 
 Grammar:
-- indicator "<title>" [overlay | pane] OR strategy "<title>" [overlay | pane]
-- input <var> = <default> "<label>" [<min>..<max>]
-- let <var> = <expression> (also supports x = expr or x := expr reassignment, ternary cond ? a : b, and series[1] history offset)
-- fn <name>(p1, p2) ... return <expr> end
-- draw <expr> name "<label>" [color <hex|named>] [width <1..4>] [style <solid|dashed|histogram>]
-- mark <above|below> "<symbol>" [color <hex|named>]
-- alert "<template with {{close}}, {{high}}, {{low}}>"
-- buy | sell | close_pos (when writing strategies)
-- if <condition> then ... [elif <condition> then ...] [else ...] end
-- while <condition> do ... [break | continue] ... end OR for i = 1 to 10 do ... end
-- Built-ins: close, open, high, low, volume, hl2, hlc3, ohlc4, sma, ema, wma, hma, rsi, atr, stdev, highest, lowest, change, roc, crossup, crossdown, other("BTCUSDT", "close"), symbol(), symbol_has("BTC"), moon_phase(), abs, min, max, sqrt, nz, na, and, or, not
-- Arabic keywords also supported: مؤشر، استراتيجية، مدخل، متغير، ارسم، دالة، ارجع، شراء، بيع، اغلاق، اذا، ثم، والا، طالما، نهاية، و، او، ليس.
+- Comments: # Via comment (or // and /* ... */); hex colors #rrggbb / #rrggbbaa supported as unquoted literals
+- Header: indicator "<title>" [overlay | pane], expert "<title>" [overlay | pane], strategy "<title>" overlay, OR tool "<title>" overlay
+- Metadata & Backtest Options: info credit "<author>", option capital 10000, option fee 0.05, option size 50, option shorts true
+- Rich Inputs: input len = 14 "Period" (2..200), input a = point "Anchor", let col = input color "Color" = sky, let mode = input ("EMA","SMA") = "EMA", input bool/symbol/time
+- Variables & State: let x = expr, tuple let (m, sig, hist) = macd(close, 12, 26, 9), persistent keep x = 0 and x := x + 1, ternary cond ? a : b, series[1] history offset
+- Functions: fn name(p1, p2) = expr  OR  fn name(p1, p2) ... return expr end
+- Plots & Levels: draw expr name "<label>" [as line|columns|dots|area|steps] [color <hex|named|cond>] [width <1..4>] [style solid|dashed|histogram]; level 50 name "Mid" color gray dashed
+- Signals, Paint & Drawings: mark <above|below> "<symbol>" [color <col>]; paint <col>; alert "<template with {{close}}>"; new_line, new_box, new_label, vline, hline, new_circle
+- Corner HUD Panels (0-indexed up to 8 panels, 9 anchors): let p = new_panel("top_right", "small"); cell_in(p, 0, 0, "Label", gray); cell_in(p, 0, 1, val, mint)
+- Orders (expert / strategy only, next-bar-open fill): buy [size%] | sell [size%] | exit | close_pos | stop price | target price
+- Control Flow: if ... then ... [elif ... then ...] [else ...] end; repeat N ... end; while cond ... [break | continue] ... end; for i = 1 to 10 [step s] ... end
+- Built-ins: open, high, low, close, volume, time, bar, last, hl2, hlc3, ohlc4, sma, avg, ema, smooth, wma, hma, rsi, atr, macd, bands, stoch, stdev, highest, lowest, sum, change, roc, crossup, crossdown, rising, falling, bars_since, htf("close", 240), other("GOLD", "close"), symbol(), symbol_has("BTC"), bar_time, time_bar, bar_date, high_between, low_between, planet("mercury"), retrograde("venus"), moon_phase(), next_moon(), list/push/pop/get/len, fade(col, 0.2), to_text, abs, min, max, sqrt, round, clamp, nz, na
+- Calm Palette: blue, white, ink, gray, sky, gold, sand, rose, mint, violet (Arabic keywords/functions also supported cleanly).
 
 Return ONLY valid JSON with keys: title, language, is_overlay, source_code, explanation.
 Locale: {req.locale}"""
@@ -867,47 +874,39 @@ Target language: {req.target_language}"""
 async def _fetch_missing_other_candles(
     source_code: str, existing: Dict[str, List[Dict[str, Any]]], timeframe: str
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Fetch cross-symbol bars server-side when third-party private scripts omit source."""
+    """Fetch cross-symbol bars server-side across all keyless crypto, index, & Yahoo feeds."""
+    from market import fetch_ohlcv as market_fetch_ohlcv
+    from script_runner import _normalize_other_sym
+
     refs = set(
         s.strip().upper()
         for s in re.findall(r"""other\(\s*["']([^"']+)["']""", source_code or "")
         if s.strip()
     )
-    missing = [s for s in refs if s not in existing][:4]
+    missing = [s for s in refs if s not in existing and _normalize_other_sym(s) not in existing][:4]
     if not missing:
         return existing
-
-    from market import VALID_ASSET_CLASSES, fetch_ohlcv as market_fetch_ohlcv
 
     tf = timeframe if timeframe in ("1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M") else "1h"
 
     async def _load_one(sym: str) -> Tuple[str, List[Dict[str, Any]]]:
+        resolved = _normalize_other_sym(sym)
         try:
-            if sym.endswith("USDT"):
-                async with httpx.AsyncClient(timeout=8.0) as client:
-                    r = await client.get(
-                        "https://data-api.binance.vision/api/v3/klines",
-                        params={"symbol": sym, "interval": tf, "limit": "300"},
-                    )
-                    if r.status_code == 200:
-                        rows = r.json() or []
-                        return (
-                            sym,
-                            [
-                                {
-                                    "timestamp": int(row[0]),
-                                    "open": float(row[1]),
-                                    "high": float(row[2]),
-                                    "low": float(row[3]),
-                                    "close": float(row[4]),
-                                    "volume": float(row[5]),
-                                }
-                                for row in rows
-                            ],
-                        )
-            else:
-                res = await market_fetch_ohlcv(sym, tf if tf in VALID_ASSET_CLASSES or True else "1h")
-                return (sym, res.get("candles") or [])
+            res = await market_fetch_ohlcv(resolved, tf)
+            raw_candles = res.get("candles") or []
+            norm_bars = [
+                {
+                    "timestamp": int(c.get("timestamp", c.get("time", 0))),
+                    "open": float(c["open"]),
+                    "high": float(c["high"]),
+                    "low": float(c["low"]),
+                    "close": float(c["close"]),
+                    "volume": float(c.get("volume", 0.0)),
+                }
+                for c in raw_candles
+                if "open" in c and "close" in c
+            ]
+            return (sym, norm_bars)
         except Exception:
             pass
         return (sym, [])
@@ -917,6 +916,7 @@ async def _fetch_missing_other_candles(
     for sym, bars in fetched:
         if bars:
             merged[sym] = bars
+            merged[_normalize_other_sym(sym)] = bars
     return merged
 
 
@@ -981,6 +981,12 @@ async def execute_private(
         markers=out["markers"],
         alerts=out["alerts"],
         strategy=out.get("strategy"),
+        paintBars=out.get("paintBars"),
+        tables=out.get("tables"),
+        levels=out.get("levels"),
+        drawings=out.get("drawings"),
+        panels=out.get("panels"),
+        info=out.get("info"),
     )
 
 

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { parseSymbolDescriptor } from "@mersadx/shared";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { INDICATOR_DEFS, getIndicatorName } from "@/lib/indicators";
@@ -371,7 +372,7 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
   );
 };
 
-const COMPARE_SUGGESTIONS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "EURUSD=X", "GC=F", "^GSPC"];
+const COMPARE_SUGGESTIONS = ["BTC.D", "TOTAL", "BTCUSDT", "ETHUSDT", "SOLUSDT", "EURUSD=X", "GC=F", "^GSPC"];
 
 export const CompareBar: React.FC<{
   symbols: string[];
@@ -388,9 +389,11 @@ export const CompareBar: React.FC<{
   useDismissOnEscapeAndOutside(expanded, closeExpanded, containerRef);
 
   const handleAdd = (candidate?: string) => {
-    const s = (candidate ?? newSymbol).trim().toUpperCase();
-    if (s && !symbols.includes(s)) {
-      onAdd(s);
+    const raw = (candidate ?? newSymbol).trim();
+    if (!raw) return;
+    const canonical = parseSymbolDescriptor(raw).canonical;
+    if (canonical && !symbols.includes(canonical)) {
+      onAdd(canonical);
       setNewSymbol("");
       setExpanded(false);
     }

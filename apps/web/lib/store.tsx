@@ -217,6 +217,10 @@ export interface ScriptInputDef {
   default: number | string | boolean;
   min?: number;
   max?: number;
+  kind?: "number" | "bool" | "color" | "options" | "symbol" | "time" | "point";
+  options?: string[];
+  group?: string;
+  pointPrice?: number;
 }
 
 export interface CustomChartScript {
@@ -228,6 +232,7 @@ export interface CustomChartScript {
   source?: string;
   language?: "mersadscript" | "js_wasm";
   scriptId?: string;
+  scriptKind?: "indicator" | "strategy" | "expert" | "tool";
   isPrivateRuntime?: boolean;
   inputs?: Record<string, number | string | boolean>;
   inputDefs?: ScriptInputDef[];
@@ -529,6 +534,8 @@ export interface ChartState {
   setMagnetEnabled: (enabled: boolean) => void;
   selectedTool: DrawingTool | null;
   setSelectedTool: (tool: DrawingTool | null) => void;
+  activeScriptToolId: string | null;
+  setActiveScriptToolId: (id: string | null) => void;
   selectedDrawingId: string | null;
   setSelectedDrawingId: (id: string | null) => void;
   addDrawing: (drawing: Drawing) => void;
@@ -685,6 +692,7 @@ export interface ChartState {
   syncStatus: SyncStatus;
   lastSyncedAt: number | null;
   forceCloudSync: () => Promise<void>;
+  applyLiveChartSnapshot: (snap: { activeIndicators?: ActiveIndicator[]; drawings?: Drawing[] }) => void;
 
   // paper trading terminal
   paperTerminalOpen: boolean;
@@ -893,6 +901,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [undoStack, setUndoStack] = React.useState<Drawing[][]>([]);
   const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
   const [selectedTool, setSelectedToolState] = React.useState<DrawingTool | null>(null);
+  const [activeScriptToolId, setActiveScriptToolIdState] = React.useState<string | null>(null);
   const [selectedDrawingId, setSelectedDrawingId] = React.useState<string | null>(null);
 
   // replay mode
@@ -1698,7 +1707,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (Array.isArray(ws.watchlist_json) && ws.watchlist_json.length > 0) {
           setWatchlistRef.current(ws.watchlist_json.map((s, order) => ({ symbol: s, order })));
         }
-        if (ws.layout_mode && ["1x1", "1x2", "2x1", "2x2"].includes(ws.layout_mode)) {
+        if (ws.layout_mode && ["1x1", "1x2", "2x1", "2x2", "1x3", "2x3", "3x2", "4x2"].includes(ws.layout_mode)) {
           setSplitLayoutState(ws.layout_mode as SplitLayout);
         }
         if (Array.isArray(ws.panes_json) && ws.panes_json.length > 0) {
@@ -1772,6 +1781,25 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             } catch {
               // ignore storage quota errors
             }
+          }
+          if (Array.isArray(prefs.custom_scripts_json) && prefs.custom_scripts_json.length > 0) {
+            setCustomScripts(
+              prefs.custom_scripts_json.map((scr: any) => ({
+                id: String(scr.id || `scr-${Date.now()}`),
+                title: String(scr.title || "Script"),
+                overlay: scr.overlay !== false,
+                visible: scr.visible !== false,
+                source: typeof scr.source === "string" ? scr.source : undefined,
+                language: scr.language === "js_wasm" ? "js_wasm" : "mersadscript",
+                scriptId: typeof scr.scriptId === "string" ? scr.scriptId : undefined,
+                isPrivateRuntime: Boolean(scr.isPrivateRuntime),
+                scriptKind: scr.scriptKind,
+                inputs: scr.inputs ?? {},
+                inputDefs: Array.isArray(scr.inputDefs) ? scr.inputDefs : [],
+                timestamps: [],
+                result: { series: [], markers: [], alerts: [] },
+              }))
+            );
           }
         }
         const [{ data: notesRows }, { data: lotsRes, error: lotsErr }, { data: logRows }] = await Promise.all([
@@ -2016,6 +2044,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           bidAskVisible,
           volumeOverlay,
           linkPaneTimeframe,
+          lockTerminalRails,
           simpleChartMode,
           pinnedTimeframes,
           stayInDrawingMode,
@@ -2029,6 +2058,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         drawing_templates_json: drawingTemplates,
         indicator_templates_json: indicatorTemplates,
         replay_progress_json: replayProgressMap,
+        custom_scripts_json: customScripts.map(({ result: _r, timestamps: _t, ...rest }) => rest),
       });
       setSyncStatus("saved");
       setLastSyncedAt(Date.now());
@@ -2048,6 +2078,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     paneChartTypes,
     paneIndicators,
     linkPaneTimeframe,
+    lockTerminalRails,
     watchlists,
     symbolFlags,
     candleUpColor,
@@ -2081,6 +2112,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     drawingTemplates,
     indicatorTemplates,
     replayProgressMap,
+    customScripts,
   ]);
 
   // Debounced workspace & preference persistence (1500ms) when authenticated
@@ -2376,11 +2408,29 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       customScripts,
       addCustomScriptToChart: (script) => {
-        const id = `script-${Date.now()}`;
-        setCustomScripts((prev) => [...prev, { ...script, id, visible: true }]);
+        const id = `script-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const inferredKind =
+          script.scriptKind ??
+          (script.source && /^(tool|أداة|اداة)\b/im.test(script.source.trim())
+            ? "tool"
+            : script.source && /^(expert|خبير|strategy|استراتيجية)\b/im.test(script.source.trim())
+              ? "strategy"
+              : "indicator");
+        const nextOverlay = inferredKind === "tool" ? true : script.overlay;
+        setCustomScripts((prev) => [
+          ...prev,
+          { ...script, id, overlay: nextOverlay, scriptKind: inferredKind, visible: true },
+        ]);
+        const ptDefs = (script.inputDefs ?? []).filter((d) => d.kind === "point");
+        const hasUnsetPoint = ptDefs.some((d) => !script.inputs?.[d.key]);
+        if ((inferredKind === "tool" || hasUnsetPoint) && ptDefs.length > 0) {
+          setSelectedToolState(null);
+          setActiveScriptToolIdState(id);
+        }
       },
       removeCustomScriptFromChart: (id) => {
         setCustomScripts((prev) => prev.filter((s) => s.id !== id));
+        setActiveScriptToolIdState((cur) => (cur === id ? null : cur));
       },
       toggleCustomScript: (id) => {
         setCustomScripts((prev) =>
@@ -2500,7 +2550,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           setMagnetEnabled((prev) => !prev);
           return;
         }
+        if (tool) setActiveScriptToolIdState(null);
         setSelectedToolState(tool);
+      },
+      activeScriptToolId,
+      setActiveScriptToolId: (id) => {
+        if (id) setSelectedToolState(null);
+        setActiveScriptToolIdState(id);
       },
       selectedDrawingId,
       setSelectedDrawingId,
@@ -2784,8 +2840,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const cleaned = Array.from(
           new Set(
             symbols
-              .map((s) => s.trim().toUpperCase())
-              .filter((s) => s.length > 0 && s.length <= 24)
+              .map((s) => s.trim())
+              .filter((s) => s.length > 0 && s.length <= 48)
+              .map((s) => (s.startsWith("---") || s.startsWith("===") ? s : s.toUpperCase()))
           )
         );
         if (cleaned.length === 0) return;
@@ -2799,9 +2856,15 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         });
       },
       addToWatchlist: (sym) => {
-        const clean = sym.trim().toUpperCase();
-        if (!clean || watchlist.some((w) => w.symbol === clean)) return;
-        setWatchlist((prev) => [...prev, { symbol: clean, order: prev.length }]);
+        const clean = sym.trim();
+        if (!clean || clean.length > 48) return;
+        const normalized = clean.startsWith("---") || clean.startsWith("===")
+          ? clean
+          : clean.startsWith("CG:") || clean.startsWith("GT:") || clean.startsWith("cg:") || clean.startsWith("gt:")
+            ? `${clean.slice(0, clean.indexOf(":") + 1).toUpperCase()}${clean.slice(clean.indexOf(":") + 1)}`
+            : clean.toUpperCase();
+        if (watchlist.some((w) => w.symbol === normalized)) return;
+        setWatchlist((prev) => [...prev, { symbol: normalized, order: prev.length }]);
       },
       removeFromWatchlist: (sym) => {
         setWatchlist((prev) =>
@@ -2997,6 +3060,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
 
         const supabase = getSupabaseClient();
         if (supabase && profile) {
+          const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const dbScriptId = alert.scriptId && UUID_RE.test(alert.scriptId) ? alert.scriptId : null;
+          const dbDrawingId = alert.drawingId && UUID_RE.test(alert.drawingId) ? alert.drawingId : null;
+          const indCfg =
+            alert.scriptId && !dbScriptId
+              ? { ...(alert.indicatorConfig ?? {}), localScriptId: alert.scriptId }
+              : alert.indicatorConfig || null;
           const mapped = conditionToDb(alert.condition, Boolean(alert.repeat));
           const serializedRules = alert.rulesJson?.rules?.length
             ? {
@@ -3018,9 +3088,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             target_value: alert.value,
             repeat: mapped.repeat,
             webhook_url: alert.webhookUrl?.trim() || null,
-            script_id: alert.scriptId || null,
-            drawing_id: alert.drawingId || null,
-            indicator_config: alert.indicatorConfig || null,
+            script_id: dbScriptId,
+            drawing_id: dbDrawingId,
+            indicator_config: indCfg,
             rules_json: serializedRules,
             watchlist_wide: Boolean(alert.watchlistWide),
             message: alert.customMessage?.trim() || mapped.message,
@@ -3234,8 +3304,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 const setForSym = context?.scriptAlertsBySymbol?.[a.symbol];
                 if (setForSym) {
                   fired = a.scriptId ? setForSym.has(a.scriptId) : setForSym.size > 0;
-                } else if (a.scriptId) {
-                  const found = customScriptsRef.current.find((s) => s.id === a.scriptId);
+                } else if (a.scriptId || a.indicatorConfig?.localScriptId) {
+                  const targetSid = a.scriptId || String(a.indicatorConfig?.localScriptId);
+                  const found = customScriptsRef.current.find(
+                    (s) => s.id === targetSid || s.scriptId === targetSid
+                  );
                   fired = Boolean(found && (found.result.alerts?.length ?? 0) > 0);
                 }
                 break;
@@ -3367,6 +3440,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       syncStatus,
       lastSyncedAt,
       forceCloudSync,
+      applyLiveChartSnapshot: (snap) => {
+        if (Array.isArray(snap.activeIndicators)) setActiveIndicators(snap.activeIndicators);
+        if (Array.isArray(snap.drawings)) setDrawings(snap.drawings);
+      },
 
       paperTerminalOpen,
       setPaperTerminalOpen: setPaperTerminalOpenState,
@@ -3761,6 +3838,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       drawingsVisible,
       magnetEnabled,
       selectedTool,
+      activeScriptToolId,
       selectedDrawingId,
       replayMode,
       replayVisibleCount,

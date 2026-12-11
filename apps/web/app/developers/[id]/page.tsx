@@ -94,7 +94,7 @@ export default function DeveloperProfilePage() {
                 developer: dev.display_name || dev.username || devKey,
                 titleAr: s.title,
                 titleEn: s.title,
-                kind: s.kind === "strategy" ? "strategy" : "indicator",
+                kind: s.kind === "strategy" ? "strategy" : s.kind === "tool" ? "tool" : "indicator",
                 language: s.language === "js_wasm" ? "js_wasm" : "mersadscript",
                 isOverlay: Boolean(s.is_overlay),
                 isPrivateRuntime: Boolean(s.is_private_runtime),

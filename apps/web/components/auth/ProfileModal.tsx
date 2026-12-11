@@ -15,6 +15,7 @@ import {
   Crown,
   Sparkles,
   Loader2,
+  Bell,
 } from "lucide-react";
 import { getSupabaseClient, type Profile } from "@/lib/supabase";
 import { TIMEZONE_OPTIONS, type ChartType, type TimeZoneOption, useChartStore } from "@/lib/store";
@@ -52,6 +53,8 @@ export function ProfileModal({
   const [timezoneVal, setTimezoneVal] = React.useState<TimeZoneOption>("UTC");
   const [defaultChartType, setDefaultChartType] = React.useState<ChartType>("candles");
   const [telegramChatId, setTelegramChatId] = React.useState("");
+  const [pushSubscribed, setPushSubscribed] = React.useState(false);
+  const [pushBusy, setPushBusy] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
   const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -65,6 +68,7 @@ export function ProfileModal({
     setUsername(profile.username || "");
     setBio(profile.bio || "");
     setTelegramChatId(profile.telegram_chat_id || "");
+    setPushSubscribed(Boolean(profile.push_subscription_json && (profile.push_subscription_json as any).endpoint));
     setTimezoneVal((profile.timezone as TimeZoneOption) || "UTC");
     setDefaultChartType((profile.default_chart_type as ChartType) || "candles");
     setStatusMsg(null);
@@ -162,6 +166,56 @@ export function ProfileModal({
       setErrorMsg(err?.message || tx("تعذر إنشاء كود دعوة.", "Could not create invite code."));
     } finally {
       setGeneratingInvite(false);
+    }
+  };
+
+  const handleToggleWebPush = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    const sb = getSupabaseClient();
+    if (!sb || !profile) return;
+    if (typeof window === "undefined" || !("Notification" in window) || !("serviceWorker" in navigator)) {
+      setErrorMsg(tx("المتصفح لا يدعم إشعارات الويب.", "Browser does not support Web Push notifications."));
+      return;
+    }
+    setPushBusy(true);
+    try {
+      if (pushSubscribed) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = await reg?.pushManager?.getSubscription();
+        if (sub) await sub.unsubscribe();
+        await sb.from("profiles").update({ push_subscription_json: null }).eq("id", profile.id);
+        setProfile({ ...profile, push_subscription_json: null });
+        setPushSubscribed(false);
+        setStatusMsg(tx("تم تعطيل إشعارات الدفع.", "Web Push notifications disabled."));
+        return;
+      }
+      const perm = await Notification.requestPermission();
+      if (perm !== "granted") {
+        setErrorMsg(tx("تم رفض إذن الإشعارات من المتصفح.", "Browser notification permission denied."));
+        return;
+      }
+      const vapidKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+      if (!vapidKey) {
+        setErrorMsg(tx("مفتاح VAPID غير مضبوط في إعدادات الخادم.", "Web Push VAPID public key is not configured."));
+        return;
+      }
+      const reg = await navigator.serviceWorker.ready;
+      const pad = "=".repeat((4 - (vapidKey.length % 4)) % 4);
+      const b64 = (vapidKey + pad).replace(/-/g, "+").replace(/_/g, "/");
+      const rawData = window.atob(b64);
+      const appServerKey = new Uint8Array(rawData.length);
+      for (let i = 0; i < rawData.length; i++) appServerKey[i] = rawData.charCodeAt(i);
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: appServerKey });
+      const subJson = sub.toJSON() as Record<string, any>;
+      await sb.from("profiles").update({ push_subscription_json: subJson }).eq("id", profile.id);
+      setProfile({ ...profile, push_subscription_json: subJson });
+      setPushSubscribed(true);
+      setStatusMsg(tx("تم تفعيل إشعارات المتصفح الفورية.", "Web Push notifications enabled."));
+    } catch (err: any) {
+      setErrorMsg(err?.message || tx("تعذر ضبط إشعارات الدفع.", "Failed to configure Web Push."));
+    } finally {
+      setPushBusy(false);
     }
   };
 
@@ -308,6 +362,33 @@ export function ProfileModal({
                 placeholder="e.g. 123456789"
                 className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-text font-mono outline-none focus:border-accent"
               />
+            </div>
+            <div className="sm:col-span-2 flex items-center justify-between gap-3 rounded-lg border border-border bg-surface px-3 py-2">
+              <div className="flex items-center gap-2">
+                <Bell className={`w-4 h-4 ${pushSubscribed ? "text-up" : "text-muted"}`} />
+                <div>
+                  <div className="text-xs font-medium text-text">
+                    {tx("إشعارات الدفع الفورية (Web Push)", "Instant Browser Web Push")}
+                  </div>
+                  <div className="text-[10px] text-muted">
+                    {pushSubscribed
+                      ? tx("مفعّل على هذا الجهاز", "Active on this browser")
+                      : tx("استلم التنبيهات حتى عند إغلاق المنصة", "Receive alerts even when tabs are closed")}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={pushBusy}
+                onClick={handleToggleWebPush}
+                className={`px-3 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                  pushSubscribed
+                    ? "border-down/40 bg-down/10 text-down hover:bg-down/20"
+                    : "border-accent/50 bg-accent/15 text-accent hover:bg-accent/25"
+                }`}
+              >
+                {pushBusy ? "..." : pushSubscribed ? tx("إيقاف", "Disable") : tx("تفعيل", "Enable")}
+              </button>
             </div>
           </div>
 

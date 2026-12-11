@@ -6,7 +6,7 @@ export type StoreListing = {
   developer: string;
   titleAr: string;
   titleEn: string;
-  kind: "indicator" | "strategy";
+  kind: "indicator" | "strategy" | "tool";
   language: "mersadscript" | "js_wasm";
   isOverlay: boolean;
   isPrivateRuntime?: boolean;

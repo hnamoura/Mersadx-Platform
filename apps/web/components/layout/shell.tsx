@@ -24,6 +24,8 @@ import {
   fetchMarketNews,
   fetchMarketFundamentals,
   fetchMarketCalendar,
+  fetchCryptoIndicesQuotes,
+  fetchUnifiedQuote,
   type MarketNewsArticle,
   type MarketFundamentals,
   type LiveMacroEvent,
@@ -93,7 +95,32 @@ import {
   stripSymbolWorkspaceTag,
   splitSymbolWorkspaceTag,
   isWatchlistSectionEntry,
+  parseSymbolDescriptor,
 } from "@mersadx/shared";
+
+function getSymbolSourceLabel(
+  sym: string,
+  tx: (ar: string, en: string) => string
+): string {
+  const desc = parseSymbolDescriptor(sym);
+  if (desc.isCryptoIndex) return tx("مؤشر مباشر", "Crypto Index");
+  const exLabels: Record<string, string> = {
+    BINANCE: "Binance",
+    BINANCEF: "Binance Fut",
+    MEXC: "MEXC",
+    MEXCF: "MEXC Perp",
+    BYBIT: "Bybit",
+    OKX: "OKX",
+    GATE: "Gate.io",
+    CG: "CoinGecko",
+    GT: "GeckoTerminal",
+  };
+  if (desc.exchange && exLabels[desc.exchange]) return exLabels[desc.exchange];
+  if (desc.assetClass === "crypto") {
+    return desc.sourceKind === "binance_spot" ? "Binance" : tx("كريبتو", "Crypto");
+  }
+  return tx("متأخر", "Delayed");
+}
 
 interface TopBarProps {
   onAIAnalysis?: () => void;
@@ -163,6 +190,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     splitLayout,
     setSplitLayout,
     activeIndicators,
+    drawings,
     setIndicatorsModalOpen,
     setAlertsModalOpen,
     alerts,
@@ -225,7 +253,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     });
     clearLimitNotice();
   }, [limitNotice, clearLimitNotice, addToast, tx]);
-  const { tickers } = useBinanceTickers();
+  const { allTickers } = useBinanceTickers();
   const [delayedQuote, setDelayedQuote] = React.useState<{ price: number; pct: number } | null>(null);
   const [layoutsOpen, setLayoutsOpen] = React.useState(false);
   const [layoutName, setLayoutName] = React.useState("");
@@ -252,12 +280,20 @@ export const TopBar: React.FC<TopBarProps> = ({
       void liveChannelRef.current.send({
         type: "broadcast",
         event: "state",
-        payload: { symbol, timeframe, chartType, room: liveRoomId, updatedAt: Date.now() },
+        payload: {
+          symbol,
+          timeframe,
+          chartType,
+          activeIndicators,
+          drawings: drawings.slice(0, 80),
+          room: liveRoomId,
+          updatedAt: Date.now(),
+        },
       });
     } catch {
       // ignore offline
     }
-  }, [liveRoomId, symbol, timeframe, chartType]);
+  }, [liveRoomId, symbol, timeframe, chartType, activeIndicators, drawings]);
 
   React.useEffect(() => {
     return () => {
@@ -292,7 +328,15 @@ export const TopBar: React.FC<TopBarProps> = ({
             void ch.send({
               type: "broadcast",
               event: "state",
-              payload: { symbol, timeframe, chartType, room: id, updatedAt: Date.now() },
+              payload: {
+                symbol,
+                timeframe,
+                chartType,
+                activeIndicators,
+                drawings: drawings.slice(0, 80),
+                room: id,
+                updatedAt: Date.now(),
+              },
             });
           }
         });
@@ -336,38 +380,40 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, [layoutsOpen]);
 
+  const topBarTickerMatch = React.useMemo(() => {
+    const base = stripSymbolWorkspaceTag(symbol).toUpperCase();
+    return allTickers.find((x) => x.symbol === symbol || x.symbol === base);
+  }, [allTickers, symbol]);
+
   React.useEffect(() => {
-    if (!isDelayedSymbol(symbol)) {
+    if (topBarTickerMatch) {
       setDelayedQuote(null);
       return;
     }
     let active = true;
-    const cls = detectAssetClass(symbol);
-    if (cls === "crypto") return;
+    const delayed = isDelayedSymbol(symbol);
     const load = async () => {
       try {
-        const rows = await fetchMarketQuotes(cls);
-        const match = rows.find((q) => q.symbol.toUpperCase() === symbol.toUpperCase());
-        if (active && match) setDelayedQuote({ price: match.price, pct: match.changePercent });
+        const q = await fetchUnifiedQuote(symbol);
+        if (active && q) setDelayedQuote(q);
       } catch {
         // ignore offline proxy
       }
     };
     void load();
-    const id = setInterval(() => void load(), 60000);
+    const id = setInterval(() => void load(), delayed ? 60000 : 20000);
     return () => {
       active = false;
       clearInterval(id);
     };
-  }, [symbol]);
+  }, [symbol, topBarTickerMatch]);
 
   const headerQuote = React.useMemo(() => {
-    if (!isDelayedSymbol(symbol)) {
-      const t = tickers.find((x) => x.symbol === symbol);
-      return t ? { price: t.lastPrice, pct: t.priceChangePercent } : null;
+    if (topBarTickerMatch) {
+      return { price: topBarTickerMatch.lastPrice, pct: topBarTickerMatch.priceChangePercent };
     }
     return delayedQuote;
-  }, [symbol, tickers, delayedQuote]);
+  }, [topBarTickerMatch, delayedQuote]);
 
   const isAdmin = profile?.role === "admin";
   const activeAlertsCount = alerts.filter((a) => a.active).length;
@@ -1146,7 +1192,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     removePortfolioEntry,
   } = useChartStore();
   const { locale, dir, tx } = useLocale();
-  const { tickers } = useBinanceTickers();
+  const { allTickers } = useBinanceTickers();
   const [tab, setTab] = React.useState<
     "watchlist" | "screener" | "qa" | "alerts" | "ai" | "objects" | "data" | "portfolio" | "news" | "calendar"
   >("watchlist");
@@ -1293,17 +1339,34 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   }, [activeSymbol]);
 
   React.useEffect(() => {
+    const activeItems = watchlist.filter((w) => !isWatchlistSectionEntry(w.symbol));
+    if (activeItems.length === 0) return;
+
+    const binanceSet = new Set(allTickers.map((t) => t.symbol));
     const delayedClasses = Array.from(
       new Set(
-        watchlist
+        activeItems
           .filter((w) => isDelayedSymbol(w.symbol))
           .map((w) => detectAssetClass(w.symbol))
           .filter((cls): cls is Exclude<ReturnType<typeof detectAssetClass>, "crypto"> => cls !== "crypto")
       )
     );
-    if (delayedClasses.length === 0) return;
+    const hasCryptoIndices = activeItems.some((w) => parseSymbolDescriptor(w.symbol).isCryptoIndex);
+    const missingForSingleQuote = activeItems
+      .filter((w) => {
+        const desc = parseSymbolDescriptor(w.symbol);
+        if (desc.isCryptoIndex) return false;
+        if (desc.sourceKind === "binance_spot" && binanceSet.has(desc.symbolWithoutPrefix.toUpperCase())) {
+          return false;
+        }
+        return !binanceSet.has(stripSymbolWorkspaceTag(w.symbol).toUpperCase());
+      })
+      .map((w) => w.symbol)
+      .slice(0, 16);
+
+    if (delayedClasses.length === 0 && !hasCryptoIndices && missingForSingleQuote.length === 0) return;
     let active = true;
-    const loadDelayed = async () => {
+    const loadExtraQuotes = async () => {
       const next: Record<string, { lastPrice: number; priceChangePercent: number }> = {};
       for (const cls of delayedClasses) {
         try {
@@ -1315,33 +1378,62 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           // ignore offline API cleanly
         }
       }
+      if (hasCryptoIndices) {
+        try {
+          const idxRows = await fetchCryptoIndicesQuotes();
+          for (const q of idxRows) {
+            next[q.symbol] = { lastPrice: q.price, priceChangePercent: q.changePercent };
+          }
+        } catch {
+          // ignore
+        }
+      }
+      const uncurated = missingForSingleQuote.filter((sym) => {
+        const clean = stripSymbolWorkspaceTag(sym).toUpperCase();
+        return !next[clean] && !next[sym];
+      });
+      await Promise.all(
+        uncurated.map(async (sym) => {
+          try {
+            const q = await fetchUnifiedQuote(sym);
+            if (q) {
+              const clean = stripSymbolWorkspaceTag(sym);
+              next[sym] = { lastPrice: q.price, priceChangePercent: q.pct };
+              next[clean] = { lastPrice: q.price, priceChangePercent: q.pct };
+              next[clean.toUpperCase()] = { lastPrice: q.price, priceChangePercent: q.pct };
+            }
+          } catch {
+            // ignore
+          }
+        })
+      );
       if (active && Object.keys(next).length > 0) {
-        setDelayedQuotesMap(next);
+        setDelayedQuotesMap((prev) => ({ ...prev, ...next }));
       }
     };
-    void loadDelayed();
-    const id = setInterval(() => void loadDelayed(), 60000);
+    void loadExtraQuotes();
+    const id = setInterval(() => void loadExtraQuotes(), 30000);
     return () => {
       active = false;
       clearInterval(id);
     };
-  }, [watchlist]);
+  }, [watchlist, allTickers]);
 
   const tickerMap = React.useMemo(() => {
     const m = new Map<string, { lastPrice: number; priceChangePercent: number }>();
-    for (const t of tickers) m.set(t.symbol, t);
+    for (const t of allTickers) m.set(t.symbol, t);
     for (const [sym, q] of Object.entries(delayedQuotesMap)) {
       if (!m.has(sym)) m.set(sym, q);
     }
     return m;
-  }, [tickers, delayedQuotesMap]);
+  }, [allTickers, delayedQuotesMap]);
 
   const fullTickerMap = React.useMemo(() => {
     const m = new Map<string, TickerView>();
-    for (const t of tickers) m.set(t.symbol, t);
+    for (const t of allTickers) m.set(t.symbol, t);
     return m;
-  }, [tickers]);
-  const activeFullTicker = fullTickerMap.get(activeSymbol);
+  }, [allTickers]);
+  const activeFullTicker = fullTickerMap.get(stripSymbolWorkspaceTag(activeSymbol).toUpperCase()) ?? fullTickerMap.get(activeSymbol);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (tab !== "watchlist" || watchlist.length === 0) return;
@@ -1760,7 +1852,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                           )}
                         </span>
                         <span className="text-[10px] text-muted">
-                          {isDelayedSymbol(item.symbol) ? tx("متأخر", "Delayed") : "Binance"}
+                          {getSymbolSourceLabel(item.symbol, tx)}
                         </span>
                       </div>
                     </div>
@@ -1860,9 +1952,15 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                     </>
                   ) : (
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted">{tx("آخر سعر متأخر", "Delayed Last")}</span>
+                      <span className="text-muted">{tx("آخر سعر", "Last Price")}</span>
                       <span className="font-mono text-text">
-                        {formatAssetPrice(tickerMap.get(activeSymbol)!.lastPrice, activeSymbol)}
+                        {formatAssetPrice(
+                          (
+                            tickerMap.get(stripSymbolWorkspaceTag(activeSymbol)) ??
+                            tickerMap.get(activeSymbol)
+                          )?.lastPrice ?? 0,
+                          activeSymbol
+                        )}
                       </span>
                     </div>
                   )}
@@ -2249,7 +2347,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-xs outline-none focus:border-accent"
           />
           <div className="flex-1 overflow-y-auto divide-y divide-border/50">
-            {[...tickers, ...screenerDelayedRows]
+            {[...allTickers, ...screenerDelayedRows]
               .filter((t) => !screenerQuery || t.symbol.toLowerCase().includes(screenerQuery.toLowerCase()))
               .filter((t) =>
                 screenerFilter === "gainers"
@@ -2790,10 +2888,15 @@ export const Footer: React.FC = () => {
   const [editingWs, setEditingWs] = React.useState(false);
 
   const delayed = isDelayedSymbol(symbol);
+  const symDesc = parseSymbolDescriptor(symbol);
   const assetClassDef = getAssetClassDef(detectAssetClass(symbol));
-  const sourceLabel = delayed
-    ? `${locale === "ar" ? assetClassDef.labelAr : assetClassDef.labelEn} · Yahoo`
-    : "Binance Vision";
+  const sourceLabel = symDesc.isCryptoIndex
+    ? tx("مؤشرات الكريبتو المباشرة", "Crypto Indices")
+    : delayed
+      ? `${locale === "ar" ? assetClassDef.labelAr : assetClassDef.labelEn} · Yahoo`
+      : symDesc.exchange
+        ? getSymbolSourceLabel(symbol, tx)
+        : "Binance Vision";
 
   const connLabel =
     connectionStatus === "delayed"

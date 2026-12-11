@@ -471,4 +471,121 @@ table "Last Close" close color yellow
     expect(res.paintBars?.[5]?.color).toBe("#22c55e");
     expect(res.tables).toEqual([{ name: "Last Close", value: "104", color: "#f59e0b" }]);
   });
+
+  it("supports full Via 0.5 syntax: # comments, keep+:=, repeat, while without do, single-line fn, tuple unpacking, expert options & stop/target", () => {
+    const seq: Candle[] = Array.from({ length: 12 }, (_, i) => ({
+      time: 1_700_000_000_000 + i * 3_600_000,
+      open: 100 + i,
+      high: 105 + i,
+      low: 95 + i,
+      close: i >= 6 ? 108 + i : 98 + i,
+      volume: 1000 + i * 10,
+    }));
+    const viaSource = `
+# Via 0.5 expert test with header info & options
+expert "Via 0.5 Expert" overlay
+info author "MersadX"
+option capital = 20000
+option fee = 0.05
+option size = 50
+option shorts = no
+
+input method = "EMA" "Method" options "SMA|EMA|HMA" group "Settings"
+input pt = point "Anchor"
+
+fn dbl(x) = x * 2
+
+keep barCount = 0
+barCount := barCount + 1
+
+repeat k from 1 to 2
+  keep stepSum = 0
+  stepSum := stepSum + k
+end
+
+let wCnt = 0
+while wCnt < 2
+  let wCnt = wCnt + 1
+end
+
+let (mLine, mSig, mHist) = macd(close, 3, 6, 3)
+let (bbUp, bbMid, bbDn) = bands(close, 5, 2)
+draw mHist name "Hist" color mint as columns
+draw method == "EMA" ? dbl(ema(close, 3)) : sma(close, 3) name "Study" color gold as area
+level 100 name "Ref" color gray dashed
+
+if bar == 3 then
+  buy 50
+  stop low - 10
+  target high + 12
+end
+if bar == 9 then
+  exit
+end
+`;
+    const def = parse(viaSource);
+    expect(def.kind).toBe("expert");
+    expect(def.overlay).toBe(true);
+    expect(def.info.author).toBe("MersadX");
+    expect(def.options).toMatchObject({ capital: 20000, fee: 0.05, size: 50, shorts: false });
+    expect(def.inputs[0]).toMatchObject({ key: "method", kind: "options", default: 1, group: "Settings" });
+    expect(def.inputs[1]).toMatchObject({ key: "pt", kind: "point" });
+
+    const res = evaluate(def, seq, { pt: seq[2].time, pt_price: 102 });
+    expect(res.series).toHaveLength(2);
+    expect(res.series[0].drawStyle).toBe("columns");
+    expect(res.series[1].drawStyle).toBe("area");
+    expect(res.levels).toEqual([{ value: 100, name: "Ref", color: "#94a3b8", dashed: true }]);
+    // Pending buy emitted on bar 3 fills at bar 4 open (104), pending exit on bar 9 fills at bar 10 open (110) or earlier target
+    expect(res.strategy).toBeDefined();
+    expect(res.strategy!.trades.length).toBeGreaterThanOrEqual(1);
+    expect(res.strategy!.trades[0].entryPrice).toBe(104);
+  });
+
+  it("supports Via 0.5 lists, chart drawing objects, multi-panel HUD grids, htf, and astronomy", () => {
+    const seq: Candle[] = Array.from({ length: 16 }, (_, i) => ({
+      time: 1_733_000_000_000 + i * 3_600_000,
+      open: 100 + i,
+      high: 104 + i,
+      low: 97 + i,
+      close: 101 + i,
+      volume: 500,
+    }));
+    const source = `
+indicator "Via Objects & HUD" overlay
+keep xs = list()
+push(xs, close)
+let mx = list_max(xs)
+let p1 = new_panel("top_left", "small")
+cell(0, 0, "Close", gold)
+cell_in(p1, 0, 0, "Max: " + to_text(mx, 1), mint)
+merge_cells(p1, 0, 0, 0, 1)
+panel_frame(p1, gold, 2)
+let htfC = htf("close", 240)
+let merc = planet("mercury")
+let retro = retrograde("mercury")
+let nxtM = next_moon(time, 0.5)
+if last then
+  let lId = new_line(0, low_between(0, 5), bar, high_between(0, 5), sky, 2, "dashed", "right")
+  let bId = new_box(2, 108, 6, 98, violet, fade(violet, 0.2), "Zone")
+  let lbId = new_label(bar, high, "Tip", gold, "above", ink, "small")
+  vline(bar + 2, "Future", rose)
+  hline(105, "Mid", mint, "dotted", 2, 1)
+  new_circle(3, 102, 5, 104, sand)
+end
+draw htfC name "HTF Close" color sky as steps
+draw merc name "Mercury" color rose as dots
+`;
+    const res = evaluate(parse(source), seq, {});
+    expect(res.series[0].drawStyle).toBe("steps");
+    expect(res.series[1].drawStyle).toBe("dots");
+    expect(res.drawings?.length).toBeGreaterThanOrEqual(6);
+    expect(res.drawings?.some((d) => d.type === "vline" && d.x1 === 17)).toBe(true);
+    expect(res.drawings?.some((d) => d.type === "box" && d.text === "Zone")).toBe(true);
+    expect(res.panels).toHaveLength(2);
+    expect(res.panels?.[0]?.where).toBe("top_right");
+    expect(res.panels?.[1]?.where).toBe("top_left");
+    expect(res.panels?.[1]?.cells[0]?.rows).toBe(1);
+    expect(res.panels?.[1]?.cells[0]?.cols).toBe(2);
+  });
 });

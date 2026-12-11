@@ -13,6 +13,7 @@ import { parse } from "@/lib/scripting/mersadscript/parser";
 import { evaluate } from "@/lib/scripting/mersadscript/evaluator";
 import { useToast } from "@/lib/toast";
 import { Store as StoreIcon, CheckCircle2, Star, ArrowUpRight, User, Lock } from "lucide-react";
+import { fetchUnifiedQuote } from "@/lib/market-data";
 
 const SAMPLE_PREVIEW_BARS = Array.from({ length: 32 }, (_, i) => {
   const base = 100 + Math.sin(i * 0.35) * 6 + i * 0.45;
@@ -60,6 +61,7 @@ export default function StorePage() {
   const [predictions, setPredictions] = React.useState<
     Array<{
       id: string;
+      user_id?: string | null;
       author_name: string;
       symbol: string;
       timeframe: string;
@@ -142,7 +144,7 @@ export default function StorePage() {
             developer: authorMap[s.owner_id] || `Dev ${s.owner_id.slice(0, 6)}`,
             titleAr: s.title,
             titleEn: s.title,
-            kind: s.kind === "strategy" ? "strategy" : "indicator",
+            kind: s.kind === "strategy" ? "strategy" : s.kind === "tool" ? "tool" : "indicator",
             language: s.language === "js_wasm" ? "js_wasm" : "mersadscript",
             isOverlay: Boolean(s.is_overlay),
             isPrivateRuntime: Boolean(s.is_private_runtime),
@@ -513,8 +515,50 @@ export default function StorePage() {
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs font-mono">
               {predictions.map((p) => {
                 const rr = Math.abs(p.target_price - p.entry_price) / Math.max(1e-9, Math.abs(p.entry_price - p.stop_price));
+                const isAuthor = Boolean(profile && p.user_id === profile.id);
+                const resolveCall = async (nextStatus: "hit_target" | "stopped" | "closed", refPrice?: number) => {
+                  const calcExit =
+                    nextStatus === "hit_target"
+                      ? p.target_price
+                      : nextStatus === "stopped"
+                        ? p.stop_price
+                        : refPrice ?? p.entry_price;
+                  const pnlPct =
+                    p.direction === "long"
+                      ? ((calcExit - p.entry_price) / p.entry_price) * 100
+                      : ((p.entry_price - calcExit) / p.entry_price) * 100;
+                  const rounded = Number(pnlPct.toFixed(2));
+                  const nowIso = new Date().toISOString();
+                  setPredictions((prev) =>
+                    prev.map((row) =>
+                      row.id === p.id ? { ...row, status: nextStatus, pnl_pct: rounded } : row
+                    )
+                  );
+                  const sb = getSupabaseClient();
+                  if (sb) {
+                    await sb
+                      .from("analyst_predictions")
+                      .update({ status: nextStatus, pnl_pct: rounded, resolved_at: nowIso })
+                      .eq("id", p.id);
+                  }
+                  addToast({ title: tx("تم تحديث حالة التوقع", "Prediction Resolved"), type: "info" });
+                };
+                const autoVerifyCall = async () => {
+                  const q = await fetchUnifiedQuote(p.symbol);
+                  const last = q?.price;
+                  if (!last) return;
+                  if (p.direction === "long") {
+                    if (last >= p.target_price) await resolveCall("hit_target", last);
+                    else if (last <= p.stop_price) await resolveCall("stopped", last);
+                    else await resolveCall("closed", last);
+                  } else {
+                    if (last <= p.target_price) await resolveCall("hit_target", last);
+                    else if (last >= p.stop_price) await resolveCall("stopped", last);
+                    else await resolveCall("closed", last);
+                  }
+                };
                 return (
-                  <div key={p.id} className="p-3 rounded-xl border border-border bg-surface space-y-1">
+                  <div key={p.id} className="p-3 rounded-xl border border-border bg-surface space-y-1.5">
                     <div className="flex items-center justify-between">
                       <span className="font-bold text-text">{p.symbol} · {p.timeframe}</span>
                       <span className={p.direction === "long" ? "text-up font-bold" : "text-down font-bold"}>
@@ -526,8 +570,40 @@ export default function StorePage() {
                     </div>
                     <div className="flex items-center justify-between pt-1 text-[10px]">
                       <span className="text-muted font-sans">{p.author_name}</span>
-                      <span className="px-1.5 py-0.5 rounded bg-surface-2 uppercase text-accent">{p.status}</span>
+                      <div className="flex items-center gap-1.5">
+                        {p.pnl_pct !== undefined && p.pnl_pct !== null && (
+                          <span className={p.pnl_pct >= 0 ? "text-up font-bold" : "text-down font-bold"}>
+                            {p.pnl_pct >= 0 ? `+${p.pnl_pct}%` : `${p.pnl_pct}%`}
+                          </span>
+                        )}
+                        <span className="px-1.5 py-0.5 rounded bg-surface-2 uppercase text-accent">{p.status}</span>
+                      </div>
                     </div>
+                    {isAuthor && p.status === "open" && (
+                      <div className="flex items-center gap-1 pt-1 border-t border-border/50 text-[10px] font-sans">
+                        <button
+                          type="button"
+                          onClick={() => void resolveCall("hit_target")}
+                          className="px-1.5 py-0.5 rounded bg-up/15 text-up hover:bg-up/25"
+                        >
+                          {tx("هدف", "Target")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void resolveCall("stopped")}
+                          className="px-1.5 py-0.5 rounded bg-down/15 text-down hover:bg-down/25"
+                        >
+                          {tx("وقف", "Stop")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void autoVerifyCall()}
+                          className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-muted hover:text-text ms-auto"
+                        >
+                          {tx("فحص بالسعر الحالي", "Check Live")}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

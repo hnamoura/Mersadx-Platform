@@ -263,7 +263,7 @@ async def test_market_ohlcv_cache_hit(monkeypatch):
 async def test_market_ohlcv_invalid_asset_class():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         resp = await client.get(
-            "/api/v1/market/ohlcv?symbol=AAPL&interval=1h&asset_class=crypto"
+            "/api/v1/market/ohlcv?symbol=AAPL&interval=1h&asset_class=invalid_class"
         )
     assert resp.status_code == 400
 
@@ -1209,3 +1209,342 @@ async def test_health_metrics_alerts_worker_and_via_tool_parity(monkeypatch):
     assert sent_tg == [("777888", "MersadX Alert · BTCUSDT\nBreakout BTCUSDT 106")]
     assert logged_payloads[0]["delivery_status"] == "sent"
     assert "telegram" in logged_payloads[0]["delivery_channel"]
+
+
+@pytest.mark.asyncio
+async def test_keyless_multi_exchange_crypto_search_and_ohlcv(monkeypatch):
+    import crypto_providers
+
+    market._cache.clear()
+
+    class _Resp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _MockExchangeClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None):
+            sym = (params or {}).get("symbol") or (params or {}).get("instId") or (params or {}).get("currency_pair") or ""
+            # 1) Ticker catalogs for /search
+            if url == "https://data-api.binance.vision/api/v3/ticker/24hr":
+                return _Resp(200, [{"symbol": "BTCUSDC", "lastPrice": "95000", "priceChangePercent": "1.2", "quoteVolume": "500000000"}])
+            if url == "https://api.mexc.com/api/v3/ticker/24hr" and sym == "KASUSDT":
+                return _Resp(200, {"symbol": "KASUSDT", "lastPrice": "0.149", "priceChange": "0.009", "priceChangePercent": "6.43", "highPrice": "0.151", "lowPrice": "0.139", "volume": "260000"})
+            if url == "https://api.mexc.com/api/v3/ticker/24hr":
+                return _Resp(200, [{"symbol": "KASUSDT", "lastPrice": "0.145", "priceChangePercent": "4.8", "quoteVolume": "82000000"}])
+            if url == "https://api.bybit.com/v5/market/tickers":
+                return _Resp(200, {"retCode": 0, "result": {"list": [{"symbol": "HYPEUSDT", "lastPrice": "24.5", "price24hPcnt": "0.08", "turnover24h": "120000000"}]}})
+            if url == "https://www.okx.com/api/v5/market/tickers":
+                return _Resp(200, {"code": "0", "data": [{"instId": "PI-USDT", "last": "1.82", "open24h": "1.70", "volCcy24h": "60000000"}]})
+            if url == "https://api.gateio.ws/api/v4/spot/tickers":
+                return _Resp(200, [{"currency_pair": "BRETT_USDT", "last": "0.095", "change_percentage": "6.5", "quote_volume": "25000000"}])
+            if url == "https://fapi.binance.com/fapi/v1/ticker/24hr":
+                return _Resp(200, [])
+            if url == "https://contract.mexc.com/api/v1/contract/ticker":
+                return _Resp(200, {"success": True, "data": []})
+
+            # 2) OHLCV waterfall for unprefixed KASUSDT (Binance empty -> MEXC Spot hits!)
+            if url == "https://data-api.binance.vision/api/v3/klines":
+                if sym in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"):
+                    px = 95000.0 if sym == "BTCUSDT" else 3200.0
+                    return _Resp(200, [
+                        [1733000000000, str(px), str(px + 10), str(px - 10), str(px + 2), "100"],
+                        [1733086400000, str(px + 2), str(px + 12), str(px - 8), str(px + 5), "120"],
+                    ])
+                return _Resp(400, {"code": -1121, "msg": "Invalid symbol"})
+            if url == "https://fapi.binance.com/fapi/v1/klines":
+                return _Resp(400, {"code": -1121})
+            if url == "https://api.mexc.com/api/v3/klines" and sym == "KASUSDT":
+                assert (params or {}).get("interval") == "60m"
+                return _Resp(200, [
+                    [1733000000000, "0.140", "0.148", "0.139", "0.145", "120000"],
+                    [1733003600000, "0.145", "0.151", "0.144", "0.149", "140000"],
+                ])
+            if url == "https://contract.mexc.com/api/v1/contract/kline/KAS_USDT":
+                return _Resp(200, {
+                    "success": True,
+                    "data": {
+                        "time": [1733000000, 1733003600],
+                        "open": [0.14, 0.145],
+                        "high": [0.148, 0.151],
+                        "low": [0.139, 0.144],
+                        "close": [0.145, 0.149],
+                        "vol": [1000, 2000],
+                    },
+                })
+            if url == "https://api.bybit.com/v5/market/kline" and sym == "HYPEUSDT":
+                return _Resp(200, {
+                    "retCode": 0,
+                    "result": {
+                        "list": [
+                            [1733003600000, "24.0", "25.0", "23.8", "24.5", "5000"],
+                            [1733000000000, "23.2", "24.1", "23.0", "24.0", "4500"],
+                        ]
+                    },
+                })
+            if url == "https://api.gateio.ws/api/v4/spot/candlesticks" and sym == "BRETT_USDT":
+                # Gate row order: [t_sec, quote_vol, close, high, low, open, base_vol]
+                return _Resp(200, [
+                    ["1733000000", "50000", "0.095", "0.099", "0.088", "0.090", "520000"],
+                ])
+            return _Resp(404, {})
+
+    monkeypatch.setattr(crypto_providers.httpx, "AsyncClient", _MockExchangeClient)
+    monkeypatch.setattr(market.httpx, "AsyncClient", _MockExchangeClient)
+    monkeypatch.setattr(market, "_yahoo_get", AsyncMock(return_value={"quotes": []}))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Dominance search includes BTC.D right alongside BTC pairs
+        s_btc = await client.get("/api/v1/market/search?q=BTC&kind=all")
+        s_kas = await client.get("/api/v1/market/search?q=KAS&kind=crypto")
+        ohlcv_kas = await client.get("/api/v1/market/ohlcv?symbol=KASUSDT&interval=1h&asset_class=crypto")
+        ohlcv_mexcf = await client.get("/api/v1/market/ohlcv?symbol=MEXCF:KAS_USDT&interval=1h&asset_class=crypto")
+        ohlcv_bybit = await client.get("/api/v1/market/ohlcv?symbol=BYBIT:HYPEUSDT&interval=1h&asset_class=crypto")
+        ohlcv_gate = await client.get("/api/v1/market/ohlcv?symbol=GATE:BRETT_USDT&interval=1h&asset_class=crypto")
+        q_kas = await client.get("/api/v1/market/quote-one?symbol=MEXC:KASUSDT")
+
+    assert s_btc.status_code == 200
+    assert any(r["symbol"] == "BTC.D" for r in s_btc.json()["results"])
+    assert any(r["symbol"] == "BTCUSDC" for r in s_btc.json()["results"])
+    assert s_kas.status_code == 200
+    assert any(r["symbol"] == "MEXC:KASUSDT" and r["delayed"] is False for r in s_kas.json()["results"])
+
+    assert ohlcv_kas.status_code == 200
+    assert ohlcv_kas.json()["source"] == "mexc_spot"
+    assert ohlcv_kas.json()["delayed"] is False
+    assert ohlcv_kas.json()["candles"][-1]["close"] == 0.149
+
+    assert ohlcv_mexcf.status_code == 200
+    assert ohlcv_mexcf.json()["source"] == "mexc_futures"
+    assert ohlcv_mexcf.json()["candles"][0]["timestamp"] == 1733000000000
+
+    assert ohlcv_bybit.status_code == 200
+    assert ohlcv_bybit.json()["source"] == "bybit_spot"
+    assert ohlcv_bybit.json()["candles"][0]["timestamp"] == 1733000000000
+    assert ohlcv_bybit.json()["candles"][1]["timestamp"] == 1733003600000
+
+    assert ohlcv_gate.status_code == 200
+    assert ohlcv_gate.json()["candles"][0]["open"] == 0.090
+    assert ohlcv_gate.json()["candles"][0]["close"] == 0.095
+
+    assert q_kas.status_code == 200
+    assert q_kas.json()["price"] == 0.149
+    assert q_kas.json()["delayed"] is False
+
+    # 3) Crypto indices quotes + OTHERS / OTHERS.D
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_oth = await client.get("/api/v1/market/crypto-indices?symbol=OTHERS.D&interval=1d")
+        r_iq = await client.get("/api/v1/market/crypto-indices/quotes")
+    assert r_oth.status_code == 200
+    assert r_oth.json()["symbol"] == "OTHERS.D"
+    assert r_oth.json()["delayed"] is False
+    assert r_iq.status_code == 200
+    assert r_iq.json()["delayed"] is False
+    assert len(r_iq.json()["quotes"]) == 8
+
+
+@pytest.mark.asyncio
+async def test_python_via05_features_and_execute_private_outputs(auth_override, monkeypatch):
+    from script_runner import execute_mersadscript
+    import main
+
+    candles = [
+        {
+            "timestamp": 1733000000000 + i * 3600_000,
+            "open": 100.0 + i * 0.5,
+            "high": 103.0 + i * 0.6,
+            "low": 98.5 + i * 0.4,
+            "close": 101.0 + i * 0.7,
+            "volume": 1000.0 + i * 10,
+        }
+        for i in range(40)
+    ]
+    via_code = """
+# Via 0.5 comprehensive backend check
+expert "Via Parity Expert" overlay
+info credit "MersadX QA"
+option capital 5000
+option fee 0.05
+option size 50
+
+keep hits = 0
+fn mid_px(a, b) = (a + b) / 2
+let (m_line, m_sig, m_hist) = macd(close, 6, 12, 5)
+let merc = planet("mercury")
+let r_merc = retrograde("mercury")
+let h4 = htf("close", 240, 0)
+
+let acc = 0
+repeat 3
+  acc = acc + 1
+end
+
+if close > ema(close, 5) and bar >= 3 then
+  hits := hits + 1
+  buy
+  stop low - 1.0
+  target close + 4.0
+end
+
+draw m_hist name "Hist" as columns color #6fa8ff
+draw mid_px(high, low) name "MidDots" as dots color mint
+level 110 name "Pivot" color gold dashed
+
+if last then
+  new_line(bar - 5, low[5], bar, close, sky, 2, "solid", "none")
+  new_circle(bar - 4, low[4], bar, high, rose)
+  new_box(bar - 3, low, bar + 2, high, gold)
+  new_label(bar, high, "N=" + to_text(hits), sky, "above", white, "small")
+end
+
+let p = new_panel("top_right", "small")
+cell_in(p, 0, 0, "Hits", gray)
+cell_in(p, 0, 1, to_text(hits), mint, null, "right", "small", true)
+"""
+    res = execute_mersadscript(via_code, candles, {})
+    assert res["info"]["credit"] == "MersadX QA"
+    assert [s["drawStyle"] for s in res["series"]] == ["columns", "dots"]
+    assert res["levels"][0]["value"] == 110.0
+    assert [d["type"] for d in res["drawings"]] == ["line", "circle", "box", "label"]
+    assert res["panels"][0]["where"] == "top_right"
+    assert res["panels"][0]["cells"][1]["text"] != ""
+    assert res["strategy"]["totalTrades"] >= 1
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://mock.supabase.co")
+    monkeypatch.setattr(
+        main,
+        "fetch_script_record",
+        AsyncMock(
+            return_value={
+                "id": "priv-via-1",
+                "owner_id": "test-user-123",
+                "is_public": False,
+                "language": "mersadscript",
+                "source_code": via_code,
+            }
+        ),
+    )
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/scripts/execute-private",
+            json={"script_id": "priv-via-1", "candles": candles, "inputs": {}},
+            headers={"Authorization": "Bearer fake-token"},
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert len(body["levels"]) == 1
+    assert len(body["drawings"]) == 4
+    assert len(body["panels"]) == 1
+    assert body["info"]["credit"] == "MersadX QA"
+
+
+@pytest.mark.asyncio
+async def test_alerts_worker_watchlists_sloped_drawing_and_email_push(monkeypatch):
+    import alerts_worker
+
+    # 1. Sloped drawing interpolation: from (t=1000, v=100) to (t=2000, v=110) => at t=3000 target=120
+    sloped_pts = [{"timestamp": 1000, "value": 100.0}, {"timestamp": 2000, "value": 110.0}]
+    bars = [
+        {"timestamp": 2000, "open": 108, "high": 111, "low": 107, "close": 110, "volume": 10},
+        {"timestamp": 3000, "open": 111, "high": 122, "low": 110, "close": 120.02, "volume": 12},
+    ]
+    assert alerts_worker.evaluate_single_rule(
+        "drawing_touch", 50.0, bars, drawing_points=sloped_pts
+    ) is True
+
+    # 2. Verify run_due_alerts_cycle queries user_preferences (not watchlists) + delivers Resend email
+    seen_rest_paths = []
+    sent_emails = []
+
+    async def _fake_fetch_candles(sym, tf="1h", limit=120):
+        return [
+            {"timestamp": 1733000000000, "open": 0.14, "high": 0.15, "low": 0.13, "close": 0.145, "volume": 100},
+            {"timestamp": 1733003600000, "open": 0.145, "high": 0.16, "low": 0.14, "close": 0.155, "volume": 120},
+        ]
+
+    class _Resp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _MockSupaClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            seen_rest_paths.append(url)
+            if url.endswith("/alerts"):
+                return _Resp(
+                    200,
+                    [
+                        {
+                            "id": "al-1",
+                            "user_id": "u-1",
+                            "symbol": "BTCUSDT",
+                            "timeframe": "1h",
+                            "condition_type": "price_above",
+                            "target_value": 0.15,
+                            "watchlist_wide": True,
+                            "repeat": False,
+                            "message": "Hit {{ticker}} {{close}}",
+                        }
+                    ],
+                )
+            if url.endswith("/profiles"):
+                return _Resp(
+                    200,
+                    [{"id": "u-1", "telegram_chat_id": None, "push_subscription_json": None, "notification_email": "trader@mersadx.app"}],
+                )
+            if url.endswith("/user_preferences"):
+                return _Resp(200, [{"user_id": "u-1", "watchlists_json": [{"id": "w1", "symbols": ["MEXC:KASUSDT"]}]}])
+            if url.endswith("/workspaces"):
+                return _Resp(200, [])
+            return _Resp(200, [])
+
+        async def patch(self, *a, **kw):
+            return _Resp(204, None)
+
+        async def post(self, *a, **kw):
+            return _Resp(201, kw.get("json"))
+
+    async def _fake_email(to_addr, subj, text):
+        sent_emails.append((to_addr, subj, text))
+        return True, None
+
+    monkeypatch.setenv("RESEND_API_KEY", "test-resend-key")
+    monkeypatch.setattr(alerts_worker, "fetch_symbol_candles", _fake_fetch_candles)
+    monkeypatch.setattr(alerts_worker.httpx, "AsyncClient", _MockSupaClient)
+    monkeypatch.setattr(alerts_worker, "send_resend_email", _fake_email)
+
+    summary = await alerts_worker.run_due_alerts_cycle(
+        "https://mock.supabase.co",
+        "srv-key",
+        AsyncMock(return_value={"ok": True, "status": 200}),
+    )
+    assert summary["triggered"] == 1
+    assert not any(p.endswith("/watchlists") for p in seen_rest_paths)
+    assert any(p.endswith("/user_preferences") for p in seen_rest_paths)
+    assert len(sent_emails) == 1 and sent_emails[0][0] == "trader@mersadx.app"
+    assert "MEXC:KASUSDT" in sent_emails[0][2]
+

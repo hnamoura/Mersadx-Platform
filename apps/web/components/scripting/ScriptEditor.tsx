@@ -22,15 +22,11 @@ import {
 import { useToast } from "@/lib/toast";
 import { getSupabaseClient, isSupabaseConfigured, type Script } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
-import { useChartStore } from "@/lib/store";
+import { useChartStore, type ScriptInputDef } from "@/lib/store";
+import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
 import { useLocale } from "@/lib/locale";
-import {
-  fetchKlineChartPoints,
-  detectAssetClass,
-  isDelayedSymbol,
-  type NonCryptoAssetClass,
-} from "@mersadx/shared";
-import { fetchMarketOhlcv } from "@/lib/market-data";
+import { isDelayedSymbol } from "@mersadx/shared";
+import { fetchUnifiedKlineChartPoints } from "@/lib/market-data";
 import { loadCandlesForScript, loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
 import { useCodeMirror } from "@uiw/react-codemirror";
 
@@ -82,13 +78,7 @@ interface ScriptEditorProps {
     source?: string;
     language?: ScriptLanguage;
     inputs?: Record<string, number | string | boolean>;
-    inputDefs?: Array<{
-      key: string;
-      label: string;
-      default: number | string | boolean;
-      min?: number;
-      max?: number;
-    }>;
+    inputDefs?: ScriptInputDef[];
     timestamps?: number[];
   }) => void;
 }
@@ -205,23 +195,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     let active = true;
     (async () => {
       try {
-        const delayed = isDelayedSymbol(symbol);
-        const pts = delayed
-          ? (
-              await fetchMarketOhlcv(
-                symbol,
-                timeframe,
-                detectAssetClass(symbol) as NonCryptoAssetClass
-              )
-            ).map((c) => ({
-              time: c.timestamp,
-              open: c.open,
-              high: c.high,
-              low: c.low,
-              close: c.close,
-              volume: c.volume,
-            }))
-          : await fetchKlineChartPoints(symbol, timeframe, 300);
+        const pts = await fetchUnifiedKlineChartPoints(symbol, timeframe, 300);
         if (active) setCandles(pts);
       } catch {
         // handled on Run if empty
@@ -295,7 +269,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
         let cursorEnd: number | undefined;
         // Deep backtest up to 20,000 bars in batches of 1,000
         for (let b = 0; b < 20; b++) {
-          const chunk = await fetchKlineChartPoints(symbol, timeframe, 1000, cursorEnd);
+          const chunk = await fetchUnifiedKlineChartPoints(symbol, timeframe, 1000, cursorEnd);
           if (!chunk.length) break;
           allBars.unshift(...chunk);
           if (chunk.length < 1000) break;
@@ -317,6 +291,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
         inputs: resolvedInputs,
         symbol,
         otherCandles,
+        theme: theme === "light" ? "light" : "dark",
       });
       setEvalTime(res.evalTimeMs);
       if (res.ok && res.result) {
@@ -821,57 +796,70 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                   type="button"
                   onClick={() => {
                     setLanguage("mersadscript");
-                    setTitle("EMA Crossover Strategy");
-                    setSource(`strategy "EMA Trend Expert" overlay
+                    setScriptKind("strategy");
+                    setTitle("EMA Trend Expert");
+                    setSource(`expert "EMA Trend Expert" overlay
+option capital 10000
+option fee 0.05
+option size 50
 
 input fast = 9 "Fast EMA" (2..100)
 input slow = 21 "Slow EMA" (5..300)
+let col_fast = input color "Fast Color" = blue
 
 let f = ema(close, fast)
 let s = ema(close, slow)
 
-draw f name "Fast" color blue width 2
-draw s name "Slow" color orange width 2
+draw f name "Fast" color col_fast width 2
+draw s name "Slow" color sand width 2
+draw (f - s) name "Spread" as columns color (f > s ? mint : rose)
 
 if crossup(f, s) then
   buy
+  stop low - atr(14) * 1.5
+  target close + atr(14) * 3
 end
 
 if crossdown(f, s) then
   sell
-end`);
+end
+
+let p = new_panel("top_right", "small")
+cell_in(p, 0, 0, "Trend", gray)
+cell_in(p, 0, 1, (f > s ? "BULL" : "BEAR"), (f > s ? mint : rose), null, "right", "small", true)`);
                   }}
                   className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-accent hover:border-accent"
-                  title={tx("قالب استراتيجية تداول آلي", "Load Strategy Backtest Example")}
+                  title={tx("قالب استراتيجية تداول آلي (Via 0.5 Expert)", "Load Via 0.5 Expert Strategy Example")}
                 >
-                  {tx("استراتيجية", "Strategy")}
+                  {tx("استراتيجية", "Expert")}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setLanguage("mersadscript");
                     setScriptKind("tool");
-                    setTitle("Via Smart Impulse Tool");
-                    setSource(`tool "Smart Impulse Tool" overlay
+                    setIsOverlay(true);
+                    setTitle("Via Anchor Impulse Tool");
+                    setSource(`tool "Anchor Impulse Fib" overlay
 
-input fast = 9 "Fast EMA" (2..100)
-input slow = 21 "Slow EMA" (5..300)
+input a = point "Anchor Low/Start"
+input b = point "Anchor High/End"
+let col = input color "Line Color" = sky
 
-let f = ema(close, fast)
-let s = ema(close, slow)
-draw f name "Impulse" color cyan width 2
-
-if f > s then
-  paint green
-else
-  paint red
+if a > 0 and b > 0 then
+  new_line(a_bar, a_price, b_bar, b_price, col, 2, "solid", "none")
+  let mid = (a_price + b_price) / 2
+  hline(mid, "50% Mid", gold, "dashed", 1, a_bar)
+  new_circle(a_bar, a_price, b_bar, b_price, col, fade(col, 0.12))
+  new_label(b_bar, b_price, "Δ " + to_text(round((b_price - a_price) / a_price * 100, 2)) + "%", col, "above", white, "small")
 end
 
-table "Spread %" (f - s) / s * 100 color cyan
-table "RSI(14)" rsi(close, 14) color yellow`);
+let p = new_panel("top_right", "small")
+cell_in(p, 0, 0, "Anchor Bars", gray)
+cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts"), sky, null, "right", "small", true)`);
                   }}
                   className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-amber-400 hover:border-amber-400"
-                  title={tx("مثال أداة ڤيا مع تلوين الشموع وجدول حي", "Load Via Tool (paint + table) Example")}
+                  title={tx("مثال أداة ڤيا التفاعلية بنقاط الشارت", "Load Interactive Via 0.5 Point Drawing Tool Example")}
                 >
                   {tx("أداة ڤيا", "Tool")}
                 </button>
@@ -984,46 +972,12 @@ table "RSI(14)" rsi(close, 14) color yellow`);
                 <span className="text-[11px] font-semibold text-muted">
                   {tx("المدخلات:", "Inputs:")}
                 </span>
-                {parsedInputDefs.map((inp) => {
-                  const val = resolvedInputs[inp.key] ?? inp.default;
-                  return (
-                    <label key={inp.key} className="flex items-center gap-1.5 text-text">
-                      <span className="text-muted">{inp.label}</span>
-                      {typeof inp.default === "boolean" ? (
-                        <input
-                          type="checkbox"
-                          checked={Boolean(val)}
-                          onChange={(e) =>
-                            setInputOverrides((prev) => ({ ...prev, [inp.key]: e.target.checked }))
-                          }
-                        />
-                      ) : typeof inp.default === "number" ? (
-                        <input
-                          type="number"
-                          min={inp.min}
-                          max={inp.max}
-                          value={Number(val)}
-                          onChange={(e) => {
-                            const n = Number(e.target.value);
-                            if (!Number.isNaN(n)) {
-                              setInputOverrides((prev) => ({ ...prev, [inp.key]: n }));
-                            }
-                          }}
-                          className="w-16 px-1.5 py-0.5 rounded border border-border bg-surface font-mono text-xs text-text outline-none focus:border-accent"
-                        />
-                      ) : (
-                        <input
-                          type="text"
-                          value={String(val)}
-                          onChange={(e) =>
-                            setInputOverrides((prev) => ({ ...prev, [inp.key]: e.target.value }))
-                          }
-                          className="w-24 px-1.5 py-0.5 rounded border border-border bg-surface text-xs text-text outline-none focus:border-accent"
-                        />
-                      )}
-                    </label>
-                  );
-                })}
+                <ScriptInputsForm
+                  defs={parsedInputDefs}
+                  values={resolvedInputs}
+                  onChange={(patch) => setInputOverrides((prev) => ({ ...prev, ...patch }))}
+                  compact
+                />
               </div>
             )}
 

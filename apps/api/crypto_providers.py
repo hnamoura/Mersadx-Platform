@@ -1,0 +1,1321 @@
+"""Keyless ($0, zero-API-key) multi-exchange & CoinGecko/GeckoTerminal crypto market data.
+
+Provides bounded-TTL in-memory instrument catalogs, unified crypto search,
+spot quotes, and OHLCV waterfall resolution across:
+- Binance Vision Spot (all supported quotes: USDT/USDC/FDUSD/BTC/ETH/BNB/EUR/TRY)
+- Binance Futures (fapi)
+- MEXC Spot v3 & MEXC Futures v1
+- Bybit v5 (spot / linear)
+- OKX v5 (spot / swap)
+- Gate.io v4 (spot)
+- CoinGecko Public, CoinPaprika Public, and GeckoTerminal v2 (DEX fallback)
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import httpx
+
+USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/124.0 Safari/537.36 MersadX/0.2"
+)
+
+CATALOG_TTL = 300.0
+QUOTE_COOLDOWN_SUFFIXES = (
+    "USDT",
+    "USDC",
+    "FDUSD",
+    "BUSD",
+    "TUSD",
+    "USDE",
+    "PYUSD",
+    "USD",
+    "BTC",
+    "ETH",
+    "BNB",
+    "EUR",
+    "TRY",
+)
+
+EXCHANGE_PREFIXES = {
+    "BINANCE": "BINANCE",
+    "BINANCEF": "BINANCEF",
+    "MEXC": "MEXC",
+    "MEXCF": "MEXCF",
+    "BYBIT": "BYBIT",
+    "OKX": "OKX",
+    "GATE": "GATE",
+    "GATEIO": "GATE",
+    "CG": "CG",
+    "COINGECKO": "CG",
+    "GT": "GT",
+    "GECKOTERMINAL": "GT",
+}
+
+TARGET_SECONDS: Dict[str, int] = {
+    "1s": 1, "5s": 5, "10s": 10, "15s": 15, "30s": 30,
+    "1m": 60, "3m": 180, "5m": 300, "15m": 900, "30m": 1800,
+    "1h": 3600, "2h": 7200, "4h": 14400, "6h": 21600, "8h": 28800,
+    "12h": 43200, "1d": 86400, "3d": 259200, "1w": 604800, "1M": 2592000, "1Y": 31536000,
+}
+
+
+def strip_tag_and_prefix(raw_symbol: str) -> Tuple[Optional[str], str]:
+    clean = (raw_symbol or "").split("#", 1)[0].strip()
+    if ":" in clean:
+        prefix, rest = clean.split(":", 1)
+        mapped = EXCHANGE_PREFIXES.get(prefix.strip().upper())
+        if mapped:
+            body = rest.strip() if mapped in ("CG", "GT") else rest.strip().upper()
+            return mapped, body
+    return None, clean.upper()
+
+
+def split_base_quote(raw_sym: str) -> Tuple[str, str]:
+    upper = (raw_sym or "").strip().upper()
+    for sep in ("-", "_", "/"):
+        if sep in upper:
+            parts = [p for p in upper.split(sep) if p]
+            if len(parts) == 2:
+                return parts[0], parts[1]
+    for q in QUOTE_COOLDOWN_SUFFIXES:
+        if len(upper) > len(q) and upper.endswith(q):
+            return upper[: -len(q)], q
+    return upper, ""
+
+
+def resample_candles(candles: List[Dict[str, Any]], target_seconds: int) -> List[Dict[str, Any]]:
+    if not candles or target_seconds <= 0:
+        return candles
+    buckets: Dict[int, Dict[str, Any]] = {}
+    for c in candles:
+        raw_ts = int(c["timestamp"])
+        ts_sec = raw_ts // 1000 if raw_ts >= 10**12 else raw_ts
+        bucket = (ts_sec // target_seconds) * target_seconds
+        ex = buckets.get(bucket)
+        if ex is None:
+            buckets[bucket] = {
+                "timestamp": bucket * 1000,
+                "open": float(c["open"]),
+                "high": float(c["high"]),
+                "low": float(c["low"]),
+                "close": float(c["close"]),
+                "volume": float(c.get("volume") or 0.0),
+            }
+        else:
+            ex["high"] = max(ex["high"], float(c["high"]))
+            ex["low"] = min(ex["low"], float(c["low"]))
+            ex["close"] = float(c["close"])
+            ex["volume"] += float(c.get("volume") or 0.0)
+    return [buckets[k] for k in sorted(buckets.keys())]
+
+
+def _safe_opt_float(val: Any) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        out = float(val)
+        return out if out == out else None
+    except (TypeError, ValueError):
+        return None
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    out = _safe_opt_float(val)
+    return out if out is not None else default
+
+
+def _normalize_binance_bar(row: List[Any]) -> Dict[str, Any]:
+    return {
+        "timestamp": int(row[0]),
+        "open": float(row[1]),
+        "high": float(row[2]),
+        "low": float(row[3]),
+        "close": float(row[4]),
+        "volume": float(row[5]),
+    }
+
+
+def _should_resample(base_tf_sec: int, target_tf: str) -> Optional[int]:
+    t_sec = TARGET_SECONDS.get(target_tf, 3600)
+    if base_tf_sec > 0 and t_sec > base_tf_sec:
+        return t_sec
+    return None
+
+
+# ── Exchange Catalog Loaders (1 cached lightweight call per exchange) ─────────
+
+async def _fetch_binance_spot_catalog(
+    client: httpx.AsyncClient,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> List[Dict[str, Any]]:
+    cached = cache_get("cat:binance_spot")
+    if cached is not None:
+        return cached
+    out: List[Dict[str, Any]] = []
+    try:
+        r = await client.get("https://data-api.binance.vision/api/v3/ticker/24hr")
+        if r.status_code == 200 and isinstance(r.json(), list):
+            for row in r.json():
+                sym = str(row.get("symbol") or "").upper()
+                base, quote = split_base_quote(sym)
+                if not sym or not quote:
+                    continue
+                price = _safe_float(row.get("lastPrice"))
+                if price <= 0:
+                    continue
+                out.append({
+                    "symbol": sym,
+                    "displaySymbol": f"{base}/{quote}",
+                    "base": base,
+                    "quote": quote,
+                    "exchange": "BINANCE",
+                    "source": "binance_spot",
+                    "price": price,
+                    "changePercent": _safe_float(row.get("priceChangePercent")),
+                    "quoteVolume": _safe_float(row.get("quoteVolume")),
+                })
+    except Exception:
+        out = []
+    if out:
+        out.sort(key=lambda x: x["quoteVolume"], reverse=True)
+        cache_set("cat:binance_spot", out, CATALOG_TTL)
+    return out
+
+
+async def _fetch_mexc_spot_catalog(
+    client: httpx.AsyncClient,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> List[Dict[str, Any]]:
+    cached = cache_get("cat:mexc_spot")
+    if cached is not None:
+        return cached
+    out: List[Dict[str, Any]] = []
+    try:
+        r = await client.get("https://api.mexc.com/api/v3/ticker/24hr")
+        if r.status_code == 200 and isinstance(r.json(), list):
+            for row in r.json():
+                sym = str(row.get("symbol") or "").upper()
+                base, quote = split_base_quote(sym)
+                if not sym or not quote:
+                    continue
+                price = _safe_float(row.get("lastPrice"))
+                if price <= 0:
+                    continue
+                out.append({
+                    "symbol": f"MEXC:{sym}",
+                    "rawSymbol": sym,
+                    "displaySymbol": f"{base}/{quote}",
+                    "base": base,
+                    "quote": quote,
+                    "exchange": "MEXC",
+                    "source": "mexc_spot",
+                    "price": price,
+                    "changePercent": _safe_float(row.get("priceChangePercent")),
+                    "quoteVolume": _safe_float(row.get("quoteVolume")),
+                })
+    except Exception:
+        out = []
+    if out:
+        out.sort(key=lambda x: x["quoteVolume"], reverse=True)
+        cache_set("cat:mexc_spot", out, CATALOG_TTL)
+    return out
+
+
+async def _fetch_mexc_futures_catalog(
+    client: httpx.AsyncClient,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> List[Dict[str, Any]]:
+    cached = cache_get("cat:mexc_fut")
+    if cached is not None:
+        return cached
+    out: List[Dict[str, Any]] = []
+    try:
+        r = await client.get("https://contract.mexc.com/api/v1/contract/ticker")
+        data = (r.json() or {}).get("data") if r.status_code == 200 else None
+        if isinstance(data, list):
+            for row in data:
+                sym = str(row.get("symbol") or "").upper()
+                base, quote = split_base_quote(sym)
+                price = _safe_float(row.get("lastPrice"))
+                if not sym or price <= 0:
+                    continue
+                out.append({
+                    "symbol": f"MEXCF:{sym}",
+                    "rawSymbol": sym,
+                    "displaySymbol": f"{base}/{quote} Perp",
+                    "base": base,
+                    "quote": quote,
+                    "exchange": "MEXCF",
+                    "source": "mexc_futures",
+                    "price": price,
+                    "changePercent": _safe_float(row.get("riseFallRate")) * 100.0,
+                    "quoteVolume": _safe_float(row.get("amount24") or row.get("volume24")),
+                })
+    except Exception:
+        out = []
+    if out:
+        out.sort(key=lambda x: x["quoteVolume"], reverse=True)
+        cache_set("cat:mexc_fut", out, CATALOG_TTL)
+    return out
+
+
+async def _fetch_bybit_spot_catalog(
+    client: httpx.AsyncClient,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> List[Dict[str, Any]]:
+    cached = cache_get("cat:bybit_spot")
+    if cached is not None:
+        return cached
+    out: List[Dict[str, Any]] = []
+    try:
+        r = await client.get("https://api.bybit.com/v5/market/tickers", params={"category": "spot"})
+        rows = (((r.json() or {}).get("result") or {}).get("list")) if r.status_code == 200 else None
+        if isinstance(rows, list):
+            for row in rows:
+                sym = str(row.get("symbol") or "").upper()
+                base, quote = split_base_quote(sym)
+                price = _safe_float(row.get("lastPrice"))
+                if not sym or not quote or price <= 0:
+                    continue
+                out.append({
+                    "symbol": f"BYBIT:{sym}",
+                    "rawSymbol": sym,
+                    "displaySymbol": f"{base}/{quote}",
+                    "base": base,
+                    "quote": quote,
+                    "exchange": "BYBIT",
+                    "source": "bybit_spot",
+                    "price": price,
+                    "changePercent": _safe_float(row.get("price24hPcnt")) * 100.0,
+                    "quoteVolume": _safe_float(row.get("turnover24h")),
+                })
+    except Exception:
+        out = []
+    if out:
+        out.sort(key=lambda x: x["quoteVolume"], reverse=True)
+        cache_set("cat:bybit_spot", out, CATALOG_TTL)
+    return out
+
+
+async def _fetch_okx_spot_catalog(
+    client: httpx.AsyncClient,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> List[Dict[str, Any]]:
+    cached = cache_get("cat:okx_spot")
+    if cached is not None:
+        return cached
+    out: List[Dict[str, Any]] = []
+    try:
+        r = await client.get("https://www.okx.com/api/v5/market/tickers", params={"instType": "SPOT"})
+        rows = (r.json() or {}).get("data") if r.status_code == 200 else None
+        if isinstance(rows, list):
+            for row in rows:
+                inst = str(row.get("instId") or "").upper()
+                base, quote = split_base_quote(inst)
+                price = _safe_float(row.get("last"))
+                if not inst or not quote or price <= 0:
+                    continue
+                open24 = _safe_float(row.get("open24h"), price)
+                chg_pct = ((price - open24) / open24 * 100.0) if open24 > 0 else 0.0
+                out.append({
+                    "symbol": f"OKX:{inst}",
+                    "rawSymbol": inst,
+                    "displaySymbol": f"{base}/{quote}",
+                    "base": base,
+                    "quote": quote,
+                    "exchange": "OKX",
+                    "source": "okx_spot",
+                    "price": price,
+                    "changePercent": round(chg_pct, 2),
+                    "quoteVolume": _safe_float(row.get("volCcy24h")),
+                })
+    except Exception:
+        out = []
+    if out:
+        out.sort(key=lambda x: x["quoteVolume"], reverse=True)
+        cache_set("cat:okx_spot", out, CATALOG_TTL)
+    return out
+
+
+async def _fetch_gate_spot_catalog(
+    client: httpx.AsyncClient,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> List[Dict[str, Any]]:
+    cached = cache_get("cat:gate_spot")
+    if cached is not None:
+        return cached
+    out: List[Dict[str, Any]] = []
+    try:
+        r = await client.get("https://api.gateio.ws/api/v4/spot/tickers")
+        if r.status_code == 200 and isinstance(r.json(), list):
+            for row in r.json():
+                pair = str(row.get("currency_pair") or "").upper()
+                base, quote = split_base_quote(pair)
+                price = _safe_float(row.get("last"))
+                if not pair or not quote or price <= 0:
+                    continue
+                out.append({
+                    "symbol": f"GATE:{pair}",
+                    "rawSymbol": pair,
+                    "displaySymbol": f"{base}/{quote}",
+                    "base": base,
+                    "quote": quote,
+                    "exchange": "GATE",
+                    "source": "gate_spot",
+                    "price": price,
+                    "changePercent": _safe_float(row.get("change_percentage")),
+                    "quoteVolume": _safe_float(row.get("quote_volume")),
+                })
+    except Exception:
+        out = []
+    if out:
+        out.sort(key=lambda x: x["quoteVolume"], reverse=True)
+        cache_set("cat:gate_spot", out, CATALOG_TTL)
+    return out
+
+
+async def _fetch_binance_futures_catalog(
+    client: httpx.AsyncClient,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> List[Dict[str, Any]]:
+    cached = cache_get("cat:binance_fut")
+    if cached is not None:
+        return cached
+    out: List[Dict[str, Any]] = []
+    try:
+        r = await client.get("https://fapi.binance.com/fapi/v1/ticker/24hr")
+        if r.status_code == 200 and isinstance(r.json(), list):
+            for row in r.json():
+                sym = str(row.get("symbol") or "").upper()
+                base, quote = split_base_quote(sym)
+                price = _safe_float(row.get("lastPrice"))
+                if not sym or not quote or price <= 0:
+                    continue
+                out.append({
+                    "symbol": f"BINANCEF:{sym}",
+                    "rawSymbol": sym,
+                    "displaySymbol": f"{base}/{quote} Perp",
+                    "base": base,
+                    "quote": quote,
+                    "exchange": "BINANCEF",
+                    "source": "binance_futures",
+                    "price": price,
+                    "changePercent": _safe_float(row.get("priceChangePercent")),
+                    "quoteVolume": _safe_float(row.get("quoteVolume")),
+                })
+    except Exception:
+        out = []
+    if out:
+        out.sort(key=lambda x: x["quoteVolume"], reverse=True)
+        cache_set("cat:binance_fut", out, CATALOG_TTL)
+    return out
+
+
+# ── Unified Keyless Crypto Search ─────────────────────────────────────────────
+
+def _score_search_item(item: Dict[str, Any], q_upper: str, preferred_exchange: Optional[str]) -> int:
+    sym = str(item.get("rawSymbol") or item.get("symbol") or "").upper()
+    base = str(item.get("base") or "").upper()
+    ex = str(item.get("exchange") or "").upper()
+    score = 0
+    if preferred_exchange and ex == preferred_exchange:
+        score += 500
+    if sym == q_upper or base == q_upper or item.get("symbol", "").upper() == q_upper:
+        score += 300
+    elif base.startswith(q_upper) or sym.startswith(q_upper):
+        score += 180
+    elif q_upper in sym or q_upper in str(item.get("displaySymbol") or "").upper():
+        score += 90
+    else:
+        return -1
+    if item.get("quote") == "USDT":
+        score += 35
+    elif item.get("quote") in ("USDC", "FDUSD"):
+        score += 20
+    # Prefer Binance spot / MEXC spot / Bybit / OKX / Gate slightly over futures/aggregates unless explicit
+    ex_bonus = {"BINANCE": 40, "MEXC": 32, "BYBIT": 28, "OKX": 26, "GATE": 22, "BINANCEF": 18, "MEXCF": 16}
+    score += ex_bonus.get(ex, 5)
+    return score
+
+
+async def search_keyless_crypto(
+    q: str,
+    limit: int,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> List[Dict[str, Any]]:
+    pref_ex, raw_body = strip_tag_and_prefix(q)
+    q_upper = raw_body.upper().replace("/", "").replace("-", "").replace("_", "")
+    if not q_upper:
+        return []
+
+    async with httpx.AsyncClient(timeout=9.0, headers={"User-Agent": USER_AGENT}) as client:
+        catalogs = await asyncio.gather(
+            _fetch_binance_spot_catalog(client, cache_get, cache_set),
+            _fetch_mexc_spot_catalog(client, cache_get, cache_set),
+            _fetch_bybit_spot_catalog(client, cache_get, cache_set),
+            _fetch_okx_spot_catalog(client, cache_get, cache_set),
+            _fetch_gate_spot_catalog(client, cache_get, cache_set),
+            _fetch_binance_futures_catalog(client, cache_get, cache_set),
+            _fetch_mexc_futures_catalog(client, cache_get, cache_set),
+            return_exceptions=True,
+        )
+
+        scored: List[Tuple[int, float, Dict[str, Any]]] = []
+        seen_symbols = set()
+        for cat in catalogs:
+            if not isinstance(cat, list):
+                continue
+            for item in cat:
+                if pref_ex and item.get("exchange") != pref_ex:
+                    continue
+                s = _score_search_item(item, q_upper, pref_ex)
+                if s < 0:
+                    continue
+                key = str(item["symbol"]).upper()
+                if key in seen_symbols:
+                    continue
+                seen_symbols.add(key)
+                scored.append((s, float(item.get("quoteVolume") or 0.0), item))
+
+        # CoinGecko & GeckoTerminal long-tail / DEX lookup when needed
+        if len(scored) < 8 or pref_ex in ("CG", "GT"):
+            cg_items, gt_items = await asyncio.gather(
+                _search_coingecko_and_paprika(client, raw_body, limit=6),
+                _search_geckoterminal(client, raw_body, limit=6),
+                return_exceptions=True,
+            )
+            for list_items in (cg_items, gt_items):
+                if isinstance(list_items, list):
+                    for item in list_items:
+                        if pref_ex and item.get("exchange") != pref_ex:
+                            continue
+                        key = str(item["symbol"]).upper()
+                        if key in seen_symbols:
+                            continue
+                        seen_symbols.add(key)
+                        scored.append((45, float(item.get("quoteVolume") or 0.0), item))
+
+    scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    results: List[Dict[str, Any]] = []
+    for _, _, item in scored[:limit]:
+        results.append({
+            "symbol": item["symbol"],
+            "displaySymbol": item.get("displaySymbol") or item["symbol"],
+            "nameEn": item.get("nameEn") or f"{item.get('base', item['symbol'])} ({item.get('exchange', 'Crypto')})",
+            "nameAr": item.get("nameAr") or f"{item.get('base', item['symbol'])} ({item.get('exchange', 'كريبتو')})",
+            "assetClass": "crypto",
+            "exchange": item.get("exchange") or "CRYPTO",
+            "source": item.get("source") or "crypto_proxy",
+            "delayed": False,
+            "price": item.get("price"),
+            "changePercent": item.get("changePercent"),
+            "quoteVolume": item.get("quoteVolume"),
+        })
+    return results
+
+
+async def _search_coingecko_and_paprika(
+    client: httpx.AsyncClient, query: str, limit: int = 6
+) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    try:
+        r = await client.get("https://api.coingecko.com/api/v3/search", params={"query": query})
+        if r.status_code == 200:
+            coins = (r.json() or {}).get("coins") or []
+            for c in coins[:limit]:
+                cid = str(c.get("id") or "").strip()
+                sym = str(c.get("symbol") or "").upper()
+                name = str(c.get("name") or sym)
+                if cid and sym:
+                    out.append({
+                        "symbol": f"CG:{cid}",
+                        "displaySymbol": f"{sym}/USD",
+                        "base": sym,
+                        "quote": "USD",
+                        "nameEn": name,
+                        "nameAr": name,
+                        "exchange": "CG",
+                        "source": "coingecko",
+                        "price": None,
+                        "changePercent": None,
+                        "quoteVolume": 0.0,
+                    })
+    except Exception:
+        pass
+    if not out:
+        try:
+            r = await client.get(
+                "https://api.coinpaprika.com/v1/search",
+                params={"q": query, "c": "currencies", "limit": str(limit)},
+            )
+            if r.status_code == 200:
+                coins = (r.json() or {}).get("currencies") or []
+                for c in coins[:limit]:
+                    cid = str(c.get("id") or "").strip()
+                    sym = str(c.get("symbol") or "").upper()
+                    name = str(c.get("name") or sym)
+                    if cid and sym:
+                        out.append({
+                            "symbol": f"CG:{cid.split('-', 1)[-1]}",
+                            "displaySymbol": f"{sym}/USD",
+                            "base": sym,
+                            "quote": "USD",
+                            "nameEn": name,
+                            "nameAr": name,
+                            "exchange": "CG",
+                            "source": "coinpaprika",
+                            "price": None,
+                            "changePercent": None,
+                            "quoteVolume": 0.0,
+                        })
+        except Exception:
+            pass
+    return out
+
+
+async def _search_geckoterminal(
+    client: httpx.AsyncClient, query: str, limit: int = 6
+) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    try:
+        r = await client.get(
+            "https://api.geckoterminal.com/api/v2/search/pools",
+            params={"query": query},
+        )
+        if r.status_code == 200:
+            pools = (r.json() or {}).get("data") or []
+            for p in pools[:limit]:
+                attrs = p.get("attributes") or {}
+                rel_net = (((p.get("relationships") or {}).get("network") or {}).get("data") or {}).get("id")
+                addr = str(attrs.get("address") or "").strip()
+                name = str(attrs.get("name") or addr)
+                if not rel_net or not addr:
+                    continue
+                price = _safe_opt_float(attrs.get("base_token_price_usd"))
+                chg = _safe_opt_float((attrs.get("price_change_percentage") or {}).get("h24"))
+                vol = _safe_float((attrs.get("volume_usd") or {}).get("h24"))
+                out.append({
+                    "symbol": f"GT:{rel_net}/{addr}",
+                    "displaySymbol": f"{name} ({rel_net})",
+                    "base": name.split("/")[0].strip().upper(),
+                    "quote": "USD",
+                    "nameEn": f"{name} DEX",
+                    "nameAr": f"{name} (DEX)",
+                    "exchange": "GT",
+                    "source": "geckoterminal",
+                    "price": price if isinstance(price, float) else None,
+                    "changePercent": chg if isinstance(chg, float) else None,
+                    "quoteVolume": vol,
+                })
+    except Exception:
+        pass
+    return out
+
+
+# ── Per-Provider Keyless OHLCV & Quote Fetchers ───────────────────────────────
+
+def _pair_variants(raw_body: str) -> Tuple[str, str]:
+    base, quote = split_base_quote(raw_body)
+    return base, (quote or "USDT")
+
+
+async def _ohlcv_binance_spot(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+    base, quote = _pair_variants(body)
+    pair = f"{base}{quote}"
+    valid = {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"}
+    req_tf = "1M" if interval == "1Y" else ("1m" if interval not in valid else interval)
+    r = await client.get(
+        "https://data-api.binance.vision/api/v3/klines",
+        params={"symbol": pair, "interval": req_tf, "limit": "300"},
+    )
+    if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+        return None
+    bars = [_normalize_binance_bar(row) for row in r.json()]
+    if interval == "1Y":
+        bars = resample_candles(bars, TARGET_SECONDS["1Y"])
+    return {"source": "binance_spot", "resolved_symbol": pair, "candles": bars}
+
+
+async def _ohlcv_binance_futures(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+    base, quote = _pair_variants(body)
+    pair = f"{base}{quote}"
+    valid = {"1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w", "1M"}
+    req_tf = "1M" if interval == "1Y" else ("1m" if interval not in valid else interval)
+    r = await client.get(
+        "https://fapi.binance.com/fapi/v1/klines",
+        params={"symbol": pair, "interval": req_tf, "limit": "300"},
+    )
+    if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+        return None
+    bars = [_normalize_binance_bar(row) for row in r.json()]
+    if interval == "1Y":
+        bars = resample_candles(bars, TARGET_SECONDS["1Y"])
+    return {"source": "binance_futures", "resolved_symbol": f"BINANCEF:{pair}", "candles": bars}
+
+
+async def _ohlcv_mexc_spot(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+    base, quote = _pair_variants(body)
+    pair = f"{base}{quote}"
+    tf_map = {
+        "1m": ("1m", 60),
+        "3m": ("1m", 60),
+        "5m": ("5m", 300),
+        "15m": ("15m", 900),
+        "30m": ("30m", 1800),
+        "1h": ("60m", 3600),
+        "2h": ("60m", 3600),
+        "4h": ("4h", 14400),
+        "6h": ("60m", 3600),
+        "8h": ("4h", 14400),
+        "12h": ("4h", 14400),
+        "1d": ("1d", 86400),
+        "3d": ("1d", 86400),
+        "1w": ("1W", 604800),
+        "1M": ("1M", 2592000),
+        "1Y": ("1M", 2592000),
+    }
+    mexc_tf, base_sec = tf_map.get(interval, ("60m", 3600))
+    r = await client.get(
+        "https://api.mexc.com/api/v3/klines",
+        params={"symbol": pair, "interval": mexc_tf, "limit": "300"},
+    )
+    if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+        return None
+    bars = [_normalize_binance_bar(row) for row in r.json()]
+    res_sec = _should_resample(base_sec, interval)
+    if res_sec:
+        bars = resample_candles(bars, res_sec)
+    return {"source": "mexc_spot", "resolved_symbol": f"MEXC:{pair}", "candles": bars}
+
+
+async def _ohlcv_mexc_futures(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+    base, quote = _pair_variants(body)
+    contract = f"{base}_{quote}"
+    tf_map = {
+        "1m": ("Min1", 60),
+        "3m": ("Min1", 60),
+        "5m": ("Min5", 300),
+        "15m": ("Min15", 900),
+        "30m": ("Min30", 1800),
+        "1h": ("Min60", 3600),
+        "2h": ("Min60", 3600),
+        "4h": ("Hour4", 14400),
+        "6h": ("Min60", 3600),
+        "8h": ("Hour8", 28800),
+        "12h": ("Hour4", 14400),
+        "1d": ("Day1", 86400),
+        "3d": ("Day1", 86400),
+        "1w": ("Week1", 604800),
+        "1M": ("Month1", 2592000),
+        "1Y": ("Month1", 2592000),
+    }
+    mexc_tf, base_sec = tf_map.get(interval, ("Min60", 3600))
+    r = await client.get(
+        f"https://contract.mexc.com/api/v1/contract/kline/{contract}",
+        params={"interval": mexc_tf},
+    )
+    if r.status_code != 200:
+        return None
+    payload = r.json() or {}
+    if not payload.get("success"):
+        return None
+    data = payload.get("data") or {}
+    times = data.get("time") or []
+    opens = data.get("open") or []
+    highs = data.get("high") or []
+    lows = data.get("low") or []
+    closes = data.get("close") or []
+    vols = data.get("vol") or []
+    bars: List[Dict[str, Any]] = []
+    for i in range(min(len(times), len(opens), len(highs), len(lows), len(closes))):
+        t = int(times[i])
+        bars.append({
+            "timestamp": t * 1000 if t < 10**12 else t,
+            "open": float(opens[i]),
+            "high": float(highs[i]),
+            "low": float(lows[i]),
+            "close": float(closes[i]),
+            "volume": float(vols[i]) if i < len(vols) else 0.0,
+        })
+    if not bars:
+        return None
+    bars.sort(key=lambda b: b["timestamp"])
+    res_sec = _should_resample(base_sec, interval)
+    if res_sec:
+        bars = resample_candles(bars, res_sec)
+    return {"source": "mexc_futures", "resolved_symbol": f"MEXCF:{contract}", "candles": bars[-300:]}
+
+
+async def _ohlcv_bybit(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+    base, quote = _pair_variants(body)
+    pair = f"{base}{quote}"
+    tf_map = {
+        "1m": ("1", 60),
+        "3m": ("3", 180),
+        "5m": ("5", 300),
+        "15m": ("15", 900),
+        "30m": ("30", 1800),
+        "1h": ("60", 3600),
+        "2h": ("120", 7200),
+        "4h": ("240", 14400),
+        "6h": ("360", 21600),
+        "8h": ("240", 14400),
+        "12h": ("720", 43200),
+        "1d": ("D", 86400),
+        "3d": ("D", 86400),
+        "1w": ("W", 604800),
+        "1M": ("M", 2592000),
+        "1Y": ("M", 2592000),
+    }
+    bb_tf, base_sec = tf_map.get(interval, ("60", 3600))
+    for category in ("spot", "linear"):
+        r = await client.get(
+            "https://api.bybit.com/v5/market/kline",
+            params={"category": category, "symbol": pair, "interval": bb_tf, "limit": "300"},
+        )
+        if r.status_code != 200:
+            continue
+        j = r.json() or {}
+        if j.get("retCode") != 0:
+            continue
+        rows = (j.get("result") or {}).get("list") or []
+        if not rows:
+            continue
+        bars = [_normalize_binance_bar(row) for row in reversed(rows)]
+        bars.sort(key=lambda b: b["timestamp"])
+        res_sec = _should_resample(base_sec, interval)
+        if res_sec:
+            bars = resample_candles(bars, res_sec)
+        return {"source": f"bybit_{category}", "resolved_symbol": f"BYBIT:{pair}", "candles": bars}
+    return None
+
+
+async def _ohlcv_okx(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+    base, quote = _pair_variants(body)
+    inst = f"{base}-{quote}"
+    tf_map = {
+        "1m": ("1m", 60),
+        "3m": ("3m", 180),
+        "5m": ("5m", 300),
+        "15m": ("15m", 900),
+        "30m": ("30m", 1800),
+        "1h": ("1H", 3600),
+        "2h": ("2H", 7200),
+        "4h": ("4H", 14400),
+        "6h": ("6Hutc", 21600),
+        "8h": ("4H", 14400),
+        "12h": ("12Hutc", 43200),
+        "1d": ("1Dutc", 86400),
+        "3d": ("1Dutc", 86400),
+        "1w": ("1Wutc", 604800),
+        "1M": ("1Mutc", 2592000),
+        "1Y": ("1Mutc", 2592000),
+    }
+    okx_tf, base_sec = tf_map.get(interval, ("1H", 3600))
+    for suffix_inst in (inst, f"{inst}-SWAP"):
+        r = await client.get(
+            "https://www.okx.com/api/v5/market/candles",
+            params={"instId": suffix_inst, "bar": okx_tf, "limit": "300"},
+        )
+        if r.status_code != 200:
+            continue
+        j = r.json() or {}
+        if j.get("code") != "0":
+            continue
+        rows = j.get("data") or []
+        if not rows:
+            continue
+        bars = [_normalize_binance_bar(row) for row in reversed(rows)]
+        bars.sort(key=lambda b: b["timestamp"])
+        res_sec = _should_resample(base_sec, interval)
+        if res_sec:
+            bars = resample_candles(bars, res_sec)
+        return {"source": "okx", "resolved_symbol": f"OKX:{suffix_inst}", "candles": bars}
+    return None
+
+
+async def _ohlcv_gate(client: httpx.AsyncClient, body: str, interval: str) -> Optional[Dict[str, Any]]:
+    base, quote = _pair_variants(body)
+    pair = f"{base}_{quote}"
+    tf_map = {
+        "1m": ("1m", 60),
+        "3m": ("1m", 60),
+        "5m": ("5m", 300),
+        "15m": ("15m", 900),
+        "30m": ("30m", 1800),
+        "1h": ("1h", 3600),
+        "2h": ("1h", 3600),
+        "4h": ("4h", 14400),
+        "6h": ("1h", 3600),
+        "8h": ("8h", 28800),
+        "12h": ("4h", 14400),
+        "1d": ("1d", 86400),
+        "3d": ("1d", 86400),
+        "1w": ("7d", 604800),
+        "1M": ("30d", 2592000),
+        "1Y": ("30d", 2592000),
+    }
+    gate_tf, base_sec = tf_map.get(interval, ("1h", 3600))
+    r = await client.get(
+        "https://api.gateio.ws/api/v4/spot/candlesticks",
+        params={"currency_pair": pair, "interval": gate_tf, "limit": "300"},
+    )
+    if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+        return None
+    # Gate.io row format: [timestamp_s, quote_volume, close, high, low, open, base_volume, is_closed]
+    bars: List[Dict[str, Any]] = []
+    for row in r.json():
+        if len(row) < 6:
+            continue
+        ts = int(row[0])
+        bars.append({
+            "timestamp": ts * 1000 if ts < 10**12 else ts,
+            "open": float(row[5]),
+            "high": float(row[3]),
+            "low": float(row[4]),
+            "close": float(row[2]),
+            "volume": float(row[6]) if len(row) > 6 else float(row[1]),
+        })
+    if not bars:
+        return None
+    bars.sort(key=lambda b: b["timestamp"])
+    res_sec = _should_resample(base_sec, interval)
+    if res_sec:
+        bars = resample_candles(bars, res_sec)
+    return {"source": "gate_spot", "resolved_symbol": f"GATE:{pair}", "candles": bars}
+
+
+async def _ohlcv_coingecko(client: httpx.AsyncClient, coin_id_or_sym: str, interval: str) -> Optional[Dict[str, Any]]:
+    raw = coin_id_or_sym.strip()
+    if not raw:
+        return None
+    days = "1" if interval in ("1m", "3m", "5m", "15m", "30m") else "30" if interval in ("1h", "2h", "4h", "6h", "8h", "12h") else "365"
+    coin_id = raw.lower()
+
+    async def _fetch_cg_bars(cid: str) -> Optional[List[Any]]:
+        res = await client.get(
+            f"https://api.coingecko.com/api/v3/coins/{cid}/ohlc",
+            params={"vs_currency": "usd", "days": days},
+        )
+        if res.status_code == 200 and isinstance(res.json(), list) and res.json():
+            return res.json()
+        return None
+
+    raw_rows: Optional[List[Any]] = None
+    if not raw.isupper():
+        raw_rows = await _fetch_cg_bars(coin_id)
+
+    if raw_rows is None:
+        base, _ = split_base_quote(raw)
+        sr = await client.get("https://api.coingecko.com/api/v3/search", params={"query": base or raw})
+        if sr.status_code == 200:
+            coins = (sr.json() or {}).get("coins") or []
+            exact = next((c for c in coins if str(c.get("symbol") or "").upper() == base), None)
+            pick = exact or (coins[0] if coins else None)
+            if pick and pick.get("id"):
+                coin_id = str(pick["id"])
+                raw_rows = await _fetch_cg_bars(coin_id)
+
+    if not raw_rows:
+        return None
+    bars = [
+        {
+            "timestamp": int(row[0]),
+            "open": float(row[1]),
+            "high": float(row[2]),
+            "low": float(row[3]),
+            "close": float(row[4]),
+            "volume": 0.0,
+        }
+        for row in raw_rows
+        if len(row) >= 5
+    ]
+    if not bars:
+        return None
+    bars.sort(key=lambda b: b["timestamp"])
+    return {"source": "coingecko", "resolved_symbol": f"CG:{coin_id}", "candles": bars}
+
+
+async def _ohlcv_geckoterminal(client: httpx.AsyncClient, pool_or_sym: str, interval: str) -> Optional[Dict[str, Any]]:
+    network = ""
+    address = ""
+    if "/" in pool_or_sym:
+        parts = pool_or_sym.split("/", 1)
+        network, address = parts[0].strip().lower(), parts[1].strip()
+    else:
+        base, _ = split_base_quote(pool_or_sym)
+        sr = await client.get("https://api.geckoterminal.com/api/v2/search/pools", params={"query": base})
+        if sr.status_code == 200:
+            pools = (sr.json() or {}).get("data") or []
+            if pools:
+                attrs = pools[0].get("attributes") or {}
+                network = str((((pools[0].get("relationships") or {}).get("network") or {}).get("data") or {}).get("id") or "")
+                address = str(attrs.get("address") or "")
+    if not network or not address:
+        return None
+
+    if interval in ("1m", "3m", "5m", "15m", "30m"):
+        gt_tf, agg = ("minute", "5" if interval in ("3m", "5m") else "15" if interval == "15m" else "1")
+    elif interval in ("1h", "2h", "4h", "6h", "8h", "12h"):
+        gt_tf, agg = ("hour", "4" if interval in ("4h", "6h", "8h", "12h") else "1")
+    else:
+        gt_tf, agg = ("day", "1")
+
+    r = await client.get(
+        f"https://api.geckoterminal.com/api/v2/networks/{network}/pools/{address}/ohlcv/{gt_tf}",
+        params={"aggregate": agg, "limit": "300"},
+    )
+    if r.status_code != 200:
+        return None
+    rows = (((r.json() or {}).get("data") or {}).get("attributes") or {}).get("ohlcv_list") or []
+    if not rows:
+        return None
+    bars = [
+        {
+            "timestamp": int(row[0]) * 1000 if int(row[0]) < 10**12 else int(row[0]),
+            "open": float(row[1]),
+            "high": float(row[2]),
+            "low": float(row[3]),
+            "close": float(row[4]),
+            "volume": float(row[5]) if len(row) > 5 else 0.0,
+        }
+        for row in reversed(rows)
+        if len(row) >= 5
+    ]
+    if not bars:
+        return None
+    bars.sort(key=lambda b: b["timestamp"])
+    return {"source": "geckoterminal", "resolved_symbol": f"GT:{network}/{address}", "candles": bars}
+
+
+_EXCHANGE_OHLCV_MAP = {
+    "BINANCE": _ohlcv_binance_spot,
+    "BINANCEF": _ohlcv_binance_futures,
+    "MEXC": _ohlcv_mexc_spot,
+    "MEXCF": _ohlcv_mexc_futures,
+    "BYBIT": _ohlcv_bybit,
+    "OKX": _ohlcv_okx,
+    "GATE": _ohlcv_gate,
+    "CG": _ohlcv_coingecko,
+    "GT": _ohlcv_geckoterminal,
+}
+
+
+async def fetch_keyless_crypto_ohlcv(
+    symbol: str,
+    interval: str,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> Optional[Dict[str, Any]]:
+    pref_ex, body = strip_tag_and_prefix(symbol)
+    if not body:
+        return None
+    cache_key = f"kcrypto_ohlcv:{pref_ex or 'AUTO'}:{body}:{interval}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}) as client:
+        res: Optional[Dict[str, Any]] = None
+        if pref_ex and pref_ex in _EXCHANGE_OHLCV_MAP:
+            try:
+                res = await _EXCHANGE_OHLCV_MAP[pref_ex](client, body, interval)
+            except Exception:
+                res = None
+        else:
+            route_key = f"kroute:{body}"
+            cached_provider = cache_get(route_key)
+            waterfall = [
+                ("BINANCE", _ohlcv_binance_spot),
+                ("BINANCEF", _ohlcv_binance_futures),
+                ("MEXC", _ohlcv_mexc_spot),
+                ("MEXCF", _ohlcv_mexc_futures),
+                ("BYBIT", _ohlcv_bybit),
+                ("OKX", _ohlcv_okx),
+                ("GATE", _ohlcv_gate),
+                ("CG", _ohlcv_coingecko),
+                ("GT", _ohlcv_geckoterminal),
+            ]
+            if cached_provider:
+                waterfall.sort(key=lambda item: 0 if item[0] == cached_provider else 1)
+            for pname, fn in waterfall:
+                try:
+                    candidate = await fn(client, body, interval)
+                except Exception:
+                    candidate = None
+                if candidate and candidate.get("candles"):
+                    res = candidate
+                    cache_set(route_key, pname, 1800.0)
+                    break
+
+    if not res or not res.get("candles"):
+        return None
+
+    payload = {
+        "symbol": symbol.split("#", 1)[0].strip(),
+        "resolvedSymbol": res.get("resolved_symbol") or symbol,
+        "interval": interval,
+        "asset_class": "crypto",
+        "delayed": False,
+        "source": res["source"],
+        "candles": res["candles"],
+    }
+    ttl = 300.0 if interval in ("1d", "3d", "1w", "1M", "1Y") else 45.0
+    cache_set(cache_key, payload, ttl)
+    return payload
+
+
+async def fetch_keyless_crypto_quote(
+    symbol: str,
+    cache_get: Callable[[str], Any],
+    cache_set: Callable[[str, Any, float], None],
+) -> Optional[Dict[str, Any]]:
+    pref_ex, body = strip_tag_and_prefix(symbol)
+    clean = symbol.split("#", 1)[0].strip()
+    cache_key = f"kcrypto_q:{clean}"
+    cached = cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    base, quote = _pair_variants(body)
+    pair = f"{base}{quote}"
+    quote_out: Optional[Dict[str, Any]] = None
+
+    async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": USER_AGENT}) as client:
+        async def _try_binance_spot() -> Optional[Dict[str, Any]]:
+            r = await client.get("https://data-api.binance.vision/api/v3/ticker/24hr", params={"symbol": pair})
+            if r.status_code != 200:
+                return None
+            row = r.json() or {}
+            price = _safe_float(row.get("lastPrice"))
+            if price <= 0:
+                return None
+            return {
+                "symbol": clean,
+                "nameEn": f"{base} ({quote})",
+                "nameAr": f"{base} ({quote})",
+                "price": price,
+                "change": _safe_float(row.get("priceChange")),
+                "changePercent": _safe_float(row.get("priceChangePercent")),
+                "high": _safe_float(row.get("highPrice"), price),
+                "low": _safe_float(row.get("lowPrice"), price),
+                "volume": _safe_float(row.get("volume")),
+                "delayed": False,
+                "source": "binance_spot",
+            }
+
+        async def _try_binance_fut() -> Optional[Dict[str, Any]]:
+            r = await client.get("https://fapi.binance.com/fapi/v1/ticker/24hr", params={"symbol": pair})
+            if r.status_code != 200:
+                return None
+            row = r.json() or {}
+            price = _safe_float(row.get("lastPrice"))
+            if price <= 0:
+                return None
+            return {
+                "symbol": clean,
+                "nameEn": f"{base}/{quote} Futures",
+                "nameAr": f"{base}/{quote} عقود",
+                "price": price,
+                "change": _safe_float(row.get("priceChange")),
+                "changePercent": _safe_float(row.get("priceChangePercent")),
+                "high": _safe_float(row.get("highPrice"), price),
+                "low": _safe_float(row.get("lowPrice"), price),
+                "volume": _safe_float(row.get("volume")),
+                "delayed": False,
+                "source": "binance_futures",
+            }
+
+        async def _try_mexc_spot() -> Optional[Dict[str, Any]]:
+            r = await client.get("https://api.mexc.com/api/v3/ticker/24hr", params={"symbol": pair})
+            if r.status_code != 200:
+                return None
+            row = r.json() or {}
+            if isinstance(row, list):
+                row = row[0] if row else {}
+            price = _safe_float(row.get("lastPrice"))
+            if price <= 0:
+                return None
+            return {
+                "symbol": clean,
+                "nameEn": f"{base}/{quote} (MEXC)",
+                "nameAr": f"{base}/{quote} (MEXC)",
+                "price": price,
+                "change": _safe_float(row.get("priceChange")),
+                "changePercent": _safe_float(row.get("priceChangePercent")),
+                "high": _safe_float(row.get("highPrice"), price),
+                "low": _safe_float(row.get("lowPrice"), price),
+                "volume": _safe_float(row.get("volume")),
+                "delayed": False,
+                "source": "mexc_spot",
+            }
+
+        async def _try_mexc_fut() -> Optional[Dict[str, Any]]:
+            contract = f"{base}_{quote}"
+            r = await client.get("https://contract.mexc.com/api/v1/contract/ticker", params={"symbol": contract})
+            if r.status_code != 200:
+                return None
+            row = (r.json() or {}).get("data") or {}
+            price = _safe_float(row.get("lastPrice"))
+            if price <= 0:
+                return None
+            chg_pct = _safe_float(row.get("riseFallRate")) * 100.0
+            return {
+                "symbol": clean,
+                "nameEn": f"{base}/{quote} (MEXC Perp)",
+                "nameAr": f"{base}/{quote} (MEXC عقود)",
+                "price": price,
+                "change": price * (chg_pct / 100.0),
+                "changePercent": chg_pct,
+                "high": _safe_float(row.get("high24Price"), price),
+                "low": _safe_float(row.get("lower24Price"), price),
+                "volume": _safe_float(row.get("volume24")),
+                "delayed": False,
+                "source": "mexc_futures",
+            }
+
+        async def _try_bybit() -> Optional[Dict[str, Any]]:
+            for cat in ("spot", "linear"):
+                r = await client.get("https://api.bybit.com/v5/market/tickers", params={"category": cat, "symbol": pair})
+                if r.status_code != 200:
+                    continue
+                rows = ((r.json() or {}).get("result") or {}).get("list") or []
+                if not rows:
+                    continue
+                row = rows[0]
+                price = _safe_float(row.get("lastPrice"))
+                if price <= 0:
+                    continue
+                chg_pct = _safe_float(row.get("price24hPcnt")) * 100.0
+                return {
+                    "symbol": clean,
+                    "nameEn": f"{base}/{quote} (Bybit)",
+                    "nameAr": f"{base}/{quote} (بايبت)",
+                    "price": price,
+                    "change": price * (chg_pct / 100.0),
+                    "changePercent": chg_pct,
+                    "high": _safe_float(row.get("highPrice24h"), price),
+                    "low": _safe_float(row.get("lowPrice24h"), price),
+                    "volume": _safe_float(row.get("volume24h")),
+                    "delayed": False,
+                    "source": f"bybit_{cat}",
+                }
+            return None
+
+        async def _try_okx() -> Optional[Dict[str, Any]]:
+            inst = f"{base}-{quote}"
+            r = await client.get("https://www.okx.com/api/v5/market/ticker", params={"instId": inst})
+            if r.status_code != 200:
+                return None
+            rows = (r.json() or {}).get("data") or []
+            if not rows:
+                return None
+            row = rows[0]
+            price = _safe_float(row.get("last"))
+            if price <= 0:
+                return None
+            open24 = _safe_float(row.get("open24h"), price)
+            chg = price - open24
+            chg_pct = (chg / open24 * 100.0) if open24 > 0 else 0.0
+            return {
+                "symbol": clean,
+                "nameEn": f"{base}/{quote} (OKX)",
+                "nameAr": f"{base}/{quote} (OKX)",
+                "price": price,
+                "change": chg,
+                "changePercent": chg_pct,
+                "high": _safe_float(row.get("high24h"), price),
+                "low": _safe_float(row.get("low24h"), price),
+                "volume": _safe_float(row.get("vol24h")),
+                "delayed": False,
+                "source": "okx",
+            }
+
+        async def _try_gate() -> Optional[Dict[str, Any]]:
+            gpair = f"{base}_{quote}"
+            r = await client.get("https://api.gateio.ws/api/v4/spot/tickers", params={"currency_pair": gpair})
+            if r.status_code != 200 or not isinstance(r.json(), list) or not r.json():
+                return None
+            row = r.json()[0]
+            price = _safe_float(row.get("last"))
+            if price <= 0:
+                return None
+            chg_pct = _safe_float(row.get("change_percentage"))
+            return {
+                "symbol": clean,
+                "nameEn": f"{base}/{quote} (Gate.io)",
+                "nameAr": f"{base}/{quote} (Gate.io)",
+                "price": price,
+                "change": price * (chg_pct / 100.0),
+                "changePercent": chg_pct,
+                "high": _safe_float(row.get("high_24h"), price),
+                "low": _safe_float(row.get("low_24h"), price),
+                "volume": _safe_float(row.get("base_volume")),
+                "delayed": False,
+                "source": "gate_spot",
+            }
+
+        providers = {
+            "BINANCE": _try_binance_spot,
+            "BINANCEF": _try_binance_fut,
+            "MEXC": _try_mexc_spot,
+            "MEXCF": _try_mexc_fut,
+            "BYBIT": _try_bybit,
+            "OKX": _try_okx,
+            "GATE": _try_gate,
+        }
+        if pref_ex and pref_ex in providers:
+            try:
+                quote_out = await providers[pref_ex]()
+            except Exception:
+                quote_out = None
+        else:
+            for pname in ("BINANCE", "BINANCEF", "MEXC", "MEXCF", "BYBIT", "OKX", "GATE"):
+                try:
+                    cand = await providers[pname]()
+                except Exception:
+                    cand = None
+                if cand:
+                    quote_out = cand
+                    break
+
+        if not quote_out:
+            # Final fallback: compute latest bar quote from OHLCV waterfall (includes CoinGecko & GeckoTerminal)
+            try:
+                ohlcv = await fetch_keyless_crypto_ohlcv(clean, "1h", cache_get, cache_set)
+                bars = (ohlcv or {}).get("candles") or []
+                if bars:
+                    last = bars[-1]
+                    prev = bars[-2] if len(bars) >= 2 else last
+                    price = float(last["close"])
+                    pclose = float(prev["close"]) or price
+                    chg = price - pclose
+                    quote_out = {
+                        "symbol": clean,
+                        "nameEn": base,
+                        "nameAr": base,
+                        "price": price,
+                        "change": chg,
+                        "changePercent": (chg / pclose * 100.0) if pclose else 0.0,
+                        "high": float(last["high"]),
+                        "low": float(last["low"]),
+                        "volume": float(last.get("volume") or 0.0),
+                        "delayed": False,
+                        "source": ohlcv.get("source") or "crypto_proxy",
+                    }
+            except Exception:
+                quote_out = None
+
+    if quote_out:
+        cache_set(cache_key, quote_out, 30.0)
+    return quote_out

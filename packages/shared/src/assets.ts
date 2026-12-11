@@ -107,7 +107,7 @@ export const METALS_ASSETS: AssetEntry[] = [
   { symbol: "PA=F", nameEn: "Palladium", nameAr: "البلاديوم", aliases: ["palladium", "بلاديوم"] },
 ];
 
-export const INDICES_ASSETS: AssetEntry[] = [
+export const TRADITIONAL_INDICES_ASSETS: AssetEntry[] = [
   { symbol: "DX-Y.NYB", nameEn: "US Dollar Index (DXY)", nameAr: "مؤشر الدولار الأمريكي DXY", aliases: ["dxy", "dollar", "usd index", "الدولار"] },
   { symbol: "^GSPC", nameEn: "S&P 500", nameAr: "إس آند بي 500", aliases: ["spx", "sp500", "us500", "es"] },
   { symbol: "^IXIC", nameEn: "Nasdaq Composite", nameAr: "ناسداك المركب", aliases: ["nasdaq", "us100", "nas100", "qqq", "ناسداك"] },
@@ -119,12 +119,22 @@ export const INDICES_ASSETS: AssetEntry[] = [
   { symbol: "^GDAXI", nameEn: "DAX Germany", nameAr: "داكس الألماني", aliases: ["dax", "de40", "ger40"] },
   { symbol: "^N225", nameEn: "Nikkei 225", nameAr: "نيكاي 225 الياباني", aliases: ["nikkei", "jp225"] },
   { symbol: "^CASE30", nameEn: "EGX 30", nameAr: "المؤشر المصري الثلاثيني", aliases: ["egx30", "case30", "مصر 30"] },
-  { symbol: "BTC.D", nameEn: "Bitcoin Dominance %", nameAr: "هيمنة البيتكوين BTC.D", aliases: ["btcd", "btc dominance", "dominance", "هيمنة البيتكوين"] },
-  { symbol: "ETH.D", nameEn: "Ethereum Dominance %", nameAr: "هيمنة الإيثريوم ETH.D", aliases: ["ethd", "eth dominance", "هيمنة الإيثريوم"] },
-  { symbol: "USDT.D", nameEn: "Tether Dominance %", nameAr: "هيمنة التيثر USDT.D", aliases: ["usdtd", "usdt dominance", "stablecoin dominance"] },
-  { symbol: "TOTAL", nameEn: "Crypto Total Market Cap ($B)", nameAr: "إجمالي القيمة السوقية ($B)", aliases: ["total", "total market cap", "القيمة السوقية"] },
+];
+
+export const CRYPTO_INDEX_ASSETS: AssetEntry[] = [
+  { symbol: "BTC.D", nameEn: "Bitcoin Dominance %", nameAr: "هيمنة البيتكوين BTC.D", aliases: ["btcd", "btc.d", "btc dominance", "dominance", "هيمنة البيتكوين"] },
+  { symbol: "ETH.D", nameEn: "Ethereum Dominance %", nameAr: "هيمنة الإيثريوم ETH.D", aliases: ["ethd", "eth.d", "eth dominance", "هيمنة الإيثريوم"] },
+  { symbol: "USDT.D", nameEn: "Tether Dominance %", nameAr: "هيمنة التيثر USDT.D", aliases: ["usdtd", "usdt.d", "usdt dominance", "stablecoin dominance", "هيمنة التيثر"] },
+  { symbol: "TOTAL", nameEn: "Crypto Total Market Cap ($B)", nameAr: "إجمالي القيمة السوقية ($B)", aliases: ["total", "total market cap", "crypto total", "القيمة السوقية"] },
   { symbol: "TOTAL2", nameEn: "Crypto Cap Excl. BTC ($B)", nameAr: "القيمة السوقية عدا بيتكوين ($B)", aliases: ["total2", "altcoin market cap", "altcoins"] },
   { symbol: "TOTAL3", nameEn: "Crypto Cap Excl. BTC & ETH ($B)", nameAr: "القيمة السوقية عدا BTC وETH ($B)", aliases: ["total3", "alts"] },
+  { symbol: "OTHERS", nameEn: "Crypto Cap Excl. Top 10 ($B)", nameAr: "القيمة السوقية للعملات البديلة ($B)", aliases: ["others", "small caps", "عملات بديلة"] },
+  { symbol: "OTHERS.D", nameEn: "Others Dominance %", nameAr: "هيمنة العملات الأخرى OTHERS.D", aliases: ["othersd", "others.d", "others dominance", "هيمنة العملات الأخرى"] },
+];
+
+export const INDICES_ASSETS: AssetEntry[] = [
+  ...TRADITIONAL_INDICES_ASSETS,
+  ...CRYPTO_INDEX_ASSETS,
 ];
 
 export const EGX_ASSETS: AssetEntry[] = [
@@ -178,7 +188,88 @@ export const CRYPTO_INDEX_SYMBOLS = new Set([
   "TOTAL",
   "TOTAL2",
   "TOTAL3",
+  "OTHERS",
+  "OTHERS.D",
 ]);
+
+export const CRYPTO_INDEX_ALIASES: Record<string, string> = {
+  BTCD: "BTC.D",
+  "BTC.D": "BTC.D",
+  ETHD: "ETH.D",
+  "ETH.D": "ETH.D",
+  USDTD: "USDT.D",
+  "USDT.D": "USDT.D",
+  TOTAL: "TOTAL",
+  TOTAL1: "TOTAL",
+  TOTAL2: "TOTAL2",
+  TOTAL3: "TOTAL3",
+  OTHERS: "OTHERS",
+  OTHERSD: "OTHERS.D",
+  "OTHERS.D": "OTHERS.D",
+};
+
+export const CRYPTO_EXCHANGE_PREFIXES = new Set([
+  "BINANCE",
+  "BINANCEF",
+  "MEXC",
+  "MEXCF",
+  "BYBIT",
+  "OKX",
+  "GATE",
+  "GATEIO",
+  "KUCOIN",
+  "BITGET",
+  "CG",
+  "COINGECKO",
+  "GT",
+  "GECKOTERMINAL",
+]);
+
+const EXCHANGE_ALIAS_MAP: Record<string, string> = {
+  GATEIO: "GATE",
+  COINGECKO: "CG",
+  GECKOTERMINAL: "GT",
+};
+
+const CRYPTO_QUOTE_SUFFIXES = [
+  "USDT",
+  "USDC",
+  "FDUSD",
+  "BUSD",
+  "TUSD",
+  "USDE",
+  "PYUSD",
+  "USD",
+  "BTC",
+  "ETH",
+  "BNB",
+  "EUR",
+  "TRY",
+];
+
+const CURATED_NON_CRYPTO_SET = new Set<string>([
+  ...FOREX_ASSETS.map((a) => a.symbol),
+  ...US_ASSETS.map((a) => a.symbol),
+  ...METALS_ASSETS.map((a) => a.symbol),
+  ...TRADITIONAL_INDICES_ASSETS.map((a) => a.symbol),
+  ...EGX_ASSETS.map((a) => a.symbol),
+]);
+
+export type SymbolSourceKind = "binance_spot" | "crypto_index" | "crypto_proxy" | "delayed_proxy";
+
+export interface SymbolDescriptor {
+  raw: string;
+  canonical: string;
+  tag: string | null;
+  exchange: string | null;
+  symbolWithoutPrefix: string;
+  base: string;
+  quote: string;
+  assetClass: AssetClass;
+  isCryptoIndex: boolean;
+  delayed: boolean;
+  sourceKind: SymbolSourceKind;
+}
 
 export function stripSymbolWorkspaceTag(symbol: string): string {
   const idx = symbol.indexOf("#");
@@ -198,40 +289,159 @@ export function isWatchlistSectionEntry(entry: string): boolean {
   return trimmed.startsWith("---") || trimmed.startsWith("===");
 }
 
+export function normalizeCryptoIndexSymbol(symbol: string): string | null {
+  const clean = stripSymbolWorkspaceTag(symbol).trim().toUpperCase();
+  if (!clean) return null;
+  const noCap = clean.startsWith("CRYPTOCAP:") ? clean.slice("CRYPTOCAP:".length) : clean;
+  return CRYPTO_INDEX_ALIASES[noCap] ?? (CRYPTO_INDEX_SYMBOLS.has(noCap) ? noCap : null);
+}
+
 export function isCryptoGlobalIndexSymbol(symbol: string): boolean {
-  return CRYPTO_INDEX_SYMBOLS.has(stripSymbolWorkspaceTag(symbol).toUpperCase());
+  return normalizeCryptoIndexSymbol(symbol) !== null;
+}
+
+function splitBaseQuotePair(rawSym: string): { base: string; quote: string } {
+  const upper = rawSym.toUpperCase();
+  for (const sep of ["-", "_", "/"]) {
+    if (upper.includes(sep)) {
+      const parts = upper.split(sep).filter(Boolean);
+      if (parts.length === 2) return { base: parts[0], quote: parts[1] };
+    }
+  }
+  for (const q of CRYPTO_QUOTE_SUFFIXES) {
+    if (upper.length > q.length && upper.endsWith(q)) {
+      return { base: upper.slice(0, -q.length), quote: q };
+    }
+  }
+  return { base: upper, quote: "" };
+}
+
+export function parseSymbolDescriptor(rawInput: string): SymbolDescriptor {
+  const { base: untagged, tag } = splitSymbolWorkspaceTag(rawInput);
+  const trimmed = untagged.trim();
+  const colonIdx = trimmed.indexOf(":");
+  let exchange: string | null = null;
+  let body = trimmed;
+  if (colonIdx > 0) {
+    const prefix = trimmed.slice(0, colonIdx).trim().toUpperCase();
+    const rest = trimmed.slice(colonIdx + 1).trim();
+    const mappedPrefix = EXCHANGE_ALIAS_MAP[prefix] ?? prefix;
+    if (mappedPrefix === "CRYPTOCAP" || CRYPTO_EXCHANGE_PREFIXES.has(mappedPrefix)) {
+      exchange = mappedPrefix;
+      body = rest;
+    }
+  }
+
+  const idxCanonical = normalizeCryptoIndexSymbol(trimmed);
+  if (idxCanonical) {
+    return {
+      raw: rawInput.trim(),
+      canonical: idxCanonical,
+      tag,
+      exchange: null,
+      symbolWithoutPrefix: idxCanonical,
+      base: idxCanonical,
+      quote: "",
+      assetClass: "indices",
+      isCryptoIndex: true,
+      delayed: false,
+      sourceKind: "crypto_index",
+    };
+  }
+
+  const upperBody = exchange && (exchange === "CG" || exchange === "GT")
+    ? body
+    : body.toUpperCase();
+  const canonical = exchange ? `${exchange}:${upperBody}` : upperBody;
+  const assetClass = detectAssetClass(canonical);
+  const pair = splitBaseQuotePair(upperBody);
+
+  let sourceKind: SymbolSourceKind = "delayed_proxy";
+  let delayed = assetClass !== "crypto";
+
+  if (assetClass === "crypto") {
+    delayed = false;
+    const isBinanceDirectCandidate =
+      (!exchange || exchange === "BINANCE") &&
+      ["USDT", "USDC", "FDUSD", "BTC", "ETH", "BNB", "EUR", "TRY"].includes(pair.quote) &&
+      !upperBody.includes("-") &&
+      !upperBody.includes("_");
+    sourceKind = isBinanceDirectCandidate ? "binance_spot" : "crypto_proxy";
+  }
+
+  return {
+    raw: rawInput.trim(),
+    canonical,
+    tag,
+    exchange,
+    symbolWithoutPrefix: upperBody,
+    base: pair.base,
+    quote: pair.quote,
+    assetClass,
+    isCryptoIndex: false,
+    delayed,
+    sourceKind,
+  };
 }
 
 export function isCryptoSymbol(symbol: string): boolean {
-  const s = stripSymbolWorkspaceTag(symbol).toUpperCase();
-  if (CRYPTO_ASSETS.some((a) => a.symbol === s)) return true;
-  return s.endsWith("USDT");
+  const { base } = splitSymbolWorkspaceTag(symbol);
+  const upper = base.trim().toUpperCase();
+  if (!upper) return false;
+  if (isCryptoGlobalIndexSymbol(upper)) return false;
+  if (CURATED_NON_CRYPTO_SET.has(upper)) return false;
+  const colonIdx = upper.indexOf(":");
+  if (colonIdx > 0) {
+    const prefix = upper.slice(0, colonIdx);
+    const mapped = EXCHANGE_ALIAS_MAP[prefix] ?? prefix;
+    if (CRYPTO_EXCHANGE_PREFIXES.has(mapped)) return true;
+  }
+  if (CRYPTO_ASSETS.some((a) => a.symbol === upper)) return true;
+  if (upper.endsWith(".CA") || upper.startsWith("^") || upper.endsWith("=F") || upper.endsWith("=X")) {
+    return false;
+  }
+  if (/^[A-Z0-9]{1,14}[-_/](USDT|USDC|FDUSD|BTC|ETH|USD)$/.test(upper)) return true;
+  if (/(USDT|USDC|FDUSD|BUSD|TUSD|USDE|PYUSD)$/.test(upper) && upper.length > 4) return true;
+  if (upper.length >= 6 && /(BTC|ETH|BNB)$/.test(upper)) return true;
+  if (upper in CRYPTO_NAME_MAP) return true;
+  for (const key of ["l1", "defi", "exchange", "infra", "ai", "meme"] as const) {
+    if (SECTOR_SYMBOLS[key].has(upper)) return true;
+  }
+  return false;
 }
 
-// Resolve the asset class for a symbol. Curated lists win; otherwise fall back
-// to lightweight suffix heuristics so arbitrary Yahoo/Binance symbols route OK.
+// Resolve the asset class for a symbol. Curated lists and crypto indexes win;
+// otherwise exchange prefixes and suffix heuristics route Binance/multi-exchange
+// crypto, Yahoo Finance, and EGX symbols reliably.
 export function detectAssetClass(symbol: string): AssetClass {
   const s = stripSymbolWorkspaceTag(symbol).toUpperCase();
+  if (!s) return "us";
+  if (isCryptoGlobalIndexSymbol(s)) return "indices";
   for (const def of ASSET_CLASSES) {
     if (CURATED_ASSETS[def.value].some((a) => a.symbol === s)) return def.value;
   }
-  if (s.endsWith("USDT")) return "crypto";
   if (s.endsWith(".CA")) return "egx";
   if (s.startsWith("^")) return "indices";
   if (s.endsWith("=F")) return "metals";
   if (s.endsWith("=X")) return "forex";
+  if (isCryptoSymbol(s)) return "crypto";
   return "us";
 }
 
-// Returns the delayed (non-crypto) asset class for a symbol, or null when the
-// symbol is served live by Binance Vision.
+// Returns the delayed (non-crypto, non-live-index) asset class for a symbol, or
+// null when served live (crypto feeds or calculated live crypto indices).
 export function delayedAssetClass(symbol: string): NonCryptoAssetClass | null {
+  if (isCryptoGlobalIndexSymbol(symbol)) return null;
   const cls = detectAssetClass(symbol);
   return cls === "crypto" ? null : cls;
 }
 
 export function isDelayedSymbol(symbol: string): boolean {
   return delayedAssetClass(symbol) !== null;
+}
+
+export function getSymbolSourceKind(symbol: string): SymbolSourceKind {
+  return parseSymbolDescriptor(symbol).sourceKind;
 }
 
 export type SectorKey = "all" | "l1" | "defi" | "ai" | "exchange" | "infra" | "meme";
@@ -249,30 +459,34 @@ export const SECTOR_OPTIONS: { key: SectorKey; ar: string; en: string }[] = [
 export const SECTOR_SYMBOLS: Record<Exclude<SectorKey, "all">, Set<string>> = {
   l1: new Set([
     "BTC", "ETH", "SOL", "ADA", "AVAX", "TRX", "TON", "DOT", "NEAR",
-    "SUI", "APT", "ATOM", "ALGO", "SEI", "INJ", "KAS", "FTM", "XRP", "LTC", "BCH", "HBAR", "XLM",
+    "SUI", "APT", "ATOM", "ALGO", "SEI", "INJ", "KAS", "FTM", "S", "XRP", "LTC", "BCH", "HBAR", "XLM",
+    "PI", "BERA", "MOVE", "IP",
   ]),
   defi: new Set([
     "UNI", "AAVE", "LINK", "MKR", "LDO", "CRV", "SNX", "COMP", "DYDX",
     "GMX", "PENDLE", "JUP", "RUNE", "CAKE", "SUSHI", "1INCH", "ENA", "ONDO",
+    "HYPE", "AERO", "MORPHO",
   ]),
   exchange: new Set([
     "BNB", "OKB", "CRO", "KCS", "GT", "MX", "LEO", "WOO", "BGB",
   ]),
   infra: new Set([
     "ARB", "OP", "MATIC", "POL", "STRK", "ZK", "FIL", "AR", "PYTH", "TIA", "EIGEN", "GRT", "QNT",
+    "GRASS", "ME",
   ]),
   ai: new Set([
     "TAO", "FET", "RENDER", "RNDR", "NEAR", "WLD", "ARKM", "AKT",
-    "GRT", "THETA", "IO", "PHB", "NFP",
+    "GRT", "THETA", "IO", "PHB", "NFP", "VIRTUAL", "AI16Z", "GRIFFAIN", "ZEREBRO",
   ]),
   meme: new Set([
     "DOGE", "SHIB", "PEPE", "WIF", "BONK", "FLOKI", "BOME", "MEME",
     "TURBO", "PEOPLE", "NEIRO", "POPCAT", "NOT", "MUBARAK",
+    "FARTCOIN", "BRETT", "MOG", "TRUMP", "PENGU", "SPX",
   ]),
 };
 
 export function getCryptoSector(symbol: string): Exclude<SectorKey, "all"> | null {
-  const base = symbol.toUpperCase().replace(/USDT$/, "");
+  const { base } = parseSymbolDescriptor(symbol);
   for (const key of ["l1", "defi", "exchange", "infra", "ai", "meme"] as const) {
     if (SECTOR_SYMBOLS[key].has(base)) return key;
   }
@@ -327,6 +541,27 @@ const CRYPTO_NAME_MAP: Record<string, { en: string; ar: string }> = {
   WLD: { en: "Worldcoin", ar: "وورلدكوين" },
   PENDLE: { en: "Pendle", ar: "بندل" },
   JUP: { en: "Jupiter", ar: "جوبيتر" },
+  KAS: { en: "Kaspa", ar: "كاسبا" },
+  HYPE: { en: "Hyperliquid", ar: "هايبرليكويد" },
+  PI: { en: "Pi Network", ar: "باي نتورك" },
+  OKB: { en: "OKB", ar: "أو كي بي" },
+  MX: { en: "MX Token", ar: "إم إكس" },
+  BGB: { en: "Bitget Token", ar: "بيت جيت" },
+  KCS: { en: "KuCoin Token", ar: "كوكوين" },
+  GT: { en: "GateToken", ar: "جيت توكن" },
+  VIRTUAL: { en: "Virtuals Protocol", ar: "فيرتشوالز" },
+  FARTCOIN: { en: "Fartcoin", ar: "فارت كوين" },
+  POPCAT: { en: "Popcat", ar: "بوب كات" },
+  BRETT: { en: "Brett", ar: "بريت" },
+  MOG: { en: "Mog Coin", ar: "موج" },
+  BERA: { en: "Berachain", ar: "بيراتشين" },
+  IP: { en: "Story Protocol", ar: "ستوري" },
+  PENGU: { en: "Pudgy Penguins", ar: "بينجو" },
+  MOVE: { en: "Movement", ar: "موفمنت" },
+  AERO: { en: "Aerodrome", ar: "أيرودروم" },
+  MORPHO: { en: "Morpho", ar: "مورفو" },
+  GRASS: { en: "Grass", ar: "جراس" },
+  TRUMP: { en: "Official Trump", ar: "ترامب" },
 };
 
 const ASSET_BRAND_COLORS: Record<string, string> = {
@@ -357,25 +592,28 @@ const FALLBACK_PALETTE = [
 
 /** Look up localized friendly name for crypto or curated multi-market symbols. */
 export function getAssetDisplayName(symbol: string, locale: "ar" | "en" = "en"): string {
-  const upper = stripSymbolWorkspaceTag(symbol).toUpperCase();
+  const desc = parseSymbolDescriptor(symbol);
+  const lookup = desc.isCryptoIndex ? desc.canonical : desc.symbolWithoutPrefix.toUpperCase();
   for (const list of Object.values(CURATED_ASSETS)) {
-    const found = list.find((a) => a.symbol === upper);
+    const found = list.find((a) => a.symbol === lookup);
     if (found) return locale === "ar" ? found.nameAr : found.nameEn;
   }
-  const base = upper.replace(/USDT$/, "");
-  const crypto = CRYPTO_NAME_MAP[base];
+  const crypto = CRYPTO_NAME_MAP[desc.base];
   if (crypto) return locale === "ar" ? crypto.ar : crypto.en;
-  return base;
+  return desc.base || lookup;
 }
 
 /** Deterministic avatar badge color & short label for any trading symbol. */
 export function getAssetBadgeInfo(symbol: string): { label: string; bg: string } {
-  const upper = stripSymbolWorkspaceTag(symbol).toUpperCase();
-  const base = upper.replace(/USDT$|=X$|=F$|\.CA$/g, "").replace(/^\^/, "");
+  const desc = parseSymbolDescriptor(symbol);
+  const cleanUpper = desc.symbolWithoutPrefix.toUpperCase();
+  const base = desc.isCryptoIndex
+    ? desc.canonical
+    : desc.base.replace(/=X$|=F$|\.CA$/g, "").replace(/^\^/, "");
   const bg = ASSET_BRAND_COLORS[base] ?? (() => {
     let h = 0;
     for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) >>> 0;
     return FALLBACK_PALETTE[h % FALLBACK_PALETTE.length];
   })();
-  return { label: base.slice(0, 3) || upper.slice(0, 2), bg };
+  return { label: base.slice(0, 3) || cleanUpper.slice(0, 2), bg };
 }

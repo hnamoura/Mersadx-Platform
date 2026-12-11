@@ -503,4 +503,63 @@ describe("ChartStore", () => {
     expect(getByTestId("lot-count").textContent).toBe("2");
     expect(JSON.parse(storeMap["mersadx:drawings:BTCUSDT:all"] ?? "[]")).toHaveLength(1);
   });
+
+  it("supports Via tool point-picking state, 8-pane layout modes, and live chart snapshot replacement", () => {
+    function Phase5Consumer() {
+      const store = useChartStore();
+      return (
+        <div>
+          <span data-testid="layout">{store.splitLayout}</span>
+          <span data-testid="active-script-tool">{store.activeScriptToolId ?? "none"}</span>
+          <span data-testid="script-count">{store.customScripts.length}</span>
+          <span data-testid="ind-count">{store.activeIndicators.length}</span>
+          <button data-testid="set-4x2" onClick={() => store.setSplitLayout("4x2")} />
+          <button
+            data-testid="add-via-tool"
+            onClick={() =>
+              store.addCustomScriptToChart({
+                title: "Fib Anchors",
+                overlay: false,
+                source: 'tool "Fib Anchors" overlay\ninput a = point "Start"',
+                language: "mersadscript",
+                inputs: { a: 0 },
+                inputDefs: [{ key: "a", label: "Start", default: 0, kind: "point" }],
+                result: { series: [], markers: [], alerts: [] },
+              })
+            }
+          />
+          <button data-testid="pick-builtin-tool" onClick={() => store.setSelectedTool("trendline")} />
+          <button
+            data-testid="apply-live"
+            onClick={() =>
+              store.applyLiveChartSnapshot({
+                activeIndicators: [
+                  { id: "live-ind-1", defId: "ema", params: { period: 20 }, visible: true, panel: "price" },
+                ],
+              })
+            }
+          />
+        </div>
+      );
+    }
+
+    const { getByTestId } = render(
+      <TestWrapper>
+        <Phase5Consumer />
+      </TestWrapper>
+    );
+
+    fireEvent.click(getByTestId("set-4x2"));
+    expect(getByTestId("layout").textContent).toBe("4x2");
+
+    fireEvent.click(getByTestId("add-via-tool"));
+    expect(getByTestId("script-count").textContent).toBe("1");
+    expect(getByTestId("active-script-tool").textContent).not.toBe("none");
+
+    fireEvent.click(getByTestId("pick-builtin-tool"));
+    expect(getByTestId("active-script-tool").textContent).toBe("none");
+
+    fireEvent.click(getByTestId("apply-live"));
+    expect(getByTestId("ind-count").textContent).toBe("1");
+  });
 });

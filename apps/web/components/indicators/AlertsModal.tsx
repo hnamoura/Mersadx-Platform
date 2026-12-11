@@ -515,8 +515,8 @@ export const AlertsModal: React.FC = () => {
                 >
                   <option value="">{tx("اختر سكربت مخصص…", "Pick custom script…")}</option>
                   {customScripts.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.title}
+                    <option key={s.id} value={s.scriptId || s.id}>
+                      {s.title}{s.scriptId ? "" : tx(" (محلي)", " (local)")}
                     </option>
                   ))}
                 </select>

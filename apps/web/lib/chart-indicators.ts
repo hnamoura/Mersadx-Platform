@@ -1,5 +1,11 @@
 import type { KLineData } from "klinecharts";
 import { detectCandlePatterns } from "@/lib/candle-patterns";
+import type {
+  LevelResult,
+  PaintBarResult,
+  SeriesResult,
+  ViaDrawingObject,
+} from "@/lib/scripting/mersadscript/evaluator";
 import {
   computeFootprintSeries,
   computePivotSeries,
@@ -1613,6 +1619,114 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
   });
 
   // Dynamic Custom Script Indicator (reads extendData.series)
+  type CustomScriptExtData = {
+    series?: SeriesResult[];
+    timestamps?: number[];
+    paintBars?: PaintBarResult[];
+    levels?: LevelResult[];
+    drawings?: ViaDrawingObject[];
+    theme?: "dark" | "light";
+  };
+
+  function resolveSeriesSourceIdx(
+    barTs: number,
+    dataIdx: number,
+    dataLen: number,
+    valuesLen: number,
+    tsMap: Map<number, number> | null
+  ): number {
+    const mapped = tsMap?.get(barTs);
+    return mapped !== undefined ? mapped : dataIdx - (dataLen - valuesLen);
+  }
+
+  function applyDashPattern(
+    ctx: CanvasRenderingContext2D,
+    style: "solid" | "dashed" | "dotted" | undefined
+  ) {
+    if (style === "dashed") ctx.setLineDash([6, 4]);
+    else if (style === "dotted") ctx.setLineDash([2, 3]);
+    else ctx.setLineDash([]);
+  }
+
+  function extendLineToBounds(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    left: number,
+    right: number,
+    extend: ViaDrawingObject["extend"]
+  ): [number, number, number, number] {
+    if (extend === "none") return [x1, y1, x2, y2];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    if (Math.abs(dx) < 1e-6) return [x1, y1, x2, y2];
+    const slope = dy / dx;
+    let sx1 = x1;
+    let sy1 = y1;
+    let sx2 = x2;
+    let sy2 = y2;
+    const goRight = extend === "right" || extend === "both";
+    const goLeft = extend === "left" || extend === "both";
+    if (dx > 0) {
+      if (goLeft) {
+        sx1 = left;
+        sy1 = y1 + (left - x1) * slope;
+      }
+      if (goRight) {
+        sx2 = right;
+        sy2 = y1 + (right - x1) * slope;
+      }
+    } else {
+      if (goRight) {
+        sx1 = right;
+        sy1 = y1 + (right - x1) * slope;
+      }
+      if (goLeft) {
+        sx2 = left;
+        sy2 = y1 + (left - x1) * slope;
+      }
+    }
+    return [sx1, sy1, sx2, sy2];
+  }
+
+  function fontPxForViaSize(size?: string): number {
+    switch (size) {
+      case "tiny":
+        return 9;
+      case "small":
+        return 10;
+      case "large":
+        return 13;
+      case "huge":
+        return 15;
+      default:
+        return 11;
+    }
+  }
+
+  function drawRoundedRectPath(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number
+  ) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
   kc.registerIndicator({
     name: "MX_CUSTOM_SCRIPT",
     shortName: "SCRIPT",
@@ -1621,26 +1735,15 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     figures: [{ key: "s0", title: "V0: ", type: "line" }],
     regenerateFigures: (_params: unknown[]) => [],
     calc: (dataList, indicator) => {
-      const ext = indicator.extendData as
-        | {
-            series?: Array<{
-              name: string;
-              color: string;
-              width: number;
-              style?: "solid" | "dashed" | "histogram";
-              values: Array<number | null>;
-            }>;
-            timestamps?: number[];
-          }
-        | undefined;
+      const ext = indicator.extendData as CustomScriptExtData | undefined;
       const seriesList = ext?.series ?? [];
       const tsList = ext?.timestamps;
       if (seriesList.length > 0) {
         indicator.figures = seriesList.map((s, idx) => ({
           key: `s${idx}`,
           title: `${s.name}: `,
-          type: s.style === "histogram" ? "bar" : "line",
-          baseValue: s.style === "histogram" ? 0 : undefined,
+          type: s.drawStyle === "columns" || s.style === "histogram" ? "bar" : "line",
+          baseValue: s.drawStyle === "columns" || s.style === "histogram" ? 0 : undefined,
           styles: () => ({
             style: s.style === "dashed" ? "dashed" : "solid",
             dashedValue: [6, 4],
@@ -1656,9 +1759,13 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       return dataList.map((d, idx) => {
         const row: Record<string, number | undefined> = {};
         seriesList.forEach((s, sIdx) => {
-          const mappedIdx = timeIndexMap?.get(d.timestamp);
-          const fallbackIdx = idx - (dataList.length - s.values.length);
-          const srcIdx = mappedIdx !== undefined ? mappedIdx : fallbackIdx;
+          const srcIdx = resolveSeriesSourceIdx(
+            d.timestamp,
+            idx,
+            dataList.length,
+            s.values.length,
+            timeIndexMap
+          );
           const v = srcIdx >= 0 && srcIdx < s.values.length ? s.values[srcIdx] : undefined;
           if (v !== null && v !== undefined && Number.isFinite(v)) {
             row[`s${sIdx}`] = v;
@@ -1667,33 +1774,355 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         return row;
       });
     },
-    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
-      const ext = indicator.extendData as
-        | { paintBars?: Array<{ time: number; color: string }> }
-        | undefined;
-      const paintList = ext?.paintBars;
-      if (!paintList?.length) return false;
-      const paintByTs = new Map<number, string>(paintList.map((p) => [p.time, p.color]));
+    draw: ({ ctx, chart, indicator, bounding, xAxis, yAxis }) => {
+      const ext = indicator.extendData as CustomScriptExtData | undefined;
       const dataList = chart.getDataList();
+      if (!dataList.length) return false;
       const range = chart.getVisibleRange();
-      const from = Math.max(0, range.from);
-      const to = Math.min(dataList.length - 1, range.to);
-      const barStep = to > from ? Math.abs(xAxis.convertToPixel(from + 1) - xAxis.convertToPixel(from)) : 8;
-      const w = Math.max(2, Math.min(18, barStep * 0.7));
+      const from = Math.max(0, Math.floor(range.from));
+      const to = Math.min(dataList.length - 1, Math.ceil(range.to));
+      const barStep =
+        to > from
+          ? Math.max(2, Math.abs(xAxis.convertToPixel(from + 1) - xAxis.convertToPixel(from)))
+          : 8;
+
+      const extTs = ext?.timestamps;
+      const tsIndexMap =
+        Array.isArray(extTs) && extTs.length > 0
+          ? new Map<number, number>(extTs.map((t, i) => [t, i]))
+          : null;
+      const dataTsMap = new Map<number, number>(dataList.map((d, i) => [d.timestamp, i]));
+      const stepMs =
+        dataList.length >= 2
+          ? Math.max(1000, dataList[dataList.length - 1].timestamp - dataList[dataList.length - 2].timestamp)
+          : 60_000;
+
+      const resolveBarX = (barTime: number, barIdxHint?: number): number => {
+        const exactIdx = dataTsMap.get(barTime);
+        if (exactIdx !== undefined) return xAxis.convertToPixel(exactIdx);
+        if (typeof barIdxHint === "number" && Number.isFinite(barIdxHint) && extTs?.length) {
+          const dataIdx = barIdxHint + (dataList.length - extTs.length);
+          if (dataIdx >= 0 && dataIdx < dataList.length) {
+            return xAxis.convertToPixel(dataIdx);
+          }
+          if (dataIdx >= dataList.length) {
+            return xAxis.convertToPixel(dataList.length - 1) + (dataIdx - (dataList.length - 1)) * barStep;
+          }
+          return xAxis.convertToPixel(0) + dataIdx * barStep;
+        }
+        return (
+          xAxis.convertToPixel(dataList.length - 1) +
+          ((barTime - dataList[dataList.length - 1].timestamp) / stepMs) * barStep
+        );
+      };
+
       ctx.save();
-      for (let i = from; i <= to; i++) {
-        const bar = dataList[i];
-        const col = paintByTs.get(bar.timestamp);
-        if (!col) continue;
-        const x = xAxis.convertToPixel(i);
-        const yHi = yAxis.convertToPixel(bar.high);
-        const yLo = yAxis.convertToPixel(bar.low);
-        ctx.globalAlpha = 0.28;
-        ctx.fillStyle = col;
-        ctx.fillRect(x - w / 2, Math.min(yHi, yLo), w, Math.max(4, Math.abs(yLo - yHi)));
+      ctx.beginPath();
+      ctx.rect(bounding.left, bounding.top, bounding.width, bounding.height);
+      ctx.clip();
+
+      // 1. Paint bars highlight bands
+      if (ext?.paintBars?.length) {
+        const paintByTs = new Map<number, string>(ext.paintBars.map((p) => [p.time, p.color]));
+        const w = Math.max(2, Math.min(18, barStep * 0.7));
+        for (let i = from; i <= to; i++) {
+          const bar = dataList[i];
+          const col = paintByTs.get(bar.timestamp);
+          if (!col) continue;
+          const x = xAxis.convertToPixel(i);
+          const yHi = yAxis.convertToPixel(bar.high);
+          const yLo = yAxis.convertToPixel(bar.low);
+          ctx.globalAlpha = 0.28;
+          ctx.fillStyle = col;
+          ctx.fillRect(x - w / 2, Math.min(yHi, yLo), w, Math.max(4, Math.abs(yLo - yHi)));
+        }
+        ctx.globalAlpha = 1;
       }
+
+      // 2. Horizontal levels with labels
+      if (ext?.levels?.length) {
+        ctx.font = "10px monospace";
+        ctx.textBaseline = "bottom";
+        ctx.textAlign = "right";
+        for (const lv of ext.levels) {
+          if (!Number.isFinite(lv.value)) continue;
+          const y = yAxis.convertToPixel(lv.value);
+          if (y < bounding.top - 12 || y > bounding.top + bounding.height + 12) continue;
+          ctx.save();
+          ctx.strokeStyle = lv.color || "#64748b";
+          ctx.lineWidth = 1;
+          ctx.globalAlpha = 0.85;
+          ctx.setLineDash(lv.dashed ? [5, 4] : []);
+          ctx.beginPath();
+          ctx.moveTo(bounding.left, y);
+          ctx.lineTo(bounding.left + bounding.width, y);
+          ctx.stroke();
+          if (lv.name) {
+            ctx.setLineDash([]);
+            ctx.fillStyle = lv.color || "#94a3b8";
+            ctx.fillText(lv.name, bounding.left + bounding.width - 6, y - 3);
+          }
+          ctx.restore();
+        }
+      }
+
+      // 3. Draw all script series (line, columns, dots, area, steps, per-bar colors)
+      for (const s of ext?.series ?? []) {
+        const drawStyle = s.drawStyle ?? (s.style === "histogram" ? "columns" : "line");
+        const baseColor = s.color || "#7c3aed";
+        const lineW = Math.max(1, s.width || 2);
+        const pts: Array<{ x: number; y: number; val: number; color: string }> = [];
+
+        for (let i = from; i <= to; i++) {
+          const bar = dataList[i];
+          const srcIdx = resolveSeriesSourceIdx(
+            bar.timestamp,
+            i,
+            dataList.length,
+            s.values.length,
+            tsIndexMap
+          );
+          const v = srcIdx >= 0 && srcIdx < s.values.length ? s.values[srcIdx] : null;
+          if (v === null || v === undefined || !Number.isFinite(v)) {
+            if (pts.length > 0 && (drawStyle === "line" || drawStyle === "steps" || drawStyle === "area")) {
+              pts.push({ x: Number.NaN, y: Number.NaN, val: Number.NaN, color: baseColor });
+            }
+            continue;
+          }
+          const ptColor = (srcIdx >= 0 ? s.colors?.[srcIdx] : null) || baseColor;
+          pts.push({
+            x: xAxis.convertToPixel(i),
+            y: yAxis.convertToPixel(v),
+            val: v,
+            color: ptColor,
+          });
+        }
+
+        if (drawStyle === "columns") {
+          const zeroY = Math.max(
+            bounding.top,
+            Math.min(bounding.top + bounding.height, yAxis.convertToPixel(0))
+          );
+          const colW = Math.max(2, Math.min(18, barStep * 0.68));
+          for (const p of pts) {
+            if (!Number.isFinite(p.x)) continue;
+            ctx.fillStyle = p.color;
+            ctx.globalAlpha = 0.85;
+            const topY = Math.min(p.y, zeroY);
+            const barH = Math.max(1, Math.abs(zeroY - p.y));
+            ctx.fillRect(p.x - colW / 2, topY, colW, barH);
+          }
+          ctx.globalAlpha = 1;
+          continue;
+        }
+
+        if (drawStyle === "dots") {
+          const radius = Math.max(2, lineW + 0.5);
+          for (const p of pts) {
+            if (!Number.isFinite(p.x)) continue;
+            ctx.fillStyle = p.color;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          continue;
+        }
+
+        const isSteps = drawStyle === "steps";
+        if (drawStyle === "area") {
+          const baseY = Math.max(
+            bounding.top,
+            Math.min(bounding.top + bounding.height, yAxis.convertToPixel(0))
+          );
+          let seg: typeof pts = [];
+          const flushAreaSeg = () => {
+            if (seg.length < 2) {
+              seg = [];
+              return;
+            }
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(seg[0].x, baseY);
+            for (const p of seg) ctx.lineTo(p.x, p.y);
+            ctx.lineTo(seg[seg.length - 1].x, baseY);
+            ctx.closePath();
+            ctx.fillStyle = baseColor;
+            ctx.globalAlpha = 0.16;
+            ctx.fill();
+            ctx.restore();
+            seg = [];
+          };
+          for (const p of pts) {
+            if (!Number.isFinite(p.x)) flushAreaSeg();
+            else seg.push(p);
+          }
+          flushAreaSeg();
+        }
+
+        // Stroke line / area outline / steps
+        ctx.save();
+        ctx.lineWidth = lineW;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        applyDashPattern(ctx, s.style === "dashed" ? "dashed" : "solid");
+        const hasPerBarColors = Boolean(s.colors?.some((c) => Boolean(c)));
+        if (hasPerBarColors) {
+          for (let j = 1; j < pts.length; j++) {
+            const a = pts[j - 1];
+            const b = pts[j];
+            if (!Number.isFinite(a.x) || !Number.isFinite(b.x)) continue;
+            ctx.strokeStyle = b.color;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            if (isSteps) ctx.lineTo(b.x, a.y);
+            ctx.lineTo(b.x, b.y);
+            ctx.stroke();
+          }
+        } else {
+          ctx.strokeStyle = baseColor;
+          ctx.beginPath();
+          let drawing = false;
+          let prevPt: (typeof pts)[number] | null = null;
+          for (const p of pts) {
+            if (!Number.isFinite(p.x)) {
+              drawing = false;
+              prevPt = null;
+              continue;
+            }
+            if (!drawing) {
+              ctx.moveTo(p.x, p.y);
+              drawing = true;
+            } else {
+              if (isSteps && prevPt) ctx.lineTo(p.x, prevPt.y);
+              ctx.lineTo(p.x, p.y);
+            }
+            prevPt = p;
+          }
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 4. Via 0.5 Script Drawing Objects (line, box, label, vline, hline, circle)
+      const rightEdge = bounding.left + bounding.width;
+      const bottomEdge = bounding.top + bounding.height;
+      for (const obj of ext?.drawings ?? []) {
+        ctx.save();
+        ctx.strokeStyle = obj.color || "#3b82f6";
+        ctx.lineWidth = Math.max(1, obj.width || 1);
+        applyDashPattern(ctx, obj.style);
+
+        if (obj.type === "line") {
+          const x1 = resolveBarX(obj.t1, obj.x1);
+          const y1 = yAxis.convertToPixel(obj.y1);
+          const x2 = resolveBarX(obj.t2, obj.x2);
+          const y2 = yAxis.convertToPixel(obj.y2);
+          const [lx1, ly1, lx2, ly2] = extendLineToBounds(
+            x1,
+            y1,
+            x2,
+            y2,
+            bounding.left,
+            rightEdge,
+            obj.extend
+          );
+          ctx.beginPath();
+          ctx.moveTo(lx1, ly1);
+          ctx.lineTo(lx2, ly2);
+          ctx.stroke();
+        } else if (obj.type === "box") {
+          const px1 = resolveBarX(obj.t1, obj.x1);
+          const py1 = yAxis.convertToPixel(obj.y1);
+          const px2 = resolveBarX(obj.t2, obj.x2);
+          const py2 = yAxis.convertToPixel(obj.y2);
+          const bx = Math.min(px1, px2);
+          const by = Math.min(py1, py2);
+          const bw = Math.max(2, Math.abs(px2 - px1));
+          const bh = Math.max(2, Math.abs(py2 - py1));
+          if (obj.fill) {
+            ctx.fillStyle = obj.fill;
+            ctx.fillRect(bx, by, bw, bh);
+          }
+          ctx.strokeRect(bx, by, bw, bh);
+          if (obj.text) {
+            ctx.font = "11px sans-serif";
+            ctx.fillStyle = obj.textColor || obj.color || "#e5e7eb";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(obj.text, bx + bw / 2, by + bh / 2, Math.max(16, bw - 6));
+          }
+        } else if (obj.type === "vline") {
+          const vx = resolveBarX(obj.t1, obj.x1);
+          ctx.beginPath();
+          ctx.moveTo(vx, bounding.top);
+          ctx.lineTo(vx, bottomEdge);
+          ctx.stroke();
+          if (obj.text) {
+            ctx.font = "10px monospace";
+            ctx.fillStyle = obj.color || "#e5e7eb";
+            ctx.textAlign = "left";
+            ctx.textBaseline = "top";
+            ctx.fillText(obj.text, vx + 4, bounding.top + 4);
+          }
+        } else if (obj.type === "hline") {
+          const hy = yAxis.convertToPixel(obj.y1);
+          if (hy >= bounding.top - 12 && hy <= bottomEdge + 12) {
+            const startX = obj.extend === "right" ? Math.max(bounding.left, resolveBarX(obj.t1, obj.x1)) : bounding.left;
+            ctx.beginPath();
+            ctx.moveTo(startX, hy);
+            ctx.lineTo(rightEdge, hy);
+            ctx.stroke();
+            if (obj.text) {
+              ctx.font = "10px monospace";
+              ctx.fillStyle = obj.color || "#e5e7eb";
+              ctx.textAlign = "right";
+              ctx.textBaseline = "bottom";
+              ctx.fillText(obj.text, rightEdge - 6, hy - 3);
+            }
+          }
+        } else if (obj.type === "circle") {
+          const cx = resolveBarX(obj.t1, obj.x1);
+          const cy = yAxis.convertToPixel(obj.y1);
+          const edgeX = resolveBarX(obj.t2, obj.x2);
+          const edgeY = yAxis.convertToPixel(obj.y2);
+          const radius = Math.max(3, Math.hypot(edgeX - cx, edgeY - cy));
+          ctx.beginPath();
+          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+          if (obj.fill) {
+            ctx.fillStyle = obj.fill;
+            ctx.fill();
+          }
+          ctx.stroke();
+        } else if (obj.type === "label" && obj.text) {
+          const lx = resolveBarX(obj.t1, obj.x1);
+          const ly = yAxis.convertToPixel(obj.y1);
+          const fPx = fontPxForViaSize(obj.size);
+          ctx.font = `600 ${fPx}px sans-serif`;
+          const tw = ctx.measureText(obj.text).width;
+          const padX = 6;
+          const padY = 3;
+          const boxW = tw + padX * 2;
+          const boxH = fPx + padY * 2;
+          const offsetY = obj.where === "above" ? -boxH / 2 - 8 : obj.where === "below" ? boxH / 2 + 8 : 0;
+          const cy = ly + offsetY;
+          const transparentBg = !obj.color || obj.color === "#00000000";
+          if (!transparentBg) {
+            drawRoundedRectPath(ctx, lx - boxW / 2, cy - boxH / 2, boxW, boxH, 4);
+            ctx.fillStyle = obj.color;
+            ctx.fill();
+          }
+          ctx.fillStyle =
+            obj.textColor ||
+            (transparentBg ? (ext?.theme === "light" ? "#17161a" : "#e5e7eb") : "#ffffff");
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(obj.text, lx, cy);
+        }
+        ctx.restore();
+      }
+
       ctx.restore();
-      return false;
+      return true;
     },
   });
 

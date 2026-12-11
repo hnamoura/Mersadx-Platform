@@ -11,7 +11,42 @@ const RELEASES: Array<{
   titleEn: string;
   highlightsAr: string[];
   highlightsEn: string[];
-}> = [];
+}> = [
+  {
+    version: "v2.5",
+    date: "2026-12-11",
+    titleAr: "دعم عبر جميع المنصات بدون مفاتيح، مؤشرات الهيمنة الكاملة، وتوافق Via 0.5",
+    titleEn: "Keyless Multi-Exchange Crypto Feeds, Dominance Indices & Via 0.5 Runtime Parity",
+    highlightsAr: [
+      "توسيع البحث والرسوم البيانية لتشمل Binance Spot/Futures، MEXC Spot/Futures، Bybit، OKX، Gate.io، CoinGecko وGeckoTerminal مجاناً وبدون مفاتيح API.",
+      "إصلاح بحث واضافة مؤشرات الهيمنة والسيولة الرقمية (BTC.D, ETH.D, USDT.D, TOTAL, TOTAL2, TOTAL3, OTHERS, OTHERS.D) إلى قائمة المراقبة والمقارنة.",
+      "ترقية لغة MersadScript إلى التوافق الكامل مع Via 0.5: أوامر expert وtool التفاعلية بالنقاط، متغيرات keep و:=، لوحات HUD بـ 9 زوايا، الحسابات الفلكية للكواكب وتراجع عطارد.",
+      "دعم إشعارات الدفع الفورية Web Push والبريد الاختياري والتنبيهات المائلة للرسم.",
+    ],
+    highlightsEn: [
+      "Expanded zero-cost, zero-API-key crypto search and OHLCV waterfalls across Binance Spot/Futures, MEXC Spot/Futures, Bybit v5, OKX v5, Gate.io v4, CoinGecko, CoinPaprika, and GeckoTerminal.",
+      "Fixed Watchlist '+ Add', CompareBar, and Symbol Search for crypto global dominance/cap indices (BTC.D, ETH.D, USDT.D, TOTAL, TOTAL2, TOTAL3, OTHERS, OTHERS.D).",
+      "Upgraded TypeScript & Python MersadScript runtimes to full Via 0.5 parity: interactive chart-point tools, expert strategies with stop/target fills, keep/:=, 9-corner HUD panels, levels, drawings, and planetary astro.",
+      "End-to-end 8-pane workspace layout sync, custom script cloud persistence, sloped trendline alerts, and browser Web Push notifications.",
+    ],
+  },
+  {
+    version: "v2.4",
+    date: "2026-12-08",
+    titleAr: "مراقب التنبيهات السحابي 24/7، سجل المحللين الموثق، والاختبار الخلفي العميق",
+    titleEn: "24/7 Alert Worker, Verified Analyst Ledger & Deep Backtesting",
+    highlightsAr: [
+      "إطلاق محرك مراقبة التنبيهات على مدار الساعة مع Webhooks الآمنة وTelegram.",
+      "سجل التوقعات الموثق للمحللين بقياس نسب المخاطرة والعائد R:R.",
+      "دعم المحفظة الفورية ومكبر الشموع للأطر الدنيا أثناء الاختبار الخلفي.",
+    ],
+    highlightsEn: [
+      "24/7 cloud alert evaluation engine with SSRF-safe webhooks and Telegram delivery.",
+      "Verified Analyst Predictions Ledger with transparent Entry/Stop/Target tracking.",
+      "Multi-pane workspace splitting up to 4x2 (8 charts) and Bar Magnifier backtesting.",
+    ],
+  },
+];
 
 export default function ChangelogPage() {
   const { locale, tx } = useLocale();

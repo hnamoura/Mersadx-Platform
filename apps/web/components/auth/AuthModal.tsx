@@ -65,6 +65,11 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
       if (invParam && !inviteCode) {
         setInviteCode(invParam.trim());
         setMode("signup");
+        try {
+          localStorage.setItem("mersadx:pendingInviteCode", invParam.trim());
+        } catch {
+          // ignore
+        }
       }
     }
   }, [open, inviteCode]);
@@ -132,7 +137,20 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
         if (err) throw err;
 
         if (trimmedInvite && validatedInviteCount !== null && data.user) {
-          void supabase.rpc("redeem_invite_code", { p_code: trimmedInvite });
+          if (data.session) {
+            void supabase.rpc("redeem_invite_code", { p_code: trimmedInvite });
+            try {
+              localStorage.removeItem("mersadx:pendingInviteCode");
+            } catch {
+              // ignore
+            }
+          } else {
+            try {
+              localStorage.setItem("mersadx:pendingInviteCode", trimmedInvite);
+            } catch {
+              // ignore
+            }
+          }
         }
 
         if (data.user && data.session) {
@@ -171,6 +189,14 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     }
     setGoogleLoading(true);
     try {
+      const trimmedInvite = inviteCode.trim();
+      if (trimmedInvite) {
+        try {
+          localStorage.setItem("mersadx:pendingInviteCode", trimmedInvite);
+        } catch {
+          // ignore
+        }
+      }
       const { error: err } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {

@@ -16,6 +16,14 @@ from typing import Any, Dict, List, Optional, Tuple
 import httpx
 from fastapi import APIRouter, HTTPException, Query
 
+from crypto_providers import (
+    fetch_keyless_crypto_ohlcv,
+    fetch_keyless_crypto_quote,
+    search_keyless_crypto,
+    split_base_quote,
+    strip_tag_and_prefix,
+)
+
 router = APIRouter(prefix="/api/v1/market", tags=["market"])
 
 YAHOO_HOSTS = ("https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com")
@@ -29,7 +37,7 @@ _stale_global_payload: Optional[Dict[str, Any]] = None
 # ── Cache (in-memory, bounded) ──────────────────────────────────────────────
 INTRADAY_TTL = 60          # 60s for intraday intervals
 SLOW_TTL = 300             # 5m for daily / weekly / monthly
-MAX_CACHE_ENTRIES = 256    # hard cap to protect the 512 MB budget
+MAX_CACHE_ENTRIES = 512    # hard cap to protect the 512 MB budget
 
 # key -> (expires_at_monotonic, value)
 _cache: Dict[str, Tuple[float, Any]] = {}
@@ -140,6 +148,8 @@ CURATED: Dict[str, List[Tuple[str, str, str]]] = {
         ("TOTAL", "Crypto Total Market Cap ($B)", "إجمالي القيمة السوقية ($B)"),
         ("TOTAL2", "Crypto Cap Excl. BTC ($B)", "القيمة السوقية عدا بيتكوين ($B)"),
         ("TOTAL3", "Crypto Cap Excl. BTC & ETH ($B)", "القيمة السوقية عدا BTC وETH ($B)"),
+        ("OTHERS", "Crypto Cap Excl. Top 10 ($B)", "القيمة السوقية للعملات البديلة ($B)"),
+        ("OTHERS.D", "Others Dominance %", "هيمنة العملات الأخرى %"),
     ],
     "egx": [
         ("COMI.CA", "Commercial International Bank", "البنك التجاري الدولي"),
@@ -169,7 +179,7 @@ CURATED: Dict[str, List[Tuple[str, str, str]]] = {
     ],
 }
 
-VALID_ASSET_CLASSES = set(CURATED.keys())
+VALID_ASSET_CLASSES = set(CURATED.keys()) | {"crypto"}
 CRYPTO_INDEX_META: Dict[str, Tuple[str, str]] = {
     "BTC.D": ("Bitcoin Dominance %", "هيمنة البيتكوين %"),
     "ETH.D": ("Ethereum Dominance %", "هيمنة الإيثريوم %"),
@@ -177,7 +187,53 @@ CRYPTO_INDEX_META: Dict[str, Tuple[str, str]] = {
     "TOTAL": ("Crypto Total Market Cap ($B)", "إجمالي القيمة السوقية ($B)"),
     "TOTAL2": ("Crypto Cap Excl. BTC ($B)", "القيمة السوقية عدا بيتكوين ($B)"),
     "TOTAL3": ("Crypto Cap Excl. BTC & ETH ($B)", "القيمة السوقية عدا BTC وETH ($B)"),
+    "OTHERS": ("Crypto Cap Excl. Top 10 ($B)", "القيمة السوقية للعملات البديلة ($B)"),
+    "OTHERS.D": ("Others Dominance %", "هيمنة العملات الأخرى %"),
 }
+
+CRYPTO_INDEX_ALIASES: Dict[str, str] = {
+    "BTCD": "BTC.D",
+    "BTC.D": "BTC.D",
+    "ETHD": "ETH.D",
+    "ETH.D": "ETH.D",
+    "USDTD": "USDT.D",
+    "USDT.D": "USDT.D",
+    "TOTAL": "TOTAL",
+    "TOTAL1": "TOTAL",
+    "TOTAL2": "TOTAL2",
+    "TOTAL3": "TOTAL3",
+    "OTHERS": "OTHERS",
+    "OTHERSD": "OTHERS.D",
+    "OTHERS.D": "OTHERS.D",
+}
+
+
+def normalize_crypto_index(symbol: str) -> Optional[str]:
+    clean = (symbol or "").split("#", 1)[0].strip().upper()
+    if clean.startswith("CRYPTOCAP:"):
+        clean = clean[len("CRYPTOCAP:"):]
+    return CRYPTO_INDEX_ALIASES.get(clean)
+
+
+_CURATED_NON_CRYPTO_SET = {
+    sym
+    for cls_name, entries in CURATED.items()
+    if cls_name != "crypto"
+    for sym, _, _ in entries
+}
+
+
+def _looks_like_crypto_symbol(raw_symbol: str) -> bool:
+    pref_ex, body = strip_tag_and_prefix(raw_symbol)
+    if pref_ex is not None:
+        return True
+    upper = (body or "").strip().upper()
+    if not upper or upper in _CURATED_NON_CRYPTO_SET or normalize_crypto_index(upper):
+        return False
+    if upper.endswith((".CA", "=F", "=X")) or upper.startswith("^"):
+        return False
+    _, quote = split_base_quote(upper)
+    return bool(quote)
 
 # ── Interval planning ───────────────────────────────────────────────────────
 # target interval -> (yahoo interval, yahoo range, base interval seconds)
@@ -248,13 +304,14 @@ def _resample(candles: List[Dict[str, Any]], target_seconds: int) -> List[Dict[s
     return [buckets[k] for k in sorted(buckets.keys())]
 
 
-async def fetch_crypto_index_ohlcv(symbol: str, interval: str = "1d") -> Dict[str, Any]:
+async def fetch_crypto_index_ohlcv(symbol: str, interval: str = "1d", limit: int = 300) -> Dict[str, Any]:
     """Compute historical + spot-anchored crypto dominance and total market-cap candles."""
-    sym = symbol.strip().upper()
-    if sym not in CRYPTO_INDEX_META:
+    sym = normalize_crypto_index(symbol)
+    if not sym or sym not in CRYPTO_INDEX_META:
         raise HTTPException(status_code=404, detail=f"Unknown crypto index: {symbol}")
 
-    cache_key = f"crypto_idx:{sym}:{interval}"
+    limit_clamped = max(50, min(500, int(limit)))
+    cache_key = f"crypto_idx:{sym}:{interval}:{limit_clamped}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -266,7 +323,7 @@ async def fetch_crypto_index_ohlcv(symbol: str, interval: str = "1d") -> Dict[st
     async def _get_binance_bars(client: httpx.AsyncClient, pair: str) -> List[Dict[str, float]]:
         resp = await client.get(
             "https://data-api.binance.vision/api/v3/klines",
-            params={"symbol": pair, "interval": binance_tf, "limit": "200"},
+            params={"symbol": pair, "interval": binance_tf, "limit": str(limit_clamped)},
         )
         if resp.status_code != 200:
             return []
@@ -288,6 +345,7 @@ async def fetch_crypto_index_ohlcv(symbol: str, interval: str = "1d") -> Dict[st
         global_stats = {
             "btcDominance": 57.5,
             "ethDominance": 12.2,
+            "usdtDominance": 4.8,
             "totalMarketCapUsd": 3_100_000_000_000.0,
         }
 
@@ -308,7 +366,7 @@ async def fetch_crypto_index_ohlcv(symbol: str, interval: str = "1d") -> Dict[st
 
     btc_dom_now = max(1.0, min(95.0, float(global_stats.get("btcDominance") or 57.5)))
     eth_dom_now = max(1.0, min(60.0, float(global_stats.get("ethDominance") or 12.2)))
-    usdt_dom_now = 4.8
+    usdt_dom_now = max(0.5, min(40.0, float(global_stats.get("usdtDominance") or 4.8)))
     alt_dom_now = max(2.0, 100.0 - btc_dom_now - eth_dom_now - usdt_dom_now)
     total_cap_b = max(100.0, float(global_stats.get("totalMarketCapUsd") or 3.1e12) / 1e9)
 
@@ -334,6 +392,7 @@ async def fetch_crypto_index_ohlcv(symbol: str, interval: str = "1d") -> Dict[st
             e_cap = eth_now_cap * (e[k] / eth_ref)
             alt_ratio = 0.5 * (s[k] / sol_ref) + 0.5 * (nb[k] / bnb_ref)
             a_cap = alt_now_cap * alt_ratio
+            others_cap = max(1.0, 0.45 * a_cap)
             tot = max(1.0, b_cap + e_cap + a_cap + usdt_now_cap)
             if sym == "BTC.D":
                 return round((b_cap / tot) * 100.0, 2)
@@ -341,10 +400,14 @@ async def fetch_crypto_index_ohlcv(symbol: str, interval: str = "1d") -> Dict[st
                 return round((e_cap / tot) * 100.0, 2)
             if sym == "USDT.D":
                 return round((usdt_now_cap / tot) * 100.0, 2)
+            if sym == "OTHERS.D":
+                return round((others_cap / tot) * 100.0, 2)
             if sym == "TOTAL":
                 return round(tot, 2)
             if sym == "TOTAL2":
                 return round(max(1.0, tot - b_cap), 2)
+            if sym == "OTHERS":
+                return round(others_cap, 2)
             return round(max(1.0, tot - b_cap - e_cap), 2)
 
         vo = _calc_val("o")
@@ -472,9 +535,18 @@ async def _fetch_sanctioned_realtime_ohlcv(symbol: str, interval: str) -> Option
     return None
 
 
-async def fetch_ohlcv(symbol: str, interval: str) -> Dict[str, Any]:
-    if symbol.strip().upper() in CRYPTO_INDEX_META:
-        return await fetch_crypto_index_ohlcv(symbol.strip().upper(), interval)
+async def fetch_ohlcv(symbol: str, interval: str, asset_class: Optional[str] = None) -> Dict[str, Any]:
+    norm_idx = normalize_crypto_index(symbol)
+    if norm_idx:
+        return await fetch_crypto_index_ohlcv(norm_idx, interval)
+
+    if asset_class == "crypto" or (asset_class is None and _looks_like_crypto_symbol(symbol)):
+        crypto_payload = await fetch_keyless_crypto_ohlcv(symbol, interval, _cache_get, _cache_set)
+        if crypto_payload is not None:
+            return crypto_payload
+        if asset_class == "crypto":
+            raise HTTPException(status_code=404, detail=f"Crypto market data not found for {symbol}")
+
     y_interval, y_range, base_seconds = YAHOO_PLAN.get(interval, DEFAULT_PLAN)
     target_seconds = TARGET_SECONDS.get(interval, 3600)
 
@@ -546,10 +618,10 @@ async def fetch_ohlcv(symbol: str, interval: str) -> Dict[str, Any]:
 
 
 async def _fetch_quote(client: httpx.AsyncClient, symbol: str, name_en: str, name_ar: str) -> Optional[Dict[str, Any]]:
-    clean = symbol.strip().upper()
-    if clean in CRYPTO_INDEX_META:
+    norm_idx = normalize_crypto_index(symbol)
+    if norm_idx and norm_idx in CRYPTO_INDEX_META:
         try:
-            idx_data = await fetch_crypto_index_ohlcv(clean, "1d")
+            idx_data = await fetch_crypto_index_ohlcv(norm_idx, "1d")
             bars = idx_data.get("candles") or []
             if len(bars) >= 1:
                 last = bars[-1]
@@ -559,7 +631,7 @@ async def _fetch_quote(client: httpx.AsyncClient, symbol: str, name_en: str, nam
                 chg = price - prev_close
                 chg_pct = (chg / prev_close * 100.0) if prev_close else 0.0
                 return {
-                    "symbol": clean,
+                    "symbol": norm_idx,
                     "nameEn": name_en,
                     "nameAr": name_ar,
                     "price": price,
@@ -569,6 +641,7 @@ async def _fetch_quote(client: httpx.AsyncClient, symbol: str, name_en: str, nam
                     "low": float(last["low"]),
                     "volume": float(last["volume"]),
                     "delayed": False,
+                    "source": "crypto_indices",
                 }
         except Exception:
             return None
@@ -633,27 +706,183 @@ async def fetch_quotes(asset_class: str) -> Dict[str, Any]:
 # ── Routes ──────────────────────────────────────────────────────────────────
 @router.get("/crypto-indices")
 async def market_crypto_indices(
-    symbol: str = Query("BTC.D", description="BTC.D|ETH.D|USDT.D|TOTAL|TOTAL2|TOTAL3"),
+    symbol: str = Query("BTC.D", description="BTC.D|ETH.D|USDT.D|TOTAL|TOTAL2|TOTAL3|OTHERS|OTHERS.D"),
     interval: str = Query("1d"),
+    limit: int = Query(300, ge=50, le=500),
 ):
-    return await fetch_crypto_index_ohlcv(symbol, interval)
+    return await fetch_crypto_index_ohlcv(symbol, interval, limit=limit)
+
+
+@router.get("/crypto-indices/quotes")
+async def market_crypto_indices_quotes():
+    cache_key = "crypto_indices_quotes"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}) as client:
+        quotes = await asyncio.gather(
+            *[
+                _fetch_quote(client, sym, meta[0], meta[1])
+                for sym, meta in CRYPTO_INDEX_META.items()
+            ]
+        )
+    valid = [q for q in quotes if q is not None]
+    payload = {"asset_class": "indices", "delayed": False, "quotes": valid}
+    _cache_set(cache_key, payload, INTRADAY_TTL)
+    return payload
 
 
 @router.get("/ohlcv")
 async def market_ohlcv(
-    symbol: str = Query(..., description="Yahoo Finance symbol, e.g. AAPL or EURUSD=X"),
-    interval: str = Query("1h", description="1m|3m|5m|15m|30m|1h|2h|4h|6h|8h|12h|1d|3d|1w|1M"),
-    asset_class: str = Query(..., description="forex|us|metals|indices|egx"),
+    symbol: str = Query(..., description="Symbol, e.g. AAPL, EURUSD=X, BTC.D, MEXC:KASUSDT, BYBIT:HYPEUSDT"),
+    interval: str = Query("1h", description="1m|3m|5m|15m|30m|1h|2h|4h|6h|8h|12h|1d|3d|1w|1M|1Y"),
+    asset_class: str = Query(..., description="crypto|forex|us|metals|indices|egx"),
 ):
     if asset_class not in VALID_ASSET_CLASSES:
         raise HTTPException(
             status_code=400,
-            detail="asset_class must be one of forex|us|metals|indices|egx",
+            detail="asset_class must be one of crypto|forex|us|metals|indices|egx",
         )
-    if interval not in TARGET_SECONDS:
+    if interval not in TARGET_SECONDS and not (
+        asset_class == "crypto" and interval in ("5s", "10s", "15s", "30s")
+    ):
         raise HTTPException(status_code=400, detail="Unsupported interval")
-    payload = await fetch_ohlcv(symbol.strip(), interval)
-    payload["asset_class"] = asset_class
+    payload = await fetch_ohlcv(symbol.strip(), interval, asset_class=asset_class)
+    if not payload.get("asset_class"):
+        payload["asset_class"] = asset_class
+    return payload
+
+
+@router.get("/search")
+async def market_search(
+    q: str = Query("", description="Search coin, ticker, or index (e.g. BTC.D, KAS, HYPE, AAPL)"),
+    kind: str = Query("all", description="all|crypto|traditional"),
+    limit: int = Query(24, ge=1, le=50),
+):
+    query = q.strip()
+    if kind not in ("all", "crypto", "traditional"):
+        raise HTTPException(status_code=400, detail="kind must be all|crypto|traditional")
+    cache_key = f"search:{kind}:{limit}:{query.lower()}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    q_lower = query.lower()
+    q_upper = query.upper()
+    results: List[Dict[str, Any]] = []
+    seen = set()
+
+    # 1) Crypto global indices (always prioritized when matching dominance/total queries)
+    if kind != "traditional":
+        norm_exact = normalize_crypto_index(query) if query else None
+        for sym, (n_en, n_ar) in CRYPTO_INDEX_META.items():
+            alias_hits = [k for k, v in CRYPTO_INDEX_ALIASES.items() if v == sym]
+            matches = (
+                not q_lower
+                or norm_exact == sym
+                or q_lower in sym.lower()
+                or q_lower in n_en.lower()
+                or any(q_upper in a for a in alias_hits)
+                or q_lower in ("dom", "dominance", "total", "crypto", "cap", "cap%", "هيمنة")
+            )
+            if matches:
+                seen.add(sym)
+                results.append({
+                    "symbol": sym,
+                    "displaySymbol": sym,
+                    "nameEn": n_en,
+                    "nameAr": n_ar,
+                    "assetClass": "indices",
+                    "exchange": "INDEX",
+                    "source": "crypto_indices",
+                    "delayed": False,
+                    "price": None,
+                    "changePercent": None,
+                })
+
+    # 2) Curated traditional symbols
+    if kind != "crypto":
+        for cls_name, rows in CURATED.items():
+            for sym, n_en, n_ar in rows:
+                if sym in seen:
+                    continue
+                if not q_lower or q_lower in sym.lower() or q_lower in n_en.lower() or q_lower in n_ar:
+                    is_idx = sym in CRYPTO_INDEX_META
+                    seen.add(sym)
+                    results.append({
+                        "symbol": sym,
+                        "displaySymbol": sym,
+                        "nameEn": n_en,
+                        "nameAr": n_ar,
+                        "assetClass": cls_name,
+                        "exchange": "INDEX" if is_idx else "YAHOO",
+                        "source": "crypto_indices" if is_idx else "curated",
+                        "delayed": not is_idx,
+                        "price": None,
+                        "changePercent": None,
+                    })
+
+    # 3) Live keyless crypto search (Binance, MEXC Spot/Futures, Bybit, OKX, Gate, CoinGecko, GeckoTerminal)
+    #    & Yahoo Finance traditional search in parallel
+    async def _search_yahoo() -> List[Dict[str, Any]]:
+        if kind == "crypto" or len(query) < 2:
+            return []
+        try:
+            async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": USER_AGENT}) as client:
+                data = await _yahoo_get(
+                    client,
+                    "/v1/finance/search",
+                    {"q": query, "quotesCount": "10", "newsCount": "0"},
+                )
+            out: List[Dict[str, Any]] = []
+            for item in (data.get("quotes") or []):
+                sym = str(item.get("symbol") or "").upper()
+                if not sym or sym in seen:
+                    continue
+                qtype = str(item.get("quoteType") or "").upper()
+                if qtype == "CRYPTOCURRENCY":
+                    continue
+                cls = (
+                    "egx" if sym.endswith(".CA")
+                    else "indices" if sym.startswith("^")
+                    else "forex" if sym.endswith("=X")
+                    else "metals" if sym.endswith("=F")
+                    else "us"
+                )
+                name = str(item.get("shortname") or item.get("longname") or sym)
+                out.append({
+                    "symbol": sym,
+                    "displaySymbol": sym,
+                    "nameEn": name,
+                    "nameAr": name,
+                    "assetClass": cls,
+                    "exchange": str(item.get("exchDisp") or "YAHOO"),
+                    "source": "yahoo_search",
+                    "delayed": True,
+                    "price": None,
+                    "changePercent": None,
+                })
+            return out
+        except Exception:
+            return []
+
+    if query:
+        crypto_task = (
+            search_keyless_crypto(query, limit, _cache_get, _cache_set)
+            if kind in ("all", "crypto")
+            else asyncio.sleep(0, result=[])
+        )
+        yahoo_task = _search_yahoo()
+        crypto_hits, yahoo_hits = await asyncio.gather(crypto_task, yahoo_task)
+        for row in [*(crypto_hits or []), *(yahoo_hits or [])]:
+            sym_key = str(row["symbol"]).upper()
+            if sym_key in seen:
+                continue
+            seen.add(sym_key)
+            results.append(row)
+
+    payload = {"query": query, "results": results[:limit]}
+    _cache_set(cache_key, payload, 45.0)
     return payload
 
 
@@ -661,7 +890,7 @@ async def market_ohlcv(
 async def market_quotes(
     asset_class: str = Query(..., description="forex|us|metals|indices|egx"),
 ):
-    if asset_class not in VALID_ASSET_CLASSES:
+    if asset_class not in CURATED:
         raise HTTPException(
             status_code=400,
             detail="asset_class must be one of forex|us|metals|indices|egx",
@@ -690,9 +919,11 @@ async def fetch_global_crypto() -> Dict[str, Any]:
             raw = data.get("data") or {}
             pct_map = raw.get("market_cap_percentage") or {}
             cap_map = raw.get("total_market_cap") or {}
+            usdt_dom = float(pct_map.get("usdt") or 0.0)
             payload = {
                 "btcDominance": round(float(pct_map.get("btc") or 0.0), 2),
                 "ethDominance": round(float(pct_map.get("eth") or 0.0), 2),
+                "usdtDominance": round(usdt_dom, 2) if usdt_dom > 0 else 4.8,
                 "totalMarketCapUsd": float(cap_map.get("usd") or 0.0),
                 "marketCapChange24h": round(float(raw.get("market_cap_change_percentage_24h_usd") or 0.0), 2),
                 "activeCryptos": int(raw.get("active_cryptocurrencies") or 0),
@@ -705,10 +936,20 @@ async def fetch_global_crypto() -> Dict[str, Any]:
             try:
                 cp = await _fetch_json_url(client, "https://api.coinpaprika.com/v1/global")
                 if isinstance(cp, dict) and cp.get("market_cap_usd"):
+                    total_usd = float(cp.get("market_cap_usd") or 0.0)
+                    usdt_dom = 4.8
+                    try:
+                        tether = await _fetch_json_url(client, "https://api.coinpaprika.com/v1/tickers/usdt-tether")
+                        usdt_cap = float((((tether or {}).get("quotes") or {}).get("USD") or {}).get("market_cap") or 0.0)
+                        if usdt_cap > 0 and total_usd > 0:
+                            usdt_dom = round((usdt_cap / total_usd) * 100.0, 2)
+                    except Exception:
+                        pass
                     payload = {
                         "btcDominance": round(float(cp.get("bitcoin_dominance_percentage") or 0.0), 2),
                         "ethDominance": round(float(cp.get("ethereum_dominance_percentage") or 0.0), 2),
-                        "totalMarketCapUsd": float(cp.get("market_cap_usd") or 0.0),
+                        "usdtDominance": usdt_dom,
+                        "totalMarketCapUsd": total_usd,
                         "marketCapChange24h": round(float(cp.get("market_cap_change_24h") or 0.0), 2),
                         "activeCryptos": int(cp.get("cryptocurrencies_number") or 0),
                     }
@@ -726,11 +967,13 @@ async def fetch_global_crypto() -> Dict[str, Any]:
 
 
 def _to_yahoo_news_tickers(query: str) -> str:
-    clean = (query or "").strip().upper().split()[0] if (query or "").strip() else ""
+    _, body = strip_tag_and_prefix(query)
+    clean = body.strip().upper().split()[0] if body.strip() else ""
     if not clean or clean == "CRYPTO":
         return "BTC-USD,ETH-USD,EURUSD=X,GC=F,^GSPC"
-    if clean.endswith("USDT") and len(clean) > 4:
-        return f"{clean[:-4]}-USD,BTC-USD"
+    base, quote = split_base_quote(clean)
+    if quote and base:
+        return f"{base}-USD,BTC-USD"
     if clean in ("BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE"):
         return f"{clean}-USD,BTC-USD"
     return clean
@@ -946,19 +1189,36 @@ async def market_fundamentals(
 
 @router.get("/quote-one")
 async def market_quote_single(
-    symbol: str = Query(..., description="Any Yahoo Finance ticker, e.g. AAPL, MS, EURUSD=X"),
+    symbol: str = Query(..., description="Any ticker, e.g. AAPL, BTC.D, MEXC:KASUSDT, BYBIT:HYPEUSDT, EURUSD=X"),
+    asset_class: Optional[str] = Query(None),
 ):
-    clean = symbol.strip().upper()
-    if not clean or len(clean) > 20:
+    raw_clean = symbol.split("#", 1)[0].strip()
+    if not raw_clean or len(raw_clean) > 96:
         raise HTTPException(status_code=400, detail="Invalid symbol")
-    cache_key = f"quote_one:{clean}"
+    norm_idx = normalize_crypto_index(raw_clean)
+    cache_key = f"quote_one:{asset_class or 'auto'}:{norm_idx or raw_clean}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
-    async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
-        q = await _fetch_quote(client, clean, clean, clean)
+
+    q: Optional[Dict[str, Any]] = None
+    if norm_idx:
+        meta = CRYPTO_INDEX_META[norm_idx]
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+            q = await _fetch_quote(client, norm_idx, meta[0], meta[1])
+    elif asset_class == "crypto" or _looks_like_crypto_symbol(raw_clean):
+        q = await fetch_keyless_crypto_quote(raw_clean, _cache_get, _cache_set)
+
     if not q:
-        raise HTTPException(status_code=404, detail=f"Quote not found for {clean}")
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+            q = await _fetch_quote(client, raw_clean.upper(), raw_clean.upper(), raw_clean.upper())
+
+    if not q and not (raw_clean.upper() in _CURATED_NON_CRYPTO_SET):
+        # Fallback to keyless crypto quote for bare emerging coin tickers (e.g. KAS, HYPE, PI)
+        q = await fetch_keyless_crypto_quote(raw_clean, _cache_get, _cache_set)
+
+    if not q:
+        raise HTTPException(status_code=404, detail=f"Quote not found for {raw_clean}")
     _cache_set(cache_key, q, INTRADAY_TTL)
     return q
 

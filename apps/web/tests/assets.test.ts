@@ -6,6 +6,7 @@ import {
   isCryptoSymbol,
   getCuratedAssets,
   CURATED_ASSETS,
+  CRYPTO_INDEX_ASSETS,
   getCryptoSector,
   SECTOR_SYMBOLS,
   formatAssetPrice,
@@ -15,6 +16,11 @@ import {
   getAssetDisplayName,
   fetch24hTicker,
   isCryptoGlobalIndexSymbol,
+  normalizeCryptoIndexSymbol,
+  parseSymbolDescriptor,
+  isSupportedBinanceQuote,
+  filterSupportedBinanceTickers,
+  splitBinanceSymbol,
 } from "@mersadx/shared";
 
 describe("asset directory", () => {
@@ -129,11 +135,54 @@ describe("asset directory", () => {
     }
   });
 
-  it("recognizes BTC.D, ETH.D, USDT.D, TOTAL, TOTAL2, TOTAL3 as crypto global indices", () => {
-    for (const sym of ["BTC.D", "ETH.D", "USDT.D", "TOTAL", "TOTAL2", "TOTAL3"]) {
+  it("recognizes BTC.D, ETH.D, USDT.D, TOTAL, TOTAL2, TOTAL3, OTHERS, OTHERS.D as live crypto global indices", () => {
+    expect(CRYPTO_INDEX_ASSETS.length).toBeGreaterThanOrEqual(8);
+    for (const sym of ["BTC.D", "ETH.D", "USDT.D", "TOTAL", "TOTAL2", "TOTAL3", "OTHERS", "OTHERS.D"]) {
       expect(isCryptoGlobalIndexSymbol(sym)).toBe(true);
       expect(detectAssetClass(sym)).toBe("indices");
+      expect(isDelayedSymbol(sym)).toBe(false);
     }
+    expect(normalizeCryptoIndexSymbol("btcd")).toBe("BTC.D");
+    expect(normalizeCryptoIndexSymbol("CRYPTOCAP:TOTAL2")).toBe("TOTAL2");
     expect(isCryptoGlobalIndexSymbol("AAPL")).toBe(false);
+  });
+
+  it("parses multi-quote pairs, exchange prefixes, and workspace tags accurately", () => {
+    expect(isCryptoSymbol("PEPEUSDC")).toBe(true);
+    expect(isCryptoSymbol("ETHFDUSD")).toBe(true);
+    expect(isCryptoSymbol("MEXC:KASUSDT")).toBe(true);
+    expect(isCryptoSymbol("BYBIT:HYPEUSDT")).toBe(true);
+    expect(isCryptoSymbol("OKX:PI-USDT")).toBe(true);
+    expect(isCryptoSymbol("CG:kaspa")).toBe(true);
+    expect(isCryptoSymbol("KAS")).toBe(true);
+    expect(isDelayedSymbol("MEXC:KASUSDT")).toBe(false);
+
+    const mexc = parseSymbolDescriptor("MEXC:KASUSDT#scalp");
+    expect(mexc.exchange).toBe("MEXC");
+    expect(mexc.symbolWithoutPrefix).toBe("KASUSDT");
+    expect(mexc.base).toBe("KAS");
+    expect(mexc.quote).toBe("USDT");
+    expect(mexc.tag).toBe("scalp");
+    expect(mexc.sourceKind).toBe("crypto_proxy");
+
+    const usdc = parseSymbolDescriptor("PEPEUSDC");
+    expect(usdc.base).toBe("PEPE");
+    expect(usdc.quote).toBe("USDC");
+    expect(usdc.sourceKind).toBe("binance_spot");
+
+    const btcD = parseSymbolDescriptor("BTC.D#macro");
+    expect(btcD.isCryptoIndex).toBe(true);
+    expect(btcD.delayed).toBe(false);
+    expect(btcD.sourceKind).toBe("crypto_index");
+
+    expect(isSupportedBinanceQuote("BTCUSDC")).toBe(true);
+    expect(isSupportedBinanceQuote("ETHFDUSD")).toBe(true);
+    expect(isSupportedBinanceQuote("SOLBTC")).toBe(true);
+    expect(splitBinanceSymbol("SOLBTC")).toEqual({ base: "SOL", quote: "BTC" });
+    expect(
+      filterSupportedBinanceTickers([{ symbol: "BTCUSDT" }, { symbol: "SOLUSDC" }, { symbol: "BTCDAI" }]).map(
+        (t) => t.symbol
+      )
+    ).toEqual(["BTCUSDT", "SOLUSDC"]);
   });
 });

@@ -1,16 +1,20 @@
 "use client";
 
 import * as React from "react";
-import { X, Search, Star, Check, Terminal } from "lucide-react";
+import { X, Search, Star, Check, Terminal, Plus, Loader2 } from "lucide-react";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
+import { fetchMarketSearch, type MarketSearchResult } from "@/lib/market-data";
 import {
   ASSET_CLASSES,
+  CRYPTO_INDEX_ASSETS,
   getCuratedAssets,
   formatAssetPrice,
   formatSignedPercent,
   getAssetBadgeInfo,
+  parseSymbolDescriptor,
+  isWatchlistSectionEntry,
   type AssetClass,
 } from "@mersadx/shared";
 
@@ -21,6 +25,21 @@ interface PaletteCommand {
   hint: string;
   keywords: string;
   run: () => void;
+}
+
+type SearchTab = "all" | AssetClass;
+
+interface DisplayRow {
+  symbol: string;
+  displaySymbol?: string;
+  nameEn: string;
+  nameAr: string;
+  aliases?: string[];
+  price?: number;
+  pct?: number;
+  exchange?: string;
+  delayed?: boolean;
+  isIndex?: boolean;
 }
 
 export const SymbolSearchModal: React.FC = () => {
@@ -50,23 +69,66 @@ export const SymbolSearchModal: React.FC = () => {
     setScriptEditorOpen,
   } = useChartStore();
   const { locale, tx } = useLocale();
-  const { tickers } = useBinanceTickers();
-  const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
+  const { allTickers } = useBinanceTickers();
+  const [activeTab, setActiveTab] = React.useState<SearchTab>("all");
   const [query, setQuery] = React.useState("");
   const [commandIdx, setCommandIdx] = React.useState(0);
+  const [remoteResults, setRemoteResults] = React.useState<MarketSearchResult[]>([]);
+  const [remoteLoading, setRemoteLoading] = React.useState(false);
 
   React.useEffect(() => {
     if (!symbolSearchOpen) {
       setQuery("");
+      setRemoteResults([]);
       if (symbolSearchPrefill) setSymbolSearchPrefill("");
     } else if (symbolSearchPrefill) {
       setQuery(symbolSearchPrefill);
     }
   }, [symbolSearchOpen, symbolSearchPrefill, setSymbolSearchPrefill]);
 
+  const isCommandMode = query.trim().startsWith(">");
+
+  React.useEffect(() => {
+    if (!symbolSearchOpen || isCommandMode) {
+      setRemoteResults([]);
+      setRemoteLoading(false);
+      return;
+    }
+    const cleanQ = query.trim();
+    if (!cleanQ) {
+      setRemoteResults([]);
+      setRemoteLoading(false);
+      return;
+    }
+    const ctrl = new AbortController();
+    setRemoteLoading(true);
+    const kind =
+      activeTab === "crypto"
+        ? "crypto"
+        : activeTab === "all"
+          ? "all"
+          : "traditional";
+    const timer = setTimeout(() => {
+      void fetchMarketSearch(cleanQ, kind, 24, ctrl.signal)
+        .then((rows) => {
+          if (!ctrl.signal.aborted) {
+            setRemoteResults(rows);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (!ctrl.signal.aborted) setRemoteLoading(false);
+        });
+    }, 210);
+    return () => {
+      ctrl.abort();
+      clearTimeout(timer);
+    };
+  }, [symbolSearchOpen, query, activeTab, isCommandMode]);
+
   const tickerMap = React.useMemo(() => {
     const m = new Map<string, { price: number; pct: number; quoteVol: number }>();
-    for (const t of tickers) {
+    for (const t of allTickers) {
       m.set(t.symbol, {
         price: t.lastPrice,
         pct: t.priceChangePercent,
@@ -74,10 +136,9 @@ export const SymbolSearchModal: React.FC = () => {
       });
     }
     return m;
-  }, [tickers]);
+  }, [allTickers]);
 
-  const items = React.useMemo(() => {
-    const curated = getCuratedAssets(activeClass);
+  const items = React.useMemo<DisplayRow[]>(() => {
     const q = query.trim().toLowerCase();
     const qRaw = query.trim();
 
@@ -96,74 +157,147 @@ export const SymbolSearchModal: React.FC = () => {
       );
     };
 
-    if (activeClass === "crypto") {
-      const curatedMap = new Map(curated.map((c) => [c.symbol, c]));
-      const list = tickers.length
-        ? [...tickers]
-            .sort((a, b) => b.quoteVolume - a.quoteVolume)
-            .map((t) => {
-              const c = curatedMap.get(t.symbol);
-              return {
-                symbol: t.symbol,
-                nameEn: c?.nameEn ?? t.symbol.replace(/USDT$/, " / USDT"),
-                nameAr: c?.nameAr ?? t.symbol.replace(/USDT$/, ""),
-                aliases: c?.aliases,
-                price: t.lastPrice,
-                pct: t.priceChangePercent,
-              };
-            })
-        : curated.map((c) => ({
-            symbol: c.symbol,
-            nameEn: c.nameEn,
-            nameAr: c.nameAr,
-            aliases: c.aliases,
-            price: undefined as number | undefined,
-            pct: undefined as number | undefined,
-          }));
+    const indexRows: DisplayRow[] = CRYPTO_INDEX_ASSETS.map((c) => ({
+      symbol: c.symbol,
+      nameEn: c.nameEn,
+      nameAr: c.nameAr,
+      aliases: c.aliases,
+      exchange: "INDEX",
+      delayed: false,
+      isIndex: true,
+    }));
 
-      const filtered = q ? list.filter(matchesAsset) : list;
-      if (filtered.length > 0 || !q) return filtered.slice(0, 80);
+    const cryptoCurated = getCuratedAssets("crypto");
+    const curatedCryptoMap = new Map(cryptoCurated.map((c) => [c.symbol, c]));
+    const binanceRows: DisplayRow[] = allTickers.length
+      ? [...allTickers]
+          .sort((a, b) => b.quoteVolume - a.quoteVolume)
+          .map((t) => {
+            const c = curatedCryptoMap.get(t.symbol);
+            const desc = parseSymbolDescriptor(t.symbol);
+            return {
+              symbol: t.symbol,
+              displaySymbol: desc.quote ? `${desc.base}/${desc.quote}` : t.symbol,
+              nameEn: c?.nameEn ?? (desc.quote ? `${desc.base} / ${desc.quote}` : t.symbol),
+              nameAr: c?.nameAr ?? desc.base,
+              aliases: c?.aliases,
+              price: t.lastPrice,
+              pct: t.priceChangePercent,
+              exchange: "BINANCE",
+              delayed: false,
+            };
+          })
+      : cryptoCurated.map((c) => ({
+          symbol: c.symbol,
+          nameEn: c.nameEn,
+          nameAr: c.nameAr,
+          aliases: c.aliases,
+          exchange: "BINANCE",
+          delayed: false,
+        }));
 
-      // Cross-market fallback so aliases like "US100", "gold", or "cib" match from any tab
-      return ASSET_CLASSES.flatMap((cls) =>
-        getCuratedAssets(cls.value)
-          .filter(matchesAsset)
-          .map((c) => ({
-            symbol: c.symbol,
-            nameEn: c.nameEn,
-            nameAr: c.nameAr,
-            aliases: c.aliases,
-            price: undefined as number | undefined,
-            pct: undefined as number | undefined,
-          }))
-      ).slice(0, 40);
-    }
-
-    const filtered = q ? curated.filter(matchesAsset) : curated;
-    if (filtered.length > 0 || !q) {
-      return filtered.map((c) => ({
-        symbol: c.symbol,
-        nameEn: c.nameEn,
-        nameAr: c.nameAr,
-        aliases: c.aliases,
-        price: undefined as number | undefined,
-        pct: undefined as number | undefined,
-      }));
-    }
-
-    return ASSET_CLASSES.flatMap((cls) =>
+    const traditionalCuratedRows: DisplayRow[] = ASSET_CLASSES.filter((c) => c.value !== "crypto").flatMap((cls) =>
       getCuratedAssets(cls.value)
-        .filter(matchesAsset)
+        .filter((a) => !CRYPTO_INDEX_ASSETS.some((ci) => ci.symbol === a.symbol))
         .map((c) => ({
           symbol: c.symbol,
           nameEn: c.nameEn,
           nameAr: c.nameAr,
           aliases: c.aliases,
-          price: undefined as number | undefined,
-          pct: undefined as number | undefined,
+          exchange: "YAHOO",
+          delayed: true,
         }))
-    ).slice(0, 40);
-  }, [activeClass, query, tickers]);
+    );
+
+    const out: DisplayRow[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (row: DisplayRow) => {
+      const k = row.symbol.toUpperCase();
+      if (seen.has(k)) return;
+      seen.add(k);
+      out.push(row);
+    };
+
+    if (activeTab === "all") {
+      // Prioritize crypto dominance/index symbols on exact or dominance queries
+      const matchedIndices = indexRows.filter(matchesAsset);
+      if (q) {
+        for (const r of matchedIndices) pushUnique(r);
+      } else {
+        for (const r of matchedIndices.slice(0, 4)) pushUnique(r);
+      }
+      for (const r of binanceRows.filter(matchesAsset).slice(0, 45)) pushUnique(r);
+      for (const r of traditionalCuratedRows.filter(matchesAsset).slice(0, 25)) pushUnique(r);
+    } else if (activeTab === "crypto") {
+      // Include matching dominance/cap indices right alongside coins so BTC -> BTC.D, USDT -> USDT.D
+      if (q) {
+        for (const r of indexRows.filter(matchesAsset)) pushUnique(r);
+      }
+      for (const r of binanceRows.filter(matchesAsset).slice(0, 60)) pushUnique(r);
+      if (q && out.length === 0) {
+        for (const r of traditionalCuratedRows.filter(matchesAsset).slice(0, 25)) pushUnique(r);
+      }
+    } else {
+      const curated = getCuratedAssets(activeTab);
+      const tabRows: DisplayRow[] = curated.map((c) => {
+        const desc = parseSymbolDescriptor(c.symbol);
+        return {
+          symbol: c.symbol,
+          nameEn: c.nameEn,
+          nameAr: c.nameAr,
+          aliases: c.aliases,
+          exchange: desc.isCryptoIndex ? "INDEX" : "YAHOO",
+          delayed: desc.delayed,
+          isIndex: desc.isCryptoIndex,
+        };
+      });
+      const filtered = q ? tabRows.filter(matchesAsset) : tabRows;
+      for (const r of filtered) pushUnique(r);
+      if (q && filtered.length === 0) {
+        for (const r of [...indexRows, ...binanceRows, ...traditionalCuratedRows].filter(matchesAsset).slice(0, 25)) {
+          pushUnique(r);
+        }
+      }
+    }
+
+    // Merge async multi-exchange / CoinGecko / GeckoTerminal / Yahoo results
+    for (const r of remoteResults) {
+      if (activeTab !== "all" && activeTab !== "crypto" && r.assetClass !== activeTab) continue;
+      if (activeTab === "crypto" && r.assetClass !== "crypto" && !parseSymbolDescriptor(r.symbol).isCryptoIndex) {
+        continue;
+      }
+      pushUnique({
+        symbol: r.symbol,
+        displaySymbol: r.displaySymbol,
+        nameEn: r.nameEn,
+        nameAr: r.nameAr,
+        price: typeof r.price === "number" ? r.price : undefined,
+        pct: typeof r.changePercent === "number" ? r.changePercent : undefined,
+        exchange: r.exchange,
+        delayed: r.delayed,
+        isIndex: parseSymbolDescriptor(r.symbol).isCryptoIndex,
+      });
+    }
+
+    return out.slice(0, 80);
+  }, [activeTab, query, allTickers, remoteResults]);
+
+  const freeEntryCandidate = React.useMemo(() => {
+    if (isCommandMode) return null;
+    const raw = query.trim();
+    if (!raw || isWatchlistSectionEntry(raw)) return null;
+    const desc = parseSymbolDescriptor(raw);
+    if (!desc.canonical) return null;
+    const alreadyExact = items.some((i) => i.symbol.toUpperCase() === desc.canonical.toUpperCase());
+    return {
+      symbol: desc.canonical,
+      alreadyListed: alreadyExact,
+      exchangeLabel: desc.isCryptoIndex
+        ? "INDEX"
+        : desc.exchange || (desc.assetClass === "crypto" ? "CRYPTO" : desc.assetClass.toUpperCase()),
+      delayed: desc.delayed,
+    };
+  }, [isCommandMode, query, items]);
 
   const commands = React.useMemo<PaletteCommand[]>(
     () => [
@@ -201,7 +335,6 @@ export const SymbolSearchModal: React.FC = () => {
     ]
   );
 
-  const isCommandMode = query.trim().startsWith(">");
   const filteredCommands = React.useMemo(() => {
     const raw = query.trim().replace(/^>\s*/, "").toLowerCase();
     if (!raw) return isCommandMode ? commands : [];
@@ -215,7 +348,7 @@ export const SymbolSearchModal: React.FC = () => {
 
   React.useEffect(() => {
     setCommandIdx(0);
-  }, [query, activeClass]);
+  }, [query, activeTab]);
 
   if (!symbolSearchOpen) return null;
 
@@ -227,6 +360,16 @@ export const SymbolSearchModal: React.FC = () => {
   const runCommand = (cmd: PaletteCommand) => {
     cmd.run();
     setSymbolSearchOpen(false);
+  };
+
+  const sourceBadgeText = (row: DisplayRow) => {
+    if (row.isIndex || parseSymbolDescriptor(row.symbol).isCryptoIndex) {
+      return tx("مؤشر مباشر", "Crypto Index");
+    }
+    if (row.delayed) return tx("متأخر", "Delayed");
+    const ex = row.exchange?.toUpperCase();
+    if (ex && ex !== "YAHOO") return ex;
+    return "Live";
   };
 
   return (
@@ -250,7 +393,10 @@ export const SymbolSearchModal: React.FC = () => {
           <input
             autoFocus
             className="flex-1 bg-transparent text-sm text-text outline-none placeholder:text-muted"
-            placeholder={tx("ابحث عن رمز، أو اكتب > للأوامر السريعة…", "Search symbol or type > for commands…")}
+            placeholder={tx(
+              "ابحث عن رمز (BTC.D, TOTAL, MEXC:KASUSDT) أو > للأوامر…",
+              "Search symbol (BTC.D, TOTAL, KAS, MEXC:KASUSDT) or > for commands…"
+            )}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -273,12 +419,15 @@ export const SymbolSearchModal: React.FC = () => {
                   runCommand(filteredCommands[commandIdx]);
                 } else if (items.length > 0) {
                   select(items[0].symbol);
+                } else if (freeEntryCandidate) {
+                  select(freeEntryCandidate.symbol);
                 } else if (filteredCommands[0]) {
                   runCommand(filteredCommands[0]);
                 }
               }
             }}
           />
+          {remoteLoading && <Loader2 className="w-3.5 h-3.5 text-accent animate-spin shrink-0" />}
           <button
             type="button"
             onClick={() => setQuery(isCommandMode ? "" : "> ")}
@@ -301,12 +450,22 @@ export const SymbolSearchModal: React.FC = () => {
         </div>
 
         <div className="flex gap-1 px-3 py-2 overflow-x-auto border-b border-border bg-surface">
+          <button
+            onClick={() => setActiveTab("all")}
+            className={`whitespace-nowrap px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+              activeTab === "all"
+                ? "bg-accent/15 text-accent border border-accent"
+                : "bg-surface-2 text-muted border border-transparent hover:text-text"
+            }`}
+          >
+            {tx("الكل", "All")}
+          </button>
           {ASSET_CLASSES.map((c) => {
-            const active = activeClass === c.value;
+            const active = activeTab === c.value;
             return (
               <button
                 key={c.value}
-                onClick={() => setActiveClass(c.value)}
+                onClick={() => setActiveTab(c.value)}
                 className={`whitespace-nowrap px-2.5 py-1 rounded text-xs font-medium transition-colors ${
                   active
                     ? "bg-accent/15 text-accent border border-accent"
@@ -346,6 +505,39 @@ export const SymbolSearchModal: React.FC = () => {
               ))}
             </div>
           )}
+
+          {freeEntryCandidate && !freeEntryCandidate.alreadyListed && (
+            <div className="flex items-center justify-between gap-2 px-3 py-2 mb-1 rounded-lg border border-accent/40 bg-accent/5">
+              <div className="min-w-0">
+                <div className="text-xs font-mono font-semibold text-text truncate">
+                  {freeEntryCandidate.symbol}
+                </div>
+                <div className="text-[10px] text-muted">
+                  {tx("إضافة أو فتح رمز مخصص", "Open or add custom symbol")} · {freeEntryCandidate.exchangeLabel}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    addToWatchlist(freeEntryCandidate.symbol);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface text-[11px] font-medium text-text hover:border-accent"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{tx("للمراقبة", "Watchlist")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => select(freeEntryCandidate.symbol)}
+                  className="px-2.5 py-1 rounded bg-accent text-white text-[11px] font-medium hover:opacity-90"
+                >
+                  {tx("فتح الشارت", "Open Chart")}
+                </button>
+              </div>
+            </div>
+          )}
+
           {!isCommandMode &&
             items.map((a) => {
               const active = a.symbol === symbol;
@@ -353,7 +545,6 @@ export const SymbolSearchModal: React.FC = () => {
               const t = tickerMap.get(a.symbol);
               const price = a.price ?? t?.price;
               const pct = a.pct ?? t?.pct;
-              const isDelayedClass = ASSET_CLASSES.find((c) => c.value === activeClass)?.delayed;
               const badge = getAssetBadgeInfo(a.symbol);
               return (
                 <div
@@ -397,31 +588,29 @@ export const SymbolSearchModal: React.FC = () => {
                           )}
                         </span>
                       )}
-                      <span className="text-[10px] text-muted">
-                        {isDelayedClass ? tx("متأخر", "Delayed") : tx("مباشر", "Live")}
-                      </span>
+                      <span className="text-[10px] text-muted">{sourceBadgeText(a)}</span>
                     </span>
                   </button>
-                <button
-                  onClick={() =>
-                    inWatchlist ? removeFromWatchlist(a.symbol) : addToWatchlist(a.symbol)
-                  }
-                  className={`ms-2 p-1 rounded hover:bg-surface ${
-                    inWatchlist ? "text-amber-400" : "text-muted hover:text-text"
-                  }`}
-                  title={
-                    inWatchlist
-                      ? tx("إزالة من المراقبة", "Remove from watchlist")
-                      : tx("إضافة للمراقبة", "Add to watchlist")
-                  }
-                  aria-label={tx("تبديل قائمة المراقبة", "Toggle watchlist")}
-                >
-                  <Star className="w-3.5 h-3.5" fill={inWatchlist ? "currentColor" : "none"} />
-                </button>
-              </div>
+                  <button
+                    onClick={() =>
+                      inWatchlist ? removeFromWatchlist(a.symbol) : addToWatchlist(a.symbol)
+                    }
+                    className={`ms-2 p-1 rounded hover:bg-surface ${
+                      inWatchlist ? "text-amber-400" : "text-muted hover:text-text"
+                    }`}
+                    title={
+                      inWatchlist
+                        ? tx("إزالة من المراقبة", "Remove from watchlist")
+                        : tx("إضافة للمراقبة", "Add to watchlist")
+                    }
+                    aria-label={tx("تبديل قائمة المراقبة", "Toggle watchlist")}
+                  >
+                    <Star className="w-3.5 h-3.5" fill={inWatchlist ? "currentColor" : "none"} />
+                  </button>
+                </div>
               );
             })}
-          {!isCommandMode && items.length === 0 && (
+          {!isCommandMode && items.length === 0 && !freeEntryCandidate && (
             <div className="py-6 text-center text-xs text-muted">
               {tx("لا توجد نتائج", "No results")}
             </div>

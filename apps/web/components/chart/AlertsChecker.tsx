@@ -5,10 +5,16 @@ import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore, type AlertCondition } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
-import { fetchMarketQuotes } from "@/lib/market-data";
+import { fetchMarketQuotes, fetchCryptoIndicesQuotes, fetchMarketQuoteSingle } from "@/lib/market-data";
 import { getSupabaseClient } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
-import { detectAssetClass, isDelayedSymbol, type TickerView } from "@mersadx/shared";
+import {
+  detectAssetClass,
+  isDelayedSymbol,
+  parseSymbolDescriptor,
+  stripSymbolWorkspaceTag,
+  type TickerView,
+} from "@mersadx/shared";
 
 const CONDITION_TEXT: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر أعلى من", en: "Price above" },
@@ -43,7 +49,7 @@ function playAlertChime() {
 }
 
 export function AlertsChecker() {
-  const { tickers } = useBinanceTickers();
+  const { tickers, allTickers } = useBinanceTickers();
   const { alerts, customScripts, drawings, chartActionsRef, checkAlerts, recordAlertTrigger } = useChartStore();
   const { locale, tx } = useLocale();
   const { add } = useToast();
@@ -51,15 +57,28 @@ export function AlertsChecker() {
   const [delayedMap, setDelayedMap] = React.useState<Record<string, TickerView>>({});
 
   React.useEffect(() => {
+    const activeAlerts = alerts.filter((a) => a.active);
+    if (activeAlerts.length === 0) return;
+
+    const binanceSet = new Set(allTickers.map((t) => t.symbol));
     const delayedClasses = Array.from(
       new Set(
-        alerts
-          .filter((a) => a.active && isDelayedSymbol(a.symbol))
+        activeAlerts
+          .filter((a) => isDelayedSymbol(a.symbol))
           .map((a) => detectAssetClass(a.symbol))
           .filter((c): c is Exclude<ReturnType<typeof detectAssetClass>, "crypto"> => c !== "crypto")
       )
     );
-    if (delayedClasses.length === 0) return;
+    const hasIndices = activeAlerts.some((a) => parseSymbolDescriptor(a.symbol).isCryptoIndex);
+    const extraCrypto = activeAlerts
+      .filter((a) => {
+        const desc = parseSymbolDescriptor(a.symbol);
+        if (desc.isCryptoIndex || desc.delayed) return false;
+        return !binanceSet.has(desc.symbolWithoutPrefix.toUpperCase()) && !binanceSet.has(a.symbol);
+      })
+      .map((a) => a.symbol);
+
+    if (delayedClasses.length === 0 && !hasIndices && extraCrypto.length === 0) return;
     let active = true;
     const load = async () => {
       const next: Record<string, TickerView> = {};
@@ -82,22 +101,70 @@ export function AlertsChecker() {
           // ignore offline API
         }
       }
+      if (hasIndices) {
+        try {
+          const rows = await fetchCryptoIndicesQuotes();
+          for (const q of rows) {
+            next[q.symbol] = {
+              symbol: q.symbol,
+              lastPrice: q.price,
+              priceChange: q.change,
+              priceChangePercent: q.changePercent,
+              highPrice: q.high,
+              lowPrice: q.low,
+              volume: q.volume,
+              quoteVolume: q.volume,
+            };
+          }
+        } catch {
+          // ignore
+        }
+      }
+      await Promise.all(
+        Array.from(new Set(extraCrypto))
+          .slice(0, 12)
+          .map(async (sym) => {
+            try {
+              const q = await fetchMarketQuoteSingle(sym);
+              if (q && Number.isFinite(q.price)) {
+                next[sym] = {
+                  symbol: sym,
+                  lastPrice: q.price,
+                  priceChange: q.change,
+                  priceChangePercent: q.changePercent,
+                  highPrice: q.high,
+                  lowPrice: q.low,
+                  volume: q.volume,
+                  quoteVolume: q.volume,
+                };
+              }
+            } catch {
+              // ignore
+            }
+          })
+      );
       if (active) setDelayedMap(next);
     };
     void load();
-    const id = setInterval(() => void load(), 60000);
+    const id = setInterval(() => void load(), 30000);
     return () => {
       active = false;
       clearInterval(id);
     };
-  }, [alerts]);
+  }, [alerts, allTickers]);
 
   React.useEffect(() => {
     if (alerts.length === 0) return;
-    if (tickers.length === 0 && Object.keys(delayedMap).length === 0) return;
+    if (allTickers.length === 0 && Object.keys(delayedMap).length === 0) return;
     const tickerMap: Record<string, TickerView> = { ...delayedMap };
-    for (const t of tickers) {
+    for (const t of allTickers) {
       tickerMap[t.symbol] = t;
+    }
+    for (const a of alerts) {
+      const base = stripSymbolWorkspaceTag(a.symbol).toUpperCase();
+      if (!tickerMap[a.symbol] && tickerMap[base]) {
+        tickerMap[a.symbol] = tickerMap[base];
+      }
     }
     const snap = chartActionsRef.current?.getSnapshot?.();
     const indicatorsBySymbol = snap ? { [snap.symbol]: snap.indicators } : {};
@@ -111,7 +178,7 @@ export function AlertsChecker() {
       }
     }
     checkAlerts(tickerMap, { indicatorsBySymbol, scriptAlertsBySymbol });
-  }, [tickers, delayedMap, alerts.length, customScripts, drawings, chartActionsRef, checkAlerts]);
+  }, [allTickers, delayedMap, alerts, customScripts, drawings, chartActionsRef, checkAlerts]);
 
   React.useEffect(() => {
     const tickerPriceMap = new Map<string, number>();

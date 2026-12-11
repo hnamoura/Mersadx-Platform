@@ -5,7 +5,8 @@ import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { fetchKlines, type Kline } from "@mersadx/shared";
+import type { Kline } from "@mersadx/shared";
+import { fetchUnifiedKlines } from "@/lib/market-data";
 import { getSupabaseClient } from "@/lib/supabase";
 import { useToast } from "@/lib/toast";
 import {
@@ -79,7 +80,7 @@ export default function ChallengesPage() {
       const syms = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT"];
       const pickSym = seedSym && syms.includes(seedSym) ? seedSym : syms[Math.floor(Math.random() * syms.length)];
       const pickTf = seedTf || "4h";
-      const klines = await fetchKlines(pickSym, pickTf, 300);
+      const { klines } = await fetchUnifiedKlines(pickSym, pickTf, 300);
       if (klines.length >= 60) {
         const maxStart = Math.max(0, klines.length - 52);
         const start = typeof seedStart === "number" && !Number.isNaN(seedStart)
@@ -101,7 +102,7 @@ export default function ChallengesPage() {
     setFundedPos(null);
     setFundedCash(100000);
     try {
-      const klines = await fetchKlines(sym, "1h", 200);
+      const { klines } = await fetchUnifiedKlines(sym, "1h", 200);
       if (klines.length >= 60) {
         setFundedSeries(klines);
         setFundedIdx(40);

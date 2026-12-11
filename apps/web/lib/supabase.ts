@@ -53,6 +53,7 @@ export type UserPreferencesRow = {
   drawing_templates_json: any[];
   indicator_templates_json: any[];
   replay_progress_json: Record<string, any>;
+  custom_scripts_json?: any[];
   updated_at?: string;
 };
 

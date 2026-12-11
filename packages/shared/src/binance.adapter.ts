@@ -7,9 +7,10 @@ import {
   normalizeIntervalForBinance,
 } from "./binance";
 
-const stripWorkspaceTag = (symbol: string): string => {
+const normalizeBinanceSymbol = (symbol: string): string => {
   const idx = symbol.indexOf("#");
-  return (idx >= 0 ? symbol.slice(0, idx) : symbol).trim();
+  const stripped = (idx >= 0 ? symbol.slice(0, idx) : symbol).trim().toUpperCase();
+  return stripped.startsWith("BINANCE:") ? stripped.slice("BINANCE:".length) : stripped;
 };
 
 export const BINANCE_API_KEY = typeof process !== "undefined" && process.env
@@ -64,7 +65,7 @@ export const fetchKlines = async (
   limit = 500,
   endTime?: number
 ): Promise<Kline[]> => {
-  const cleanSym = stripWorkspaceTag(symbol).toUpperCase();
+  const cleanSym = normalizeBinanceSymbol(symbol);
   const norm = normalizeIntervalForBinance(interval);
   if (SUB_MINUTE_MS[norm]) {
     const stepMs = SUB_MINUTE_MS[norm];
@@ -120,7 +121,7 @@ export const fetchKlineChartPoints = async (
 };
 
 export const fetch24hTicker = async (symbol?: string): Promise<Ticker24h[]> => {
-  const qs = symbol ? `?symbol=${encodeURIComponent(stripWorkspaceTag(symbol).toUpperCase())}` : "";
+  const qs = symbol ? `?symbol=${encodeURIComponent(normalizeBinanceSymbol(symbol))}` : "";
   const raw = await fetchJson(`/api/v3/ticker/24hr${qs}`);
   const rows: any[] = Array.isArray(raw) ? raw : raw && typeof raw === "object" ? [raw] : [];
   return rows.map((r) => ({
@@ -151,11 +152,11 @@ export const fetch24hTicker = async (symbol?: string): Promise<Ticker24h[]> => {
 export const klineWsUrl = (symbol: string, interval: string): string => {
   const norm = normalizeIntervalForBinance(interval);
   const wsInterval = SUB_MINUTE_MS[norm] ? "1s" : norm === "1Y" ? "1M" : norm;
-  return `${BINANCE_WS_HOST}/ws/${stripWorkspaceTag(symbol).toLowerCase()}@kline_${wsInterval}`;
+  return `${BINANCE_WS_HOST}/ws/${normalizeBinanceSymbol(symbol).toLowerCase()}@kline_${wsInterval}`;
 };
 
 export const combinedMiniTickerWsUrl = (symbols: string[]): string => {
-  const streams = symbols.map((s) => `${stripWorkspaceTag(s).toLowerCase()}@miniTicker`).join("/");
+  const streams = symbols.map((s) => `${normalizeBinanceSymbol(s).toLowerCase()}@miniTicker`).join("/");
   return `${BINANCE_WS_HOST}/stream?streams=${streams}`;
 };
 

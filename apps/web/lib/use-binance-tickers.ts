@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import {
   fetch24hTicker,
-  filterUSDT,
+  filterSupportedBinanceTickers,
+  splitBinanceSymbol,
   toTickerView,
   type Ticker24h,
   type TickerView,
@@ -13,6 +14,7 @@ import { marketFeedBus } from "@/lib/market-feed-bus";
 
 const TICKER_QUERY_KEY = ["binance", "tickers"];
 const POLL_INTERVAL = 15000;
+const USD_QUOTES = new Set(["USDT", "USDC", "FDUSD"]);
 
 export function useBinanceTickers() {
   const queryClient = useQueryClient();
@@ -27,7 +29,7 @@ export function useBinanceTickers() {
     queryKey: TICKER_QUERY_KEY,
     queryFn: async () => {
       const raw: Ticker24h[] = (await fetch24hTicker()) as Ticker24h[];
-      return filterUSDT(raw).map(toTickerView);
+      return filterSupportedBinanceTickers(raw).map(toTickerView);
     },
     refetchInterval: POLL_INTERVAL,
     staleTime: 4000,
@@ -48,7 +50,7 @@ export function useBinanceTickers() {
     return unsubscribe;
   }, [queryClient]);
 
-  const tickers = useMemo(() => {
+  const allTickers = useMemo(() => {
     void tick;
     const wsPrices = marketFeedBus.getSnapshot();
     if (!restData.length) {
@@ -75,8 +77,29 @@ export function useBinanceTickers() {
     });
   }, [restData, tick]);
 
+  // Unique-base USD-denominated tickers for Heatmap & Screener (USDT preferred over USDC/FDUSD)
+  const tickers = useMemo(() => {
+    const usdRows = allTickers.filter((t) => USD_QUOTES.has(splitBinanceSymbol(t.symbol).quote));
+    const byBase = new Map<string, TickerView>();
+    const rank = (q: string) => (q === "USDT" ? 3 : q === "USDC" ? 2 : 1);
+    for (const row of usdRows) {
+      const { base, quote } = splitBinanceSymbol(row.symbol);
+      const prev = byBase.get(base);
+      if (!prev) {
+        byBase.set(base, row);
+        continue;
+      }
+      const prevQuote = splitBinanceSymbol(prev.symbol).quote;
+      if (rank(quote) > rank(prevQuote)) {
+        byBase.set(base, row);
+      }
+    }
+    return Array.from(byBase.values());
+  }, [allTickers]);
+
   return {
     tickers,
+    allTickers,
     isLoading,
     error,
     dataUpdatedAt,

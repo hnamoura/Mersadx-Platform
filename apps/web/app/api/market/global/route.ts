@@ -16,6 +16,7 @@ export async function GET() {
       return NextResponse.json({
         btcDominance: Number((pct.btc ?? 0).toFixed(2)),
         ethDominance: Number((pct.eth ?? 0).toFixed(2)),
+        usdtDominance: Number((pct.usdt ?? 4.8).toFixed(2)),
         totalMarketCapUsd: Number(cap.usd ?? 0),
         marketCapChange24h: Number((raw.market_cap_change_percentage_24h_usd ?? 0).toFixed(2)),
         activeCryptos: Number(raw.active_cryptocurrencies ?? 0),

@@ -15,6 +15,10 @@ export function parseScriptInputDefs(
         default: inp.default,
         min: inp.min,
         max: inp.max,
+        kind: inp.kind,
+        options: inp.options,
+        group: inp.group,
+        pointPrice: inp.pointPrice,
       }));
     } catch {
       return [];
