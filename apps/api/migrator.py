@@ -51,16 +51,23 @@ _LEGACY_MARKERS: Dict[str, str] = {
 
 
 def find_migrations_dir() -> Optional[Path]:
-    """Locate SQL migrations inside Docker (/app/migrations) or monorepo."""
+    """Locate SQL migrations inside Docker (/app/migrations) or monorepo cleanly at any path depth."""
     override = (os.getenv("MERSADX_MIGRATIONS_DIR") or "").strip()
-    candidates = [
-        Path(override) if override else None,
-        Path(__file__).resolve().parent / "migrations",
-        Path(__file__).resolve().parents[2] / "infra" / "supabase" / "migrations",
-    ]
+    here = Path(__file__).resolve()
+    candidates: List[Path] = []
+    if override:
+        candidates.append(Path(override))
+    candidates.append(here.parent / "migrations")
+    for ancestor in here.parents:
+        candidates.append(ancestor / "infra" / "supabase" / "migrations")
+    candidates.append(Path.cwd() / "migrations")
+    candidates.append(Path.cwd() / "infra" / "supabase" / "migrations")
     for cand in candidates:
-        if cand and cand.is_dir() and any(cand.glob("*.sql")):
-            return cand
+        try:
+            if cand.is_dir() and any(cand.glob("*.sql")):
+                return cand
+        except OSError:
+            continue
     return None
 
 
@@ -103,7 +110,7 @@ def _run_postgres_migrations_sync(db_url: str, files: List[Path]) -> Dict[str, A
 
     applied_now: List[str] = []
     baselined: List[str] = []
-    with psycopg.connect(db_url, autocommit=True) as conn:
+    with psycopg.connect(db_url, autocommit=True, connect_timeout=10) as conn:
         conn.execute(f"select pg_advisory_lock({_MIGRATION_LOCK_KEY});")
         try:
             with conn.transaction():

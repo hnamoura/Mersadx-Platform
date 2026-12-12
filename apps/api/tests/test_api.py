@@ -2686,6 +2686,46 @@ end""",
         assert key in st
 
 
+def test_migrator_find_migrations_dir_shallow_container_path(monkeypatch, tmp_path):
+    import migrator
+    from pathlib import Path as _RealPath
+
+    mig_dir = tmp_path / "migrations"
+    mig_dir.mkdir(parents=True, exist_ok=True)
+    (mig_dir / "20261201000001_init.sql").write_text("select 1;", encoding="utf-8")
+
+    class _ShallowPath:
+        def __init__(self, target):
+            self._target = target
+
+        def resolve(self):
+            return self
+
+        @property
+        def parent(self):
+            return tmp_path
+
+        @property
+        def parents(self):
+            # Simulate /app/migrator.py having only 2 ancestor entries (depth < 3)
+            return (tmp_path, tmp_path.parent)
+
+    class _PathFactory:
+        def __new__(cls, *a):
+            if a and a[0] == migrator.__file__:
+                return _ShallowPath(a[0])
+            return _RealPath(*a)
+
+        @staticmethod
+        def cwd():
+            return _RealPath.cwd()
+
+    monkeypatch.delenv("MERSADX_MIGRATIONS_DIR", raising=False)
+    monkeypatch.setattr(migrator, "Path", _PathFactory)
+    found = migrator.find_migrations_dir()
+    assert found == mig_dir
+
+
 
 
 
