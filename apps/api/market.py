@@ -518,10 +518,17 @@ async def _compute_all_crypto_indices_ohlcv(
             "source": "crypto_indices",
             "candles": series_bars,
         }
-        if not end_time:
-            _cache_set(f"crypto_idx:{sym}:{interval}:{limit_clamped}", payload, cache_ttl(interval))
+        ck = (
+            f"crypto_idx:{sym}:{interval}:{limit_clamped}:{int(end_time)}"
+            if end_time
+            else f"crypto_idx:{sym}:{interval}:{limit_clamped}"
+        )
+        _cache_set(ck, payload, cache_ttl(interval))
         out_map[sym] = payload
     return out_map
+
+
+_CRYPTO_IDX_LOCKS: Dict[Tuple[str, int, int], asyncio.Lock] = {}
 
 
 async def fetch_crypto_index_ohlcv(
@@ -538,18 +545,29 @@ async def fetch_crypto_index_ohlcv(
         raise HTTPException(status_code=404, detail=f"Unknown crypto index: {symbol}")
 
     limit_clamped = max(50, min(500, int(limit)))
-    cache_key = f"crypto_idx:{sym}:{interval}:{limit_clamped}:{int(end_time or 0)}"
-    if not end_time:
-        cache_key = f"crypto_idx:{sym}:{interval}:{limit_clamped}"
+    cache_key = (
+        f"crypto_idx:{sym}:{interval}:{limit_clamped}:{int(end_time)}"
+        if end_time
+        else f"crypto_idx:{sym}:{interval}:{limit_clamped}"
+    )
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
 
-    all_map = await _compute_all_crypto_indices_ohlcv(interval, limit_clamped, end_time=end_time)
-    payload = all_map[sym]
-    if end_time:
-        _cache_set(cache_key, payload, cache_ttl(interval))
-    return payload
+    lock_key = (interval, limit_clamped, int(end_time or 0))
+    if lock_key not in _CRYPTO_IDX_LOCKS and len(_CRYPTO_IDX_LOCKS) >= 64:
+        for k in list(_CRYPTO_IDX_LOCKS.keys()):
+            if not _CRYPTO_IDX_LOCKS[k].locked():
+                _CRYPTO_IDX_LOCKS.pop(k, None)
+                if len(_CRYPTO_IDX_LOCKS) < 64:
+                    break
+    lock = _CRYPTO_IDX_LOCKS.setdefault(lock_key, asyncio.Lock())
+    async with lock:
+        cached_after_lock = _cache_get(cache_key)
+        if cached_after_lock is not None:
+            return cached_after_lock
+        all_map = await _compute_all_crypto_indices_ohlcv(interval, limit_clamped, end_time=end_time)
+    return all_map[sym]
 
 
 async def _fetch_sanctioned_realtime_ohlcv(symbol: str, interval: str) -> Optional[Dict[str, Any]]:
@@ -832,7 +850,7 @@ async def fetch_quotes(asset_class: str) -> Dict[str, Any]:
         "delayed": True,
         "quotes": quotes,
     }
-    _cache_set(cache_key, payload, INTRADAY_TTL)
+    _cache_set(cache_key, payload, INTRADAY_TTL if quotes else 5.0)
     return payload
 
 
@@ -840,7 +858,8 @@ async def fetch_quotes(asset_class: str) -> Dict[str, Any]:
 @router.get("/intro-preview")
 async def market_intro_preview(
     request: Request,
-    symbol: str = Query("BTCUSDT", description="Preview ticker: BTCUSDT|BTC.D|GC=F|EURUSD=X"),
+    symbol: str = Query("BTCUSDT", description="Preview ticker in INTRO_PREVIEW_CHART_SYMBOLS"),
+    timeframe: str = Query("1h", description="Preview timeframe: 15m|1h|4h|1d"),
 ):
     """Publicly cached & strictly whitelisted market preview for / and /intro."""
     client_ip = extract_client_ip(request.headers, request.client.host if request.client else None)
@@ -855,10 +874,13 @@ async def market_intro_preview(
     if selected not in INTRO_PREVIEW_CHART_SYMBOLS:
         raise HTTPException(
             status_code=400,
-            detail="Preview symbol must be one of BTCUSDT, BTC.D, GC=F, EURUSD=X",
+            detail=f"Preview symbol must be one of {', '.join(INTRO_PREVIEW_CHART_SYMBOLS)}",
         )
+    tf = timeframe.strip()
+    if tf not in ("15m", "1h", "4h", "1d"):
+        tf = "1h"
 
-    cache_key = f"intro_preview:{selected}"
+    cache_key = f"intro_preview:{selected}:{tf}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -899,8 +921,16 @@ async def market_intro_preview(
 
     async def _load_preview_candles() -> List[Dict[str, Any]]:
         try:
-            cls = "crypto" if selected == "BTCUSDT" else "indices" if selected == "BTC.D" else "metals" if selected == "GC=F" else "forex"
-            res = await fetch_ohlcv(selected, "1h", asset_class=cls)
+            cls = (
+                "crypto"
+                if selected in ("BTCUSDT", "ETHUSDT", "SOLUSDT")
+                else "indices"
+                if selected in ("BTC.D", "TOTAL")
+                else "metals"
+                if selected == "GC=F"
+                else "forex"
+            )
+            res = await fetch_ohlcv(selected, tf, asset_class=cls)
             return list((res.get("candles") or [])[-72:])
         except Exception:
             return []
@@ -911,11 +941,12 @@ async def market_intro_preview(
     )
     payload = {
         "symbol": selected,
+        "timeframe": tf,
         "strip": list(strip_res),
         "candles": candles,
         "updatedAt": int(time.time() * 1000),
     }
-    _cache_set(cache_key, payload, INTRADAY_TTL)
+    _cache_set(cache_key, payload, INTRADAY_TTL if candles else 5.0)
     return payload
 
 
@@ -960,7 +991,7 @@ async def market_crypto_indices_quotes():
             "delayed": False,
         })
     payload = {"asset_class": "indices", "delayed": False, "quotes": valid}
-    _cache_set(cache_key, payload, INTRADAY_TTL)
+    _cache_set(cache_key, payload, INTRADAY_TTL if valid else 5.0)
     return payload
 
 

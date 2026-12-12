@@ -4,7 +4,9 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient } from "@/lib/supabase";
 import { Radio, ArrowRight, Play, ShieldCheck, Globe2, Users, RefreshCw } from "lucide-react";
@@ -60,7 +62,7 @@ export default function LiveBroadcastPage() {
   };
 
   return (
-    <div className="min-h-screen bg-surface text-text flex flex-col selection:bg-accent/30">
+    <div className="min-h-screen bg-bg text-text flex flex-col selection:bg-accent/30">
       <MarketingNav activePath="/live" />
 
       <main className="max-w-5xl mx-auto px-4 sm:px-6 py-10 space-y-8 flex-1 w-full">
@@ -139,10 +141,22 @@ export default function LiveBroadcastPage() {
             </button>
           </div>
           {rooms.length === 0 ? (
-            <div className="p-8 rounded-2xl border border-border bg-surface-2/40 text-center text-xs text-muted">
-              {loadingRooms
-                ? tx("جاري البحث عن غرف بث مباشرة…", "Scanning active broadcast rooms…")
-                : tx("لا توجد غرف بث نشطة حالياً. يمكنك بدء بث جديد مباشرة من شريط الشارت العلوي.", "No live streams active right now. Start one anytime from the Chart TopBar.")}
+            <div className="p-8 rounded-2xl liquid-card text-center space-y-3">
+              <Radio className="w-7 h-7 text-muted mx-auto opacity-70" />
+              <div className="text-xs text-muted">
+                {loadingRooms
+                  ? tx("جاري البحث عن غرف بث مباشرة…", "Scanning active broadcast rooms…")
+                  : tx("لا توجد غرف بث نشطة حالياً. يمكنك بدء بث جديد مباشرة من شريط الشارت العلوي.", "No live streams active right now. Start one anytime from the Chart TopBar.")}
+              </div>
+              {!loadingRooms && (
+                <Link
+                  href="/chart"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-hover transition-colors"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{tx("ابدأ من الشارت", "Host from Chart")}</span>
+                </Link>
+              )}
             </div>
           ) : (
             <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -156,7 +170,11 @@ export default function LiveBroadcastPage() {
                         {rm.viewer_count}
                       </span>
                     </div>
-                    <div className="font-bold text-text">{rm.symbol} · {rm.timeframe}</div>
+                    {rm.title && <div className="text-sm font-semibold text-text truncate">{rm.title}</div>}
+                    <div className="flex items-center gap-2 font-bold text-text">
+                      <AssetIcon symbol={rm.symbol} size={18} />
+                      <span dir="ltr" className="font-mono text-xs">{rm.symbol} · {rm.timeframe}</span>
+                    </div>
                     <div className="text-xs text-muted">{tx("المحلل:", "Host:")} {rm.host_name}</div>
                   </div>
                   <Link
@@ -172,8 +190,10 @@ export default function LiveBroadcastPage() {
         </section>
 
         <section className="grid sm:grid-cols-3 gap-5">
-          <div className="p-5 rounded-2xl liquid-card space-y-2">
-            <Globe2 className="w-5 h-5 text-accent" />
+          <div className="p-5 rounded-2xl liquid-card space-y-2.5">
+            <div className="w-9 h-9 rounded-xl bg-accent/12 border border-accent/25 text-accent flex items-center justify-center">
+              <Globe2 className="w-4 h-4" />
+            </div>
             <h3 className="font-bold text-text">{tx("مزامنة فورية بالويب سوكيت", "Sub-second WebSocket Sync")}</h3>
             <p className="text-xs text-muted leading-relaxed">
               {tx(
@@ -182,8 +202,10 @@ export default function LiveBroadcastPage() {
               )}
             </p>
           </div>
-          <div className="p-5 rounded-2xl liquid-card space-y-2">
-            <Users className="w-5 h-5 text-up" />
+          <div className="p-5 rounded-2xl liquid-card space-y-2.5">
+            <div className="w-9 h-9 rounded-xl bg-up/12 border border-up/25 text-up flex items-center justify-center">
+              <Users className="w-4 h-4" />
+            </div>
             <h3 className="font-bold text-text">{tx("رابط مشاركة بنقرة واحدة", "One-Click Share Link")}</h3>
             <p className="text-xs text-muted leading-relaxed">
               {tx(
@@ -192,8 +214,10 @@ export default function LiveBroadcastPage() {
               )}
             </p>
           </div>
-          <div className="p-5 rounded-2xl liquid-card space-y-2">
-            <ShieldCheck className="w-5 h-5 text-amber-400" />
+          <div className="p-5 rounded-2xl liquid-card space-y-2.5">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/12 border border-amber-500/25 text-amber-400 flex items-center justify-center">
+              <ShieldCheck className="w-4 h-4" />
+            </div>
             <h3 className="font-bold text-text">{tx("حماية أوامرك وخصوصيتك", "Private Execution Safe")}</h3>
             <p className="text-xs text-muted leading-relaxed">
               {tx(
@@ -205,6 +229,7 @@ export default function LiveBroadcastPage() {
         </section>
       </main>
 
+      <MarketingFooter />
       <MobileNav />
     </div>
   );

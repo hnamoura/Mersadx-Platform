@@ -348,9 +348,21 @@ export const SymbolSearchModal: React.FC = () => {
     );
   }, [commands, query, isCommandMode]);
 
+  const resultsContainerRef = React.useRef<HTMLDivElement>(null);
+
   React.useEffect(() => {
     setCommandIdx(0);
   }, [query, activeTab]);
+
+  React.useEffect(() => {
+    const maxLen = isCommandMode ? filteredCommands.length : items.length;
+    setCommandIdx((i) => (maxLen <= 0 ? 0 : Math.min(i, maxLen - 1)));
+  }, [isCommandMode, filteredCommands.length, items.length]);
+
+  React.useEffect(() => {
+    const el = resultsContainerRef.current?.querySelector(`[data-kbd-idx="${commandIdx}"]`);
+    el?.scrollIntoView?.({ block: "nearest" });
+  }, [commandIdx]);
 
   if (!symbolSearchOpen) return null;
 
@@ -371,7 +383,7 @@ export const SymbolSearchModal: React.FC = () => {
     if (row.delayed) return tx("متأخر", "Delayed");
     const ex = row.exchange?.toUpperCase();
     if (ex && ex !== "YAHOO") return ex;
-    return "Live";
+    return tx("مباشر", "Live");
   };
 
   return (
@@ -383,7 +395,7 @@ export const SymbolSearchModal: React.FC = () => {
       onClick={() => setSymbolSearchOpen(false)}
     >
       <div
-        className="w-full max-w-lg rounded-xl border border-border bg-surface text-text shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-2xl border border-border liquid-panel text-text shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-surface-2/50">
@@ -406,21 +418,30 @@ export const SymbolSearchModal: React.FC = () => {
                 setSymbolSearchOpen(false);
                 return;
               }
-              if (e.key === "ArrowDown" && filteredCommands.length > 0) {
+              if (e.key === "ArrowDown") {
                 e.preventDefault();
-                setCommandIdx((i) => Math.min(filteredCommands.length - 1, i + 1));
+                if (isCommandMode && filteredCommands.length > 0) {
+                  setCommandIdx((i) => Math.min(filteredCommands.length - 1, i + 1));
+                } else if (items.length > 0) {
+                  setCommandIdx((i) => Math.min(items.length - 1, i + 1));
+                }
                 return;
               }
-              if (e.key === "ArrowUp" && filteredCommands.length > 0) {
+              if (e.key === "ArrowUp") {
                 e.preventDefault();
-                setCommandIdx((i) => Math.max(0, i - 1));
+                if (isCommandMode && filteredCommands.length > 0) {
+                  setCommandIdx((i) => Math.max(0, i - 1));
+                } else if (items.length > 0) {
+                  setCommandIdx((i) => Math.max(0, i - 1));
+                }
                 return;
               }
               if (e.key === "Enter") {
                 if (isCommandMode && filteredCommands[commandIdx]) {
                   runCommand(filteredCommands[commandIdx]);
                 } else if (items.length > 0) {
-                  select(items[0].symbol);
+                  const chosen = items[commandIdx] ?? items[0];
+                  if (chosen) select(chosen.symbol);
                 } else if (freeEntryCandidate) {
                   select(freeEntryCandidate.symbol);
                 } else if (filteredCommands[0]) {
@@ -451,7 +472,7 @@ export const SymbolSearchModal: React.FC = () => {
           </button>
         </div>
 
-        <div className="flex gap-1 px-3 py-2 overflow-x-auto border-b border-border bg-surface">
+        <div className="flex gap-1 px-3 py-2 overflow-x-auto no-scrollbar border-b border-border bg-surface">
           <button
             onClick={() => setActiveTab("all")}
             className={`whitespace-nowrap px-2.5 py-1 rounded text-xs font-medium transition-colors ${
@@ -481,7 +502,7 @@ export const SymbolSearchModal: React.FC = () => {
           })}
         </div>
 
-        <div className="max-h-[50vh] overflow-y-auto p-2 space-y-0.5">
+        <div ref={resultsContainerRef} className="max-h-[50vh] overflow-y-auto p-2 space-y-0.5">
           {filteredCommands.length > 0 && (
             <div className="mb-2 pb-2 border-b border-border/60 space-y-0.5">
               <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-accent flex items-center gap-1">
@@ -541,8 +562,9 @@ export const SymbolSearchModal: React.FC = () => {
           )}
 
           {!isCommandMode &&
-            items.map((a) => {
+            items.map((a, rowIdx) => {
               const active = a.symbol === symbol;
+              const kbdFocused = rowIdx === commandIdx;
               const inWatchlist = watchlist.some((w) => w.symbol === a.symbol);
               const t = tickerMap.get(a.symbol);
               const price = a.price ?? t?.price;
@@ -550,9 +572,10 @@ export const SymbolSearchModal: React.FC = () => {
               return (
                 <div
                   key={a.symbol}
+                  data-kbd-idx={rowIdx}
                   className={`w-full flex items-center justify-between px-3 py-2 rounded transition-colors ${
                     active ? "bg-accent/10 text-accent" : "hover:bg-surface-2 text-text"
-                  }`}
+                  } ${kbdFocused ? "ring-1 ring-accent/50 bg-surface-2/80" : ""}`}
                 >
                   <button
                     onClick={() => select(a.symbol)}

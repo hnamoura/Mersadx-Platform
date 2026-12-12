@@ -366,7 +366,7 @@ export default function StorePage() {
   const visible = allItems.filter((it) => filterKind === "all" || it.kind === (filterKind as string));
 
   return (
-    <div className="min-h-screen bg-surface text-text flex flex-col">
+    <div className="min-h-screen bg-bg text-text flex flex-col">
       <MarketingNav activePath="/store" />
       <main className="max-w-6xl mx-auto px-6 py-10 space-y-8 flex-1 w-full">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
@@ -382,7 +382,7 @@ export default function StorePage() {
               )}
             </p>
           </div>
-          <div className="flex items-center gap-1.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs">
             {(
               [
                 { id: "all", ar: "الكل", en: "All" },
@@ -719,14 +719,14 @@ export default function StorePage() {
                 }}
                 className="flex flex-wrap items-center gap-1.5 text-xs"
               >
-                <input value={predSym} onChange={(e) => setPredSym(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" aria-label="Prediction symbol" />
+                <input dir="ltr" value={predSym} onChange={(e) => setPredSym(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" aria-label="Prediction symbol" />
                 <select value={predDir} onChange={(e) => setPredDir(e.target.value as "long" | "short")} className="rounded border border-border bg-surface px-1.5 py-1 font-mono">
-                  <option value="long">LONG</option>
-                  <option value="short">SHORT</option>
+                  <option value="long">{tx("شراء", "LONG")}</option>
+                  <option value="short">{tx("بيع", "SHORT")}</option>
                 </select>
-                <input type="number" step="any" value={predEntry} onChange={(e) => setPredEntry(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title="Entry" />
-                <input type="number" step="any" value={predStop} onChange={(e) => setPredStop(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title="Stop" />
-                <input type="number" step="any" value={predTarget} onChange={(e) => setPredTarget(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title="Target" />
+                <input dir="ltr" type="number" step="any" value={predEntry} onChange={(e) => setPredEntry(e.target.value)} placeholder={tx("دخول", "Entry")} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title={tx("سعر الدخول", "Entry")} />
+                <input dir="ltr" type="number" step="any" value={predStop} onChange={(e) => setPredStop(e.target.value)} placeholder={tx("وقف", "Stop")} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title={tx("وقف الخسارة", "Stop")} />
+                <input dir="ltr" type="number" step="any" value={predTarget} onChange={(e) => setPredTarget(e.target.value)} placeholder={tx("هدف", "Target")} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title={tx("الهدف", "Target")} />
                 <button type="submit" className="px-2.5 py-1 rounded bg-accent text-white font-semibold">
                   {tx("نشر التوقع", "Publish Call")}
                 </button>
@@ -791,26 +791,35 @@ export default function StorePage() {
                     setVerifyingPredId(null);
                   }
                 };
+                const statusLabel =
+                  p.status === "hit_tp"
+                    ? tx("تحقق الهدف", "HIT TP")
+                    : p.status === "hit_sl"
+                      ? tx("ضرب الوقف", "HIT SL")
+                      : p.status === "closed"
+                        ? tx("مغلق", "CLOSED")
+                        : tx("مفتوح", "OPEN");
                 return (
                   <div key={p.id} className="p-3 rounded-xl border border-border bg-surface space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-text">{p.symbol} · {p.timeframe}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span dir="ltr" className="font-bold text-text">{p.symbol} · {p.timeframe}</span>
                       <span className={p.direction === "long" ? "text-up font-bold" : "text-down font-bold"}>
-                        {p.direction.toUpperCase()} ({rr.toFixed(1)}R)
+                        {p.direction === "long" ? tx("شراء", "LONG") : tx("بيع", "SHORT")}{" "}
+                        <span dir="ltr">({rr.toFixed(1)}R)</span>
                       </span>
                     </div>
-                    <div className="text-muted text-[11px]">
+                    <div dir="ltr" className="text-muted text-[11px]">
                       E: {p.entry_price} · SL: {p.stop_price} · TP: {p.target_price}
                     </div>
                     <div className="flex items-center justify-between pt-1 text-[10px]">
                       <span className="text-muted font-sans">{p.author_name}</span>
                       <div className="flex items-center gap-1.5">
                         {p.pnl_pct !== undefined && p.pnl_pct !== null && (
-                          <span className={p.pnl_pct >= 0 ? "text-up font-bold" : "text-down font-bold"}>
+                          <span dir="ltr" className={p.pnl_pct >= 0 ? "text-up font-bold" : "text-down font-bold"}>
                             {p.pnl_pct >= 0 ? `+${p.pnl_pct}%` : `${p.pnl_pct}%`}
                           </span>
                         )}
-                        <span className="px-1.5 py-0.5 rounded bg-surface-2 uppercase text-accent">{p.status}</span>
+                        <span className="px-1.5 py-0.5 rounded bg-surface-2 uppercase text-accent">{statusLabel}</span>
                       </div>
                     </div>
                     {(isAuthor || profile?.role === "admin") && p.status === "open" && (

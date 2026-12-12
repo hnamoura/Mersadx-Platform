@@ -1188,48 +1188,121 @@ async def chart_analyze(
     swing_high_candle = max(candles, key=lambda c: c.high)
     swing_low_candle = min(candles, key=lambda c: c.low)
 
-    ctx = req.structural_context if isinstance(req.structural_context, dict) else None
+    school_key = (req.school or "confluence").lower()
+    SCHOOL_SPECS: Dict[str, Dict[str, Any]] = {
+        "elliott": {
+            "focus": "strictly Elliott Wave impulse/corrective wave count, cardinal rules, invalidation, and next wave target",
+            "negative": "Do NOT mention Order Blocks (OB), Fair Value Gaps (FVG), or Smart Money concepts. Return zones: [].",
+            "allowed_zones": set(),
+            "ctx_keys": ("confidence", "invalidationPrice", "primaryWave", "alternateWave", "tradeSetup"),
+        },
+        "ict": {
+            "focus": "strictly ICT methodology: Fair Value Gaps (FVG), Optimal Trade Entry (OTE), displacement, and BOS/CHoCH",
+            "negative": "Do NOT mention Elliott Wave counts, wave numbers, or A-B-C waves.",
+            "allowed_zones": {"FVG", "OTE", "OB", "LIQ"},
+            "ctx_keys": ("confidence", "invalidationPrice", "structureBreaks", "fibLevels", "tradeSetup"),
+        },
+        "smc": {
+            "focus": "strictly Smart Money Concepts (SMC): Order Blocks (OB), Supply/Demand, and BOS/CHoCH structural shifts",
+            "negative": "Do NOT mention Elliott Wave counts, wave numbers, ABC waves, or Fibonacci retracements.",
+            "allowed_zones": {"OB", "SUPPLY", "DEMAND"},
+            "ctx_keys": ("confidence", "invalidationPrice", "structureBreaks", "tradeSetup"),
+        },
+        "fibonacci": {
+            "focus": "strictly Fibonacci retracement and Golden Pocket (61.8%–78.6%) levels and extension targets",
+            "negative": "Do NOT mention Elliott Wave counts, Order Blocks (OB), or BOS/CHoCH. Return zones containing only OTE or [].",
+            "allowed_zones": {"OTE"},
+            "ctx_keys": ("confidence", "invalidationPrice", "fibLevels", "tradeSetup"),
+        },
+        "sr": {
+            "focus": "strictly classical horizontal Support and Resistance levels and swing liquidity zones",
+            "negative": "Do NOT mention Elliott Wave counts, Order Blocks (OB), FVG, or BOS/CHoCH. Return only SR zones.",
+            "allowed_zones": {"SR"},
+            "ctx_keys": ("confidence", "invalidationPrice", "tradeSetup"),
+        },
+    }
+    spec = SCHOOL_SPECS.get(
+        school_key,
+        {
+            "focus": "unified Confluence synthesis combining Elliott Wave, SMC/ICT structure, and key zones",
+            "negative": "Synthesize cleanly without inventing conflicting levels.",
+            "allowed_zones": {"OB", "FVG", "OTE", "SR", "SUPPLY", "DEMAND", "LIQ"},
+            "ctx_keys": ("confidence", "invalidationPrice", "primaryWave", "alternateWave", "tradeSetup", "structureBreaks", "fibLevels"),
+        },
+    )
+
+    raw_ctx = req.structural_context if isinstance(req.structural_context, dict) else None
+    ctx = (
+        {k: raw_ctx[k] for k in spec["ctx_keys"] if k in raw_ctx and raw_ctx[k] is not None}
+        if raw_ctx
+        else None
+    )
     ctx_snippet = json.dumps(ctx, ensure_ascii=False)[:4000] if ctx else ""
 
-    system_prompt = f"""You are an institutional market analyst specializing in {req.school.upper()} (including Elliott Wave, Smart Money / ICT, Fibonacci, and structural BOS/CHoCH).
+    allowed_zone_str = ", ".join(sorted(spec["allowed_zones"])) if spec["allowed_zones"] else "NONE (return zones: [])"
+    system_prompt = f"""You are an institutional market analyst specializing in {spec["focus"]}.
+{spec["negative"]}
 Return ONLY valid JSON with keys: bias ("bullish"|"bearish"|"neutral"), confidence (0..100), invalidation_price (number|null), zones (array of {{type, label, price_high, price_low, time_start, time_end, color, status, rationale}}), summary_ar, summary_en.
-Zone types: OB (Order Block), FVG (Fair Value Gap), OTE (Optimal Trade Entry), SR (Support/Resistance), SUPPLY, DEMAND.
+Allowed zone types for this school: {allowed_zone_str}.
 Use UNIX ms timestamps within [{candles[0].timestamp}, {candles[-1].timestamp}] for time_start and time_end.
-If structural_context is provided, anchor your thesis, invalidation, wave commentary, and zones to those exact computed prices/timestamps cleanly instead of inventing contradicting coordinates.
-Provide rich, actionable bilingual explanation in BOTH summary_ar and summary_en covering wave state, liquidity targets, invalidation, and trade risk.
+If structural_context is provided, anchor your thesis, invalidation, and zones cleanly to those exact computed prices/timestamps and stay consistent with the same bias direction.
+Provide concise, actionable bilingual explanation in BOTH summary_ar and summary_en strictly matching the requested {req.school.upper()} methodology.
 Colors: #22c55e (bullish), #ef4444 (bearish), #f59e0b (neutral), #a855f7 (OTE)."""
 
-    user_prompt = f"""Analyze {req.symbol} on {req.timeframe} timeframe using {req.school.upper()} methodology.
+    user_prompt = f"""Analyze {req.symbol} on {req.timeframe} timeframe using strictly {req.school.upper()} methodology.
 Locale: {req.locale}. Total bars analyzed: {len(candles)}.
 Window range ms: {candles[0].timestamp} to {candles[-1].timestamp}.
 Swing High: {swing_high_candle.high} @ {swing_high_candle.timestamp}, Swing Low: {swing_low_candle.low} @ {swing_low_candle.timestamp}.
 Price change over window: {price_change:.2f}%.
-Computed structural & wave telemetry: {ctx_snippet or "(none provided)"}
+Computed {req.school.upper()} telemetry: {ctx_snippet or "(none provided)"}
 Sampled OHLC [ts, o, h, l, c]: {sampled}
-Provide structured zones aligned to the real timestamps and rich summaries."""
+Provide methodology-pure zones aligned to the real timestamps and bilingual summaries."""
 
     try:
         provider = get_llm_provider()
         llm_response = await provider.generate(system_prompt, user_prompt)
         parsed = _parse_llm_json(llm_response)
 
-        zones = [
-            Zone(
-                id=z.get("id") or f"z-ai-{idx}",
-                type=z.get("type", "SR"),
-                label=z.get("label", "Zone"),
-                price_high=z.get("price_high", closes[-1]),
-                price_low=z.get("price_low", closes[-1]),
-                time_start=z.get("time_start", candles[0].timestamp),
-                time_end=z.get("time_end", candles[-1].timestamp),
-                color=z.get("color", "#f59e0b"),
-                status=z.get("status", "fresh"),
-                confidence=z.get("confidence"),
-                rationale=z.get("rationale"),
+        t_min = candles[0].timestamp
+        t_max = candles[-1].timestamp
+        allowed_z = spec["allowed_zones"]
+        zones = []
+        for idx, z in enumerate(parsed.get("zones") or []):
+            if not isinstance(z, dict):
+                continue
+            z_type = str(z.get("type") or "SR").upper()
+            if allowed_z and z_type not in allowed_z:
+                continue
+            if not allowed_z:
+                continue
+            try:
+                raw_hi = float(z.get("price_high") if z.get("price_high") is not None else closes[-1])
+                raw_lo = float(z.get("price_low") if z.get("price_low") is not None else closes[-1])
+                raw_ts = int(z.get("time_start") if z.get("time_start") is not None else t_min)
+                raw_te = int(z.get("time_end") if z.get("time_end") is not None else t_max)
+            except (TypeError, ValueError):
+                continue
+            p_hi = max(raw_hi, raw_lo)
+            p_lo = min(raw_hi, raw_lo)
+            ts_clamped = max(t_min, min(t_max, min(raw_ts, raw_te)))
+            te_clamped = max(t_min, min(t_max, max(raw_ts, raw_te)))
+            raw_conf = z.get("confidence")
+            raw_rat = z.get("rationale")
+            zones.append(
+                Zone(
+                    id=str(z.get("id") or f"z-ai-{idx}"),
+                    type=z_type,
+                    label=str(z.get("label") or "Zone"),
+                    price_high=p_hi,
+                    price_low=p_lo,
+                    time_start=ts_clamped,
+                    time_end=te_clamped,
+                    color=str(z.get("color") or "#f59e0b"),
+                    status=str(z.get("status") or "fresh"),
+                    confidence=int(raw_conf) if isinstance(raw_conf, (int, float)) else None,
+                    rationale=str(raw_rat) if raw_rat is not None else None,
+                )
             )
-            for idx, z in enumerate(parsed.get("zones") or [])
-            if isinstance(z, dict)
-        ]
 
         analysis_id = str(uuid.uuid4())
         resolved_bias = str(parsed.get("bias") or bias).lower()
@@ -1244,8 +1317,8 @@ Provide structured zones aligned to the real timestamps and rich summaries."""
 
         extra_meta = {}
         if ctx:
-            for k in ("primaryWave", "alternateWave", "tradeSetup", "structureBreaks", "fibLevels"):
-                if ctx.get(k) is not None:
+            for k in spec["ctx_keys"]:
+                if k not in ("confidence", "invalidationPrice") and ctx.get(k) is not None:
                     extra_meta[k] = ctx[k]
         if inv_px is not None:
             extra_meta["invalidationPrice"] = inv_px
@@ -1276,7 +1349,7 @@ Provide structured zones aligned to the real timestamps and rich summaries."""
             summary_ar=summary_ar,
             summary_en=summary_en,
             trade_setup=ctx.get("tradeSetup") if ctx else None,
-            primary_wave=ctx.get("primaryWave") if ctx else None,
+            primary_wave=ctx.get("primaryWave") if (ctx and school_key in ("elliott", "confluence", "general")) else None,
         )
     except HTTPException:
         await _refund_reserved_quota(user_id, used_atomic_rpc)

@@ -280,6 +280,7 @@ describe("Phase 3.9–6 Hardening, Spec & /intro Showcase", () => {
     expect(isPublicRoute("/")).toBe(true);
     expect(isPublicRoute("/intro")).toBe(true);
     expect(isPublicRoute("/docs")).toBe(true);
+    expect(isPublicRoute("/changelog")).toBe(true);
     expect(isPublicRoute("/support")).toBe(true);
     expect(isPublicRoute("/chart")).toBe(false);
     expect(isPublicRoute("/store")).toBe(false);

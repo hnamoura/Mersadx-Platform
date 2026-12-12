@@ -27,13 +27,27 @@ export const MobileNav: React.FC = () => {
   const { profile, setAuthModalOpen, setProfileModalOpen } = useChartStore();
   const [moreOpen, setMoreOpen] = React.useState(false);
 
+  React.useEffect(() => {
+    if (!moreOpen) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMoreOpen(false);
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [moreOpen]);
+
   const navCls = (href: string) =>
     `flex flex-col items-center gap-1 ${pathname === href ? "text-accent" : "text-muted hover:text-text"}`;
 
   return (
     <>
       {moreOpen && (
-        <div className="md:hidden fixed inset-x-0 bottom-14 z-40 border-t border-border bg-surface-2/95 backdrop-blur p-4 space-y-3 shadow-2xl">
+        <>
+          <div
+            className="md:hidden fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px]"
+            onClick={() => setMoreOpen(false)}
+          />
+          <div className="md:hidden fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 border-t border-border bg-surface-2/95 backdrop-blur p-4 space-y-3 shadow-2xl">
           <div className="flex items-center justify-between text-xs font-semibold text-text">
             <span>{tx("أدوات وصفحات المنصة", "Platform Modules")}</span>
             <button
@@ -93,9 +107,10 @@ export const MobileNav: React.FC = () => {
             )}
           </div>
         </div>
+        </>
       )}
 
-      <nav className="h-14 border-t border-border liquid-glass flex items-center justify-around px-2 md:hidden shrink-0 sticky bottom-0 z-30">
+      <nav className="min-h-14 pb-[env(safe-area-inset-bottom)] border-t border-border liquid-glass flex items-center justify-around px-2 md:hidden shrink-0 sticky bottom-0 z-30">
         <Link href="/chart" className={navCls("/chart")} aria-label={tx("الشارت", "Chart")}>
           <PanelLeft className="w-5 h-5" />
           <span className="text-[10px]">{tx("الشارت", "Chart")}</span>

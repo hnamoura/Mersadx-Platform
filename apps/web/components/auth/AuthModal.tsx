@@ -16,23 +16,23 @@ import {
   Lock,
   User,
   KeyRound,
-  Send,
-  ArrowRight,
   AlertCircle,
   CheckCircle2,
   Eye,
   EyeOff,
   RefreshCw,
+  Loader2,
 } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 
 interface AuthModalProps {
   open: boolean;
+  initialMode?: "signin" | "signup";
   onClose: () => void;
   onAuthenticated: (profile: Profile) => void;
 }
 
-export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
+export function AuthModal({ open, initialMode = "signin", onClose, onAuthenticated }: AuthModalProps) {
   const { tx } = useLocale();
   const router = useRouter();
   const { siteConfig } = useSiteConfig();
@@ -107,10 +107,12 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           } catch {
             // ignore
           }
+        } else {
+          setMode(initialMode);
         }
       }
     }
-  }, [open]);
+  }, [open, initialMode]);
 
   const navigateAfterAuth = React.useCallback(() => {
     if (typeof window === "undefined") return;
@@ -342,7 +344,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
     <div className="fixed inset-0 z-[110] flex items-center justify-center p-4" aria-label="Auth Modal">
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
 
-      <div className="relative z-10 flex flex-col max-h-[90vh] w-full max-w-md bg-surface border border-border rounded-xl shadow-2xl overflow-hidden text-text">
+      <div className="relative z-10 flex flex-col max-h-[90vh] w-full max-w-md liquid-panel border border-border rounded-2xl shadow-2xl overflow-hidden text-text">
         <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
           <span className="font-bold text-text">
             {mode === "signin"
@@ -362,6 +364,36 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
         </header>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-4">
+          {mode !== "forgot" && (
+            <div className="grid grid-cols-2 rounded-xl border border-border bg-surface-2 p-1 text-xs font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("signin");
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`py-1.5 rounded-lg transition-colors ${
+                  mode === "signin" ? "bg-accent text-white shadow-sm" : "text-muted hover:text-text"
+                }`}
+              >
+                {tx("تسجيل الدخول", "Sign In")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("signup");
+                  setError(null);
+                  setNotice(null);
+                }}
+                className={`py-1.5 rounded-lg transition-colors ${
+                  mode === "signup" ? "bg-accent text-white shadow-sm" : "text-muted hover:text-text"
+                }`}
+              >
+                {tx("إنشاء حساب", "Sign Up")}
+              </button>
+            </div>
+          )}
           {!configured && (
             <div className="p-3 rounded bg-down/10 border border-down/30">
               <div className="flex items-start gap-2 text-xs">
@@ -377,7 +409,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
           )}
 
           {mode === "signup" && siteConfig.require_invite_code && (
-            <div className="p-2.5 rounded border border-amber-500/40 bg-amber-500/10 text-xs text-amber-300">
+            <div className="p-2.5 rounded border border-amber-500/40 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300">
               {tx(
                 "التسجيل متاح حالياً بالدعوات الخاصة فقط — أدخل رمز الدعوة للمتابعة.",
                 "Registration is currently invite-only — enter a valid invite code to proceed."
@@ -441,6 +473,7 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                 <div className="relative">
                   <input
                     type={showPassword ? "text" : "password"}
+                    dir="ltr"
                     minLength={6}
                     className="w-full py-1.5 px-2 pe-8 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
                     value={password}
@@ -558,9 +591,14 @@ export function AuthModal({ open, onClose, onAuthenticated }: AuthModalProps) {
                 className="w-full py-2 rounded border border-border bg-surface-2 text-sm text-text flex items-center justify-center gap-2 hover:bg-surface transition-colors disabled:opacity-50"
               >
                 {googleLoading ? (
-                  <ArrowRight className="w-4 h-4 animate-spin" />
+                  <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Send className="w-4 h-4" />
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#EA4335" d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.3-2.04 3.01l3.3 2.56c1.92-1.77 3.04-4.38 3.04-7.47 0-.72-.06-1.41-.19-2.08H12z" />
+                    <path fill="#34A853" d="M12 22c2.7 0 4.96-.9 6.62-2.43l-3.3-2.56c-.9.61-2.05.98-3.32.98-2.55 0-4.71-1.72-5.48-4.04H3.1v2.64C4.75 19.86 8.11 22 12 22z" />
+                    <path fill="#4A90E2" d="M6.52 13.95a5.88 5.88 0 0 1 0-3.9V7.41H3.1a9.98 9.98 0 0 0 0 9.18l3.42-2.64z" />
+                    <path fill="#FBBC05" d="M12 6.01c1.47 0 2.79.51 3.83 1.5l2.87-2.87C16.95 2.98 14.7 2 12 2 8.11 2 4.75 4.14 3.1 7.41l3.42 2.64C7.29 7.73 9.45 6.01 12 6.01z" />
+                  </svg>
                 )}
                 {googleLoading
                   ? tx("جاري المعالجة…", "Signing in…")

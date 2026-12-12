@@ -12,29 +12,22 @@ import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import { fetchMarketQuotes, fetchMarketQuoteSingle, fetchMarketFundamentals } from "@/lib/market-data";
 import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
-import { formatCompactUsd } from "@mersadx/shared";
 import {
+  formatAssetPrice,
+  formatCompactUsd,
   detectAssetClass,
   isDelayedSymbol,
   getCryptoSector,
   CRYPTO_ASSETS,
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
-import { ArrowRight, BarChart3, Loader2, Sun, Moon, RotateCw, Star } from "lucide-react";
+import { ArrowRight, BarChart3, Sun, Moon, RotateCw, Star } from "lucide-react";
 
 interface MarketClientProps {
   symbol: string;
 }
 
 const MARKET_TIMEFRAMES: Timeframe[] = ["1m", "5m", "15m", "1h", "4h", "1d", "1w"];
-
-function formatMarketPrice(n: number): string {
-  if (!Number.isFinite(n)) return "--";
-  if (n >= 100) return n.toFixed(2);
-  if (n >= 1) return n.toFixed(4);
-  if (n >= 0.01) return n.toFixed(5);
-  return n.toFixed(6);
-}
 
 export default function MarketClient({ symbol }: MarketClientProps) {
   const router = useRouter();
@@ -129,11 +122,32 @@ export default function MarketClient({ symbol }: MarketClientProps) {
 
   if (isLoading) {
     return (
-      <div className="flex h-dvh flex-col items-center justify-center bg-surface text-muted gap-2">
-        <Loader2 className="w-6 h-6 animate-spin text-accent" />
-        <span className="text-sm">
-          {tx(`جاري تحميل بيانات ${decodedSymbol}…`, `Loading ${decodedSymbol} market data…`)}
-        </span>
+      <div className="flex h-dvh flex-col overflow-hidden bg-surface text-text">
+        <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded mx-skeleton" />
+            <div className="space-y-1.5">
+              <div className="h-3.5 w-24 rounded mx-skeleton" />
+              <div className="h-2.5 w-32 rounded mx-skeleton" />
+            </div>
+          </div>
+          <div className="h-7 w-40 rounded mx-skeleton" />
+        </header>
+        <div className="flex-1 flex flex-col lg:flex-row min-h-0">
+          <aside className="w-full lg:w-80 border-b lg:border-b-0 lg:border-e border-border bg-surface-2 p-4 space-y-4">
+            <div className="h-10 w-44 rounded-lg mx-skeleton" />
+            <div className="grid grid-cols-2 gap-3">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={`sks-${i}`} className="h-11 rounded-lg mx-skeleton" />
+              ))}
+            </div>
+            <div className="h-28 rounded-xl mx-skeleton" />
+          </aside>
+          <main className="flex-1 p-4">
+            <div className="w-full h-full min-h-[280px] rounded-xl mx-skeleton" />
+          </main>
+        </div>
+        <MobileNav />
       </div>
     );
   }
@@ -197,18 +211,34 @@ export default function MarketClient({ symbol }: MarketClientProps) {
               <span className="font-bold text-text font-mono truncate">{decodedSymbol}</span>
               <span className="text-xs text-muted truncate">
                 {delayed
-                  ? tx("وكيل السوق · بيانات متأخرة", "Market Proxy · Delayed")
+                  ? tx("الأسواق العالمية · بيانات متأخرة", "Global Markets · 15m Delayed")
                   : tx("باينانس فيجن · مباشر 24س", "Binance Vision · 24h Live")}
               </span>
             </div>
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
+          <div className="hidden sm:flex items-center rounded-lg border border-border bg-surface-2 p-0.5">
+            {MARKET_TIMEFRAMES.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => setInterval(tf)}
+                className={`px-2 py-0.5 rounded text-xs font-mono transition-colors ${
+                  interval === tf
+                    ? "bg-accent text-white font-semibold"
+                    : "text-muted hover:text-text"
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
           <select
             value={interval}
             onChange={(e) => setInterval(e.target.value as Timeframe)}
             aria-label="Timeframe"
-            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none"
+            className="sm:hidden rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none"
           >
             {MARKET_TIMEFRAMES.map((tf) => (
               <option key={tf} value={tf}>
@@ -262,27 +292,27 @@ export default function MarketClient({ symbol }: MarketClientProps) {
         </div>
       </header>
 
-      <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-        <aside className="w-full md:w-80 border-b md:border-b-0 md:border-e border-border bg-surface-2 shrink-0 flex flex-col p-4 overflow-y-auto">
+      <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
+        <aside className="w-full md:w-80 max-h-[42dvh] md:max-h-none border-b md:border-b-0 md:border-e border-border bg-surface-2 shrink-0 flex flex-col p-4 overflow-y-auto">
           <div className="space-y-4">
             <div>
               <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
                 {tx("السعر الحالي", "Current Price")}
               </h3>
               <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-bold text-text font-mono">
-                  {formatMarketPrice(price)}
+                <span dir="ltr" className="text-2xl font-bold text-text font-mono">
+                  {formatAssetPrice(price, decodedSymbol)}
                 </span>
-                <span className={`text-lg font-medium font-mono ${up ? "text-up" : "text-down"}`}>
+                <span dir="ltr" className={`text-lg font-medium font-mono ${up ? "text-up" : "text-down"}`}>
                   {up ? "+" : ""}
                   {pct.toFixed(2)}%
                 </span>
               </div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Stat label={tx("أعلى 24س", "24h High")} value={formatMarketPrice(high ?? price)} />
-              <Stat label={tx("أدنى 24س", "24h Low")} value={formatMarketPrice(low ?? price)} />
-              <Stat label={tx("التغيير", "Change")} value={formatMarketPrice(change ?? 0)} />
+              <Stat label={tx("أعلى 24س", "24h High")} value={formatAssetPrice(high ?? price, decodedSymbol)} />
+              <Stat label={tx("أدنى 24س", "24h Low")} value={formatAssetPrice(low ?? price, decodedSymbol)} />
+              <Stat label={tx("التغيير", "Change")} value={formatAssetPrice(change ?? 0, decodedSymbol)} />
               <Stat label={tx("الحجم", "Volume")} value={volumeStr} />
             </div>
             <div className="pt-3 border-t border-border">
@@ -313,7 +343,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                 {futuresInfo?.fundingRate !== null && futuresInfo?.fundingRate !== undefined && (
                   <div className="flex justify-between">
                     <span>{tx("معدل التمويل", "Funding Rate")}</span>
-                    <span className={`font-mono ${futuresInfo.fundingRate >= 0 ? "text-up" : "text-down"}`}>
+                    <span dir="ltr" className={`font-mono ${futuresInfo.fundingRate >= 0 ? "text-up" : "text-down"}`}>
                       {futuresInfo.fundingRate >= 0 ? "+" : ""}
                       {(futuresInfo.fundingRate * 100).toFixed(4)}%
                     </span>
@@ -322,7 +352,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                 {futuresInfo?.openInterest !== null && futuresInfo?.openInterest !== undefined && (
                   <div className="flex justify-between">
                     <span>{tx("العقود المفتوحة", "Open Interest")}</span>
-                    <span className="font-mono text-text">
+                    <span dir="ltr" className="font-mono text-text">
                       {futuresInfo.openInterest.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                     </span>
                   </div>
@@ -391,7 +421,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                           </span>
                         </div>
                         {t && (
-                          <div className={`text-[10px] font-mono ${t.priceChangePercent >= 0 ? "text-up" : "text-down"}`}>
+                          <div dir="ltr" className={`text-[10px] font-mono ${t.priceChangePercent >= 0 ? "text-up" : "text-down"}`}>
                             {t.priceChangePercent >= 0 ? "+" : ""}
                             {t.priceChangePercent.toFixed(2)}%
                           </div>
@@ -405,7 +435,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
           </div>
         </aside>
 
-        <main className="flex-1 min-w-0 relative bg-surface min-h-[320px]">
+        <main className="flex-1 min-w-0 relative bg-surface min-h-[260px]">
           <KLineChartAdapter
             symbol={decodedSymbol}
             interval={interval}
@@ -422,7 +452,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex flex-col">
       <span className="text-xs text-muted">{label}</span>
-      <span className="text-sm text-text font-mono">{value}</span>
+      <span dir="ltr" className="text-sm text-text font-mono">{value}</span>
     </div>
   );
 }

@@ -90,12 +90,32 @@ describe("Phase 2 & 3 — Elliott Wave Engine, Real Asset Logos & Interactive Ch
     expect(res.primary!.cardinalRules.every((r) => r.passed)).toBe(true);
     expect(res.primary!.invalidationPrice).toBeGreaterThan(0);
 
-    const full = analyzeChartLocally(bars, "elliott", "BTCUSDT", "1h");
-    expect(full.primaryWave).not.toBeNull();
-    expect(full.tradeSetup).not.toBeNull();
-    expect(full.fibLevels.length).toBe(7);
+    const ell = analyzeChartLocally(bars, "elliott", "BTCUSDT", "1h");
+    expect(ell.primaryWave).not.toBeNull();
+    expect(ell.tradeSetup).not.toBeNull();
+    expect(ell.zones.length).toBe(0);
+    expect(ell.structureBreaks.length).toBe(0);
+    expect(ell.fibLevels.length).toBe(0);
+    expect(ell.primaryWave!.invalidationPrice).toBe(ell.invalidationPrice);
 
-    const invAnswer = answerLocalQuestion("Where is invalidation?", full, bars, "en");
+    const fib = analyzeChartLocally(bars, "fibonacci", "BTCUSDT", "1h");
+    expect(fib.primaryWave).toBeNull();
+    expect(fib.zones.length).toBe(0);
+    expect(fib.fibLevels.length).toBe(7);
+
+    const ict = analyzeChartLocally(bars, "ict", "BTCUSDT", "1h");
+    expect(ict.primaryWave).toBeNull();
+    expect(ict.fibLevels.length).toBe(7);
+
+    const smc = analyzeChartLocally(bars, "smc", "BTCUSDT", "1h");
+    expect(smc.primaryWave).toBeNull();
+    expect(smc.fibLevels.length).toBe(0);
+
+    const conf = analyzeChartLocally(bars, "confluence", "BTCUSDT", "1h");
+    expect(conf.primaryWave).not.toBeNull();
+    expect(conf.fibLevels.length).toBe(7);
+
+    const invAnswer = answerLocalQuestion("Where is invalidation?", ell, bars, "en");
     expect(invAnswer).toContain("Structural invalidation sits at");
   });
 

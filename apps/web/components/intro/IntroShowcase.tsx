@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { IntroChartPreview } from "@/components/intro/IntroChartPreview";
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import { useChartStore } from "@/lib/store";
@@ -18,6 +19,7 @@ import {
   Bell,
   BookOpen,
   CandlestickChart,
+  CheckCircle2,
   Code2,
   Compass,
   Globe2,
@@ -40,6 +42,34 @@ type TickerPill = {
   isBillions?: boolean;
 };
 
+function useRevealOnScroll<T extends HTMLElement>() {
+  const ref = React.useRef<T | null>(null);
+  const [visible, setVisible] = React.useState(
+    () => typeof IntersectionObserver === "undefined"
+  );
+
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          io.disconnect();
+        }
+      },
+      { threshold: 0.12 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  return { ref, visible };
+}
+
 export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/intro" }) {
   const { tx } = useLocale();
   const { profile, authLoading, setAuthModalOpen } = useChartStore();
@@ -52,6 +82,15 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
   const [flashMap, setFlashMap] = React.useState<Record<string, "up" | "down">>({});
   const prevPriceRef = React.useRef<Record<string, number>>({});
   const nextAutoPromptRef = React.useRef(false);
+
+  // Interactive Bento widget states (strictly $0 client-side reactivity)
+  const [waveMode, setWaveMode] = React.useState<"primary" | "alternate">("primary");
+  const [scriptLang, setScriptLang] = React.useState<"en" | "ar">("en");
+  const [riskPresetPct, setRiskPresetPct] = React.useState<0.5 | 1 | 2>(1);
+
+  const heroSectionRef = React.useRef<HTMLElement | null>(null);
+  const bentoReveal = useRevealOnScroll<HTMLDivElement>();
+  const secondaryReveal = useRevealOnScroll<HTMLDivElement>();
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -70,7 +109,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
   React.useEffect(() => {
     let active = true;
     if (typeof fetchIntroPreview === "function") {
-      void fetchIntroPreview("BTCUSDT").then((res) => {
+      void fetchIntroPreview("BTCUSDT", "1h").then((res) => {
         if (active && res && Array.isArray(res.strip)) {
           setStripQuotes(res.strip);
         }
@@ -118,6 +157,24 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
         pct: binanceMap.get("SOLUSDT")?.pct ?? previewQuoteMap.get("SOLUSDT")?.pct ?? undefined,
       },
       {
+        sym: "BNBUSDT",
+        label: "BNB/USDT",
+        price: binanceMap.get("BNBUSDT")?.price ?? undefined,
+        pct: binanceMap.get("BNBUSDT")?.pct ?? undefined,
+      },
+      {
+        sym: "XRPUSDT",
+        label: "XRP/USDT",
+        price: binanceMap.get("XRPUSDT")?.price ?? undefined,
+        pct: binanceMap.get("XRPUSDT")?.pct ?? undefined,
+      },
+      {
+        sym: "DOGEUSDT",
+        label: "DOGE/USDT",
+        price: binanceMap.get("DOGEUSDT")?.price ?? undefined,
+        pct: binanceMap.get("DOGEUSDT")?.pct ?? undefined,
+      },
+      {
         sym: "GC=F",
         label: "GOLD",
         price: previewQuoteMap.get("GC=F")?.price ?? undefined,
@@ -147,7 +204,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
     [binanceMap, previewQuoteMap]
   );
 
-  // Highlight subtle green/red flash when live ticker prices tick
+  // Subtle green/red highlight flash on real live ticks
   React.useEffect(() => {
     const nextFlash: Record<string, "up" | "down"> = {};
     let any = false;
@@ -172,13 +229,22 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
     e.currentTarget.style.setProperty("--my", `${e.clientY - rect.top}px`);
   };
 
+  const handleHeroMouseMove = (e: React.MouseEvent<HTMLElement>) => {
+    const el = heroSectionRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    el.style.setProperty("--hx", `${e.clientX - rect.left}px`);
+    el.style.setProperty("--hy", `${e.clientY - rect.top}px`);
+  };
+
   const formatStripVal = (item: TickerPill) => {
     if (item.price === undefined || !Number.isFinite(item.price)) return "—";
     if (item.isPctMetric) return `${item.price.toFixed(2)}%`;
     if (item.isBillions) return `$${item.price.toFixed(0)}B`;
-    if (item.price >= 1000) return `$${item.price.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
-    if (item.price >= 10) return item.price.toFixed(2);
-    return item.price.toFixed(4);
+    const usdPrefix = item.sym !== "EURUSD=X" ? "$" : "";
+    if (item.price >= 1000) return `${usdPrefix}${item.price.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+    if (item.price >= 10) return `${usdPrefix}${item.price.toFixed(2)}`;
+    return `${usdPrefix}${item.price.toFixed(4)}`;
   };
 
   const selectedLivePrice =
@@ -186,78 +252,101 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
     previewQuoteMap.get(selectedSymbol)?.price ??
     undefined;
 
-  const secondaryCapabilities = [
-    {
-      icon: Play,
-      titleAr: "إعادة التشغيل 100x وتحديات التمويل",
-      titleEn: "100x Bar Replay & Funded Challenges",
-      descAr: "اختبر استراتيجيتك شمعة بشمعة بسرعة تصل إلى 100x مع التداول الورقي وتحديات الحساب المموّل.",
-      descEn: "Step bar-by-bar at up to 100x speed with live script clipping, paper execution, and ELO duels.",
-      href: "/challenges",
-    },
-    {
-      icon: Layers,
-      titleAr: "66+ مؤشراً فنياً و8 شاشات متزامنة",
-      titleEn: "66+ Studies, TPO & 8 Synced Panes",
-      descAr: "بروفايل الحجم، الفوتبرنت، 38+ أداة رسم في فئات، حتى 8 نوافذ متزامنة، وحفظ سحابي فوري.",
-      descEn: "Volume Profile, Footprint clusters, 38+ drawing tools, 8 synchronized split panes, and cloud layout sync.",
-      href: "/chart",
-    },
-    {
-      icon: Bell,
-      titleAr: "تنبيهات سحابية 24/7 وسجل المطورين",
-      titleEn: "24/7 Cloud Alerts & Verified Store",
-      descAr: "تنبيهات السعر والموجات والمؤشرات تعمل على الخادم 24/7 عبر تيليجرام، البريد، إشعارات الدفع وWebhook.",
-      descEn: "Server-side alerts across price, indicators & scripts delivered cleanly when your browser is closed.",
-      href: "/store",
-    },
-  ];
+  const selectAndScrollToPreview = (sym: string) => {
+    setSelectedSymbol(sym);
+    if (typeof heroSectionRef.current?.scrollIntoView === "function") {
+      heroSectionRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  const paperAcct = 10000;
+  const riskUsd = Math.round(paperAcct * (riskPresetPct / 100));
+  const rewardUsd = Math.round(riskUsd * 2.5);
 
   return (
     <div className="min-h-screen text-text flex flex-col">
       <MarketingNav activePath={activePath} />
 
-      {/* Live Multi-Market Ticker Ribbon */}
+      {/* Seamless Infinite Multi-Market Live Marquee */}
       <div className="border-b border-border bg-surface/80 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar">
+        <div className="max-w-7xl mx-auto px-4 py-2 flex items-center gap-2.5 overflow-hidden">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-up/15 text-up text-[10px] font-semibold shrink-0 border border-up/25">
             <span className="w-1.5 h-1.5 rounded-full bg-up animate-pulse" />
             {tx("مباشر", "LIVE")}
           </span>
-          {stripItems.map((item) => {
-            const active = selectedSymbol === item.sym;
-            const flash = flashMap[item.sym];
-            const flashCls = flash === "up" ? "mx-flash-up" : flash === "down" ? "mx-flash-down" : "";
-            return (
-              <button
-                key={item.sym}
-                type="button"
-                onClick={() => setSelectedSymbol(item.sym)}
-                className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs font-mono shrink-0 transition-all ${flashCls} ${
-                  active
-                    ? "border-accent bg-accent/15 text-text shadow-sm shadow-accent/20"
-                    : "border-border/70 bg-surface-2/60 text-muted hover:text-text hover:border-border"
-                }`}
-              >
-                <AssetIcon symbol={item.sym} size={16} />
-                <span className="font-semibold text-text">{item.label}</span>
-                <span>{formatStripVal(item)}</span>
-                {item.pct !== undefined && Number.isFinite(item.pct) && (
-                  <span className={item.pct >= 0 ? "text-up" : "text-down"}>
-                    {item.pct >= 0 ? "+" : ""}
-                    {item.pct.toFixed(2)}%
-                  </span>
-                )}
-              </button>
-            );
-          })}
+
+          <div dir="ltr" className="mx-marquee-wrap flex-1 overflow-hidden">
+            <div className="mx-marquee-track">
+              <div className="flex items-center gap-2 pe-2 shrink-0">
+                {stripItems.map((item) => {
+                  const active = selectedSymbol === item.sym;
+                  const flash = flashMap[item.sym];
+                  const flashCls = flash === "up" ? "mx-flash-up" : flash === "down" ? "mx-flash-down" : "";
+                  return (
+                    <button
+                      key={`m1-${item.sym}`}
+                      type="button"
+                      onClick={() => setSelectedSymbol(item.sym)}
+                      className={`inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs font-mono shrink-0 transition-all ${flashCls} ${
+                        active
+                          ? "border-accent bg-accent/15 text-text shadow-sm shadow-accent/20"
+                          : "border-border/70 bg-surface-2/60 text-muted hover:text-text hover:border-border"
+                      }`}
+                    >
+                      <AssetIcon symbol={item.sym} size={15} />
+                      <span className="font-semibold text-text">{item.label}</span>
+                      <span>{formatStripVal(item)}</span>
+                      {item.pct !== undefined && Number.isFinite(item.pct) && (
+                        <span className={item.pct >= 0 ? "text-up" : "text-down"}>
+                          {item.pct >= 0 ? "+" : ""}
+                          {item.pct.toFixed(2)}%
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {/* Duplicate visual loop hidden from screen readers so button counts remain exact */}
+              <div aria-hidden="true" className="flex items-center gap-2 pe-2 shrink-0">
+                {stripItems.map((item) => {
+                  const active = selectedSymbol === item.sym;
+                  const flash = flashMap[item.sym];
+                  const flashCls = flash === "up" ? "mx-flash-up" : flash === "down" ? "mx-flash-down" : "";
+                  return (
+                    <span
+                      key={`m2-${item.sym}`}
+                      onClick={() => setSelectedSymbol(item.sym)}
+                      className={`cursor-pointer inline-flex items-center gap-2 px-2.5 py-1 rounded-lg border text-xs font-mono shrink-0 transition-all ${flashCls} ${
+                        active
+                          ? "border-accent bg-accent/15 text-text shadow-sm shadow-accent/20"
+                          : "border-border/70 bg-surface-2/60 text-muted hover:text-text hover:border-border"
+                      }`}
+                    >
+                      <AssetIcon symbol={item.sym} size={15} />
+                      <span className="font-semibold text-text">{item.label}</span>
+                      <span>{formatStripVal(item)}</span>
+                      {item.pct !== undefined && Number.isFinite(item.pct) && (
+                        <span className={item.pct >= 0 ? "text-up" : "text-down"}>
+                          {item.pct >= 0 ? "+" : ""}
+                          {item.pct.toFixed(2)}%
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
       <main className="flex-1">
-        {/* Hero Stage */}
-        <section className="relative overflow-hidden border-b border-border/60">
-          {/* Technical Grid + Brand Violet/Cyan Ambient Stage */}
+        {/* Hero Stage with Pointer-Reactive Glow */}
+        <section
+          ref={heroSectionRef}
+          onMouseMove={handleHeroMouseMove}
+          className="relative overflow-hidden border-b border-border/60"
+        >
           <div
             className="pointer-events-none absolute inset-0 opacity-40"
             style={{
@@ -268,7 +357,13 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
               WebkitMaskImage: "radial-gradient(ellipse 80% 70% at 50% 35%, #000 35%, transparent 100%)",
             }}
           />
-          <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(124,58,237,0.16),transparent_48%),radial-gradient(circle_at_bottom_left,rgba(6,182,212,0.10),transparent_45%)]" />
+          <div
+            className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+            style={{
+              background:
+                "radial-gradient(520px circle at var(--hx, 65%) var(--hy, 35%), rgba(124, 58, 237, 0.16), transparent 60%), radial-gradient(circle at bottom left, rgba(6, 182, 212, 0.10), transparent 45%)",
+            }}
+          />
 
           <div className="relative max-w-7xl mx-auto px-4 sm:px-6 py-10 lg:py-16 grid lg:grid-cols-12 gap-8 items-center">
             <div className="lg:col-span-5 space-y-6 mx-reveal">
@@ -292,14 +387,14 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
               </p>
 
               {siteConfig.require_invite_code && !profile && (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs font-medium">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-xs font-medium">
                   <KeyRound className="w-3.5 h-3.5" />
                   <span>{tx("الدخول والتسجيل بالدعوات الخاصة حالياً", "Invite-Only Registration Enabled")}</span>
                 </div>
               )}
 
               {inviteCode && !profile && (
-                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-300 flex items-center justify-between gap-2">
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2">
                   <span>
                     {tx(
                       `تم رصد كود دعوة (${inviteCode}) — أنشئ حسابك للاستفادة منه.`,
@@ -308,7 +403,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                   </span>
                   <button
                     type="button"
-                    onClick={() => setAuthModalOpen(true)}
+                    onClick={() => setAuthModalOpen(true, "signup")}
                     className="px-2.5 py-1 rounded bg-amber-500 text-black font-semibold shrink-0"
                   >
                     {tx("تفعيل", "Redeem")}
@@ -354,7 +449,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                     <div className="grid sm:grid-cols-2 gap-2.5">
                       <button
                         type="button"
-                        onClick={() => setAuthModalOpen(true)}
+                        onClick={() => setAuthModalOpen(true, "signin")}
                         className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-accent text-white font-semibold text-sm hover:bg-accent-hover transition-colors shadow-lg shadow-accent/25"
                       >
                         <LogIn className="w-4 h-4" />
@@ -362,7 +457,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                       </button>
                       <button
                         type="button"
-                        onClick={() => setAuthModalOpen(true)}
+                        onClick={() => setAuthModalOpen(true, "signup")}
                         className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl border border-accent/45 bg-accent/10 text-accent font-semibold text-sm hover:bg-accent/20 transition-colors"
                       >
                         <UserPlus className="w-4 h-4" />
@@ -451,7 +546,12 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
 
         {/* Interactive 12-Column Bento Showcase */}
         <section className="max-w-7xl mx-auto px-4 sm:px-6 py-14 space-y-8">
-          <div className="max-w-2xl space-y-2 mx-reveal">
+          <div
+            ref={bentoReveal.ref}
+            className={`max-w-2xl space-y-2 transition-all duration-500 ${
+              bentoReveal.visible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
+            }`}
+          >
             <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
               {tx("كل ما تحتاجه غرفة التداول الاحترافية", "Everything an independent desk needs in one terminal")}
             </h2>
@@ -463,137 +563,382 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
             </p>
           </div>
 
-          {/* Featured Interactive Bento Row */}
+          {/* Interactive Bento Widgets Row */}
           <div className="grid lg:grid-cols-12 gap-4">
-            {/* Bento Card 1: Interactive Elliott Wave & SMC AI */}
-            <Link
-              href="/ai"
+            {/* Widget 1: Interactive Elliott Wave & Cardinal Rules Card */}
+            <div
               onMouseMove={handleCardMouseMove}
-              className="lg:col-span-5 group relative overflow-hidden rounded-2xl liquid-card p-5 space-y-4"
+              className="lg:col-span-5 relative overflow-hidden rounded-2xl liquid-card p-5 space-y-4 flex flex-col justify-between"
             >
-              <div className="flex items-center justify-between">
-                <div className="w-10 h-10 rounded-xl bg-accent/15 border border-accent/30 text-accent flex items-center justify-center">
-                  <Waves className="w-5 h-5" />
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="w-10 h-10 rounded-xl bg-accent/15 border border-accent/30 text-accent flex items-center justify-center">
+                    <Waves className="w-5 h-5" />
+                  </div>
+                  <div className="flex items-center rounded-lg border border-border/70 bg-bg/60 p-0.5 text-[10px] font-mono">
+                    <button
+                      type="button"
+                      onClick={() => setWaveMode("primary")}
+                      className={`px-2 py-0.5 rounded transition-colors ${
+                        waveMode === "primary"
+                          ? "bg-accent text-white font-semibold"
+                          : "text-muted hover:text-text"
+                      }`}
+                    >
+                      {tx("الأساسي 86%", "Primary 86%")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWaveMode("alternate")}
+                      className={`px-2 py-0.5 rounded transition-colors ${
+                        waveMode === "alternate"
+                          ? "bg-amber-500 text-black font-semibold"
+                          : "text-muted hover:text-text"
+                      }`}
+                    >
+                      {tx("البديل 68%", "Alternate 68%")}
+                    </button>
+                  </div>
                 </div>
-                <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                  {tx("عد موجات إليوت + SMC", "Elliott + SMC Live")}
-                </span>
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="font-bold text-lg text-text">
-                  {tx("محلل إليوت والهيكل السعري التفاعلي", "Interactive Elliott Wave & SMC Inspector")}
-                </h3>
-                <p className="text-xs text-muted leading-relaxed">
-                  {tx(
-                    "رصد تلقائي لموجات 0-5 وABC مع فحص القواعد الثلاث الأساسية، مناطق الفجوات FVG وOB، وأهداف Entry / SL / TP بضغطة واحدة.",
-                    "Automatic 0-5 & ABC counting with 3 cardinal-rule validation, mitigated-aware FVG/OB zones, invalidation price, and 1-click Paper Execution."
-                  )}
-                </p>
-              </div>
-              <div className="rounded-xl border border-border/70 bg-bg/60 p-3 font-mono text-[10px] space-y-1.5">
-                <div className="flex items-center justify-between text-muted">
-                  <span>PRIMARY COUNT</span>
-                  <span className="text-emerald-400">3/3 RULES PASSED · 86%</span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 text-center">
-                  <div className="rounded bg-surface-2/80 py-1 text-text">W2 61.8%</div>
-                  <div className="rounded bg-accent/15 py-1 text-accent">W3 161.8%</div>
-                  <div className="rounded bg-rose-500/15 py-1 text-rose-400">INV LOCK</div>
-                </div>
-              </div>
-            </Link>
 
-            {/* Bento Card 2: Bilingual MersadScript Preview */}
-            <Link
-              href="/chart/script"
-              onMouseMove={handleCardMouseMove}
-              className="lg:col-span-4 group relative overflow-hidden rounded-2xl liquid-card p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-400 flex items-center justify-center">
-                  <Code2 className="w-5 h-5" />
+                <div className="space-y-1">
+                  <h3 className="font-bold text-lg text-text">
+                    {tx("محلل إليوت والمدارس المنفصلة التفاعلي", "School-Pure Elliott Wave & SMC AI")}
+                  </h3>
+                  <p className="text-xs text-muted leading-relaxed">
+                    {tx(
+                      "كل مدرسة تعمل بدقتها المستقلة: عدّ موجي 0-5 وABC مع التحقق من القواعد الثلاث، أو ICT/FVG، أو SMC OB بلا تداخل.",
+                      "Each methodology stays strictly focused: 0-5 & ABC counting with cardinal-rule checks, pure ICT FVG/OTE, or SMC Order Blocks."
+                    )}
+                  </p>
                 </div>
-                <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30">
-                  MersadScript v2 + JS
-                </span>
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="font-bold text-lg text-text">
-                  {tx("لغة برمجة ثنائية اللغة + ذكاء اصطناعي", "Bilingual Scripting + Verified AI")}
-                </h3>
-                <p className="text-xs text-muted leading-relaxed">
-                  {tx(
-                    "توليد سكربتات MersadScript وPro JS مع اختبار فوري وتقارير أداء Sharpe وBacktesting.",
-                    "Write Arabic/English DSL or QuickJS-WASM studies with live Bar Magnifier backtesting and Sharpe metrics."
-                  )}
-                </p>
-              </div>
-              <pre
-                dir="ltr"
-                className="rounded-xl border border-border/70 bg-bg/75 p-2.5 font-mono text-[10px] text-sky-300 leading-relaxed overflow-x-auto no-scrollbar"
-              >{`indicator "Smart Bias" overlay
-let f = ema(close, 9)
-let s = ema(close, 21)
-draw f name "Fast" color mint
-if crossup(f, s) then mark below "▲"`}</pre>
-            </Link>
 
-            {/* Bento Card 3: Multi-Market Logos & Dominance */}
-            <Link
-              href="/markets"
-              onMouseMove={handleCardMouseMove}
-              className="lg:col-span-3 group relative overflow-hidden rounded-2xl liquid-card p-5 space-y-4"
-            >
-              <div className="flex items-center justify-between">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center">
-                  <Globe2 className="w-5 h-5" />
+                {/* Live Animated SVG Wave Mini-Diagram */}
+                <div className="rounded-xl border border-border/70 bg-bg/75 p-3 space-y-2">
+                  <svg viewBox="0 0 280 76" className="w-full h-16 overflow-visible">
+                    {waveMode === "primary" ? (
+                      <g key="w-prim">
+                        <polyline
+                          fill="none"
+                          stroke="#8b5cf6"
+                          strokeWidth="2.2"
+                          points="10,64 56,28 84,50 156,10 192,32 246,8"
+                          className="mx-wave-draw"
+                        />
+                        <line x1="8" y1="50" x2="270" y2="50" stroke="#ef4444" strokeDasharray="3 3" strokeOpacity="0.6" />
+                        {[
+                          [10, 64, "0"],
+                          [56, 28, "1"],
+                          [84, 50, "2"],
+                          [156, 10, "3"],
+                          [192, 32, "4"],
+                          [246, 8, "5"],
+                        ].map(([cx, cy, lbl]) => (
+                          <g key={String(lbl)}>
+                            <circle cx={Number(cx)} cy={Number(cy)} r="3.2" fill="#8b5cf6" />
+                            <text x={Number(cx)} y={Number(cy) - 7} fontSize="9" textAnchor="middle" fill="var(--text)" fontFamily="var(--font-mono)">
+                              {lbl}
+                            </text>
+                          </g>
+                        ))}
+                      </g>
+                    ) : (
+                      <g key="w-alt">
+                        <polyline
+                          fill="none"
+                          stroke="#f59e0b"
+                          strokeWidth="2.2"
+                          strokeDasharray="4 3"
+                          points="14,16 74,56 138,28 212,66 266,40"
+                          className="mx-wave-draw-dashed"
+                        />
+                        {[
+                          [14, 16, "0"],
+                          [74, 56, "A"],
+                          [138, 28, "B"],
+                          [212, 66, "C"],
+                          [266, 40, "D?"],
+                        ].map(([cx, cy, lbl]) => (
+                          <g key={String(lbl)}>
+                            <circle cx={Number(cx)} cy={Number(cy)} r="3.2" fill="#f59e0b" />
+                            <text x={Number(cx)} y={Number(cy) - 7} fontSize="9" textAnchor="middle" className="fill-amber-700 dark:fill-amber-200" fontFamily="var(--font-mono)">
+                              {lbl}
+                            </text>
+                          </g>
+                        ))}
+                      </g>
+                    )}
+                  </svg>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-up">
+                    <span className="inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" /> W2 &lt; 100% W1
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" /> W3 ≠ Shortest
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" /> No W4/W1 Overlap
+                    </span>
+                  </div>
                 </div>
-                <span className="font-mono text-[10px] text-up font-semibold">$0 Keyless</span>
               </div>
-              <div className="space-y-1.5">
-                <h3 className="font-bold text-lg text-text">
-                  {tx("تغطية شاملة لجميع الأسواق", "Every Global Market Unified")}
+
+              <div className="flex items-center justify-end">
+                <Link
+                  href="/ai"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
+                >
+                  <span>{tx("جرّب المحلل التفاعلي", "Open AI Analyzer")}</span>
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                </Link>
+              </div>
+            </div>
+
+            {/* Widget 2: Interactive Bilingual MersadScript Preview + Synchronized Study Curve */}
+            <div
+              onMouseMove={handleCardMouseMove}
+              className="lg:col-span-4 relative overflow-hidden rounded-2xl liquid-card p-5 space-y-3.5 flex flex-col justify-between"
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-400 flex items-center justify-center">
+                    <Code2 className="w-5 h-5" />
+                  </div>
+                  <div className="flex items-center rounded-lg border border-border/70 bg-bg/60 p-0.5 text-[10px] font-mono">
+                    <button
+                      type="button"
+                      onClick={() => setScriptLang("en")}
+                      className={`px-2 py-0.5 rounded transition-colors ${
+                        scriptLang === "en" ? "bg-sky-500 text-black font-semibold" : "text-muted hover:text-text"
+                      }`}
+                    >
+                      EN DSL
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setScriptLang("ar")}
+                      className={`px-2 py-0.5 rounded transition-colors ${
+                        scriptLang === "ar" ? "bg-sky-500 text-black font-semibold" : "text-muted hover:text-text"
+                      }`}
+                    >
+                      عربي
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <h3 className="font-bold text-lg text-text">
+                    {tx("لغة MersadScript ثنائية اللغة", "Bilingual Scripting + Verified AI")}
+                  </h3>
+                  <p className="text-xs text-muted leading-relaxed">
+                    {tx(
+                      "اكتب المؤشرات بالعربية أو الإنجليزية أو QuickJS-WASM مع إصلاح تلقائي من AI واختبار تاريخي.",
+                      "Author studies in Arabic, English, or QuickJS-WASM with AI verification and Bar Magnifier testing."
+                    )}
+                  </p>
+                </div>
+
+                <pre
+                  dir={scriptLang === "ar" ? "rtl" : "ltr"}
+                  className="rounded-xl border border-border/70 bg-bg/80 p-2.5 font-mono text-[10px] text-sky-700 dark:text-sky-300 leading-relaxed overflow-x-auto no-scrollbar"
+                >
+                  {scriptLang === "ar"
+                    ? `مؤشر "انحياز ذكي" تراكب\nليكن سريع = متوسط_اسي(اغلاق, 9)\nليكن بطيء = متوسط_اسي(اغلاق, 21)\nارسم سريع باسم "EMA9" بلون #38bdf8`
+                    : `indicator "Smart Bias" overlay\nlet f = ema(close, 9)\nlet s = ema(close, 21)\ndraw f name "Fast" color mint\nif crossup(f, s) then mark below "▲"`}
+                </pre>
+
+                {/* Mini Curve Output */}
+                <div className="rounded-xl border border-border/60 bg-bg/65 px-2.5 py-1.5">
+                  <svg viewBox="0 0 240 44" className="w-full h-10">
+                    <polyline fill="none" stroke="#f59e0b" strokeWidth="1.4" points="4,30 48,27 96,32 148,22 236,12" opacity="0.8" />
+                    <polyline fill="none" stroke="#38bdf8" strokeWidth="1.8" points="4,34 48,29 96,24 148,14 236,6" />
+                    <polygon points="86,29 91,37 81,37" fill="#22c55e" />
+                  </svg>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end">
+                <Link
+                  href="/chart/script"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 dark:text-sky-400 hover:underline"
+                >
+                  <span>{tx("افتح محرر السكربت", "Open Script Studio")}</span>
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                </Link>
+              </div>
+            </div>
+
+            {/* Widget 3: Live Multi-Market Movers Mini-Table */}
+            <div
+              onMouseMove={handleCardMouseMove}
+              className="lg:col-span-3 relative overflow-hidden rounded-2xl liquid-card p-5 space-y-3 flex flex-col justify-between"
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center">
+                    <Globe2 className="w-5 h-5" />
+                  </div>
+                  <span className="font-mono text-[10px] text-up font-semibold">$0 Keyless</span>
+                </div>
+                <div className="space-y-1">
+                  <h3 className="font-bold text-lg text-text">
+                    {tx("أسواق العالم المباشرة", "Global Markets Live")}
+                  </h3>
+                  <p className="text-xs text-muted">
+                    {tx("اضغط لأي أصل لعرضه بالشارت أعلى الصفحة.", "Click any ticker to preview live above.")}
+                  </p>
+                </div>
+
+                <div className="space-y-1">
+                  {stripItems.slice(0, 5).map((item) => {
+                    const active = selectedSymbol === item.sym;
+                    return (
+                      <button
+                        key={`tbl-${item.sym}`}
+                        type="button"
+                        onClick={() => selectAndScrollToPreview(item.sym)}
+                        className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] font-mono border transition-colors ${
+                          active
+                            ? "border-accent/50 bg-accent/15 text-text"
+                            : "border-border/50 bg-bg/60 text-muted hover:text-text hover:border-border"
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 truncate">
+                          <AssetIcon symbol={item.sym} size={15} />
+                          <span className="text-text font-semibold">{item.label}</span>
+                        </span>
+                        <span dir="ltr" className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-text">{formatStripVal(item)}</span>
+                          {item.pct !== undefined && Number.isFinite(item.pct) && (
+                            <span className={item.pct >= 0 ? "text-up" : "text-down"}>
+                              {item.pct >= 0 ? "+" : ""}
+                              {item.pct.toFixed(1)}%
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end">
+                <Link
+                  href="/markets"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-amber-400 hover:underline"
+                >
+                  <span>{tx("تصفح كل الأسواق", "Explore All Markets")}</span>
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                </Link>
+              </div>
+            </div>
+          </div>
+
+          {/* Interactive Secondary Cards */}
+          <div
+            ref={secondaryReveal.ref}
+            className={`grid sm:grid-cols-3 gap-4 transition-all duration-500 ${
+              secondaryReveal.visible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-4"
+            }`}
+          >
+            {/* Card 4: Simulated Paper Trading R:R Calculator */}
+            <div
+              onMouseMove={handleCardMouseMove}
+              className="rounded-2xl liquid-card p-5 space-y-3 flex flex-col justify-between"
+            >
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="w-10 h-10 rounded-xl bg-accent/12 border border-accent/25 text-accent flex items-center justify-center">
+                    <Play className="w-5 h-5" />
+                  </div>
+                  <div className="flex items-center gap-1 font-mono text-[10px]">
+                    {([0.5, 1, 2] as const).map((r) => (
+                      <button
+                        key={r}
+                        type="button"
+                        onClick={() => setRiskPresetPct(r)}
+                        className={`px-1.5 py-0.5 rounded border transition-colors ${
+                          riskPresetPct === r
+                            ? "border-accent bg-accent text-white"
+                            : "border-border bg-bg/50 text-muted hover:text-text"
+                        }`}
+                      >
+                        {r}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <h3 className="font-bold text-base text-text">
+                  {tx("إعادة التشغيل 100x وتحديات التمويل", "100x Bar Replay & Paper Execution")}
                 </h3>
                 <p className="text-xs text-muted leading-relaxed">
                   {tx(
-                    "كريبتو، BTC.D، TOTAL، فوركس، أسهم أمريكية ومصرية ومعادن.",
-                    "Crypto, BTC.D, TOTAL, Forex, US & EGX equities, Gold & Oil."
+                    "اختبر استراتيجيتك شمعة بشمعة حتى سرعة 100x مع إدارة مخاطرة فورية وتحديات الحساب المموّل.",
+                    "Step candle-by-candle up to 100x speed with automated position sizing and ELO trading duels."
                   )}
                 </p>
+                <div dir="ltr" className="rounded-xl border border-border/60 bg-bg/70 px-3 py-2 flex items-center justify-between text-[11px] font-mono">
+                  <span className="text-down">SL -${riskUsd}</span>
+                  <span className="text-muted">1 : 2.5</span>
+                  <span className="text-up font-bold">TP +${rewardUsd}</span>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                {["BTCUSDT", "ETHUSDT", "AAPL", "NVDA", "EURUSD=X", "GC=F", "BTC.D"].map((s) => (
-                  <span
-                    key={s}
-                    className="inline-flex items-center gap-1 rounded-full border border-border/70 bg-bg/60 px-2 py-0.5 text-[10px] font-mono text-text"
-                  >
-                    <AssetIcon symbol={s} size={14} />
-                    <span>{s.replace("USDT", "").replace("=X", "")}</span>
-                  </span>
+              <Link href="/challenges" className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline self-end">
+                <span>{tx("التحديات والتمويل", "Challenges")}</span>
+                <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+              </Link>
+            </div>
+
+            {/* Card 5: Multi-Pane Split Workspace */}
+            <Link
+              href="/chart"
+              onMouseMove={handleCardMouseMove}
+              className="group rounded-2xl liquid-card p-5 space-y-3"
+            >
+              <div className="w-10 h-10 rounded-xl bg-accent/12 border border-accent/25 text-accent flex items-center justify-center group-hover:scale-105 transition-transform">
+                <Layers className="w-5 h-5" />
+              </div>
+              <h3 className="font-bold text-base text-text">
+                {tx("66+ مؤشراً فنياً و8 شاشات متزامنة", "66+ Studies, TPO & 8 Synced Panes")}
+              </h3>
+              <p className="text-xs text-muted leading-relaxed">
+                {tx(
+                  "بروفايل الحجم، الفوتبرنت، 38+ أداة رسم في فئات، حتى 8 نوافذ متزامنة، وحفظ سحابي فوري.",
+                  "Volume Profile, Footprint clusters, 38+ drawing tools, 8 synchronized split panes, and cloud layout sync."
+                )}
+              </p>
+              <div className="grid grid-cols-4 gap-1 pt-1" dir="ltr">
+                {["BTC", "ETH", "BTC.D", "GOLD"].map((lbl) => (
+                  <div key={lbl} className="rounded border border-border/60 bg-bg/60 py-1.5 text-center font-mono text-[9px] text-muted">
+                    {lbl}
+                  </div>
                 ))}
               </div>
             </Link>
-          </div>
 
-          {/* Secondary Capability Cards */}
-          <div className="grid sm:grid-cols-3 gap-4">
-            {secondaryCapabilities.map((p) => {
-              const Icon = p.icon;
-              return (
-                <Link
-                  key={p.href}
-                  href={p.href}
-                  onMouseMove={handleCardMouseMove}
-                  className="group rounded-2xl liquid-card p-5 space-y-3"
-                >
-                  <div className="w-10 h-10 rounded-xl bg-accent/12 border border-accent/25 text-accent flex items-center justify-center group-hover:scale-105 transition-transform">
-                    <Icon className="w-5 h-5" />
-                  </div>
-                  <h3 className="font-bold text-base text-text">{tx(p.titleAr, p.titleEn)}</h3>
-                  <p className="text-xs text-muted leading-relaxed">{tx(p.descAr, p.descEn)}</p>
-                </Link>
-              );
-            })}
+            {/* Card 6: 24/7 Cloud Alerts */}
+            <Link
+              href="/store"
+              onMouseMove={handleCardMouseMove}
+              className="group rounded-2xl liquid-card p-5 space-y-3"
+            >
+              <div className="w-10 h-10 rounded-xl bg-accent/12 border border-accent/25 text-accent flex items-center justify-center group-hover:scale-105 transition-transform">
+                <Bell className="w-5 h-5" />
+              </div>
+              <h3 className="font-bold text-base text-text">
+                {tx("تنبيهات سحابية 24/7 وسجل المطورين", "24/7 Cloud Alerts & Verified Store")}
+              </h3>
+              <p className="text-xs text-muted leading-relaxed">
+                {tx(
+                  "تنبيهات السعر والموجات والمؤشرات تعمل على الخادم 24/7 مع إشعارات الدفع والويب هوك.",
+                  "Server-side alerts across price, waves & scripts delivered cleanly even when your browser is closed."
+                )}
+              </p>
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
+                <span>TRIGGER READY</span>
+                <span>24/7 WORKER</span>
+              </div>
+            </Link>
           </div>
         </section>
 
@@ -651,17 +996,7 @@ if crossup(f, s) then mark below "▲"`}</pre>
             </div>
           </div>
 
-          <footer className="border-t border-border/50 max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
-            <span className="font-mono">© {new Date().getFullYear()} MersadX</span>
-            <div className="flex flex-wrap items-center gap-4">
-              <Link href="/features" className="hover:text-text">{tx("الميزات", "Features")}</Link>
-              <Link href="/docs" className="hover:text-text">{tx("التوثيق", "Docs")}</Link>
-              <Link href="/plans" className="hover:text-text">{tx("الباقات", "Plans")}</Link>
-              <Link href="/support" className="hover:text-text">{tx("الدعم", "Support")}</Link>
-              <Link href="/privacy" className="hover:text-text">{tx("الخصوصية", "Privacy")}</Link>
-              <Link href="/terms" className="hover:text-text">{tx("الشروط", "Terms")}</Link>
-            </div>
-          </footer>
+          <MarketingFooter />
         </section>
       </main>
     </div>

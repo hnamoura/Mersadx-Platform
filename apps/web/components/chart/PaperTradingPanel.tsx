@@ -52,6 +52,25 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
 
   const [height, setHeight] = React.useState(258);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const settingsRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!settingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSettingsOpen(false);
+    };
+    const onDown = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setSettingsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [settingsOpen]);
 
   // Order ticket inputs
   const [side, setSide] = React.useState<PaperOrderSide>("buy");
@@ -289,8 +308,8 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
       )}
 
       {/* Header Strip */}
-      <div className="h-9 px-3 flex items-center justify-between gap-2 bg-surface-2/60 border-b border-border/60 overflow-x-auto no-scrollbar">
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="h-9 px-3 flex items-center justify-between gap-2 bg-surface-2/60 border-b border-border/60 relative">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setPaperTerminalOpen(!paperTerminalOpen)}
@@ -331,23 +350,23 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
         <div className="flex items-center gap-3 text-[11px] font-mono shrink-0">
           <span className="text-muted hidden sm:inline">
             {tx("الرصيد", "Balance")}{" "}
-            <strong className="text-text">${paperAccount.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+            <strong dir="ltr" className="text-text">${paperAccount.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
           </span>
           <span className="text-muted">
             {tx("القيمة", "Equity")}{" "}
-            <strong className="text-text">${equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
+            <strong dir="ltr" className="text-text">${equity.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
           </span>
           <span className="text-muted hidden md:inline">
             {tx("مفتوح", "Open")}{" "}
-            <strong className={totalOpenPnl >= 0 ? "text-up" : "text-down"}>
+            <strong dir="ltr" className={totalOpenPnl >= 0 ? "text-up" : "text-down"}>
               {totalOpenPnl >= 0 ? "+" : ""}${totalOpenPnl.toFixed(2)}
             </strong>
           </span>
           <span className={netPct >= 0 ? "text-up font-semibold" : "text-down font-semibold"}>
-            {tx("الصافي", "Net")} {netPct >= 0 ? "+" : ""}
-            {netPct.toFixed(2)}%
+            {tx("الصافي", "Net")}{" "}
+            <strong dir="ltr">{netPct >= 0 ? "+" : ""}{netPct.toFixed(2)}%</strong>
           </span>
-          <div className="relative">
+          <div ref={settingsRef} className="relative">
             <button
               type="button"
               onClick={() => setSettingsOpen((p) => !p)}
@@ -406,7 +425,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     onClick={() => handleSideSwitch("buy")}
                     className={`py-1.5 rounded font-semibold transition-colors border ${
                       side === "buy"
-                        ? "bg-text text-surface border-text"
+                        ? "bg-up text-white border-up"
                         : "bg-surface-2 text-muted border-border hover:text-text"
                     }`}
                   >
@@ -417,7 +436,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     onClick={() => handleSideSwitch("sell")}
                     className={`py-1.5 rounded font-semibold transition-colors border ${
                       side === "sell"
-                        ? "bg-accent text-white border-accent"
+                        ? "bg-down text-white border-down"
                         : "bg-surface-2 text-muted border-border hover:text-text"
                     }`}
                   >
@@ -579,25 +598,25 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                 <div className="space-y-1 text-[11px] font-mono">
                   <div className="flex justify-between">
                     <span className="text-muted font-sans">{tx("الكمية", "Qty")}</span>
-                    <span className="text-text">{sizing.qty.toFixed(entryRef > 100 ? 4 : 2)}</span>
+                    <span dir="ltr" className="text-text">{sizing.qty.toFixed(entryRef > 100 ? 4 : 2)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted font-sans">{tx("قيمة الصفقة", "Order Value")}</span>
-                    <span className="text-text">${sizing.orderValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+                    <span dir="ltr" className="text-text">${sizing.orderValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted font-sans">{tx("المخاطرة", "Risk")}</span>
-                    <span className="text-down">
+                    <span dir="ltr" className="text-down">
                       ${sizing.riskDollars.toFixed(2)} ({sizing.riskPct.toFixed(2)}%)
                     </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted font-sans">{tx("الربح المتوقع", "Expected Profit")}</span>
-                    <span className="text-up">+${sizing.expectedProfit.toFixed(2)}</span>
+                    <span dir="ltr" className="text-up">+${sizing.expectedProfit.toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted font-sans">R:R</span>
-                    <span className="text-accent font-semibold">1 : {sizing.rr.toFixed(2)}</span>
+                    <span dir="ltr" className="text-accent font-semibold">1 : {sizing.rr.toFixed(2)}</span>
                   </div>
                 </div>
 
@@ -607,8 +626,8 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     disabled={entryRef <= 0 || sizing.qty <= 0}
                     className={`w-full py-2 rounded font-semibold text-xs transition-colors disabled:opacity-40 ${
                       side === "buy"
-                        ? "bg-text text-surface hover:opacity-90"
-                        : "bg-accent text-white hover:bg-accent-hover"
+                        ? "bg-up text-white hover:opacity-90"
+                        : "bg-down text-white hover:opacity-90"
                     }`}
                   >
                     {side === "buy" ? tx("شراء", "Buy") : tx("بيع", "Sell")}{" "}
@@ -652,13 +671,13 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                           <td className={`py-1.5 font-semibold ${o.side === "buy" ? "text-up" : "text-down"}`}>
                             {o.side === "buy" ? tx("شراء", "LONG") : tx("بيع", "SHORT")}
                           </td>
-                          <td className="py-1.5 text-end">{o.qty}</td>
-                          <td className="py-1.5 text-end">{formatAssetPrice(o.entryPrice, o.symbol)}</td>
-                          <td className="py-1.5 text-end">{formatAssetPrice(mark, o.symbol)}</td>
-                          <td className="py-1.5 text-end text-muted">
+                          <td dir="ltr" className="py-1.5 text-end">{o.qty}</td>
+                          <td dir="ltr" className="py-1.5 text-end">{formatAssetPrice(o.entryPrice, o.symbol)}</td>
+                          <td dir="ltr" className="py-1.5 text-end">{formatAssetPrice(mark, o.symbol)}</td>
+                          <td dir="ltr" className="py-1.5 text-end text-muted">
                             {o.sl ? formatAssetPrice(o.sl, o.symbol) : "--"} / {o.tp ? formatAssetPrice(o.tp, o.symbol) : "--"}
                           </td>
-                          <td className={`py-1.5 text-end font-semibold ${pnl >= 0 ? "text-up" : "text-down"}`}>
+                          <td dir="ltr" className={`py-1.5 text-end font-semibold ${pnl >= 0 ? "text-up" : "text-down"}`}>
                             {pnl >= 0 ? "+" : ""}${pnl.toFixed(2)} ({pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(2)}%)
                           </td>
                           <td className="py-1.5 text-end">
@@ -720,9 +739,9 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                         <td className={o.side === "buy" ? "text-up" : "text-down"}>
                           {o.side.toUpperCase()} {o.orderType.toUpperCase()}
                         </td>
-                        <td className="py-1.5 text-end">{formatAssetPrice(o.limitPrice ?? o.entryPrice, o.symbol)}</td>
-                        <td className="py-1.5 text-end">{o.qty}</td>
-                        <td className="py-1.5 text-end text-muted">
+                        <td dir="ltr" className="py-1.5 text-end">{formatAssetPrice(o.limitPrice ?? o.entryPrice, o.symbol)}</td>
+                        <td dir="ltr" className="py-1.5 text-end">{o.qty}</td>
+                        <td dir="ltr" className="py-1.5 text-end text-muted">
                           {o.sl ? formatAssetPrice(o.sl, o.symbol) : "--"} / {o.tp ? formatAssetPrice(o.tp, o.symbol) : "--"}
                         </td>
                         <td className="py-1.5 text-end">
@@ -780,12 +799,12 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                             ({o.side === "buy" ? "L" : "S"})
                           </span>
                         </td>
-                        <td className="py-1 text-end">{formatAssetPrice(o.entryPrice, o.symbol)}</td>
-                        <td className="py-1 text-end">{o.exitPrice ? formatAssetPrice(o.exitPrice, o.symbol) : "--"}</td>
-                        <td className={`py-1 text-end font-semibold ${(o.realizedPnl ?? 0) >= 0 ? "text-up" : "text-down"}`}>
+                        <td dir="ltr" className="py-1 text-end">{formatAssetPrice(o.entryPrice, o.symbol)}</td>
+                        <td dir="ltr" className="py-1 text-end">{o.exitPrice ? formatAssetPrice(o.exitPrice, o.symbol) : "--"}</td>
+                        <td dir="ltr" className={`py-1 text-end font-semibold ${(o.realizedPnl ?? 0) >= 0 ? "text-up" : "text-down"}`}>
                           {(o.realizedPnl ?? 0) >= 0 ? "+" : ""}${(o.realizedPnl ?? 0).toFixed(2)}
                         </td>
-                        <td className="py-1 text-end text-accent">{o.rMultiple !== undefined ? `${o.rMultiple}R` : "--"}</td>
+                        <td dir="ltr" className="py-1 text-end text-accent">{o.rMultiple !== undefined ? `${o.rMultiple}R` : "--"}</td>
                         <td className="py-1 text-start ps-3 text-muted font-sans truncate max-w-[180px]">{o.note || "--"}</td>
                       </tr>
                     ))}
@@ -820,7 +839,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                 </div>
                 <div className="p-2 rounded border border-border bg-surface-2">
                   <div className="text-[10px] text-muted font-sans">{tx("صافي العائد", "Net PnL")}</div>
-                  <div className={`text-sm font-bold ${stats.netPnl >= 0 ? "text-up" : "text-down"}`}>
+                  <div dir="ltr" className={`text-sm font-bold ${stats.netPnl >= 0 ? "text-up" : "text-down"}`}>
                     {stats.netPnl >= 0 ? "+" : ""}${stats.netPnl.toFixed(2)}
                   </div>
                 </div>

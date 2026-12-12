@@ -1,14 +1,18 @@
 "use client";
 
+import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 import {
+  ArrowRight,
   CandlestickChart,
   Briefcase,
   PenTool,
   Code2,
   Radar,
+  Sparkles,
   Trophy,
 } from "lucide-react";
 
@@ -31,7 +35,7 @@ const FEATURES = [
   },
   {
     icon: PenTool,
-    titleAr: "35+ أداة رسم في فئات + قوالب والمفضلة",
+    titleAr: "38+ أداة رسم في فئات + قوالب والمفضلة",
     titleEn: "Categorized Drawing Tools & Favorites",
     descAr:
       "قوائم منبثقة للقنوات والهارمونيك وفيبوناتشي وجان وموجات إليوت بـ 15 درجة، مع شريط المفضلة العائم وقفل الكل وقوالب الرسم.",
@@ -69,14 +73,43 @@ export default function FeaturesPage() {
   const { locale, tx } = useLocale();
 
   return (
-    <div className="min-h-screen bg-bg/95 text-text selection:bg-accent/30 flex flex-col">
+    <div className="min-h-screen bg-bg text-text selection:bg-accent/30 flex flex-col">
       <MarketingNav activePath="/features" />
 
-      <main className="max-w-6xl mx-auto px-6 py-12 flex-1 w-full">
-        <h1 className="text-4xl font-bold tracking-tight mb-12">
-          {tx("الميزات", "Features")}
-        </h1>
-        <div className="grid md:grid-cols-3 gap-6">
+      <main className="max-w-6xl mx-auto px-6 py-12 flex-1 w-full space-y-10">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border/60 pb-6">
+          <div className="space-y-2 max-w-2xl">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-accent/30 bg-accent/10 text-accent text-xs font-medium">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{tx("مكونات منصة مرصاد إكس", "Terminal Capabilities")}</span>
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight">
+              {tx("الميزات والأدوات المتكاملة", "Institutional Features, Zero Cost")}
+            </h1>
+            <p className="text-sm text-muted">
+              {tx(
+                "مصممة من الألف إلى الياء لدعم الشارت متعدد المنصات، تحليل موجات إليوت، ولغة MersadScript ثنائية اللغة.",
+                "Built from the ground up for multi-exchange charting, isolated Chart AI methodologies, and bilingual MersadScript studies."
+              )}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/chart"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-hover transition-colors"
+            >
+              <span>{tx("افتح الشارت", "Open Chart")}</span>
+              <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+            </Link>
+            <Link
+              href="/plans"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-border bg-surface text-xs font-semibold hover:border-accent/50 transition-colors"
+            >
+              <span>{tx("الباقات", "Plans")}</span>
+            </Link>
+          </div>
+        </div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {FEATURES.map((f, i) => {
             const Icon = f.icon;
             return (
@@ -98,6 +131,7 @@ export default function FeaturesPage() {
           })}
         </div>
       </main>
+      <MarketingFooter />
       <MobileNav />
     </div>
   );

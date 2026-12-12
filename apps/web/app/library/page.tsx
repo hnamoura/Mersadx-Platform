@@ -8,6 +8,14 @@ import { useLocale } from "@/lib/locale";
 import { Copy, Check, Code2, ArrowUpRight, Search, Terminal, Sparkles } from "lucide-react";
 import { extractScriptCredit } from "@/lib/scripting/inputs";
 
+const CATEGORY_LABELS: Record<string, { ar: string; en: string }> = {
+  Trend: { ar: "الاتجاه", en: "Trend" },
+  Momentum: { ar: "الزخم", en: "Momentum" },
+  "Multi-Asset": { ar: "متعدد الأصول", en: "Multi-Asset" },
+  Astronomy: { ar: "الفلك الزمني", en: "Astronomy" },
+  Strategy: { ar: "استراتيجيات", en: "Strategy" },
+};
+
 type CatalogStudy = {
   id: string;
   titleAr: string;
@@ -326,8 +334,14 @@ export default function LibraryPage() {
                       : "border-border bg-surface-2 text-muted hover:text-text"
                   }`}
                 >
-                  <span>{c === "all" ? tx("الكل", "All") : c}</span>
-                  <span className="opacity-75 text-[10px]">({count})</span>
+                  <span>
+                    {c === "all"
+                      ? tx("الكل", "All")
+                      : CATEGORY_LABELS[c]
+                        ? tx(CATEGORY_LABELS[c].ar, CATEGORY_LABELS[c].en)
+                        : c}
+                  </span>
+                  <span dir="ltr" className="opacity-75 text-[10px]">({count})</span>
                 </button>
               );
             })}
@@ -335,7 +349,7 @@ export default function LibraryPage() {
           <span className="text-xs text-muted">
             {loadingCatalog
               ? tx("جاري تحميل الكتالوج الكامل…", "Loading full catalog…")
-              : `${visible.length} / ${studies.length} ${tx("نتيجة", "results")}`}
+              : <><span dir="ltr">{visible.length} / {studies.length}</span> {tx("نتيجة", "results")}</>}
           </span>
         </div>
 
@@ -365,25 +379,33 @@ export default function LibraryPage() {
               const lines = study.code.split("\n");
               const isExpanded = Boolean(expandedCodeIds[study.id]);
               const previewCode =
-                lines.length > 14 && !isExpanded ? `${lines.slice(0, 14).join("\n")}\n// ... (${lines.length - 14} more lines)` : study.code;
+                lines.length > 14 && !isExpanded
+                  ? `${lines.slice(0, 14).join("\n")}\n// ... (${tx(`${lines.length - 14} أسطر إضافية`, `${lines.length - 14} more lines`)})`
+                  : study.code;
               return (
                 <div
                   key={study.id}
-                  className="rounded-xl border border-border bg-surface-2/60 p-5 flex flex-col gap-3"
+                  className="rounded-2xl liquid-card p-5 flex flex-col gap-3"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-accent/15 text-accent">
-                          {study.category}
+                          {CATEGORY_LABELS[study.category]
+                            ? tx(CATEGORY_LABELS[study.category].ar, CATEGORY_LABELS[study.category].en)
+                            : study.category}
                         </span>
                         {study.kind && (
                           <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded border border-border bg-surface text-muted">
-                            {study.kind}
+                            {study.kind === "strategy"
+                              ? tx("استراتيجية", "Expert")
+                              : study.kind === "tool"
+                                ? tx("أداة", "Tool")
+                                : tx("مؤشر", "Indicator")}
                           </span>
                         )}
                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-border/60 text-muted">
-                          {study.isOverlay === false ? "Pane" : "Overlay"}
+                          {study.isOverlay === false ? tx("لوحة منفصلة", "Pane") : tx("على الشارت", "Overlay")}
                         </span>
                       </div>
                       <h2 className="text-lg font-bold text-text mt-2">{tx(study.titleAr, study.titleEn)}</h2>

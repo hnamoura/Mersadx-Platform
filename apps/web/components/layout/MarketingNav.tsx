@@ -24,6 +24,7 @@ const ECOSYSTEM_NAV = [
   { href: "/live", ar: "البث المباشر", en: "Live" },
   { href: "/docs", ar: "التوثيق", en: "Docs" },
   { href: "/features", ar: "الميزات", en: "Features" },
+  { href: "/changelog", ar: "سجل التحديثات", en: "Changelog" },
   { href: "/app", ar: "تطبيق الويب", en: "App" },
   { href: "/support", ar: "الدعم الفني", en: "Support" },
 ];
@@ -44,15 +45,25 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
   const ecoRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
-    if (!ecoOpen) return;
+    if (!ecoOpen && !mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setEcoOpen(false);
+        setMobileOpen(false);
+      }
+    };
     const onDown = (e: MouseEvent) => {
-      if (ecoRef.current && !ecoRef.current.contains(e.target as Node)) {
+      if (ecoOpen && ecoRef.current && !ecoRef.current.contains(e.target as Node)) {
         setEcoOpen(false);
       }
     };
+    window.addEventListener("keydown", onKey);
     window.addEventListener("mousedown", onDown);
-    return () => window.removeEventListener("mousedown", onDown);
-  }, [ecoOpen]);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("mousedown", onDown);
+    };
+  }, [ecoOpen, mobileOpen]);
 
   const ecoActive = ECOSYSTEM_NAV.some((item) => item.href === activePath);
 
@@ -84,6 +95,8 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
           <div ref={ecoRef} className="relative">
             <button
               type="button"
+              aria-haspopup="menu"
+              aria-expanded={ecoOpen}
               onClick={() => setEcoOpen((v) => !v)}
               className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors ${
                 ecoActive || ecoOpen
@@ -160,11 +173,11 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
               <User className="w-3.5 h-3.5 text-accent" />
             </button>
           ) : (
-            <button
-              onClick={() => setAuthModalOpen(true)}
-              className="flex items-center gap-1 rounded-lg border border-border bg-surface-2/80 px-2.5 py-1 text-xs text-muted hover:text-text transition-colors"
-              aria-label="Sign In"
-            >
+              <button
+                onClick={() => setAuthModalOpen(true)}
+                className="flex items-center gap-1 rounded-lg border border-border bg-surface-2/80 px-2.5 py-1 text-xs text-muted hover:text-text transition-colors"
+                aria-label={locale === "ar" ? "تسجيل الدخول" : "Sign In"}
+              >
               <Lock className="w-3.5 h-3.5" />
               <span>{locale === "ar" ? "دخول" : "Sign In"}</span>
             </button>
@@ -189,17 +202,17 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
 
       {mobileOpen && (
         <div className="lg:hidden border-b border-border bg-surface px-4 py-3 space-y-3 text-sm">
-          <div className="flex flex-wrap gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {ALL_NAV_ITEMS.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileOpen(false)}
-                className={
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs flex items-center transition-colors ${
                   activePath === item.href
-                    ? "text-accent font-medium"
-                    : "text-muted hover:text-text"
-                }
+                    ? "border-accent/40 bg-accent/10 text-accent font-medium"
+                    : "border-border/60 bg-surface-2/50 text-muted hover:text-text"
+                }`}
               >
                 {locale === "ar" ? item.ar : item.en}
               </Link>
@@ -208,7 +221,7 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
               <Link
                 href="/admin"
                 onClick={() => setMobileOpen(false)}
-                className="text-amber-400 font-medium"
+                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400 text-xs font-medium flex items-center transition-colors"
               >
                 {locale === "ar" ? "لوحة الإدارة" : "Admin"}
               </Link>

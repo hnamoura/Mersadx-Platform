@@ -2959,6 +2959,278 @@ async def test_chart_analyze_elliott_school_logos_and_intro_symbols(auth_overrid
     assert gt_rows[0]["logoUrl"] == "https://cdn.example/degen.png"
 
 
+@pytest.mark.asyncio
+async def test_chart_analyze_enforces_school_isolation(auth_override, mock_llm, monkeypatch):
+    import main
+
+    class _MockClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            class _R:
+                status_code = 200
+
+                def json(self):
+                    return [{"id": "test-user-123", "plan_tier": "free", "ai_daily_used": 0}]
+
+            return _R()
+
+        async def post(self, url, headers=None, json=None):
+            class _R:
+                status_code = 200
+
+                def json(self):
+                    return [{"allowed": True, "remaining": 8, "plan_tier": "free"}]
+
+            return _R()
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_ANON_KEY", "anon-key")
+    monkeypatch.setattr(main.httpx, "AsyncClient", _MockClient)
+
+    bars = [
+        {"timestamp": 1733000000000 + i * 3600_000, "open": 100 + i, "high": 102 + i, "low": 99 + i, "close": 101 + i, "volume": 500}
+        for i in range(10)
+    ]
+
+    # Elliott school strips non-Elliott zones even if LLM returns an OB and keeps primary_wave
+    mock_llm.generate.return_value = json.dumps({
+        "bias": "bullish",
+        "confidence": 82,
+        "invalidation_price": 98.0,
+        "zones": [
+            {"type": "OB", "label": "Sneaky OB", "price_high": 102, "price_low": 99, "time_start": bars[0]["timestamp"], "time_end": bars[-1]["timestamp"]}
+        ],
+        "summary_ar": "موجة إليوت",
+        "summary_en": "Elliott wave thesis",
+    })
+    with patch("main.get_llm_provider", return_value=mock_llm):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chart-analyze",
+                json={
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "school": "elliott",
+                    "locale": "en",
+                    "candles": bars,
+                    "structural_context": {"confidence": 82, "invalidationPrice": 98.0, "primaryWave": {"id": "pw1"}, "structureBreaks": [{"label": "BOS"}]},
+                },
+                headers={"Authorization": "Bearer fake-token"},
+            )
+    assert resp.status_code == 200
+    ell_out = resp.json()
+    assert ell_out["zones"] == []
+    assert ell_out["primary_wave"] == {"id": "pw1"}
+
+    # ICT school drops SR, omits primary_wave, clamps timestamps and ensures price_low <= price_high
+    mock_llm.generate.return_value = json.dumps({
+        "bias": "bullish",
+        "confidence": 78,
+        "zones": [
+            {"type": "SR", "label": "Drop SR", "price_high": 105, "price_low": 104, "time_start": bars[0]["timestamp"], "time_end": bars[-1]["timestamp"]},
+            {"type": "FVG", "label": "ICT Gap", "price_high": 99, "price_low": 103, "time_start": 0, "time_end": bars[-1]["timestamp"] + 999999},
+        ],
+        "summary_ar": "فجوة ICT",
+        "summary_en": "ICT displacement FVG",
+    })
+    with patch("main.get_llm_provider", return_value=mock_llm):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp_ict = await client.post(
+                "/api/v1/ai/chart-analyze",
+                json={
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "school": "ict",
+                    "locale": "en",
+                    "candles": bars,
+                    "structural_context": {"confidence": 78, "invalidationPrice": 98.0, "primaryWave": {"id": "pw1"}},
+                },
+                headers={"Authorization": "Bearer fake-token"},
+            )
+    assert resp_ict.status_code == 200
+    ict_out = resp_ict.json()
+    assert ict_out["primary_wave"] is None
+    assert len(ict_out["zones"]) == 1
+    assert ict_out["zones"][0]["type"] == "FVG"
+    assert ict_out["zones"][0]["price_low"] == 99.0
+    assert ict_out["zones"][0]["price_high"] == 103.0
+    assert ict_out["zones"][0]["time_start"] == bars[0]["timestamp"]
+    assert ict_out["zones"][0]["time_end"] == bars[-1]["timestamp"]
+
+
+@pytest.mark.asyncio
+async def test_intro_preview_routes_eth_total_and_honors_timeframe(monkeypatch):
+    import market
+
+    seen_calls = []
+
+    async def _fake_fetch_ohlcv(symbol: str, timeframe: str, asset_class: str = "crypto"):
+        seen_calls.append((symbol, timeframe, asset_class))
+        return {"candles": [{"time": 1733000000000, "open": 100.0, "high": 105.0, "low": 99.0, "close": 104.0, "volume": 500.0}]}
+
+    async def _fake_idx(sym: str, interval: str, limit: int = 50):
+        return {"candles": [{"close": 57.1}, {"close": 57.5}]}
+
+    async def _fake_cq(sym: str, cg, cs):
+        return {"price": 3500.0, "changePercent": 2.4}
+
+    async def _fake_q(client, sym: str, en: str, ar: str):
+        return {"price": 2650.0, "changePercent": 0.5}
+
+    monkeypatch.setattr(market, "_cache_get", lambda k: None)
+    monkeypatch.setattr(market, "_cache_set", lambda k, v, t: None)
+    monkeypatch.setattr(market, "fetch_ohlcv", _fake_fetch_ohlcv)
+    monkeypatch.setattr(market, "fetch_crypto_index_ohlcv", _fake_idx)
+    monkeypatch.setattr(market, "fetch_keyless_crypto_quote", _fake_cq)
+    monkeypatch.setattr(market, "_fetch_quote", _fake_q)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_eth = await client.get("/api/v1/market/intro-preview?symbol=ETHUSDT&timeframe=4h")
+        r_tot = await client.get("/api/v1/market/intro-preview?symbol=TOTAL&timeframe=15m")
+
+    assert r_eth.status_code == 200
+    d_eth = r_eth.json()
+    assert d_eth["symbol"] == "ETHUSDT"
+    assert d_eth["timeframe"] == "4h"
+    assert ("ETHUSDT", "4h", "crypto") in seen_calls
+
+    assert r_tot.status_code == 200
+    d_tot = r_tot.json()
+    assert d_tot["symbol"] == "TOTAL"
+    assert d_tot["timeframe"] == "15m"
+    assert ("TOTAL", "15m", "indices") in seen_calls
+
+
+@pytest.mark.asyncio
+async def test_keyless_crypto_quote_propagates_quote_volume(monkeypatch):
+    import crypto_providers
+
+    class _MockHttpClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None):
+            class _R:
+                status_code = 200
+
+                def json(self):
+                    return {
+                        "lastPrice": "2.50",
+                        "priceChange": "0.10",
+                        "priceChangePercent": "4.17",
+                        "highPrice": "2.60",
+                        "lowPrice": "2.35",
+                        "volume": "4938271",
+                        "quoteVolume": "12345678.9",
+                    }
+
+            return _R()
+
+    monkeypatch.setattr(crypto_providers.httpx, "AsyncClient", _MockHttpClient)
+    q = await crypto_providers.fetch_keyless_crypto_quote("TESTQUOTEUSDT", lambda k: None, lambda k, v, t: None)
+    assert q is not None
+    assert q["quoteVolume"] == pytest.approx(12345678.9)
+
+
+@pytest.mark.asyncio
+async def test_chart_analyze_tolerates_null_zone_fields_and_intro_empty_ttl(auth_override, mock_llm, monkeypatch):
+    import main
+    import market
+
+    class _MockClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            class _R:
+                status_code = 200
+
+                def json(self):
+                    return [{"id": "test-user-123", "plan_tier": "free", "ai_daily_used": 0}]
+
+            return _R()
+
+        async def post(self, url, headers=None, json=None):
+            class _R:
+                status_code = 200
+
+                def json(self):
+                    return [{"allowed": True, "remaining": 7, "plan_tier": "free"}]
+
+            return _R()
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_ANON_KEY", "anon-key")
+    monkeypatch.setattr(main.httpx, "AsyncClient", _MockClient)
+
+    bars = [
+        {"timestamp": 1733000000000 + i * 3600_000, "open": 100 + i, "high": 102 + i, "low": 99 + i, "close": 101 + i, "volume": 500}
+        for i in range(10)
+    ]
+
+    mock_llm.generate.return_value = json.dumps({
+        "bias": "bullish",
+        "confidence": 80,
+        "zones": [
+            {"type": "OB", "label": None, "price_high": None, "price_low": None, "time_start": None, "time_end": None, "color": None, "status": None, "confidence": None, "rationale": None},
+            {"type": "FVG", "label": "Valid Gap", "price_high": "bad", "price_low": 99, "time_start": 0, "time_end": 0},
+        ],
+        "summary_ar": "تحليل",
+        "summary_en": "Analysis",
+    })
+    with patch("main.get_llm_provider", return_value=mock_llm):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chart-analyze",
+                json={"symbol": "BTCUSDT", "timeframe": "1h", "school": "ict", "locale": "en", "candles": bars},
+                headers={"Authorization": "Bearer fake-token"},
+            )
+    assert resp.status_code == 200
+    zones = resp.json()["zones"]
+    assert len(zones) == 1
+    assert zones[0]["label"] == "Zone"
+    assert zones[0]["price_high"] == pytest.approx(bars[-1]["close"])
+
+    # Empty intro-preview uses short 5s failure backoff TTL instead of 60s
+    ttls = []
+
+    async def _empty_ohlcv(*a, **kw):
+        return {"candles": []}
+
+    monkeypatch.setattr(market, "_cache_get", lambda k: None)
+    monkeypatch.setattr(market, "_cache_set", lambda k, v, ttl: ttls.append(ttl))
+    monkeypatch.setattr(market, "fetch_ohlcv", _empty_ohlcv)
+    monkeypatch.setattr(market, "fetch_keyless_crypto_quote", AsyncMock(return_value=None))
+    monkeypatch.setattr(market, "_fetch_quote", AsyncMock(return_value=None))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_empty = await client.get("/api/v1/market/intro-preview?symbol=BTCUSDT&timeframe=1h")
+    assert r_empty.status_code == 200
+    assert ttls == [5.0]
+
+
+
+
 
 
 

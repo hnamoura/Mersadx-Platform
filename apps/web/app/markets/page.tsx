@@ -13,7 +13,6 @@ import { BrandLogo } from "@/components/ui/BrandLogo";
 import { fetchMarketQuotes, fetchGlobalCrypto, fetchMarketNews, type MarketQuote } from "@/lib/market-data";
 import {
   ASSET_CLASSES,
-  CURATED_ASSETS,
   formatAssetPrice,
   formatCompactUsd,
   formatSignedPercent,
@@ -188,7 +187,7 @@ export default function MarketsPage() {
         </div>
       </header>
 
-      <div className="flex gap-1 px-3 py-2 overflow-x-auto border-b border-border bg-surface shrink-0">
+      <div className="flex gap-1 px-3 py-2 overflow-x-auto no-scrollbar border-b border-border bg-surface shrink-0">
         {ASSET_CLASSES.map((c) => {
           const active = activeClass === c.value;
           return (
@@ -209,7 +208,7 @@ export default function MarketsPage() {
       </div>
 
       {/* Mobile category filter chips */}
-      <div className="flex md:hidden items-center gap-1 px-3 py-1.5 overflow-x-auto border-b border-border bg-surface-2 shrink-0">
+      <div className="flex md:hidden items-center gap-1 px-3 py-1.5 overflow-x-auto no-scrollbar border-b border-border bg-surface-2 shrink-0">
         {Object.entries(CATEGORY_LABELS).map(([key, label]) => {
           const active = category === key;
           return (
@@ -312,40 +311,29 @@ export default function MarketsPage() {
 
         <main className="flex-1 min-w-0 overflow-hidden flex flex-col">
           <div className="overflow-y-auto p-3 flex-1 space-y-3">
-            {/* Multi-market asset overview strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-              {ASSET_CLASSES.map((cls) => {
-                const count =
-                  cls.value === "crypto"
-                    ? Math.max(tickers.length, CURATED_ASSETS.crypto.length)
-                    : CURATED_ASSETS[cls.value].length;
-                const active = activeClass === cls.value;
-                return (
-                  <button
-                    key={cls.value}
-                    type="button"
-                    onClick={() => setActiveClass(cls.value)}
-                    className={`p-2.5 rounded-lg border text-start transition-colors ${
-                      active
-                        ? "border-accent bg-accent/10"
-                        : "border-border bg-surface-2/70 hover:border-border/80 hover:bg-surface-2"
-                    }`}
-                  >
-                    <div className="font-mono font-bold text-base text-text" dir="ltr">
-                      {count}
-                    </div>
-                    <div className="text-[11px] text-muted truncate">
-                      {locale === "ar" ? cls.labelAr : cls.labelEn}
-                    </div>
-                  </button>
-                );
-              })}
+            {/* Compact Market Count Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl border border-border/70 bg-surface-2/60 text-xs">
+              <div className="flex items-center gap-2 text-muted">
+                <span className="font-semibold text-text">
+                  {locale === "ar"
+                    ? ASSET_CLASSES.find((c) => c.value === activeClass)?.labelAr
+                    : ASSET_CLASSES.find((c) => c.value === activeClass)?.labelEn}
+                </span>
+                <span>·</span>
+                <span className="font-mono text-text" dir="ltr">
+                  {isCrypto ? sorted.length : quotes.length}
+                </span>
+                <span>{tx("رمزاً", "assets")}</span>
+              </div>
+              <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${isCrypto ? "bg-up/15 text-up" : "bg-surface text-muted border border-border/60"}`}>
+                {isCrypto ? tx("تحديث فوري $0", "Real-Time Stream") : tx("بيانات متأخرة 15د", "15m Delayed")}
+              </span>
             </div>
 
             {isCrypto ? (
               <table className="w-full text-start border-collapse">
-                <thead>
-                  <tr className="border-b border-border text-xs text-muted bg-surface-2">
+                <thead className="sticky top-0 z-10 bg-surface-2/95 backdrop-blur">
+                  <tr className="border-b border-border text-xs text-muted">
                     <th className="p-2 text-start">{tx("الرمز", "Symbol")}</th>
                     <th className="p-2 text-end">{tx("السعر", "Price")}</th>
                     <th className="p-2 text-end">{tx("التغيير 24س", "24h Change")}</th>
@@ -386,17 +374,29 @@ export default function MarketsPage() {
                           {volStr}
                         </td>
                         <td className="p-2">
-                          <Sparkline symbol={t.symbol} />
-                          <button
-                            className="mt-1 w-full py-1 px-2 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
-                            onClick={() => openInChart(t.symbol)}
-                          >
-                            {tx("فتح في الرسم", "Open Chart")}
-                          </button>
+                          <div className="flex items-center gap-2">
+                            <Sparkline symbol={t.symbol} />
+                            <button
+                              className="py-1 px-2.5 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors shrink-0"
+                              onClick={() => openInChart(t.symbol)}
+                            >
+                              {tx("فتح في الرسم", "Open Chart")}
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
                   })}
+                  {sorted.length === 0 && isLoading &&
+                    Array.from({ length: 8 }).map((_, idx) => (
+                      <tr key={`csk-${idx}`} className="border-b border-border/50">
+                        <td className="p-2"><div className="h-5 w-28 rounded mx-skeleton" /></td>
+                        <td className="p-2"><div className="h-4 w-20 rounded mx-skeleton ms-auto" /></td>
+                        <td className="p-2"><div className="h-4 w-14 rounded mx-skeleton ms-auto" /></td>
+                        <td className="p-2 hidden sm:table-cell"><div className="h-4 w-16 rounded mx-skeleton ms-auto" /></td>
+                        <td className="p-2"><div className="h-7 w-32 rounded mx-skeleton" /></td>
+                      </tr>
+                    ))}
                   {sorted.length === 0 && !isLoading && (
                     <tr>
                       <td colSpan={5} className="py-6 text-center text-xs text-muted">
@@ -408,8 +408,8 @@ export default function MarketsPage() {
               </table>
             ) : (
               <table className="w-full text-start border-collapse">
-                <thead>
-                  <tr className="border-b border-border text-xs text-muted bg-surface-2">
+                <thead className="sticky top-0 z-10 bg-surface-2/95 backdrop-blur">
+                  <tr className="border-b border-border text-xs text-muted">
                     <th className="p-2 text-start">{tx("الرمز", "Symbol")}</th>
                     <th className="p-2 text-end">{tx("السعر", "Price")}</th>
                     <th className="p-2 text-end">{tx("التغيير", "Change")}</th>
@@ -465,6 +465,17 @@ export default function MarketsPage() {
                       </tr>
                     );
                   })}
+                  {quotes.length === 0 && quotesQuery.isLoading &&
+                    Array.from({ length: 6 }).map((_, idx) => (
+                      <tr key={`msk-${idx}`} className="border-b border-border/50">
+                        <td className="p-2"><div className="h-5 w-28 rounded mx-skeleton" /></td>
+                        <td className="p-2"><div className="h-4 w-20 rounded mx-skeleton ms-auto" /></td>
+                        <td className="p-2"><div className="h-4 w-14 rounded mx-skeleton ms-auto" /></td>
+                        <td className="p-2 hidden md:table-cell"><div className="h-6 w-24 rounded mx-skeleton" /></td>
+                        <td className="p-2 hidden sm:table-cell"><div className="h-4 w-16 rounded mx-skeleton ms-auto" /></td>
+                        <td className="p-2"><div className="h-7 w-24 rounded mx-skeleton" /></td>
+                      </tr>
+                    ))}
                   {quotes.length === 0 && !quotesQuery.isLoading && (
                     <tr>
                       <td colSpan={6} className="py-8 text-center text-xs text-muted">
@@ -521,11 +532,6 @@ export default function MarketsPage() {
               </div>
             );
           })()}
-          {((isCrypto && isLoading) || (!isCrypto && quotesQuery.isLoading)) && (
-            <div className="px-3 py-2 text-xs text-muted border-t border-border">
-              {tx("يتم تحميل البيانات…", "Loading live market data…")}
-            </div>
-          )}
         </main>
       </div>
       <MobileNav />

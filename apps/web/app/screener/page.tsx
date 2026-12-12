@@ -270,7 +270,7 @@ export default function ScreenerPage() {
         </div>
       </header>
 
-      <div className="flex gap-1 px-3 py-2 overflow-x-auto border-b border-border bg-surface shrink-0">
+      <div className="flex gap-1 px-3 py-2 overflow-x-auto no-scrollbar border-b border-border bg-surface shrink-0">
         {ASSET_CLASSES.map((c) => {
           const active = activeClass === c.value;
           return (
@@ -298,7 +298,7 @@ export default function ScreenerPage() {
       </div>
 
       {/* Mobile filters bar */}
-      <div className="flex md:hidden items-center gap-2 px-3 py-2 border-b border-border bg-surface-2 overflow-x-auto shrink-0">
+      <div className="flex md:hidden items-center gap-2 px-3 py-2 border-b border-border bg-surface-2 overflow-x-auto no-scrollbar shrink-0">
         {isCrypto && (
           <select
             value={minVolStr}
@@ -347,7 +347,7 @@ export default function ScreenerPage() {
       </div>
 
       {isCrypto && (
-        <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border bg-surface-2/50 overflow-x-auto shrink-0">
+        <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border bg-surface-2/50 overflow-x-auto no-scrollbar shrink-0">
           {SECTOR_OPTIONS.map((opt) => (
             <button
               key={opt.key}
@@ -378,7 +378,7 @@ export default function ScreenerPage() {
       )}
 
       <div className="flex-1 flex overflow-hidden">
-        <aside className="hidden md:flex w-64 border-e border-border bg-surface-2 shrink-0 flex-col p-3 overflow-y-auto">
+        <aside className="hidden md:flex w-64 border-e border-border/60 liquid-glass shrink-0 flex-col p-3 overflow-y-auto">
           <div className="space-y-4">
             {isCrypto && (
               <div>
@@ -489,25 +489,25 @@ export default function ScreenerPage() {
         <main className="flex-1 min-w-0 overflow-hidden flex flex-col">
           <div className="overflow-y-auto p-3 flex-1">
             <table className="w-full text-start border-collapse">
-              <thead className="border-b border-border text-xs text-muted bg-surface-2 sticky top-0 z-10">
+              <thead className="border-b border-border/60 text-xs text-muted bg-surface-2/95 backdrop-blur sticky top-0 z-10">
                 <tr>
                   <th
                     className="p-2 text-start font-normal cursor-pointer hover:text-text"
                     onClick={() => toggleSort("symbol")}
                   >
-                    {tx("الرمز", "Symbol")}
+                    {tx("الرمز", "Symbol")}{sort === "symbol" ? (order === "asc" ? " ▲" : " ▼") : ""}
                   </th>
                   <th
                     className="p-2 font-normal text-end cursor-pointer hover:text-text"
                     onClick={() => toggleSort("price")}
                   >
-                    {tx("السعر", "Price")}
+                    {tx("السعر", "Price")}{sort === "price" ? (order === "asc" ? " ▲" : " ▼") : ""}
                   </th>
                   <th
                     className="p-2 font-normal text-end cursor-pointer hover:text-text"
                     onClick={() => toggleSort("change")}
                   >
-                    {tx("التغيير", "Change")}
+                    {tx("التغيير", "Change")}{sort === "change" ? (order === "asc" ? " ▲" : " ▼") : ""}
                   </th>
                   <th className="p-2 font-normal text-center hidden md:table-cell">
                     {tx("مدى اليوم", "Day Range")}
@@ -516,7 +516,7 @@ export default function ScreenerPage() {
                     className="p-2 font-normal text-end cursor-pointer hover:text-text hidden sm:table-cell"
                     onClick={() => toggleSort("volume")}
                   >
-                    {tx("الحجم", "Volume")}
+                    {tx("الحجم", "Volume")}{sort === "volume" ? (order === "asc" ? " ▲" : " ▼") : ""}
                   </th>
                   <th className="p-2 text-start font-normal hidden lg:table-cell">
                     {tx("القطاع", "Sector")}
@@ -588,7 +588,7 @@ export default function ScreenerPage() {
                         <div className="flex gap-1">
                           <button
                             className="flex-1 py-1 px-2 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
-                            onClick={() => router.push(`/market/${t.symbol}`)}
+                            onClick={() => router.push(`/market/${encodeURIComponent(t.symbol)}`)}
                           >
                             {tx("عرض", "View")}
                           </button>
@@ -608,14 +608,24 @@ export default function ScreenerPage() {
                     </tr>
                   );
                 })}
-                {data.length === 0 && (
+                {data.length === 0 && (isCrypto ? isLoading : quotesQuery.isLoading) &&
+                  Array.from({ length: 8 }).map((_, idx) => (
+                    <tr key={`sk-${idx}`} className="border-b border-border/50">
+                      <td className="p-2"><div className="h-4 w-24 rounded mx-skeleton" /></td>
+                      <td className="p-2"><div className="h-4 w-16 rounded mx-skeleton ms-auto" /></td>
+                      <td className="p-2"><div className="h-4 w-14 rounded mx-skeleton ms-auto" /></td>
+                      <td className="p-2 hidden md:table-cell"><div className="h-3 w-20 rounded mx-skeleton mx-auto" /></td>
+                      <td className="p-2 hidden sm:table-cell"><div className="h-4 w-16 rounded mx-skeleton ms-auto" /></td>
+                      <td className="p-2 hidden lg:table-cell"><div className="h-4 w-14 rounded mx-skeleton" /></td>
+                      <td className="p-2"><div className="h-6 w-14 rounded mx-skeleton" /></td>
+                    </tr>
+                  ))}
+                {data.length === 0 && !(isCrypto ? isLoading : quotesQuery.isLoading) && (
                   <tr>
                     <td colSpan={7} className="py-8 text-center text-xs text-muted">
-                      {(isCrypto ? isLoading : quotesQuery.isLoading)
-                        ? tx("يتم تحميل البيانات الحية…", "Loading live pairs…")
-                        : !isCrypto && quotesQuery.isError
-                          ? tx("تعذر تحميل الأسعار المتأخرة من الخادم.", "Failed to load delayed market quotes.")
-                          : tx("لا توجد نتائج", "No results")}
+                      {!isCrypto && quotesQuery.isError
+                        ? tx("تعذر تحميل الأسعار المتأخرة من الخادم.", "Failed to load delayed market quotes.")
+                        : tx("لا توجد نتائج", "No results")}
                     </td>
                   </tr>
                 )}
@@ -652,9 +662,7 @@ export default function ScreenerPage() {
                   </button>
                 </div>
               )}
-              <span className="font-mono shrink-0" dir="ltr">
-                {data.length} {tx("زوج", "pairs")}
-              </span>
+              <span className="font-mono shrink-0"><span dir="ltr">{data.length}</span> {tx("زوج", "pairs")}</span>
             </div>
           </div>
         </main>

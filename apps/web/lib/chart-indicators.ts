@@ -2922,7 +2922,10 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const width = Math.max(24, Math.abs(p2.x - p1.x));
       const height = Math.max(8, Math.abs(p2.y - p1.y));
       const confTag = typeof ext.confidence === "number" ? ` · ${ext.confidence}%` : "";
-      const alphaHex = isSelected ? "3d" : isMitigated ? "12" : "24";
+      const alphaHex = isSelected ? "26" : isMitigated ? "0a" : "14";
+      const tagText = isSelected
+        ? `${ext.type ? `[${ext.type}] ` : ""}${ext.label || "Zone"}${confTag}`
+        : `${ext.type || "ZONE"}`;
 
       return [
         {
@@ -2931,37 +2934,38 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           styles: {
             style: "stroke_fill",
             color: `${color}${alphaHex}`,
-            borderColor: color,
-            borderSize: isSelected ? 2 : 1,
+            borderColor: `${color}${isMitigated ? "66" : "aa"}`,
+            borderSize: isSelected ? 1.8 : 1,
             borderStyle: isMitigated ? "dashed" : "solid",
           },
         },
         {
           type: "rect",
           ignoreEvent: true,
-          attrs: { x, y, width: isSelected ? 4 : 3, height },
+          attrs: { x: x + width - (isSelected ? 4 : 3), y, width: isSelected ? 4 : 3, height },
           styles: {
             style: "fill",
-            color,
+            color: `${color}${isMitigated ? "88" : "dd"}`,
           },
         },
         {
           type: "text",
           ignoreEvent: true,
           attrs: {
-            x: x + 8,
+            x: Math.max(x + 6, x + width - 8),
             y: y + 4,
-            text: `${ext.type ? `[${ext.type}] ` : ""}${ext.label || "AI Zone"}${confTag}`,
+            text: tagText,
+            align: "right",
           },
           styles: {
             style: "fill",
             color: "#ffffff",
-            size: 10,
-            backgroundColor: `${color}${isMitigated ? "88" : "dd"}`,
+            size: isSelected ? 10 : 9,
+            backgroundColor: `${color}${isSelected ? "ee" : isMitigated ? "77" : "bb"}`,
             paddingLeft: 5,
             paddingRight: 5,
-            paddingTop: 2,
-            paddingBottom: 2,
+            paddingTop: 1,
+            paddingBottom: 1,
             borderRadius: 3,
           },
         },
@@ -3062,15 +3066,15 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             ignoreEvent: true,
             attrs: {
               x: pc.x,
-              y: isHigh ? pc.y - 16 : pc.y + 8,
-              text: `${pp.label}${pp.fibRatioLabel ? ` ${pp.fibRatioLabel}` : ""}`,
+              y: isHigh ? pc.y - 17 : pc.y + 9,
+              text: ext.selected && pp.fibRatioLabel ? `${pp.label} ${pp.fibRatioLabel}` : pp.label,
               align: "center",
             },
             styles: {
               style: "fill",
               color: "#ffffff",
               size: 9,
-              backgroundColor: `${baseColor}aa`,
+              backgroundColor: `${baseColor}bb`,
               paddingLeft: 4,
               paddingRight: 4,
               paddingTop: 1,
@@ -3112,7 +3116,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             borderRadius: 4,
           },
         });
-        if (pt.fibRatioLabel && idx > 0) {
+        if (ext.selected && pt.fibRatioLabel && idx > 0) {
           const prevC = waveCoords[idx - 1];
           figures.push({
             type: "text",
@@ -3150,19 +3154,21 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       if (coordinates.length < 1) return [];
       const y = coordinates[0].y;
       const val = Number(overlay.points?.[0]?.value ?? 0);
+      const ext = (overlay.extendData || {}) as { labelOffsetY?: number };
+      const labelY = y - 10 + (ext.labelOffsetY ?? 0);
       return [
         {
           type: "line",
           attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] },
-          styles: { style: "dashed", color: "#ef4444", size: 1.4, dashedValue: [6, 4] },
+          styles: { style: "dashed", color: "rgba(239, 68, 68, 0.72)", size: 1.2, dashedValue: [6, 4] },
         },
         {
           type: "text",
           ignoreEvent: true,
           attrs: {
             x: Math.max(8, bounding.width - 10),
-            y: y - 10,
-            text: `INVALIDATION ${val.toFixed(val >= 100 ? 2 : 4)}`,
+            y: labelY,
+            text: `INV ${val.toFixed(val >= 100 ? 2 : 4)}`,
             align: "right",
             baseline: "middle",
           },
@@ -3170,11 +3176,11 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             style: "fill",
             color: "#ffffff",
             size: 9,
-            backgroundColor: "#dc2626",
+            backgroundColor: "rgba(220, 38, 38, 0.88)",
             paddingLeft: 5,
             paddingRight: 5,
-            paddingTop: 2,
-            paddingBottom: 2,
+            paddingTop: 1,
+            paddingBottom: 1,
             borderRadius: 3,
           },
         },
@@ -3195,6 +3201,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         kind?: "BOS" | "CHoCH";
         direction?: "bullish" | "bearish";
         swingTag?: string;
+        hideSwingTag?: boolean;
       };
       const bull = ext.direction !== "bearish";
       const color = bull ? "#22c55e" : "#ef4444";
@@ -3227,7 +3234,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           },
         },
       ];
-      if (ext.swingTag) {
+      if (ext.swingTag && !ext.hideSwingTag) {
         figures.push({
           type: "text",
           ignoreEvent: true,
@@ -3281,7 +3288,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           },
           styles: {
             style: "fill",
-            color: "rgba(168, 85, 247, 0.10)",
+            color: "rgba(168, 85, 247, 0.05)",
           },
         });
       }
@@ -3293,8 +3300,8 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ignoreEvent: true,
           attrs: { coordinates: [{ x: x1, y }, { x: x2, y }] },
           styles: {
-            color: lv.isGolden ? "#a855f7" : "rgba(148,163,184,0.45)",
-            size: lv.isGolden ? 1.4 : 1,
+            color: lv.isGolden ? "rgba(168, 85, 247, 0.72)" : "rgba(148,163,184,0.35)",
+            size: lv.isGolden ? 1.2 : 1,
             style: "dashed",
             dashedValue: [4, 4],
           },
@@ -3303,9 +3310,9 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           type: "text",
           ignoreEvent: true,
           attrs: {
-            x: x2 - 4,
+            x: x2 - 6,
             y: y - 9,
-            text: `${lv.label} (${lv.price.toFixed(lv.price >= 100 ? 2 : 4)})`,
+            text: `${lv.label} · ${lv.price.toFixed(lv.price >= 100 ? 2 : 4)}`,
             align: "right",
           },
           styles: {
@@ -3335,59 +3342,61 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         tp1: number;
         tp2: number;
         riskReward: number;
+        labelOffsets?: { entry?: number; sl?: number; tp2?: number };
       };
       const x1 = Math.min(coordinates[0].x, coordinates[1].x);
-      const x2 = Math.max(coordinates[0].x, coordinates[1].x, x1 + 96);
+      const x2 = Math.min(x1 + 150, Math.max(coordinates[0].x, coordinates[1].x, x1 + 88));
       const w = x2 - x1;
       const yE = yAxis.convertToPixel(ext.entry);
       const ySL = yAxis.convertToPixel(ext.stopLoss);
       const yTP1 = yAxis.convertToPixel(ext.tp1);
       const yTP2 = yAxis.convertToPixel(ext.tp2);
       const fmtP = (p: number) => p.toFixed(p >= 100 ? 2 : 4);
+      const offs = ext.labelOffsets || {};
 
       return [
         // Reward area (Entry -> TP2)
         {
           type: "rect",
           attrs: { x: x1, y: Math.min(yE, yTP2), width: w, height: Math.max(6, Math.abs(yTP2 - yE)) },
-          styles: { style: "stroke_fill", color: "rgba(34, 197, 94, 0.14)", borderColor: "#22c55e", borderSize: 1 },
+          styles: { style: "stroke_fill", color: "rgba(34, 197, 94, 0.07)", borderColor: "rgba(34, 197, 94, 0.55)", borderSize: 1, borderStyle: "dashed", borderDashedValue: [4, 3] },
         },
         // Risk area (Entry -> SL)
         {
           type: "rect",
           attrs: { x: x1, y: Math.min(yE, ySL), width: w, height: Math.max(6, Math.abs(ySL - yE)) },
-          styles: { style: "stroke_fill", color: "rgba(239, 68, 68, 0.14)", borderColor: "#ef4444", borderSize: 1 },
+          styles: { style: "stroke_fill", color: "rgba(239, 68, 68, 0.07)", borderColor: "rgba(239, 68, 68, 0.55)", borderSize: 1, borderStyle: "dashed", borderDashedValue: [4, 3] },
         },
         // Entry line
         {
           type: "line",
           ignoreEvent: true,
           attrs: { coordinates: [{ x: x1, y: yE }, { x: x2, y: yE }] },
-          styles: { color: "#06b6d4", size: 1.8 },
+          styles: { color: "#06b6d4", size: 1.5 },
         },
         // TP1 inner guide
         {
           type: "line",
           ignoreEvent: true,
           attrs: { coordinates: [{ x: x1, y: yTP1 }, { x: x2, y: yTP1 }] },
-          styles: { color: "#22c55e", size: 1, style: "dashed", dashedValue: [4, 3] },
+          styles: { color: "rgba(34, 197, 94, 0.7)", size: 1, style: "dashed", dashedValue: [4, 3] },
         },
         {
           type: "text",
           ignoreEvent: true,
-          attrs: { x: x1 + 6, y: yE - 10, text: `ENTRY ${fmtP(ext.entry)} · R:R 1:${ext.riskReward}` },
-          styles: { style: "fill", color: "#ffffff", size: 9, backgroundColor: "#0891b2", paddingLeft: 5, paddingRight: 5, paddingTop: 1, paddingBottom: 1, borderRadius: 3 },
+          attrs: { x: x2 - 6, y: yE - 10 + (offs.entry ?? 0), text: `ENTRY ${fmtP(ext.entry)} · 1:${ext.riskReward}`, align: "right" },
+          styles: { style: "fill", color: "#ffffff", size: 9, backgroundColor: "rgba(8, 145, 178, 0.9)", paddingLeft: 5, paddingRight: 5, paddingTop: 1, paddingBottom: 1, borderRadius: 3 },
         },
         {
           type: "text",
           ignoreEvent: true,
-          attrs: { x: x1 + 6, y: yTP2 - 10, text: `TP2 ${fmtP(ext.tp2)}` },
+          attrs: { x: x2 - 6, y: yTP2 - 10 + (offs.tp2 ?? 0), text: `TP2 ${fmtP(ext.tp2)}`, align: "right" },
           styles: { style: "fill", color: "#22c55e", size: 9, backgroundColor: "transparent" },
         },
         {
           type: "text",
           ignoreEvent: true,
-          attrs: { x: x1 + 6, y: ySL + 4, text: `SL ${fmtP(ext.stopLoss)}` },
+          attrs: { x: x2 - 6, y: ySL + 4 + (offs.sl ?? 0), text: `SL ${fmtP(ext.stopLoss)}`, align: "right" },
           styles: { style: "fill", color: "#ef4444", size: 9, backgroundColor: "transparent" },
         },
       ];

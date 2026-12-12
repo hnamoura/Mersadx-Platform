@@ -25,7 +25,7 @@ import { LocaleContext } from "@/lib/locale";
 import type { EvalResult } from "@/lib/scripting/mersadscript/evaluator";
 import { isDrawingVisibleForTimeframe, type FibLevelConfig } from "@/lib/quant-indicators";
 import {
-  DEFAULT_AI_LAYERS,
+  getDefaultLayersForSchool,
   type AIAnalysisPayload,
   type AILayerVisibility,
   type AISchool,
@@ -594,7 +594,8 @@ export interface ChartState {
   symbolSearchPrefill: string;
   setSymbolSearchPrefill: (q: string) => void;
   authModalOpen: boolean;
-  setAuthModalOpen: (open: boolean) => void;
+  authModalMode: "signin" | "signup";
+  setAuthModalOpen: (open: boolean, mode?: "signin" | "signup") => void;
   shortcutsModalOpen: boolean;
   setShortcutsModalOpen: (open: boolean) => void;
   scriptEditorOpen: boolean;
@@ -1037,12 +1038,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [aiBias, setAIBiasState] = React.useState<string>("neutral");
   const [aiSummaryAr, setAISummaryAr] = React.useState("");
   const [aiSummaryEn, setAISummaryEn] = React.useState("");
-  const [aiSchool, setAISchool] = React.useState<AISchool>("confluence");
+  const [aiSchool, setAISchoolState] = React.useState<AISchool>("confluence");
+  const setAISchool = React.useCallback((next: AISchool) => {
+    setAISchoolState(next);
+    setAILayerVisibilityState(getDefaultLayersForSchool(next));
+  }, []);
   const [aiAnalysisLoading, setAIAnalysisLoadingState] = React.useState(false);
   const [aiBannerVisible, setAIBannerVisible] = React.useState(true);
   const [aiHistory, setAIHistory] = React.useState<AIAnalysis[]>([]);
   const [aiAnalysis, setAIAnalysisState] = React.useState<AIAnalysisPayload | null>(null);
-  const [aiLayerVisibility, setAILayerVisibilityState] = React.useState<AILayerVisibility>(DEFAULT_AI_LAYERS);
+  const [aiLayerVisibility, setAILayerVisibilityState] = React.useState<AILayerVisibility>(() => getDefaultLayersForSchool("confluence"));
   const [selectedAIOverlayId, setSelectedAIOverlayId] = React.useState<string | null>(null);
   const [aiShowAlternateWave, setAIShowAlternateWave] = React.useState(false);
   const [connectionStatus, setConnectionStatus] = React.useState<ConnectionStatus>("live");
@@ -1097,7 +1102,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   // paper trading
   const [paperTerminalOpen, setPaperTerminalOpenState] = React.useState(false);
   const [paperTerminalTab, setPaperTerminalTab] = React.useState<PaperTerminalTab>("order");
-  const [quickTradeVisible, setQuickTradeVisibleState] = React.useState(true);
+  const [quickTradeVisible, setQuickTradeVisibleState] = React.useState(false);
   const [paperAccount, setPaperAccount] = React.useState<PaperAccount>({
     balance: 10000,
     initialBalance: 10000,
@@ -1114,6 +1119,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [symbolSearchOpen, setSymbolSearchOpenState] = React.useState(false);
   const [symbolSearchPrefill, setSymbolSearchPrefill] = React.useState("");
   const [authModalOpen, setAuthModalOpenState] = React.useState(false);
+  const [authModalMode, setAuthModalMode] = React.useState<"signin" | "signup">("signin");
+  const setAuthModalOpen = React.useCallback((open: boolean, mode?: "signin" | "signup") => {
+    if (mode) setAuthModalMode(mode);
+    setAuthModalOpenState(open);
+  }, []);
   const [shortcutsModalOpen, setShortcutsModalOpenState] = React.useState(false);
   const [scriptEditorOpen, setScriptEditorOpenState] = React.useState(false);
   const [scriptToEdit, setScriptToEdit] = React.useState<Script | null>(null);
@@ -1343,9 +1353,20 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       if (raw) {
         const last = JSON.parse(raw);
         if (last.payload && typeof last.payload === "object") {
-          setAIAnalysisState(last.payload as AIAnalysisPayload);
+          const restored = last.payload as AIAnalysisPayload;
+          setAIAnalysisState(restored);
+          if (restored.school) {
+            setAISchoolState(restored.school);
+            const layers = getDefaultLayersForSchool(restored.school);
+            if (restored.school === "fibonacci" && Array.isArray(restored.zones) && restored.zones.length > 0) {
+              layers.zones = true;
+            }
+            setAILayerVisibilityState(layers);
+          }
+          setAIZonesState(Array.isArray(restored.zones) ? restored.zones : []);
+        } else if (Array.isArray(last.zones)) {
+          setAIZonesState(last.zones);
         }
-        if (Array.isArray(last.zones)) setAIZonesState(last.zones);
         if (typeof last.bias === "string") setAIBiasState(last.bias);
         if (typeof last.summaryAr === "string") setAISummaryAr(last.summaryAr);
         if (typeof last.summaryEn === "string") setAISummaryEn(last.summaryEn);
@@ -3228,8 +3249,21 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           setAISummaryAr("");
           setAISummaryEn("");
           setAIBannerVisible(false);
+          if (typeof window !== "undefined") {
+            try {
+              localStorage.removeItem("mersadx:lastAI");
+            } catch {
+              // ignore
+            }
+          }
           return;
         }
+        setAISchoolState(payload.school);
+        const nextLayers = getDefaultLayersForSchool(payload.school);
+        if (payload.school === "fibonacci" && payload.zones.length > 0) {
+          nextLayers.zones = true;
+        }
+        setAILayerVisibilityState(nextLayers);
         setAIZonesState(payload.zones);
         setAIBiasState(payload.bias);
         setAISummaryAr(payload.summaryAr);
@@ -3253,15 +3287,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       setAIAnalysis: (zones, bias, summaryAr = "", summaryEn = "") => {
+        setAIAnalysisState(null);
+        setSelectedAIOverlayId(null);
         setAIZonesState(zones);
         setAIBiasState(bias);
         setAISummaryAr(summaryAr);
         setAISummaryEn(summaryEn);
         setAIBannerVisible(zones.length > 0 || Boolean(summaryAr || summaryEn));
-        if (zones.length === 0 && !summaryAr && !summaryEn) {
-          setAIAnalysisState(null);
-          setSelectedAIOverlayId(null);
-        }
         if (typeof window !== "undefined" && (zones.length > 0 || summaryAr || summaryEn)) {
           try {
             localStorage.setItem(
@@ -3679,7 +3711,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       symbolSearchPrefill,
       setSymbolSearchPrefill,
       authModalOpen,
-      setAuthModalOpen: setAuthModalOpenState,
+      authModalMode,
+      setAuthModalOpen,
       shortcutsModalOpen,
       setShortcutsModalOpen: setShortcutsModalOpenState,
       scriptEditorOpen,
@@ -4149,6 +4182,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       symbolSearchOpen,
       symbolSearchPrefill,
       authModalOpen,
+      authModalMode,
+      setAuthModalOpen,
       shortcutsModalOpen,
       scriptEditorOpen,
       scriptToEdit,
@@ -4167,6 +4202,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       aiSummaryAr,
       aiSummaryEn,
       aiSchool,
+      setAISchool,
       aiAnalysisLoading,
       aiBannerVisible,
       aiAnalysis,

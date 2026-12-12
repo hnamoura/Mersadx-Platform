@@ -18,18 +18,16 @@ import {
   Eye,
   EyeOff,
   Trash2,
-  Undo,
-  Redo,
-  Repeat,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Star,
   Lock,
   Unlock,
   ChevronRight,
   Eraser,
   Sparkles,
   Wand2,
+  PanelLeftOpen,
+  PanelLeftClose,
+  Repeat,
+  Star,
 } from "lucide-react";
 
 const CATEGORY_ICONS: Record<string, React.ElementType> = {
@@ -56,10 +54,6 @@ export const DrawingRail: React.FC = () => {
     setFavoritesBarOpen,
     magnetEnabled,
     setMagnetEnabled,
-    undo,
-    redo,
-    canUndo,
-    canRedo,
     clearDrawings,
     stayInDrawingMode,
     setStayInDrawingMode,
@@ -122,6 +116,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
     [customScripts]
   );
   const [openCategoryId, setOpenCategoryId] = React.useState<string | null>(null);
+  const [flyoutTop, setFlyoutTop] = React.useState<number>(8);
   const [activeToolPerCat, setActiveToolPerCat] = React.useState<Record<string, DrawingTool>>({
     lines: "trendline",
     channels: "parallel-channel",
@@ -131,6 +126,13 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
     forecast: "long-short",
   });
   const railRef = React.useRef<HTMLElement>(null);
+  const computeFlyoutTop = (btn: HTMLElement) => {
+    const parentRect = railRef.current?.getBoundingClientRect();
+    const btnRect = btn.getBoundingClientRect();
+    const raw = parentRect ? btnRect.top - parentRect.top : 8;
+    const maxTop = parentRect ? Math.max(8, parentRect.height - 350) : 240;
+    return Math.max(8, Math.min(maxTop, raw));
+  };
   const count = drawings.length;
 
   React.useEffect(() => {
@@ -236,10 +238,11 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                     ? "bg-accent text-white border-accent shadow-sm"
                     : "border-transparent bg-transparent text-muted hover:text-text hover:bg-surface-2"
                 }`}
-                onClick={() => {
+                onClick={(e) => {
                   if (isMenuOpen) {
                     setOpenCategoryId(null);
                   } else {
+                    setFlyoutTop(computeFlyoutTop(e.currentTarget));
                     setOpenCategoryId(cat.id);
                     setSelectedTool(catActiveTool);
                   }
@@ -262,9 +265,14 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                 ? "bg-amber-500 text-white border-amber-500 shadow-sm"
                 : "border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
             }`}
-            onClick={() =>
-              setOpenCategoryId((prev) => (prev === "__script_tools__" ? null : "__script_tools__"))
-            }
+            onClick={(e) => {
+              if (openCategoryId === "__script_tools__") {
+                setOpenCategoryId(null);
+              } else {
+                setFlyoutTop(computeFlyoutTop(e.currentTarget));
+                setOpenCategoryId("__script_tools__");
+              }
+            }}
             title={tx("أدوات مرصاد التفاعلية", "Mersad Tools & Presets")}
             aria-label={tx("أدوات مرصاد", "Mersad Tools")}
           >
@@ -277,7 +285,8 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       {/* Mersad Tools Flyout */}
       {openCategoryId === "__script_tools__" && (
         <div
-          className="absolute top-2 start-full ms-1.5 z-50 w-64 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
+          style={{ top: flyoutTop }}
+          className="absolute start-full ms-1.5 z-50 w-64 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
           role="menu"
           aria-label={tx("أدوات مرصاد", "Mersad Tools")}
         >
@@ -377,7 +386,8 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       {/* Category Flyout Drawer */}
       {openCat && (
         <div
-          className="absolute top-2 start-full ms-1.5 z-50 w-60 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
+          style={{ top: flyoutTop }}
+          className="absolute start-full ms-1.5 z-50 w-60 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
           role="menu"
           aria-label={tx(openCat.ar, openCat.en)}
         >
@@ -505,27 +515,6 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         >
           {drawingsVisible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
         </button>
-
-        <div className="flex flex-col items-center gap-1 w-full">
-          <button
-            className="w-8 h-7 rounded-md text-muted hover:text-text hover:bg-surface-2 disabled:opacity-35 flex items-center justify-center transition-colors"
-            title={tx("تراجع", "Undo")}
-            aria-label={tx("تراجع", "Undo")}
-            disabled={!canUndo}
-            onClick={undo}
-          >
-            <Undo className="w-3.5 h-3.5" />
-          </button>
-          <button
-            className="w-8 h-7 rounded-md text-muted hover:text-text hover:bg-surface-2 disabled:opacity-35 flex items-center justify-center transition-colors"
-            title={tx("إعادة", "Redo")}
-            aria-label={tx("إعادة", "Redo")}
-            disabled={!canRedo}
-            onClick={redo}
-          >
-            <Redo className="w-3.5 h-3.5" />
-          </button>
-        </div>
 
         <button
           className="w-8 h-7 rounded-md text-muted hover:text-down hover:bg-surface-2 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"

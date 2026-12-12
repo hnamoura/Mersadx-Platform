@@ -10,7 +10,7 @@ import {
   X,
   Play,
   RotateCw,
-  Maximize,
+  LineChart,
   Activity,
   AlertTriangle,
   Send,
@@ -19,6 +19,7 @@ import {
   Save,
   FilePlus,
   Download,
+  SlidersHorizontal,
 } from "lucide-react";
 import { useToast } from "@/lib/toast";
 import { getSupabaseClient, isSupabaseConfigured, type Script } from "@/lib/supabase";
@@ -117,7 +118,11 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const [inputOverrides, setInputOverrides] = React.useState<Record<string, number | string | boolean>>({});
   const [tradesPage, setTradesPage] = React.useState(0);
   const [descOpen, setDescOpen] = React.useState(false);
+  const [optionsMenuOpen, setOptionsMenuOpen] = React.useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = React.useState(false);
   const [examplesDrawerOpen, setExamplesDrawerOpen] = React.useState(false);
+  const optionsMenuRef = React.useRef<HTMLDivElement>(null);
+  const exportMenuRef = React.useRef<HTMLDivElement>(null);
   const [catalogLoaded, setCatalogLoaded] = React.useState(false);
   const [catalogSearch, setCatalogSearch] = React.useState("");
   const [catalogCategory, setCatalogCategory] = React.useState("all");
@@ -298,11 +303,34 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   React.useEffect(() => {
     if (!open) return;
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") {
+        if (optionsMenuOpen) {
+          setOptionsMenuOpen(false);
+        } else if (exportMenuOpen) {
+          setExportMenuOpen(false);
+        } else if (examplesDrawerOpen) {
+          setExamplesDrawerOpen(false);
+        } else {
+          onClose();
+        }
+      }
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (optionsMenuOpen && optionsMenuRef.current && !optionsMenuRef.current.contains(target)) {
+        setOptionsMenuOpen(false);
+      }
+      if (exportMenuOpen && exportMenuRef.current && !exportMenuRef.current.contains(target)) {
+        setExportMenuOpen(false);
+      }
     };
     window.addEventListener("keydown", onEsc);
-    return () => window.removeEventListener("keydown", onEsc);
-  }, [open, onClose]);
+    document.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onEsc);
+      document.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [open, onClose, optionsMenuOpen, exportMenuOpen, examplesDrawerOpen]);
 
   React.useEffect(() => {
     if (open && editorContainerRef.current) {
@@ -675,6 +703,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       ...(editingScriptId ? { scriptId: editingScriptId } : {}),
       title,
       overlay: isOverlay,
+      scriptKind,
       deepBacktest,
       barMagnifier,
       result,
@@ -827,34 +856,71 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                       ? tx("أداة رسم", "Tool")
                       : tx("مؤشر", "Indicator")}
                 </button>
-                <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer" title={tx("اختبار عميق حتى 20,000 شمعة", "Deep Backtest up to 20,000 bars")}>
-                  <input
-                    type="checkbox"
-                    checked={deepBacktest}
-                    onChange={(e) => setDeepBacktest(e.target.checked)}
-                  />
-                  <span>{tx("عمق 20k", "Deep 20k")}</span>
-                </label>
-                <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer" title={tx("مكبر الشموع للأطر الدقيقة", "Lower-TF Bar Magnifier")}>
-                  <input
-                    type="checkbox"
-                    checked={barMagnifier}
-                    onChange={(e) => setBarMagnifier(e.target.checked)}
-                  />
-                  <span>{tx("مكبر LTF", "Magnifier")}</span>
-                </label>
-                <label className="inline-flex items-center gap-1 text-[11px] text-muted cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isPublic}
-                    onChange={(e) => {
-                      const next = e.target.checked;
-                      setIsPublic(next);
-                      if (next) setDescOpen(true);
+                <div ref={optionsMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOptionsMenuOpen((p) => !p);
+                      setExportMenuOpen(false);
                     }}
-                  />
-                  <span>{tx("نشر بالمتجر", "Public Store")}</span>
-                </label>
+                    className={`px-2 py-0.5 rounded border text-[11px] inline-flex items-center gap-1 transition-colors ${
+                      deepBacktest || barMagnifier || isPublic || isPrivateRuntime
+                        ? "border-accent/50 bg-accent/10 text-accent"
+                        : "border-border bg-surface text-muted hover:text-text"
+                    }`}
+                    title={tx("خيارات الاختبار والنشر", "Backtest & Publish Options")}
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    <span>{tx("خيارات", "Options")}</span>
+                  </button>
+                  {optionsMenuOpen && (
+                    <div className="absolute top-full start-0 mt-1 z-50 w-56 rounded-xl border border-border liquid-panel p-2.5 space-y-2 text-[11px] shadow-2xl">
+                      <label className="flex items-center justify-between gap-2 text-muted hover:text-text cursor-pointer">
+                        <span>{tx("اختبار عميق 20k", "Deep Backtest 20k")}</span>
+                        <input
+                          type="checkbox"
+                          checked={deepBacktest}
+                          onChange={(e) => setDeepBacktest(e.target.checked)}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-2 text-muted hover:text-text cursor-pointer">
+                        <span>{tx("مكبر الشموع LTF", "Bar Magnifier")}</span>
+                        <input
+                          type="checkbox"
+                          checked={barMagnifier}
+                          onChange={(e) => setBarMagnifier(e.target.checked)}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-2 text-muted hover:text-text cursor-pointer">
+                        <span>{tx("نشر بالمتجر العام", "Publish to Store")}</span>
+                        <input
+                          type="checkbox"
+                          checked={isPublic}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            setIsPublic(next);
+                            if (next) setDescOpen(true);
+                          }}
+                        />
+                      </label>
+                      <label
+                        className={`flex items-center justify-between gap-2 ${
+                          language === "js_wasm"
+                            ? "text-muted/50 cursor-not-allowed"
+                            : "text-muted hover:text-text cursor-pointer"
+                        }`}
+                      >
+                        <span>{tx("تشغيل سيرفر خاص", "Private Runtime")}</span>
+                        <input
+                          type="checkbox"
+                          disabled={language === "js_wasm"}
+                          checked={language === "mersadscript" && isPrivateRuntime}
+                          onChange={(e) => setIsPrivateRuntime(e.target.checked)}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => setDescOpen((p) => !p)}
@@ -867,32 +933,6 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                 >
                   {tx("الوصف", "Description")}
                 </button>
-                <label
-                  className={`inline-flex items-center gap-1 text-[11px] ${
-                    language === "js_wasm"
-                      ? "text-muted/50 cursor-not-allowed"
-                      : "text-muted cursor-pointer"
-                  }`}
-                  title={
-                    language === "js_wasm"
-                      ? tx(
-                          "التنفيذ الخاص على الخادم يدعم MersadScript فقط حالياً.",
-                          "Server-side Private Runtime currently supports MersadScript only."
-                        )
-                      : tx(
-                          "تشغيل الشيفرة على الخادم مع إخفاء المصدر عن المشتركين.",
-                          "Run code server-side with source hidden from Store users."
-                        )
-                  }
-                >
-                  <input
-                    type="checkbox"
-                    disabled={language === "js_wasm"}
-                    checked={language === "mersadscript" && isPrivateRuntime}
-                    onChange={(e) => setIsPrivateRuntime(e.target.checked)}
-                  />
-                  <span>{tx("سيرفر خاص", "Private Runtime")}</span>
-                </label>
                 {myScripts.length > 0 && (
                   <select
                     className="bg-surface border border-border rounded px-2 py-0.5 text-xs text-muted outline-none focus:border-accent"
@@ -1030,33 +1070,52 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                 >
                   {tx("أداة رسم", "Tool")}
                 </button>
-                {!standalone && (
-                  <Link
-                    href="/chart/script"
-                    className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-muted hover:text-accent flex items-center"
-                    title={tx("فتح في صفحة مستقلة", "Open Standalone Script Studio")}
+                <div ref={exportMenuRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExportMenuOpen((p) => !p);
+                      setOptionsMenuOpen(false);
+                    }}
+                    className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-muted hover:text-text flex items-center gap-1"
+                    title={tx("أدوات ومواصفات التصدير", "Specs & Studio")}
                   >
-                    Studio ↗
-                  </Link>
-                )}
-                <a
-                  href="/mersadscript-ai-spec.md"
-                  download="mersadscript-ai-spec.md"
-                  className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-muted hover:text-text flex items-center gap-1"
-                  title={tx("تحميل ملف مواصفة اللغة للذكاء الاصطناعي", "Download AI Reference Spec")}
-                >
-                  <Download className="w-3 h-3" />
-                  <span className="hidden lg:inline">AI Spec</span>
-                </a>
-                <a
-                  href="/Mersadx-mersad-skill.zip"
-                  download="Mersadx-mersad-skill.zip"
-                  className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-muted hover:text-text flex items-center gap-1"
-                  title={tx("تحميل حزمة مهارة الذكاء الاصطناعي (.zip)", "Download Mersad AI Skill (.zip)")}
-                >
-                  <Download className="w-3 h-3 text-accent" />
-                  <span className="hidden xl:inline">Skill .zip</span>
-                </a>
+                    <Download className="w-3 h-3" />
+                    <span className="hidden lg:inline">{tx("تصدير", "More")}</span>
+                  </button>
+                  {exportMenuOpen && (
+                    <div className="absolute top-full end-0 mt-1 z-50 w-48 rounded-xl border border-border liquid-panel p-1.5 space-y-1 text-[11px] shadow-2xl">
+                      {!standalone && (
+                        <Link
+                          href="/chart/script"
+                          onClick={() => setExportMenuOpen(false)}
+                          className="flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                        >
+                          <span>{tx("فتح بالصفحة المستقلة", "Standalone Studio")}</span>
+                          <span>↗</span>
+                        </Link>
+                      )}
+                      <a
+                        href="/mersadscript-ai-spec.md"
+                        download="mersadscript-ai-spec.md"
+                        onClick={() => setExportMenuOpen(false)}
+                        className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                      >
+                        <Download className="w-3 h-3 text-muted" />
+                        <span>AI Spec (.md)</span>
+                      </a>
+                      <a
+                        href="/Mersadx-mersad-skill.zip"
+                        download="Mersadx-mersad-skill.zip"
+                        onClick={() => setExportMenuOpen(false)}
+                        className="flex items-center gap-1.5 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                      >
+                        <Download className="w-3 h-3 text-accent" />
+                        <span>Skill (.zip)</span>
+                      </a>
+                    </div>
+                  )}
+                </div>
                 <button
                   className="px-2.5 h-7 rounded border border-accent bg-accent text-white text-xs flex items-center gap-1 disabled:opacity-50 hover:bg-accent-hover transition-colors"
                   onClick={() => void handleRun()}
@@ -1078,7 +1137,8 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                   title={tx("أضفه إلى الشارت", "Add to Chart")}
                   aria-label="Add to chart"
                 >
-                  <Maximize className="w-3 h-3" />
+                  <LineChart className="w-3 h-3 text-accent" />
+                  <span className="hidden md:inline">{tx("للشارت", "To Chart")}</span>
                 </button>
               </div>
             </div>
@@ -1200,7 +1260,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                           <span className="text-[11px] font-semibold text-text truncate">
                             {tx(item.titleAr, item.titleEn)}
                           </span>
-                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.2 rounded bg-accent/10 text-accent shrink-0">
+                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-accent/10 text-accent shrink-0">
                             {item.kind || "ind"}
                           </span>
                         </div>
@@ -1453,7 +1513,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                               </button>
                             </div>
                           </div>
-                          <div className="max-h-36 overflow-y-auto divide-y divide-border/50 text-[10px] font-mono">
+                          <div dir="ltr" className="max-h-36 overflow-y-auto divide-y divide-border/50 text-[10px] font-mono">
                             {visibleTrades.map((tr: any, idx: number) => (
                               <div key={idx} className="py-1 flex items-center justify-between">
                                 <span className={tr.side === "buy" ? "text-up" : "text-down"}>
@@ -1529,7 +1589,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
             {consoleOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           </div>
           {consoleOpen && (
-            <div className="p-2.5 h-28 overflow-y-auto font-mono text-xs text-muted space-y-1 border-t border-border/50">
+            <div dir="ltr" className="p-2.5 h-28 overflow-y-auto font-mono text-xs text-muted space-y-1 border-t border-border/50">
               {consoleLogs.length > 0 ? (
                 consoleLogs.map((log, i) => (
                   <div key={i} className="text-text/80">
@@ -1537,7 +1597,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                   </div>
                 ))
               ) : (
-                <div className="text-muted/60 italic">{tx("لا توجد سجلات بعد", "No logs yet")}</div>
+                <div className="text-muted italic">{tx("لا توجد سجلات بعد", "No logs yet")}</div>
               )}
             </div>
           )}

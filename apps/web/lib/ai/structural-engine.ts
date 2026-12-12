@@ -279,7 +279,8 @@ function buildTradeSetup(
   bars: SimpleBar[],
   bias: "bullish" | "bearish" | "neutral",
   zones: AIZone[],
-  invalidationPrice: number | null
+  invalidationPrice: number | null,
+  targetHint?: { low: number; high: number } | null
 ): AITradeSetup | null {
   if (bars.length < 5) return null;
   const lastBar = bars[bars.length - 1];
@@ -300,8 +301,10 @@ function buildTradeSetup(
         : entry - curAtr * 1.8;
     const risk = Math.max(curAtr * 0.5, entry - rawSl);
     const stopLoss = entry - risk;
-    const tp1 = entry + risk * 1.8;
-    const tp2 = entry + risk * 3.0;
+    const hintLow = targetHint && targetHint.low > entry + curAtr * 0.25 ? targetHint.low : entry + risk * 1.8;
+    const hintHigh = targetHint && targetHint.high > hintLow + curAtr * 0.2 ? targetHint.high : Math.max(hintLow + risk * 0.9, entry + risk * 3.0);
+    const tp1 = Math.max(entry + risk * 1.15, hintLow);
+    const tp2 = Math.max(tp1 + risk * 0.75, hintHigh);
     return {
       id: `setup-long-${lastBar.timestamp}`,
       direction: "long",
@@ -311,9 +314,9 @@ function buildTradeSetup(
       tp2,
       riskReward: Number(((tp1 - entry) / risk).toFixed(2)),
       timeStart: lastBar.timestamp,
-      timeEnd: lastBar.timestamp + stepMs * 16,
-      rationaleEn: `Long bias targeting ${tp1.toFixed(2)} / ${tp2.toFixed(2)} with structural stop below ${stopLoss.toFixed(2)}.`,
-      rationaleAr: `صفقة شراء مستهدفة ${tp1.toFixed(2)} ثم ${tp2.toFixed(2)} مع وقف خسارة هيكلي أسفل ${stopLoss.toFixed(2)}.`,
+      timeEnd: lastBar.timestamp + stepMs * 10,
+      rationaleEn: `Long setup targeting ${tp1.toFixed(2)} / ${tp2.toFixed(2)} with invalidation stop below ${stopLoss.toFixed(2)}.`,
+      rationaleAr: `صفقة شراء مستهدفة ${tp1.toFixed(2)} ثم ${tp2.toFixed(2)} مع وقف خسارة أسفل ${stopLoss.toFixed(2)}.`,
     };
   }
 
@@ -325,8 +328,10 @@ function buildTradeSetup(
       : entry + curAtr * 1.8;
   const risk = Math.max(curAtr * 0.5, rawSl - entry);
   const stopLoss = entry + risk;
-  const tp1 = entry - risk * 1.8;
-  const tp2 = entry - risk * 3.0;
+  const hintHigh = targetHint && targetHint.high < entry - curAtr * 0.25 ? targetHint.high : entry - risk * 1.8;
+  const hintLow = targetHint && targetHint.low < hintHigh - curAtr * 0.2 ? targetHint.low : Math.min(hintHigh - risk * 0.9, entry - risk * 3.0);
+  const tp1 = Math.min(entry - risk * 1.15, hintHigh);
+  const tp2 = Math.min(tp1 - risk * 0.75, hintLow);
   return {
     id: `setup-short-${lastBar.timestamp}`,
     direction: "short",
@@ -336,15 +341,16 @@ function buildTradeSetup(
     tp2,
     riskReward: Number(((entry - tp1) / risk).toFixed(2)),
     timeStart: lastBar.timestamp,
-    timeEnd: lastBar.timestamp + stepMs * 16,
-    rationaleEn: `Short bias targeting ${tp1.toFixed(2)} / ${tp2.toFixed(2)} with structural stop above ${stopLoss.toFixed(2)}.`,
-    rationaleAr: `صفقة بيع مستهدفة ${tp1.toFixed(2)} ثم ${tp2.toFixed(2)} مع وقف خسارة هيكلي أعلى ${stopLoss.toFixed(2)}.`,
+    timeEnd: lastBar.timestamp + stepMs * 10,
+    rationaleEn: `Short setup targeting ${tp1.toFixed(2)} / ${tp2.toFixed(2)} with invalidation stop above ${stopLoss.toFixed(2)}.`,
+    rationaleAr: `صفقة بيع مستهدفة ${tp1.toFixed(2)} ثم ${tp2.toFixed(2)} مع وقف خسارة أعلى ${stopLoss.toFixed(2)}.`,
   };
 }
 
 /**
  * Full zero-cost client structural + Elliott Wave analyzer.
- * Runs synchronously in milliseconds for any symbol/timeframe/school.
+ * Strictly isolates each school (`elliott`, `ict`, `smc`, `fibonacci`, `sr`)
+ * while reserving unified multi-methodology synthesis for `confluence`.
  */
 export function analyzeChartLocally(
   bars: SimpleBar[],
@@ -353,57 +359,154 @@ export function analyzeChartLocally(
   timeframe: string
 ): AIAnalysisPayload {
   const windowBars = bars.slice(-220);
-  const { primary: primaryWave, alternate: alternateWave } = detectElliottWaves(windowBars);
-  const { zones: baseZones, breaks, trend } = detectStructureAndZones(windowBars);
-  const { levels: fibLevels, oteZone } = computeFibLadder(windowBars);
+  const isConfluence = school === "confluence" || school === "general";
+  const includeElliott = school === "elliott" || isConfluence;
+  const includeStructure = school === "ict" || school === "smc" || school === "sr" || isConfluence;
+  const includeFib = school === "fibonacci" || school === "ict" || isConfluence;
 
-  const zones: AIZone[] = [...baseZones];
-  if ((school === "fibonacci" || school === "ict" || school === "confluence" || school === "elliott") && oteZone) {
-    zones.unshift(oteZone);
+  const { primary: rawPrimaryWave, alternate: rawAlternateWave } = includeElliott
+    ? detectElliottWaves(windowBars)
+    : { primary: null, alternate: null };
+  const primaryWave = includeElliott ? rawPrimaryWave : null;
+  const alternateWave = includeElliott ? rawAlternateWave : null;
+
+  const { zones: baseZones, breaks: rawBreaks, trend } = includeStructure
+    ? detectStructureAndZones(windowBars)
+    : { zones: [], breaks: [], trend: (windowBars[windowBars.length - 1]?.close >= windowBars[0]?.close ? "bullish" : "bearish") as "bullish" | "bearish" };
+
+  const { levels: rawFibLevels, oteZone, trend: fibTrend } = includeFib
+    ? computeFibLadder(windowBars)
+    : { levels: [], oteZone: null, trend: trend };
+
+  // Filter zones strictly to the active school so methods never mix unexpectedly
+  let filteredZones: AIZone[] = [];
+  if (school === "elliott") {
+    filteredZones = [];
+  } else if (school === "ict") {
+    filteredZones = [
+      ...(oteZone ? [oteZone] : []),
+      ...baseZones.filter((z) => z.type === "FVG" || z.type === "OB" || z.type === "LIQ"),
+    ].slice(0, 4);
+  } else if (school === "smc") {
+    filteredZones = baseZones.filter((z) => z.type === "OB" || z.type === "SUPPLY" || z.type === "DEMAND").slice(0, 4);
+  } else if (school === "sr") {
+    filteredZones = baseZones.filter((z) => z.type === "SR").slice(0, 4);
+  } else if (school === "fibonacci") {
+    // Keep chart clean: aiFibLevels already shades the 61.8%-78.6% Golden Pocket band
+    filteredZones = [];
+  } else {
+    // Confluence ("All"): top 3 highest-conviction fresh structural zones (skip duplicate OTE band)
+    filteredZones = baseZones.slice(0, 3);
   }
 
-  // Filter zones gently when user picked a specific sub-school while preserving Confluence full view
-  const filteredZones =
-    school === "sr"
-      ? zones.filter((z) => z.type === "SR" || z.type === "OB")
-      : school === "fibonacci"
-        ? zones.filter((z) => z.type === "OTE" || z.type === "SR")
-        : zones;
+  const structureBreaks = school === "ict" || school === "smc" || isConfluence ? rawBreaks : [];
+  const fibLevels = school === "fibonacci" || school === "ict" || isConfluence ? rawFibLevels : [];
 
+  const waveBias = primaryWave ? (primaryWave.actionableBias ?? primaryWave.direction) : null;
   const bias: "bullish" | "bearish" | "neutral" =
-    school === "elliott" && primaryWave
-      ? primaryWave.direction
-      : primaryWave && primaryWave.confidence >= 74 && trend === primaryWave.direction
-        ? primaryWave.direction
-        : trend;
+    school === "elliott" && waveBias
+      ? waveBias
+      : school === "fibonacci"
+        ? fibTrend
+        : isConfluence && primaryWave && primaryWave.confidence >= 74 && waveBias
+          ? waveBias
+          : trend;
 
+  const lastClose = windowBars[windowBars.length - 1]?.close ?? 0;
+  const waveInv =
+    waveBias === bias && primaryWave?.invalidationPrice != null
+      ? primaryWave.invalidationPrice
+      : null;
+  const opposingZone = filteredZones.find((z) =>
+    bias === "bullish" ? z.price_low < lastClose : z.price_high > lastClose
+  );
+  const rawInv =
+    waveInv ??
+    (opposingZone
+      ? bias === "bullish"
+        ? opposingZone.price_low * 0.996
+        : opposingZone.price_high * 1.004
+      : bias === "bullish"
+        ? (windowBars[windowBars.length - 1]?.low ?? lastClose) * 0.985
+        : (windowBars[windowBars.length - 1]?.high ?? lastClose) * 1.015);
   const invalidationPrice =
-    primaryWave?.invalidationPrice ??
-    (bias === "bullish"
-      ? windowBars[windowBars.length - 1]?.low * 0.985
-      : windowBars[windowBars.length - 1]?.high * 1.015) ??
-    null;
+    bias === "bullish" && rawInv >= lastClose && lastClose > 0
+      ? lastClose * 0.982
+      : bias === "bearish" && rawInv <= lastClose && lastClose > 0
+        ? lastClose * 1.018
+        : rawInv;
 
-  const tradeSetup = buildTradeSetup(windowBars, bias, filteredZones, invalidationPrice);
+  const syncedPrimaryWave =
+    primaryWave && waveBias === bias && Math.abs(invalidationPrice - primaryWave.invalidationPrice) > 1e-9
+      ? {
+          ...primaryWave,
+          invalidationPrice,
+          summaryEn: primaryWave.summaryEn
+            .replace(/\(invalidation [^)]+\)/i, `(invalidation ${invalidationPrice.toFixed(2)})`)
+            .replace(/Invalidation at [\d.,]+/i, `Invalidation at ${invalidationPrice.toFixed(2)}`),
+          summaryAr: primaryWave.summaryAr
+            .replace(/\(الإلغاء [^)]+\)/, `(الإلغاء ${invalidationPrice.toFixed(2)})`)
+            .replace(/الإلغاء عند [\d.,]+/, `الإلغاء عند ${invalidationPrice.toFixed(2)}`),
+        }
+      : primaryWave;
+
+  const targetHint = syncedPrimaryWave && waveBias === bias ? syncedPrimaryWave.targetZone : null;
+  const tradeSetup = buildTradeSetup(windowBars, bias, filteredZones, invalidationPrice, targetHint);
+
   const confidence = Math.round(
-    primaryWave
-      ? primaryWave.confidence * 0.55 + (breaks.length > 0 ? 32 : 20)
-      : breaks.length > 0
-        ? 72
-        : 60
+    school === "elliott" && syncedPrimaryWave
+      ? syncedPrimaryWave.confidence
+      : syncedPrimaryWave
+        ? syncedPrimaryWave.confidence * 0.55 + (structureBreaks.length > 0 ? 32 : 20)
+        : structureBreaks.length > 0
+          ? 74
+          : filteredZones.length > 0 || fibLevels.length > 0
+            ? 68
+            : 58
   );
 
   const freshCount = filteredZones.filter((z) => z.status === "fresh").length;
-  const bosCount = breaks.filter((b) => b.kind === "BOS").length;
-  const chochCount = breaks.filter((b) => b.kind === "CHoCH").length;
+  const bosCount = structureBreaks.filter((b) => b.kind === "BOS").length;
+  const chochCount = structureBreaks.filter((b) => b.kind === "CHoCH").length;
 
-  const summaryEn = primaryWave
-    ? `${symbol} (${timeframe}) shows ${bias.toUpperCase()} structure (${confidence}% confidence). ${primaryWave.summaryEn} Detected ${freshCount} active supply/demand/FVG zones, ${bosCount} BOS and ${chochCount} CHoCH breaks.`
-    : `${symbol} (${timeframe}) shows ${bias.toUpperCase()} structure with ${freshCount} active OB/FVG/SR zones, ${bosCount} BOS and ${chochCount} CHoCH structural shifts.`;
+  let summaryEn = "";
+  let summaryAr = "";
+  const biasAr = bias === "bullish" ? "صاعد" : bias === "bearish" ? "هابط" : "محايد";
 
-  const summaryAr = primaryWave
-    ? `تحليل ${symbol} (${timeframe}): الاتجاه المرجّح ${bias === "bullish" ? "صاعد" : bias === "bearish" ? "هابط" : "محايد"} (ثقة ${confidence}%). ${primaryWave.summaryAr} تم رصد ${freshCount} مناطق سيولة/أوامر نشطة مع ${bosCount} كسر هيكل BOS و${chochCount} تغير اتجاه CHoCH.`
-    : `تحليل ${symbol} (${timeframe}): اتجاه ${bias === "bullish" ? "صاعد" : bias === "bearish" ? "هابط" : "محايد"} مع ${freshCount} مناطق سيولة نشطة و${bosCount} BOS و${chochCount} CHoCH.`;
+  if (school === "elliott") {
+    summaryEn = syncedPrimaryWave
+      ? `${symbol} (${timeframe}) Elliott Wave (${confidence}%): ${syncedPrimaryWave.summaryEn}`
+      : `${symbol} (${timeframe}) Elliott Wave scan found no qualified 5-wave or ABC pattern yet (${bias.toUpperCase()} swing tilt).`;
+    summaryAr = syncedPrimaryWave
+      ? `تحليل موجات إليوت لـ ${symbol} (${timeframe}) (ثقة ${confidence}%): ${syncedPrimaryWave.summaryAr}`
+      : `فحص موجات إليوت لـ ${symbol} (${timeframe}): لم يكتمل عدّ موجي مؤهل حتى الآن (ميل ${biasAr}).`;
+  } else if (school === "ict") {
+    summaryEn = `${symbol} (${timeframe}) ICT Liquidity & FVG (${confidence}%): ${bias.toUpperCase()} bias with ${freshCount} active FVG/OTE zones, ${bosCount} BOS and ${chochCount} CHoCH displacement shifts.`;
+    summaryAr = `تحليل ICT للسيولة وفجوات السعر لـ ${symbol} (${timeframe}) (ثقة ${confidence}%): اتجاه ${biasAr} مع ${freshCount} فجوات FVG/OTE نشطة، ${bosCount} كسر هيكل BOS و${chochCount} تحول CHoCH.`;
+  } else if (school === "smc") {
+    summaryEn = `${symbol} (${timeframe}) Smart Money Structure (${confidence}%): ${bias.toUpperCase()} orderflow across ${freshCount} active Order Blocks, ${bosCount} BOS and ${chochCount} CHoCH structural breaks.`;
+    summaryAr = `تحليل Smart Money (SMC) لـ ${symbol} (${timeframe}) (ثقة ${confidence}%): تدفق أوامر ${biasAr} مع ${freshCount} كتل أوامر نشطة، ${bosCount} BOS و${chochCount} CHoCH.`;
+  } else if (school === "fibonacci") {
+    const golden = fibLevels.filter((f) => f.isGolden);
+    const gpText = golden.length === 2 ? `${Math.min(golden[0].price, golden[1].price).toFixed(2)}–${Math.max(golden[0].price, golden[1].price).toFixed(2)}` : "61.8%–78.6%";
+    summaryEn = `${symbol} (${timeframe}) Fibonacci Retracement (${confidence}%): ${bias.toUpperCase()} impulse swing with Golden Pocket (61.8%–78.6%) anchored at ${gpText}.`;
+    summaryAr = `تحليل فيبوناتشي لـ ${symbol} (${timeframe}) (ثقة ${confidence}%): اتجاه ${biasAr} مع تمركز الجيب الذهبي (61.8%–78.6%) عند ${gpText}.`;
+  } else if (school === "sr") {
+    summaryEn = `${symbol} (${timeframe}) Support & Resistance (${confidence}%): ${bias.toUpperCase()} structure mapped across ${filteredZones.length} verified swing liquidity S/R levels.`;
+    summaryAr = `تحليل الدعوم والمقاومات لـ ${symbol} (${timeframe}) (ثقة ${confidence}%): هيكل ${biasAr} يرتكز على ${filteredZones.length} مستويات دعم ومقاومة محققة.`;
+  } else {
+    const waveAligned = syncedPrimaryWave && waveBias === bias;
+    summaryEn = syncedPrimaryWave && waveAligned
+      ? `${symbol} (${timeframe}) Confluence (${bias.toUpperCase()}, ${confidence}%): ${syncedPrimaryWave.summaryEn} Supported by ${freshCount} fresh zones, ${bosCount} BOS and ${chochCount} CHoCH breaks.`
+      : syncedPrimaryWave
+        ? `${symbol} (${timeframe}) Confluence (${bias.toUpperCase()}, ${confidence}%): Dominant structure favors ${bias.toUpperCase()} across ${freshCount} fresh zones, ${bosCount} BOS and ${chochCount} CHoCH breaks (wave alt: ${syncedPrimaryWave.activeWave} @ ${syncedPrimaryWave.confidence}%).`
+        : `${symbol} (${timeframe}) Confluence (${bias.toUpperCase()}, ${confidence}%): ${freshCount} active zones, ${bosCount} BOS and ${chochCount} CHoCH structural shifts.`;
+    summaryAr = syncedPrimaryWave && waveAligned
+      ? `التحليل الشامل لـ ${symbol} (${timeframe}) (${biasAr}، ثقة ${confidence}%): ${syncedPrimaryWave.summaryAr} مع ${freshCount} مناطق سيولة نشطة، ${bosCount} BOS و${chochCount} CHoCH.`
+      : syncedPrimaryWave
+        ? `التحليل الشامل لـ ${symbol} (${timeframe}) (${biasAr}، ثقة ${confidence}%): يرجح الهيكل العام الاتجاه الـ ${biasAr} عبر ${freshCount} مناطق نشطة، ${bosCount} BOS و${chochCount} CHoCH (عد موجي بديل: ${syncedPrimaryWave.activeWave}).`
+        : `التحليل الشامل لـ ${symbol} (${timeframe}) (${biasAr}، ثقة ${confidence}%): ${freshCount} مناطق سيولة نشطة مع ${bosCount} BOS و${chochCount} CHoCH.`;
+  }
 
   return {
     id: `local-${Date.now()}`,
@@ -415,9 +518,9 @@ export function analyzeChartLocally(
     summaryAr,
     summaryEn,
     zones: filteredZones,
-    primaryWave,
+    primaryWave: syncedPrimaryWave,
     alternateWave,
-    structureBreaks: breaks,
+    structureBreaks,
     fibLevels,
     tradeSetup,
     invalidationPrice,
@@ -448,6 +551,36 @@ export function answerLocalQuestion(
       `مستوى الإلغاء الهيكلي عند ${inv.toFixed(2)} (${dist}% عن السعر الحالي ${lastClose.toFixed(2)}). كسر هذا السعر يُبطل العدّ الموجي الأساسي.`,
       `Structural invalidation sits at ${inv.toFixed(2)} (${dist}% from current price ${lastClose.toFixed(2)}). A breach invalidates the primary wave count.`
     );
+  }
+
+  if (q.includes("fvg") || q.includes("ote") || q.includes("فجوة") || q.includes("order block") || q.includes("كتل") || q.includes("support") || q.includes("resistance") || q.includes("دعم") || q.includes("مقاوم")) {
+    const zones = analysis.zones;
+    if (!zones.length) {
+      return tx("لا توجد مناطق محددة في المدرسة المختارة حالياً.", "No zones are active for the currently selected school.");
+    }
+    const list = zones
+      .slice(0, 3)
+      .map((z) => `[${z.type}] ${z.label}: ${z.price_low.toFixed(2)}–${z.price_high.toFixed(2)}`)
+      .join(" | ");
+    return tx(`أهم المناطق في هذا التحليل: ${list}`, `Key zones in this scan: ${list}`);
+  }
+
+  if (q.includes("bos") || q.includes("choch") || q.includes("structure") || q.includes("كسر") || q.includes("هيكل")) {
+    const brks = analysis.structureBreaks;
+    if (!brks.length) {
+      return tx("لم يُسجّل كسر هيكل BOS/CHoCH ضمن النطاق الحالي.", "No recent BOS/CHoCH structural shifts recorded in this window.");
+    }
+    const recent = brks.slice(-3).map((b) => `${b.kind} (${b.direction}) @ ${b.price.toFixed(2)}`).join(" | ");
+    return tx(`أحدث تحولات الهيكل: ${recent}`, `Recent structural shifts: ${recent}`);
+  }
+
+  if (q.includes("fib") || q.includes("golden") || q.includes("فيبو") || q.includes("ذهبي")) {
+    const golden = analysis.fibLevels.filter((f) => f.isGolden);
+    if (!golden.length) {
+      return tx("مستويات فيبوناتشي غير مفعلة لهذه المدرسة.", "Fibonacci levels are not active for this school.");
+    }
+    const txt = golden.map((f) => `${f.label}: ${f.price.toFixed(2)}`).join(" | ");
+    return tx(`منطقة الجيب الذهبي (Golden Pocket): ${txt}`, `Golden Pocket levels: ${txt}`);
   }
 
   if (q.includes("wave") || q.includes("target") || q.includes("موج") || q.includes("هدف")) {

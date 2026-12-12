@@ -13,18 +13,21 @@ interface AIAnalysisBannerProps {
   bars?: SimpleBar[];
   onRunLocalScan?: (schoolOverride?: AISchool) => void;
   onEnhanceCloud?: () => void;
+  docked?: boolean;
 }
 
 export function AIAnalysisBanner({
   bars,
   onRunLocalScan,
   onEnhanceCloud,
+  docked = false,
 }: AIAnalysisBannerProps) {
   return (
     <ChartAIInspector
       bars={bars}
       onRunLocalScan={onRunLocalScan}
       onEnhanceCloud={onEnhanceCloud}
+      docked={docked}
     />
   );
 }

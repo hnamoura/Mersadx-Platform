@@ -8,7 +8,7 @@ import { useChartStore } from "@/lib/store";
 import { getApiBaseUrl } from "@/lib/api";
 import { getSupabaseClient } from "@/lib/supabase";
 import { MobileNav } from "@/components/layout/MobileNav";
-import { Loader2, Lock, Shield } from "lucide-react";
+import { Globe, Loader2, Lock, Moon, Shield, Sun } from "lucide-react";
 import {
   adminFetchWithToken,
   type AdminHealth,
@@ -22,10 +22,10 @@ import { AdminAlertsTab, AdminTicketsAuditTab } from "@/components/admin/AdminAl
 
 export default function AdminPage() {
   const router = useRouter();
-  const { locale, dir, tx } = useLocale();
+  const { locale, setLocale, dir, tx } = useLocale();
   const isAr = locale === "ar";
   const { refreshSiteConfig } = useSiteConfig();
-  const { setAuthModalOpen, profile: storeProfile } = useChartStore();
+  const { setAuthModalOpen, profile: storeProfile, theme, setTheme } = useChartStore();
 
   const [status, setStatus] = React.useState<"loading" | "unauth" | "forbidden" | "ready">("loading");
   const [tab, setTab] = React.useState<AdminTabKey>("overview");
@@ -154,17 +154,37 @@ export default function AdminPage() {
 
   return (
     <div className="flex h-dvh flex-col bg-surface text-text" dir={dir}>
-      <header className="h-12 border-b border-border bg-surface-2 flex items-center justify-between px-4 shrink-0">
+      <header className="h-12 border-b border-border liquid-glass flex items-center justify-between px-4 shrink-0">
         <div className="flex items-center gap-2 font-bold tracking-tight text-accent">
           <Shield className="w-4 h-4" />
           <span className="text-sm">{isAr ? "مركز تحكم MersadX" : "MersadX Control Center"}</span>
         </div>
-        <button
-          onClick={() => router.push("/chart")}
-          className="rounded border border-border bg-surface px-3 py-1 text-xs text-muted hover:text-text transition-colors"
-        >
-          {isAr ? "العودة للرسم" : "Back to Chart"}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLocale(isAr ? "en" : "ar")}
+            className="inline-flex items-center gap-1 rounded border border-border bg-surface px-2.5 py-1 text-xs text-muted hover:text-text transition-colors"
+            title={isAr ? "English" : "العربية"}
+          >
+            <Globe className="w-3.5 h-3.5" />
+            <span>{isAr ? "EN" : "عربي"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            className="rounded border border-border bg-surface p-1.5 text-muted hover:text-text transition-colors"
+            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          >
+            {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => router.push("/chart")}
+            className="rounded border border-border bg-surface px-3 py-1 text-xs text-muted hover:text-text transition-colors"
+          >
+            {isAr ? "العودة للرسم" : "Back to Chart"}
+          </button>
+        </div>
       </header>
 
       <div className="flex gap-1 px-4 py-2 border-b border-border shrink-0 overflow-x-auto no-scrollbar">
@@ -191,7 +211,7 @@ export default function AdminPage() {
 
       <div className="flex-1 overflow-y-auto p-4">
         {tab === "overview" && (
-          <AdminOverviewTab stats={stats} health={health} isAr={isAr} onRefresh={() => void loadOverview()} />
+          <AdminOverviewTab stats={stats} health={health} isAr={isAr} loadFailed={Boolean(error)} onRefresh={() => void loadOverview()} />
         )}
         {tab === "settings" && (
           <AdminSettingsTab apiFetch={apiFetch} isAr={isAr} onSaved={refreshSiteConfig} />

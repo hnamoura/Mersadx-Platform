@@ -2264,7 +2264,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           ],
           extendData: { ...z, id: zId, selected: selectedAIOverlayId === zId },
           onClick: () => {
-            setSelectedAIOverlayId(zId);
+            setSelectedAIOverlayId(selectedAIOverlayId === zId ? null : zId);
             return true;
           },
         });
@@ -2294,7 +2294,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           selected: selectedAIOverlayId === pw.id,
         },
         onClick: () => {
-          setSelectedAIOverlayId(pw.id);
+          setSelectedAIOverlayId(selectedAIOverlayId === pw.id ? null : pw.id);
           return true;
         },
       });
@@ -2322,10 +2322,32 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             selected: selectedAIOverlayId === aw.id,
           },
           onClick: () => {
-            setSelectedAIOverlayId(aw.id);
+            setSelectedAIOverlayId(selectedAIOverlayId === aw.id ? null : aw.id);
             return true;
           },
         });
+      }
+    }
+
+    // Compute staggered Y offsets for close right-edge labels so INV / Setup levels never stack
+    const labelOffsets = { inv: 0, entry: 0, sl: 0, tp2: 0 };
+    const rightPrices: Array<{ key: keyof typeof labelOffsets; px: number }> = [];
+    if (aiLayerVisibility.invalidation && aiAnalysis?.invalidationPrice && aiAnalysis.invalidationPrice > 0) {
+      rightPrices.push({ key: "inv", px: aiAnalysis.invalidationPrice });
+    }
+    if (aiLayerVisibility.setup && aiAnalysis?.tradeSetup) {
+      rightPrices.push(
+        { key: "entry", px: aiAnalysis.tradeSetup.entry },
+        { key: "sl", px: aiAnalysis.tradeSetup.stopLoss },
+        { key: "tp2", px: aiAnalysis.tradeSetup.tp2 }
+      );
+    }
+    rightPrices.sort((a, b) => b.px - a.px);
+    for (let i = 1; i < rightPrices.length; i++) {
+      const prev = rightPrices[i - 1];
+      const cur = rightPrices[i];
+      if (Math.abs(prev.px - cur.px) / Math.max(prev.px, 1e-8) < 0.008) {
+        labelOffsets[cur.key] = (labelOffsets[prev.key] === 0 ? 15 : labelOffsets[prev.key] > 0 ? -15 : 0);
       }
     }
 
@@ -2336,10 +2358,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         groupId: "ai-invalidation",
         lock: true,
         points: [{ timestamp: fallbackEndTs, value: aiAnalysis.invalidationPrice }],
+        extendData: { labelOffsetY: labelOffsets.inv },
       });
     }
 
     if (aiLayerVisibility.structure && aiAnalysis?.structureBreaks?.length) {
+      const hideSwingTag = Boolean(aiLayerVisibility.waves && aiAnalysis?.primaryWave);
       aiAnalysis.structureBreaks.forEach((brk) => {
         chart.createOverlay({
           id: `ai-brk-${brk.id}`,
@@ -2350,9 +2374,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             { timestamp: brk.fromTime, value: brk.price },
             { timestamp: brk.toTime, value: brk.price },
           ],
-          extendData: brk,
+          extendData: { ...brk, hideSwingTag },
           onClick: () => {
-            setSelectedAIOverlayId(brk.id);
+            setSelectedAIOverlayId(selectedAIOverlayId === brk.id ? null : brk.id);
             return true;
           },
         });
@@ -2387,9 +2411,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           { timestamp: setup.timeStart || fallbackEndTs, value: setup.entry },
           { timestamp: setup.timeEnd || fallbackEndTs, value: setup.tp1 },
         ],
-        extendData: setup,
+        extendData: {
+          ...setup,
+          labelOffsets: { entry: labelOffsets.entry, sl: labelOffsets.sl, tp2: labelOffsets.tp2 },
+        },
         onClick: () => {
-          setSelectedAIOverlayId(setup.id);
+          setSelectedAIOverlayId(selectedAIOverlayId === setup.id ? null : setup.id);
           return true;
         },
       });
@@ -2979,7 +3006,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       {/* Floating One-Click Market Buy / Sell Buttons */}
       {isPrimary && quickTradeVisible && liveLastPrice !== null && liveLastPrice > 0 && (
         <div
-          className="pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-20 hidden sm:flex items-center rounded-full liquid-pill overflow-hidden text-[11px] font-mono"
+          className="pointer-events-auto absolute top-2 start-2 z-20 hidden sm:flex items-center rounded-full liquid-pill overflow-hidden text-[11px] font-mono shadow-md"
           dir="ltr"
         >
           <button
@@ -3004,10 +3031,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 duration: 2500,
               });
             }}
-            className="px-2.5 py-1 bg-accent text-white hover:bg-accent-hover transition-colors flex flex-col items-center leading-tight"
+            className="px-2.5 py-1 bg-down text-white hover:opacity-90 transition-opacity flex flex-col items-center leading-tight"
             title={tx("بيع فوري بالماركت", "One-Click Market Sell")}
           >
-            <span className="text-[9px] font-sans opacity-85">{tx("بيع", "SELL")}</span>
+            <span className="text-[9px] font-sans opacity-90">{tx("بيع", "SELL")}</span>
             <span className="font-bold">{formatAssetPrice(liveLastPrice, symbol)}</span>
           </button>
           <button
@@ -3032,10 +3059,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 duration: 2500,
               });
             }}
-            className="px-2.5 py-1 bg-text text-surface hover:opacity-90 transition-opacity flex flex-col items-center leading-tight"
+            className="px-2.5 py-1 bg-up text-white hover:opacity-90 transition-opacity flex flex-col items-center leading-tight"
             title={tx("شراء فوري بالماركت", "One-Click Market Buy")}
           >
-            <span className="text-[9px] font-sans opacity-80">{tx("شراء", "BUY")}</span>
+            <span className="text-[9px] font-sans opacity-90">{tx("شراء", "BUY")}</span>
             <span className="font-bold">{formatAssetPrice(liveLastPrice, symbol)}</span>
           </button>
           <button

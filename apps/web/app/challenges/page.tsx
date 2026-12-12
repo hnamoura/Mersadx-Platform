@@ -26,21 +26,21 @@ import {
 } from "lucide-react";
 
 const CROWD_ASSETS = [
-  { symbol: "BTCUSDT", label: "Bitcoin (BTC)" },
-  { symbol: "ETHUSDT", label: "Ethereum (ETH)" },
-  { symbol: "SOLUSDT", label: "Solana (SOL)" },
-  { symbol: "GC=F", label: "Gold (XAU/USD)" },
-  { symbol: "EURUSD=X", label: "EUR/USD" },
-  { symbol: "NVDA", label: "NVIDIA (NVDA)" },
+  { symbol: "BTCUSDT", labelAr: "بيتكوين (BTC)", labelEn: "Bitcoin (BTC)" },
+  { symbol: "ETHUSDT", labelAr: "إيثيريوم (ETH)", labelEn: "Ethereum (ETH)" },
+  { symbol: "SOLUSDT", labelAr: "سولانا (SOL)", labelEn: "Solana (SOL)" },
+  { symbol: "GC=F", labelAr: "الذهب (XAU/USD)", labelEn: "Gold (XAU/USD)" },
+  { symbol: "EURUSD=X", labelAr: "يورو / دولار", labelEn: "EUR/USD" },
+  { symbol: "NVDA", labelAr: "إنفيديا (NVDA)", labelEn: "NVIDIA (NVDA)" },
 ];
 
 const FUNDED_ASSETS = [
-  { symbol: "BTCUSDT", label: "BTC" },
-  { symbol: "ETHUSDT", label: "ETH" },
-  { symbol: "SOLUSDT", label: "SOL" },
-  { symbol: "GC=F", label: "GOLD" },
-  { symbol: "EURUSD=X", label: "EUR/USD" },
-  { symbol: "NVDA", label: "NVDA" },
+  { symbol: "BTCUSDT", labelAr: "بيتكوين", labelEn: "BTC" },
+  { symbol: "ETHUSDT", labelAr: "إيثيريوم", labelEn: "ETH" },
+  { symbol: "SOLUSDT", labelAr: "سولانا", labelEn: "SOL" },
+  { symbol: "GC=F", labelAr: "الذهب", labelEn: "GOLD" },
+  { symbol: "EURUSD=X", labelAr: "يورو/دولار", labelEn: "EUR/USD" },
+  { symbol: "NVDA", labelAr: "إنفيديا", labelEn: "NVDA" },
 ];
 
 type ChallengeTab = "arena" | "funded" | "leaderboard";
@@ -73,7 +73,7 @@ type LeaderboardRow = {
 
 export default function ChallengesPage() {
   const { tx } = useLocale();
-  const { profile } = useChartStore();
+  const { profile, setAuthModalOpen } = useChartStore();
   const { add: addToast } = useToast();
 
   const [activeTab, setActiveTab] = React.useState<ChallengeTab>("arena");
@@ -100,11 +100,13 @@ export default function ChallengesPage() {
   const [puzzleSubmitting, setPuzzleSubmitting] = React.useState(false);
   const [lastOutcome, setLastOutcome] = React.useState<{ guess: string; actual: string; delta: number; pct: number } | null>(null);
   const [loadingPuzzle, setLoadingPuzzle] = React.useState(false);
+  const [puzzleError, setPuzzleError] = React.useState(false);
 
   // Funded Challenge ($100k Prop Simulation backed by server runs)
   const [fundedSym, setFundedSym] = React.useState("BTCUSDT");
   const [fundedRun, setFundedRun] = React.useState<FundedRunState | null>(null);
   const [fundedLoading, setFundedLoading] = React.useState(false);
+  const [fundedError, setFundedError] = React.useState<string | null>(null);
   const [fundedActing, setFundedActing] = React.useState(false);
   const [riskPct, setRiskPct] = React.useState(30);
   const [fundedSlInput, setFundedSlInput] = React.useState("");
@@ -158,6 +160,7 @@ export default function ChallengesPage() {
 
   const loadPuzzleWithSeed = React.useCallback(async (seedSym?: string, seedTf?: string, seedStart?: number) => {
     setLoadingPuzzle(true);
+    setPuzzleError(false);
     setRevealed(false);
     setLastOutcome(null);
     try {
@@ -173,9 +176,11 @@ export default function ChallengesPage() {
         setPuzzleBars(klines.slice(start, start + 38));
         setPuzzleFuture(klines.slice(start + 38, start + 50));
         setPuzzleMeta({ sym: pickSym, tf: pickTf, start });
+      } else {
+        setPuzzleError(true);
       }
     } catch {
-      // ignore fetch error
+      setPuzzleError(true);
     } finally {
       setLoadingPuzzle(false);
     }
@@ -186,6 +191,7 @@ export default function ChallengesPage() {
       const token = await getToken();
       if (!token) return;
       setFundedLoading(true);
+      setFundedError(null);
       try {
         const resp = await fetch(`${getApiBaseUrl()}/api/v1/challenges/funded`, {
           method: "POST",
@@ -201,6 +207,7 @@ export default function ChallengesPage() {
           setFundedTpInput("");
         }
       } catch (err: any) {
+        setFundedError(err?.message || tx("تعذر بدء اختبار التمويل", "Funded Start Failed"));
         addToast({ title: tx("تعذر بدء اختبار التمويل", "Funded Start Failed"), description: err?.message, type: "error" });
       } finally {
         setFundedLoading(false);
@@ -213,6 +220,7 @@ export default function ChallengesPage() {
     const token = await getToken();
     if (!token) return;
     setFundedLoading(true);
+    setFundedError(null);
     try {
       const resp = await fetch(`${getApiBaseUrl()}/api/v1/challenges/funded`, {
         headers: { Authorization: `Bearer ${token}` },
@@ -221,15 +229,17 @@ export default function ChallengesPage() {
       if (resp.ok && json.run) {
         setFundedRun(json.run as FundedRunState);
         setFundedSym(String(json.run.symbol || "BTCUSDT"));
+      } else if (!resp.ok) {
+        throw new Error(json.detail || `Error ${resp.status}`);
       } else {
         await startFreshFundedChallenge(fundedSym);
       }
-    } catch {
-      // ignore network failure
+    } catch (err: any) {
+      setFundedError(err?.message || tx("تعذر تحميل اختبار التمويل", "Failed to load funded run"));
     } finally {
       setFundedLoading(false);
     }
-  }, [getToken, startFreshFundedChallenge, fundedSym]);
+  }, [getToken, startFreshFundedChallenge, fundedSym, tx]);
 
   React.useEffect(() => {
     if (typeof window !== "undefined") {
@@ -459,14 +469,14 @@ export default function ChallengesPage() {
               )}
             </p>
           </div>
-          <div className="flex items-center gap-3 px-4 py-2 rounded-xl border border-border bg-surface-2 font-mono text-xs shrink-0">
+          <div className="flex items-center gap-3 px-4 py-2 rounded-xl border border-border liquid-glass font-mono text-xs shrink-0">
             <div>
               <div className="text-[10px] text-muted">{tx("تقييمك (ELO)", "Trader Rating")}</div>
-              <div className="text-lg font-bold text-accent">{rating}</div>
+              <div dir="ltr" className="text-lg font-bold text-accent">{rating}</div>
             </div>
             <div className="border-s border-border ps-3">
               <div className="text-[10px] text-muted">{tx("النتيجة", "W / L")}</div>
-              <div className="text-sm font-semibold">
+              <div dir="ltr" className="text-sm font-semibold">
                 <span className="text-up">{wins}</span> / <span className="text-down">{losses}</span>
               </div>
             </div>
@@ -475,7 +485,7 @@ export default function ChallengesPage() {
                 <Flame className="w-3 h-3 text-amber-400" />
                 <span>{tx("سلسلة الفوز", "Streak")}</span>
               </div>
-              <div className="text-sm font-bold text-amber-400">{streak}</div>
+              <div dir="ltr" className="text-sm font-bold text-amber-400">{streak}</div>
             </div>
           </div>
         </div>
@@ -611,8 +621,19 @@ export default function ChallengesPage() {
                       </>
                     )}
                   </svg>
+                ) : puzzleError && !loadingPuzzle ? (
+                  <div className="text-center space-y-2">
+                    <p className="text-xs text-down">{tx("تعذر تحميل شموع اللغز.", "Failed to load challenge bars.")}</p>
+                    <button
+                      type="button"
+                      onClick={() => void loadPuzzleWithSeed()}
+                      className="px-3 py-1 rounded bg-accent text-white text-xs hover:bg-accent-hover"
+                    >
+                      {tx("إعادة المحاولة", "Retry")}
+                    </button>
+                  </div>
                 ) : (
-                  <span className="text-xs text-muted">{tx("جاري تحميل الشموع…", "Loading historical bars…")}</span>
+                  <div className="w-full h-full rounded-lg mx-skeleton" />
                 )}
               </div>
 
@@ -649,8 +670,10 @@ export default function ChallengesPage() {
                 {lastOutcome && (
                   <div className={`px-3 py-1.5 rounded-lg border text-xs font-mono font-bold ${lastOutcome.delta > 0 ? "border-up/40 bg-up/10 text-up" : "border-down/40 bg-down/10 text-down"}`}>
                     {lastOutcome.delta > 0 ? tx("إجابة صحيحة!", "Correct Read!") : tx("توقع معاكس", "Missed!")}{" "}
-                    ({lastOutcome.pct >= 0 ? `+${lastOutcome.pct.toFixed(2)}%` : `${lastOutcome.pct.toFixed(2)}%`} ·{" "}
-                    {lastOutcome.delta > 0 ? `+${lastOutcome.delta}` : lastOutcome.delta} ELO)
+                    <span dir="ltr">
+                      ({lastOutcome.pct >= 0 ? `+${lastOutcome.pct.toFixed(2)}%` : `${lastOutcome.pct.toFixed(2)}%`} ·{" "}
+                      {lastOutcome.delta > 0 ? `+${lastOutcome.delta}` : lastOutcome.delta} ELO)
+                    </span>
                   </div>
                 )}
               </div>
@@ -660,7 +683,7 @@ export default function ChallengesPage() {
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <h2 className="text-xl font-bold flex items-center gap-2">
                   <Users className="w-5 h-5 text-accent" />
-                  <span>{tx("Crowd Trade: التصويت اليومي المباشر", "Crowd Trade: Live Daily Poll")}</span>
+                  <span>{tx("تصويت الجمهور: الاستطلاع اليومي المباشر", "Crowd Trade: Live Daily Poll")}</span>
                 </h2>
                 <span className="text-[11px] text-muted font-mono">
                   {tx("إجمالي أصوات اليوم من قاعدة البيانات", "Live Supabase daily tally")}
@@ -675,15 +698,15 @@ export default function ChallengesPage() {
                   return (
                     <div key={a.symbol} className="p-4 rounded-2xl liquid-card space-y-3">
                       <div className="flex items-center justify-between text-xs font-mono">
-                        <span className="font-bold text-text">{a.label}</span>
-                        <span className="text-muted">{tot} {tx("صوت", "votes")}</span>
+                        <span className="font-bold text-text">{tx(a.labelAr, a.labelEn)}</span>
+                        <span className="text-muted"><span dir="ltr">{tot}</span> {tx("صوت", "votes")}</span>
                       </div>
                       <div className="h-2 rounded-full bg-down/40 overflow-hidden flex">
                         <div className="h-full bg-up transition-all" style={{ width: `${buyPct}%` }} />
                       </div>
                       <div className="flex items-center justify-between text-[11px] font-mono">
-                        <span className="text-up">{tx("شراء", "Buy")} {tot > 0 ? `${buyPct.toFixed(0)}%` : "—"}</span>
-                        <span className="text-down">{tx("بيع", "Sell")} {tot > 0 ? `${sellPct.toFixed(0)}%` : "—"}</span>
+                        <span className="text-up">{tx("شراء", "Buy")} <span dir="ltr">{tot > 0 ? `${buyPct.toFixed(0)}%` : "—"}</span></span>
+                        <span className="text-down">{tx("بيع", "Sell")} <span dir="ltr">{tot > 0 ? `${sellPct.toFixed(0)}%` : "—"}</span></span>
                       </div>
                       <div className="grid grid-cols-2 gap-2 text-xs">
                         <button
@@ -739,7 +762,7 @@ export default function ChallengesPage() {
                       fundedSym === a.symbol ? "bg-accent text-white border-accent" : "border-border bg-surface text-muted hover:text-text"
                     }`}
                   >
-                    {a.label}
+                    {tx(a.labelAr, a.labelEn)}
                   </button>
                 ))}
                 <button
@@ -757,22 +780,25 @@ export default function ChallengesPage() {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
               <div className="p-3 rounded-lg border border-border bg-surface">
                 <div className="text-[10px] text-muted">{tx("قيمة الحساب", "Equity")}</div>
-                <div className={`text-base font-bold ${fundedEquity >= 100000 ? "text-up" : "text-down"}`}>
+                <div dir="ltr" className={`text-base font-bold ${fundedEquity >= 100000 ? "text-up" : "text-down"}`}>
                   ${fundedEquity.toLocaleString(undefined, { maximumFractionDigits: 2 })}
                 </div>
               </div>
               <div className="p-3 rounded-lg border border-border bg-surface">
                 <div className="text-[10px] text-muted">{tx("العائد / التراجع الأقصى", "Return % / Max DD")}</div>
                 <div className={`text-base font-bold ${fundedReturnPct >= 0 ? "text-up" : "text-down"}`}>
-                  {fundedReturnPct >= 0 ? "+" : ""}{fundedReturnPct.toFixed(2)}%{" "}
+                  <span dir="ltr">{fundedReturnPct >= 0 ? "+" : ""}{fundedReturnPct.toFixed(2)}%</span>{" "}
                   <span className="text-[10px] text-muted font-normal">
-                    (DD {Number(fundedRun?.max_drawdown_pct ?? 0).toFixed(2)}%)
+                    ({tx("تراجع", "DD")}{" "}
+                    <span dir="ltr">{Number(fundedRun?.max_drawdown_pct ?? 0).toFixed(2)}%</span>)
                   </span>
                 </div>
               </div>
               <div className="p-3 rounded-lg border border-border bg-surface">
                 <div className="text-[10px] text-muted">{tx("السعر الحالي", "Current Close")}</div>
-                <div className="text-base font-bold text-text">${fundedCurClose.toFixed(fundedCurClose < 10 ? 4 : 2)}</div>
+                <div dir="ltr" className="text-base font-bold text-text">
+                  {fundedSym === "EURUSD=X" ? "" : "$"}{fundedCurClose.toFixed(fundedCurClose < 10 ? 4 : 2)}
+                </div>
               </div>
               <div className="p-3 rounded-lg border border-border bg-surface">
                 <div className="text-[10px] text-muted">{tx("حالة الاختبار", "Challenge Status")}</div>
@@ -835,8 +861,35 @@ export default function ChallengesPage() {
                     </text>
                   </svg>
                 );
-              })() : (
-                <span className="text-xs text-muted">{tx("جاري التحميل…", "Loading bars…")}</span>
+              })() : !profile ? (
+                <div className="text-center space-y-2.5">
+                  <p className="text-xs text-muted">
+                    {tx(
+                      "سجّل دخولك لبدء محاكاة الحساب الممول ($100,000) وحفظ تقدمك على الخادم.",
+                      "Sign in to start your $100K Funded Prop evaluation and save your progress."
+                    )}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setAuthModalOpen(true)}
+                    className="px-4 py-1.5 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold transition-colors"
+                  >
+                    {tx("تسجيل الدخول", "Sign In")}
+                  </button>
+                </div>
+              ) : fundedError && !fundedLoading ? (
+                <div className="text-center space-y-2">
+                  <p className="text-xs text-down">{fundedError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void loadFundedChallenge()}
+                    className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-hover"
+                  >
+                    {tx("إعادة المحاولة", "Retry")}
+                  </button>
+                </div>
+              ) : (
+                <div className="w-full h-full rounded-lg mx-skeleton" />
               )}
             </div>
 
@@ -911,12 +964,14 @@ export default function ChallengesPage() {
                     onClick={() => void sendFundedAction("close")}
                     className="px-4 py-2 rounded-lg border border-border bg-surface text-xs font-semibold hover:border-accent"
                   >
-                    {tx("إغلاق الصفقة", "Close Position")} ({fundedUnrealized >= 0 ? "+" : ""}${fundedUnrealized.toFixed(0)})
+                    {tx("إغلاق الصفقة", "Close Position")}{" "}
+                    <span dir="ltr">({fundedUnrealized >= 0 ? "+" : ""}${fundedUnrealized.toFixed(0)})</span>
                   </button>
                 )}
               </div>
               <span className="text-[11px] font-mono text-muted">
-                {tx("الشمعة:", "Bar:")} {fundedRun ? fundedRun.idx + 1 : 0} / {fundedRun?.bars_total ?? 0}
+                {tx("الشمعة:", "Bar:")}{" "}
+                <span dir="ltr">{fundedRun ? fundedRun.idx + 1 : 0} / {fundedRun?.bars_total ?? 0}</span>
               </span>
             </div>
           </section>
@@ -959,11 +1014,11 @@ export default function ChallengesPage() {
                     <tr key={row.user_id} className="hover:bg-surface-2/40">
                       <td className="p-3 font-bold text-amber-400">#{idx + 1}</td>
                       <td className="p-3 font-sans font-medium text-text">{row.name}</td>
-                      <td className="p-3 text-end font-bold text-accent">{row.rating}</td>
-                      <td className="p-3 text-end">
+                      <td dir="ltr" className="p-3 text-end font-bold text-accent">{row.rating}</td>
+                      <td dir="ltr" className="p-3 text-end">
                         <span className="text-up">{row.wins}</span> / <span className="text-down">{row.losses}</span>
                       </td>
-                      <td className="p-3 text-end text-amber-400">{row.streak}</td>
+                      <td dir="ltr" className="p-3 text-end text-amber-400">{row.streak}</td>
                     </tr>
                   ))}
                   {leaderboard.length === 0 && (

@@ -1,11 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { ArrowUpRight, ArrowDownRight, Bell, PencilRuler, Play } from "lucide-react";
+import { ArrowUpRight, ArrowDownRight, Bell, Eye, EyeOff, PencilRuler, Play } from "lucide-react";
 import type { AITradeSetup } from "@/lib/ai/types";
 
 interface TradeSetupCardProps {
   setup: AITradeSetup;
+  showOnChart?: boolean;
+  onToggleChart?: () => void;
   onPromoteSetup: (setup: AITradeSetup) => void;
   onSendPaperTrade: (setup: AITradeSetup) => void;
   onAlertPrice: (price: number, label: string, direction: "above" | "below") => void;
@@ -15,6 +17,8 @@ interface TradeSetupCardProps {
 
 export function TradeSetupCard({
   setup,
+  showOnChart = false,
+  onToggleChart,
   onPromoteSetup,
   onSendPaperTrade,
   onAlertPrice,
@@ -40,15 +44,32 @@ export function TradeSetupCard({
             R:R 1:{setup.riskReward}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={() => onPromoteSetup(setup)}
-          className="text-[10px] text-muted hover:text-accent flex items-center gap-1 px-1.5 py-0.5 rounded border border-border/70 bg-surface"
-          title={tx("تحويل إلى أداة صفقة", "Promote to editable Position drawing")}
-        >
-          <PencilRuler className="w-3 h-3" />
-          <span>{tx("رسم", "Draw")}</span>
-        </button>
+        <div className="flex items-center gap-1">
+          {onToggleChart && (
+            <button
+              type="button"
+              onClick={onToggleChart}
+              className={`text-[10px] flex items-center gap-1 px-1.5 py-0.5 rounded border transition-colors ${
+                showOnChart
+                  ? "border-accent/50 bg-accent/15 text-accent"
+                  : "border-border/70 bg-surface text-muted hover:text-text"
+              }`}
+              title={tx("إظهار/إخفاء مربع الصفقة على الشارت", "Toggle trade box on chart")}
+            >
+              {showOnChart ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+              <span>{tx("على الشارت", "On Chart")}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onPromoteSetup(setup)}
+            className="text-[10px] text-muted hover:text-accent flex items-center gap-1 px-1.5 py-0.5 rounded border border-border/70 bg-surface"
+            title={tx("تحويل إلى أداة صفقة", "Promote to editable Position drawing")}
+          >
+            <PencilRuler className="w-3 h-3" />
+            <span>{tx("رسم", "Draw")}</span>
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-4 gap-1 font-mono text-[10px]">

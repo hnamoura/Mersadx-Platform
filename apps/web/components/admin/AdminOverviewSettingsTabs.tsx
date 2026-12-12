@@ -23,11 +23,13 @@ export function AdminOverviewTab({
   stats,
   health,
   isAr,
+  loadFailed = false,
   onRefresh,
 }: {
   stats: AdminStats | null;
   health: AdminHealth | null;
   isAr: boolean;
+  loadFailed?: boolean;
   onRefresh: () => void;
 }) {
   const kpis = [
@@ -68,7 +70,13 @@ export function AdminOverviewTab({
         {kpis.map((k) => (
           <div key={k.label} className="rounded-xl border border-border bg-surface-2 p-4 flex flex-col gap-1.5">
             <k.icon className="w-4 h-4 text-accent" />
-            <span className="text-xl font-bold font-mono text-text">{k.value}</span>
+            {stats === null && !loadFailed ? (
+              <div className="h-7 w-16 rounded mx-skeleton" />
+            ) : (
+              <span dir="ltr" className="text-xl font-bold font-mono text-text">
+                {stats === null ? "—" : k.value}
+              </span>
+            )}
             <span className="text-xs text-muted">{k.label}</span>
           </div>
         ))}
@@ -79,13 +87,28 @@ export function AdminOverviewTab({
           <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2 text-xs">
             <div className="font-bold text-text">{isAr ? "حالة الخادم والبيانات" : "Runtime & Feed Status"}</div>
             <div className="grid grid-cols-2 gap-2 font-mono">
-              <div className="text-muted">{isAr ? "مدة التشغيل:" : "Uptime:"} <span className="text-text">{Math.floor(health.uptime_sec / 60)}m</span></div>
-              <div className="text-muted">{isAr ? "الطلبات:" : "Requests:"} <span className="text-text">{health.requests_total}</span></div>
-              <div className="text-muted">{isAr ? "الاستجابة:" : "Latency:"} <span className="text-text">{health.last_latency_ms}ms</span></div>
+              <div className="text-muted">
+                {isAr ? "مدة التشغيل:" : "Uptime:"}{" "}
+                <span dir="ltr" className="text-text">{Math.floor(health.uptime_sec / 60)}m</span>
+              </div>
+              <div className="text-muted">
+                {isAr ? "الطلبات:" : "Requests:"}{" "}
+                <span dir="ltr" className="text-text">{health.requests_total}</span>
+              </div>
+              <div className="text-muted">
+                {isAr ? "الاستجابة:" : "Latency:"}{" "}
+                <span dir="ltr" className="text-text">{health.last_latency_ms}ms</span>
+              </div>
               <div className="text-muted">
                 Binance Vision:{" "}
                 <span className={health.binance_vision_cooldown ? "text-down" : "text-up"}>
-                  {health.binance_vision_cooldown ? "Cooldown" : "Healthy"}
+                  {health.binance_vision_cooldown
+                    ? isAr
+                      ? "فترة تهدئة"
+                      : "Cooldown"
+                    : isAr
+                      ? "مستقر"
+                      : "Healthy"}
                 </span>
               </div>
             </div>
@@ -97,9 +120,15 @@ export function AdminOverviewTab({
             ) : (
               <div className="space-y-1 font-mono text-[11px]">
                 {health.recent_worker_runs.map((r) => (
-                  <div key={r.id} className="flex justify-between border-b border-border/50 pb-1">
-                    <span>{new Date(r.ran_at).toLocaleTimeString()}</span>
-                    <span>eval={r.evaluated} trig={r.triggered} err={r.errors_count}</span>
+                  <div key={r.id} className="flex items-center justify-between gap-2 border-b border-border/50 pb-1">
+                    <span dir="ltr" className="text-muted">{new Date(r.ran_at).toLocaleTimeString()}</span>
+                    <div dir="ltr" className="flex items-center gap-2">
+                      <span className="text-text">{isAr ? "فحص" : "eval"}:{r.evaluated}</span>
+                      <span className="text-up">{isAr ? "إطلاق" : "trig"}:{r.triggered}</span>
+                      <span className={r.errors_count > 0 ? "text-down" : "text-muted"}>
+                        {isAr ? "أخطاء" : "err"}:{r.errors_count}
+                      </span>
+                    </div>
                   </div>
                 ))}
               </div>

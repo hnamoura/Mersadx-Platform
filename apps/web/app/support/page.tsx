@@ -2,8 +2,10 @@
 
 import * as React from "react";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
+import { useChartStore } from "@/lib/store";
 import { getSupabaseClient } from "@/lib/supabase";
 import { marketApiBase } from "@/lib/market-data";
 import { useToast } from "@/lib/toast";
@@ -24,6 +26,7 @@ type UserTicket = {
 
 export default function SupportPage() {
   const { tx } = useLocale();
+  const { profile, setAuthModalOpen } = useChartStore();
   const { add } = useToast();
   const [email, setEmail] = React.useState("");
   const [category, setCategory] = React.useState<TicketCategory>("support");
@@ -51,7 +54,7 @@ export default function SupportPage() {
 
   React.useEffect(() => {
     void loadMyTickets();
-  }, [loadMyTickets]);
+  }, [loadMyTickets, profile?.id]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,7 +107,7 @@ export default function SupportPage() {
   };
 
   return (
-    <div className="min-h-screen bg-surface text-text flex flex-col">
+    <div className="min-h-screen bg-bg text-text flex flex-col">
       <MarketingNav activePath="/support" />
       <main className="max-w-2xl mx-auto px-6 py-12 space-y-6 flex-1 w-full">
         <h1 className="text-3xl font-bold flex items-center gap-2">
@@ -113,12 +116,12 @@ export default function SupportPage() {
         </h1>
         <a
           href="mailto:support@mersadx.com"
-          className="p-4 rounded-xl border border-border bg-surface-2/60 flex items-center gap-2 text-sm text-muted hover:border-accent hover:text-text transition-colors"
+          className="p-4 rounded-xl liquid-card flex items-center gap-2 text-sm text-muted hover:text-text transition-colors"
         >
           <Mail className="w-4 h-4 text-accent" />
-          <span>support@mersadx.com</span>
+          <span dir="ltr">support@mersadx.com</span>
         </a>
-        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 rounded-xl border border-border bg-surface-2/60 p-6">
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 rounded-2xl border border-border liquid-panel p-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block space-y-1 text-xs">
               <span className="text-muted">{tx("الفئة", "Category")}</span>
@@ -136,6 +139,7 @@ export default function SupportPage() {
               <span className="text-muted">{tx("البريد للتواصل (اختياري للمسجلين)", "Contact Email (optional if signed in)")}</span>
               <input
                 type="email"
+                dir="ltr"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@domain.com"
@@ -168,7 +172,7 @@ export default function SupportPage() {
             disabled={sending}
             className="flex items-center gap-2 px-5 py-2.5 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-hover disabled:opacity-50"
           >
-            <Send className="w-3.5 h-3.5" />
+            <Send className="w-3.5 h-3.5 rtl:rotate-180" />
             <span>{sending ? tx("جاري الإرسال…", "Submitting…") : tx("إرسال للفريق", "Send Message")}</span>
           </button>
           {sentTicketId && (
@@ -179,47 +183,79 @@ export default function SupportPage() {
           {errorMsg && <p className="text-xs text-down">{errorMsg}</p>}
         </form>
 
-        {myTickets.length > 0 && (
-          <section className="space-y-3">
-            <h2 className="text-lg font-bold flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-accent" />
-              <span>{tx("تذاكر الدعم السابقة", "My Support Tickets")}</span>
-            </h2>
-            <div className="space-y-2.5">
-              {myTickets.map((t) => (
-                <div key={t.id} className="rounded-xl border border-border bg-surface-2/60 p-4 space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="font-semibold text-text text-sm">{t.subject}</span>
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-surface border border-border uppercase font-mono text-[10px] text-muted">
-                        {t.category}
-                      </span>
-                      <span
-                        className={`px-2 py-0.5 rounded uppercase font-mono text-[10px] ${
-                          t.status === "resolved" || t.status === "closed"
-                            ? "bg-up/15 text-up"
-                            : "bg-accent/15 text-accent"
-                        }`}
-                      >
-                        {t.status}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="text-muted leading-relaxed">{t.message}</p>
-                  {t.admin_reply && (
-                    <div className="p-3 rounded-lg border border-up/30 bg-up/10 text-text space-y-1">
-                      <div className="text-[10px] font-semibold text-up uppercase">
-                        {tx("رد فريق الدعم", "Support Team Reply")}
-                      </div>
-                      <p className="leading-relaxed">{t.admin_reply}</p>
-                    </div>
-                  )}
-                </div>
-              ))}
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold flex items-center gap-2">
+            <MessageSquare className="w-4 h-4 text-accent" />
+            <span>{tx("تذاكر الدعم السابقة", "My Support Tickets")}</span>
+          </h2>
+          {!profile ? (
+            <div className="rounded-xl liquid-card p-4 text-xs text-muted flex items-center justify-between gap-3">
+              <span>{tx("سجّل الدخول لعرض سجل التذاكر وردود فريق الدعم.", "Sign in to view your previous tickets and team replies.")}</span>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="px-3 py-1.5 rounded-lg bg-accent text-white font-semibold shrink-0"
+              >
+                {tx("دخول", "Sign In")}
+              </button>
             </div>
-          </section>
-        )}
+          ) : myTickets.length === 0 ? (
+            <div className="rounded-xl liquid-card p-5 text-center text-xs text-muted">
+              {tx("لا توجد تذاكر دعم مسجلة لهذا الحساب بعد.", "No support tickets submitted on this account yet.")}
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {myTickets.map((t) => {
+                const catLabel =
+                  t.category === "bug"
+                    ? tx("بلاغ خطأ", "Bug")
+                    : t.category === "feature"
+                      ? tx("ميزة مقترحة", "Feature")
+                      : t.category === "plan_upgrade"
+                        ? tx("ترقية باقة", "Upgrade")
+                        : tx("دعم عام", "Support");
+                const statusLabel =
+                  t.status === "resolved"
+                    ? tx("تم الحل", "Resolved")
+                    : t.status === "closed"
+                      ? tx("مغلقة", "Closed")
+                      : tx("مفتوحة", "Open");
+                return (
+                  <div key={t.id} className="rounded-xl liquid-card p-4 space-y-2 text-xs">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-semibold text-text text-sm">{t.subject}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-surface border border-border font-mono text-[10px] text-muted">
+                          {catLabel}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded font-mono text-[10px] ${
+                            t.status === "resolved" || t.status === "closed"
+                              ? "bg-up/15 text-up"
+                              : "bg-accent/15 text-accent"
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-muted leading-relaxed">{t.message}</p>
+                    {t.admin_reply && (
+                      <div className="p-3 rounded-lg border border-up/30 bg-up/10 text-text space-y-1">
+                        <div className="text-[10px] font-semibold text-up uppercase">
+                          {tx("رد فريق الدعم", "Support Team Reply")}
+                        </div>
+                        <p className="leading-relaxed">{t.admin_reply}</p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       </main>
+      <MarketingFooter />
       <MobileNav />
     </div>
   );

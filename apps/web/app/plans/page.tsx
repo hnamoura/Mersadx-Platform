@@ -2,7 +2,9 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
@@ -140,7 +142,7 @@ export default function PlansPage() {
   };
 
   return (
-    <div className="min-h-screen bg-surface text-text selection:bg-accent/30 flex flex-col">
+    <div className="min-h-screen bg-bg text-text selection:bg-accent/30 flex flex-col">
       <MarketingNav activePath="/plans" />
 
       <main className="max-w-6xl mx-auto px-6 py-12 flex-1 w-full">
@@ -164,7 +166,7 @@ export default function PlansPage() {
               <div
                 key={tier.id}
                 className={`p-6 rounded-2xl liquid-card flex flex-col ${
-                  tier.popular ? "ring-1 ring-accent md:scale-105" : ""
+                  tier.popular ? "relative z-10 ring-1 ring-accent lg:scale-105" : ""
                 }`}
               >
                 {tier.popular && (
@@ -176,7 +178,7 @@ export default function PlansPage() {
                   {locale === "ar" ? tier.nameAr : tier.nameEn}
                 </h3>
                 <div className="flex items-baseline gap-1 mb-2">
-                  <span className="text-3xl font-bold text-text">{tier.price}</span>
+                  <span dir="ltr" className="font-mono text-3xl font-bold text-text">{tier.price}</span>
                   <span className="text-sm text-muted">
                     {locale === "ar" ? tier.periodAr : tier.periodEn}
                   </span>
@@ -187,7 +189,7 @@ export default function PlansPage() {
                 <ul className="space-y-2 mb-6 flex-1">
                   {features.map((f, j) => (
                     <li key={j} className="flex items-start gap-2 text-sm">
-                      <span className="w-4 h-4 rounded-full bg-accent/10 text-accent flex shrink-0 items-center justify-center text-[10px]">
+                      <span className="w-4 h-4 mt-0.5 rounded-full bg-accent/10 text-accent flex shrink-0 items-center justify-center text-[10px]">
                         ✓
                       </span>
                       <span className="text-text">{f}</span>
@@ -217,7 +219,25 @@ export default function PlansPage() {
             );
           })}
         </div>
+
+        <div className="mt-10 rounded-2xl liquid-panel p-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
+          <div className="space-y-1 text-center sm:text-start">
+            <div className="font-bold text-sm text-text">
+              {tx("هل تحتاج باقة مخصصة للفرق أو الأكاديميات؟", "Need a team or institutional setup?")}
+            </div>
+            <p className="text-muted">
+              {tx("تواصل مع فريق الدعم لتفعيل حدود مخصصة ودعوات جماعية.", "Reach out to our support team for custom quotas and team invite batches.")}
+            </p>
+          </div>
+          <Link
+            href="/support"
+            className="px-4 py-2 rounded-xl border border-accent/40 bg-accent/10 text-accent font-semibold hover:bg-accent/20 transition-colors shrink-0"
+          >
+            {tx("تواصل مع الدعم", "Contact Support")}
+          </Link>
+        </div>
       </main>
+      <MarketingFooter />
       <MobileNav />
     </div>
   );

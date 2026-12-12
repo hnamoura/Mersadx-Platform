@@ -438,17 +438,26 @@ function scoreImpulseCandidate(
     );
   }
 
-  // Ensure invalidation isn't wildly stale relative to live price
-  const scorePenalty =
-    (bull && lastPrice < invalidationPrice && !isCompleted5) || (!bull && lastPrice > invalidationPrice && !isCompleted5)
-      ? 25
-      : 0;
+  // Check invalidation alignment against actionable forward direction
+  const actionableBias: "bullish" | "bearish" = isCompleted5 ? (bull ? "bearish" : "bullish") : direction;
+  const breached =
+    actionableBias === "bullish" ? lastPrice < invalidationPrice : lastPrice > invalidationPrice;
+  const scorePenalty = breached ? (isCompleted5 ? 35 : 25) : 0;
   const confidence = Math.max(35, Math.min(96, res.score - scorePenalty));
+
+  const actionBull = actionableBias === "bullish";
+  const summaryEn = isCompleted5
+    ? `${degree} ${direction} 5-wave impulse completed at ${pts[5].price.toFixed(2)}; expecting ${actionableBias} ABC leg toward ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)} (invalidation ${invalidationPrice.toFixed(2)}).`
+    : `${degree} ${direction} impulse in ${activeWave}. Invalidation at ${invalidationPrice.toFixed(2)}; target ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)}.`;
+  const summaryAr = isCompleted5
+    ? `اكتملت موجة دافعة (${degree}) ${bull ? "صاعدة" : "هابطة"} من 5 موجات عند ${pts[5].price.toFixed(2)}؛ المتوقع تصحيح ABC ${actionBull ? "صاعد" : "هابط"} نحو ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)} (الإلغاء ${invalidationPrice.toFixed(2)}).`
+    : `نموذج موجي دافع (${degree}) في اتجاه ${bull ? "صاعد" : "هابط"} (${activeWave}). الإلغاء عند ${invalidationPrice.toFixed(2)} والهدف ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)}.`;
 
   return {
     id: `ew-imp-${degree}-${lastPt.barIndex}-${direction}`,
     pattern: isCompleted5 ? "impulse" : "forming_impulse",
     direction,
+    actionableBias,
     degree,
     activeWave,
     confidence,
@@ -458,8 +467,8 @@ function scoreImpulseCandidate(
     projectedPoints,
     cardinalRules: res.checks,
     guidelines,
-    summaryEn: `${degree} ${direction} ${isCompleted5 ? "5-wave impulse completed" : `impulse in ${activeWave}`}. Invalidation at ${invalidationPrice.toFixed(2)}; target ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)}.`,
-    summaryAr: `نموذج موجي دافع (${degree}) في اتجاه ${bull ? "صاعد" : "هابط"} (${activeWave}). الإلغاء عند ${invalidationPrice.toFixed(2)} والهدف ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)}.`,
+    summaryEn,
+    summaryAr,
   };
 }
 
@@ -487,13 +496,21 @@ function detectABCWave(
   const invalidationPrice = w0.price;
   const projTarget = wB.price + sign * lenA * (isFlat ? 1.0 : 1.272);
 
+  const lastClose = bars[bars.length - 1].close;
+  const abcBreached = bullCorr ? lastClose < invalidationPrice : lastClose > invalidationPrice;
+  const abcConf = Math.max(
+    35,
+    Math.min(88, Math.round(58 + (retraceB >= 0.382 && retraceB <= 0.786 ? 15 : 8) + (extC >= 0.9 && extC <= 1.618 ? 10 : 4) - (abcBreached ? 28 : 0)))
+  );
+
   return {
     id: `ew-abc-${degree}-${wC.barIndex}-${direction}`,
     pattern: isFlat ? "flat" : "zigzag",
     direction,
+    actionableBias: direction,
     degree,
     activeWave: "ABC Complete / C Leg",
-    confidence: Math.min(88, Math.round(58 + (retraceB >= 0.382 && retraceB <= 0.786 ? 15 : 8) + (extC >= 0.9 && extC <= 1.618 ? 10 : 4))),
+    confidence: abcConf,
     invalidationPrice,
     targetZone: {
       low: Math.min(wC.price, projTarget),

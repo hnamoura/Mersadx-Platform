@@ -46,6 +46,7 @@ export interface AIElliottCount {
   id: string;
   pattern: "impulse" | "zigzag" | "flat" | "forming_impulse";
   direction: "bullish" | "bearish";
+  actionableBias?: "bullish" | "bearish";
   degree: "Primary" | "Intermediate" | "Minor";
   activeWave: string;
   confidence: number;
@@ -101,14 +102,26 @@ export interface AILayerVisibility {
   invalidation: boolean;
 }
 
-export const DEFAULT_AI_LAYERS: AILayerVisibility = {
-  waves: true,
-  zones: true,
-  fib: true,
-  structure: true,
-  setup: true,
-  invalidation: true,
-};
+export function getDefaultLayersForSchool(school: AISchool): AILayerVisibility {
+  switch (school) {
+    case "elliott":
+      return { waves: true, zones: false, fib: false, structure: false, setup: false, invalidation: true };
+    case "ict":
+      return { waves: false, zones: true, fib: false, structure: true, setup: false, invalidation: true };
+    case "smc":
+      return { waves: false, zones: true, fib: false, structure: true, setup: false, invalidation: true };
+    case "fibonacci":
+      return { waves: false, zones: false, fib: true, structure: false, setup: false, invalidation: true };
+    case "sr":
+      return { waves: false, zones: true, fib: false, structure: false, setup: false, invalidation: true };
+    case "confluence":
+    case "general":
+    default:
+      return { waves: true, zones: true, fib: false, structure: true, setup: false, invalidation: true };
+  }
+}
+
+export const DEFAULT_AI_LAYERS: AILayerVisibility = getDefaultLayersForSchool("confluence");
 
 export interface AIAnalysisPayload {
   id: string;

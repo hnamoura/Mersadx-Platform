@@ -32,6 +32,7 @@ export function isPublicRoute(pathname: string | null): boolean {
     p === "/features" ||
     p === "/plans" ||
     p === "/docs" ||
+    p === "/changelog" ||
     p === "/support" ||
     p === "/privacy" ||
     p === "/terms" ||
@@ -63,6 +64,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     setProfile,
     authLoading,
     authModalOpen,
+    authModalMode,
     setAuthModalOpen,
     profileModalOpen,
     setProfileModalOpen,
@@ -150,6 +152,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     <>
       <AuthModal
         open={authModalOpen}
+        initialMode={authModalMode}
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={(p) => {
           setProfile(p);
@@ -172,7 +175,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           siteConfig.announcement_type === "danger"
             ? "bg-down/15 border-down/30 text-down"
             : siteConfig.announcement_type === "warning"
-              ? "bg-amber-500/15 border-amber-500/30 text-amber-300"
+              ? "bg-amber-500/15 border-amber-500/30 text-amber-700 dark:text-amber-300"
               : siteConfig.announcement_type === "success"
                 ? "bg-up/15 border-up/30 text-up"
                 : "bg-accent/15 border-accent/30 text-accent"

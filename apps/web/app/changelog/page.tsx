@@ -1,6 +1,7 @@
 "use client";
 
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 
@@ -52,7 +53,7 @@ export default function ChangelogPage() {
   const { locale, tx } = useLocale();
 
   return (
-    <div className="min-h-screen bg-surface text-text selection:bg-accent/30 flex flex-col">
+    <div className="min-h-screen bg-bg text-text selection:bg-accent/30 flex flex-col">
       <MarketingNav activePath="/changelog" />
 
       <main className="max-w-4xl mx-auto px-6 py-12 flex-1 w-full">
@@ -65,22 +66,23 @@ export default function ChangelogPage() {
           </span>
         </div>
 
-        <div className="space-y-8">
+        <div className="relative space-y-6 before:absolute before:inset-y-2 before:start-3 before:w-px before:bg-border/70 ps-8">
           {RELEASES.map((r) => (
-            <div key={r.version} className="border border-border rounded-xl p-6 bg-surface-2/50">
-              <div className="flex items-start gap-4 mb-3">
-                <span className="text-[11px] font-bold text-accent bg-accent/10 px-2 py-0.5 rounded">
+            <div key={r.version} className="relative rounded-2xl p-6 liquid-card">
+              <span className="w-2.5 h-2.5 rounded-full bg-accent ring-4 ring-bg absolute -start-[25px] top-7" />
+              <div className="flex items-center gap-3 mb-3">
+                <span dir="ltr" className="font-mono text-[11px] font-bold text-accent bg-accent/10 border border-accent/30 px-2.5 py-0.5 rounded">
                   {r.version}
                 </span>
-                <span className="text-xs text-muted">{r.date}</span>
+                <span dir="ltr" className="font-mono text-xs text-muted">{r.date}</span>
               </div>
               <h2 className="text-xl font-bold text-text mb-3">
                 {locale === "ar" ? r.titleAr : r.titleEn}
               </h2>
-              <ul className="space-y-1.5 text-sm text-muted">
+              <ul className="space-y-2 text-sm text-muted leading-relaxed">
                 {(locale === "ar" ? r.highlightsAr : r.highlightsEn).map((h, i) => (
                   <li key={i} className="flex gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-accent mt-1.5 shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-accent mt-2 shrink-0" />
                     <span>{h}</span>
                   </li>
                 ))}
@@ -89,6 +91,7 @@ export default function ChangelogPage() {
           ))}
         </div>
       </main>
+      <MarketingFooter />
       <MobileNav />
     </div>
   );

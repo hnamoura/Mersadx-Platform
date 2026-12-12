@@ -61,10 +61,13 @@ function ZoneCard({ zone }: ZoneCardProps) {
 export default function AIPage() {
   const router = useRouter();
   const {
+    aiAnalysis,
     aiZones,
     aiBias,
     aiSummaryAr,
     aiSummaryEn,
+    aiSchool: school,
+    setAISchool: setSchool,
     setAIAnalysis,
     setAIAnalysisPayload,
     setAIAnalysisLoading,
@@ -87,7 +90,6 @@ export default function AIPage() {
 
   const [symbol, setSymbol] = React.useState("BTCUSDT");
   const [timeframe, setTimeframe] = React.useState("4h");
-  const [school, setSchool] = React.useState<AISchool>("confluence");
   const [loading, setLoading] = React.useState(false);
   const [quotaRemaining, setQuotaRemaining] = React.useState<number | null>(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -334,11 +336,11 @@ export default function AIPage() {
             structural_context: {
               confidence: localPayload.confidence,
               invalidationPrice: localPayload.invalidationPrice,
-              primaryWave: localPayload.primaryWave,
-              alternateWave: localPayload.alternateWave,
-              tradeSetup: localPayload.tradeSetup,
-              structureBreaks: localPayload.structureBreaks,
-              fibLevels: localPayload.fibLevels,
+              ...(localPayload.primaryWave ? { primaryWave: localPayload.primaryWave } : {}),
+              ...(localPayload.alternateWave ? { alternateWave: localPayload.alternateWave } : {}),
+              ...(localPayload.tradeSetup ? { tradeSetup: localPayload.tradeSetup } : {}),
+              ...(localPayload.structureBreaks.length ? { structureBreaks: localPayload.structureBreaks } : {}),
+              ...(localPayload.fibLevels.length ? { fibLevels: localPayload.fibLevels } : {}),
             },
           }),
         });
@@ -363,15 +365,23 @@ export default function AIPage() {
           confidence: z.confidence,
           rationale: z.rationale,
         }));
+        const cloudBias = (data.bias || localPayload.bias) as "bullish" | "bearish" | "neutral";
+        const setupBias = localPayload.tradeSetup
+          ? localPayload.tradeSetup.direction === "long"
+            ? "bullish"
+            : "bearish"
+          : null;
+        const keepSetup = Boolean(localPayload.tradeSetup && (cloudBias === "neutral" || cloudBias === setupBias));
         setAIAnalysisPayload({
           ...localPayload,
           id: data.analysis_id || localPayload.id,
-          bias: (data.bias || localPayload.bias) as "bullish" | "bearish" | "neutral",
+          bias: cloudBias,
           confidence: data.confidence ?? localPayload.confidence,
           invalidationPrice: data.invalidation_price ?? localPayload.invalidationPrice,
           summaryAr: data.summary_ar || localPayload.summaryAr,
           summaryEn: data.summary_en || localPayload.summaryEn,
           zones: cloudZones.length > 0 ? cloudZones : localPayload.zones,
+          tradeSetup: keepSetup ? localPayload.tradeSetup : null,
           source: "cloud",
         });
         add({
@@ -825,7 +835,7 @@ export default function AIPage() {
                     ? tx("هابط", "Bearish")
                     : tx("محايد", "Neutral")}
               </span>
-              {aiZones.length > 0 && (
+              {(aiAnalysis || aiZones.length > 0 || summary) && (
                 <button
                   onClick={() => {
                     setStoreSymbol(symbol);
@@ -845,7 +855,7 @@ export default function AIPage() {
             </p>
           )}
 
-          {aiZones.length === 0 ? (
+          {!aiAnalysis && aiZones.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-muted text-center">
               <BarChart3 className="w-8 h-8 text-border mb-2" />
               <span>
@@ -854,6 +864,13 @@ export default function AIPage() {
                   "Click Analyze to generate live AI price zones"
                 )}
               </span>
+            </div>
+          ) : aiZones.length === 0 ? (
+            <div className="rounded-lg border border-border/70 bg-surface px-4 py-3 text-xs text-muted">
+              {tx(
+                "تم رصد قراءة المدرسة المختارة (موجات إليوت / مستويات فيبوناتشي) — استعرض التفاصيل الكاملة والتنبيهات في المحلل التفاعلي أدناه.",
+                "Methodology read active (Elliott Waves / Fibonacci levels) — inspect interactive rule checks, invalidation, and setup below."
+              )}
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">

@@ -60,6 +60,11 @@ export default function ChartPage() {
     addCompareSymbol,
     removeCompareSymbol,
     aiSchool,
+    aiBias,
+    aiZones,
+    aiAnalysis,
+    aiBannerVisible,
+    setAIBannerVisible,
     aiAnalysisLoading,
     setAIAnalysisLoading,
     setAIAnalysisPayload,
@@ -549,11 +554,11 @@ export default function ChartPage() {
           structural_context: {
             confidence: localPayload.confidence,
             invalidationPrice: localPayload.invalidationPrice,
-            primaryWave: localPayload.primaryWave,
-            alternateWave: localPayload.alternateWave,
-            tradeSetup: localPayload.tradeSetup,
-            structureBreaks: localPayload.structureBreaks,
-            fibLevels: localPayload.fibLevels,
+            ...(localPayload.primaryWave ? { primaryWave: localPayload.primaryWave } : {}),
+            ...(localPayload.alternateWave ? { alternateWave: localPayload.alternateWave } : {}),
+            ...(localPayload.tradeSetup ? { tradeSetup: localPayload.tradeSetup } : {}),
+            ...(localPayload.structureBreaks.length ? { structureBreaks: localPayload.structureBreaks } : {}),
+            ...(localPayload.fibLevels.length ? { fibLevels: localPayload.fibLevels } : {}),
           },
         }),
       });
@@ -577,15 +582,23 @@ export default function ChartPage() {
         confidence: z.confidence,
         rationale: z.rationale,
       }));
+      const cloudBias = (data.bias || localPayload.bias) as "bullish" | "bearish" | "neutral";
+      const setupBias = localPayload.tradeSetup
+        ? localPayload.tradeSetup.direction === "long"
+          ? "bullish"
+          : "bearish"
+        : null;
+      const keepSetup = Boolean(localPayload.tradeSetup && (cloudBias === "neutral" || cloudBias === setupBias));
       setAIAnalysisPayload({
         ...localPayload,
         id: data.analysis_id || localPayload.id,
-        bias: (data.bias || localPayload.bias) as "bullish" | "bearish" | "neutral",
+        bias: cloudBias,
         confidence: data.confidence ?? localPayload.confidence,
         invalidationPrice: data.invalidation_price ?? localPayload.invalidationPrice,
         summaryAr: data.summary_ar || localPayload.summaryAr,
         summaryEn: data.summary_en || localPayload.summaryEn,
         zones: cloudZones.length > 0 ? cloudZones : localPayload.zones,
+        tradeSetup: keepSetup ? localPayload.tradeSetup : null,
         source: "cloud",
       });
 
@@ -797,9 +810,23 @@ export default function ChartPage() {
                 </button>
               </div>
             )}
+            {!aiBannerVisible && (aiAnalysis || aiZones.length > 0) && (
+              <button
+                type="button"
+                onClick={() => setAIBannerVisible(true)}
+                className="flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20 transition-colors shrink-0"
+                title={tx("فتح لوحة التحليل الذكي", "Open Chart AI Inspector")}
+              >
+                <span className="font-mono uppercase">{aiSchool}</span>
+                <span>·</span>
+                <span className="font-mono uppercase">{aiBias}</span>
+                {aiAnalysis?.confidence ? <span className="font-mono">{aiAnalysis.confidence}%</span> : null}
+              </button>
+            )}
           </div>
 
-          <div ref={splitContainerRef} className="flex-1 min-h-0 relative overflow-hidden">
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+          <div ref={splitContainerRef} dir="ltr" className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
           {zenMode && (
             <button
               type="button"
@@ -1190,12 +1217,6 @@ export default function ChartPage() {
               <DrawingPropertiesBar inline />
             </div>
           </div>
-          <AIAnalysisBanner
-            bars={aiCandles}
-            onRunLocalScan={(s) => void runLocalAIScan(s)}
-            onEnhanceCloud={() => void runCloudEnhancement()}
-          />
-
           {justTypeTf && (
             <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent bg-surface/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg flex items-center gap-2">
               <span className="text-muted">{tx("الإطار الزمني:", "Timeframe:")}</span>
@@ -1277,6 +1298,13 @@ export default function ChartPage() {
               </form>
             </div>
           )}
+          </div>
+          <AIAnalysisBanner
+            docked
+            bars={aiCandles}
+            onRunLocalScan={(s) => void runLocalAIScan(s)}
+            onEnhanceCloud={() => void runCloudEnhancement()}
+          />
           </div>
           {!zenMode && (
             <div className="shrink-0 flex items-center justify-between gap-2 px-2 py-1 border-t border-border/70 liquid-glass z-20">

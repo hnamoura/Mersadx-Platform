@@ -79,15 +79,28 @@ export function ElliottWaveCard({
 
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span
-            className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-              active.direction === "bullish"
-                ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                : "bg-rose-500/15 text-rose-400 border border-rose-500/30"
-            }`}
-          >
-            {active.direction === "bullish" ? tx("دافع صاعد", "Bullish") : tx("هابط", "Bearish")}
-          </span>
+          {(() => {
+            const actionBias = active.actionableBias ?? active.direction;
+            const isPost5Abc = Boolean(active.actionableBias && active.actionableBias !== active.direction);
+            const bullBadge = actionBias === "bullish";
+            return (
+              <span
+                className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                  bullBadge
+                    ? "bg-emerald-500/15 text-up border border-emerald-500/30"
+                    : "bg-rose-500/15 text-down border border-rose-500/30"
+                }`}
+              >
+                {isPost5Abc
+                  ? bullBadge
+                    ? tx("تصحيح ABC صاعد", "Post-5 ABC · Bullish")
+                    : tx("تصحيح ABC هابط", "Post-5 ABC · Bearish")
+                  : bullBadge
+                    ? tx("دافع صاعد", "Bullish")
+                    : tx("دافع هابط", "Bearish")}
+              </span>
+            );
+          })()}
           <span className="font-mono font-semibold text-text">{active.activeWave}</span>
           <span className="text-[10px] text-muted">· {active.degree}</span>
         </div>
@@ -130,12 +143,12 @@ export function ElliottWaveCard({
       {/* Key Metrics: Invalidation & Next Target */}
       <div className="grid grid-cols-2 gap-1.5 pt-1">
         <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-2 py-1">
-          <div className="text-[9px] text-rose-300/80 uppercase">{tx("الإلغاء", "Invalidation")}</div>
-          <div className="font-mono font-bold text-rose-400">{fmt(active.invalidationPrice)}</div>
+          <div className="text-[9px] text-down/80 uppercase">{tx("الإلغاء", "Invalidation")}</div>
+          <div dir="ltr" className="font-mono font-bold text-down">{fmt(active.invalidationPrice)}</div>
         </div>
         <div className="rounded-lg bg-accent/10 border border-accent/25 px-2 py-1">
           <div className="text-[9px] text-accent/80 uppercase">{tx("الهدف المتوقع", "Next Target")}</div>
-          <div className="font-mono font-bold text-text">
+          <div dir="ltr" className="font-mono font-bold text-text">
             {fmt(active.targetZone.low)}–{fmt(active.targetZone.high)}
           </div>
         </div>

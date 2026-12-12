@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { Search, Layers, BarChart2, ShieldOff } from "lucide-react";
+import { Search, Layers, BarChart2, ShieldOff, RotateCw } from "lucide-react";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { fetchMarketQuotes } from "@/lib/market-data";
 import { useChartStore } from "@/lib/store";
@@ -72,24 +72,49 @@ const SECTOR_MEME = new Set([
 
 const STOCK_TECH = new Set(["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "NFLX", "AMD", "AVGO", "INTC", "ORCL", "CRM", "TSM"]);
 
-function classifySector(symbol: string, assetClass: AssetClass, changePct: number): string {
+const SECTOR_LABELS: Record<string, { ar: string; en: string }> = {
+  "Layer 1": { ar: "الطبقة الأولى L1", en: "Layer 1" },
+  "DeFi & L2": { ar: "التمويل اللامركزي وL2", en: "DeFi & L2" },
+  "AI & Infra": { ar: "الذكاء الاصطناعي والبنية", en: "AI & Infra" },
+  "Meme & Alt": { ar: "عملات الميم والبديلة", en: "Meme & Alt" },
+  "Other Cap": { ar: "أصول أخرى", en: "Other Cap" },
+  "Tech & Semis": { ar: "التقنية والرقائق", en: "Tech & Semis" },
+  "Finance & Consumer": { ar: "المال والمستهلك", en: "Finance & Consumer" },
+  "USD Majors": { ar: "الأزواج الرئيسية", en: "USD Majors" },
+  "Cross Pairs": { ar: "الأزواج التقاطعية", en: "Cross Pairs" },
+  Metals: { ar: "المعادن", en: "Metals" },
+  "Global Indices": { ar: "المؤشرات العالمية", en: "Global Indices" },
+  Advancers: { ar: "الرابحون", en: "Advancers" },
+  Decliners: { ar: "الخاسرون", en: "Decliners" },
+};
+
+function classifySector(
+  symbol: string,
+  assetClass: AssetClass,
+  changePct: number,
+  locale: "en" | "ar" = "en"
+): string {
   const base = symbol.replace(/USDT$/i, "").toUpperCase();
+  let key = "Other Cap";
   if (assetClass === "crypto") {
-    if (SECTOR_L1.has(base)) return "Layer 1";
-    if (SECTOR_DEFI.has(base)) return "DeFi & L2";
-    if (SECTOR_AI.has(base)) return "AI & Infra";
-    if (SECTOR_MEME.has(base)) return "Meme & Alt";
-    return "Other Cap";
+    if (SECTOR_L1.has(base)) key = "Layer 1";
+    else if (SECTOR_DEFI.has(base)) key = "DeFi & L2";
+    else if (SECTOR_AI.has(base)) key = "AI & Infra";
+    else if (SECTOR_MEME.has(base)) key = "Meme & Alt";
+    else key = "Other Cap";
+  } else if (assetClass === "us") {
+    key = STOCK_TECH.has(base) ? "Tech & Semis" : "Finance & Consumer";
+  } else if (assetClass === "forex") {
+    key = base.includes("USD") ? "USD Majors" : "Cross Pairs";
+  } else if (assetClass === "metals") {
+    key = "Metals";
+  } else if (assetClass === "indices") {
+    key = "Global Indices";
+  } else {
+    key = changePct >= 0 ? "Advancers" : "Decliners";
   }
-  if (assetClass === "us") {
-    return STOCK_TECH.has(base) ? "Tech & Semis" : "Finance & Consumer";
-  }
-  if (assetClass === "forex") {
-    return base.includes("USD") ? "USD Majors" : "Cross Pairs";
-  }
-  if (assetClass === "metals") return "Metals";
-  if (assetClass === "indices") return "Global Indices";
-  return changePct >= 0 ? "Advancers" : "Decliners";
+  const entry = SECTOR_LABELS[key];
+  return entry ? (locale === "ar" ? entry.ar : entry.en) : key;
 }
 
 function getHeatColor(pct: number, isDark: boolean): { bg: string; text: string; border: string } {
@@ -147,7 +172,7 @@ function getHeatColor(pct: number, isDark: boolean): { bg: string; text: string;
 export default function HeatmapPage() {
   const router = useRouter();
   const { setSymbol, theme } = useChartStore();
-  const { locale, tx } = useLocale();
+  const { locale, dir, tx } = useLocale();
   const { tickers, isLoading } = useBinanceTickers();
 
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
@@ -214,7 +239,7 @@ export default function HeatmapPage() {
             changePct: t.priceChangePercent,
             volumeUsd: t.quoteVolume,
             area: Math.max(1, volWeight),
-            sector: classifySector(t.symbol, "crypto", t.priceChangePercent),
+            sector: classifySector(t.symbol, "crypto", t.priceChangePercent, locale),
           };
         });
     } else {
@@ -232,7 +257,7 @@ export default function HeatmapPage() {
           changePct: mq.changePercent,
           volumeUsd: mq.volume * mq.price,
           area: Math.max(1, w),
-          sector: classifySector(mq.symbol, activeClass, mq.changePercent),
+          sector: classifySector(mq.symbol, activeClass, mq.changePercent, locale),
           delayed: true,
         };
       });
@@ -384,7 +409,8 @@ export default function HeatmapPage() {
               {formatSignedPercent(item.changePct)}
             </span>
             <span className="font-mono text-[10px] opacity-80 truncate max-w-full mt-0.5" dir="ltr">
-              ${formatAssetPrice(item.price)}
+              {isCrypto || activeClass === "us" || activeClass === "metals" ? "$" : ""}
+              {formatAssetPrice(item.price, item.symbol)}
             </span>
           </div>
         )}
@@ -547,11 +573,28 @@ export default function HeatmapPage() {
       <main className="flex-1 min-h-0 p-2 sm:p-3 overflow-auto">
         <div
           ref={containerRef}
+          dir="ltr"
           className={`relative w-full ${minStageHeight} h-full rounded-2xl border border-border bg-surface-2/40 overflow-hidden select-none shadow-inner`}
         >
           {(isCrypto ? isLoading && items.length === 0 : quotesQuery.isLoading && items.length === 0) ? (
-            <div className="absolute inset-0 flex items-center justify-center text-muted text-sm">
-              {tx("جاري تحميل الخريطة الحرارية…", "Loading live heatmap…")}
+            <div className="absolute inset-0 grid grid-cols-2 sm:grid-cols-4 gap-2 p-3">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={`hsk-${idx}`} className="rounded-xl mx-skeleton h-full min-h-[110px]" />
+              ))}
+            </div>
+          ) : !isCrypto && quotesQuery.isError && items.length === 0 ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-sm p-4 text-center">
+              <span className="text-down font-medium">
+                {tx("تعذر تحميل بيانات الخريطة الحرارية من الخادم.", "Failed to load heatmap quotes from the server.")}
+              </span>
+              <button
+                type="button"
+                onClick={() => void quotesQuery.refetch()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-hover transition-colors"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>{tx("إعادة المحاولة", "Retry")}</span>
+              </button>
             </div>
           ) : items.length === 0 ? (
             <div className="absolute inset-0 flex items-center justify-center text-muted text-sm">
@@ -595,9 +638,10 @@ export default function HeatmapPage() {
 
           {hovered && (
             <div
+              dir={dir}
               style={{
-                left: Math.min(size.w - 220, Math.max(8, hovered.x + 14)),
-                top: Math.min(size.h - 110, Math.max(8, hovered.y + 14)),
+                left: Math.min(Math.max(8, size.w - 220), Math.max(8, hovered.x + 14)),
+                top: Math.min(Math.max(8, size.h - 110), Math.max(8, hovered.y + 14)),
               }}
               className="pointer-events-none absolute z-30 w-52 rounded-xl liquid-panel p-2.5 text-xs space-y-1"
             >
@@ -615,13 +659,26 @@ export default function HeatmapPage() {
               <div className="text-[11px] text-muted truncate">
                 {hovered.item.fullName} · {hovered.item.sector}
               </div>
-              <div className="flex items-center justify-between font-mono text-[11px] pt-1 border-t border-border/60" dir="ltr">
-                <span className="text-muted">Price</span>
-                <span className="text-text font-semibold">${formatAssetPrice(hovered.item.price)}</span>
+              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-border/60">
+                <span className="text-muted">{tx("السعر", "Price")}</span>
+                <span dir="ltr" className="font-mono text-text font-semibold">
+                  {isCrypto || activeClass === "us" || activeClass === "metals" ? "$" : ""}
+                  {formatAssetPrice(hovered.item.price, hovered.item.symbol)}
+                </span>
               </div>
-              <div className="flex items-center justify-between font-mono text-[11px]" dir="ltr">
-                <span className="text-muted">24h Vol</span>
-                <span className="text-text">{formatCompactUsd(hovered.item.volumeUsd)}</span>
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-muted">{tx("حجم 24س", "24h Vol")}</span>
+                <span dir="ltr" className="font-mono text-text">
+                  {(() => {
+                    const v = hovered.item.volumeUsd;
+                    if (isCrypto || activeClass === "us" || activeClass === "metals") return formatCompactUsd(v);
+                    const abs = Math.abs(v);
+                    if (abs >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+                    if (abs >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
+                    if (abs >= 1e3) return `${(v / 1e3).toFixed(1)}K`;
+                    return v.toFixed(0);
+                  })()}
+                </span>
               </div>
             </div>
           )}

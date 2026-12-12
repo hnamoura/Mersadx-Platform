@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 import { Download, Terminal, Search, BookOpen, Languages, Cpu } from "lucide-react";
@@ -51,6 +52,7 @@ const KEYWORDS_TABLE = [
 export default function DocsPage() {
   const { tx } = useLocale();
   const [catalog, setCatalog] = React.useState<DocsCatalog | null>(null);
+  const [catalogLoading, setCatalogLoading] = React.useState(true);
   const [activeTab, setActiveTab] = React.useState<"functions" | "series" | "aliases">("functions");
   const [fnCat, setFnCat] = React.useState("all");
   const [query, setQuery] = React.useState("");
@@ -64,6 +66,9 @@ export default function DocsPage() {
       })
       .catch(() => {
         // Ignore fetch failure; static overview remains interactive
+      })
+      .finally(() => {
+        if (active) setCatalogLoading(false);
       });
     return () => {
       active = false;
@@ -113,7 +118,7 @@ export default function DocsPage() {
   }, [catalog, qLower]);
 
   return (
-    <div className="min-h-screen bg-surface text-text flex flex-col">
+    <div className="min-h-screen bg-bg text-text flex flex-col">
       <MarketingNav activePath="/docs" />
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-10 space-y-8 flex-1 w-full">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-6">
@@ -149,9 +154,9 @@ export default function DocsPage() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto">
+        <div className="rounded-xl border border-border liquid-panel overflow-x-auto">
           <table className="w-full text-xs">
-            <thead className="bg-surface-2 border-b border-border text-muted">
+            <thead className="bg-surface-2/95 border-b border-border text-muted">
               <tr>
                 <th className="p-3 text-start">{tx("الصياغة الإنجليزية", "English Syntax")}</th>
                 <th className="p-3 text-start">{tx("المكافئ العربي", "Arabic Alias")}</th>
@@ -161,7 +166,7 @@ export default function DocsPage() {
             <tbody className="divide-y divide-border/50">
               {KEYWORDS_TABLE.map((row) => (
                 <tr key={row.en} className="hover:bg-surface/40">
-                  <td className="p-3 font-mono text-accent">{row.en}</td>
+                  <td dir="ltr" className="p-3 font-mono text-accent">{row.en}</td>
                   <td className="p-3 font-mono text-text">{row.ar}</td>
                   <td className="p-3 text-muted">{tx(row.descAr, row.descEn)}</td>
                 </tr>
@@ -169,6 +174,17 @@ export default function DocsPage() {
             </tbody>
           </table>
         </div>
+
+        {catalogLoading && !catalog && (
+          <div className="space-y-3 rounded-xl border border-border liquid-panel p-4">
+            <div className="h-5 w-56 rounded mx-skeleton" />
+            <div className="grid gap-2">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className="h-9 rounded mx-skeleton" />
+              ))}
+            </div>
+          </div>
+        )}
 
         {catalog && (
           <section className="space-y-4">
@@ -260,9 +276,9 @@ export default function DocsPage() {
                     </button>
                   ))}
                 </div>
-                <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto max-h-[540px] overflow-y-auto">
+                <div className="rounded-xl border border-border liquid-panel overflow-x-auto max-h-[540px] overflow-y-auto">
                   <table className="w-full text-xs">
-                    <thead className="bg-surface-2 border-b border-border text-muted sticky top-0">
+                    <thead className="bg-surface-2/95 backdrop-blur border-b border-border text-muted sticky top-0 z-10">
                       <tr>
                         <th className="p-3 text-start">{tx("التوقيع", "Signature")}</th>
                         <th className="p-3 text-start">{tx("الفئة", "Category")}</th>
@@ -270,26 +286,46 @@ export default function DocsPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border/50">
-                      {filteredFunctions.map((fn, idx) => (
-                        <tr key={`${fn.name}-${idx}`} className="hover:bg-surface/40 align-top">
-                          <td className="p-3 font-mono text-accent whitespace-nowrap" dir="ltr">
-                            {fn.signature}
-                          </td>
-                          <td className="p-3">
-                            <span className="px-2 py-0.5 rounded bg-surface border border-border text-[10px] font-mono text-muted">
-                              {fn.category}
-                            </span>
-                          </td>
-                          <td className="p-3 space-y-1">
-                            <div className="text-text">{fn.meaning}</div>
-                            {fn.example && (
-                              <code className="block text-[11px] font-mono text-muted bg-surface px-2 py-1 rounded border border-border/60" dir="ltr">
-                                {fn.example}
-                              </code>
+                      {filteredFunctions.length === 0 ? (
+                        <tr>
+                          <td colSpan={3} className="p-8 text-center text-muted space-y-2">
+                            <div>{tx("لا توجد دوال مطابقة لبحثك.", "No functions match your filter.")}</div>
+                            {(query || fnCat !== "all") && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setQuery("");
+                                  setFnCat("all");
+                                }}
+                                className="px-3 py-1 rounded border border-border bg-surface text-xs text-accent hover:border-accent"
+                              >
+                                {tx("مسح البحث", "Clear Search")}
+                              </button>
                             )}
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        filteredFunctions.map((fn, idx) => (
+                          <tr key={`${fn.name}-${idx}`} className="hover:bg-surface/40 align-top">
+                            <td className="p-3 font-mono text-accent whitespace-nowrap" dir="ltr">
+                              {fn.signature}
+                            </td>
+                            <td className="p-3">
+                              <span className="px-2 py-0.5 rounded bg-surface border border-border text-[10px] font-mono text-muted">
+                                {fn.category}
+                              </span>
+                            </td>
+                            <td className="p-3 space-y-1">
+                              <div className="text-text">{fn.meaning}</div>
+                              {fn.example && (
+                                <code className="block text-[11px] font-mono text-muted bg-surface px-2 py-1 rounded border border-border/60" dir="ltr">
+                                  {fn.example}
+                                </code>
+                              )}
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
@@ -297,9 +333,9 @@ export default function DocsPage() {
             )}
 
             {activeTab === "series" && (
-              <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto">
+              <div className="rounded-xl border border-border liquid-panel overflow-x-auto">
                 <table className="w-full text-xs">
-                  <thead className="bg-surface-2 border-b border-border text-muted">
+                  <thead className="bg-surface-2/95 backdrop-blur border-b border-border text-muted sticky top-0 z-10">
                     <tr>
                       <th className="p-3 text-start">{tx("السلسلة", "Series")}</th>
                       <th className="p-3 text-start">{tx("الاسم العربي", "Arabic")}</th>
@@ -307,22 +343,30 @@ export default function DocsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50">
-                    {filteredSeries.map((s) => (
-                      <tr key={s.name} className="hover:bg-surface/40">
-                        <td className="p-3 font-mono text-accent font-semibold">{s.name}</td>
-                        <td className="p-3 font-mono text-text">{s.arabic}</td>
-                        <td className="p-3 text-muted">{s.meaning}</td>
+                    {filteredSeries.length === 0 ? (
+                      <tr>
+                        <td colSpan={3} className="p-8 text-center text-muted">
+                          {tx("لا توجد سلاسل مطابقة.", "No matching series.")}
+                        </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredSeries.map((s) => (
+                        <tr key={s.name} className="hover:bg-surface/40">
+                          <td dir="ltr" className="p-3 font-mono text-accent font-semibold">{s.name}</td>
+                          <td className="p-3 font-mono text-text">{s.arabic}</td>
+                          <td className="p-3 text-muted">{s.meaning}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
             )}
 
             {activeTab === "aliases" && (
-              <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto max-h-[500px] overflow-y-auto">
+              <div className="rounded-xl border border-border liquid-panel overflow-x-auto max-h-[500px] overflow-y-auto">
                 <table className="w-full text-xs">
-                  <thead className="bg-surface-2 border-b border-border text-muted sticky top-0">
+                  <thead className="bg-surface-2/95 backdrop-blur border-b border-border text-muted sticky top-0 z-10">
                     <tr>
                       <th className="p-3 text-start">{tx("الكلمة العربية", "Arabic Token")}</th>
                       <th className="p-3 text-start">{tx("المكافئ الإنجليزي", "English Token")}</th>
@@ -330,13 +374,21 @@ export default function DocsPage() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/50">
-                    {filteredAliases.map((a, i) => (
-                      <tr key={`${a.arabic}-${i}`} className="hover:bg-surface/40">
-                        <td className="p-3 font-mono text-text font-semibold">{a.arabic}</td>
-                        <td className="p-3 font-mono text-accent">{a.english}</td>
-                        <td className="p-3 text-muted font-mono text-[11px]">{a.type}</td>
+                    {filteredAliases.length === 0 ? (
+                      <tr>
+                        <td colSpan={3} className="p-8 text-center text-muted">
+                          {tx("لا توجد كلمات عربية مطابقة.", "No matching Arabic aliases.")}
+                        </td>
                       </tr>
-                    ))}
+                    ) : (
+                      filteredAliases.map((a, i) => (
+                        <tr key={`${a.arabic}-${i}`} className="hover:bg-surface/40">
+                          <td className="p-3 font-mono text-text font-semibold">{a.arabic}</td>
+                          <td dir="ltr" className="p-3 font-mono text-accent">{a.english}</td>
+                          <td className="p-3 text-muted font-mono text-[11px]">{a.type}</td>
+                        </tr>
+                      ))
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -348,9 +400,9 @@ export default function DocsPage() {
           <h2 className="text-lg font-bold text-text">
             {tx("مقارنة بيئات التشغيل (MersadScript مقابل Pro JS)", "Runtime Compatibility Matrix (MersadScript vs. Pro JS)")}
           </h2>
-          <div className="rounded-xl border border-border bg-surface-2/60 overflow-x-auto">
+          <div className="rounded-xl border border-border liquid-panel overflow-x-auto">
             <table className="w-full text-xs">
-              <thead className="bg-surface-2 border-b border-border text-muted">
+              <thead className="bg-surface-2/95 border-b border-border text-muted">
                 <tr>
                   <th className="p-3 text-start">{tx("الميزة", "Capability")}</th>
                   <th className="p-3 text-start">MersadScript DSL</th>
@@ -360,13 +412,13 @@ export default function DocsPage() {
               <tbody className="divide-y divide-border/50">
                 <tr>
                   <td className="p-3 font-medium text-text">{tx("المساعدات الفنية (TA)", "Built-in TA Helpers")}</td>
-                  <td className="p-3 font-mono text-muted">sma, ema, wma, hma, rsi, roc(9), crossup/down, min, max, round(x, nd), nz</td>
-                  <td className="p-3 font-mono text-muted">ctx.ta.* (sma, ema, wma, hma, rsi, roc(9), crossup/down w/ scalars, min, max, round, nz)</td>
+                  <td dir="ltr" className="p-3 font-mono text-muted">sma, ema, wma, hma, rsi, roc(9), crossup/down, min, max, round(x, nd), nz</td>
+                  <td dir="ltr" className="p-3 font-mono text-muted">ctx.ta.* (sma, ema, wma, hma, rsi, roc(9), crossup/down w/ scalars, min, max, round, nz)</td>
                 </tr>
                 <tr>
                   <td className="p-3 font-medium text-text">{tx("بيانات رمز آخر والفلك", "Cross-Symbol & Lunar")}</td>
-                  <td className="p-3 font-mono text-muted">other(), symbol(), symbol_has(), moon_phase()</td>
-                  <td className="p-3 font-mono text-muted">ctx.other(), ctx.symbol, ctx.symbolHas(), ctx.moonPhase()</td>
+                  <td dir="ltr" className="p-3 font-mono text-muted">other(), symbol(), symbol_has(), moon_phase()</td>
+                  <td dir="ltr" className="p-3 font-mono text-muted">ctx.other(), ctx.symbol, ctx.symbolHas(), ctx.moonPhase()</td>
                 </tr>
                 <tr>
                   <td className="p-3 font-medium text-text">{tx("التشغيل الخاص على السيرفر", "Private Server Runtime")}</td>
@@ -378,6 +430,7 @@ export default function DocsPage() {
           </div>
         </section>
       </main>
+      <MarketingFooter />
       <MobileNav />
     </div>
   );

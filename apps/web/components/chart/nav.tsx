@@ -48,7 +48,7 @@ function useDismissOnEscapeAndOutside(
 }
 
 export const ChartNav: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpenGoToDate }) => {
-  const { splitLayout, setSplitLayout, chartActionsRef } = useChartStore();
+  const { chartActionsRef } = useChartStore();
   const { tx } = useLocale();
 
   return (
@@ -93,21 +93,6 @@ export const ChartNav: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpenGoTo
       >
         <RefreshCw className="w-3.5 h-3.5" />
       </button>
-      <select
-        className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
-        value={splitLayout}
-        onChange={(e) => setSplitLayout(e.target.value as any)}
-        aria-label={tx("تقسيم الشاشة", "Split layout")}
-      >
-        <option value="1x1">1x1</option>
-        <option value="1x2">1x2</option>
-        <option value="2x1">2x1</option>
-        <option value="2x2">2x2</option>
-        <option value="1x3">1x3</option>
-        <option value="2x3">2x3</option>
-        <option value="3x2">3x2</option>
-        <option value="4x2">4x2 (8)</option>
-      </select>
       {onOpenGoToDate && (
         <button
           type="button"

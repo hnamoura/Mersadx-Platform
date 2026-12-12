@@ -56,6 +56,7 @@ interface ChartAIInspectorProps {
   onRunLocalScan?: (schoolOverride?: AISchool) => void;
   onEnhanceCloud?: () => void;
   embedded?: boolean;
+  docked?: boolean;
 }
 
 export function ChartAIInspector({
@@ -63,6 +64,7 @@ export function ChartAIInspector({
   onRunLocalScan,
   onEnhanceCloud,
   embedded = false,
+  docked = false,
 }: ChartAIInspectorProps) {
   const {
     symbol,
@@ -99,6 +101,21 @@ export function ChartAIInspector({
   const [collapsed, setCollapsed] = React.useState(false);
   const [qaInput, setQaInput] = React.useState("");
   const [qaReply, setQaReply] = React.useState<string | null>(null);
+
+  const activeSchool = aiAnalysis?.school ?? aiSchool;
+  const targetSymbol = aiAnalysis?.symbol || symbol;
+  const targetTimeframe = aiAnalysis?.timeframe || timeframe;
+
+  const allowWaves = activeSchool === "elliott" || activeSchool === "confluence" || activeSchool === "general";
+  const allowBreaks = activeSchool === "ict" || activeSchool === "smc" || activeSchool === "confluence" || activeSchool === "general";
+  const scopedZones = React.useMemo(() => {
+    if (activeSchool === "elliott") return [];
+    if (activeSchool === "ict") return aiZones.filter((z) => ["FVG", "OTE", "OB", "LIQ"].includes(z.type));
+    if (activeSchool === "smc") return aiZones.filter((z) => ["OB", "SUPPLY", "DEMAND"].includes(z.type));
+    if (activeSchool === "sr") return aiZones.filter((z) => z.type === "SR");
+    if (activeSchool === "fibonacci") return aiZones.filter((z) => z.type === "OTE");
+    return aiZones;
+  }, [activeSchool, aiZones]);
 
   const hasContent = Boolean(
     aiAnalysis || aiZones.length > 0 || aiSummaryAr || aiSummaryEn
@@ -137,7 +154,7 @@ export function ChartAIInspector({
       color: z.color || "#7c3aed",
       visible: true,
       label: z.label,
-      timeframe,
+      timeframe: targetTimeframe,
     });
     setSelectedDrawingId(id);
     addToast({
@@ -162,7 +179,7 @@ export function ChartAIInspector({
       visible: true,
       label: `${wave.degree} ${wave.activeWave}`,
       degree: wave.degree,
-      timeframe,
+      timeframe: targetTimeframe,
     });
     setSelectedDrawingId(id);
     addToast({
@@ -186,7 +203,7 @@ export function ChartAIInspector({
       color: setup.direction === "long" ? "#22c55e" : "#ef4444",
       visible: true,
       label: `R:R 1:${setup.riskReward}`,
-      timeframe,
+      timeframe: targetTimeframe,
     });
     setSelectedDrawingId(id);
     addToast({
@@ -201,19 +218,19 @@ export function ChartAIInspector({
     const slDist = Math.max(1e-6, Math.abs(setup.entry - setup.stopLoss));
     const qty = Number(Math.max(0.001, riskUsd / slDist).toFixed(4));
     placePaperOrder({
-      symbol,
+      symbol: targetSymbol,
       side: setup.direction === "long" ? "buy" : "sell",
       orderType: "market",
       qty,
       marketPrice: livePrice > 0 ? livePrice : setup.entry,
       sl: setup.stopLoss,
       tp: setup.tp1,
-      note: `AI ${aiSchool.toUpperCase()} 1:${setup.riskReward}`,
+      note: `AI ${activeSchool.toUpperCase()} 1:${setup.riskReward}`,
     });
     setPaperTerminalOpen(true);
     addToast({
       title: tx("تم إرسال صفقة التداول الورقي", "Paper Order Placed"),
-      description: `${setup.direction.toUpperCase()} ${qty} ${symbol} @ ${fmt(livePrice || setup.entry)}`,
+      description: `${setup.direction.toUpperCase()} ${qty} ${targetSymbol} @ ${fmt(livePrice || setup.entry)}`,
       type: "success",
       duration: 3000,
     });
@@ -228,16 +245,16 @@ export function ChartAIInspector({
         ? "priceAbove"
         : "priceBelow";
     addAlert({
-      symbol,
+      symbol: targetSymbol,
       condition: cond,
       value: Number(price.toFixed(price >= 100 ? 2 : 4)),
       active: true,
       customMessage: label,
-      timeframe,
+      timeframe: targetTimeframe,
     });
     addToast({
       title: tx("تم إنشاء تنبيه سعري", "Alert Created"),
-      description: `${symbol} @ ${fmt(price)} (${label})`,
+      description: `${targetSymbol} @ ${fmt(price)} (${label})`,
       type: "success",
       duration: 2500,
     });
@@ -250,9 +267,62 @@ export function ChartAIInspector({
     setQaInput("");
   };
 
+  const visibleLayerMeta = LAYER_META.filter((l) => {
+    if (activeSchool === "confluence" || activeSchool === "general") return true;
+    if (activeSchool === "elliott") return l.key === "waves" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "ict") return l.key === "zones" || l.key === "fib" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "smc") return l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "fibonacci") return l.key === "fib" || (scopedZones.length > 0 && l.key === "zones") || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "sr") return l.key === "zones" || l.key === "setup" || l.key === "invalidation";
+    return true;
+  });
+
+  const qaChips =
+    activeSchool === "elliott"
+      ? [
+          tx("أين الإلغاء؟", "Where is invalidation?"),
+          tx("ما هدف الموجة؟", "Next wave target?"),
+          tx("السيناريو البديل؟", "Alternate count?"),
+          tx("أفضل دخول R:R؟", "Best R:R setup?"),
+        ]
+      : activeSchool === "ict"
+        ? [
+            tx("مناطق FVG وOTE؟", "Active FVG & OTE?"),
+            tx("أحدث BOS/CHoCH؟", "Latest BOS / CHoCH?"),
+            tx("أين الإلغاء؟", "Where is invalidation?"),
+            tx("أفضل دخول R:R؟", "Best R:R setup?"),
+          ]
+        : activeSchool === "smc"
+          ? [
+              tx("كتل الأوامر OB؟", "Fresh Order Blocks?"),
+              tx("أحدث BOS/CHoCH؟", "Latest BOS / CHoCH?"),
+              tx("أين الإلغاء؟", "Where is invalidation?"),
+              tx("أفضل دخول R:R؟", "Best R:R setup?"),
+            ]
+          : activeSchool === "fibonacci"
+            ? [
+                tx("مستويات الجيب الذهبي؟", "Golden Pocket levels?"),
+                tx("أين الإلغاء؟", "Where is invalidation?"),
+                tx("أفضل دخول R:R؟", "Best R:R setup?"),
+              ]
+            : activeSchool === "sr"
+              ? [
+                  tx("أهم الدعوم والمقاومات؟", "Key Support & Resistance?"),
+                  tx("أين الإلغاء؟", "Where is invalidation?"),
+                  tx("أفضل دخول R:R؟", "Best R:R setup?"),
+                ]
+              : [
+                  tx("أين الإلغاء؟", "Where is invalidation?"),
+                  tx("ما هدف الموجة؟", "Next wave target?"),
+                  tx("السيناريو البديل؟", "Alternate count?"),
+                  tx("أفضل دخول R:R؟", "Best R:R setup?"),
+                ];
+
   const shellClasses = embedded
     ? "w-full rounded-xl border border-border bg-surface/95 flex flex-col overflow-hidden"
-    : "fixed md:absolute top-14 md:top-3 end-3 bottom-14 md:bottom-auto md:max-h-[calc(100%-4.5rem)] w-[calc(100vw-1.5rem)] sm:w-[355px] z-30 rounded-xl border border-border/90 bg-surface/95 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden";
+    : docked
+      ? "fixed inset-x-2 bottom-14 max-h-[62dvh] rounded-xl border border-border/90 xl:rounded-none xl:border-y-0 xl:border-e-0 xl:border-s xl:border-border xl:static xl:inset-auto xl:max-h-none xl:h-full xl:w-[320px] shrink-0 z-30 bg-surface/95 backdrop-blur-xl shadow-2xl xl:shadow-none flex flex-col overflow-hidden"
+      : "fixed md:absolute top-14 md:top-3 end-3 bottom-14 md:bottom-auto md:max-h-[calc(100%-4.5rem)] w-[calc(100vw-1.5rem)] sm:w-[355px] z-30 rounded-xl border border-border/90 bg-surface/95 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden";
 
   return (
     <aside className={shellClasses} aria-label={tx("لوحة التحليل الذكي التفاعلية", "Interactive Chart AI Inspector")}>
@@ -277,7 +347,13 @@ export function ChartAIInspector({
           {!embedded && (
             <button
               type="button"
-              onClick={() => setCollapsed((v) => !v)}
+              onClick={() => {
+                if (docked && typeof window !== "undefined" && window.innerWidth >= 1280) {
+                  setAIBannerVisible(false);
+                } else {
+                  setCollapsed((v) => !v);
+                }
+              }}
               className="p-1 rounded text-muted hover:text-text hover:bg-surface"
               title={collapsed ? tx("توسيع", "Expand") : tx("تصغير", "Collapse")}
             >
@@ -364,9 +440,8 @@ export function ChartAIInspector({
             </div>
           </div>
 
-          {/* Granular Chart Layer Toggles */}
-          <div className="flex flex-wrap gap-1 pb-1 border-b border-border/50">
-            {LAYER_META.map((layer) => {
+            <div className="flex flex-wrap gap-1 pb-1 border-b border-border/50">
+              {visibleLayerMeta.map((layer) => {
               const on = aiLayerVisibility[layer.key];
               return (
                 <button
@@ -393,7 +468,7 @@ export function ChartAIInspector({
           )}
 
           {/* Elliott Wave Card */}
-          {aiAnalysis?.primaryWave && (
+          {allowWaves && aiAnalysis?.primaryWave && (
             <ElliottWaveCard
               primary={aiAnalysis.primaryWave}
               alternate={aiAnalysis.alternateWave}
@@ -411,6 +486,8 @@ export function ChartAIInspector({
           {aiAnalysis?.tradeSetup && (
             <TradeSetupCard
               setup={aiAnalysis.tradeSetup}
+              showOnChart={aiLayerVisibility.setup}
+              onToggleChart={() => setAILayerVisibility({ setup: !aiLayerVisibility.setup })}
               onPromoteSetup={promoteSetupToDrawing}
               onSendPaperTrade={handlePaperTrade}
               onAlertPrice={(px, lbl, dir) => triggerAlert(px, lbl, dir)}
@@ -420,16 +497,16 @@ export function ChartAIInspector({
           )}
 
           {/* Interactive Zones List */}
-          {aiZones.length > 0 && (
+          {scopedZones.length > 0 && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-muted px-0.5">
-                <span>{tx(`المناطق والسيولة (${aiZones.length})`, `Detected Zones (${aiZones.length})`)}</span>
+                <span>{tx(`المناطق والسيولة (${scopedZones.length})`, `Detected Zones (${scopedZones.length})`)}</span>
                 {livePrice > 0 && (
                   <span className="font-mono text-text/80">{tx("السعر:", "Px:")} {fmt(livePrice)}</span>
                 )}
               </div>
 
-              {aiZones.map((z, idx) => {
+              {scopedZones.map((z, idx) => {
                 const zId = z.id || `z-${idx}`;
                 const isSelected = selectedAIOverlayId === zId;
                 const hidden = z.visible === false;
@@ -516,7 +593,7 @@ export function ChartAIInspector({
           )}
 
           {/* Structure Breaks (BOS / CHoCH) */}
-          {aiAnalysis && aiAnalysis.structureBreaks.length > 0 && (
+          {allowBreaks && aiAnalysis && aiAnalysis.structureBreaks.length > 0 && (
             <div className="space-y-1">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-muted px-0.5">
                 {tx("تحولات الهيكل السعري", "Structure Shifts (BOS / CHoCH)")}
@@ -551,12 +628,7 @@ export function ChartAIInspector({
               {tx("اسأل المحلل عن هذا الشارت ($0 فوري)", "Ask About This Chart ($0 Instant)")}
             </div>
             <div className="flex flex-wrap gap-1">
-              {[
-                tx("أين الإلغاء؟", "Where is invalidation?"),
-                tx("ما هدف الموجة؟", "Next wave target?"),
-                tx("السيناريو البديل؟", "Alternate count?"),
-                tx("أفضل دخول R:R؟", "Best R:R setup?"),
-              ].map((chip) => (
+              {qaChips.map((chip) => (
                 <button
                   key={chip}
                   type="button"
@@ -586,7 +658,7 @@ export function ChartAIInspector({
                 className="h-7 px-2 rounded bg-accent text-white hover:bg-accent/90 flex items-center justify-center"
                 aria-label={tx("إرسال السؤال", "Ask question")}
               >
-                <Send className="w-3 h-3" />
+                <Send className="w-3 h-3 rtl:rotate-180" />
               </button>
             </form>
             {qaReply && (

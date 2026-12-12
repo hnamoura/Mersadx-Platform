@@ -78,9 +78,12 @@ export interface IntroPreviewPayload {
   updatedAt?: number;
 }
 
-export async function fetchIntroPreview(symbol = "BTCUSDT"): Promise<IntroPreviewPayload | null> {
+export async function fetchIntroPreview(symbol = "BTCUSDT", timeframe = "1h"): Promise<IntroPreviewPayload | null> {
   try {
-    const qs = new URLSearchParams({ symbol: symbol.trim().toUpperCase() });
+    const qs = new URLSearchParams({
+      symbol: symbol.trim().toUpperCase(),
+      timeframe: timeframe.trim() || "1h",
+    });
     const res = await fetch(`${marketApiBase()}/api/v1/market/intro-preview?${qs}`);
     if (!res.ok) return null;
     return (await res.json()) as IntroPreviewPayload;

@@ -1290,6 +1290,7 @@ async def fetch_keyless_crypto_quote(
                 "high": _safe_float(row.get("highPrice"), price),
                 "low": _safe_float(row.get("lowPrice"), price),
                 "volume": _safe_float(row.get("volume")),
+                "quoteVolume": _safe_float(row.get("quoteVolume")),
                 "delayed": False,
                 "source": "binance_spot",
             }
@@ -1312,6 +1313,7 @@ async def fetch_keyless_crypto_quote(
                 "high": _safe_float(row.get("highPrice"), price),
                 "low": _safe_float(row.get("lowPrice"), price),
                 "volume": _safe_float(row.get("volume")),
+                "quoteVolume": _safe_float(row.get("quoteVolume")),
                 "delayed": False,
                 "source": "binance_futures",
             }
@@ -1336,6 +1338,7 @@ async def fetch_keyless_crypto_quote(
                 "high": _safe_float(row.get("highPrice"), price),
                 "low": _safe_float(row.get("lowPrice"), price),
                 "volume": _safe_float(row.get("volume")),
+                "quoteVolume": _safe_float(row.get("quoteVolume")),
                 "delayed": False,
                 "source": "mexc_spot",
             }
@@ -1360,6 +1363,7 @@ async def fetch_keyless_crypto_quote(
                 "high": _safe_float(row.get("high24Price"), price),
                 "low": _safe_float(row.get("lower24Price"), price),
                 "volume": _safe_float(row.get("volume24")),
+                "quoteVolume": _safe_float(row.get("amount24") or row.get("volume24")),
                 "delayed": False,
                 "source": "mexc_futures",
             }
@@ -1387,6 +1391,7 @@ async def fetch_keyless_crypto_quote(
                     "high": _safe_float(row.get("highPrice24h"), price),
                     "low": _safe_float(row.get("lowPrice24h"), price),
                     "volume": _safe_float(row.get("volume24h")),
+                    "quoteVolume": _safe_float(row.get("turnover24h")),
                     "delayed": False,
                     "source": f"bybit_{cat}",
                 }
@@ -1417,6 +1422,7 @@ async def fetch_keyless_crypto_quote(
                 "high": _safe_float(row.get("high24h"), price),
                 "low": _safe_float(row.get("low24h"), price),
                 "volume": _safe_float(row.get("vol24h")),
+                "quoteVolume": _safe_float(row.get("volCcy24h")),
                 "delayed": False,
                 "source": "okx",
             }
@@ -1442,6 +1448,7 @@ async def fetch_keyless_crypto_quote(
                 "high": _safe_float(row.get("high_24h"), price),
                 "low": _safe_float(row.get("low_24h"), price),
                 "volume": _safe_float(row.get("base_volume")),
+                "quoteVolume": _safe_float(row.get("quote_volume")),
                 "delayed": False,
                 "source": "gate_spot",
             }
@@ -1485,6 +1492,7 @@ async def fetch_keyless_crypto_quote(
                     pclose = float(prev["close"]) or price
                     chg = price - pclose
                     display_title = body if pref_ex in ("CG", "GT") else base
+                    rolling_qv = sum(float(b.get("volume") or 0.0) * float(b.get("close") or price) for b in bars[-24:])
                     quote_out = {
                         "symbol": clean,
                         "nameEn": display_title,
@@ -1495,6 +1503,7 @@ async def fetch_keyless_crypto_quote(
                         "high": float(last["high"]),
                         "low": float(last["low"]),
                         "volume": float(last.get("volume") or 0.0),
+                        "quoteVolume": rolling_qv,
                         "delayed": False,
                         "source": ohlcv.get("source") or "crypto_proxy",
                     }
