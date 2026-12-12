@@ -180,7 +180,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
             selectedTool === "crosshair"
               ? "bg-accent text-white border-accent shadow-sm"
-              : "border-border bg-surface-2 text-muted hover:text-text hover:border-accent/50"
+              : "border-transparent bg-transparent text-muted hover:text-text hover:bg-surface-2"
           }`}
           onClick={() => setSelectedTool(selectedTool === "crosshair" ? null : "crosshair")}
           title={tx("المؤشر المتقاطع", "Crosshair")}
@@ -189,32 +189,32 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           <Crosshair className="w-4 h-4" />
         </button>
 
-        <div className="flex items-center gap-0.5 w-full justify-center">
+        <div className="flex flex-col items-center gap-1 w-full">
           <button
             type="button"
-            className={`w-4 h-7 rounded border flex items-center justify-center transition-colors ${
+            className={`w-8 h-7 rounded-md border flex items-center justify-center transition-colors ${
               selectedTool === "eraser"
                 ? "bg-down/20 text-down border-down"
-                : "border-border bg-surface-2 text-muted hover:text-down"
+                : "border-transparent bg-transparent text-muted hover:text-down hover:bg-surface-2"
             }`}
             onClick={() => setSelectedTool(selectedTool === "eraser" ? null : "eraser")}
             title={tx("ممحاة الرسومات (اضغط على الرسم لحذفه)", "Drawing Eraser (click drawing to delete)")}
             aria-label={tx("ممحاة الرسومات", "Drawing Eraser")}
           >
-            <Eraser className="w-3 h-3" />
+            <Eraser className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
-            className={`w-4 h-7 rounded border flex items-center justify-center transition-colors ${
+            className={`w-8 h-7 rounded-md border flex items-center justify-center transition-colors ${
               selectedTool === "spotlight"
                 ? "bg-amber-500/20 text-amber-400 border-amber-500"
-                : "border-border bg-surface-2 text-muted hover:text-amber-400"
+                : "border-transparent bg-transparent text-muted hover:text-amber-400 hover:bg-surface-2"
             }`}
             onClick={() => setSelectedTool(selectedTool === "spotlight" ? null : "spotlight")}
             title={tx("مؤشر التركيز للعرض التقديمي", "Presentation Spotlight")}
             aria-label={tx("مؤشر التركيز", "Spotlight")}
           >
-            <Sparkles className="w-3 h-3" />
+            <Sparkles className="w-3.5 h-3.5" />
           </button>
         </div>
 
@@ -234,7 +234,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                 className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
                   isCatSelected || isMenuOpen
                     ? "bg-accent text-white border-accent shadow-sm"
-                    : "border-border bg-surface-2 text-muted hover:text-text hover:border-accent/50"
+                    : "border-transparent bg-transparent text-muted hover:text-text hover:bg-surface-2"
                 }`}
                 onClick={() => {
                   if (isMenuOpen) {
@@ -506,29 +506,29 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           {drawingsVisible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
         </button>
 
-        <div className="flex items-center gap-0.5 w-full justify-center">
+        <div className="flex flex-col items-center gap-1 w-full">
           <button
-            className="w-4 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-35 flex items-center justify-center"
+            className="w-8 h-7 rounded-md text-muted hover:text-text hover:bg-surface-2 disabled:opacity-35 flex items-center justify-center transition-colors"
             title={tx("تراجع", "Undo")}
             aria-label={tx("تراجع", "Undo")}
             disabled={!canUndo}
             onClick={undo}
           >
-            <Undo className="w-3 h-3" />
+            <Undo className="w-3.5 h-3.5" />
           </button>
           <button
-            className="w-4 h-6 rounded border border-border bg-surface-2 text-muted hover:text-text disabled:opacity-35 flex items-center justify-center"
+            className="w-8 h-7 rounded-md text-muted hover:text-text hover:bg-surface-2 disabled:opacity-35 flex items-center justify-center transition-colors"
             title={tx("إعادة", "Redo")}
             aria-label={tx("إعادة", "Redo")}
             disabled={!canRedo}
             onClick={redo}
           >
-            <Redo className="w-3 h-3" />
+            <Redo className="w-3.5 h-3.5" />
           </button>
         </div>
 
         <button
-          className="w-8 h-7 rounded-md border border-border bg-surface-2 text-muted hover:text-down disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
+          className="w-8 h-7 rounded-md text-muted hover:text-down hover:bg-surface-2 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
           title={tx("حذف كل الرسومات", "Clear all drawings")}
           aria-label={tx("حذف كل الرسومات", "Clear all drawings")}
           disabled={count === 0}
@@ -540,7 +540,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         <button
           type="button"
           onClick={() => setDrawingRailCollapsed(true)}
-          className="w-8 h-6 rounded-md border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center transition-colors"
+          className="w-8 h-7 rounded-md text-muted hover:text-text hover:bg-surface-2 flex items-center justify-center transition-colors"
           title={tx("طي شريط الرسم", "Collapse drawing bar")}
           aria-label={tx("طي شريط الرسم", "Collapse drawing bar")}
         >

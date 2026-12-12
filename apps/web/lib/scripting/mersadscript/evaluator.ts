@@ -179,6 +179,17 @@ const NAMED_COLORS: Record<string, string> = {
   mint: "#5fc9a8",
   violet: "#a08cff",
   cyan: "#06b6d4",
+  pink: "#ec4899",
+  teal: "#14b8a6",
+  amber: "#f59e0b",
+  black: "#09090b",
+  lime: "#84cc16",
+  aqua: "#22d3ee",
+  silver: "#cbd5e1",
+  indigo: "#6366f1",
+  emerald: "#10b981",
+  crimson: "#dc2626",
+  coral: "#f97316",
   // Arabic color names
   "أزرق": "#3b82f6", "ازرق": "#3b82f6",
   "أبيض": "#ffffff", "ابيض": "#ffffff",
@@ -285,6 +296,14 @@ const FUNC_AR: Record<string, string> = {
   "القمر_التالي": "next_moon",
   "كوكب": "planet",
   "تراجع": "retrograde",
+  // Common LLM aliases aligned with backend runner
+  crossover: "crossup",
+  crossunder: "crossdown",
+  bollinger: "bands",
+  bb: "bands",
+  isna: "na",
+  fmt: "to_text",
+  tf_minutes: "bar_minutes",
 };
 
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -616,6 +635,7 @@ export function evaluate(
       case "median": return (highs[j] + lows[j]) / 2;
       case "hlc3":
       case "typical": return (highs[j] + lows[j] + closes[j]) / 3;
+      case "hlcc4": return (highs[j] + lows[j] + closes[j] * 2) / 4;
       case "ohlc4": return (opens[j] + highs[j] + lows[j] + closes[j]) / 4;
       case "last": return j === n - 1;
       case "position": return qty > 0 ? 1 : qty < 0 ? -1 : 0;
@@ -629,14 +649,15 @@ export function evaluate(
 
   const BUILTIN_SERIES_NAMES = new Set([
     "open", "high", "low", "close", "volume", "time", "bar",
-    "hl2", "median", "hlc3", "typical", "ohlc4", "last",
+    "hl2", "median", "hlc3", "typical", "hlcc4", "ohlc4", "last",
     "position", "entry_price", "bars_in_trade", "equity", "profit",
   ]);
 
   const resolveIdent = (name: string, locals: Map<string, any> | null, back = 0): any => {
     if (back === 0 && locals?.has(name)) return locals.get(name);
     if (back === 0 && env.has(name)) return env.get(name);
-    const canon = SERIES_AR[name] ?? name;
+    const canonRaw = name === "bar_index" ? "bar" : name;
+    const canon = SERIES_AR[canonRaw] ?? canonRaw;
     if (BUILTIN_SERIES_NAMES.has(canon)) return seriesAt(canon, back);
     const h = hist.get(name);
     if (h) {
@@ -647,7 +668,7 @@ export function evaluate(
       return resolveColor(name, 0, theme);
     }
     if (name === "pi") return Math.PI;
-    if (name === "na" || name === "none") return null;
+    if (name === "na" || name === "none" || name === "null") return null;
     throw new Error(`Unknown identifier: ${name}`);
   };
 
@@ -994,7 +1015,8 @@ export function evaluate(
           : Math.max(tr, Math.abs(highs[curBar] - closes[curBar - 1]), Math.abs(lows[curBar] - closes[curBar - 1]));
       }
       case "atr": {
-        const len = Math.max(1, Math.round(Number(args[0] ?? 14)));
+        const lenRaw = args.length >= 2 ? args[args.length - 1] : args[0];
+        const len = Math.max(1, Math.min(1000, Math.round(Number(lenRaw ?? 14))));
         if (curBar < len) return null;
         let sum = 0;
         for (let k = 0; k < len; k++) {
@@ -1034,9 +1056,10 @@ export function evaluate(
         return [m + mult * d, m, m - mult * d];
       }
       case "stoch": {
-        const len = Math.max(1, Math.round(Number(args[0] ?? 14)));
-        const ks = Math.max(1, Math.round(Number(args[1] ?? 3)));
-        const ds = Math.max(1, Math.round(Number(args[2] ?? 3)));
+        const stochArgs = args.length >= 6 ? args.slice(-3) : args;
+        const len = Math.max(1, Math.min(1000, Math.round(Number(stochArgs[0] ?? 14))));
+        const ks = Math.max(1, Math.round(Number(stochArgs[1] ?? 3)));
+        const ds = Math.max(1, Math.round(Number(stochArgs[2] ?? 3)));
         if (curBar < len - 1) return [null, null];
         let hh = -Infinity, ll = Infinity;
         for (let j = curBar - len + 1; j <= curBar; j++) {
@@ -1202,6 +1225,18 @@ export function evaluate(
         gaps.sort((a, b) => a - b);
         const step = gaps[gaps.length >> 1];
         return step > 10000 ? step / 60_000 : step / 60;
+      }
+      case "timeframe": {
+        if (n < 2) return "1h";
+        const gaps: number[] = [];
+        for (let j = 1; j < Math.min(n, 50); j++) gaps.push(times[j] - times[j - 1]);
+        gaps.sort((a, b) => a - b);
+        const step = gaps[gaps.length >> 1];
+        const mins = Math.max(1, Math.round(step > 10000 ? step / 60_000 : step / 60));
+        if (mins >= 10080) return "1W";
+        if (mins >= 1440) return "1D";
+        if (mins >= 60 && mins % 60 === 0) return `${mins / 60}h`;
+        return `${mins}m`;
       }
       case "bar_time":
         return isNum(args[0]) ? timeOfBarIndex(times, args[0]) : null;

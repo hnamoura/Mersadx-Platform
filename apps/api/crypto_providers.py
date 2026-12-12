@@ -594,6 +594,7 @@ async def _search_coingecko_and_paprika(
                 cid = str(c.get("id") or "").strip()
                 sym = str(c.get("symbol") or "").upper()
                 name = str(c.get("name") or sym)
+                logo = str(c.get("large") or c.get("thumb") or "").strip() or None
                 if cid and sym:
                     out.append({
                         "symbol": f"CG:{cid}",
@@ -604,6 +605,7 @@ async def _search_coingecko_and_paprika(
                         "nameAr": name,
                         "exchange": "CG",
                         "source": "coingecko",
+                        "logoUrl": logo,
                         "price": None,
                         "changePercent": None,
                         "quoteVolume": 0.0,
@@ -632,6 +634,7 @@ async def _search_coingecko_and_paprika(
                             "nameAr": name,
                             "exchange": "CG",
                             "source": "coinpaprika",
+                            "logoUrl": f"https://static.coinpaprika.com/coin/{cid}/logo.png",
                             "price": None,
                             "changePercent": None,
                             "quoteVolume": 0.0,
@@ -648,13 +651,25 @@ async def _search_geckoterminal(
     try:
         r = await client.get(
             "https://api.geckoterminal.com/api/v2/search/pools",
-            params={"query": query},
+            params={"query": query, "include": "base_token"},
         )
         if r.status_code == 200:
-            pools = (r.json() or {}).get("data") or []
+            payload = r.json() or {}
+            pools = payload.get("data") or []
+            included = payload.get("included") or []
+            token_logos: Dict[str, str] = {}
+            for inc in included:
+                if not isinstance(inc, dict):
+                    continue
+                tid = str(inc.get("id") or "").strip()
+                img = str(((inc.get("attributes") or {}).get("image_url")) or "").strip()
+                if tid and img:
+                    token_logos[tid] = img
             for p in pools[:limit]:
                 attrs = p.get("attributes") or {}
-                rel_net = (((p.get("relationships") or {}).get("network") or {}).get("data") or {}).get("id")
+                rels = p.get("relationships") or {}
+                rel_net = ((rels.get("network") or {}).get("data") or {}).get("id")
+                base_tid = str(((rels.get("base_token") or {}).get("data") or {}).get("id") or "").strip()
                 addr = str(attrs.get("address") or "").strip()
                 name = str(attrs.get("name") or addr)
                 if not rel_net or not addr:
@@ -671,6 +686,7 @@ async def _search_geckoterminal(
                     "nameAr": f"{name} (DEX)",
                     "exchange": "GT",
                     "source": "geckoterminal",
+                    "logoUrl": token_logos.get(base_tid),
                     "price": price if isinstance(price, float) else None,
                     "changePercent": chg if isinstance(chg, float) else None,
                     "quoteVolume": vol,

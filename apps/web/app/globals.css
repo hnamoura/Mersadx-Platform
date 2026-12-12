@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-cairo), var(--font-inter), system-ui, sans-serif;
+  --font-sans: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
   --font-mono: var(--font-mono), ui-monospace, monospace;
 
   --color-bg: var(--bg);
@@ -25,41 +25,41 @@
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0a0a0b;
-  --surface: #131315;
-  --surface-2: #1c1c1f;
-  --surface-3: #27272c;
-  --border: #2a2a2e;
-  --text: #eaeaea;
-  --muted: #8a8a90;
+  --bg: #08090c;
+  --surface: #0f1117;
+  --surface-2: #161922;
+  --surface-3: #1f2430;
+  --border: rgba(255, 255, 255, 0.088);
+  --text: #eef2f7;
+  --muted: #94a3b8;
   --accent: #7c3aed;
   --accent-hover: #8b5cf6;
   --up: #22c55e;
   --down: #ef4444;
-  --glass-bg: rgba(19, 19, 23, 0.72);
-  --glass-bg-strong: rgba(24, 24, 30, 0.86);
+  --glass-bg: rgba(15, 17, 23, 0.76);
+  --glass-bg-strong: rgba(20, 23, 32, 0.9);
   --glass-border: rgba(255, 255, 255, 0.11);
   --glass-specular: rgba(255, 255, 255, 0.18);
-  --glass-shadow: 0 12px 34px -10px rgba(0, 0, 0, 0.65);
+  --glass-shadow: 0 12px 34px -10px rgba(0, 0, 0, 0.72);
 }
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg: #fafafa;
+  --bg: #f8fafc;
   --surface: #ffffff;
-  --surface-2: #f3f4f6;
-  --surface-3: #e5e7eb;
-  --border: #d4d4d8;
-  --text: #111113;
-  --muted: #6b6b70;
+  --surface-2: #f1f5f9;
+  --surface-3: #e2e8f0;
+  --border: rgba(15, 23, 42, 0.105);
+  --text: #0f172a;
+  --muted: #64748b;
   --accent: #6d28d9;
   --accent-hover: #7c3aed;
   --up: #15803d;
   --down: #b91c1c;
-  --glass-bg: rgba(255, 255, 255, 0.76);
-  --glass-bg-strong: rgba(248, 250, 252, 0.9);
+  --glass-bg: rgba(255, 255, 255, 0.8);
+  --glass-bg-strong: rgba(248, 250, 252, 0.94);
   --glass-border: rgba(15, 23, 42, 0.1);
-  --glass-specular: rgba(255, 255, 255, 0.9);
+  --glass-specular: rgba(255, 255, 255, 0.92);
   --glass-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.16);
 }
 
@@ -128,7 +128,18 @@
   -webkit-user-select: none;
 }
 
+.font-mono {
+  font-variant-numeric: tabular-nums;
+}
+
 @layer utilities {
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
   .bg-up { background-color: var(--up); }
   .text-up { color: var(--up); }
   .bg-down { background-color: var(--down); }
@@ -205,12 +216,52 @@
   animation: mxScanSweep 1.6s ease-in-out infinite;
 }
 
+@keyframes mxFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.mx-reveal {
+  animation: mxFadeUp 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes mxTickFlashUp {
+  0% { background-color: rgba(34, 197, 94, 0.28); }
+  100% { background-color: transparent; }
+}
+@keyframes mxTickFlashDown {
+  0% { background-color: rgba(239, 68, 68, 0.28); }
+  100% { background-color: transparent; }
+}
+.mx-flash-up { animation: mxTickFlashUp 700ms ease-out; }
+.mx-flash-down { animation: mxTickFlashDown 700ms ease-out; }
+
+@keyframes mxShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.mx-skeleton {
+  background: linear-gradient(90deg, transparent 25%, rgba(255, 255, 255, 0.06) 50%, transparent 75%);
+  background-size: 200% 100%;
+  animation: mxShimmer 1.4s infinite linear;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .liquid-glass,
   .liquid-panel,
   .liquid-pill,
   .liquid-card,
-  .mx-scan-beam {
+  .mx-scan-beam,
+  .mx-reveal,
+  .mx-flash-up,
+  .mx-flash-down,
+  .mx-skeleton {
     transition: none !important;
     transform: none !important;
     animation: none !important;

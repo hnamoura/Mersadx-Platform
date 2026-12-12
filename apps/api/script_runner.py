@@ -26,6 +26,17 @@ NAMED_COLORS: Dict[str, str] = {
     "mint": "#5fc9a8",
     "violet": "#a08cff",
     "cyan": "#06b6d4",
+    "pink": "#ec4899",
+    "teal": "#14b8a6",
+    "amber": "#f59e0b",
+    "black": "#09090b",
+    "lime": "#84cc16",
+    "aqua": "#22d3ee",
+    "silver": "#cbd5e1",
+    "indigo": "#6366f1",
+    "emerald": "#10b981",
+    "crimson": "#dc2626",
+    "coral": "#f97316",
     # Arabic color names
     "أزرق": "#3b82f6", "ازرق": "#3b82f6",
     "أبيض": "#ffffff", "ابيض": "#ffffff",
@@ -3350,3 +3361,35 @@ def execute_mersadscript(
     if strategy_out is not None:
         out["strategy"] = strategy_out
     return out
+
+
+def validate_mersadscript_strict(source_code: str) -> str:
+    """Strip optional fences, require a valid header, and dry-run execute against synthetic bars."""
+    cleaned = re.sub(r"^```(?:mersadscript|ms|txt)?\s*\n?", "", (source_code or "").strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"\n?```\s*$", "", cleaned).strip()
+    if not cleaned:
+        raise ValueError("Generated MersadScript is empty")
+    if not re.match(r"^\s*(?:indicator|strategy|expert|tool|مؤشر|استراتيجية|خبير|أداة|اداة)\b", cleaned, re.IGNORECASE | re.MULTILINE):
+        raise ValueError("Missing required MersadScript header (indicator/strategy/expert/tool)")
+
+    base_ms = 1733000000000
+    synthetic_bars: List[Dict[str, Any]] = []
+    px = 100.0
+    for i in range(45):
+        delta = math.sin(i * 0.45) * 2.2 + (0.18 if i % 3 else -0.15)
+        op = px
+        cl = max(10.0, px + delta)
+        hi = max(op, cl) + 0.8 + (i % 3) * 0.25
+        lo = min(op, cl) - 0.8 - (i % 2) * 0.25
+        synthetic_bars.append({
+            "timestamp": base_ms + i * 3600_000,
+            "open": round(op, 4),
+            "high": round(hi, 4),
+            "low": round(lo, 4),
+            "close": round(cl, 4),
+            "volume": 1000.0 + (i % 7) * 150.0,
+        })
+        px = cl
+
+    execute_mersadscript(cleaned, synthetic_bars, {}, timeout_ms=450)
+    return cleaned

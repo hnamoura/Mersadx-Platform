@@ -9,6 +9,7 @@ import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import { fetchMarketQuotes, fetchMarketQuoteSingle, fetchMarketFundamentals } from "@/lib/market-data";
 import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
 import { formatCompactUsd } from "@mersadx/shared";
@@ -190,13 +191,16 @@ export default function MarketClient({ symbol }: MarketClientProps) {
           >
             <ArrowRight className="w-4 h-4 rtl:rotate-0 ltr:rotate-180" />
           </button>
-          <div className="flex flex-col min-w-0">
-            <span className="font-bold text-text font-mono truncate">{decodedSymbol}</span>
-            <span className="text-xs text-muted truncate">
-              {delayed
-                ? tx("وكيل السوق · بيانات متأخرة", "Market Proxy · Delayed")
-                : tx("باينانس فيجن · مباشر 24س", "Binance Vision · 24h Live")}
-            </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AssetIcon symbol={decodedSymbol} size={26} />
+            <div className="flex flex-col min-w-0">
+              <span className="font-bold text-text font-mono truncate">{decodedSymbol}</span>
+              <span className="text-xs text-muted truncate">
+                {delayed
+                  ? tx("وكيل السوق · بيانات متأخرة", "Market Proxy · Delayed")
+                  : tx("باينانس فيجن · مباشر 24س", "Binance Vision · 24h Live")}
+              </span>
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
@@ -380,8 +384,11 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                         onClick={() => router.push(`/market/${c.symbol}`)}
                         className="p-2 rounded border border-border bg-surface text-start hover:border-accent transition-colors text-xs"
                       >
-                        <div className="font-mono font-semibold text-text">
-                          {c.symbol.replace(/USDT$/, "")}
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                          <AssetIcon symbol={c.symbol} size={18} />
+                          <span className="font-mono font-semibold text-text">
+                            {c.symbol.replace(/USDT$/, "")}
+                          </span>
                         </div>
                         {t && (
                           <div className={`text-[10px] font-mono ${t.priceChangePercent >= 0 ? "text-up" : "text-down"}`}>

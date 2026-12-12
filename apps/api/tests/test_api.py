@@ -2798,6 +2798,167 @@ async def test_groq_provider_falls_back_on_404_and_discovers_models(monkeypatch)
     assert seen_models == ["discovered-chat-model"]
 
 
+@pytest.mark.asyncio
+async def test_mersadscript_ai_strict_validator_and_one_shot_repair(auth_override, mock_llm):
+    import main
+    from script_runner import validate_mersadscript_strict
+
+    with pytest.raises(ValueError):
+        validate_mersadscript_strict("console.log('not mersadscript')")
+
+    # Attempt 1 produces invalid JS-style syntax; repair attempt returns runnable MersadScript
+    mock_llm.generate.side_effect = [
+        json.dumps({
+            "title": "Broken",
+            "language": "mersadscript",
+            "is_overlay": True,
+            "source_code": "function test() { return 1; }",
+            "explanation": "broken",
+        }),
+        json.dumps({
+            "title": "Repaired EMA",
+            "language": "mersadscript",
+            "is_overlay": True,
+            "source_code": 'indicator "Repaired EMA" overlay\ninput len = 14\nlet e = ema(close, len)\ndraw e name "EMA" color teal width 2',
+            "explanation": "Fixed cleanly",
+        }),
+    ]
+
+    with patch("main.get_llm_provider", return_value=mock_llm):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/generate-script",
+                json={"prompt": "14 EMA with teal line", "target_language": "mersadscript", "locale": "en"},
+                headers={"Authorization": "Bearer fake-token"},
+            )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["title"] == "Repaired EMA"
+    assert "draw e name" in data["source_code"]
+    assert mock_llm.generate.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_chart_analyze_elliott_school_logos_and_intro_symbols(auth_override, mock_llm, monkeypatch):
+    import main
+    import market
+    import crypto_providers
+
+    saved_bodies = []
+
+    class _MockSaveClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            class _R:
+                status_code = 200
+
+                def json(self):
+                    return [{"id": "test-user-123", "plan_tier": "free", "ai_daily_used": 0}]
+
+            return _R()
+
+        async def post(self, url, headers=None, json=None):
+            if url.endswith("/rpc/consume_ai_quota"):
+                class _RpcR:
+                    status_code = 200
+
+                    def json(self):
+                        return [{"allowed": True, "remaining": 9, "plan_tier": "free"}]
+
+                return _RpcR()
+            if url.endswith("/ai_analyses") and json:
+                saved_bodies.append(json)
+
+            class _R:
+                status_code = 201
+
+            return _R()
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_ANON_KEY", "anon-key")
+    monkeypatch.setattr(main.httpx, "AsyncClient", _MockSaveClient)
+
+    mock_llm.generate.return_value = json.dumps({
+        "bias": "bullish",
+        "confidence": 84,
+        "invalidation_price": 91000.0,
+        "zones": [
+            {
+                "type": "OB",
+                "label": "Wave 2 Demand",
+                "price_high": 94000,
+                "price_low": 92500,
+                "time_start": 1733000000000,
+                "time_end": 1733036000000,
+                "color": "#22c55e",
+            }
+        ],
+        "summary_ar": "موجة دافعة ثالثة قيد التشكل.",
+        "summary_en": "Wave 3 bullish impulse forming cleanly.",
+    })
+    bars = [
+        {"timestamp": 1733000000000 + i * 3600_000, "open": 92000 + i * 100, "high": 92500 + i * 100, "low": 91800 + i * 100, "close": 92300 + i * 100, "volume": 1000}
+        for i in range(12)
+    ]
+    with patch("main.get_llm_provider", return_value=mock_llm):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chart-analyze",
+                json={
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "school": "elliott",
+                    "locale": "en",
+                    "candles": bars,
+                    "structural_context": {"confidence": 84, "invalidationPrice": 91000.0},
+                },
+                headers={"Authorization": "Bearer fake-token"},
+            )
+    assert resp.status_code == 200
+    out = resp.json()
+    assert out["bias"] == "bullish"
+    assert out["invalidation_price"] == 91000.0
+    assert saved_bodies and saved_bodies[0]["zones_json"]["bias"] == "bullish"
+
+    # Expanded intro preview symbols include ETHUSDT, SOLUSDT, TOTAL
+    for s in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BTC.D", "TOTAL", "GC=F", "EURUSD=X"):
+        assert s in market.INTRO_PREVIEW_CHART_SYMBOLS
+
+    # Verify logoUrl propagation across CoinGecko and GeckoTerminal search helpers
+    class _LogoClient:
+        async def get(self, url, params=None):
+            class _R:
+                status_code = 200
+
+                def __init__(self, data):
+                    self._d = data
+
+                def json(self):
+                    return self._d
+
+            if "coingecko.com" in url:
+                return _R({"coins": [{"id": "sui", "symbol": "sui", "name": "Sui", "large": "https://coin-images.coingecko.com/coins/images/26375/large/sui_asset.jpeg"}]})
+            if "geckoterminal.com" in url:
+                return _R({
+                    "data": [{"attributes": {"address": "0xpool", "name": "DEGEN / WETH", "base_token_price_usd": "0.02"}, "relationships": {"network": {"data": {"id": "base"}}, "base_token": {"data": {"id": "base_0xdeg"}}}}],
+                    "included": [{"id": "base_0xdeg", "attributes": {"image_url": "https://cdn.example/degen.png"}}],
+                })
+            return _R({})
+
+    cg_rows = await crypto_providers._search_coingecko_and_paprika(_LogoClient(), "sui", 5)
+    assert cg_rows[0]["logoUrl"] == "https://coin-images.coingecko.com/coins/images/26375/large/sui_asset.jpeg"
+    gt_rows = await crypto_providers._search_geckoterminal(_LogoClient(), "degen", 5)
+    assert gt_rows[0]["logoUrl"] == "https://cdn.example/degen.png"
+
+
 
 
 

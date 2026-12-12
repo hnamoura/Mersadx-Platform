@@ -6,13 +6,13 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { fetchMarketSearch, type MarketSearchResult } from "@/lib/market-data";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import {
   ASSET_CLASSES,
   CRYPTO_INDEX_ASSETS,
   getCuratedAssets,
   formatAssetPrice,
   formatSignedPercent,
-  getAssetBadgeInfo,
   parseSymbolDescriptor,
   isWatchlistSectionEntry,
   type AssetClass,
@@ -35,6 +35,7 @@ interface DisplayRow {
   nameEn: string;
   nameAr: string;
   aliases?: string[];
+  logoUrl?: string | null;
   price?: number;
   pct?: number;
   exchange?: string;
@@ -271,6 +272,7 @@ export const SymbolSearchModal: React.FC = () => {
         displaySymbol: r.displaySymbol,
         nameEn: r.nameEn,
         nameAr: r.nameAr,
+        logoUrl: r.logoUrl ?? null,
         price: typeof r.price === "number" ? r.price : undefined,
         pct: typeof r.changePercent === "number" ? r.changePercent : undefined,
         exchange: r.exchange,
@@ -545,7 +547,6 @@ export const SymbolSearchModal: React.FC = () => {
               const t = tickerMap.get(a.symbol);
               const price = a.price ?? t?.price;
               const pct = a.pct ?? t?.pct;
-              const badge = getAssetBadgeInfo(a.symbol);
               return (
                 <div
                   key={a.symbol}
@@ -558,13 +559,7 @@ export const SymbolSearchModal: React.FC = () => {
                     className="flex-1 flex items-center justify-between text-start min-w-0"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className="w-6 h-6 rounded-full text-white text-[9px] font-bold flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: badge.bg }}
-                        aria-hidden="true"
-                      >
-                        {badge.label}
-                      </span>
+                      <AssetIcon symbol={a.symbol} logoUrl={a.logoUrl} size={24} />
                       <span className="flex flex-col min-w-0">
                         <span className="text-sm font-medium font-mono flex items-center gap-1.5">
                           {a.symbol}

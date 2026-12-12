@@ -2910,36 +2910,485 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         label?: string;
         type?: string;
         color?: string;
+        status?: string;
+        confidence?: number;
+        selected?: boolean;
       };
       const color = ext.color || "#7c3aed";
+      const isMitigated = ext.status === "mitigated";
+      const isSelected = Boolean(ext.selected);
       const x = Math.min(p1.x, p2.x);
       const y = Math.min(p1.y, p2.y);
       const width = Math.max(24, Math.abs(p2.x - p1.x));
       const height = Math.max(8, Math.abs(p2.y - p1.y));
+      const confTag = typeof ext.confidence === "number" ? ` · ${ext.confidence}%` : "";
+      const alphaHex = isSelected ? "3d" : isMitigated ? "12" : "24";
+
       return [
         {
           type: "rect",
           attrs: { x, y, width, height },
           styles: {
             style: "stroke_fill",
-            color: `${color}26`,
+            color: `${color}${alphaHex}`,
             borderColor: color,
-            borderSize: 1,
+            borderSize: isSelected ? 2 : 1,
+            borderStyle: isMitigated ? "dashed" : "solid",
+          },
+        },
+        {
+          type: "rect",
+          ignoreEvent: true,
+          attrs: { x, y, width: isSelected ? 4 : 3, height },
+          styles: {
+            style: "fill",
+            color,
           },
         },
         {
           type: "text",
+          ignoreEvent: true,
           attrs: {
-            x: x + 6,
+            x: x + 8,
             y: y + 4,
-            text: `${ext.type ? `[${ext.type}] ` : ""}${ext.label || "AI Zone"}`,
+            text: `${ext.type ? `[${ext.type}] ` : ""}${ext.label || "AI Zone"}${confTag}`,
+          },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            backgroundColor: `${color}${isMitigated ? "88" : "dd"}`,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 3,
+          },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiElliottWave",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, coordinates, overlay, xAxis, yAxis }) => {
+      if (!chart || !xAxis || !yAxis) return [];
+      const dataList = chart.getDataList?.() ?? [];
+      if (!dataList.length) return [];
+      const ext = (overlay.extendData || {}) as {
+        points?: Array<{ label: string; price: number; timestamp: number; kind: "high" | "low"; fibRatioLabel?: string }>;
+        projectedPoints?: Array<{ label: string; price: number; timestamp: number; kind: "high" | "low"; fibRatioLabel?: string }>;
+        direction?: "bullish" | "bearish";
+        degree?: string;
+        isAlternate?: boolean;
+        selected?: boolean;
+      };
+      const pts = ext.points ?? [];
+      if (pts.length < 2) return [];
+
+      const n = dataList.length;
+      const xLast = xAxis.convertToPixel(n - 1);
+      const xPrev = xAxis.convertToPixel(Math.max(0, n - 2));
+      const barPx = Math.max(4, Math.abs(xLast - xPrev));
+      const stepMs = n > 1 ? Math.max(60_000, dataList[n - 1].timestamp - dataList[Math.max(0, n - 2)].timestamp) : 3_600_000;
+      const lastTs = dataList[n - 1].timestamp;
+
+      const toPixelPt = (p: { timestamp: number; price: number }) => {
+        let idx = -1;
+        if (p.timestamp <= lastTs) {
+          for (let i = 0; i < n; i++) {
+            if (dataList[i].timestamp >= p.timestamp) {
+              idx = i;
+              break;
+            }
+          }
+          if (idx < 0) idx = 0;
+          return { x: xAxis.convertToPixel(idx), y: yAxis.convertToPixel(p.price) };
+        }
+        const barsAhead = (p.timestamp - lastTs) / stepMs;
+        return { x: xLast + barsAhead * barPx, y: yAxis.convertToPixel(p.price) };
+      };
+
+      const baseColor = ext.isAlternate
+        ? "#f59e0b"
+        : ext.direction === "bearish"
+          ? "#f43f5e"
+          : "#8b5cf6";
+      const lineSize = ext.selected ? 2.8 : ext.isAlternate ? 1.5 : 2.2;
+      const waveCoords = pts.map(toPixelPt);
+      const figures: any[] = [
+        {
+          type: "line",
+          attrs: { coordinates: waveCoords },
+          styles: {
+            color: baseColor,
+            size: lineSize,
+            style: ext.isAlternate ? "dashed" : "solid",
+            dashedValue: [5, 4],
+          },
+        },
+      ];
+
+      // Projected dashed continuation leg(s)
+      const proj = ext.projectedPoints ?? [];
+      if (proj.length > 0 && waveCoords.length > 0) {
+        const projCoords = [waveCoords[waveCoords.length - 1], ...proj.map(toPixelPt)];
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: projCoords },
+          styles: {
+            color: baseColor,
+            size: 1.6,
+            style: "dashed",
+            dashedValue: [4, 4],
+          },
+        });
+        proj.forEach((pp, pIdx) => {
+          const pc = projCoords[pIdx + 1];
+          const isHigh = pp.kind === "high";
+          figures.push({
+            type: "circle",
+            ignoreEvent: true,
+            attrs: { x: pc.x, y: pc.y, r: 3.5 },
+            styles: { style: "stroke", color: baseColor, borderSize: 1.5 },
+          });
+          figures.push({
+            type: "text",
+            ignoreEvent: true,
+            attrs: {
+              x: pc.x,
+              y: isHigh ? pc.y - 16 : pc.y + 8,
+              text: `${pp.label}${pp.fibRatioLabel ? ` ${pp.fibRatioLabel}` : ""}`,
+              align: "center",
+            },
+            styles: {
+              style: "fill",
+              color: "#ffffff",
+              size: 9,
+              backgroundColor: `${baseColor}aa`,
+              paddingLeft: 4,
+              paddingRight: 4,
+              paddingTop: 1,
+              paddingBottom: 1,
+              borderRadius: 3,
+            },
+          });
+        });
+      }
+
+      // Confirmed wave vertex tags + midpoint Fib ratio pills
+      pts.forEach((pt, idx) => {
+        const c = waveCoords[idx];
+        const isHigh = pt.kind === "high";
+        const tag = ext.degree === "Primary" ? `((${pt.label}))` : ext.degree === "Minor" ? pt.label : `(${pt.label})`;
+        figures.push({
+          type: "circle",
+          attrs: { x: c.x, y: c.y, r: 4 },
+          styles: { style: "fill", color: baseColor },
+        });
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: c.x,
+            y: isHigh ? c.y - 16 : c.y + 8,
+            text: tag,
+            align: "center",
+          },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            backgroundColor: baseColor,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 1,
+            paddingBottom: 1,
+            borderRadius: 4,
+          },
+        });
+        if (pt.fibRatioLabel && idx > 0) {
+          const prevC = waveCoords[idx - 1];
+          figures.push({
+            type: "text",
+            ignoreEvent: true,
+            attrs: {
+              x: (prevC.x + c.x) / 2,
+              y: (prevC.y + c.y) / 2 - 8,
+              text: pt.fibRatioLabel,
+              align: "center",
+            },
+            styles: {
+              style: "fill",
+              color: baseColor,
+              size: 9,
+              backgroundColor: "rgba(15, 17, 23, 0.78)",
+              paddingLeft: 3,
+              paddingRight: 3,
+              borderRadius: 2,
+            },
+          });
+        }
+      });
+
+      return figures.length > 0 ? figures : (coordinates.length ? [] : []);
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiInvalidationLine",
+    totalStep: 2,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const y = coordinates[0].y;
+      const val = Number(overlay.points?.[0]?.value ?? 0);
+      return [
+        {
+          type: "line",
+          attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] },
+          styles: { style: "dashed", color: "#ef4444", size: 1.4, dashedValue: [6, 4] },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: Math.max(8, bounding.width - 10),
+            y: y - 10,
+            text: `INVALIDATION ${val.toFixed(val >= 100 ? 2 : 4)}`,
+            align: "right",
+            baseline: "middle",
+          },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 9,
+            backgroundColor: "#dc2626",
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 3,
+          },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiStructureBreak",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const [p1, p2] = coordinates;
+      const ext = (overlay.extendData || {}) as {
+        kind?: "BOS" | "CHoCH";
+        direction?: "bullish" | "bearish";
+        swingTag?: string;
+      };
+      const bull = ext.direction !== "bearish";
+      const color = bull ? "#22c55e" : "#ef4444";
+      const midX = (p1.x + p2.x) / 2;
+      const figures: any[] = [
+        {
+          type: "line",
+          attrs: { coordinates: [{ x: p1.x, y: p1.y }, { x: p2.x, y: p1.y }] },
+          styles: { color, size: 1.3, style: "dashed", dashedValue: [4, 3] },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: midX,
+            y: bull ? p1.y - 11 : p1.y + 4,
+            text: ext.kind || "BOS",
+            align: "center",
+          },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 9,
+            backgroundColor: color,
+            paddingLeft: 4,
+            paddingRight: 4,
+            paddingTop: 1,
+            paddingBottom: 1,
+            borderRadius: 3,
+          },
+        },
+      ];
+      if (ext.swingTag) {
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: p1.x,
+            y: bull ? p1.y + 8 : p1.y - 12,
+            text: ext.swingTag,
+            align: "center",
           },
           styles: {
             style: "fill",
             color,
-            size: 11,
+            size: 9,
             backgroundColor: "transparent",
           },
+        });
+      }
+      return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiFibLevels",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, coordinates, overlay, xAxis, yAxis }) => {
+      if (!chart || !xAxis || !yAxis || coordinates.length < 2) return [];
+      const ext = (overlay.extendData || {}) as {
+        levels?: Array<{ ratio: number; label: string; price: number; isGolden?: boolean }>;
+      };
+      const levels = ext.levels ?? [];
+      if (!levels.length) return [];
+      const x1 = Math.min(coordinates[0].x, coordinates[1].x);
+      const x2 = Math.max(coordinates[0].x, coordinates[1].x, x1 + 80);
+      const figures: any[] = [];
+      const l618 = levels.find((l) => l.ratio === 0.618);
+      const l786 = levels.find((l) => l.ratio === 0.786);
+      if (l618 && l786) {
+        const yA = yAxis.convertToPixel(l618.price);
+        const yB = yAxis.convertToPixel(l786.price);
+        figures.push({
+          type: "rect",
+          ignoreEvent: true,
+          attrs: {
+            x: x1,
+            y: Math.min(yA, yB),
+            width: x2 - x1,
+            height: Math.max(4, Math.abs(yB - yA)),
+          },
+          styles: {
+            style: "fill",
+            color: "rgba(168, 85, 247, 0.10)",
+          },
+        });
+      }
+      for (const lv of levels) {
+        const y = yAxis.convertToPixel(lv.price);
+        const color = lv.isGolden ? "#a855f7" : "#94a3b8";
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x: x1, y }, { x: x2, y }] },
+          styles: {
+            color: lv.isGolden ? "#a855f7" : "rgba(148,163,184,0.45)",
+            size: lv.isGolden ? 1.4 : 1,
+            style: "dashed",
+            dashedValue: [4, 4],
+          },
+        });
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: x2 - 4,
+            y: y - 9,
+            text: `${lv.label} (${lv.price.toFixed(lv.price >= 100 ? 2 : 4)})`,
+            align: "right",
+          },
+          styles: {
+            style: "fill",
+            color,
+            size: 9,
+            backgroundColor: "transparent",
+          },
+        });
+      }
+      return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiTradeSetup",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, overlay, yAxis }) => {
+      if (coordinates.length < 2 || !yAxis) return [];
+      const ext = (overlay.extendData || {}) as {
+        direction: "long" | "short";
+        entry: number;
+        stopLoss: number;
+        tp1: number;
+        tp2: number;
+        riskReward: number;
+      };
+      const x1 = Math.min(coordinates[0].x, coordinates[1].x);
+      const x2 = Math.max(coordinates[0].x, coordinates[1].x, x1 + 96);
+      const w = x2 - x1;
+      const yE = yAxis.convertToPixel(ext.entry);
+      const ySL = yAxis.convertToPixel(ext.stopLoss);
+      const yTP1 = yAxis.convertToPixel(ext.tp1);
+      const yTP2 = yAxis.convertToPixel(ext.tp2);
+      const fmtP = (p: number) => p.toFixed(p >= 100 ? 2 : 4);
+
+      return [
+        // Reward area (Entry -> TP2)
+        {
+          type: "rect",
+          attrs: { x: x1, y: Math.min(yE, yTP2), width: w, height: Math.max(6, Math.abs(yTP2 - yE)) },
+          styles: { style: "stroke_fill", color: "rgba(34, 197, 94, 0.14)", borderColor: "#22c55e", borderSize: 1 },
+        },
+        // Risk area (Entry -> SL)
+        {
+          type: "rect",
+          attrs: { x: x1, y: Math.min(yE, ySL), width: w, height: Math.max(6, Math.abs(ySL - yE)) },
+          styles: { style: "stroke_fill", color: "rgba(239, 68, 68, 0.14)", borderColor: "#ef4444", borderSize: 1 },
+        },
+        // Entry line
+        {
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x: x1, y: yE }, { x: x2, y: yE }] },
+          styles: { color: "#06b6d4", size: 1.8 },
+        },
+        // TP1 inner guide
+        {
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x: x1, y: yTP1 }, { x: x2, y: yTP1 }] },
+          styles: { color: "#22c55e", size: 1, style: "dashed", dashedValue: [4, 3] },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: x1 + 6, y: yE - 10, text: `ENTRY ${fmtP(ext.entry)} · R:R 1:${ext.riskReward}` },
+          styles: { style: "fill", color: "#ffffff", size: 9, backgroundColor: "#0891b2", paddingLeft: 5, paddingRight: 5, paddingTop: 1, paddingBottom: 1, borderRadius: 3 },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: x1 + 6, y: yTP2 - 10, text: `TP2 ${fmtP(ext.tp2)}` },
+          styles: { style: "fill", color: "#22c55e", size: 9, backgroundColor: "transparent" },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: x1 + 6, y: ySL + 4, text: `SL ${fmtP(ext.stopLoss)}` },
+          styles: { style: "fill", color: "#ef4444", size: 9, backgroundColor: "transparent" },
         },
       ];
     },
@@ -3184,11 +3633,14 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         },
       ];
       coordinates.forEach((c, idx) => {
-        const n = `${idx + 1}`;
+        const n = `${idx}`;
         const tag = isSuper ? `[((${n}))]` : isMicro ? `${n}` : `(${n})`;
+        const prevY = idx > 0 ? coordinates[idx - 1].y : coordinates[idx + 1]?.y ?? c.y;
+        const nextY = idx + 1 < coordinates.length ? coordinates[idx + 1].y : c.y;
+        const isPeak = c.y <= prevY && c.y <= nextY;
         figures.push({
           type: "text",
-          attrs: { x: c.x - 4, y: c.y - 12, text: tag },
+          attrs: { x: c.x, y: isPeak ? c.y - 16 : c.y + 8, text: tag, align: "center" },
           styles: { style: "fill", color, size: isSuper ? 12 : 11, backgroundColor: "transparent" },
         });
       });
@@ -3231,14 +3683,17 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const degree = extObj.degree || "";
       const isMicro = degree.includes("Micro") || degree.includes("Minuette") || degree.includes("Subminuette") || degree.includes("Miniscule");
       const isSuper = degree.includes("Grand") || degree.includes("Super") || degree.includes("Millennium");
-      const rawLabels = ["A", "B", "C"];
+      const rawLabels = ["0", "A", "B", "C"];
       const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size, style, dashedValue: [6, 4] } }];
       coordinates.forEach((c, idx) => {
-        const sym = rawLabels[idx] ?? `${idx + 1}`;
+        const sym = rawLabels[idx] ?? `${idx}`;
         const tag = isSuper ? `[((${sym}))]` : isMicro ? sym.toLowerCase() : `(${sym})`;
+        const prevY = idx > 0 ? coordinates[idx - 1].y : coordinates[idx + 1]?.y ?? c.y;
+        const nextY = idx + 1 < coordinates.length ? coordinates[idx + 1].y : c.y;
+        const isPeak = c.y <= prevY && c.y <= nextY;
         figures.push({
           type: "text",
-          attrs: { x: c.x - 6, y: c.y - 12, text: tag },
+          attrs: { x: c.x, y: isPeak ? c.y - 16 : c.y + 8, text: tag, align: "center" },
           styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
         });
       });
@@ -3271,14 +3726,17 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const degree = extObj.degree || "";
       const isMicro = degree.includes("Micro") || degree.includes("Minuette") || degree.includes("Subminuette") || degree.includes("Miniscule");
       const isSuper = degree.includes("Grand") || degree.includes("Super") || degree.includes("Millennium");
-      const rawLabels = ["W", "X", "Y", "Z"];
+      const rawLabels = ["0", "W", "X", "Y", "Z"];
       const figures: any[] = [{ type: "line", attrs: { coordinates }, styles: { color, size, style, dashedValue: [6, 4] } }];
       coordinates.forEach((c, idx) => {
         const sym = rawLabels[idx] ?? "";
         const tag = sym ? (isSuper ? `[((${sym}))]` : isMicro ? sym.toLowerCase() : `(${sym})`) : "";
+        const prevY = idx > 0 ? coordinates[idx - 1].y : coordinates[idx + 1]?.y ?? c.y;
+        const nextY = idx + 1 < coordinates.length ? coordinates[idx + 1].y : c.y;
+        const isPeak = c.y <= prevY && c.y <= nextY;
         figures.push({
           type: "text",
-          attrs: { x: c.x - 6, y: c.y - 12, text: tag },
+          attrs: { x: c.x, y: isPeak ? c.y - 16 : c.y + 8, text: tag, align: "center" },
           styles: { style: "fill", color, size: 11, backgroundColor: "transparent" },
         });
       });

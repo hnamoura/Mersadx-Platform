@@ -10,7 +10,7 @@ export type TokenType =
   | "AND" | "OR" | "NOT" | "TRUE" | "FALSE" | "NONE"
   | "CROSSUP" | "CROSSDOWN"
   | "IDENT" | "NUMBER" | "STRING"
-  | "EQ" | "COLONEQ" | "PLUS" | "MINUS" | "STAR" | "SLASH" | "MOD" | "CARET"
+  | "EQ" | "COLONEQ" | "PLUSEQ" | "MINUSEQ" | "STAREQ" | "SLASHEQ" | "PLUS" | "MINUS" | "STAR" | "SLASH" | "MOD" | "CARET"
   | "GT" | "LT" | "GTE" | "LTE" | "EQEQ" | "NOTEQ"
   | "LPAREN" | "RPAREN" | "LBRACKET" | "RBRACKET" | "COMMA" | "RANGE" | "QMARK" | "COLON"
   | "NL" | "EOF";
@@ -79,6 +79,7 @@ const KEYWORDS: Record<string, TokenType> = {
   false: "FALSE",
   no: "FALSE",
   none: "NONE",
+  null: "NONE",
   // Arabic bilingual keywords
   "مؤشر": "INDICATOR",
   "استراتيجية": "STRATEGY",
@@ -184,6 +185,12 @@ const OPERATORS: Record<string, TokenType> = {
   "==": "EQEQ",
   "!=": "NOTEQ",
   ":=": "COLONEQ",
+  "+=": "PLUSEQ",
+  "-=": "MINUSEQ",
+  "*=": "STAREQ",
+  "/=": "SLASHEQ",
+  "&&": "AND",
+  "||": "OR",
   ">=": "GTE",
   "<=": "LTE",
   ">": "GT",
@@ -203,7 +210,7 @@ const OPERATORS: Record<string, TokenType> = {
 const LINE_CONTINUATION_TOKENS = new Set<TokenType>([
   "PLUS", "MINUS", "STAR", "SLASH", "MOD", "CARET",
   "LT", "GT", "LTE", "GTE", "EQEQ", "NOTEQ",
-  "EQ", "COLONEQ", "COMMA", "LPAREN", "QMARK", "COLON",
+  "EQ", "COLONEQ", "PLUSEQ", "MINUSEQ", "STAREQ", "SLASHEQ", "COMMA", "LPAREN", "QMARK", "COLON",
   "AND", "OR", "NOT",
 ]);
 
@@ -241,14 +248,7 @@ export class Lexer {
     return Boolean(m);
   }
 
-  private isAtLineStart(): boolean {
-    const prevNl = this.input.lastIndexOf("\n", this.pos - 1);
-    const segment = this.input.slice(prevNl + 1, this.pos);
-    return /^[ \t\r\u200f\u200e]*$/.test(segment);
-  }
-
   private shouldLexHexColor(tokens: Token[]): boolean {
-    if (this.isAtLineStart()) return false;
     const prev = tokens[tokens.length - 1];
     if (!prev || prev.type === "NL") return false;
     return HEX_COLOR_PREV_TOKENS.has(prev.type) && this.isHexColorLiteral();
@@ -421,6 +421,12 @@ export class Lexer {
         parenDepth = Math.max(0, parenDepth - 1);
         this.next();
         tokens.push({ type: "RBRACKET", value: "]", line: startLine, col: startCol });
+      } else if (ch === ";") {
+        this.next();
+        const last = tokens[tokens.length - 1];
+        if (last && last.type !== "NL") {
+          tokens.push({ type: "NL", value: ";", line: startLine, col: startCol });
+        }
       } else if (ch === ",") {
         this.next();
         tokens.push({ type: "COMMA", value: ",", line: startLine, col: startCol });

@@ -40,7 +40,7 @@ router = APIRouter(prefix="/api/v1/market", tags=["market"])
 
 _YAHOO_SYM_RE = re.compile(r"^[A-Za-z0-9.^=_-]{1,32}$")
 INTRO_PREVIEW_STRIP_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "GC=F", "EURUSD=X", "BTC.D", "TOTAL")
-INTRO_PREVIEW_CHART_SYMBOLS = ("BTCUSDT", "BTC.D", "GC=F", "EURUSD=X")
+INTRO_PREVIEW_CHART_SYMBOLS = ("BTCUSDT", "ETHUSDT", "SOLUSDT", "BTC.D", "TOTAL", "GC=F", "EURUSD=X")
 
 
 def _validate_yahoo_symbol(sym: str) -> str:

@@ -79,18 +79,29 @@ export const Sparkline: React.FC<{ symbol: string }> = ({ symbol }) => {
 
   const last = points[points.length - 1];
   const first = points[0];
-  const direction = last >= first ? "text-up" : "text-down";
+  const isUp = last >= first;
+  const direction = isUp ? "text-up" : "text-down";
   const pct = first !== 0 ? ((last - first) / first) * 100 : 0;
+  const gradId = `spk-${symbol.replace(/[^a-zA-Z0-9]/g, "")}`;
+  const areaPath = `${path} L${width},${height} L0,${height} Z`;
 
   return (
-    <div ref={hostRef} className="flex items-center gap-1">
-      <svg width={width} height={height} className="text-muted" style={{ display: "block" }}>
+    <div ref={hostRef} className="flex items-center gap-1.5">
+      <svg width={width} height={height} className={direction} style={{ display: "block" }}>
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="currentColor" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d={areaPath} fill={`url(#${gradId})`} />
         <path
           d={path}
           fill="none"
           stroke="currentColor"
-          strokeWidth={1}
-          className="opacity-60"
+          strokeWidth={1.35}
+          strokeLinecap="round"
+          strokeLinejoin="round"
         />
       </svg>
       <span dir="ltr" className={`text-[10px] font-mono ${direction}`}>

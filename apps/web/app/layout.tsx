@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Cairo, Inter, JetBrains_Mono } from "next/font/google";
+import { IBM_Plex_Sans_Arabic, Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { QueryProviders } from "@/lib/providers";
 import { ToastProvider } from "@/lib/toast";
@@ -10,7 +10,11 @@ import { SiteConfigProvider } from "@/lib/site-config";
 import { AuthGate } from "@/components/auth/AuthGate";
 import { ServiceWorkerRegistration } from "@/lib/sw-registration";
 
-const cairo = Cairo({ subsets: ["arabic", "latin"], variable: "--font-cairo" });
+const arabicFont = IBM_Plex_Sans_Arabic({
+  subsets: ["arabic"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-arabic",
+});
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
@@ -43,7 +47,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       dir="rtl"
       data-theme="dark"
       suppressHydrationWarning
-      className={`${cairo.variable} ${inter.variable} ${jetbrainsMono.variable} font-sans antialiased`}
+      className={`${inter.variable} ${arabicFont.variable} ${jetbrainsMono.variable} font-sans antialiased`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_LOCALE_INIT_SCRIPT }} />

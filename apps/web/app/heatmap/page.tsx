@@ -10,6 +10,7 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import {
   ASSET_CLASSES,
   formatAssetPrice,
@@ -367,7 +368,8 @@ export default function HeatmapPage() {
         className="absolute border rounded-[4px] overflow-hidden flex flex-col items-center justify-center text-center transition-transform duration-150 hover:z-20 hover:brightness-110 hover:ring-1 hover:ring-white/60 cursor-pointer p-1"
       >
         {showDetailed && (
-          <div className="flex flex-col items-center justify-center max-w-full leading-tight">
+          <div className="flex flex-col items-center justify-center max-w-full leading-tight gap-0.5">
+            {h >= 82 && w >= 110 && <AssetIcon symbol={item.symbol} size={20} />}
             <span
               className="font-bold tracking-tight truncate max-w-full"
               style={{ fontSize: Math.min(20, Math.max(11, Math.floor(Math.min(w / 5, h / 3.8)))) }}
@@ -408,7 +410,7 @@ export default function HeatmapPage() {
   };
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-surface text-text selection:bg-accent/30">
+    <div className="flex h-dvh flex-col overflow-hidden bg-bg/95 text-text selection:bg-accent/30">
       <MarketingNav activePath="/heatmap" />
 
       {/* Control Strip */}

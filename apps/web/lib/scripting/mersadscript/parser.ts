@@ -318,22 +318,46 @@ export class Parser {
     throw new Error(`${message} at line ${tok.line}, col ${tok.col}`);
   }
 
+  private consumeFieldName(message: string): string {
+    const tok = this.peek();
+    if (
+      tok.type !== "EOF" &&
+      tok.type !== "NL" &&
+      tok.type !== "STRING" &&
+      tok.type !== "NUMBER" &&
+      typeof tok.value === "string" &&
+      /^[\p{L}_][\p{L}\p{N}_]*$/u.test(tok.value)
+    ) {
+      return String(this.advance().value);
+    }
+    throw new Error(`${message} at line ${tok.line}, col ${tok.col} (got ${tok.type})`);
+  }
+
   parse(): IndicatorDef {
     this.skipNl();
     let kind: "indicator" | "strategy" | "expert" | "tool" = "indicator";
+    let title = "Custom Indicator";
+    let overlay = false;
     if (this.match("STRATEGY")) {
       kind = "strategy";
+      if (this.check("STRING")) title = this.advance().value as string;
+      overlay = true;
     } else if (this.match("EXPERT")) {
       kind = "expert";
+      if (this.check("STRING")) title = this.advance().value as string;
+      overlay = true;
     } else if (this.match("TOOL")) {
       kind = "tool";
+      if (this.check("STRING")) title = this.advance().value as string;
+      overlay = true;
+    } else if (this.match("INDICATOR")) {
+      kind = "indicator";
+      if (this.check("STRING")) title = this.advance().value as string;
+      overlay = false;
     } else {
-      this.consume("INDICATOR", "Expected 'indicator', 'strategy', 'expert', or 'tool' keyword");
+      overlay = true;
     }
-    this.consume("STRING", "Expected title string");
-    const title = this.previous().value as string;
 
-    let overlay = kind !== "indicator";
     if (this.match("OVERLAY")) {
       overlay = true;
     } else if (this.match("PANE")) {
@@ -350,7 +374,7 @@ export class Parser {
       if (this.match("INPUT")) {
         this.parsedInputs.push(this.parseInput());
       } else if (this.match("OPTION")) {
-        const name = String(this.consume("IDENT", "Expected option name after 'option'").value);
+        const name = this.consumeFieldName("Expected option name after 'option'");
         this.match("EQ");
         if (this.check("NL") || this.check("EOF")) {
           options[name] = true;
@@ -360,7 +384,7 @@ export class Parser {
           options[name] = this.readStaticLiteral();
         }
       } else if (this.match("INFO")) {
-        const field = String(this.consume("IDENT", "Expected info field name").value);
+        const field = this.consumeFieldName("Expected info field name");
         const val = String(this.consume("STRING", "Expected info string value").value);
         info[field] = val;
       } else {
@@ -414,6 +438,19 @@ export class Parser {
         const name = this.advance().value as string;
         this.advance();
         return { kind: "let", name, names: [name], value: this.parseExpression(), isReassign: true };
+      }
+      if (nxt && (nxt.type === "PLUSEQ" || nxt.type === "MINUSEQ" || nxt.type === "STAREQ" || nxt.type === "SLASHEQ")) {
+        const name = this.advance().value as string;
+        const opTok = this.advance().type;
+        const rhs = this.parseExpression();
+        const op = opTok === "PLUSEQ" ? "+" : opTok === "MINUSEQ" ? "-" : opTok === "STAREQ" ? "*" : "/";
+        return {
+          kind: "let",
+          name,
+          names: [name],
+          value: { kind: "binary", op, left: { kind: "ident", name }, right: rhs },
+          isReassign: true,
+        };
       }
       if (nxt && nxt.type === "LPAREN") {
         const call = this.parseExpression();
@@ -496,9 +533,18 @@ export class Parser {
     let pointPrice: number | undefined;
     let textChoiceDefault: string | undefined;
 
-    // 1) Color input syntax: `input color "Color" = sky` / `let col = input color "Color" = sky` / `input col color "Color" = sky`
-    const isLeadingColor = this.match("COLOR");
+    // 1) Color or typed input syntax: `input color "Color" = sky` / `input bool show = true` / `let col = input color "Color" = sky`
+    let isLeadingColor = this.match("COLOR");
     let colorAfterKey = false;
+    const TYPED_PREFIXES = new Set(["bool", "boolean", "int", "integer", "float", "number", "num", "string", "str", "text", "symbol", "time", "point"]);
+    if (!isLeadingColor && !explicitKey && this.check("IDENT")) {
+      const firstWord = String(this.peek().value).toLowerCase();
+      const nxt = this.tokens[this.pos + 1];
+      const nxt2 = this.tokens[this.pos + 2];
+      if (TYPED_PREFIXES.has(firstWord) && nxt && nxt.type === "IDENT" && (nxt2?.type === "EQ" || nxt2?.type === "STRING" || nxt2?.type === "NL")) {
+        this.advance(); // consume optional type hint word (`bool`, `int`, `float`, `symbol`, etc.)
+      }
+    }
     if (!isLeadingColor && !explicitKey && this.check("IDENT")) {
       const nxt = this.tokens[this.pos + 1];
       const nxt2 = this.tokens[this.pos + 2];
@@ -511,10 +557,11 @@ export class Parser {
       ) {
         key = String(this.advance().value);
         colorAfterKey = this.match("COLOR");
+        if (colorAfterKey) this.match("EQ");
       }
     }
 
-    if (isLeadingColor && !explicitKey && this.check("IDENT") && this.tokens[this.pos + 1]?.type === "EQ") {
+    if (isLeadingColor && !explicitKey && this.check("IDENT") && (this.tokens[this.pos + 1]?.type === "EQ" || this.tokens[this.pos + 1]?.type === "STRING")) {
       key = String(this.advance().value);
     }
 
@@ -735,18 +782,28 @@ export class Parser {
     let style: "solid" | "dashed" | "histogram" | undefined;
     let drawStyle: "line" | "columns" | "dots" | "area" | "steps" = "line";
 
-    while (this.check("NAME") || this.check("COLOR") || this.check("WIDTH") || this.check("STYLE") || this.check("AS")) {
+    while (
+      this.check("NAME") ||
+      this.check("COLOR") ||
+      this.check("WIDTH") ||
+      this.check("STYLE") ||
+      this.check("AS") ||
+      (this.check("STRING") && name === "Plot")
+    ) {
       if (this.match("NAME")) {
         name = String(this.consume("STRING", "Expected draw name string").value);
+      } else if (this.check("STRING") && name === "Plot") {
+        name = String(this.advance().value);
       } else if (this.match("COLOR")) {
         colorExpr = this.parseExpression();
       } else if (this.match("WIDTH")) {
         width = this.consume("NUMBER", "Expected width number").value as number;
       } else if (this.match("STYLE")) {
         const s = this.advance();
-        if (s.type === "SOLID") style = "solid";
-        else if (s.type === "DASHED") style = "dashed";
-        else if (s.type === "HISTOGRAM") {
+        const sLow = String(s.value).toLowerCase();
+        if (s.type === "SOLID" || sLow === "solid") style = "solid";
+        else if (s.type === "DASHED" || sLow === "dashed" || sLow === "dotted") style = "dashed";
+        else if (s.type === "HISTOGRAM" || sLow === "histogram") {
           style = "histogram";
           drawStyle = "columns";
         } else {
@@ -769,10 +826,17 @@ export class Parser {
     let name: string | undefined;
     let colorExpr: Expr | undefined;
     let dashed = false;
-    while (this.check("NAME") || this.check("COLOR") || this.check("DASHED")) {
+    while (this.check("NAME") || this.check("COLOR") || this.check("DASHED") || this.check("SOLID") || this.check("STYLE")) {
       if (this.match("NAME")) name = String(this.consume("STRING", "Expected level name string").value);
       else if (this.match("COLOR")) colorExpr = this.parseExpression();
       else if (this.match("DASHED")) dashed = true;
+      else if (this.match("SOLID")) dashed = false;
+      else if (this.match("STYLE")) {
+        const stTok = this.advance();
+        const low = String(stTok.value).toLowerCase();
+        if (stTok.type === "DASHED" || low === "dashed" || low === "dotted") dashed = true;
+        else if (stTok.type === "SOLID" || low === "solid") dashed = false;
+      }
     }
     return { kind: "level", expr, name, colorExpr, dashed };
   }
@@ -803,13 +867,19 @@ export class Parser {
   }
 
   private parseAlert(): AlertStmt {
+    const hasParen = this.match("LPAREN");
     const tmplTok = this.consume("STRING", "Expected alert template string");
+    if (hasParen) {
+      this.consume("RPAREN", "Expected ')' after alert template string");
+    }
     return { kind: "alert", template: tmplTok.value as string };
   }
 
   private parseIf(): IfStmt {
     const condition = this.parseExpression();
-    this.consume("THEN", "Expected 'then' after if condition");
+    if (!this.match("THEN") && !this.check("NL")) {
+      this.error("Expected 'then' after if condition");
+    }
 
     // Inline single-line form (`if cond then stmt` OR `if cond then stmt end`)
     if (!this.check("NL")) {
@@ -837,6 +907,10 @@ export class Parser {
         return { kind: "if", condition, body: inlineBody, elseBody };
       }
       if (this.match("ELSE")) {
+        if (this.match("IF")) {
+          elseBody = [this.parseIf()];
+          return { kind: "if", condition, body: inlineBody, elseBody };
+        }
         elseBody = [];
         this.skipNl();
         while (!this.check("EOF") && !this.check("END")) {
@@ -860,6 +934,10 @@ export class Parser {
       return { kind: "if", condition, body, elseBody };
     }
     if (this.match("ELSE")) {
+      if (this.match("IF")) {
+        elseBody = [this.parseIf()];
+        return { kind: "if", condition, body, elseBody };
+      }
       elseBody = [];
       this.skipNl();
       while (!this.check("EOF") && !this.check("END")) {
@@ -953,6 +1031,12 @@ export class Parser {
         names.push(this.consume("IDENT", "Expected variable name inside tuple").value as string);
       }
       this.consume("RPAREN", "Expected ')' after tuple variables");
+    } else if (this.match("LBRACKET")) {
+      names.push(this.consume("IDENT", "Expected variable name inside tuple").value as string);
+      while (this.match("COMMA")) {
+        names.push(this.consume("IDENT", "Expected variable name inside tuple").value as string);
+      }
+      this.consume("RBRACKET", "Expected ']' after tuple variables");
     } else {
       names.push(this.consume("IDENT", "Expected variable name after 'let'").value as string);
     }
@@ -1111,6 +1195,16 @@ export class Parser {
       const expr = this.parseExpression();
       this.consume("RPAREN", "Expected ')' after expression");
       return expr;
+    }
+    if (this.match("LBRACKET")) {
+      const items: Expr[] = [];
+      if (!this.check("RBRACKET")) {
+        do {
+          items.push(this.parseExpression());
+        } while (this.match("COMMA"));
+      }
+      this.consume("RBRACKET", "Expected ']' after list elements");
+      return { kind: "call", callee: "list", args: items, callId: this.callSeq++ };
     }
     if (this.match("IDENT")) {
       const name = this.previous().value as string;

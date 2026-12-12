@@ -1,0 +1,131 @@
+export type AISchool =
+  | "elliott"
+  | "smc"
+  | "ict"
+  | "fibonacci"
+  | "sr"
+  | "confluence"
+  | "general";
+
+export type AIZoneType = "OB" | "FVG" | "OTE" | "SR" | "SUPPLY" | "DEMAND" | "LIQ";
+
+export interface AIZone {
+  id?: string;
+  type: AIZoneType | string;
+  label: string;
+  price_high: number;
+  price_low: number;
+  time_start: number;
+  time_end: number;
+  color: string;
+  status?: "fresh" | "mitigated";
+  confidence?: number;
+  rationale?: string;
+  visible?: boolean;
+}
+
+export interface AIWavePoint {
+  label: "0" | "1" | "2" | "3" | "4" | "5" | "A" | "B" | "C" | string;
+  price: number;
+  timestamp: number;
+  barIndex: number;
+  kind: "high" | "low";
+  projected?: boolean;
+  fibRatioLabel?: string;
+}
+
+export interface AICardinalCheck {
+  id: string;
+  labelEn: string;
+  labelAr: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface AIElliottCount {
+  id: string;
+  pattern: "impulse" | "zigzag" | "flat" | "forming_impulse";
+  direction: "bullish" | "bearish";
+  degree: "Primary" | "Intermediate" | "Minor";
+  activeWave: string;
+  confidence: number;
+  invalidationPrice: number;
+  targetZone: { low: number; high: number; label: string };
+  points: AIWavePoint[];
+  projectedPoints: AIWavePoint[];
+  cardinalRules: AICardinalCheck[];
+  guidelines: string[];
+  summaryEn: string;
+  summaryAr: string;
+}
+
+export interface AIStructureBreak {
+  id: string;
+  kind: "BOS" | "CHoCH";
+  direction: "bullish" | "bearish";
+  price: number;
+  fromTime: number;
+  toTime: number;
+  swingTag?: "HH" | "HL" | "LH" | "LL";
+}
+
+export interface AIFibLevel {
+  ratio: number;
+  label: string;
+  price: number;
+  isGolden?: boolean;
+  fromTime: number;
+  toTime: number;
+}
+
+export interface AITradeSetup {
+  id: string;
+  direction: "long" | "short";
+  entry: number;
+  stopLoss: number;
+  tp1: number;
+  tp2: number;
+  riskReward: number;
+  timeStart: number;
+  timeEnd: number;
+  rationaleEn: string;
+  rationaleAr: string;
+}
+
+export interface AILayerVisibility {
+  waves: boolean;
+  zones: boolean;
+  fib: boolean;
+  structure: boolean;
+  setup: boolean;
+  invalidation: boolean;
+}
+
+export const DEFAULT_AI_LAYERS: AILayerVisibility = {
+  waves: true,
+  zones: true,
+  fib: true,
+  structure: true,
+  setup: true,
+  invalidation: true,
+};
+
+export interface AIAnalysisPayload {
+  id: string;
+  symbol: string;
+  timeframe: string;
+  school: AISchool;
+  bias: "bullish" | "bearish" | "neutral";
+  confidence: number;
+  summaryAr: string;
+  summaryEn: string;
+  zones: AIZone[];
+  primaryWave: AIElliottCount | null;
+  alternateWave: AIElliottCount | null;
+  structureBreaks: AIStructureBreak[];
+  fibLevels: AIFibLevel[];
+  tradeSetup: AITradeSetup | null;
+  invalidationPrice: number | null;
+  source: "local" | "cloud";
+  createdAt: string;
+}

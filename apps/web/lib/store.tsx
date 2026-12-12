@@ -24,6 +24,14 @@ import type {
 import { LocaleContext } from "@/lib/locale";
 import type { EvalResult } from "@/lib/scripting/mersadscript/evaluator";
 import { isDrawingVisibleForTimeframe, type FibLevelConfig } from "@/lib/quant-indicators";
+import {
+  DEFAULT_AI_LAYERS,
+  type AIAnalysisPayload,
+  type AILayerVisibility,
+  type AISchool,
+  type AIZone,
+} from "@/lib/ai/types";
+export type { AISchool, AIZone, AIAnalysisPayload, AILayerVisibility };
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
@@ -90,7 +98,6 @@ export type Timeframe =
   | "1M"
   | "1Y";
 export type SplitLayout = "1x1" | "1x2" | "2x1" | "2x2" | "1x3" | "2x3" | "3x2" | "4x2";
-export type AISchool = "smc" | "ict" | "sr" | "fibonacci";
 export type PriceScaleMode = "normal" | "percentage" | "logarithm";
 export type ConnectionStatus = "live" | "delayed" | "reconnecting";
 
@@ -366,16 +373,6 @@ export interface NamedWatchlist {
   id: string;
   name: string;
   symbols: WatchlistItem[];
-}
-
-export interface AIZone {
-  type: string;
-  label: string;
-  price_high: number;
-  price_low: number;
-  time_start: number;
-  time_end: number;
-  color: string;
 }
 
 export interface WorkspaceLayout {
@@ -658,6 +655,15 @@ export interface ChartState {
   refreshAIHistory: () => Promise<void>;
   setAIAnalysis: (zones: AIZone[], bias: string, summaryAr?: string, summaryEn?: string) => void;
   setAIAnalysisLoading: (loading: boolean) => void;
+  aiAnalysis: AIAnalysisPayload | null;
+  setAIAnalysisPayload: (payload: AIAnalysisPayload | null) => void;
+  aiLayerVisibility: AILayerVisibility;
+  setAILayerVisibility: (partial: Partial<AILayerVisibility>) => void;
+  selectedAIOverlayId: string | null;
+  setSelectedAIOverlayId: (id: string | null) => void;
+  aiShowAlternateWave: boolean;
+  setAIShowAlternateWave: (show: boolean) => void;
+  toggleAIZoneVisibility: (zoneId: string) => void;
 
   addAlert: (alert: Omit<Alert, "id" | "createdAt" | "triggered">) => void;
   removeAlert: (id: string) => void;
@@ -1031,10 +1037,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [aiBias, setAIBiasState] = React.useState<string>("neutral");
   const [aiSummaryAr, setAISummaryAr] = React.useState("");
   const [aiSummaryEn, setAISummaryEn] = React.useState("");
-  const [aiSchool, setAISchool] = React.useState<AISchool>("smc");
+  const [aiSchool, setAISchool] = React.useState<AISchool>("confluence");
   const [aiAnalysisLoading, setAIAnalysisLoadingState] = React.useState(false);
   const [aiBannerVisible, setAIBannerVisible] = React.useState(true);
   const [aiHistory, setAIHistory] = React.useState<AIAnalysis[]>([]);
+  const [aiAnalysis, setAIAnalysisState] = React.useState<AIAnalysisPayload | null>(null);
+  const [aiLayerVisibility, setAILayerVisibilityState] = React.useState<AILayerVisibility>(DEFAULT_AI_LAYERS);
+  const [selectedAIOverlayId, setSelectedAIOverlayId] = React.useState<string | null>(null);
+  const [aiShowAlternateWave, setAIShowAlternateWave] = React.useState(false);
   const [connectionStatus, setConnectionStatus] = React.useState<ConnectionStatus>("live");
   const [timeZone, setTimeZoneState] = React.useState<TimeZoneOption>("UTC");
   const [syncSplitCrosshair, setSyncSplitCrosshair] = React.useState(true);
@@ -1332,6 +1342,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       const raw = localStorage.getItem("mersadx:lastAI");
       if (raw) {
         const last = JSON.parse(raw);
+        if (last.payload && typeof last.payload === "object") {
+          setAIAnalysisState(last.payload as AIAnalysisPayload);
+        }
         if (Array.isArray(last.zones)) setAIZonesState(last.zones);
         if (typeof last.bias === "string") setAIBiasState(last.bias);
         if (typeof last.summaryAr === "string") setAISummaryAr(last.summaryAr);
@@ -1747,6 +1760,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     lastHydratedUserIdRef.current = null;
     setProfileState(null);
     setAIHistory([]);
+    setAIAnalysisState(null);
+    setAIZonesState([]);
+    setAIBiasState("neutral");
+    setAISummaryAr("");
+    setAISummaryEn("");
+    setSelectedAIOverlayId(null);
     setAlerts([]);
     setAlertLogs([]);
     setCustomScripts([]);
@@ -3175,12 +3194,74 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setAIBannerVisible,
       aiHistory,
       refreshAIHistory,
+      aiAnalysis,
+      aiLayerVisibility,
+      setAILayerVisibility: (partial) => {
+        setAILayerVisibilityState((prev) => ({ ...prev, ...partial }));
+      },
+      selectedAIOverlayId,
+      setSelectedAIOverlayId,
+      aiShowAlternateWave,
+      setAIShowAlternateWave,
+      toggleAIZoneVisibility: (zoneId) => {
+        setAIZonesState((prev) =>
+          prev.map((z, idx) => ((z.id || `z-${idx}`) === zoneId ? { ...z, visible: z.visible === false } : z))
+        );
+        setAIAnalysisState((prev) =>
+          prev
+            ? {
+                ...prev,
+                zones: prev.zones.map((z, idx) =>
+                  (z.id || `z-${idx}`) === zoneId ? { ...z, visible: z.visible === false } : z
+                ),
+              }
+            : null
+        );
+      },
+      setAIAnalysisPayload: (payload) => {
+        setAIAnalysisState(payload);
+        setSelectedAIOverlayId(null);
+        setAIShowAlternateWave(false);
+        if (!payload) {
+          setAIZonesState([]);
+          setAIBiasState("neutral");
+          setAISummaryAr("");
+          setAISummaryEn("");
+          setAIBannerVisible(false);
+          return;
+        }
+        setAIZonesState(payload.zones);
+        setAIBiasState(payload.bias);
+        setAISummaryAr(payload.summaryAr);
+        setAISummaryEn(payload.summaryEn);
+        setAIBannerVisible(true);
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem(
+              "mersadx:lastAI",
+              JSON.stringify({
+                zones: payload.zones,
+                bias: payload.bias,
+                summaryAr: payload.summaryAr,
+                summaryEn: payload.summaryEn,
+                payload,
+              })
+            );
+          } catch {
+            // ignore
+          }
+        }
+      },
       setAIAnalysis: (zones, bias, summaryAr = "", summaryEn = "") => {
         setAIZonesState(zones);
         setAIBiasState(bias);
         setAISummaryAr(summaryAr);
         setAISummaryEn(summaryEn);
-        setAIBannerVisible(true);
+        setAIBannerVisible(zones.length > 0 || Boolean(summaryAr || summaryEn));
+        if (zones.length === 0 && !summaryAr && !summaryEn) {
+          setAIAnalysisState(null);
+          setSelectedAIOverlayId(null);
+        }
         if (typeof window !== "undefined" && (zones.length > 0 || summaryAr || summaryEn)) {
           try {
             localStorage.setItem(
@@ -4088,6 +4169,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       aiSchool,
       aiAnalysisLoading,
       aiBannerVisible,
+      aiAnalysis,
+      aiLayerVisibility,
+      selectedAIOverlayId,
+      aiShowAlternateWave,
       aiHistory,
       refreshAIHistory,
       undoStack,

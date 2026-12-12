@@ -1,7 +1,15 @@
 "use client";
 
 import * as React from "react";
-import { useChartStore, type ChartType, type Timeframe, type SplitLayout } from "@/lib/store";
+import {
+  useChartStore,
+  type ChartType,
+  type Timeframe,
+  type SplitLayout,
+  type AISchool,
+} from "@/lib/store";
+import { analyzeChartLocally } from "@/lib/ai/structural-engine";
+import type { SimpleBar } from "@/lib/ai/elliott-engine";
 import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav, CHART_TYPE_LABELS } from "@/components/layout/shell";
@@ -54,7 +62,7 @@ export default function ChartPage() {
     aiSchool,
     aiAnalysisLoading,
     setAIAnalysisLoading,
-    setAIAnalysis,
+    setAIAnalysisPayload,
     setAuthModalOpen,
     setIndicatorsModalOpen,
     setSymbolSearchOpen,
@@ -137,6 +145,7 @@ export default function ChartPage() {
   const [floatingCardOpen, setFloatingCardOpen] = React.useState(false);
   const [paperOpen, setPaperOpen] = React.useState(false);
   const [liveViewerRoom, setLiveViewerRoom] = React.useState<string | null>(null);
+  const [aiCandles, setAICandles] = React.useState<SimpleBar[]>([]);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -469,50 +478,62 @@ export default function ChartPage() {
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
 
-  const runAIAnalysis = async () => {
-    if (!configured || !supabase) {
+  const loadAICandles = async (): Promise<SimpleBar[]> => {
+    const { klines } = await fetchUnifiedKlines(symbol, timeframe, aiBarsLimit);
+    const bars = klines.slice(-aiBarsLimit).map((k) => ({
+      timestamp: k.openTime,
+      open: k.open,
+      high: k.high,
+      low: k.low,
+      close: k.close,
+      volume: k.volume,
+    }));
+    setAICandles(bars);
+    return bars;
+  };
+
+  const runLocalAIScan = async (schoolOverride?: AISchool) => {
+    const targetSchool = schoolOverride ?? aiSchool;
+    try {
+      const candles = await loadAICandles();
+      if (!candles.length) {
+        throw new Error(tx("لا توجد بيانات شموع متاحة للتحليل.", "No candle data available for analysis."));
+      }
+      const localPayload = analyzeChartLocally(candles, targetSchool, symbol, timeframe);
+      setAIAnalysisPayload(localPayload);
+      return { candles, localPayload };
+    } catch (err: any) {
       add({
-        title: tx("خطأ إعداد", "Configuration Error"),
-        description: tx(
-          "مصادقة Supabase غير مضبوطة في البيئة.",
-          "Supabase authentication is not configured."
-        ),
+        title: tx("تعذر التحليل الهيكلي", "Local Scan Failed"),
+        description: err?.message || tx("فشل جلب الشموع", "Failed to load candles"),
         type: "error",
       });
-      return;
+      return null;
     }
+  };
 
+  const runCloudEnhancement = async () => {
+    const scanned = await runLocalAIScan();
+    if (!scanned) return;
+    const { candles, localPayload } = scanned;
+
+    if (!configured || !supabase) return;
     const { data: session } = await supabase.auth.getSession();
     const token = session?.session?.access_token;
     if (!token) {
       add({
-        title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
+        title: tx("تم التحليل الفوري مجاناً", "Instant Local Analysis Ready"),
         description: tx(
-          "سجّل الدخول لتشغيل تحليل الذكاء الاصطناعي على الشارت.",
-          "Sign in to run AI technical analysis on the chart."
+          "سجّل الدخول للتعميق السحابي بالذكاء الاصطناعي وحفظ السجل.",
+          "Sign in anytime to enhance with Cloud AI thesis & history sync."
         ),
-        type: "warning",
+        type: "info",
       });
-      setAuthModalOpen(true);
       return;
     }
 
     setAIAnalysisLoading(true);
     try {
-      const { klines } = await fetchUnifiedKlines(symbol, timeframe, aiBarsLimit);
-      const candles = klines.slice(-aiBarsLimit).map((k) => ({
-        timestamp: k.openTime,
-        open: k.open,
-        high: k.high,
-        low: k.low,
-        close: k.close,
-        volume: k.volume,
-      }));
-
-      if (candles.length === 0) {
-        throw new Error(tx("لا توجد بيانات شموع متاحة للتحليل.", "No candle data available for analysis."));
-      }
-
       const apiResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
         method: "POST",
         headers: {
@@ -525,6 +546,15 @@ export default function ChartPage() {
           school: aiSchool,
           locale,
           candles,
+          structural_context: {
+            confidence: localPayload.confidence,
+            invalidationPrice: localPayload.invalidationPrice,
+            primaryWave: localPayload.primaryWave,
+            alternateWave: localPayload.alternateWave,
+            tradeSetup: localPayload.tradeSetup,
+            structureBreaks: localPayload.structureBreaks,
+            fibLevels: localPayload.fibLevels,
+          },
         }),
       });
 
@@ -534,20 +564,30 @@ export default function ChartPage() {
       }
 
       const data = await apiResp.json();
-      setAIAnalysis(
-        (data.zones ?? []).map((z: any) => ({
-          type: z.type,
-          label: z.label,
-          price_high: z.price_high,
-          price_low: z.price_low,
-          time_start: z.time_start,
-          time_end: z.time_end,
-          color: z.color,
-        })),
-        data.bias,
-        data.summary_ar,
-        data.summary_en
-      );
+      const cloudZones = (data.zones ?? []).map((z: any, idx: number) => ({
+        id: z.id || `cloud-z-${idx}`,
+        type: z.type,
+        label: z.label,
+        price_high: z.price_high,
+        price_low: z.price_low,
+        time_start: z.time_start,
+        time_end: z.time_end,
+        color: z.color,
+        status: z.status || "fresh",
+        confidence: z.confidence,
+        rationale: z.rationale,
+      }));
+      setAIAnalysisPayload({
+        ...localPayload,
+        id: data.analysis_id || localPayload.id,
+        bias: (data.bias || localPayload.bias) as "bullish" | "bearish" | "neutral",
+        confidence: data.confidence ?? localPayload.confidence,
+        invalidationPrice: data.invalidation_price ?? localPayload.invalidationPrice,
+        summaryAr: data.summary_ar || localPayload.summaryAr,
+        summaryEn: data.summary_en || localPayload.summaryEn,
+        zones: cloudZones.length > 0 ? cloudZones : localPayload.zones,
+        source: "cloud",
+      });
 
       add({
         title: tx("اكتمل تحليل الذكاء الاصطناعي", "AI Analysis Complete"),
@@ -558,13 +598,17 @@ export default function ChartPage() {
       void refreshAIHistory();
     } catch (err: any) {
       add({
-        title: tx("فشل تحليل الذكاء الاصطناعي", "AI Analysis Failed"),
-        description: err?.message || tx("فشل طلب التحليل", "Analysis request failed"),
-        type: "error",
+        title: tx("تعذر التعميق السحابي", "Cloud AI Unavailable"),
+        description: err?.message || tx("تم عرض التحليل الهيكلي المحلي بنجاح.", "Local Elliott & SMC scan remains active on chart."),
+        type: "warning",
       });
     } finally {
       setAIAnalysisLoading(false);
     }
+  };
+
+  const runAIAnalysis = async () => {
+    await runCloudEnhancement();
   };
 
   const rawCount = paneCount(splitLayout);
@@ -1146,7 +1190,11 @@ export default function ChartPage() {
               <DrawingPropertiesBar inline />
             </div>
           </div>
-          <AIAnalysisBanner />
+          <AIAnalysisBanner
+            bars={aiCandles}
+            onRunLocalScan={(s) => void runLocalAIScan(s)}
+            onEnhanceCloud={() => void runCloudEnhancement()}
+          />
 
           {justTypeTf && (
             <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent bg-surface/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg flex items-center gap-2">

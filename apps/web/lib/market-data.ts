@@ -42,6 +42,7 @@ export interface MarketSearchResult {
   exchange: string;
   source: string;
   delayed: boolean;
+  logoUrl?: string | null;
   price?: number | null;
   changePercent?: number | null;
 }

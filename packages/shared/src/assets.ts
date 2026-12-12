@@ -11,6 +11,8 @@ export interface AssetEntry {
   nameEn: string;
   nameAr: string;
   aliases?: string[];
+  domain?: string;
+  logoUrl?: string;
 }
 
 export interface AssetClassDef {
@@ -66,34 +68,34 @@ export const FOREX_ASSETS: AssetEntry[] = [
 ];
 
 export const US_ASSETS: AssetEntry[] = [
-  { symbol: "AAPL", nameEn: "Apple", nameAr: "أبل", aliases: ["apple", "iphone"] },
-  { symbol: "NVDA", nameEn: "NVIDIA", nameAr: "إنفيديا", aliases: ["nvidia", "gpu"] },
-  { symbol: "TSLA", nameEn: "Tesla", nameAr: "تسلا", aliases: ["tesla", "musk"] },
-  { symbol: "MSFT", nameEn: "Microsoft", nameAr: "مايكروسوفت", aliases: ["microsoft"] },
-  { symbol: "AMZN", nameEn: "Amazon", nameAr: "أمازون", aliases: ["amazon"] },
-  { symbol: "GOOGL", nameEn: "Alphabet", nameAr: "ألفابت", aliases: ["google", "alphabet", "جوجل"] },
-  { symbol: "META", nameEn: "Meta", nameAr: "ميتا", aliases: ["facebook", "meta", "فيسبوك"] },
-  { symbol: "AMD", nameEn: "AMD", nameAr: "إيه إم دي", aliases: ["amd"] },
-  { symbol: "NFLX", nameEn: "Netflix", nameAr: "نتفليكس", aliases: ["netflix"] },
-  { symbol: "JPM", nameEn: "JPMorgan", nameAr: "جيه بي مورغان", aliases: ["jpmorgan", "chase"] },
-  { symbol: "QQQ", nameEn: "Invesco QQQ", nameAr: "صندوق ناسداك QQQ", aliases: ["qqq", "nasdaq etf"] },
-  { symbol: "SPY", nameEn: "SPDR S&P 500", nameAr: "صندوق SPY", aliases: ["spy", "sp500 etf"] },
-  { symbol: "AVGO", nameEn: "Broadcom", nameAr: "برودكوم", aliases: ["broadcom", "avgo"] },
-  { symbol: "ORCL", nameEn: "Oracle", nameAr: "أوراكل", aliases: ["oracle"] },
-  { symbol: "CRM", nameEn: "Salesforce", nameAr: "سيلزفورس", aliases: ["salesforce"] },
-  { symbol: "PLTR", nameEn: "Palantir", nameAr: "بالانتير", aliases: ["palantir"] },
-  { symbol: "COIN", nameEn: "Coinbase", nameAr: "كوين بيس", aliases: ["coinbase"] },
-  { symbol: "MSTR", nameEn: "Strategy (MSTR)", nameAr: "مايكروستراتيجي", aliases: ["microstrategy", "strategy"] },
-  { symbol: "ARM", nameEn: "Arm Holdings", nameAr: "آرم هولدينغز", aliases: ["arm"] },
-  { symbol: "INTC", nameEn: "Intel", nameAr: "إنتل", aliases: ["intel"] },
-  { symbol: "MU", nameEn: "Micron Technology", nameAr: "مايكرون", aliases: ["micron"] },
-  { symbol: "COST", nameEn: "Costco", nameAr: "كوستكو", aliases: ["costco"] },
-  { symbol: "WMT", nameEn: "Walmart", nameAr: "وول مارت", aliases: ["walmart"] },
-  { symbol: "V", nameEn: "Visa", nameAr: "فيزا", aliases: ["visa"] },
-  { symbol: "MA", nameEn: "Mastercard", nameAr: "ماستركارد", aliases: ["mastercard"] },
-  { symbol: "DIS", nameEn: "Walt Disney", nameAr: "ديزني", aliases: ["disney"] },
-  { symbol: "UBER", nameEn: "Uber", nameAr: "أوبر", aliases: ["uber"] },
-  { symbol: "BRK-B", nameEn: "Berkshire Hathaway", nameAr: "بيركشاير هاثاواي", aliases: ["berkshire", "buffett"] },
+  { symbol: "AAPL", nameEn: "Apple", nameAr: "أبل", aliases: ["apple", "iphone"], domain: "apple.com" },
+  { symbol: "NVDA", nameEn: "NVIDIA", nameAr: "إنفيديا", aliases: ["nvidia", "gpu"], domain: "nvidia.com" },
+  { symbol: "TSLA", nameEn: "Tesla", nameAr: "تسلا", aliases: ["tesla", "musk"], domain: "tesla.com" },
+  { symbol: "MSFT", nameEn: "Microsoft", nameAr: "مايكروسوفت", aliases: ["microsoft"], domain: "microsoft.com" },
+  { symbol: "AMZN", nameEn: "Amazon", nameAr: "أمازون", aliases: ["amazon"], domain: "amazon.com" },
+  { symbol: "GOOGL", nameEn: "Alphabet", nameAr: "ألفابت", aliases: ["google", "alphabet", "جوجل"], domain: "abc.xyz" },
+  { symbol: "META", nameEn: "Meta", nameAr: "ميتا", aliases: ["facebook", "meta", "فيسبوك"], domain: "meta.com" },
+  { symbol: "AMD", nameEn: "AMD", nameAr: "إيه إم دي", aliases: ["amd"], domain: "amd.com" },
+  { symbol: "NFLX", nameEn: "Netflix", nameAr: "نتفليكس", aliases: ["netflix"], domain: "netflix.com" },
+  { symbol: "JPM", nameEn: "JPMorgan", nameAr: "جيه بي مورغان", aliases: ["jpmorgan", "chase"], domain: "jpmorganchase.com" },
+  { symbol: "QQQ", nameEn: "Invesco QQQ", nameAr: "صندوق ناسداك QQQ", aliases: ["qqq", "nasdaq etf"], domain: "invesco.com" },
+  { symbol: "SPY", nameEn: "SPDR S&P 500", nameAr: "صندوق SPY", aliases: ["spy", "sp500 etf"], domain: "ssga.com" },
+  { symbol: "AVGO", nameEn: "Broadcom", nameAr: "برودكوم", aliases: ["broadcom", "avgo"], domain: "broadcom.com" },
+  { symbol: "ORCL", nameEn: "Oracle", nameAr: "أوراكل", aliases: ["oracle"], domain: "oracle.com" },
+  { symbol: "CRM", nameEn: "Salesforce", nameAr: "سيلزفورس", aliases: ["salesforce"], domain: "salesforce.com" },
+  { symbol: "PLTR", nameEn: "Palantir", nameAr: "بالانتير", aliases: ["palantir"], domain: "palantir.com" },
+  { symbol: "COIN", nameEn: "Coinbase", nameAr: "كوين بيس", aliases: ["coinbase"], domain: "coinbase.com" },
+  { symbol: "MSTR", nameEn: "Strategy (MSTR)", nameAr: "مايكروستراتيجي", aliases: ["microstrategy", "strategy"], domain: "strategy.com" },
+  { symbol: "ARM", nameEn: "Arm Holdings", nameAr: "آرم هولدينغز", aliases: ["arm"], domain: "arm.com" },
+  { symbol: "INTC", nameEn: "Intel", nameAr: "إنتل", aliases: ["intel"], domain: "intel.com" },
+  { symbol: "MU", nameEn: "Micron Technology", nameAr: "مايكرون", aliases: ["micron"], domain: "micron.com" },
+  { symbol: "COST", nameEn: "Costco", nameAr: "كوستكو", aliases: ["costco"], domain: "costco.com" },
+  { symbol: "WMT", nameEn: "Walmart", nameAr: "وول مارت", aliases: ["walmart"], domain: "walmart.com" },
+  { symbol: "V", nameEn: "Visa", nameAr: "فيزا", aliases: ["visa"], domain: "visa.com" },
+  { symbol: "MA", nameEn: "Mastercard", nameAr: "ماستركارد", aliases: ["mastercard"], domain: "mastercard.com" },
+  { symbol: "DIS", nameEn: "Walt Disney", nameAr: "ديزني", aliases: ["disney"], domain: "disney.com" },
+  { symbol: "UBER", nameEn: "Uber", nameAr: "أوبر", aliases: ["uber"], domain: "uber.com" },
+  { symbol: "BRK-B", nameEn: "Berkshire Hathaway", nameAr: "بيركشاير هاثاواي", aliases: ["berkshire", "buffett"], domain: "berkshirehathaway.com" },
 ];
 
 export const METALS_ASSETS: AssetEntry[] = [
@@ -138,30 +140,30 @@ export const INDICES_ASSETS: AssetEntry[] = [
 ];
 
 export const EGX_ASSETS: AssetEntry[] = [
-  { symbol: "COMI.CA", nameEn: "Commercial International Bank", nameAr: "البنك التجاري الدولي", aliases: ["cib", "comi", "التجاري الدولي"] },
-  { symbol: "TMGH.CA", nameEn: "Talaat Moustafa Group", nameAr: "طلعت مصطفى", aliases: ["tmgh", "talaat moustafa"] },
-  { symbol: "EAST.CA", nameEn: "Eastern Company", nameAr: "الشرقية للدخان", aliases: ["east", "eastern tobacco"] },
-  { symbol: "HRHO.CA", nameEn: "EFG Holding", nameAr: "إي إف جي القابضة", aliases: ["hrho", "efg", "hermes"] },
-  { symbol: "SWDY.CA", nameEn: "Suez Cement", nameAr: "سويس للأسمنت", aliases: ["swdy"] },
-  { symbol: "ABUK.CA", nameEn: "Abu Qir Fertilizer", nameAr: "أبو قير للأسمدة", aliases: ["abuk"] },
-  { symbol: "MFPC.CA", nameEn: "Misr Fertilizers (MOPCO)", nameAr: "موبكو للأسمدة", aliases: ["mfpc", "mopco"] },
-  { symbol: "ORWE.CA", nameEn: "Oriental Weavers", nameAr: "النساجون الشرقيون", aliases: ["orwe"] },
-  { symbol: "ESRS.CA", nameEn: "Ezz Steel", nameAr: "حديد عز", aliases: ["esrs", "ezz"] },
-  { symbol: "SKPC.CA", nameEn: "Sidi Kerir Petrochemicals", nameAr: "سيدي كرير للبتروكيماويات", aliases: ["skpc"] },
-  { symbol: "FWRY.CA", nameEn: "Fawry", nameAr: "فوري", aliases: ["fwry", "fawry", "فوري"] },
-  { symbol: "EFIH.CA", nameEn: "e-finance", nameAr: "إي فاينانس", aliases: ["efih", "efinance"] },
-  { symbol: "ETEL.CA", nameEn: "Telecom Egypt", nameAr: "المصرية للاتصالات", aliases: ["etel", "we"] },
-  { symbol: "EKHO.CA", nameEn: "Egypt Kuwait Holding", nameAr: "القابضة المصرية الكويتية", aliases: ["ekho"] },
-  { symbol: "ORAS.CA", nameEn: "Orascom Construction", nameAr: "أوراسكوم للإنشاءات", aliases: ["oras"] },
-  { symbol: "CIEB.CA", nameEn: "Credit Agricole Egypt", nameAr: "كريدي أجريكول مصر", aliases: ["cieb"] },
-  { symbol: "ADIB.CA", nameEn: "Abu Dhabi Islamic Bank Egypt", nameAr: "مصرف أبوظبي الإسلامي مصر", aliases: ["adib"] },
-  { symbol: "HDBK.CA", nameEn: "Housing & Dev Bank", nameAr: "بنك التعمير والإسكان", aliases: ["hdbk"] },
-  { symbol: "JUFO.CA", nameEn: "Juhayna Food", nameAr: "جهينة للصناعات الغذائية", aliases: ["jufo", "juhayna"] },
-  { symbol: "PHDC.CA", nameEn: "Palm Hills", nameAr: "بالم هيلز", aliases: ["phdc", "palm hills"] },
-  { symbol: "OCDI.CA", nameEn: "SODIC", nameAr: "سوديك", aliases: ["ocdi", "sodic"] },
-  { symbol: "ISPH.CA", nameEn: "Ibnsina Pharma", nameAr: "ابن سينا فارما", aliases: ["isph"] },
-  { symbol: "HELI.CA", nameEn: "Heliopolis Housing", nameAr: "مصر الجديدة للإسكان", aliases: ["heli"] },
-  { symbol: "AMOC.CA", nameEn: "Alexandria Mineral Oils", nameAr: "أموك للزيوت المعدنية", aliases: ["amoc"] },
+  { symbol: "COMI.CA", nameEn: "Commercial International Bank", nameAr: "البنك التجاري الدولي", aliases: ["cib", "comi", "التجاري الدولي"], domain: "cibeg.com" },
+  { symbol: "TMGH.CA", nameEn: "Talaat Moustafa Group", nameAr: "طلعت مصطفى", aliases: ["tmgh", "talaat moustafa"], domain: "talaatmoustafa.com" },
+  { symbol: "EAST.CA", nameEn: "Eastern Company", nameAr: "الشرقية للدخان", aliases: ["east", "eastern tobacco"], domain: "easternegypt.com" },
+  { symbol: "HRHO.CA", nameEn: "EFG Holding", nameAr: "إي إف جي القابضة", aliases: ["hrho", "efg", "hermes"], domain: "efgholding.com" },
+  { symbol: "SWDY.CA", nameEn: "Suez Cement", nameAr: "سويس للأسمنت", aliases: ["swdy"], domain: "elsewedyelectric.com" },
+  { symbol: "ABUK.CA", nameEn: "Abu Qir Fertilizer", nameAr: "أبو قير للأسمدة", aliases: ["abuk"], domain: "abuqir.com" },
+  { symbol: "MFPC.CA", nameEn: "Misr Fertilizers (MOPCO)", nameAr: "موبكو للأسمدة", aliases: ["mfpc", "mopco"], domain: "mopco-eg.com" },
+  { symbol: "ORWE.CA", nameEn: "Oriental Weavers", nameAr: "النساجون الشرقيون", aliases: ["orwe"], domain: "orientalweavers.com" },
+  { symbol: "ESRS.CA", nameEn: "Ezz Steel", nameAr: "حديد عز", aliases: ["esrs", "ezz"], domain: "ezzsteel.com" },
+  { symbol: "SKPC.CA", nameEn: "Sidi Kerir Petrochemicals", nameAr: "سيدي كرير للبتروكيماويات", aliases: ["skpc"], domain: "sidpec.com" },
+  { symbol: "FWRY.CA", nameEn: "Fawry", nameAr: "فوري", aliases: ["fwry", "fawry", "فوري"], domain: "fawry.com" },
+  { symbol: "EFIH.CA", nameEn: "e-finance", nameAr: "إي فاينانس", aliases: ["efih", "efinance"], domain: "efinance.com.eg" },
+  { symbol: "ETEL.CA", nameEn: "Telecom Egypt", nameAr: "المصرية للاتصالات", aliases: ["etel", "we"], domain: "te.eg" },
+  { symbol: "EKHO.CA", nameEn: "Egypt Kuwait Holding", nameAr: "القابضة المصرية الكويتية", aliases: ["ekho"], domain: "ekholding.com" },
+  { symbol: "ORAS.CA", nameEn: "Orascom Construction", nameAr: "أوراسكوم للإنشاءات", aliases: ["oras"], domain: "orascom.com" },
+  { symbol: "CIEB.CA", nameEn: "Credit Agricole Egypt", nameAr: "كريدي أجريكول مصر", aliases: ["cieb"], domain: "ca-egypt.com" },
+  { symbol: "ADIB.CA", nameEn: "Abu Dhabi Islamic Bank Egypt", nameAr: "مصرف أبوظبي الإسلامي مصر", aliases: ["adib"], domain: "adib.eg" },
+  { symbol: "HDBK.CA", nameEn: "Housing & Dev Bank", nameAr: "بنك التعمير والإسكان", aliases: ["hdbk"], domain: "hdb-egy.com" },
+  { symbol: "JUFO.CA", nameEn: "Juhayna Food", nameAr: "جهينة للصناعات الغذائية", aliases: ["jufo", "juhayna"], domain: "juhayna.com" },
+  { symbol: "PHDC.CA", nameEn: "Palm Hills", nameAr: "بالم هيلز", aliases: ["phdc", "palm hills"], domain: "palmhillsdevelopments.com" },
+  { symbol: "OCDI.CA", nameEn: "SODIC", nameAr: "سوديك", aliases: ["ocdi", "sodic"], domain: "sodic.com" },
+  { symbol: "ISPH.CA", nameEn: "Ibnsina Pharma", nameAr: "ابن سينا فارما", aliases: ["isph"], domain: "ibnsina-pharma.com" },
+  { symbol: "HELI.CA", nameEn: "Heliopolis Housing", nameAr: "مصر الجديدة للإسكان", aliases: ["heli"], domain: "heliopoliscompany.com" },
+  { symbol: "AMOC.CA", nameEn: "Alexandria Mineral Oils", nameAr: "أموك للزيوت المعدنية", aliases: ["amoc"], domain: "amoceg.com" },
 ];
 
 export const CURATED_ASSETS: Record<AssetClass, AssetEntry[]> = {
@@ -616,4 +618,131 @@ export function getAssetBadgeInfo(symbol: string): { label: string; bg: string }
     return FALLBACK_PALETTE[h % FALLBACK_PALETTE.length];
   })();
   return { label: base.slice(0, 3) || cleanUpper.slice(0, 2), bg };
+}
+
+const CURRENCY_TO_ISO2: Record<string, string> = {
+  USD: "us",
+  EUR: "eu",
+  GBP: "gb",
+  JPY: "jp",
+  AUD: "au",
+  CAD: "ca",
+  CHF: "ch",
+  NZD: "nz",
+  TRY: "tr",
+  SAR: "sa",
+  AED: "ae",
+  EGP: "eg",
+  CNY: "cn",
+  HKD: "hk",
+  SGD: "sg",
+  INR: "in",
+  KRW: "kr",
+};
+
+const INDEX_TO_COUNTRY_ISO2: Record<string, string> = {
+  "^GSPC": "us",
+  "^IXIC": "us",
+  "^NDX": "us",
+  "^DJI": "us",
+  "^RUT": "us",
+  "^VIX": "us",
+  "DX-Y.NYB": "us",
+  "^FTSE": "gb",
+  "^GDAXI": "de",
+  "^N225": "jp",
+  "^CASE30": "eg",
+};
+
+export interface AssetIconSpec {
+  kind: "crypto" | "stock" | "forex" | "commodity" | "index" | "crypto-index";
+  urls: string[];
+  flags?: [string, string];
+  countryIso2?: string;
+  base: string;
+  badge: { label: string; bg: string };
+}
+
+/** Build ordered zero-cost real logo/flag CDN URLs for any trading symbol. */
+export function getAssetIconSpec(symbol: string, overrideLogoUrl?: string | null): AssetIconSpec {
+  const desc = parseSymbolDescriptor(symbol);
+  const badge = getAssetBadgeInfo(symbol);
+  const cleanUpper = desc.symbolWithoutPrefix.toUpperCase();
+  const base = desc.base.toUpperCase();
+
+  if (desc.isCryptoIndex) {
+    const coinBase = desc.canonical.split(".")[0].toLowerCase();
+    const urls: string[] = [];
+    if (desc.canonical.endsWith(".D") && (coinBase === "btc" || coinBase === "eth" || coinBase === "usdt")) {
+      urls.push(
+        `https://assets.coincap.io/assets/icons/${coinBase}@2x.png`,
+        `https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/svg/color/${coinBase}.svg`
+      );
+    }
+    return { kind: "crypto-index", urls, base: desc.canonical, badge };
+  }
+
+  if (desc.assetClass === "forex") {
+    const pair = cleanUpper.replace(/=X$/i, "");
+    const f1 = CURRENCY_TO_ISO2[pair.slice(0, 3)];
+    const f2 = CURRENCY_TO_ISO2[pair.slice(3, 6)];
+    if (f1 && f2) {
+      return {
+        kind: "forex",
+        urls: [
+          `https://flagcdn.com/w40/${f1}.png`,
+          `https://flagcdn.com/w40/${f2}.png`,
+        ],
+        flags: [f1, f2],
+        base: pair,
+        badge,
+      };
+    }
+  }
+
+  if (desc.assetClass === "metals") {
+    return { kind: "commodity", urls: [], base: cleanUpper, badge };
+  }
+
+  if (desc.assetClass === "indices") {
+    const iso = INDEX_TO_COUNTRY_ISO2[cleanUpper];
+    return {
+      kind: "index",
+      urls: iso ? [`https://flagcdn.com/w40/${iso}.png`] : [],
+      countryIso2: iso,
+      base: cleanUpper,
+      badge,
+    };
+  }
+
+  if (desc.assetClass === "us" || desc.assetClass === "egx" || cleanUpper.endsWith(".SR") || cleanUpper.endsWith(".CA")) {
+    const curated = [...US_ASSETS, ...EGX_ASSETS].find((a) => a.symbol === cleanUpper);
+    const urls: string[] = [];
+    if (overrideLogoUrl) urls.push(overrideLogoUrl);
+    if (curated?.logoUrl) urls.push(curated.logoUrl);
+    urls.push(`https://assets.parqet.com/logos/symbol/${encodeURIComponent(cleanUpper)}?format=png`);
+    if (!cleanUpper.includes(".")) {
+      urls.push(
+        `https://cdn.jsdelivr.net/gh/nvstly/icons@main/ticker_icons/${encodeURIComponent(cleanUpper)}.png`,
+        `https://financialmodelingprep.com/image-stock/${encodeURIComponent(cleanUpper)}.png`
+      );
+    }
+    if (curated?.domain) {
+      urls.push(`https://www.google.com/s2/favicons?domain=${encodeURIComponent(curated.domain)}&sz=128`);
+    }
+    const iso = cleanUpper.endsWith(".CA") ? "eg" : cleanUpper.endsWith(".SR") ? "sa" : undefined;
+    return { kind: "stock", urls, countryIso2: iso, base: cleanUpper, badge };
+  }
+
+  // Crypto default (Spot, Perps, CG:, GT:)
+  const symLow = base.replace(/[^A-Z0-9]/g, "").toLowerCase();
+  const urls: string[] = [];
+  if (overrideLogoUrl) urls.push(overrideLogoUrl);
+  if (symLow) {
+    urls.push(
+      `https://assets.coincap.io/assets/icons/${symLow}@2x.png`,
+      `https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/svg/color/${symLow}.svg`
+    );
+  }
+  return { kind: "crypto", urls, base: base || cleanUpper, badge };
 }

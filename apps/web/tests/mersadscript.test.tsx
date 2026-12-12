@@ -800,4 +800,42 @@ end`;
     expect(examples.examples.length).toBeGreaterThanOrEqual(58);
     expect(docs.functions.length).toBeGreaterThanOrEqual(100);
   });
+
+  it("handles LLM idioms smoothly: semicolons, &&/||, null, optional header/then, lists, alert(), and extra atr args", () => {
+    const bars: Candle[] = Array.from({ length: 40 }, (_, i) => ({
+      time: 1_733_000_000_000 + i * 3_600_000,
+      open: 100 + i,
+      high: 105 + i,
+      low: 98 + i,
+      close: 102 + i,
+      volume: 500,
+    }));
+    const llmSrc = `
+input bool showSig = true "Show";
+let items = [10, 20, 30];
+let cnt = 0;
+let a = atr(high, low, close, 14);
+let tf = timeframe();
+let cond = close > open && high > low || false;
+let col = cond ?
+  #14b8a6 :
+  pink;
+if cond
+  cnt += 1;
+else if false
+  cnt += 2;
+end
+alert("Signal on {{close}}");
+draw nz(a, 0) + len(items) name "LLM Compatible" color teal style dotted;
+level 50 name "Mid" color amber style dashed;
+let p = new_panel("top_right", "small");
+cell_in(p, 0, 0, tf, null);
+`;
+    const res = evaluate(parse(llmSrc), bars, {});
+    expect(res.series.length).toBe(1);
+    const vals = res.series[0].values;
+    expect(vals[vals.length - 1]).toBeGreaterThan(3);
+    expect(res.panels?.[0]?.cells?.[0]?.text).toBe("1h");
+    expect(res.alerts.length).toBeGreaterThan(0);
+  });
 });

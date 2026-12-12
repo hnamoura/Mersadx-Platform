@@ -8,6 +8,8 @@ import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { Sparkline } from "@/components/markets/Sparkline";
+import { AssetIcon } from "@/components/ui/AssetIcon";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 import { fetchMarketQuotes, fetchGlobalCrypto, fetchMarketNews, type MarketQuote } from "@/lib/market-data";
 import {
   ASSET_CLASSES,
@@ -16,7 +18,6 @@ import {
   formatCompactUsd,
   formatSignedPercent,
   getAssetDisplayName,
-  getAssetBadgeInfo,
   type AssetClass,
 } from "@mersadx/shared";
 import { MobileNav } from "@/components/layout/MobileNav";
@@ -137,14 +138,12 @@ export default function MarketsPage() {
   }, [quotesQuery.data, category, search]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
+    <div className="flex h-dvh flex-col overflow-x-clip bg-bg/95 text-text">
       <header className="h-12 border-b border-border liquid-glass flex items-center justify-between px-4 shrink-0 gap-3">
         <div className="flex items-center gap-4 min-w-0">
-          <Link href="/" className="flex items-center font-bold tracking-tight text-accent shrink-0">
-            <span dir="ltr" className="inline-flex items-baseline">
-              <span className="text-xl">M</span>
-              <span className="text-sm font-medium hidden sm:inline">ersadX</span>
-            </span>
+          <Link href="/" className="shrink-0">
+            <BrandLogo compact className="sm:hidden" />
+            <BrandLogo className="hidden sm:inline-flex" />
           </Link>
           <div className="hidden sm:flex items-center gap-3 text-xs text-muted">
             <Link href="/chart" className="hover:text-text">
@@ -358,7 +357,6 @@ export default function MarketsPage() {
                   {sorted.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((t) => {
                     const volStr = formatCompactUsd(t.quoteVolume);
                     const up = t.priceChangePercent >= 0;
-                    const badge = getAssetBadgeInfo(t.symbol);
                     const name = getAssetDisplayName(t.symbol, locale);
                     return (
                       <tr key={t.symbol} className="hover:bg-surface-2/50 transition-colors">
@@ -367,13 +365,7 @@ export default function MarketsPage() {
                             href={`/market/${t.symbol}`}
                             className="flex items-center gap-2 hover:text-accent min-w-0"
                           >
-                            <span
-                              className="w-6 h-6 rounded-full text-white text-[9px] font-bold flex items-center justify-center shrink-0"
-                              style={{ backgroundColor: badge.bg }}
-                              aria-hidden="true"
-                            >
-                              {badge.label}
-                            </span>
+                            <AssetIcon symbol={t.symbol} size={24} />
                             <span className="flex flex-col min-w-0">
                               <span className="font-mono font-semibold text-xs sm:text-sm truncate">
                                 {t.symbol}
@@ -429,7 +421,6 @@ export default function MarketsPage() {
                 <tbody className="text-sm divide-y divide-border">
                   {quotes.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((q: MarketQuote) => {
                     const up = q.changePercent >= 0;
-                    const badge = getAssetBadgeInfo(q.symbol);
                     return (
                       <tr key={q.symbol} className="hover:bg-surface-2/50 transition-colors">
                         <td className="p-2">
@@ -437,13 +428,7 @@ export default function MarketsPage() {
                             href={`/market/${encodeURIComponent(q.symbol)}`}
                             className="flex items-center gap-2 hover:text-accent"
                           >
-                            <span
-                              className="w-6 h-6 rounded-full text-white text-[9px] font-bold flex items-center justify-center shrink-0"
-                              style={{ backgroundColor: badge.bg }}
-                              aria-hidden="true"
-                            >
-                              {badge.label}
-                            </span>
+                            <AssetIcon symbol={q.symbol} size={24} />
                             <span className="flex flex-col min-w-0">
                               <span className="font-mono text-text font-semibold text-xs sm:text-sm">
                                 {q.symbol}

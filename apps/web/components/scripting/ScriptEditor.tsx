@@ -487,6 +487,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     setAiGenerating(true);
     setError(null);
 
+    const isBoilerplate = Object.values(EXAMPLES).some((ex) => ex.trim() === source.trim());
     try {
       const apiResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/generate-script`, {
         method: "POST",
@@ -498,7 +499,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
           prompt: aiPrompt,
           target_language: language,
           locale,
-          existing_code: source,
+          existing_code: isBoilerplate ? "" : source,
         }),
       });
 
@@ -508,9 +509,24 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       }
 
       const data = await apiResp.json();
+      const rawSrc = String(data.source_code || "")
+        .replace(/^```(?:mersadscript|javascript|js|pine)?\s*\n?/i, "")
+        .replace(/\n?```\s*$/i, "")
+        .trim();
       setTitle(data.title || "AI Indicator");
       setIsOverlay(data.is_overlay !== false);
-      setSource(data.source_code || "");
+      if (language === "mersadscript") {
+        if (/^\s*(?:expert|خبير|strategy|استراتيجية)(?=\s|"|'|“|$)/im.test(rawSrc)) {
+          setScriptKind("strategy");
+        } else if (/^\s*(?:tool|أداة|اداة)(?=\s|"|'|“|$)/im.test(rawSrc)) {
+          setScriptKind("tool");
+        } else {
+          setScriptKind("indicator");
+        }
+      }
+      setInputOverrides({});
+      setResult(null);
+      setSource(rawSrc);
       addConsoleLog(`AI generated "${data.title}" (quota left: ${data.quota_remaining})`);
       add({
         title: tx("تم توليد السكربت", "Script Generated"),
@@ -977,7 +993,7 @@ end
 
 let p = new_panel("top_right", "small")
 cell_in(p, 0, 0, "Trend", gray)
-cell_in(p, 0, 1, (f > s ? "BULL" : "BEAR"), (f > s ? mint : rose), null, "right", "small", true)`);
+cell_in(p, 0, 1, (f > s ? "BULL" : "BEAR"), (f > s ? mint : rose), none, "right", "small", true)`);
                   }}
                   className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-accent hover:border-accent"
                   title={tx("قالب استراتيجية تداول آلي (MersadScript Expert)", "Load MersadScript Expert Strategy Example")}
@@ -1007,7 +1023,7 @@ end
 
 let p = new_panel("top_right", "small")
 cell_in(p, 0, 0, "Anchor Bars", gray)
-cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts"), sky, null, "right", "small", true)`);
+cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts"), sky, none, "right", "small", true)`);
                   }}
                   className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-amber-400 hover:border-amber-400"
                   title={tx("مثال أداة الرسم التفاعلية بنقاط الشارت", "Load Interactive Point Drawing Tool Example")}

@@ -8,6 +8,7 @@ import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { fetchMarketQuotes } from "@/lib/market-data";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import {
   ASSET_CLASSES,
   SECTOR_OPTIONS,
@@ -17,7 +18,6 @@ import {
   formatCompactUsd,
   formatSignedPercent,
   getAssetDisplayName,
-  getAssetBadgeInfo,
   type AssetClass,
   type SectorKey,
 } from "@mersadx/shared";
@@ -215,7 +215,7 @@ export default function ScreenerPage() {
   }, [isCrypto, tickers, quotesQuery.data, minVol, sector, queryText, sort, order, filter]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
+    <div className="flex h-dvh flex-col overflow-x-clip bg-bg/95 text-text">
       <AlertsModal />
       <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -537,19 +537,12 @@ export default function ScreenerPage() {
                       : 50;
                   const secKey = isCrypto ? getCryptoSector(t.symbol) : null;
                   const secOpt = secKey ? SECTOR_OPTIONS.find((o) => o.key === secKey) : null;
-                  const badge = getAssetBadgeInfo(t.symbol);
                   const displayName = getAssetDisplayName(t.symbol, locale);
                   return (
                     <tr key={t.symbol} className="hover:bg-surface-2/50 transition-colors">
                       <td className="p-2 text-text">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className="w-6 h-6 rounded-full text-white text-[9px] font-bold flex items-center justify-center shrink-0"
-                            style={{ backgroundColor: badge.bg }}
-                            aria-hidden="true"
-                          >
-                            {badge.label}
-                          </span>
+                          <AssetIcon symbol={t.symbol} size={24} />
                           <div className="flex flex-col min-w-0">
                             <span className="font-mono font-semibold text-xs sm:text-sm truncate">
                               {t.symbol}

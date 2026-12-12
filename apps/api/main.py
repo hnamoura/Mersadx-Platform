@@ -27,7 +27,7 @@ from dotenv import load_dotenv
 
 from market import router as market_router, fetch_ohlcv as market_fetch_ohlcv
 from migrator import run_startup_migrations
-from script_runner import execute_mersadscript
+from script_runner import execute_mersadscript, validate_mersadscript_strict
 from alerts_worker import run_due_alerts_cycle
 from auth_core import (
     AI_RATE_BUCKETS,
@@ -327,11 +327,23 @@ class GroqProvider(LLMProvider):
             "temperature": temperature,
             "max_completion_tokens": 4096,
         }
+        want_json = "only valid json" in (system_prompt or "").lower()
+        if want_json:
+            payload["response_format"] = {"type": "json_object"}
         resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
-        if resp.status_code == 400 and "max_completion_tokens" in (resp.text or "").lower():
-            legacy_payload = {k: v for k, v in payload.items() if k != "max_completion_tokens"}
-            legacy_payload["max_tokens"] = 2000
-            resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=legacy_payload)
+        if resp.status_code == 400:
+            low_err = (resp.text or "").lower()
+            retried_payload = dict(payload)
+            changed = False
+            if "response_format" in low_err and "response_format" in retried_payload:
+                retried_payload.pop("response_format", None)
+                changed = True
+            if "max_completion_tokens" in low_err and "max_completion_tokens" in retried_payload:
+                retried_payload.pop("max_completion_tokens", None)
+                retried_payload["max_tokens"] = 2000
+                changed = True
+            if changed:
+                resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=retried_payload)
         return resp
 
     async def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
@@ -387,22 +399,70 @@ class GroqProvider(LLMProvider):
         raise HTTPException(status_code=502, detail="AI upstream service error")
 
 
+def _extract_balanced_json_object(text: str) -> Optional[str]:
+    """Scan balanced `{...}` object outside quoted strings so stray prose braces don't break parsing."""
+    in_str = False
+    esc = False
+    depth = 0
+    start_idx = -1
+    for i, ch in enumerate(text):
+        if esc:
+            esc = False
+            continue
+        if ch == "\\" and in_str:
+            esc = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if ch == "{":
+            if depth == 0:
+                start_idx = i
+            depth += 1
+        elif ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0 and start_idx >= 0:
+                    candidate = text[start_idx : i + 1]
+                    try:
+                        val = json.loads(candidate)
+                        if isinstance(val, dict):
+                            return candidate
+                    except json.JSONDecodeError:
+                        start_idx = -1
+    return None
+
+
 def _parse_llm_json(llm_response: str) -> Dict[str, Any]:
-    """Parse JSON returned by an LLM, stripping optional reasoning tags or code fences."""
+    """Parse JSON returned by an LLM, stripping reasoning tags, code fences, or surrounding prose."""
     cleaned = GroqProvider._clean_content(llm_response)
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
     try:
         parsed = json.loads(cleaned)
     except json.JSONDecodeError:
-        start = cleaned.find("{")
-        end = cleaned.rfind("}") + 1
-        if start >= 0 and end > start:
+        fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+        if fenced:
             try:
-                parsed = json.loads(cleaned[start:end])
+                parsed = json.loads(fenced.group(1))
+                if isinstance(parsed, dict):
+                    return parsed
             except json.JSONDecodeError:
-                raise HTTPException(status_code=502, detail="Invalid LLM response")
+                pass
+        bal = _extract_balanced_json_object(cleaned)
+        if bal:
+            parsed = json.loads(bal)
         else:
-            raise HTTPException(status_code=502, detail="Invalid LLM response")
+            start = cleaned.find("{")
+            end = cleaned.rfind("}") + 1
+            if start >= 0 and end > start:
+                try:
+                    parsed = json.loads(cleaned[start:end])
+                except json.JSONDecodeError:
+                    raise HTTPException(status_code=502, detail="Invalid LLM response")
+            else:
+                raise HTTPException(status_code=502, detail="Invalid LLM response")
     if not isinstance(parsed, dict):
         raise HTTPException(status_code=502, detail="Invalid LLM response shape")
     return parsed
@@ -590,28 +650,37 @@ class CandlePoint(BaseModel):
 class ChartAnalyzeRequest(BaseModel):
     symbol: str
     timeframe: str
-    school: str = Field(default="general", pattern="^(smc|ict|sr|fibonacci|general)$")
+    school: str = Field(default="confluence", pattern="^(smc|ict|sr|fibonacci|elliott|confluence|general)$")
     locale: str = Field(default="en", pattern="^(ar|en)$")
     candles: List[CandlePoint] = Field(..., max_length=2000)
+    structural_context: Optional[Dict[str, Any]] = None
 
 
 class Zone(BaseModel):
-    type: str  # OB | FVG | OTE | SR
+    id: Optional[str] = None
+    type: str  # OB | FVG | OTE | SR | SUPPLY | DEMAND | LIQ
     label: str
     price_high: float
     price_low: float
     time_start: int
     time_end: int
     color: str
+    status: Optional[str] = None
+    confidence: Optional[int] = None
+    rationale: Optional[str] = None
 
 
 class ChartAnalyzeResponse(BaseModel):
     analysis_id: str
     quota_remaining: int
     bias: str
+    confidence: Optional[int] = None
+    invalidation_price: Optional[float] = None
     zones: List[Zone]
     summary_ar: str
     summary_en: str
+    trade_setup: Optional[Dict[str, Any]] = None
+    primary_wave: Optional[Dict[str, Any]] = None
 
 
 class GenerateScriptRequest(BaseModel):
@@ -891,11 +960,22 @@ async def save_ai_analysis(
     summary_ar: str,
     summary_en: str,
     access_token: Optional[str] = None,
+    bias: str = "neutral",
+    extra_meta: Optional[Dict[str, Any]] = None,
 ) -> None:
-    """Persist AI chart analysis to Supabase ai_analyses under caller RLS."""
+    """Persist AI chart analysis (including bias & Elliott/setup metadata) to Supabase ai_analyses under caller RLS."""
     if not SUPABASE_URL or not SUPABASE_ANON_KEY or not access_token:
         return
     try:
+        stored_zones = (
+            {
+                "zones": [z.model_dump() for z in zones],
+                "bias": bias,
+                **(extra_meta or {}),
+            }
+            if extra_meta or bias != "neutral"
+            else [z.model_dump() for z in zones]
+        )
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 f"{SUPABASE_URL}/rest/v1/ai_analyses",
@@ -906,7 +986,7 @@ async def save_ai_analysis(
                     "symbol": req.symbol,
                     "timeframe": req.timeframe,
                     "school": req.school,
-                    "zones_json": [z.model_dump() for z in zones],
+                    "zones_json": stored_zones,
                     "summary_ar": summary_ar,
                     "summary_en": summary_en,
                 },
@@ -1108,19 +1188,25 @@ async def chart_analyze(
     swing_high_candle = max(candles, key=lambda c: c.high)
     swing_low_candle = min(candles, key=lambda c: c.low)
 
-    system_prompt = f"""You are an expert technical analyst specializing in {req.school.upper()} analysis.
-Return ONLY valid JSON with keys: bias, zones (array of {{type, label, price_high, price_low, time_start, time_end, color}}), summary_ar, summary_en.
-Zone types: OB (Order Block), FVG (Fair Value Gap), OTE (Optimal Trade Entry), SR (Support/Resistance).
+    ctx = req.structural_context if isinstance(req.structural_context, dict) else None
+    ctx_snippet = json.dumps(ctx, ensure_ascii=False)[:4000] if ctx else ""
+
+    system_prompt = f"""You are an institutional market analyst specializing in {req.school.upper()} (including Elliott Wave, Smart Money / ICT, Fibonacci, and structural BOS/CHoCH).
+Return ONLY valid JSON with keys: bias ("bullish"|"bearish"|"neutral"), confidence (0..100), invalidation_price (number|null), zones (array of {{type, label, price_high, price_low, time_start, time_end, color, status, rationale}}), summary_ar, summary_en.
+Zone types: OB (Order Block), FVG (Fair Value Gap), OTE (Optimal Trade Entry), SR (Support/Resistance), SUPPLY, DEMAND.
 Use UNIX ms timestamps within [{candles[0].timestamp}, {candles[-1].timestamp}] for time_start and time_end.
-Colors: #22c55e (bullish/green), #ef4444 (bearish/red), #f59e0b (neutral)."""
+If structural_context is provided, anchor your thesis, invalidation, wave commentary, and zones to those exact computed prices/timestamps cleanly instead of inventing contradicting coordinates.
+Provide rich, actionable bilingual explanation in BOTH summary_ar and summary_en covering wave state, liquidity targets, invalidation, and trade risk.
+Colors: #22c55e (bullish), #ef4444 (bearish), #f59e0b (neutral), #a855f7 (OTE)."""
 
     user_prompt = f"""Analyze {req.symbol} on {req.timeframe} timeframe using {req.school.upper()} methodology.
 Locale: {req.locale}. Total bars analyzed: {len(candles)}.
 Window range ms: {candles[0].timestamp} to {candles[-1].timestamp}.
 Swing High: {swing_high_candle.high} @ {swing_high_candle.timestamp}, Swing Low: {swing_low_candle.low} @ {swing_low_candle.timestamp}.
 Price change over window: {price_change:.2f}%.
+Computed structural & wave telemetry: {ctx_snippet or "(none provided)"}
 Sampled OHLC [ts, o, h, l, c]: {sampled}
-Provide structured zones aligned to the real timestamps and a summary in {req.locale}."""
+Provide structured zones aligned to the real timestamps and rich summaries."""
 
     try:
         provider = get_llm_provider()
@@ -1129,6 +1215,7 @@ Provide structured zones aligned to the real timestamps and a summary in {req.lo
 
         zones = [
             Zone(
+                id=z.get("id") or f"z-ai-{idx}",
                 type=z.get("type", "SR"),
                 label=z.get("label", "Zone"),
                 price_high=z.get("price_high", closes[-1]),
@@ -1136,14 +1223,34 @@ Provide structured zones aligned to the real timestamps and a summary in {req.lo
                 time_start=z.get("time_start", candles[0].timestamp),
                 time_end=z.get("time_end", candles[-1].timestamp),
                 color=z.get("color", "#f59e0b"),
+                status=z.get("status", "fresh"),
+                confidence=z.get("confidence"),
+                rationale=z.get("rationale"),
             )
-            for z in (parsed.get("zones") or [])
+            for idx, z in enumerate(parsed.get("zones") or [])
             if isinstance(z, dict)
         ]
 
         analysis_id = str(uuid.uuid4())
+        resolved_bias = str(parsed.get("bias") or bias).lower()
+        if resolved_bias not in ("bullish", "bearish", "neutral"):
+            resolved_bias = bias
         summary_ar = parsed.get("summary_ar", "تحليل فني")
         summary_en = parsed.get("summary_en", "Technical analysis")
+        inv_px = parsed.get("invalidation_price")
+        if inv_px is None and ctx:
+            inv_px = ctx.get("invalidationPrice")
+        conf_val = parsed.get("confidence") or (ctx.get("confidence") if ctx else None)
+
+        extra_meta = {}
+        if ctx:
+            for k in ("primaryWave", "alternateWave", "tradeSetup", "structureBreaks", "fibLevels"):
+                if ctx.get(k) is not None:
+                    extra_meta[k] = ctx[k]
+        if inv_px is not None:
+            extra_meta["invalidationPrice"] = inv_px
+        if conf_val is not None:
+            extra_meta["confidence"] = conf_val
 
         if not used_atomic_rpc:
             await increment_ai_quota(user_id, access_token, profile)
@@ -1155,15 +1262,21 @@ Provide structured zones aligned to the real timestamps and a summary in {req.lo
             summary_ar,
             summary_en,
             access_token,
+            bias=resolved_bias,
+            extra_meta=extra_meta or None,
         )
 
         return ChartAnalyzeResponse(
             analysis_id=analysis_id,
             quota_remaining=next_remaining,
-            bias=parsed.get("bias", bias),
+            bias=resolved_bias,
+            confidence=int(conf_val) if isinstance(conf_val, (int, float)) else None,
+            invalidation_price=float(inv_px) if isinstance(inv_px, (int, float)) else None,
             zones=zones,
             summary_ar=summary_ar,
             summary_en=summary_en,
+            trade_setup=ctx.get("tradeSetup") if ctx else None,
+            primary_wave=ctx.get("primaryWave") if ctx else None,
         )
     except HTTPException:
         await _refund_reserved_quota(user_id, used_atomic_rpc)
@@ -1189,27 +1302,79 @@ async def generate_script(
     next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
 
     if req.target_language == "mersadscript":
-        system_prompt = f"""You are an expert MersadScript (bilingual English/Arabic) developer. Generate a MersadScript indicator, expert strategy, or drawing tool based on the user's prompt.
+        system_prompt = f"""You are an expert MersadScript (bilingual English/Arabic) developer. Generate valid, runnable MersadScript v2 code with ZERO syntax errors.
 
-Grammar:
-- Comments: # comment (or // and /* ... */); hex colors #rrggbb / #rrggbbaa supported as unquoted literals
-- Header: indicator "<title>" [overlay | pane], expert "<title>" [overlay | pane], strategy "<title>" overlay, OR tool "<title>" overlay
-- Metadata & Backtest Options: info credit "<author>", option capital 10000, option fee 0.05, option size 50, option shorts true
-- Rich Inputs: input len = 14 "Period" (2..200), input a = point "Anchor", let col = input color "Color" = sky, let mode = input ("EMA","SMA") = "EMA", input bool/symbol/time
-- Variables & State: let x = expr, tuple let (m, sig, hist) = macd(close, 12, 26, 9), persistent keep x = 0 and x := x + 1, ternary cond ? a : b, series[1] history offset
-- Functions: fn name(p1, p2) = expr  OR  fn name(p1, p2) ... return expr end
-- Plots & Levels: draw expr name "<label>" [as line|columns|dots|area|steps] [color <hex|named|cond>] [width <1..4>] [style solid|dashed|histogram]; level 50 name "Mid" color gray dashed
-- Signals, Paint & Drawings: mark <above|below> "<symbol>" [color <col>]; paint <col>; alert "<template with {{close}}>"; new_line, new_box, new_label, vline, hline, new_circle
-- Corner HUD Panels (0-indexed up to 8 panels, 9 anchors): let p = new_panel("top_right", "small"); cell_in(p, 0, 0, "Label", gray); cell_in(p, 0, 1, val, mint)
-- Orders (expert / strategy only, next-bar-open fill): buy [size%] | sell [size%] | exit | close_pos | stop price | target price
-- Control Flow: if ... then ... [elif ... then ...] [else ...] end; repeat N ... end; while cond ... [break | continue] ... end; for i = 1 to 10 [step s] ... end
-- Built-ins: open, high, low, close, volume, time, bar, last, hl2/median, hlc3/typical, ohlc4, sma, avg, ema, smooth, wma, hma/hull, rsi, atr, true_range, macd, bands, stoch, adx, cci, mfi, obv, willr, momentum, stdev, highest, lowest, sum, change, roc, pct, crossup, crossdown, rising, falling, bars_since, htf("close", 240, 1), other("GOLD", "close", 0), symbol(), symbol_has("BTC"), timeframe(), bar_minutes(), bar_time, time_bar, bar_date, high_between, low_between, planet("mercury"), retrograde("venus"), moon_phase(), next_moon(), list/push/pop/get/len, fade(col, 0.2), to_text, abs, min, max, sqrt, round, clamp, nz/either, na (use na(x), never x == none)
-- Calm Palette: blue, white, ink, gray, sky, gold, sand, rose, mint, violet (Arabic keywords/functions also supported cleanly).
+STRICT SYNTAX RULES (CRITICAL):
+- NO semicolons (;), NO curly braces ({{ }}) for blocks, NO 'var'/'const'/'let' JS arrays/objects, NO Python 'def'/'function'.
+- One statement per line. Every block ('if', 'for', 'repeat', 'while', 'fn') MUST close with 'end' on its own line.
+- Inside multi-line 'if ... else ... end', ALWAYS put 'then' at the end of 'if' and 'elif' lines (`if a > b then`).
+- NEVER use JavaScript '&&' or '||' or 'null' — ALWAYS use 'and', 'or', 'not', 'none'.
+- NEVER use reserved keywords as variable names: `stop`, `target`, `level`, `color`, `name`, `width`, `style`, `as`, `mark`, `from`, `to`, `buy`, `sell`, `exit`, `input`, `option`, `info`, `draw`, `paint`, `table`, `keep`, `end`, `return`. (Use `sl`, `tp`, `lvl`, `col`, `dir` instead!)
+- `draw` and `level` statements MUST be at top level (NEVER inside `if` / loops).
+- Stateful TA calls (`ema`, `rsi`, `macd`, `bands`, `stoch`, `adx`, `crossup`, `crossdown`, `smooth`, `htf`) MUST run at top level or `if` body unconditionally on every bar — prefer computing them in top-level `let` variables BEFORE `if` blocks.
+- Check missing values with `na(x)`, never `x == none`. Use `nz(x, 0)` to guard `na`.
+- Header MUST be line 1: `indicator "<Title>" overlay|pane` OR `expert "<Title>" overlay` OR `tool "<Title>" overlay`.
+
+EXACT SIGNATURES (DO NOT GUESS ARITIES):
+- Inputs: `input len = 14 "Period" (2..200)` | `input show = true "Show Signals"` | `input c = color "Color" = sky` | `input a = point "Anchor"` | `let mode = input ("EMA","SMA") = "EMA"`
+- Backtest options (expert/strategy only): `option capital 10000`, `option fee 0.05`, `option size 50`, `option shorts true`
+- Variables & State: `let x = expr`, `keep cnt = 0` + `cnt := cnt + 1`, `cond ? a : b`, `close[1]`
+- Series: `open`, `high`, `low`, `close`, `volume`, `time`, `bar`, `last`, `hl2`, `hlc3`, `hlcc4`, `ohlc4`
+- TA Built-ins: `sma(src, n)`, `ema(src, n)`, `smooth(src, n)`, `wma(src, n)`, `hma(src, n)`, `rsi(src, n)`, `atr(n)`, `true_range()`, `stdev(src, n)`, `highest(src, n)`, `lowest(src, n)`, `sum(src, n)`, `change(src, n)`, `roc(src, n)`, `pct(src, n)`, `crossup(a, b)`, `crossdown(a, b)`, `rising(src, n)`, `falling(src, n)`, `bars_since(cond)`, `prev(src, k)`
+- Tuple TA Built-ins (must unpack with `let (a, b, c) = ...`):
+  `let (m, sig, hist) = macd(close, 12, 26, 9)`
+  `let (upper, mid, lower) = bands(close, 20, 2)`
+  `let (k_val, d_val) = stoch(14, 3, 3)`
+  `let (adx_val, pdi, mdi) = adx(14)`
+- Plots & Visuals:
+  `draw val name "Label" as line color sky width 2` (`as`: `line|columns|dots|area|steps`, `style`: `solid|dashed|histogram`)
+  `level 70 name "OB" color rose dashed`
+  `if cond then\n  mark below "▲" color mint\n  alert "Bullish on {{{{ticker}}}} @ {{{{close}}}}"\nend`
+  `let p = new_panel("top_right", "small")` + `cell_in(p, 0, 0, "RSI", gray)` + `cell_in(p, 0, 1, to_text(r, 1), mint)`
+  Drawings: `new_line(b1, p1, b2, p2, sky, 1, "solid", "none")`, `new_box(b1, hi, b2, lo, sky, fade(sky, 0.14), "")`, `new_label(b, p, "Txt", sky, "above", white, "small")`, `hline(p, "Lvl", gold, "dashed", 1, b1)`, `vline(b, "Time", gray, "dashed", 1)`
+- Orders (`expert`/`strategy` only): `buy [size%]`, `sell [size%]`, `exit`, `close_pos`, `stop <price>`, `target <price>`
+- Colors: `blue`, `white`, `ink`, `gray`, `sky`, `gold`, `sand`, `rose`, `mint`, `violet`, `red`, `green`, `yellow`, `orange`, `purple`, `cyan`, `#rrggbb`
+
+VERIFIED EXAMPLES:
+Example 1 (Indicator):
+indicator "RSI & EMA Bias" pane
+input len = 14 "RSI Period" (5..50)
+input emaLen = 21 "EMA Filter" (5..200)
+let r = rsi(close, len)
+let e = ema(close, emaLen)
+let col = nz(r, 50) >= 50 ? mint : rose
+draw r name "RSI" color col width 2
+level 70 name "OB" color rose dashed
+level 30 name "OS" color mint dashed
+let hud = new_panel("top_right", "small")
+cell_in(hud, 0, 0, "RSI", gray)
+cell_in(hud, 0, 1, to_text(r, 1), col)
+
+Example 2 (Expert):
+expert "ATR Trend Rider" overlay
+option capital 10000
+option fee 0.05
+option size 50
+input fast = 9 "Fast EMA" (2..100)
+input slow = 21 "Slow EMA" (5..200)
+let f = ema(close, fast)
+let s = ema(close, slow)
+let vol = atr(14)
+draw f name "Fast" color sky width 2
+draw s name "Slow" color gold width 2
+if crossup(f, s) and not na(vol) then
+  stop low - vol * 1.5
+  target close + vol * 3
+  buy
+end
+if crossdown(f, s) then
+  sell
+end
 
 Return ONLY valid JSON with keys: title, language, is_overlay, source_code, explanation.
 Locale: {req.locale}"""
     else:
-        system_prompt = f"""You are an expert Pine Script / JavaScript developer. Generate a Pro JS (QuickJS-WASM) indicator or strategy.
+        system_prompt = f"""You are an expert JavaScript trading-indicator developer. Generate a Pro JS (QuickJS-WASM) indicator or strategy.
 
 Contract:
 - function calculate(ctx) {{ ... }}
@@ -1231,6 +1396,32 @@ Target language: {req.target_language}"""
         provider = get_llm_provider()
         llm_response = await provider.generate(system_prompt, user_prompt)
         parsed = _parse_llm_json(llm_response)
+        source_out = str(parsed.get("source_code") or "")
+
+        if req.target_language == "mersadscript":
+            try:
+                source_out = validate_mersadscript_strict(source_out)
+            except Exception as first_err:
+                logger.info("MersadScript AI validation repair triggered: %s", first_err)
+                repair_prompt = (
+                    f"Your generated MersadScript failed compilation/execution with this exact error:\n"
+                    f"ERROR: {first_err}\n\n"
+                    f"Broken source_code:\n```mersadscript\n{source_out}\n```\n\n"
+                    f"Original user request: {req.prompt}\n\n"
+                    f"Fix the error completely obeying ALL MersadScript syntax rules (no semicolons, `end` closes blocks, avoid reserved words as variables, correct TA signatures). Return ONLY valid JSON with keys: title, language, is_overlay, source_code, explanation."
+                )
+                repair_resp = await provider.generate(system_prompt, repair_prompt, temperature=0.15)
+                repaired_parsed = _parse_llm_json(repair_resp)
+                repaired_src = str(repaired_parsed.get("source_code") or "")
+                try:
+                    source_out = validate_mersadscript_strict(repaired_src)
+                    parsed = repaired_parsed
+                except Exception as repair_err:
+                    logger.warning("MersadScript AI repair still failed validation: %s", repair_err)
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"AI generated invalid MersadScript syntax: {repair_err}",
+                    )
 
         if not used_atomic_rpc:
             await increment_ai_quota(user_id, access_token, profile)
@@ -1239,7 +1430,7 @@ Target language: {req.target_language}"""
             title=parsed.get("title", "Generated Script"),
             language=req.target_language,
             is_overlay=parsed.get("is_overlay", True),
-            source_code=parsed.get("source_code", ""),
+            source_code=source_out,
             explanation=parsed.get("explanation", ""),
             quota_remaining=next_remaining,
         )

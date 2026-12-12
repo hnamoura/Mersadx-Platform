@@ -3,10 +3,18 @@
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
+import {
+  CandlestickChart,
+  Briefcase,
+  PenTool,
+  Code2,
+  Radar,
+  Trophy,
+} from "lucide-react";
 
 const FEATURES = [
   {
-    icon: "📈",
+    icon: CandlestickChart,
     titleAr: "20 نوع شارت و21 إطاراً زمنياً",
     titleEn: "20 Chart Types & 21 Timeframes",
     descAr:
@@ -15,14 +23,14 @@ const FEATURES = [
       "From 1s–30s live crypto bars to 1Y across 20 chart styles, selectable timezone axis, Y-axis (+) quick alerts/orders, and timeline macro event pins.",
   },
   {
-    icon: "💼",
+    icon: Briefcase,
     titleAr: "منصة التداول التجريبي + مونت كارلو",
     titleEn: "Docked Paper Trading & Monte Carlo",
     descAr: "أوامر سوق ومحددة وإيقاف، تحجيم بالمخاطرة %، سحب الوقف والهدف على الشارت، أزرار شراء/بيع عائمة، المدرب التلقائي، ومحاكاة 1000 سيناريو.",
     descEn: "Market/Limit/Stop tickets, % risk sizing, draggable canvas SL/TP/Entry brackets, floating 1-click Buy/Sell, Automatic Coach, Monte Carlo & What-If grid.",
   },
   {
-    icon: "🎨",
+    icon: PenTool,
     titleAr: "35+ أداة رسم في فئات + قوالب والمفضلة",
     titleEn: "Categorized Drawing Tools & Favorites",
     descAr:
@@ -31,7 +39,7 @@ const FEATURES = [
       "Flyout groups for Channels, Fib/Gann, 15-degree Elliott waves, Harmonics, Shapes, Bars Pattern, draggable Star Favorites bar, Lock All, and Named Templates.",
   },
   {
-    icon: "🛠️",
+    icon: Code2,
     titleAr: "66 مؤشراً فنياً ولغة MersadScript",
     titleEn: "66 Indicators & Bilingual Scripting",
     descAr:
@@ -40,16 +48,16 @@ const FEATURES = [
       "66 built-in technical studies (including VRP binned histogram, ZigZag, STC, Elder Ray) with Indicator Templates plus bilingual Arabic/English MersadScript supporting multi-line fn, other(), moon_phase(), and Strategy Backtesting.",
   },
   {
-    icon: "🔍",
+    icon: Radar,
     titleAr: "اللحظات المشابهة، البث المباشر والشريط الجانبي",
     titleEn: "Similar Moments, Live Broadcast & Screener",
     descAr:
       "اكتشف التطابقات التاريخية المشابهة لحركة السعر الحالية، شارك بثاً حياً للشارت، واستخدم فرز السوق المباشر واسأل الشارت من الشريط الجانبي.",
     descEn:
-      "Historical fractal pattern matcher, Go-Live room sharing, 10-icon Right Rail with In-Chart Screener & Ask-Chart Q&A, plus interactive drag-zone /ai canvas.",
+      "Historical fractal pattern matcher, Go-Live room sharing, 10-icon Right Rail with In-Chart Screener & Ask-Chart Q&A, plus interactive Chart AI Inspector.",
   },
   {
-    icon: "🏆",
+    icon: Trophy,
     titleAr: "المتجر، التحديات والمبارزات، والمكتبة",
     titleEn: "Store, Funded Challenges & Library",
     descAr: "متجر مؤشرات المجتمع وملفات المطورين، تصويت Crowd Trade وتحديات التمويل ومبارزات 1v1، المكتبة المفتوحة، بيانات الأسهم الأمريكية، الخريطة الحرارية، وتنبيهات Webhook.",
@@ -61,7 +69,7 @@ export default function FeaturesPage() {
   const { locale, tx } = useLocale();
 
   return (
-    <div className="min-h-screen bg-surface text-text selection:bg-accent/30 flex flex-col">
+    <div className="min-h-screen bg-bg/95 text-text selection:bg-accent/30 flex flex-col">
       <MarketingNav activePath="/features" />
 
       <main className="max-w-6xl mx-auto px-6 py-12 flex-1 w-full">
@@ -69,20 +77,25 @@ export default function FeaturesPage() {
           {tx("الميزات", "Features")}
         </h1>
         <div className="grid md:grid-cols-3 gap-6">
-          {FEATURES.map((f, i) => (
-            <div
-              key={i}
-              className="p-6 rounded-2xl liquid-card"
-            >
-              <div className="text-3xl mb-4">{f.icon}</div>
-              <h3 className="text-xl font-bold text-text mb-3">
-                {locale === "ar" ? f.titleAr : f.titleEn}
-              </h3>
-              <p className="text-muted leading-relaxed text-sm">
-                {locale === "ar" ? f.descAr : f.descEn}
-              </p>
-            </div>
-          ))}
+          {FEATURES.map((f, i) => {
+            const Icon = f.icon;
+            return (
+              <div
+                key={i}
+                className="p-6 rounded-2xl liquid-card"
+              >
+                <div className="w-11 h-11 rounded-xl bg-accent/12 border border-accent/25 text-accent flex items-center justify-center mb-4">
+                  <Icon className="w-5 h-5" />
+                </div>
+                <h3 className="text-xl font-bold text-text mb-3">
+                  {locale === "ar" ? f.titleAr : f.titleEn}
+                </h3>
+                <p className="text-muted leading-relaxed text-sm">
+                  {locale === "ar" ? f.descAr : f.descEn}
+                </p>
+              </div>
+            );
+          })}
         </div>
       </main>
       <MobileNav />

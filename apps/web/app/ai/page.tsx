@@ -9,6 +9,9 @@ import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { CURATED_ASSETS, type Kline } from "@mersadx/shared";
 import { fetchUnifiedKlines } from "@/lib/market-data";
+import { analyzeChartLocally } from "@/lib/ai/structural-engine";
+import type { AISchool } from "@/lib/ai/types";
+import { ChartAIInspector } from "@/components/ai/ChartAIInspector";
 import { MobileNav } from "@/components/layout/MobileNav";
 import {
   Sparkles,
@@ -63,6 +66,7 @@ export default function AIPage() {
     aiSummaryAr,
     aiSummaryEn,
     setAIAnalysis,
+    setAIAnalysisPayload,
     setAIAnalysisLoading,
     setSymbol: setStoreSymbol,
     profile,
@@ -83,7 +87,7 @@ export default function AIPage() {
 
   const [symbol, setSymbol] = React.useState("BTCUSDT");
   const [timeframe, setTimeframe] = React.useState("4h");
-  const [school, setSchool] = React.useState("smc");
+  const [school, setSchool] = React.useState<AISchool>("confluence");
   const [loading, setLoading] = React.useState(false);
   const [quotaRemaining, setQuotaRemaining] = React.useState<number | null>(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -243,100 +247,23 @@ export default function AIPage() {
   const runClientZoneAnalysis = React.useCallback(
     (rawKlines: Kline[], chosenSchool: string) => {
       if (rawKlines.length < 10) return;
-      const last = rawKlines[rawKlines.length - 1];
-      const first = rawKlines[0];
-      const hi = Math.max(...rawKlines.map((k) => k.high));
-      const bullish = last.close >= first.open;
-
-      // Scan actual 3-bar Fair Value Gaps (FVG) & swing Order Blocks from real candles
-      const detectedZones: Array<{
-        type: string;
-        label: string;
-        price_high: number;
-        price_low: number;
-        time_start: number;
-        time_end: number;
-        color: string;
-      }> = [];
-
-      let latestBullFvg: { lo: number; hi: number; ts: number } | null = null;
-      let latestBearFvg: { lo: number; hi: number; ts: number } | null = null;
-      let swingObBull: { lo: number; hi: number; ts: number } | null = null;
-      let swingObBear: { lo: number; hi: number; ts: number } | null = null;
-
-      for (let i = 2; i < rawKlines.length; i++) {
-        const c0 = rawKlines[i - 2];
-        const c1 = rawKlines[i - 1];
-        const c2 = rawKlines[i];
-        if (c2.low > c0.high && c1.close > c1.open) {
-          latestBullFvg = { lo: c0.high, hi: c2.low, ts: c0.openTime };
-          if (rawKlines[i - 2].close < rawKlines[i - 2].open) {
-            swingObBull = { lo: c0.low, hi: c0.high, ts: c0.openTime };
-          }
-        }
-        if (c2.high < c0.low && c1.close < c1.open) {
-          latestBearFvg = { lo: c2.high, hi: c0.low, ts: c0.openTime };
-          if (rawKlines[i - 2].close > rawKlines[i - 2].open) {
-            swingObBear = { lo: c0.low, hi: c0.high, ts: c0.openTime };
-          }
-        }
-      }
-
-      const pivotWindow = rawKlines.slice(-20);
-      const pivotLowCandle = pivotWindow.reduce((best, cur) => (cur.low < best.low ? cur : best), pivotWindow[0]);
-      const pivotHighCandle = pivotWindow.reduce((best, cur) => (cur.high > best.high ? cur : best), pivotWindow[0]);
-
-      const demandOb = swingObBull ?? {
-        lo: pivotLowCandle.low,
-        hi: Math.max(pivotLowCandle.open, pivotLowCandle.close),
-        ts: pivotLowCandle.openTime,
-      };
-      detectedZones.push({
-        type: chosenSchool === "fibonacci" ? "OTE" : "OB",
-        label: tx("منطقة طلب فعلية (Offline OB)", "Order Block (Offline Scan)"),
-        price_high: Number(demandOb.hi.toPrecision(6)),
-        price_low: Number(demandOb.lo.toPrecision(6)),
-        time_start: demandOb.ts,
-        time_end: last.openTime,
-        color: "#22c55e",
-      });
-
-      const fvgZone = bullish ? latestBullFvg ?? latestBearFvg : latestBearFvg ?? latestBullFvg;
-      if (fvgZone) {
-        detectedZones.push({
-          type: "FVG",
-          label: tx("فجوة قيمة عادلة مكتشفة (Offline FVG)", "Detected 3-Bar FVG (Offline)"),
-          price_high: Number(fvgZone.hi.toPrecision(6)),
-          price_low: Number(fvgZone.lo.toPrecision(6)),
-          time_start: fvgZone.ts,
-          time_end: last.openTime,
-          color: "#7c3aed",
-        });
-      }
-
-      const supplyOb = swingObBear ?? {
-        lo: Math.min(pivotHighCandle.open, pivotHighCandle.close),
-        hi: pivotHighCandle.high,
-        ts: pivotHighCandle.openTime,
-      };
-      detectedZones.push({
-        type: "SR",
-        label: tx("قمة سيولة/عرض (Offline S/R)", "Swing Supply / Liquidity High"),
-        price_high: Number(supplyOb.hi.toPrecision(6)),
-        price_low: Number(supplyOb.lo.toPrecision(6)),
-        time_start: supplyOb.ts,
-        time_end: last.openTime,
-        color: "#ef4444",
-      });
-
-      setAIAnalysis(
-        detectedZones,
-        bullish ? "bullish" : "bearish",
-        `[مسح هيكلي محلي غير متصل — ${symbol} · ${timeframe}] تم تحليل ${rawKlines.length} شمعة (${chosenSchool.toUpperCase()}): السعر ${last.close.toLocaleString()}، قاع الطلب المكتشف حول ${demandOb.lo.toLocaleString()} وقمة السيولة عند ${hi.toLocaleString()}.`,
-        `[Offline Structural Scan — ${symbol} · ${timeframe}] Audited ${rawKlines.length} real bars (${chosenSchool.toUpperCase()}): Close ${last.close.toLocaleString()}, swing demand near ${demandOb.lo.toLocaleString()}, liquidity high at ${hi.toLocaleString()}.`
+      const simpleBars = rawKlines.map((k) => ({
+        timestamp: k.openTime,
+        open: k.open,
+        high: k.high,
+        low: k.low,
+        close: k.close,
+        volume: k.volume,
+      }));
+      const payload = analyzeChartLocally(
+        simpleBars,
+        (chosenSchool as AISchool) || "confluence",
+        symbol,
+        timeframe
       );
+      setAIAnalysisPayload(payload);
     },
-    [symbol, timeframe, setAIAnalysis, tx]
+    [symbol, timeframe, setAIAnalysisPayload]
   );
 
   React.useEffect(() => {
@@ -376,7 +303,7 @@ export default function AIPage() {
       setLoading(true);
       setAIAnalysisLoading(true);
       try {
-        const candles = rawKlines.map((k) => ({
+        const simpleBars = rawKlines.map((k) => ({
           timestamp: k.openTime,
           open: k.open,
           high: k.high,
@@ -384,6 +311,13 @@ export default function AIPage() {
           close: k.close,
           volume: k.volume,
         }));
+        const localPayload = analyzeChartLocally(
+          simpleBars,
+          (chosenSchool as AISchool) || "confluence",
+          symbol,
+          timeframe
+        );
+        const candles = simpleBars;
 
         const apiResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
           method: "POST",
@@ -397,6 +331,15 @@ export default function AIPage() {
             school: chosenSchool,
             locale,
             candles,
+            structural_context: {
+              confidence: localPayload.confidence,
+              invalidationPrice: localPayload.invalidationPrice,
+              primaryWave: localPayload.primaryWave,
+              alternateWave: localPayload.alternateWave,
+              tradeSetup: localPayload.tradeSetup,
+              structureBreaks: localPayload.structureBreaks,
+              fibLevels: localPayload.fibLevels,
+            },
           }),
         });
 
@@ -407,20 +350,30 @@ export default function AIPage() {
 
         const data = await apiResp.json();
         setQuotaRemaining(data.quota_remaining ?? null);
-        setAIAnalysis(
-          (data.zones ?? []).map((z: any) => ({
-            type: z.type,
-            label: z.label,
-            price_high: z.price_high,
-            price_low: z.price_low,
-            time_start: z.time_start,
-            time_end: z.time_end,
-            color: z.color,
-          })),
-          data.bias,
-          data.summary_ar,
-          data.summary_en
-        );
+        const cloudZones = (data.zones ?? []).map((z: any, idx: number) => ({
+          id: z.id || `cloud-z-${idx}`,
+          type: z.type,
+          label: z.label,
+          price_high: z.price_high,
+          price_low: z.price_low,
+          time_start: z.time_start,
+          time_end: z.time_end,
+          color: z.color,
+          status: z.status || "fresh",
+          confidence: z.confidence,
+          rationale: z.rationale,
+        }));
+        setAIAnalysisPayload({
+          ...localPayload,
+          id: data.analysis_id || localPayload.id,
+          bias: (data.bias || localPayload.bias) as "bullish" | "bearish" | "neutral",
+          confidence: data.confidence ?? localPayload.confidence,
+          invalidationPrice: data.invalidation_price ?? localPayload.invalidationPrice,
+          summaryAr: data.summary_ar || localPayload.summaryAr,
+          summaryEn: data.summary_en || localPayload.summaryEn,
+          zones: cloudZones.length > 0 ? cloudZones : localPayload.zones,
+          source: "cloud",
+        });
         add({
           title: tx("اكتمل التحليل", "Analysis Complete"),
           description: toastPrefix ? `${toastPrefix} · ${data.bias}` : `${symbol} · ${data.bias}`,
@@ -450,7 +403,7 @@ export default function AIPage() {
       tx,
       configured,
       supabase,
-      setAIAnalysis,
+      setAIAnalysisPayload,
       setAIAnalysisLoading,
       add,
       runClientZoneAnalysis,
@@ -820,8 +773,10 @@ export default function AIPage() {
             <select
               className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
               value={school}
-              onChange={(e) => setSchool(e.target.value)}
+              onChange={(e) => setSchool(e.target.value as AISchool)}
             >
+              <option value="confluence">{tx("الشامل (Confluence)", "Confluence (All)")}</option>
+              <option value="elliott">{tx("موجات إليوت (Elliott Wave)", "Elliott Wave")}</option>
               <option value="smc">SMC</option>
               <option value="ict">ICT</option>
               <option value="sr">{tx("الدعم والمقاومة", "Support / Resistance")}</option>
@@ -1113,6 +1068,20 @@ export default function AIPage() {
           </div>
         </div>
 
+        <ChartAIInspector
+          embedded
+          bars={demoCandles.map((k) => ({
+            timestamp: k.openTime,
+            open: k.open,
+            high: k.high,
+            low: k.low,
+            close: k.close,
+            volume: k.volume,
+          }))}
+          onRunLocalScan={(s) => runClientZoneAnalysis(demoCandles, s || school)}
+          onEnhanceCloud={() => void runAnalysis()}
+        />
+
         {aiHistory.length > 0 && (
           <div className="bg-surface-2/40 border border-border rounded-xl p-4 space-y-3">
             <h3 className="text-sm font-semibold text-text">
@@ -1124,12 +1093,38 @@ export default function AIPage() {
                   key={item.id}
                   onClick={() => {
                     setSymbol(item.symbol);
-                    setAIAnalysis(
-                      Array.isArray(item.zones_json) ? item.zones_json : [],
-                      "neutral",
-                      item.summary_ar ?? "",
-                      item.summary_en ?? ""
-                    );
+                    const rawMeta = item.zones_json;
+                    const isWrapped = rawMeta && !Array.isArray(rawMeta) && typeof rawMeta === "object";
+                    const zonesList = Array.isArray(rawMeta) ? rawMeta : Array.isArray(rawMeta?.zones) ? rawMeta.zones : [];
+                    const savedBias = (isWrapped && typeof rawMeta.bias === "string" ? rawMeta.bias : "neutral") as "bullish" | "bearish" | "neutral";
+                    if (isWrapped) {
+                      setAIAnalysisPayload({
+                        id: item.id,
+                        symbol: item.symbol,
+                        timeframe: item.timeframe,
+                        school: (item.school as AISchool) || "confluence",
+                        bias: savedBias,
+                        confidence: rawMeta.confidence ?? 72,
+                        summaryAr: item.summary_ar ?? "",
+                        summaryEn: item.summary_en ?? "",
+                        zones: zonesList,
+                        primaryWave: rawMeta.primaryWave ?? null,
+                        alternateWave: rawMeta.alternateWave ?? null,
+                        structureBreaks: Array.isArray(rawMeta.structureBreaks) ? rawMeta.structureBreaks : [],
+                        fibLevels: Array.isArray(rawMeta.fibLevels) ? rawMeta.fibLevels : [],
+                        tradeSetup: rawMeta.tradeSetup ?? null,
+                        invalidationPrice: rawMeta.invalidationPrice ?? null,
+                        source: "cloud",
+                        createdAt: item.created_at,
+                      });
+                    } else {
+                      setAIAnalysis(
+                        zonesList,
+                        savedBias,
+                        item.summary_ar ?? "",
+                        item.summary_en ?? ""
+                      );
+                    }
                   }}
                   className="text-start p-3 rounded border border-border bg-surface hover:border-accent/50 transition-colors"
                 >

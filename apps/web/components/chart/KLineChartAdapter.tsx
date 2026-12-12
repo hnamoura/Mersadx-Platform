@@ -376,8 +376,8 @@ function buildChartStyles(
             },
       tooltip: {
         showRule: legendVisible ? "always" : "none",
-        title: { color: strongText },
-        legend: { color: textColor },
+        title: { color: strongText, family: '"JetBrains Mono", ui-monospace, monospace' },
+        legend: { color: textColor, family: '"JetBrains Mono", ui-monospace, monospace' },
         rect: {
           color: bgSurface,
           borderColor: lineColor,
@@ -407,12 +407,12 @@ function buildChartStyles(
     xAxis: {
       axisLine: { color: lineColor },
       tickLine: { color: lineColor },
-      tickText: { color: textColor },
+      tickText: { color: textColor, family: '"JetBrains Mono", ui-monospace, monospace' },
     },
     yAxis: {
       axisLine: { color: lineColor },
       tickLine: { color: lineColor },
-      tickText: { color: textColor },
+      tickText: { color: textColor, family: '"JetBrains Mono", ui-monospace, monospace' },
     },
     separator: {
       color: lineColor,
@@ -534,6 +534,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     setActiveScriptToolId,
     compareSymbols,
     aiZones,
+    aiAnalysis,
+    aiLayerVisibility,
+    selectedAIOverlayId,
+    setSelectedAIOverlayId,
+    aiShowAlternateWave,
     alerts,
     addAlert,
     setPrefillSymbol,
@@ -2231,26 +2236,174 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     });
   }, [prevCloseVisible, theme, symbol, interval, isPrimary, chartReadyTick]);
 
-  // Sync AI Analysis Zones (editable & scoped to matching symbol pane)
+  // Sync Interactive AI Overlays (Zones, Elliott Waves, Invalidation, Structure BOS/CHoCH, Fibs, Trade Setup)
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    chart.removeOverlay({ groupId: "ai-zones" });
-    if (!isMatchingPrimary || aiZones.length === 0) return;
+    for (const grp of ["ai-zones", "ai-waves", "ai-invalidation", "ai-structure", "ai-fib", "ai-setup"]) {
+      chart.removeOverlay({ groupId: grp });
+    }
+    if (!isMatchingPrimary) return;
 
-    aiZones.forEach((z) => {
-      chart.createOverlay({
-        name: "aiZone",
-        groupId: "ai-zones",
-        lock: false,
-        points: [
-          { timestamp: z.time_start, value: z.price_high },
-          { timestamp: z.time_end, value: z.price_low },
-        ],
-        extendData: z,
+    const bars = chart.getDataList?.() ?? [];
+    const fallbackStartTs = bars[0]?.timestamp ?? Date.now() - 86_400_000;
+    const fallbackEndTs = bars[bars.length - 1]?.timestamp ?? Date.now();
+
+    if (aiLayerVisibility.zones && aiZones.length > 0) {
+      aiZones.forEach((z, idx) => {
+        if (z.visible === false) return;
+        const zId = z.id || `z-${idx}`;
+        chart.createOverlay({
+          id: `ai-zone-${zId}`,
+          name: "aiZone",
+          groupId: "ai-zones",
+          lock: true,
+          points: [
+            { timestamp: z.time_start, value: z.price_high },
+            { timestamp: z.time_end, value: z.price_low },
+          ],
+          extendData: { ...z, id: zId, selected: selectedAIOverlayId === zId },
+          onClick: () => {
+            setSelectedAIOverlayId(zId);
+            return true;
+          },
+        });
       });
-    });
-  }, [aiZones, isMatchingPrimary, chartReadyTick]);
+    }
+
+    if (aiLayerVisibility.waves && aiAnalysis?.primaryWave && aiAnalysis.primaryWave.points.length >= 2) {
+      const pw = aiAnalysis.primaryWave;
+      chart.createOverlay({
+        id: `ai-wave-${pw.id}`,
+        name: "aiElliottWave",
+        groupId: "ai-waves",
+        lock: true,
+        points: [
+          { timestamp: pw.points[0].timestamp, value: pw.points[0].price },
+          {
+            timestamp: pw.points[pw.points.length - 1].timestamp,
+            value: pw.points[pw.points.length - 1].price,
+          },
+        ],
+        extendData: {
+          points: pw.points,
+          projectedPoints: pw.projectedPoints,
+          direction: pw.direction,
+          degree: pw.degree,
+          isAlternate: false,
+          selected: selectedAIOverlayId === pw.id,
+        },
+        onClick: () => {
+          setSelectedAIOverlayId(pw.id);
+          return true;
+        },
+      });
+
+      if (aiShowAlternateWave && aiAnalysis.alternateWave && aiAnalysis.alternateWave.points.length >= 2) {
+        const aw = aiAnalysis.alternateWave;
+        chart.createOverlay({
+          id: `ai-wave-${aw.id}`,
+          name: "aiElliottWave",
+          groupId: "ai-waves",
+          lock: true,
+          points: [
+            { timestamp: aw.points[0].timestamp, value: aw.points[0].price },
+            {
+              timestamp: aw.points[aw.points.length - 1].timestamp,
+              value: aw.points[aw.points.length - 1].price,
+            },
+          ],
+          extendData: {
+            points: aw.points,
+            projectedPoints: aw.projectedPoints,
+            direction: aw.direction,
+            degree: aw.degree,
+            isAlternate: true,
+            selected: selectedAIOverlayId === aw.id,
+          },
+          onClick: () => {
+            setSelectedAIOverlayId(aw.id);
+            return true;
+          },
+        });
+      }
+    }
+
+    if (aiLayerVisibility.invalidation && aiAnalysis?.invalidationPrice && aiAnalysis.invalidationPrice > 0) {
+      chart.createOverlay({
+        id: "ai-invalidation-line",
+        name: "aiInvalidationLine",
+        groupId: "ai-invalidation",
+        lock: true,
+        points: [{ timestamp: fallbackEndTs, value: aiAnalysis.invalidationPrice }],
+      });
+    }
+
+    if (aiLayerVisibility.structure && aiAnalysis?.structureBreaks?.length) {
+      aiAnalysis.structureBreaks.forEach((brk) => {
+        chart.createOverlay({
+          id: `ai-brk-${brk.id}`,
+          name: "aiStructureBreak",
+          groupId: "ai-structure",
+          lock: true,
+          points: [
+            { timestamp: brk.fromTime, value: brk.price },
+            { timestamp: brk.toTime, value: brk.price },
+          ],
+          extendData: brk,
+          onClick: () => {
+            setSelectedAIOverlayId(brk.id);
+            return true;
+          },
+        });
+      });
+    }
+
+    if (aiLayerVisibility.fib && aiAnalysis?.fibLevels?.length) {
+      const levels = aiAnalysis.fibLevels;
+      const firstLv = levels[0];
+      const lastLv = levels[levels.length - 1];
+      chart.createOverlay({
+        id: "ai-fib-ladder",
+        name: "aiFibLevels",
+        groupId: "ai-fib",
+        lock: true,
+        points: [
+          { timestamp: firstLv.fromTime || fallbackStartTs, value: firstLv.price },
+          { timestamp: firstLv.toTime || fallbackEndTs, value: lastLv.price },
+        ],
+        extendData: { levels },
+      });
+    }
+
+    if (aiLayerVisibility.setup && aiAnalysis?.tradeSetup) {
+      const setup = aiAnalysis.tradeSetup;
+      chart.createOverlay({
+        id: `ai-setup-${setup.id}`,
+        name: "aiTradeSetup",
+        groupId: "ai-setup",
+        lock: true,
+        points: [
+          { timestamp: setup.timeStart || fallbackEndTs, value: setup.entry },
+          { timestamp: setup.timeEnd || fallbackEndTs, value: setup.tp1 },
+        ],
+        extendData: setup,
+        onClick: () => {
+          setSelectedAIOverlayId(setup.id);
+          return true;
+        },
+      });
+    }
+  }, [
+    aiZones,
+    aiAnalysis,
+    aiLayerVisibility,
+    selectedAIOverlayId,
+    aiShowAlternateWave,
+    setSelectedAIOverlayId,
+    isMatchingPrimary,
+    chartReadyTick,
+  ]);
 
   // Sync persisted Drawings (scoped to matching symbol pane with drag-sync & properties)
   React.useEffect(() => {
