@@ -165,7 +165,15 @@ app.include_router(market_router)
 
 # ── Environment ─────────────────────────────────────────────────────────────
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+DEFAULT_GROQ_MODELS = (
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3.8-27b",
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "llama-3.3-70b-versatile",
+)
+GROQ_MODEL = (os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODELS[0]).strip() or DEFAULT_GROQ_MODELS[0]
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")
@@ -217,39 +225,187 @@ class LLMProvider:
 
 
 class GroqProvider(LLMProvider):
-    """Groq API provider for LLM inference."""
+    """Groq API provider for LLM inference with automatic model fallback & /models discovery."""
 
-    def __init__(self, api_key: str, model: str = "llama-3.3-70b-versatile"):
+    _NON_CHAT_TOKENS = (
+        "whisper",
+        "orpheus",
+        "tts",
+        "guard",
+        "safeguard",
+        "prompt-guard",
+        "embed",
+        "rerank",
+        "moderation",
+    )
+
+    def __init__(self, api_key: str, model: str = DEFAULT_GROQ_MODELS[0]):
         self.api_key = api_key
-        self.model = model
+        self.model = (model or DEFAULT_GROQ_MODELS[0]).strip() or DEFAULT_GROQ_MODELS[0]
         self.base_url = "https://api.groq.com/openai/v1"
+        self._resolved_model: Optional[str] = None
+        self._discovered_models: Optional[List[str]] = None
+
+    @classmethod
+    def _is_chat_model(cls, model_id: str) -> bool:
+        low = (model_id or "").strip().lower()
+        return bool(low) and not any(tok in low for tok in cls._NON_CHAT_TOKENS)
+
+    @staticmethod
+    def _is_model_unavailable(status_code: int, body: str) -> bool:
+        if status_code == 404:
+            return True
+        if status_code == 400:
+            low = (body or "").lower()
+            return any(
+                marker in low
+                for marker in (
+                    "model_not_found",
+                    "model_decommissioned",
+                    "decommissioned",
+                    "does not exist",
+                    "not supported",
+                    "invalid model",
+                )
+            )
+        return False
+
+    @staticmethod
+    def _clean_content(raw: str) -> str:
+        return re.sub(r"<think>.*?</think>", "", raw or "", flags=re.DOTALL | re.IGNORECASE).strip()
+
+    async def _discover_chat_models(self, client: httpx.AsyncClient) -> List[str]:
+        if self._discovered_models is not None:
+            return self._discovered_models
+        try:
+            resp = await client.get(
+                f"{self.base_url}/models",
+                headers={"Authorization": f"Bearer {self.api_key}"},
+            )
+            if resp.status_code != 200:
+                return []
+            items = (resp.json() or {}).get("data") or []
+            raw_ids = [
+                str(item.get("id") or "").strip()
+                for item in items
+                if isinstance(item, dict) and self._is_chat_model(str(item.get("id") or ""))
+            ]
+            # Prefer larger / modern production reasoning & Llama 4 models first
+            priority = {m: idx for idx, m in enumerate(DEFAULT_GROQ_MODELS)}
+            ordered = sorted(
+                dict.fromkeys(raw_ids),
+                key=lambda mid: (
+                    priority.get(mid, 100),
+                    0 if "120b" in mid or "maverick" in mid or "70b" in mid else 1,
+                    mid,
+                ),
+            )
+            self._discovered_models = ordered
+            return ordered
+        except Exception as exc:
+            logger.debug("Groq /models discovery skipped: %s", exc)
+            return []
+
+    async def _post_completion(
+        self,
+        client: httpx.AsyncClient,
+        model_id: str,
+        system_prompt: str,
+        user_prompt: str,
+        temperature: float,
+    ) -> httpx.Response:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        payload: Dict[str, Any] = {
+            "model": model_id,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": temperature,
+            "max_completion_tokens": 4096,
+        }
+        resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
+        if resp.status_code == 400 and "max_completion_tokens" in (resp.text or "").lower():
+            legacy_payload = {k: v for k, v in payload.items() if k != "max_completion_tokens"}
+            legacy_payload["max_tokens"] = 2000
+            resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=legacy_payload)
+        return resp
 
     async def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
         if not self.api_key:
             raise HTTPException(status_code=503, detail="GROQ_API_KEY not configured")
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(
-                f"{self.base_url}/chat/completions",
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": self.model,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "temperature": temperature,
-                    "max_tokens": 2000,
-                },
+        queue: List[str] = list(
+            dict.fromkeys(
+                m
+                for m in (self._resolved_model, self.model, *DEFAULT_GROQ_MODELS)
+                if m
             )
-            if resp.status_code != 200:
-                logger.warning("Groq API error status=%s body=%s", resp.status_code, resp.text[:300])
+        )
+        tried: set[str] = set()
+        discovered_once = False
+
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            idx = 0
+            while idx < len(queue):
+                candidate = queue[idx]
+                idx += 1
+                if candidate in tried:
+                    continue
+                tried.add(candidate)
+
+                resp = await self._post_completion(
+                    client, candidate, system_prompt, user_prompt, temperature
+                )
+                if resp.status_code == 200:
+                    data = resp.json() or {}
+                    choices = data.get("choices") or []
+                    msg = (choices[0].get("message") if choices and isinstance(choices[0], dict) else {}) or {}
+                    content = self._clean_content(str(msg.get("content") or ""))
+                    if content:
+                        if candidate != self.model or self._resolved_model != candidate:
+                            logger.info("Groq resolved active model=%s", candidate)
+                        self._resolved_model = candidate
+                        return content
+                    logger.warning("Groq empty completion for model=%s; trying next candidate", candidate)
+                    continue
+
+                body_preview = (resp.text or "")[:300]
+                logger.warning("Groq API error model=%s status=%s body=%s", candidate, resp.status_code, body_preview)
+                if self._is_model_unavailable(resp.status_code, body_preview):
+                    if not discovered_once and idx >= len(queue):
+                        discovered_once = True
+                        for live_id in await self._discover_chat_models(client):
+                            if live_id not in tried and live_id not in queue:
+                                queue.append(live_id)
+                    continue
                 raise HTTPException(status_code=502, detail="AI upstream service error")
-            data = resp.json()
-            return data["choices"][0]["message"]["content"]
+
+        raise HTTPException(status_code=502, detail="AI upstream service error")
+
+
+def _parse_llm_json(llm_response: str) -> Dict[str, Any]:
+    """Parse JSON returned by an LLM, stripping optional reasoning tags or code fences."""
+    cleaned = GroqProvider._clean_content(llm_response)
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}") + 1
+        if start >= 0 and end > start:
+            try:
+                parsed = json.loads(cleaned[start:end])
+            except json.JSONDecodeError:
+                raise HTTPException(status_code=502, detail="Invalid LLM response")
+        else:
+            raise HTTPException(status_code=502, detail="Invalid LLM response")
+    if not isinstance(parsed, dict):
+        raise HTTPException(status_code=502, detail="Invalid LLM response shape")
+    return parsed
 
 
 llm_provider: Optional[LLMProvider] = None
@@ -969,19 +1125,7 @@ Provide structured zones aligned to the real timestamps and a summary in {req.lo
     try:
         provider = get_llm_provider()
         llm_response = await provider.generate(system_prompt, user_prompt)
-        # Parse LLM JSON response
-        try:
-            parsed = json.loads(llm_response)
-        except json.JSONDecodeError:
-            # Fallback: extract JSON from text
-            start = llm_response.find("{")
-            end = llm_response.rfind("}") + 1
-            if start >= 0 and end > start:
-                parsed = json.loads(llm_response[start:end])
-            else:
-                raise HTTPException(status_code=502, detail="Invalid LLM response")
-        if not isinstance(parsed, dict):
-            raise HTTPException(status_code=502, detail="Invalid LLM response shape")
+        parsed = _parse_llm_json(llm_response)
 
         zones = [
             Zone(
@@ -1086,17 +1230,7 @@ Target language: {req.target_language}"""
     try:
         provider = get_llm_provider()
         llm_response = await provider.generate(system_prompt, user_prompt)
-        try:
-            parsed = json.loads(llm_response)
-        except json.JSONDecodeError:
-            start = llm_response.find("{")
-            end = llm_response.rfind("}") + 1
-            if start >= 0 and end > start:
-                parsed = json.loads(llm_response[start:end])
-            else:
-                raise HTTPException(status_code=502, detail="Invalid LLM response")
-        if not isinstance(parsed, dict):
-            raise HTTPException(status_code=502, detail="Invalid LLM response shape")
+        parsed = _parse_llm_json(llm_response)
 
         if not used_atomic_rpc:
             await increment_ai_quota(user_id, access_token, profile)

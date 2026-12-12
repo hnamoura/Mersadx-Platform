@@ -2726,6 +2726,78 @@ def test_migrator_find_migrations_dir_shallow_container_path(monkeypatch, tmp_pa
     assert found == mig_dir
 
 
+@pytest.mark.asyncio
+async def test_groq_provider_falls_back_on_404_and_discovers_models(monkeypatch):
+    import main
+
+    seen_models = []
+
+    class _Resp:
+        def __init__(self, status_code, data=None, text=""):
+            self.status_code = status_code
+            self._data = data
+            self.text = text or ("" if data is None else str(data))
+
+        def json(self):
+            return self._data
+
+    class _Client:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None):
+            if url.endswith("/models"):
+                return _Resp(
+                    200,
+                    {
+                        "data": [
+                            {"id": "whisper-large-v3"},
+                            {"id": "openai/gpt-oss-safeguard-20b"},
+                            {"id": "discovered-chat-model"},
+                        ]
+                    },
+                )
+            return _Resp(404, {})
+
+        async def post(self, url, headers=None, json=None):
+            m = (json or {}).get("model")
+            seen_models.append(m)
+            if m == "discovered-chat-model":
+                return _Resp(
+                    200,
+                    {
+                        "choices": [
+                            {"message": {"content": "<think>trace {ignored}</think>\n```json\n{\"ok\": true}\n```"}}
+                        ]
+                    },
+                )
+            return _Resp(
+                404,
+                {"error": {"message": f"The model `{m}` does not exist", "code": "model_not_found"}},
+                text='{"error":{"code":"model_not_found"}}',
+            )
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", _Client)
+    provider = main.GroqProvider("groq-test-key", model="llama-3.3-70b-versatile")
+    first = await provider.generate("sys", "usr")
+    parsed = main._parse_llm_json(first)
+    assert parsed == {"ok": True}
+    assert seen_models[0] == "llama-3.3-70b-versatile"
+    assert seen_models[-1] == "discovered-chat-model"
+    assert provider._resolved_model == "discovered-chat-model"
+
+    seen_models.clear()
+    second = await provider.generate("sys", "usr")
+    assert main._parse_llm_json(second) == {"ok": True}
+    assert seen_models == ["discovered-chat-model"]
+
+
 
 
 
