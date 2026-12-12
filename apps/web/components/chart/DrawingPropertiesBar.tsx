@@ -49,7 +49,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
       } flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] px-2.5 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-xl text-xs`}
       aria-label="Drawing properties"
     >
-      <span className="font-mono text-[11px] text-accent px-1.5 py-0.5 rounded bg-accent/10">
+      <span className="font-mono text-xs text-accent px-1.5 py-0.5 rounded bg-accent/10">
         {drawing.tool}
       </span>
 
@@ -78,7 +78,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
       <select
         value={drawing.lineWidth ?? 1.5}
         onChange={(e) => updateDrawing(drawing.id, { lineWidth: Number(e.target.value) })}
-        className="rounded border border-border bg-surface-2 px-1 py-0.5 text-[11px] text-text outline-none"
+        className="rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-text outline-none"
         aria-label={tx("سماكة الخط", "Line width")}
       >
         <option value={1}>1px</option>
@@ -91,19 +91,93 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         type="button"
         onClick={() =>
           updateDrawing(drawing.id, {
-            lineStyle: drawing.lineStyle === "dashed" ? "solid" : "dashed",
+            lineStyle:
+              drawing.lineStyle === "dashed"
+                ? "dotted"
+                : drawing.lineStyle === "dotted"
+                  ? "solid"
+                  : "dashed",
           })
         }
-        className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
-          drawing.lineStyle === "dashed"
+        className={`px-1.5 py-0.5 rounded border text-xs font-mono ${
+          drawing.lineStyle && drawing.lineStyle !== "solid"
             ? "border-accent bg-accent/15 text-accent"
             : "border-border bg-surface-2 text-muted hover:text-text"
         }`}
-        title={tx("نمط الخط", "Line style")}
+        title={tx("نمط الخط (متصل / متقطع / منقط)", "Line style (Solid / Dashed / Dotted)")}
         aria-label={tx("نمط الخط", "Line style")}
       >
-        {drawing.lineStyle === "dashed" ? "---" : "───"}
+        {drawing.lineStyle === "dashed" ? "---" : drawing.lineStyle === "dotted" ? "···" : "───"}
       </button>
+
+      {(drawing.tool === "rectangle" ||
+        drawing.tool === "circle" ||
+        drawing.tool === "triangle" ||
+        drawing.tool === "parallel-channel" ||
+        drawing.tool === "callout") && (
+        <div className="flex items-center gap-1 border-s border-border ps-1.5">
+          <input
+            type="color"
+            value={drawing.fillColor ?? drawing.color ?? "#7c3aed"}
+            onChange={(e) => updateDrawing(drawing.id, { fillColor: e.target.value })}
+            className="w-5 h-5 rounded border border-border bg-surface-2 cursor-pointer p-0"
+            title={tx("لون التعبئة", "Fill color")}
+            aria-label={tx("لون التعبئة", "Fill color")}
+          />
+          <input
+            type="range"
+            min={0}
+            max={60}
+            step={5}
+            value={Math.round((drawing.fillOpacity ?? 0.14) * 100)}
+            onChange={(e) => updateDrawing(drawing.id, { fillOpacity: Number(e.target.value) / 100 })}
+            className="w-14 accent-accent cursor-pointer"
+            title={tx("شفافية التعبئة", "Fill opacity %")}
+            aria-label={tx("شفافية التعبئة", "Fill opacity")}
+          />
+        </div>
+      )}
+
+      {(drawing.tool === "text" || drawing.tool === "callout") && (
+        <select
+          value={drawing.fontSize ?? 12}
+          onChange={(e) => updateDrawing(drawing.id, { fontSize: Number(e.target.value) })}
+          className="rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-text outline-none"
+          aria-label={tx("حجم الخط", "Font size")}
+          title={tx("حجم الخط", "Font size")}
+        >
+          <option value={10}>10px</option>
+          <option value={12}>12px</option>
+          <option value={14}>14px</option>
+          <option value={16}>16px</option>
+          <option value={20}>20px</option>
+        </select>
+      )}
+
+      {(drawing.tool === "trendline" || drawing.tool === "extended-line" || drawing.tool === "horizontal-ray" || drawing.tool === "vertical-ray" || drawing.tool === "info-line") && (
+        <button
+          type="button"
+          onClick={() =>
+            updateDrawing(drawing.id, {
+              arrowHead:
+                drawing.arrowHead === "end"
+                  ? "both"
+                  : drawing.arrowHead === "both"
+                    ? "none"
+                    : "end",
+            })
+          }
+          className={`px-1.5 py-0.5 rounded border text-xs font-mono ${
+            drawing.arrowHead && drawing.arrowHead !== "none"
+              ? "border-accent bg-accent/15 text-accent"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={tx("رأس السهم", "Arrow heads")}
+          aria-label={tx("رأس السهم", "Arrow heads")}
+        >
+          {drawing.arrowHead === "both" ? "↔" : drawing.arrowHead === "end" ? "→" : "—"}
+        </button>
+      )}
 
       {drawing.tool === "emoji" ? (
         <div className="flex items-center gap-1">
@@ -123,7 +197,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
             type="text"
             value={drawing.label ?? "🔥"}
             onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
-            className="w-12 rounded border border-border bg-surface-2 px-1 py-0.5 text-[11px] text-center text-text outline-none focus:border-accent"
+            className="w-12 rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-center text-text outline-none focus:border-accent"
             aria-label={tx("رمز تعبيري", "Emoji")}
           />
         </div>
@@ -133,7 +207,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
           value={drawing.label ?? "Setup | Bullish\nR:R | 1:3"}
           onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
           placeholder={tx("سطر 1 | قيمة\nسطر 2 | قيمة", "Row 1 | Val\nRow 2 | Val")}
-          className="w-40 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-mono text-text outline-none focus:border-accent resize-none leading-tight"
+          className="w-40 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs font-mono text-text outline-none focus:border-accent resize-none leading-tight"
           aria-label={tx("محتوى الجدول", "Table content")}
         />
       ) : drawing.tool === "image-overlay" ? (
@@ -143,7 +217,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
           value={drawing.label ?? ""}
           onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
           placeholder={tx("رابط الصورة https://… أو وصف", "https://image-url… or caption")}
-          className="w-40 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] font-mono text-text outline-none focus:border-accent"
+          className="w-40 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs font-mono text-text outline-none focus:border-accent"
           aria-label={tx("رابط الصورة", "Image URL or label")}
         />
       ) : (
@@ -152,7 +226,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
           value={drawing.label ?? ""}
           onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
           placeholder={tx("تسمية / BOS…", "Label / BOS…")}
-          className="w-24 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] text-text outline-none focus:border-accent"
+          className="w-24 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text outline-none focus:border-accent"
           aria-label={tx("تسمية الرسم", "Drawing label")}
         />
       )}
@@ -161,7 +235,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         <select
           value={drawing.degree ?? "Primary"}
           onChange={(e) => updateDrawing(drawing.id, { degree: e.target.value })}
-          className="rounded border border-border bg-surface-2 px-1 py-0.5 text-[10px] text-text outline-none"
+          className="rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-text outline-none"
           title={tx("درجة الموجة", "Wave Degree")}
         >
           {ELLIOTT_DEGREES.map((deg) => (
@@ -177,7 +251,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
           <button
             type="button"
             onClick={() => updateDrawing(drawing.id, { extendLeft: !drawing.extendLeft })}
-            className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+            className={`px-1.5 py-0.5 rounded border text-xs font-mono ${
               drawing.extendLeft
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-border bg-surface-2 text-muted hover:text-text"
@@ -189,7 +263,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
           <button
             type="button"
             onClick={() => updateDrawing(drawing.id, { extendRight: !drawing.extendRight })}
-            className={`px-1.5 py-0.5 rounded border text-[10px] font-mono flex items-center gap-0.5 ${
+            className={`px-1.5 py-0.5 rounded border text-xs font-mono flex items-center gap-0.5 ${
               drawing.extendRight
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-border bg-surface-2 text-muted hover:text-text"
@@ -222,7 +296,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
       <button
         type="button"
         onClick={() => toggleSelectDrawing(drawing.id)}
-        className={`px-1.5 py-0.5 rounded border text-[10px] flex items-center gap-1 ${
+        className={`px-1.5 py-0.5 rounded border text-xs flex items-center gap-1 ${
           selectedDrawingIds.includes(drawing.id)
             ? "border-accent bg-accent/15 text-accent"
             : "border-border bg-surface-2 text-muted hover:text-text"
@@ -240,7 +314,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
             value={grpName}
             onChange={(e) => setGrpName(e.target.value)}
             placeholder={tx("اسم المجموعة", "Group name")}
-            className="w-20 rounded border border-border bg-surface-2 px-1 py-0.5 text-[10px] outline-none"
+            className="w-20 rounded border border-border bg-surface-2 px-1 py-0.5 text-xs outline-none"
           />
           <button
             type="button"
@@ -248,7 +322,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
               groupSelectedDrawings(grpName || "Group");
               setGrpName("");
             }}
-            className="px-1.5 py-0.5 rounded bg-accent text-white text-[10px]"
+            className="px-1.5 py-0.5 rounded bg-accent text-white text-xs"
           >
             {tx("تجميع", "Group")}
           </button>
@@ -272,7 +346,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
                 value={tplName}
                 onChange={(e) => setTplName(e.target.value)}
                 placeholder={tx("اسم القالب…", "Template name…")}
-                className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[11px] outline-none"
+                className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs outline-none"
               />
               <button
                 type="button"
@@ -281,7 +355,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
                   saveDrawingTemplate(tplName, drawing);
                   setTplName("");
                 }}
-                className="px-2 py-0.5 rounded bg-accent text-white text-[10px]"
+                className="px-2 py-0.5 rounded bg-accent text-white text-xs"
               >
                 {tx("حفظ", "Save")}
               </button>
@@ -289,7 +363,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
             {drawingTemplates.map((t) => (
               <div
                 key={t.id}
-                className="w-full px-1.5 py-1 rounded hover:bg-surface-2 flex items-center justify-between gap-1 text-[11px]"
+                className="w-full px-1.5 py-1 rounded hover:bg-surface-2 flex items-center justify-between gap-1 text-xs"
               >
                 <button
                   type="button"
@@ -298,6 +372,10 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
                       color: t.color,
                       lineWidth: t.lineWidth,
                       lineStyle: t.lineStyle,
+                      fillColor: t.fillColor,
+                      fillOpacity: t.fillOpacity,
+                      fontSize: t.fontSize,
+                      arrowHead: t.arrowHead,
                       degree: t.degree,
                     });
                     setTplOpen(false);
@@ -351,7 +429,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
             <Crosshair className="w-3.5 h-3.5" />
           </button>
           {coordsOpen && (
-            <div className="absolute top-full mt-1 end-0 z-50 w-64 rounded-xl border border-border bg-surface p-2.5 shadow-2xl space-y-2 text-[11px]">
+            <div className="absolute top-full mt-1 end-0 z-50 w-64 rounded-xl border border-border bg-surface p-2.5 shadow-2xl space-y-2 text-xs">
               <div className="flex items-center justify-between font-semibold text-text">
                 <span>{tx("إحداثيات النقاط", "Point Coordinates")}</span>
                 <button type="button" onClick={() => setCoordsOpen(false)} className="text-muted hover:text-text">×</button>
@@ -413,7 +491,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
             <SlidersHorizontal className="w-3.5 h-3.5" />
           </button>
           {fibOpen && (
-            <div className="absolute top-full mt-1 end-0 z-50 w-64 rounded-xl border border-border bg-surface p-2.5 shadow-2xl space-y-2 text-[11px]">
+            <div className="absolute top-full mt-1 end-0 z-50 w-64 rounded-xl border border-border bg-surface p-2.5 shadow-2xl space-y-2 text-xs">
               <div className="flex items-center justify-between font-semibold text-text">
                 <span>{tx("مستويات فيبوناتشي", "Fib Custom Levels")}</span>
                 <button
@@ -431,7 +509,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
                       fibLevels: [...base, { level: 0.886, color: "#f59e0b", dashed: true, side: "right" }],
                     });
                   }}
-                  className="px-1.5 py-0.5 rounded bg-accent text-white text-[10px]"
+                  className="px-1.5 py-0.5 rounded bg-accent text-white text-xs"
                 >
                   + {tx("مستوى", "Add")}
                 </button>
@@ -474,7 +552,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
                         const next = arr.map((x, j) => (j === idx ? { ...x, dashed: !x.dashed } : x));
                         updateDrawing(drawing.id, { fibLevels: next });
                       }}
-                      className={`px-1 rounded border text-[9px] font-mono ${lv.dashed ? "border-accent text-accent" : "border-border text-muted"}`}
+                      className={`px-1 rounded border text-xs font-mono ${lv.dashed ? "border-accent text-accent" : "border-border text-muted"}`}
                     >
                       --
                     </button>
@@ -486,7 +564,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
                         );
                         updateDrawing(drawing.id, { fibLevels: next });
                       }}
-                      className="px-1 rounded border border-border text-[9px] font-mono text-muted"
+                      className="px-1 rounded border border-border text-xs font-mono text-muted"
                     >
                       {lv.side === "right" ? "R" : "L"}
                     </button>
@@ -508,7 +586,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
       )}
 
       {selectedDrawingIds.length > 1 && (
-        <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono text-[10px]">
+        <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent font-mono text-xs">
           {selectedDrawingIds.length}x
         </span>
       )}
@@ -520,7 +598,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
             visibilityTf: e.target.value as "all" | "current" | "above" | "below",
           })
         }
-        className={`px-1 py-0.5 rounded border text-[10px] font-mono outline-none ${
+        className={`px-1 py-0.5 rounded border text-xs font-mono outline-none ${
           drawing.visibilityTf && drawing.visibilityTf !== "all"
             ? "border-accent bg-accent/15 text-accent"
             : "border-border bg-surface-2 text-muted hover:text-text"

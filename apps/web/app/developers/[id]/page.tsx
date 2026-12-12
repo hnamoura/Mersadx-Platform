@@ -205,7 +205,7 @@ export default function DeveloperProfilePage() {
                 {devBio || tx("مطوّر مؤشرات واستراتيجيات على منصة MersadX.", "Indicator & strategy developer on MersadX.")}
               </p>
               {joinedAt && (
-                <div className="text-[11px] text-muted font-mono">
+                <div className="text-xs text-muted font-mono">
                   {tx("عضو منذ:", "Member since:")} {new Date(joinedAt).toLocaleDateString()}
                 </div>
               )}
@@ -215,14 +215,14 @@ export default function DeveloperProfilePage() {
           <div className="flex items-center gap-4 shrink-0 border-t sm:border-t-0 pt-3 sm:pt-0 border-border/60">
             <div className="text-center px-3">
               <div className="text-lg font-bold font-mono text-text">{scripts.length}</div>
-              <div className="text-[11px] text-muted">{tx("سكربتات منشورة", "Public Scripts")}</div>
+              <div className="text-xs text-muted">{tx("سكربتات منشورة", "Public Scripts")}</div>
             </div>
             <div className="text-center px-3 border-s border-border">
               <div className="text-lg font-bold font-mono text-up flex items-center justify-center gap-1">
                 <Download className="w-4 h-4" />
                 <span>{totalInstalls.toLocaleString()}</span>
               </div>
-              <div className="text-[11px] text-muted">{tx("تثبيت", "Installs")}</div>
+              <div className="text-xs text-muted">{tx("تثبيت", "Installs")}</div>
             </div>
           </div>
         </section>

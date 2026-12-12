@@ -1505,6 +1505,85 @@ async def market_quote_single(
     return q
 
 
+_MACRO_TITLE_AR_EXACT: Dict[str, str] = {
+    "cpi m/m": "مؤشر أسعار المستهلكين (شهري)",
+    "cpi y/y": "مؤشر أسعار المستهلكين (سنوي)",
+    "core cpi m/m": "مؤشر أسعار المستهلكين الأساسي (شهري)",
+    "core cpi y/y": "مؤشر أسعار المستهلكين الأساسي (سنوي)",
+    "non-farm employment change": "التغير في الوظائف غير الزراعية (NFP)",
+    "nonfarm payrolls": "الوظائف غير الزراعية (NFP)",
+    "adp non-farm employment change": "التغير في وظائف القطاع الخاص (ADP)",
+    "unemployment rate": "معدل البطالة",
+    "unemployment claims": "إعانات البطالة الأسبوعية",
+    "initial jobless claims": "طلبات إعانة البطالة الأولية",
+    "fomc statement": "بيان الفيدرالي الأمريكي (FOMC)",
+    "fomc meeting minutes": "محضر اجتماع الفيدرالي الأمريكي",
+    "fomc press conference": "المؤتمر الصحفي للفيدرالي الأمريكي",
+    "fomc economic projections": "التوقعات الاقتصادية للفيدرالي",
+    "federal funds rate": "قرار الفائدة الفيدرالية",
+    "interest rate decision": "قرار أسعار الفائدة",
+    "gdp q/q": "الناتج المحلي الإجمالي (ربع سنوي)",
+    "advance gdp q/q": "الناتج المحلي الإجمالي التقديري (ربع سنوي)",
+    "prelim gdp q/q": "الناتج المحلي الإجمالي الأولي (ربع سنوي)",
+    "final gdp q/q": "الناتج المحلي الإجمالي النهائي (ربع سنوي)",
+    "retail sales m/m": "مبيعات التجزئة (شهري)",
+    "core retail sales m/m": "مبيعات التجزئة الأساسية (شهري)",
+    "ppi m/m": "مؤشر أسعار المنتجين (شهري)",
+    "core ppi m/m": "مؤشر أسعار المنتجين الأساسي (شهري)",
+    "ism manufacturing pmi": "مؤشر مديري المشتريات الصناعي (ISM)",
+    "ism services pmi": "مؤشر مديري المشتريات الخدمي (ISM)",
+    "manufacturing pmi": "مؤشر مديري المشتريات الصناعي (PMI)",
+    "services pmi": "مؤشر مديري المشتريات الخدمي (PMI)",
+    "flash manufacturing pmi": "القراءة الأولية لمديري المشتريات الصناعي",
+    "flash services pmi": "القراءة الأولية لمديري المشتريات الخدمي",
+    "official bank rate": "سعر الفائدة الرسمي (بنك إنجلترا)",
+    "main refinancing rate": "سعر الفائدة الرئيسي (المركزي الأوروبي)",
+    "monetary policy statement": "بيان السياسة النقدية",
+    "consumer sentiment": "مؤشر ثقة المستهلك",
+}
+
+
+def _translate_macro_title_ar(title: str) -> str:
+    clean = " ".join((title or "").split())
+    if not clean:
+        return clean
+    low = clean.lower()
+    if low in _MACRO_TITLE_AR_EXACT:
+        return _MACRO_TITLE_AR_EXACT[low]
+    suffix = ""
+    base = clean
+    for code, ar_sfx in ((" m/m", " (شهري)"), (" y/y", " (سنوي)"), (" q/q", " (ربع سنوي)")):
+        if low.endswith(code):
+            suffix = ar_sfx
+            base = clean[: -len(code)].strip()
+            low = base.lower()
+            break
+    if low in _MACRO_TITLE_AR_EXACT:
+        return _MACRO_TITLE_AR_EXACT[low] + suffix
+    keyword_map = (
+        ("non-farm", "الوظائف غير الزراعية"),
+        ("nonfarm", "الوظائف غير الزراعية"),
+        ("unemployment claims", "إعانات البطالة الأسبوعية"),
+        ("jobless claims", "طلبات إعانة البطالة"),
+        ("unemployment rate", "معدل البطالة"),
+        ("core cpi", "التضخم الأساسي (CPI)"),
+        ("cpi", "مؤشر أسعار المستهلكين (CPI)"),
+        ("core ppi", "أسعار المنتجين الأساسي (PPI)"),
+        ("ppi", "مؤشر أسعار المنتجين (PPI)"),
+        ("fomc", "بيان وقرارات الفيدرالي (FOMC)"),
+        ("federal funds", "سعر الفائدة الفيدرالية"),
+        ("retail sales", "مبيعات التجزئة"),
+        ("gdp", "الناتج المحلي الإجمالي (GDP)"),
+        ("pmi", "مؤشر مديري المشتريات (PMI)"),
+        ("interest rate", "قرار سعر الفائدة"),
+        ("press conference", "المؤتمر الصحفي للبنك المركزي"),
+    )
+    for needle, ar_label in keyword_map:
+        if needle in low:
+            return f"{ar_label}{suffix}"
+    return clean
+
+
 @router.get("/calendar", dependencies=[Depends(_require_market_access)])
 async def market_calendar():
     """Fetch verified current-week macroeconomic calendar events with short failure TTL."""
@@ -1539,7 +1618,7 @@ async def market_calendar():
                                 "id": f"ff-{idx}",
                                 "currency": country[:3],
                                 "titleEn": title,
-                                "titleAr": title,
+                                "titleAr": _translate_macro_title_ar(title),
                                 "impact": "high" if "high" in impact_raw else "medium" if "medium" in impact_raw else "low",
                                 "dateMs": date_ms,
                                 "forecast": str(r.get("forecast") or ""),
@@ -1585,7 +1664,7 @@ async def market_calendar():
                                 "id": f"ffx-{idx}",
                                 "currency": country[:3],
                                 "titleEn": title,
-                                "titleAr": title,
+                                "titleAr": _translate_macro_title_ar(title),
                                 "impact": "high" if "high" in impact_raw else "medium" if "medium" in impact_raw else "low",
                                 "dateMs": date_ms,
                                 "forecast": (ev.findtext("forecast") or "").strip(),

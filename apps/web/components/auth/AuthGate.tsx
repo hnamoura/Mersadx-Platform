@@ -186,7 +186,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         <button
           type="button"
           onClick={() => setDismissedAnnouncement(true)}
-          className="ms-2 text-[11px] opacity-75 hover:opacity-100 underline"
+          className="ms-2 text-xs opacity-75 hover:opacity-100 underline"
         >
           {tx("إخفاء", "Dismiss")}
         </button>
@@ -387,7 +387,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
                 </p>
               )}
               {st === "suspended" && profile.suspended_until && (
-                <p className="text-[11px] text-muted font-mono">
+                <p className="text-xs text-muted font-mono">
                   {tx("حتى:", "Until:")}{" "}
                   {new Date(profile.suspended_until).toLocaleString()}
                 </p>

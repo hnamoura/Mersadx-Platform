@@ -263,12 +263,12 @@ export default function LibraryPage() {
   };
 
   return (
-    <div className="min-h-screen bg-surface text-text flex flex-col">
+    <div className="min-h-screen bg-bg text-text flex flex-col">
       <MarketingNav activePath="/library" />
       <main className="max-w-6xl mx-auto px-4 sm:px-6 py-8 sm:py-10 space-y-6 flex-1 w-full">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border pb-6">
           <div>
-            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent/15 text-accent text-[11px] font-semibold mb-2">
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-accent/15 text-accent text-xs font-semibold mb-2">
               <Sparkles className="w-3.5 h-3.5" />
               <span>
                 {studies.length} {tx("دراسة جاهزة مفتوحة المصدر", "Open-Source Studies Ready")}
@@ -341,7 +341,7 @@ export default function LibraryPage() {
                         ? tx(CATEGORY_LABELS[c].ar, CATEGORY_LABELS[c].en)
                         : c}
                   </span>
-                  <span dir="ltr" className="opacity-75 text-[10px]">({count})</span>
+                  <span dir="ltr" className="opacity-75 text-xs">({count})</span>
                 </button>
               );
             })}
@@ -390,13 +390,13 @@ export default function LibraryPage() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-accent/15 text-accent">
+                        <span className="text-xs font-mono uppercase px-2 py-0.5 rounded bg-accent/15 text-accent">
                           {CATEGORY_LABELS[study.category]
                             ? tx(CATEGORY_LABELS[study.category].ar, CATEGORY_LABELS[study.category].en)
                             : study.category}
                         </span>
                         {study.kind && (
-                          <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded border border-border bg-surface text-muted">
+                          <span className="text-xs font-mono uppercase px-2 py-0.5 rounded border border-border bg-surface text-muted">
                             {study.kind === "strategy"
                               ? tx("استراتيجية", "Expert")
                               : study.kind === "tool"
@@ -404,14 +404,14 @@ export default function LibraryPage() {
                                 : tx("مؤشر", "Indicator")}
                           </span>
                         )}
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-border/60 text-muted">
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-surface border border-border/60 text-muted">
                           {study.isOverlay === false ? tx("لوحة منفصلة", "Pane") : tx("على الشارت", "Overlay")}
                         </span>
                       </div>
                       <h2 className="text-lg font-bold text-text mt-2">{tx(study.titleAr, study.titleEn)}</h2>
                       <p className="text-xs text-muted mt-1">{tx(study.descAr, study.descEn)}</p>
                       {(creditLabel || sourceLink) && (
-                        <div className="flex flex-wrap items-center gap-2 mt-2 text-[10px] text-muted">
+                        <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-muted">
                           {creditLabel && (
                             <span className="px-2 py-0.5 rounded-full border border-border bg-surface text-text/90">
                               {tx("فكرة / إسناد:", "Original Idea / Credit:")} {creditLabel}
@@ -445,7 +445,7 @@ export default function LibraryPage() {
                         onClick={() =>
                           setExpandedCodeIds((prev) => ({ ...prev, [study.id]: !prev[study.id] }))
                         }
-                        className="mt-1.5 text-[11px] text-accent hover:underline"
+                        className="mt-1.5 text-xs text-accent hover:underline"
                       >
                         {isExpanded
                           ? tx("إظهار أقل", "Collapse code")
@@ -454,7 +454,7 @@ export default function LibraryPage() {
                     )}
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 mt-auto">
-                    <span className="text-[11px] text-muted">
+                    <span className="text-xs text-muted">
                       <Code2 className="w-3.5 h-3.5 inline me-1" />
                       {study.author}
                     </span>

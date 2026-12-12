@@ -104,7 +104,7 @@ export const Sparkline: React.FC<{ symbol: string }> = ({ symbol }) => {
           strokeLinejoin="round"
         />
       </svg>
-      <span dir="ltr" className={`text-[10px] font-mono ${direction}`}>
+      <span dir="ltr" className={`text-xs font-mono ${direction}`}>
         {pct >= 0 ? "+" : ""}{pct.toFixed(1)}%
       </span>
     </div>

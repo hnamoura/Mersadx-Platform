@@ -2,76 +2,69 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useChartStore } from "@/lib/store";
+import { useChartStore, type Timeframe } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
+import { getSupabaseClient } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { CURATED_ASSETS, type Kline } from "@mersadx/shared";
 import { fetchUnifiedKlines } from "@/lib/market-data";
-import { analyzeChartLocally } from "@/lib/ai/structural-engine";
-import type { AISchool } from "@/lib/ai/types";
-import { ChartAIInspector } from "@/components/ai/ChartAIInspector";
-import { MobileNav } from "@/components/layout/MobileNav";
+import { formatAIPrice, formatAIPricePlain } from "@/lib/ai/format";
 import {
-  Sparkles,
-  Monitor,
-  BarChart3,
-  ArrowRight,
-  Lock,
-  LogOut,
-  Sun,
-  Moon,
-} from "lucide-react";
+  analyzeChartLocally,
+  computeMtfConfluence,
+  type SimpleBar,
+} from "@/lib/ai/structural-engine";
+import type {
+  AIAnalysisPayload,
+  AISchool,
+  MtfTimeframeSignal,
+} from "@/lib/ai/types";
+import { ChartAIInspector } from "@/components/ai/ChartAIInspector";
+import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
+import { MobileNav } from "@/components/layout/MobileNav";
 import { useToast } from "@/lib/toast";
+import {
+  ArrowRight,
+  Calculator,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  History,
+  Layers,
+  LogIn,
+  LogOut,
+  Moon,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Sun,
+  Trash2,
+  Waves,
+} from "lucide-react";
 
-interface ZoneCardProps {
-  zone: {
-    type: string;
-    label: string;
-    price_high: number;
-    price_low: number;
-    time_start: number;
-    time_end: number;
-    color: string;
-  };
-}
-
-function ZoneCard({ zone }: ZoneCardProps) {
-  return (
-    <div className="p-3 rounded border border-border bg-surface-2 hover:border-accent/40 transition-colors">
-      <div className="flex items-center justify-between mb-1">
-        <span className="text-xs font-mono text-muted">{zone.type}</span>
-        <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: zone.color }} />
-      </div>
-      <div className="flex items-center justify-between text-sm gap-2">
-        <span className="font-medium text-text truncate">{zone.label}</span>
-        <span className="text-xs text-muted font-mono shrink-0">
-          {zone.price_low.toLocaleString()} – {zone.price_high.toLocaleString()}
-        </span>
-      </div>
-      <div className="text-[10px] text-muted mt-1 font-mono">
-        {new Date(zone.time_start).toLocaleDateString()} –{" "}
-        {new Date(zone.time_end).toLocaleDateString()}
-      </div>
-    </div>
-  );
-}
+const TIMEFRAMES: Timeframe[] = ["15m", "1h", "4h", "1d"];
+const QUICK_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "GC=F", "EURUSD=X", "NVDA"];
+const SCHOOL_OPTIONS: Array<{ id: AISchool; labelEn: string; labelAr: string }> = [
+  { id: "confluence", labelEn: "Confluence", labelAr: "الشامل" },
+  { id: "elliott", labelEn: "Elliott Wave", labelAr: "موجات إليوت" },
+  { id: "smc", labelEn: "SMC", labelAr: "الأموال الذكية" },
+  { id: "ict", labelEn: "ICT", labelAr: "ICT السيولة" },
+  { id: "fibonacci", labelEn: "Fibonacci", labelAr: "فيبوناتشي" },
+  { id: "sr", labelEn: "S/R", labelAr: "الدعم والمقاومة" },
+];
 
 export default function AIPage() {
-  const router = useRouter();
   const {
-    aiAnalysis,
-    aiZones,
-    aiBias,
-    aiSummaryAr,
-    aiSummaryEn,
+    symbol,
+    setSymbol: setStoreSymbol,
+    timeframe,
+    setTimeframe: setStoreTimeframe,
     aiSchool: school,
-    setAISchool: setSchool,
-    setAIAnalysis,
+    setAISchool,
+    aiAnalysis,
+    aiAnalysisLoading,
     setAIAnalysisPayload,
     setAIAnalysisLoading,
-    setSymbol: setStoreSymbol,
     profile,
     signOut,
     setAuthModalOpen,
@@ -79,233 +72,78 @@ export default function AIPage() {
     setTheme,
     aiHistory,
     refreshAIHistory,
+    deleteAIHistoryItem,
     refreshProfile,
     placePaperOrder,
+    setPaperTerminalOpen,
   } = useChartStore();
+
   const { locale, setLocale, tx } = useLocale();
-  const { add } = useToast();
+  const { add: addToast } = useToast();
 
-  const supabase = getSupabaseClient();
-  const configured = isSupabaseConfigured();
-
-  const [symbol, setSymbol] = React.useState("BTCUSDT");
-  const [timeframe, setTimeframe] = React.useState("4h");
-  const [loading, setLoading] = React.useState(false);
-  const [quotaRemaining, setQuotaRemaining] = React.useState<number | null>(null);
+  const [symbolInput, setSymbolInput] = React.useState(symbol);
+  const [barsLimit, setBarsLimit] = React.useState<30 | 60 | 120 | 200>(120);
+  const [candles, setCandles] = React.useState<Kline[]>([]);
+  const [mtfSignals, setMtfSignals] = React.useState<MtfTimeframeSignal[]>([]);
+  const [mtfLoading, setMtfLoading] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
-  const [qaAnswer, setQaAnswer] = React.useState<string | null>(null);
-  const [qaLoading, setQaLoading] = React.useState(false);
-  const [calcEntry, setCalcEntry] = React.useState("47000");
-  const [calcStop, setCalcStop] = React.useState("46200");
-  const [calcTarget, setCalcTarget] = React.useState("49000");
+
+  // Position R:R Sizer synced cleanly to live price / tradeSetup
+  const [sizerOpen, setSizerOpen] = React.useState(true);
+  const [calcEntry, setCalcEntry] = React.useState("");
+  const [calcStop, setCalcStop] = React.useState("");
+  const [calcTarget, setCalcTarget] = React.useState("");
   const [calcRisk, setCalcRisk] = React.useState("100");
-  const [demoCandles, setDemoCandles] = React.useState<Kline[]>([]);
-  const [dragMode, setDragMode] = React.useState(false);
-  const [dragStartIdx, setDragStartIdx] = React.useState<number | null>(null);
-  const [selectedRange, setSelectedRange] = React.useState<[number, number] | null>(null);
-  const [scanSweeping, setScanSweeping] = React.useState(false);
-  const [copilotInput, setCopilotInput] = React.useState("");
-  const [copilotLoading, setCopilotLoading] = React.useState(false);
-  const [copilotSetup, setCopilotSetup] = React.useState<{
-    symbol: string;
-    side: "buy" | "sell";
-    entry: number;
-    stop: number;
-    target: number;
-    thesis: string;
-    sourceLabel: string;
-  } | null>(null);
 
-  const allAiAssets = React.useMemo(
-    () => [
-      ...CURATED_ASSETS.crypto,
-      ...CURATED_ASSETS.metals,
-      ...CURATED_ASSETS.forex,
-      ...CURATED_ASSETS.us,
-      ...CURATED_ASSETS.indices,
-      ...CURATED_ASSETS.egx,
-    ],
-    []
-  );
+  // Full searchable / filterable history state
+  const [historyQuery, setHistoryQuery] = React.useState("");
+  const [historySchoolFilter, setHistorySchoolFilter] = React.useState<string>("all");
+  const [deletingId, setDeletingId] = React.useState<string | null>(null);
 
-  const runCopilotPlan = async (queryText: string) => {
-    const q = queryText.trim();
-    if (!q || demoCandles.length < 15) return;
-    const isShortPrompt = /\b(short|sell|bear|bearish)\b|بيع|هبوط|شورت/i.test(q);
-    const isLongPrompt = /\b(long|buy|bull|bullish)\b|شراء|صعود|لونج/i.test(q);
-    const recent = demoCandles.slice(-30);
-    const last = demoCandles[demoCandles.length - 1];
-    const recentLo = Math.min(...recent.map((b) => b.low));
-    const recentHi = Math.max(...recent.map((b) => b.high));
-    const avgTr =
-      recent.slice(1).reduce((sum, b, idx) => {
-        const prev = recent[idx];
-        return sum + Math.max(b.high - b.low, Math.abs(b.high - prev.close), Math.abs(b.low - prev.close));
-      }, 0) / Math.max(1, recent.length - 1);
-    const riskSpan = Math.max(last.close * 0.006, avgTr * 1.6);
+  React.useEffect(() => {
+    setSymbolInput(symbol);
+  }, [symbol]);
 
-    const session = configured && supabase ? (await supabase.auth.getSession())?.data : null;
-    const token = session?.session?.access_token;
-    if (token) {
-      setCopilotLoading(true);
-      try {
-        const resp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({
-            symbol,
-            timeframe,
-            school: isShortPrompt || isLongPrompt ? school : "smc",
-            locale,
-            candles: demoCandles.map((k) => ({
-              timestamp: k.openTime,
-              open: k.open,
-              high: k.high,
-              low: k.low,
-              close: k.close,
-              volume: k.volume,
-            })),
-          }),
-        });
-        if (resp.ok) {
-          const data = await resp.json();
-          setQuotaRemaining(data.quota_remaining ?? null);
-          const aiBullish = data.bias === "bullish";
-          const aiBearish = data.bias === "bearish";
-          const side: "buy" | "sell" = isShortPrompt
-            ? "sell"
-            : isLongPrompt
-              ? "buy"
-              : aiBearish && !aiBullish
-                ? "sell"
-                : "buy";
-          const zones = Array.isArray(data.zones) ? data.zones : [];
-          const primaryZone = zones[0];
-          const entry = Number(last.close.toPrecision(6));
-          const zoneSl =
-            side === "buy"
-              ? primaryZone?.price_low
-                ? Math.min(entry - riskSpan * 0.6, Number(primaryZone.price_low) - avgTr * 0.3)
-                : Math.max(recentLo - avgTr * 0.25, entry - riskSpan)
-              : primaryZone?.price_high
-                ? Math.max(entry + riskSpan * 0.6, Number(primaryZone.price_high) + avgTr * 0.3)
-                : Math.min(recentHi + avgTr * 0.25, entry + riskSpan);
-          const stop = Number(zoneSl.toPrecision(6));
-          const rDist = Math.max(entry * 0.003, Math.abs(entry - stop));
-          const target = Number((side === "buy" ? entry + rDist * 2.2 : entry - rDist * 2.2).toPrecision(6));
-          setCalcEntry(String(entry));
-          setCalcStop(String(stop));
-          setCalcTarget(String(target));
-          setCopilotSetup({
-            symbol,
-            side,
-            entry,
-            stop,
-            target,
-            thesis: locale === "ar" ? data.summary_ar : data.summary_en,
-            sourceLabel: tx("توصية AI + هيكل السوق", "Live AI Analysis"),
-          });
-          void refreshProfile();
-          return;
-        }
-      } catch {
-        // fallback cleanly to explicit offline structural scan below
-      } finally {
-        setCopilotLoading(false);
-      }
-    }
-
-    const side: "buy" | "sell" = isShortPrompt ? "sell" : "buy";
-    const entry = Number(last.close.toPrecision(6));
-    const stop = Number(
-      (side === "buy" ? Math.max(recentLo * 0.998, entry - riskSpan) : Math.min(recentHi * 1.002, entry + riskSpan)).toPrecision(6)
-    );
-    const target = Number(
-      (side === "buy" ? entry + Math.abs(entry - stop) * 2.2 : entry - Math.abs(stop - entry) * 2.2).toPrecision(6)
-    );
-    setCalcEntry(String(entry));
-    setCalcStop(String(stop));
-    setCalcTarget(String(target));
-    setCopilotSetup({
-      symbol,
-      side,
-      entry,
-      stop,
-      target,
-      thesis:
-        side === "sell"
-          ? tx(
-              `تقدير هيكلي غير متصل (قمة مرجعية ${recentHi.toFixed(2)}): R:R 1:2.2.`,
-              `Offline structural estimate anchored above swing high ${recentHi.toFixed(2)} (1:2.2 R:R).`
-            )
-          : tx(
-              `تقدير هيكلي غير متصل (قاع مرجعي ${recentLo.toFixed(2)}): R:R 1:2.2.`,
-              `Offline structural estimate anchored below swing low ${recentLo.toFixed(2)} (1:2.2 R:R).`
-            ),
-      sourceLabel: tx("تقدير هيكلي محلي (بدون اتصال AI)", "Offline Structural Estimate"),
-    });
-  };
-
-  const runClientZoneAnalysis = React.useCallback(
-    (rawKlines: Kline[], chosenSchool: string) => {
-      if (rawKlines.length < 10) return;
-      const simpleBars = rawKlines.map((k) => ({
+  const toSimpleBars = React.useCallback(
+    (rows: Kline[], limit: number): SimpleBar[] =>
+      rows.slice(-limit).map((k) => ({
         timestamp: k.openTime,
         open: k.open,
         high: k.high,
         low: k.low,
         close: k.close,
         volume: k.volume,
-      }));
-      const payload = analyzeChartLocally(
-        simpleBars,
-        (chosenSchool as AISchool) || "confluence",
-        symbol,
-        timeframe
-      );
-      setAIAnalysisPayload(payload);
-    },
-    [symbol, timeframe, setAIAnalysisPayload]
+      })),
+    []
   );
 
+  // Fetch workstation candles & seed local structural scan automatically
   React.useEffect(() => {
     let active = true;
-    void fetchUnifiedKlines(symbol, timeframe, 80)
+    setErrorMsg(null);
+    void fetchUnifiedKlines(symbol, timeframe, 220)
       .then(({ klines: rows }) => {
-        if (active) {
-          setDemoCandles(rows);
-          setSelectedRange(null);
-        }
+        if (!active || rows.length === 0) return;
+        setCandles(rows);
+        const simple = toSimpleBars(rows, barsLimit);
+        const localPayload = analyzeChartLocally(simple, school, symbol, timeframe);
+        setAIAnalysisPayload(localPayload);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setErrorMsg(tx("تعذر تحميل بيانات الشموع لهذا الرمز.", "Failed to load candles for this symbol."));
+      });
     return () => {
       active = false;
     };
-  }, [symbol, timeframe]);
+  }, [symbol, timeframe, barsLimit, school, toSimpleBars, setAIAnalysisPayload, tx]);
 
-  const executeAnalyzeRequest = React.useCallback(
-    async (rawKlines: Kline[], chosenSchool: string, toastPrefix?: string) => {
-      setErrorMsg(null);
-      setScanSweeping(true);
-      setTimeout(() => setScanSweeping(false), 650);
-
-      const session = configured && supabase ? (await supabase.auth.getSession())?.data : null;
-      const token = session?.session?.access_token;
-      if (!token) {
-        runClientZoneAnalysis(rawKlines, chosenSchool);
-        add({
-          title: tx("اكتمل المسح الهيكلي", "Zone Structure Scanned"),
-          description: toastPrefix || `${symbol} · ${chosenSchool.toUpperCase()}`,
-          type: "success",
-          duration: 2800,
-        });
-        return;
-      }
-
-      setLoading(true);
-      setAIAnalysisLoading(true);
-      try {
-        const simpleBars = rawKlines.map((k) => ({
+  // Compute live MTF confluence strip on symbol change
+  const loadMtfStrip = React.useCallback(async (sym: string) => {
+    setMtfLoading(true);
+    try {
+      const results = await computeMtfConfluence(sym, async (s, tf, lim) => {
+        const { klines } = await fetchUnifiedKlines(s, tf, lim);
+        return klines.map((k) => ({
           timestamp: k.openTime,
           open: k.open,
           high: k.high,
@@ -313,855 +151,655 @@ export default function AIPage() {
           close: k.close,
           volume: k.volume,
         }));
-        const localPayload = analyzeChartLocally(
-          simpleBars,
-          (chosenSchool as AISchool) || "confluence",
-          symbol,
-          timeframe
-        );
-        const candles = simpleBars;
+      });
+      setMtfSignals(results);
+    } catch {
+      // ignore MTF partial error
+    } finally {
+      setMtfLoading(false);
+    }
+  }, []);
 
-        const apiResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            symbol,
-            timeframe,
-            school: chosenSchool,
-            locale,
-            candles,
-            structural_context: {
-              confidence: localPayload.confidence,
-              invalidationPrice: localPayload.invalidationPrice,
-              ...(localPayload.primaryWave ? { primaryWave: localPayload.primaryWave } : {}),
-              ...(localPayload.alternateWave ? { alternateWave: localPayload.alternateWave } : {}),
-              ...(localPayload.tradeSetup ? { tradeSetup: localPayload.tradeSetup } : {}),
-              ...(localPayload.structureBreaks.length ? { structureBreaks: localPayload.structureBreaks } : {}),
-              ...(localPayload.fibLevels.length ? { fibLevels: localPayload.fibLevels } : {}),
-            },
-          }),
-        });
+  React.useEffect(() => {
+    void loadMtfStrip(symbol);
+  }, [symbol, loadMtfStrip]);
 
-        if (!apiResp.ok) {
-          const errData = await apiResp.json().catch(() => ({}));
-          throw new Error(errData.detail || `API error (${apiResp.status})`);
-        }
+  // Auto-sync Position R:R Sizer from active tradeSetup or latest candle close
+  React.useEffect(() => {
+    const setup = aiAnalysis?.symbol === symbol ? aiAnalysis.tradeSetup : null;
+    if (setup) {
+      setCalcEntry(formatAIPricePlain(setup.entry, symbol));
+      setCalcStop(formatAIPricePlain(setup.stopLoss, symbol));
+      setCalcTarget(formatAIPricePlain(setup.tp1, symbol));
+      return;
+    }
+    const lastBar = candles[candles.length - 1];
+    if (lastBar && lastBar.close > 0) {
+      const c = lastBar.close;
+      setCalcEntry(formatAIPricePlain(c, symbol));
+      setCalcStop(formatAIPricePlain(c * 0.985, symbol));
+      setCalcTarget(formatAIPricePlain(c * 1.03, symbol));
+    }
+  }, [aiAnalysis?.id, aiAnalysis?.symbol, aiAnalysis?.tradeSetup, symbol, candles]);
 
-        const data = await apiResp.json();
-        setQuotaRemaining(data.quota_remaining ?? null);
-        const cloudZones = (data.zones ?? []).map((z: any, idx: number) => ({
-          id: z.id || `cloud-z-${idx}`,
-          type: z.type,
-          label: z.label,
-          price_high: z.price_high,
-          price_low: z.price_low,
-          time_start: z.time_start,
-          time_end: z.time_end,
-          color: z.color,
-          status: z.status || "fresh",
-          confidence: z.confidence,
-          rationale: z.rationale,
-        }));
-        const cloudBias = (data.bias || localPayload.bias) as "bullish" | "bearish" | "neutral";
-        const setupBias = localPayload.tradeSetup
-          ? localPayload.tradeSetup.direction === "long"
-            ? "bullish"
-            : "bearish"
-          : null;
-        const keepSetup = Boolean(localPayload.tradeSetup && (cloudBias === "neutral" || cloudBias === setupBias));
-        setAIAnalysisPayload({
-          ...localPayload,
-          id: data.analysis_id || localPayload.id,
-          bias: cloudBias,
-          confidence: data.confidence ?? localPayload.confidence,
-          invalidationPrice: data.invalidation_price ?? localPayload.invalidationPrice,
-          summaryAr: data.summary_ar || localPayload.summaryAr,
-          summaryEn: data.summary_en || localPayload.summaryEn,
-          zones: cloudZones.length > 0 ? cloudZones : localPayload.zones,
-          tradeSetup: keepSetup ? localPayload.tradeSetup : null,
-          source: "cloud",
-        });
-        add({
-          title: tx("اكتمل التحليل", "Analysis Complete"),
-          description: toastPrefix ? `${toastPrefix} · ${data.bias}` : `${symbol} · ${data.bias}`,
-          type: "success",
-          duration: 3000,
-        });
-        void refreshProfile();
-        void refreshAIHistory();
-      } catch (err: any) {
-        const msg = err?.message || tx("فشل تحليل الذكاء الاصطناعي", "AI analysis failed");
-        setErrorMsg(msg);
-        add({
-          title: tx("فشل التحليل", "Analysis Failed"),
-          description: msg,
-          type: "error",
-          duration: 5000,
-        });
-      } finally {
-        setLoading(false);
-        setAIAnalysisLoading(false);
+  const simpleBars = React.useMemo(
+    () => toSimpleBars(candles, barsLimit),
+    [candles, barsLimit, toSimpleBars]
+  );
+
+  const runLocalScan = React.useCallback(
+    async (schoolOverride?: AISchool, limitOverride?: 30 | 60 | 120 | 200) => {
+      const activeSch = schoolOverride ?? school;
+      const activeLim = limitOverride ?? barsLimit;
+      let sourceRows = candles;
+      if (sourceRows.length < 20) {
+        const fetched = await fetchUnifiedKlines(symbol, timeframe, 220);
+        sourceRows = fetched.klines;
+        setCandles(sourceRows);
       }
-    },
-    [
-      symbol,
-      timeframe,
-      locale,
-      tx,
-      configured,
-      supabase,
-      setAIAnalysisPayload,
-      setAIAnalysisLoading,
-      add,
-      runClientZoneAnalysis,
-      refreshProfile,
-      refreshAIHistory,
-    ]
-  );
-
-  const computeZoneFromRange = React.useCallback(
-    async (range: [number, number], chosenSchool = school) => {
-      if (demoCandles.length < 10) return;
-      const i0 = Math.max(0, Math.min(range[0], range[1]));
-      const i1 = Math.min(demoCandles.length - 1, Math.max(range[0], range[1]));
-      const startIdx = i1 - i0 + 1 < 15 ? Math.max(0, i1 - 19) : i0;
-      const slice = demoCandles.slice(startIdx, Math.max(startIdx + 15, i1 + 1));
-      await executeAnalyzeRequest(slice, chosenSchool, `${symbol} (${slice.length} bars)`);
-    },
-    [demoCandles, school, symbol, executeAnalyzeRequest]
-  );
-
-  const runQuickQA = async (question: "trend" | "sr" | "momentum") => {
-    setQaLoading(true);
-    try {
-      const { klines } = await fetchUnifiedKlines(symbol, timeframe, 100);
-      if (klines.length < 20) {
-        setQaAnswer(tx("لا توجد شموع كافية للقراءة الفورية.", "Not enough candles for quick read."));
+      if (sourceRows.length < 20) {
+        setErrorMsg(tx("الشموع غير كافية للتحليل (الحد الأدنى 20).", "At least 20 candles are required to analyze."));
         return;
       }
-      const last = klines[klines.length - 1];
-      const closes = klines.map((k) => k.close);
-      const sma20 = closes.slice(-20).reduce((s, v) => s + v, 0) / 20;
-      const sma50 =
-        closes.slice(-Math.min(50, closes.length)).reduce((s, v) => s + v, 0) /
-        Math.min(50, closes.length);
-      const recent30 = klines.slice(-30);
-      const support = Math.min(...recent30.map((k) => k.low));
-      const resistance = Math.max(...recent30.map((k) => k.high));
-      let gains = 0;
-      let losses = 0;
-      for (let i = Math.max(1, klines.length - 14); i < klines.length; i++) {
-        const diff = klines[i].close - klines[i - 1].close;
-        if (diff > 0) gains += diff;
-        else losses -= diff;
-      }
-      const rsi14 = losses === 0 ? 100 : 100 - 100 / (1 + gains / losses);
-      if (question === "trend") {
-        const bull = last.close >= sma20 && sma20 >= sma50;
-        const bear = last.close < sma20 && sma20 < sma50;
-        setQaAnswer(
-          tx(
-            `الاتجاه (${symbol} ${timeframe}): ${bull ? "صاعد" : bear ? "هابط" : "عرضي"} — الإغلاق ${last.close.toFixed(2)}، المتوسط 20: ${sma20.toFixed(2)}، المتوسط 50: ${sma50.toFixed(2)}.`,
-            `Trend (${symbol} ${timeframe}): ${bull ? "Bullish" : bear ? "Bearish" : "Consolidating"} — Close ${last.close.toFixed(2)}, SMA20 ${sma20.toFixed(2)}, SMA50 ${sma50.toFixed(2)}.`
-          )
-        );
-      } else if (question === "sr") {
-        setQaAnswer(
-          tx(
-            `أقرب دعم (30 شمعة): ${support.toFixed(2)} | أقرب مقاومة: ${resistance.toFixed(2)} (الإغلاق الحالي: ${last.close.toFixed(2)}).`,
-            `30-bar Support: ${support.toFixed(2)} | Resistance: ${resistance.toFixed(2)} (Current close: ${last.close.toFixed(2)}).`
-          )
-        );
-      } else {
-        const zone =
-          rsi14 >= 70
-            ? tx("تشبع شرائي", "Overbought")
-            : rsi14 <= 30
-              ? tx("تشبع بيعي", "Oversold")
-              : tx("زخم متوازن", "Balanced");
-        setQaAnswer(
-          tx(
-            `قراءة الزخم (RSI 14): ${rsi14.toFixed(1)} — ${zone}.`,
-            `Momentum read (RSI 14): ${rsi14.toFixed(1)} — ${zone}.`
-          )
-        );
-      }
-    } finally {
-      setQaLoading(false);
+      const payload = analyzeChartLocally(
+        toSimpleBars(sourceRows, activeLim),
+        activeSch,
+        symbol,
+        timeframe
+      );
+      setAIAnalysisPayload(payload);
+    },
+    [candles, school, barsLimit, symbol, timeframe, toSimpleBars, setAIAnalysisPayload, tx]
+  );
+
+  const runCloudEnhance = React.useCallback(async () => {
+    setErrorMsg(null);
+    const localBars = simpleBars.length >= 20 ? simpleBars : toSimpleBars((await fetchUnifiedKlines(symbol, timeframe, 220)).klines, barsLimit);
+    if (localBars.length < 20) {
+      setErrorMsg(tx("الشموع غير كافية للتحليل السحابي.", "Not enough candles for analysis."));
+      return;
     }
-  };
 
-  const biasColors: Record<string, string> = {
-    bullish: "#22c55e",
-    bearish: "#ef4444",
-    neutral: "#f59e0b",
-  };
-  const biasColor = biasColors[aiBias] ?? "#f59e0b";
+    const localPayload = analyzeChartLocally(localBars, school, symbol, timeframe);
+    setAIAnalysisPayload(localPayload);
 
-  const runAnalysis = React.useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !profile) {
+      addToast({
+        title: tx("تم التحليل البنيوي بنجاح", "Structural Scan Complete"),
+        description: tx("سجّل الدخول لتفعيل التعزيز السحابي والحفظ في السجل.", "Sign in to unlock Cloud AI enhancement and history sync."),
+        type: "info",
+        duration: 3000,
+      });
+      return;
+    }
+
+    setAIAnalysisLoading(true);
     try {
-      const { klines: rawKlines } = await fetchUnifiedKlines(symbol, timeframe, 120);
-      await executeAnalyzeRequest(rawKlines, school);
-    } catch (err: any) {
-      const msg = err?.message || tx("فشل جلب بيانات الشموع للتحليل", "Failed to load candles for analysis");
-      setErrorMsg(msg);
-    }
-  }, [symbol, timeframe, school, executeAnalyzeRequest, tx]);
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) return;
 
-  const summary = locale === "ar" ? aiSummaryAr || aiSummaryEn : aiSummaryEn || aiSummaryAr;
+      const resp = await fetch(`${getApiBaseUrl()}/api/v1/ai/chart-analyze`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          symbol,
+          timeframe,
+          school,
+          locale,
+          candles: localBars,
+          structural_context: localPayload,
+        }),
+      });
+      const json = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const errTxt = typeof json.detail === "string" ? json.detail : tx("تعذر التعزيز السحابي", "Cloud AI unavailable");
+        setErrorMsg(errTxt);
+        addToast({ title: tx("التحليل المحلي جاهز", "Local Structural Scan Ready"), description: errTxt, type: "info", duration: 3500 });
+        return;
+      }
+
+      const cloudBias = (json.bias === "bullish" || json.bias === "bearish" ? json.bias : "neutral") as "bullish" | "bearish" | "neutral";
+      const setupBias = localPayload.tradeSetup ? (localPayload.tradeSetup.direction === "long" ? "bullish" : "bearish") : null;
+      const keepSetup = Boolean(localPayload.tradeSetup && (cloudBias === "neutral" || cloudBias === setupBias));
+      const cloudZones = Array.isArray(json.zones) ? json.zones : [];
+
+      setAIAnalysisPayload({
+        ...localPayload,
+        id: json.analysis_id || localPayload.id,
+        bias: cloudBias,
+        confidence: typeof json.confidence === "number" ? json.confidence : localPayload.confidence,
+        invalidationPrice: typeof json.invalidation_price === "number" ? json.invalidation_price : localPayload.invalidationPrice,
+        summaryAr: json.summary_ar || localPayload.summaryAr,
+        summaryEn: json.summary_en || localPayload.summaryEn,
+        zones: cloudZones.length > 0 ? cloudZones : localPayload.zones,
+        tradeSetup: keepSetup ? localPayload.tradeSetup : null,
+        bullScenario: json.bull_scenario ?? localPayload.bullScenario,
+        bearScenario: json.bear_scenario ?? localPayload.bearScenario,
+        keyLevels: Array.isArray(json.key_levels) ? json.key_levels : localPayload.keyLevels,
+        riskScore: typeof json.risk_score === "number" ? json.risk_score : localPayload.riskScore,
+        source: "cloud",
+      });
+      await Promise.all([refreshProfile(), refreshAIHistory()]);
+      addToast({
+        title: tx("تم التحليل بالذكاء الاصطناعي السحابي", "Cloud AI Analysis Ready"),
+        description: `${symbol} (${timeframe})`,
+        type: "success",
+        duration: 2800,
+      });
+    } catch {
+      setErrorMsg(tx("حدث خطأ بالشبكة، تم عرض التحليل الهيكلي المحلي.", "Network error; displaying local structural analysis."));
+    } finally {
+      setAIAnalysisLoading(false);
+    }
+  }, [simpleBars, toSimpleBars, symbol, timeframe, barsLimit, school, setAIAnalysisPayload, profile, setAIAnalysisLoading, locale, addToast, tx, refreshProfile, refreshAIHistory]);
+
+  const applySymbolSearch = (e: React.FormEvent) => {
+    e.preventDefault();
+    const nextSym = symbolInput.trim().toUpperCase();
+    if (!nextSym) return;
+    setStoreSymbol(nextSym);
+  };
+
+  const filteredHistory = React.useMemo(() => {
+    const q = historyQuery.trim().toLowerCase();
+    return aiHistory.filter((item) => {
+      if (historySchoolFilter !== "all" && (item.school || "confluence") !== historySchoolFilter) return false;
+      if (!q) return true;
+      return (
+        item.symbol.toLowerCase().includes(q) ||
+        (item.summary_en || "").toLowerCase().includes(q) ||
+        (item.summary_ar || "").toLowerCase().includes(q)
+      );
+    });
+  }, [aiHistory, historyQuery, historySchoolFilter]);
+
+  const handleRestoreHistory = (item: (typeof aiHistory)[number]) => {
+    setStoreSymbol(item.symbol);
+    setStoreTimeframe(item.timeframe as Timeframe);
+    const restoredSchool = (item.school as AISchool) || "confluence";
+    setAISchool(restoredSchool);
+    const rawMeta = item.zones_json;
+    const isWrapped = Boolean(rawMeta && !Array.isArray(rawMeta) && typeof rawMeta === "object");
+    const zonesList = Array.isArray(rawMeta) ? rawMeta : Array.isArray(rawMeta?.zones) ? rawMeta.zones : [];
+    const savedBias = (isWrapped && typeof rawMeta.bias === "string" ? rawMeta.bias : "neutral") as "bullish" | "bearish" | "neutral";
+
+    const restoredPayload: AIAnalysisPayload = {
+      id: item.id,
+      symbol: item.symbol,
+      timeframe: item.timeframe,
+      school: restoredSchool,
+      bias: savedBias,
+      confidence: isWrapped && typeof rawMeta.confidence === "number" ? rawMeta.confidence : 72,
+      summaryAr: item.summary_ar ?? "",
+      summaryEn: item.summary_en ?? "",
+      zones: zonesList,
+      primaryWave: isWrapped ? (rawMeta.primaryWave ?? null) : null,
+      alternateWave: isWrapped ? (rawMeta.alternateWave ?? null) : null,
+      structureBreaks: isWrapped && Array.isArray(rawMeta.structureBreaks) ? rawMeta.structureBreaks : [],
+      fibLevels: isWrapped && Array.isArray(rawMeta.fibLevels) ? rawMeta.fibLevels : [],
+      tradeSetup: isWrapped ? (rawMeta.tradeSetup ?? null) : null,
+      invalidationPrice: isWrapped && typeof rawMeta.invalidationPrice === "number" ? rawMeta.invalidationPrice : null,
+      bullScenario: isWrapped ? (rawMeta.bullScenario ?? null) : null,
+      bearScenario: isWrapped ? (rawMeta.bearScenario ?? null) : null,
+      keyLevels: isWrapped && Array.isArray(rawMeta.keyLevels) ? rawMeta.keyLevels : undefined,
+      riskScore: isWrapped && typeof rawMeta.riskScore === "number" ? rawMeta.riskScore : undefined,
+      source: "cloud",
+      createdAt: item.created_at,
+    };
+    setAIAnalysisPayload(restoredPayload);
+  };
+
+  const handleDeleteHistory = async (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+    setDeletingId(id);
+    const ok = await deleteAIHistoryItem(id);
+    setDeletingId(null);
+    if (ok) {
+      addToast({ title: tx("تم حذف التحليل من السجل", "Analysis removed from history"), type: "info", duration: 2200 });
+    } else {
+      addToast({ title: tx("تعذر حذف التحليل", "Failed to delete history entry"), type: "error", duration: 2600 });
+    }
+  };
+
+  // Computed R:R metrics for Position Sizer
+  const sizerEntry = Number(calcEntry);
+  const sizerStop = Number(calcStop);
+  const sizerTarget = Number(calcTarget);
+  const sizerRiskUsd = Number(calcRisk);
+  const riskDist = Math.abs(sizerEntry - sizerStop);
+  const rewardDist = Math.abs(sizerTarget - sizerEntry);
+  const rrRatio = riskDist > 0 ? rewardDist / riskDist : 0;
+  const stopDistPct = sizerEntry > 0 ? (riskDist / sizerEntry) * 100 : 0;
+  const posQty = riskDist > 0 && sizerRiskUsd > 0 ? sizerRiskUsd / riskDist : 0;
+  const expProfit = posQty * rewardDist;
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
-      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
-        <div className="flex items-center gap-3">
+    <div className="min-h-dvh flex flex-col bg-bg text-text overflow-x-clip">
+      {/* Workstation Header */}
+      <header className="h-12 border-b border-border bg-surface/95 backdrop-blur-md flex items-center justify-between px-3 sm:px-5 shrink-0 gap-2 sticky top-0 z-30">
+        <div className="flex items-center gap-2.5 min-w-0">
           <Link
-            href="/chart"
-            className="flex items-center gap-1.5 text-xs text-muted hover:text-text border border-border bg-surface-2 px-2.5 py-1 rounded"
+            href={`/chart?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(timeframe)}`}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-muted hover:text-text border border-border bg-surface-2 px-2.5 py-1.5 rounded-lg shrink-0"
           >
             <ArrowRight className="w-3.5 h-3.5 rtl:rotate-0 ltr:rotate-180" />
-            <span>{locale === "ar" ? "الرسم البياني" : "Chart"}</span>
+            <span className="hidden sm:inline">{tx("العودة للشارت", "Back to Chart")}</span>
           </Link>
-          <div className="flex items-center gap-2 font-bold tracking-tight text-accent">
-            <Sparkles className="w-5 h-5" />
-            <span className="text-sm font-medium">
-              {locale === "ar" ? "تحليل الذكاء الاصطناعي" : "AI Chart Analysis"}
-            </span>
+          <div className="flex items-center gap-2 min-w-0">
+            <Waves className="w-4 h-4 text-accent shrink-0" />
+            <h1 className="text-sm font-bold truncate">{tx("محطة التحليل الذكي", "AI Market Workstation")}</h1>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
-            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            title={theme === "dark" ? tx("الوضع الفاتح", "Light mode") : tx("الوضع الداكن", "Dark mode")}
+
+        <div className="flex items-center gap-2 shrink-0">
+          <Link
+            href={`/chart?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(timeframe)}`}
+            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-accent/40 bg-accent/10 text-xs font-medium text-accent hover:bg-accent/20"
           >
-            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>{tx("فتح على الشارت", "Open on Chart")}</span>
+          </Link>
           <button
+            type="button"
             onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
-            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-muted hover:text-text transition-colors"
-            aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
-            title={locale === "ar" ? "English" : "العربية"}
+            className="h-8 px-2.5 rounded-lg border border-border bg-surface-2 text-xs font-medium text-muted hover:text-text"
           >
             {locale === "ar" ? "EN" : "AR"}
           </button>
+          <button
+            type="button"
+            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+            className="w-8 h-8 rounded-lg border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text"
+            aria-label={tx("تبديل المظهر", "Toggle Theme")}
+          >
+            {theme === "dark" ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
           {profile ? (
             <button
+              type="button"
               onClick={() => void signOut()}
-              className="flex items-center gap-1 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-muted hover:text-down"
+              className="flex items-center gap-1 rounded-lg border border-border bg-surface-2 px-2.5 h-8 text-xs text-muted hover:text-down"
               aria-label={tx("تسجيل الخروج", "Sign Out")}
             >
-              <span>{profile.display_name || tx("الحساب", "Account")}</span>
+              <span className="max-w-[96px] truncate">{profile.display_name || tx("الحساب", "Account")}</span>
               <LogOut className="w-3.5 h-3.5" />
             </button>
           ) : (
             <button
+              type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="flex items-center gap-1 rounded border border-accent/50 bg-accent/10 px-2.5 py-1 text-xs text-accent"
+              className="flex items-center gap-1 rounded-lg border border-accent/50 bg-accent/10 px-3 h-8 text-xs font-medium text-accent hover:bg-accent/20"
             >
-              <Lock className="w-3.5 h-3.5" />
-              <span>{tx("تسجيل الدخول", "Sign In")}</span>
+              <LogIn className="w-3.5 h-3.5" />
+              <span>{tx("دخول", "Sign In")}</span>
             </button>
           )}
         </div>
       </header>
 
-      <div className="flex-1 overflow-y-auto p-4 max-w-6xl w-full mx-auto space-y-4">
-        {!profile && (
-          <div className="p-3.5 rounded-2xl liquid-panel border border-accent/30 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div className="text-sm">
-              <p className="font-semibold text-text">
-                {tx(
-                  "الماسح التفاعلي للهيكل والمناطق مجاني بدون تسجيل — سجّل للتحليل العميق وحفظ السجل",
-                  "Interactive Zone Scanner works free without sign-in — Sign in for Cloud LLM Deep Analysis & Saved History"
-                )}
-              </p>
-            </div>
-            <button
-              onClick={() => setAuthModalOpen(true)}
-              className="px-4 py-1.5 rounded-xl bg-accent text-white text-xs font-medium shrink-0 hover:bg-accent-hover transition-colors"
-            >
-              {tx("تسجيل الدخول", "Sign In")}
-            </button>
-          </div>
-        )}
-
-        {/* Interactive Zone-Drag Canvas Demo */}
-        <section className="rounded-2xl liquid-card p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-bold text-text">
-                {tx("حلّل أي منطقة على الشارت مباشرة", "Interactive Chart Zone Selection")}
-              </h2>
-              <p className="text-[11px] text-muted">
-                {tx(
-                  "اضغط «حلّل منطقة» واسحب فوق الشموع، أو اضغط «شغّل مثال» لرؤية OB وFVG وهيكل السوق.",
-                  "Click 'Analyze Zone' and drag across candles, or click 'Run Example' to project OB / FVG / Liquidity zones."
-                )}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (demoCandles.length >= 25) {
-                    const rng: [number, number] = [demoCandles.length - 28, demoCandles.length - 5];
-                    setSelectedRange(rng);
-                    void computeZoneFromRange(rng, school);
-                  }
-                }}
-                className="px-3 py-1.5 rounded-lg border border-border bg-surface text-xs font-medium hover:border-accent"
-              >
-                {tx("شغّل مثال", "Run Example")}
-              </button>
-              <button
-                type="button"
-                onClick={() => setDragMode((p) => !p)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                  dragMode ? "bg-accent text-white border-accent" : "border-accent/50 bg-accent/10 text-accent"
-                }`}
-              >
-                {dragMode ? tx("اسحب الآن على الشموع…", "Dragging Enabled…") : tx("حلّل منطقة", "Analyze Zone")}
-              </button>
-            </div>
-          </div>
-
-          <div
-            className={`relative h-56 rounded-xl border border-border bg-surface p-2 select-none overflow-hidden ${
-              dragMode ? "cursor-crosshair" : "cursor-default"
-            }`}
-            onMouseDown={(e) => {
-              if (!dragMode || demoCandles.length === 0) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const idx = Math.floor(((e.clientX - rect.left) / rect.width) * demoCandles.length);
-              setDragStartIdx(idx);
-              setSelectedRange([idx, idx]);
-            }}
-            onMouseMove={(e) => {
-              if (!dragMode || dragStartIdx === null || demoCandles.length === 0) return;
-              const rect = e.currentTarget.getBoundingClientRect();
-              const idx = Math.floor(((e.clientX - rect.left) / rect.width) * demoCandles.length);
-              setSelectedRange([dragStartIdx, idx]);
-            }}
-            onMouseUp={() => {
-              if (dragMode && selectedRange) {
-                void computeZoneFromRange(selectedRange, school);
-              }
-              setDragStartIdx(null);
-            }}
-          >
-            {scanSweeping && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 left-0 w-1/4 text-accent mx-scan-beam z-20 flex items-center justify-center"
-                style={{ background: "linear-gradient(to right, transparent, color-mix(in srgb, currentColor 35%, transparent), transparent)" }}
-              >
-                <div className="w-2.5 h-2.5 rounded-full bg-accent ring-4 ring-accent/30 animate-ping" />
+      <main className="flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-5 py-4 space-y-4">
+        {/* Controls Toolbar */}
+        <section className="rounded-xl border border-border bg-surface p-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <form onSubmit={applySymbolSearch} className="flex items-center gap-1">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-muted absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  dir="ltr"
+                  value={symbolInput}
+                  onChange={(e) => setSymbolInput(e.target.value.toUpperCase())}
+                  list="ai-workstation-symbols"
+                  aria-label={tx("رمز السوق", "Market symbol")}
+                  placeholder="BTCUSDT"
+                  className="h-8 w-36 sm:w-44 ps-8 pe-2 rounded-lg border border-border bg-surface-2 text-xs font-mono font-semibold text-text outline-none focus:border-accent"
+                />
+                <datalist id="ai-workstation-symbols">
+                  {Object.values(CURATED_ASSETS)
+                    .flat()
+                    .map((a) => (
+                      <option key={a.symbol} value={a.symbol}>
+                        {a.nameEn}
+                      </option>
+                    ))}
+                </datalist>
               </div>
-            )}
-            {demoCandles.length > 0 ? (() => {
-              const mn = Math.min(...demoCandles.map((k) => k.low));
-              const mx = Math.max(...demoCandles.map((k) => k.high));
-              const sp = Math.max(0.0001, mx - mn);
-              return (
-                <svg viewBox="0 0 800 200" style={{ direction: "ltr" }} className="w-full h-full">
-                  {selectedRange && (() => {
-                    const r0 = Math.max(0, Math.min(selectedRange[0], selectedRange[1]));
-                    const r1 = Math.min(demoCandles.length - 1, Math.max(selectedRange[0], selectedRange[1]));
-                    const x0 = (r0 / demoCandles.length) * 800;
-                    const x1 = ((r1 + 1) / demoCandles.length) * 800;
-                    return (
-                      <rect
-                        x={x0}
-                        y="4"
-                        width={Math.max(8, x1 - x0)}
-                        height="192"
-                        fill="rgba(124, 58, 237, 0.14)"
-                        stroke="#7c3aed"
-                        strokeWidth="1.2"
-                      />
-                    );
-                  })()}
-                  {aiZones.map((z, idx) => {
-                    const yTop = 190 - ((z.price_high - mn) / sp) * 180;
-                    const yBot = 190 - ((z.price_low - mn) / sp) * 180;
-                    return (
-                      <g key={idx}>
-                        <rect
-                          x="4"
-                          y={Math.min(yTop, yBot)}
-                          width="792"
-                          height={Math.max(4, Math.abs(yBot - yTop))}
-                          fill={`${z.color}24`}
-                          stroke={z.color}
-                          strokeDasharray="4 3"
-                        />
-                        <text x="12" y={Math.min(yTop, yBot) + 12} textAnchor="start" fill={z.color} fontSize="10" fontFamily="monospace">
-                          {z.type}: {z.label}
-                        </text>
-                      </g>
-                    );
-                  })}
-                  {demoCandles.map((b, i) => {
-                    const x = ((i + 0.5) / demoCandles.length) * 800;
-                    const yH = 190 - ((b.high - mn) / sp) * 180;
-                    const yL = 190 - ((b.low - mn) / sp) * 180;
-                    const yO = 190 - ((b.open - mn) / sp) * 180;
-                    const yC = 190 - ((b.close - mn) / sp) * 180;
-                    const up = b.close >= b.open;
-                    const col = up ? "#22c55e" : "#ef4444";
-                    return (
-                      <g key={b.openTime}>
-                        <line x1={x} y1={yH} x2={x} y2={yL} stroke={col} strokeWidth="1.2" />
-                        <rect x={x - 3} y={Math.min(yO, yC)} width="6" height={Math.max(2, Math.abs(yC - yO))} fill={col} />
-                      </g>
-                    );
-                  })}
-                </svg>
-              );
-            })() : (
-              <div className="h-full flex items-center justify-center text-xs text-muted">
-                {tx("جاري تحميل شموع السوق…", "Loading live candles…")}
-              </div>
-            )}
-          </div>
-        </section>
+              <button
+                type="submit"
+                className="h-8 px-2.5 rounded-lg border border-border bg-surface-2 hover:border-accent text-xs font-medium text-text"
+              >
+                {tx("تطبيق", "Go")}
+              </button>
+            </form>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-          <div>
-            <label className="text-xs text-muted block mb-1">{tx("الرمز (جميع الأسواق)", "Symbol (All Markets)")}</label>
-            <input
-              list="ai-multi-assets"
-              value={symbol}
-              onChange={(e) => setSymbol(e.target.value.toUpperCase())}
-              placeholder="BTCUSDT, BTC.D, GC=F, NVDA…"
-              className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm font-mono text-text outline-none focus:border-accent"
-            />
-            <datalist id="ai-multi-assets">
-              {allAiAssets.map((a) => (
-                <option key={a.symbol} value={a.symbol}>
-                  {locale === "ar" ? a.nameAr : a.nameEn}
-                </option>
-              ))}
-            </datalist>
-            <div className="flex flex-wrap gap-1 mt-1.5">
-              {["BTCUSDT", "BTC.D", "GC=F", "EURUSD=X", "NVDA", "COMI.CA"].map((quick) => (
+            <div className="flex flex-wrap items-center gap-1">
+              {QUICK_SYMBOLS.map((sym) => (
                 <button
-                  key={quick}
+                  key={sym}
                   type="button"
-                  onClick={() => setSymbol(quick)}
-                  className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
-                    symbol === quick ? "border-accent bg-accent/15 text-accent" : "border-border bg-surface text-muted hover:text-text"
+                  onClick={() => setStoreSymbol(sym)}
+                  className={`px-2 py-1 rounded-md text-xs font-mono border transition-colors ${
+                    symbol === sym
+                      ? "border-accent bg-accent/15 text-accent font-semibold"
+                      : "border-border/70 bg-surface-2/60 text-muted hover:text-text"
                   }`}
                 >
-                  {quick}
+                  {sym}
                 </button>
               ))}
             </div>
           </div>
-          <div>
-            <label className="text-xs text-muted block mb-1">
-              {tx("الإطار الزمني", "Timeframe")}
-            </label>
-            <select
-              className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
-              value={timeframe}
-              onChange={(e) => setTimeframe(e.target.value)}
-            >
-              {["15m", "1h", "4h", "1d", "1w"].map((tf) => (
-                <option key={tf} value={tf}>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-2 p-0.5">
+              {TIMEFRAMES.map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setStoreTimeframe(tf)}
+                  className={`px-2 py-1 rounded-md text-xs font-mono transition-colors ${
+                    timeframe === tf ? "bg-accent text-white font-semibold" : "text-muted hover:text-text"
+                  }`}
+                >
                   {tf}
+                </button>
+              ))}
+            </div>
+
+            <select
+              value={school}
+              onChange={(e) => setAISchool(e.target.value as AISchool)}
+              aria-label={tx("المدرسة التحليلية", "Analysis methodology")}
+              className="h-8 px-2.5 rounded-lg border border-border bg-surface-2 text-xs font-medium text-text outline-none focus:border-accent"
+            >
+              {SCHOOL_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {locale === "ar" ? opt.labelAr : opt.labelEn}
                 </option>
               ))}
             </select>
-          </div>
-          <div>
-            <label className="text-xs text-muted block mb-1">{tx("المدرسة", "School")}</label>
-            <select
-              className="w-full py-2 px-2.5 rounded border border-border bg-surface-2 text-sm text-text outline-none focus:border-accent"
-              value={school}
-              onChange={(e) => setSchool(e.target.value as AISchool)}
-            >
-              <option value="confluence">{tx("الشامل (Confluence)", "Confluence (All)")}</option>
-              <option value="elliott">{tx("موجات إليوت (Elliott Wave)", "Elliott Wave")}</option>
-              <option value="smc">SMC</option>
-              <option value="ict">ICT</option>
-              <option value="sr">{tx("الدعم والمقاومة", "Support / Resistance")}</option>
-              <option value="fibonacci">{tx("فيبوناتشي", "Fibonacci")}</option>
-            </select>
-          </div>
-          <div className="flex items-end gap-2">
+
             <button
-              onClick={() => void runAnalysis()}
-              disabled={loading}
-              className="flex-1 py-2 px-4 rounded bg-accent text-white text-sm font-medium disabled:opacity-50 hover:bg-accent-hover transition-colors"
+              type="button"
+              onClick={() => void runCloudEnhance()}
+              disabled={aiAnalysisLoading}
+              className="h-8 px-3.5 rounded-lg bg-accent hover:bg-accent-hover text-white text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
             >
-              {loading ? tx("جاري التحليل…", "Analyzing…") : tx("تحليل", "Analyze")}
+              <Sparkles className={`w-3.5 h-3.5 ${aiAnalysisLoading ? "animate-spin" : ""}`} />
+              <span>{aiAnalysisLoading ? tx("جاري التحليل…", "Analyzing…") : tx("تحليل ذكي شامل", "Run AI Analysis")}</span>
             </button>
           </div>
-        </div>
+        </section>
 
         {errorMsg && (
-          <div className="p-3 rounded border border-down/30 bg-down/10 text-xs text-down">
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
             {errorMsg}
           </div>
         )}
 
-        <div className="bg-surface-2/60 border border-border rounded-xl p-4 space-y-4">
-          <div className="flex items-center justify-between flex-wrap gap-2">
-            <div className="flex items-center gap-2">
-              <Monitor className="w-4 h-4 text-muted" />
-              <span className="font-semibold text-text">{tx("النتيجة", "Result")}</span>
-              {quotaRemaining !== null && (
-                <span className="text-xs text-muted font-mono">
-                  ({tx("المتبقي:", "Quota left:")} {quotaRemaining})
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <span
-                className="text-xs font-mono font-medium px-2.5 py-0.5 rounded uppercase"
-                style={{
-                  backgroundColor: `${biasColor}22`,
-                  color: biasColor,
-                }}
-              >
-                {aiBias === "bullish"
-                  ? tx("صاعد", "Bullish")
-                  : aiBias === "bearish"
-                    ? tx("هابط", "Bearish")
-                    : tx("محايد", "Neutral")}
-              </span>
-              {(aiAnalysis || aiZones.length > 0 || summary) && (
-                <button
-                  onClick={() => {
-                    setStoreSymbol(symbol);
-                    router.push(`/chart?symbol=${encodeURIComponent(symbol)}`);
-                  }}
-                  className="text-xs px-2.5 py-1 rounded border border-accent text-accent hover:bg-accent/10"
-                >
-                  {tx("عرض على الشارت", "Open on Chart")}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {summary && (
-            <p className="text-sm text-text leading-relaxed p-3 rounded bg-surface border border-border">
-              {summary}
-            </p>
-          )}
-
-          {!aiAnalysis && aiZones.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-12 text-muted text-center">
-              <BarChart3 className="w-8 h-8 text-border mb-2" />
-              <span>
-                {tx(
-                  "اضغط تحليل لتوليد مناطق السعر الحية",
-                  "Click Analyze to generate live AI price zones"
-                )}
-              </span>
-            </div>
-          ) : aiZones.length === 0 ? (
-            <div className="rounded-lg border border-border/70 bg-surface px-4 py-3 text-xs text-muted">
-              {tx(
-                "تم رصد قراءة المدرسة المختارة (موجات إليوت / مستويات فيبوناتشي) — استعرض التفاصيل الكاملة والتنبيهات في المحلل التفاعلي أدناه.",
-                "Methodology read active (Elliott Waves / Fibonacci levels) — inspect interactive rule checks, invalidation, and setup below."
-              )}
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              {aiZones.map((zone, i) => (
-                <ZoneCard key={i} zone={zone} />
-              ))}
-            </div>
-          )}
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="bg-surface-2/60 border border-border rounded-xl p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-text">
-              {tx("اسأل الشارت ومساعد التداول (Copilot)", "Chart Copilot & Instant Q&A")}
-            </h3>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void runCopilotPlan(copilotInput);
-              }}
-              className="flex items-center gap-2"
-            >
-              <input
-                type="text"
-                value={copilotInput}
-                onChange={(e) => setCopilotInput(e.target.value)}
-                placeholder={tx("اطلب خطة صفقة… مثل: صفقـة شراء R:R على BTC", "Ask Copilot… e.g. 'Long BTC setup R:R 2.2'")}
-                className="flex-1 rounded border border-border bg-surface px-2.5 py-1.5 text-xs text-text outline-none focus:border-accent"
-              />
-              <button
-                type="submit"
-                disabled={copilotLoading}
-                className="px-3 py-1.5 rounded bg-accent text-white text-xs font-medium hover:bg-accent-hover disabled:opacity-50"
-              >
-                {copilotLoading ? tx("جاري…", "Planning…") : tx("اقتراح صفقة", "Build R:R")}
-              </button>
-            </form>
-            {copilotSetup && (
-              <div className="p-2.5 rounded border border-accent/50 bg-accent/10 text-xs space-y-2">
-                <div className="flex items-center justify-between gap-2 flex-wrap font-mono">
-                  <span className={copilotSetup.side === "buy" ? "text-up font-bold" : "text-down font-bold"}>
-                    {copilotSetup.symbol} · {copilotSetup.side.toUpperCase()} @ {copilotSetup.entry}
-                  </span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-surface border border-border text-muted font-sans">
-                    {copilotSetup.sourceLabel}
-                  </span>
-                  <span className="text-muted">SL {copilotSetup.stop} · TP {copilotSetup.target}</span>
-                </div>
-                <p className="text-[11px] text-muted">{copilotSetup.thesis}</p>
+        {/* Two-Column Workstation */}
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          {/* Left / Main: MTF Matrix + Live Interactive Chart */}
+          <div className="lg:col-span-8 space-y-3 min-w-0">
+            {/* MTF Confluence Strip */}
+            <div className="rounded-xl border border-border bg-surface p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-text">
+                <Layers className="w-4 h-4 text-accent" />
+                <span>{tx("توافق الأطر الزمنية المتعددة", "Multi-Timeframe Confluence")}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {mtfSignals.map((sig) => (
+                  <div
+                    key={sig.timeframe}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border bg-surface-2 text-xs font-mono"
+                  >
+                    <span className="font-bold text-text">{sig.timeframe}</span>
+                    <span className={sig.bias === "bullish" ? "text-up" : sig.bias === "bearish" ? "text-down" : "text-muted"}>
+                      {sig.bias === "bullish" ? tx("صاعد", "BULL") : sig.bias === "bearish" ? tx("هابط", "BEAR") : tx("محايد", "NEUT")}
+                    </span>
+                    <span className="text-muted">RSI {sig.rsi14}</span>
+                  </div>
+                ))}
                 <button
                   type="button"
-                  onClick={() => {
-                    const risk = Math.max(10, Number(calcRisk) || 100);
-                    const dist = Math.max(1e-9, Math.abs(copilotSetup.entry - copilotSetup.stop));
-                    const qty = Number((risk / dist).toPrecision(5));
-                    placePaperOrder({
-                      symbol: copilotSetup.symbol,
-                      side: copilotSetup.side,
-                      orderType: "market",
-                      qty,
-                      marketPrice: copilotSetup.entry,
-                      sl: copilotSetup.stop,
-                      tp: copilotSetup.target,
-                      note: "AI Copilot R:R",
-                    });
-                    add({
-                      title: tx("تم فتح صفقة تجريبية من المساعد", "Copilot Order Placed"),
-                      description: `${copilotSetup.symbol} ${copilotSetup.side.toUpperCase()} (${qty})`,
-                      type: "success",
-                    });
-                  }}
-                  className="px-3 py-1 rounded bg-accent text-white text-[11px] font-semibold hover:bg-accent-hover"
+                  onClick={() => void loadMtfStrip(symbol)}
+                  disabled={mtfLoading}
+                  className="h-7 px-2 rounded-lg border border-border bg-surface-2 hover:border-accent text-xs text-muted hover:text-text flex items-center gap-1"
                 >
-                  {tx("تحويل إلى صفقة تجريبية بضغطة واحدة", "Convert to 1-Click Paper Order")}
+                  <RefreshCw className={`w-3 h-3 ${mtfLoading ? "animate-spin" : ""}`} />
+                  <span>{tx("تحديث", "Refresh")}</span>
                 </button>
               </div>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                disabled={qaLoading}
-                onClick={() => void runQuickQA("trend")}
-                className="px-3 py-1.5 rounded border border-border bg-surface text-xs text-text hover:border-accent"
-              >
-                {tx("ما هو الاتجاه؟", "Trend direction?")}
-              </button>
-              <button
-                type="button"
-                disabled={qaLoading}
-                onClick={() => void runQuickQA("sr")}
-                className="px-3 py-1.5 rounded border border-border bg-surface text-xs text-text hover:border-accent"
-              >
-                {tx("أهم الدعوم والمقاومات؟", "Key S/R levels?")}
-              </button>
-              <button
-                type="button"
-                disabled={qaLoading}
-                onClick={() => void runQuickQA("momentum")}
-                className="px-3 py-1.5 rounded border border-border bg-surface text-xs text-text hover:border-accent"
-              >
-                {tx("كيف الزخم (RSI)؟", "How is momentum?")}
-              </button>
             </div>
-            {qaAnswer && (
-              <p className="text-xs text-text p-3 rounded border border-accent/40 bg-accent/10 font-mono leading-relaxed">
-                {qaAnswer}
-              </p>
-            )}
+
+            {/* Live Chart */}
+            <div className="rounded-xl border border-border bg-surface overflow-hidden h-[480px] sm:h-[560px]">
+              <KLineChartAdapter
+                isPrimary
+                paneId="ai-workstation-chart"
+                symbol={symbol}
+                interval={timeframe}
+                chartType="candles"
+                height="100%"
+                width="100%"
+              />
+            </div>
           </div>
 
-          <div className="bg-surface-2/60 border border-border rounded-xl p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-text">
-              {tx("حاسبة العائد للمخاطرة (R:R)", "Position Risk / Reward Calculator")}
-            </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-              <label className="space-y-1">
-                <span className="text-muted block">{tx("الدخول", "Entry")}</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={calcEntry}
-                  onChange={(e) => setCalcEntry(e.target.value)}
-                  className="w-full rounded border border-border bg-surface px-2 py-1 font-mono outline-none"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-muted block">{tx("الوقف", "Stop")}</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={calcStop}
-                  onChange={(e) => setCalcStop(e.target.value)}
-                  className="w-full rounded border border-border bg-surface px-2 py-1 font-mono outline-none"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-muted block">{tx("الهدف", "Target")}</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={calcTarget}
-                  onChange={(e) => setCalcTarget(e.target.value)}
-                  className="w-full rounded border border-border bg-surface px-2 py-1 font-mono outline-none"
-                />
-              </label>
-              <label className="space-y-1">
-                <span className="text-muted block">{tx("المخاطرة $", "Risk $")}</span>
-                <input
-                  type="number"
-                  step="any"
-                  value={calcRisk}
-                  onChange={(e) => setCalcRisk(e.target.value)}
-                  className="w-full rounded border border-border bg-surface px-2 py-1 font-mono outline-none"
-                />
-              </label>
-            </div>
-            {(() => {
-              const e = Number(calcEntry);
-              const s = Number(calcStop);
-              const t = Number(calcTarget);
-              const r = Number(calcRisk);
-              const riskDist = Math.abs(e - s);
-              const rewardDist = Math.abs(t - e);
-              const rr = riskDist > 0 ? rewardDist / riskDist : 0;
-              const stopPct = e > 0 ? (riskDist / e) * 100 : 0;
-              const qty = riskDist > 0 ? r / riskDist : 0;
-              const expProfit = qty * rewardDist;
-              return (
-                <div className="grid grid-cols-3 gap-2 p-2.5 rounded border border-border bg-surface text-xs font-mono">
-                  <div>
-                    <div className="text-muted text-[10px]">{tx("النسبة R:R", "R:R")}</div>
-                    <div className="text-accent font-semibold">{rr.toFixed(2)}:1</div>
+          {/* Right Column: Unified ChartAIInspector + Auto-Synced Position Sizer */}
+          <div className="lg:col-span-4 space-y-3 min-w-0">
+            <ChartAIInspector
+              embedded
+              bars={simpleBars}
+              onRunLocalScan={(s, l) => void runLocalScan(s, l)}
+              onEnhanceCloud={() => void runCloudEnhance()}
+              aiBarsLimit={barsLimit}
+              onChangeBarsLimit={setBarsLimit}
+              mtfSignals={mtfSignals}
+            />
+
+            {/* Collapsible Position R:R Sizer */}
+            <div className="rounded-xl border border-border bg-surface overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setSizerOpen((v) => !v)}
+                className="w-full px-3 py-2.5 bg-surface-2/60 border-b border-border/70 flex items-center justify-between text-xs font-semibold text-text"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Calculator className="w-3.5 h-3.5 text-accent" />
+                  {tx("حاسبة حجم الصفقة والمخاطرة", "Position R:R Sizer")}
+                </span>
+                {sizerOpen ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+              </button>
+              {sizerOpen && (
+                <div className="p-3 space-y-2.5 text-xs">
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-muted block">{tx("الدخول", "Entry")}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={calcEntry}
+                        onChange={(e) => setCalcEntry(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-accent"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-muted block">{tx("الوقف", "Stop Loss")}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={calcStop}
+                        onChange={(e) => setCalcStop(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-down"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-muted block">{tx("الهدف", "Target")}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={calcTarget}
+                        onChange={(e) => setCalcTarget(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-up"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-muted block">{tx("المخاطرة ($)", "Risk ($)")}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        value={calcRisk}
+                        onChange={(e) => setCalcRisk(e.target.value)}
+                        className="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-accent"
+                      />
+                    </label>
                   </div>
-                  <div>
-                    <div className="text-muted text-[10px]">{tx("بُعد الوقف", "Stop Dist")}</div>
-                    <div className="text-text">{stopPct.toFixed(2)}%</div>
+                  <div className="grid grid-cols-3 gap-2 p-2.5 rounded-lg border border-border bg-surface-2/60 font-mono text-xs">
+                    <div>
+                      <div className="text-muted font-sans">R:R</div>
+                      <div className="text-accent font-bold">1 : {rrRatio.toFixed(2)}</div>
+                    </div>
+                    <div>
+                      <div className="text-muted font-sans">{tx("بُعد الوقف", "Stop Dist")}</div>
+                      <div className="text-text">{stopDistPct.toFixed(2)}%</div>
+                    </div>
+                    <div>
+                      <div className="text-muted font-sans">{tx("الكمية / الربح", "Qty / Est")}</div>
+                      <div className="text-up truncate" title={`${posQty.toFixed(4)} / +$${expProfit.toFixed(2)}`}>
+                        {posQty > 0 ? posQty.toFixed(sizerEntry >= 100 ? 4 : 2) : "0"} (+${expProfit.toFixed(0)})
+                      </div>
+                    </div>
                   </div>
-                  <div>
-                    <div className="text-muted text-[10px]">{tx("الربح المتوقع", "Target P/L")}</div>
-                    <div className="text-up">+${expProfit.toFixed(2)}</div>
-                  </div>
-                  <div className="col-span-3 pt-1">
+                  {sizerEntry > 0 && posQty > 0 && (
                     <button
                       type="button"
-                      disabled={!(e > 0 && s > 0 && t > 0 && qty > 0)}
                       onClick={() => {
-                        const side = t >= e ? "buy" : "sell";
+                        const isLong = sizerTarget >= sizerEntry;
                         placePaperOrder({
                           symbol,
-                          side,
+                          side: isLong ? "buy" : "sell",
                           orderType: "market",
-                          qty: Number(qty.toPrecision(5)),
-                          marketPrice: e,
-                          sl: s,
-                          tp: t,
-                          note: `AI R:R ${rr.toFixed(2)}:1`,
+                          qty: Number(posQty.toFixed(6)),
+                          marketPrice: sizerEntry,
+                          sl: sizerStop > 0 ? sizerStop : undefined,
+                          tp: sizerTarget > 0 ? sizerTarget : undefined,
+                          setupTag: `AI ${school.toUpperCase()}`,
+                          note: `Workstation R:R 1:${rrRatio.toFixed(2)}`,
                         });
-                        add({
-                          title: tx("تم تنفيذ أمر تجريبي", "Paper Order Executed"),
-                          description: `${symbol} ${side.toUpperCase()} @ ${e}`,
+                        setPaperTerminalOpen(true);
+                        addToast({
+                          title: tx("تم إرسال الصفقة الورقية", "Paper Trade Submitted"),
+                          description: `${symbol} @ ${formatAIPrice(sizerEntry, symbol)}`,
                           type: "success",
+                          duration: 2800,
                         });
                       }}
-                      className="w-full py-1.5 rounded bg-accent/15 border border-accent/50 text-accent font-sans font-semibold hover:bg-accent hover:text-white transition-colors disabled:opacity-40"
+                      className="w-full py-2 rounded-lg bg-accent hover:bg-accent-hover text-white font-semibold text-xs"
                     >
-                      {tx("تنفيذ كصفقة تجريبية الآن", "Execute as 1-Click Paper Order")}
+                      {tx("تنفيذ كصفقة ورقية الآن", "Send to Paper Trading")}
                     </button>
-                  </div>
+                  )}
                 </div>
-              );
-            })()}
-          </div>
-        </div>
-
-        <ChartAIInspector
-          embedded
-          bars={demoCandles.map((k) => ({
-            timestamp: k.openTime,
-            open: k.open,
-            high: k.high,
-            low: k.low,
-            close: k.close,
-            volume: k.volume,
-          }))}
-          onRunLocalScan={(s) => runClientZoneAnalysis(demoCandles, s || school)}
-          onEnhanceCloud={() => void runAnalysis()}
-        />
-
-        {aiHistory.length > 0 && (
-          <div className="bg-surface-2/40 border border-border rounded-xl p-4 space-y-3">
-            <h3 className="text-sm font-semibold text-text">
-              {tx("سجل التحليلات السابقة", "Recent Analyses")}
-            </h3>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {aiHistory.slice(0, 6).map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setSymbol(item.symbol);
-                    const rawMeta = item.zones_json;
-                    const isWrapped = rawMeta && !Array.isArray(rawMeta) && typeof rawMeta === "object";
-                    const zonesList = Array.isArray(rawMeta) ? rawMeta : Array.isArray(rawMeta?.zones) ? rawMeta.zones : [];
-                    const savedBias = (isWrapped && typeof rawMeta.bias === "string" ? rawMeta.bias : "neutral") as "bullish" | "bearish" | "neutral";
-                    if (isWrapped) {
-                      setAIAnalysisPayload({
-                        id: item.id,
-                        symbol: item.symbol,
-                        timeframe: item.timeframe,
-                        school: (item.school as AISchool) || "confluence",
-                        bias: savedBias,
-                        confidence: rawMeta.confidence ?? 72,
-                        summaryAr: item.summary_ar ?? "",
-                        summaryEn: item.summary_en ?? "",
-                        zones: zonesList,
-                        primaryWave: rawMeta.primaryWave ?? null,
-                        alternateWave: rawMeta.alternateWave ?? null,
-                        structureBreaks: Array.isArray(rawMeta.structureBreaks) ? rawMeta.structureBreaks : [],
-                        fibLevels: Array.isArray(rawMeta.fibLevels) ? rawMeta.fibLevels : [],
-                        tradeSetup: rawMeta.tradeSetup ?? null,
-                        invalidationPrice: rawMeta.invalidationPrice ?? null,
-                        source: "cloud",
-                        createdAt: item.created_at,
-                      });
-                    } else {
-                      setAIAnalysis(
-                        zonesList,
-                        savedBias,
-                        item.summary_ar ?? "",
-                        item.summary_en ?? ""
-                      );
-                    }
-                  }}
-                  className="text-start p-3 rounded border border-border bg-surface hover:border-accent/50 transition-colors"
-                >
-                  <div className="flex items-center justify-between text-xs font-mono mb-1">
-                    <span className="font-bold text-text">
-                      {item.symbol} · {item.timeframe}
-                    </span>
-                    <span className="text-accent uppercase">{item.school}</span>
-                  </div>
-                  <p className="text-xs text-muted line-clamp-2">
-                    {locale === "ar"
-                      ? item.summary_ar || item.summary_en
-                      : item.summary_en || item.summary_ar}
-                  </p>
-                </button>
-              ))}
+              )}
             </div>
           </div>
-        )}
-      </div>
+        </section>
+
+        {/* Full Searchable / Filterable AI History Manager */}
+        <section className="rounded-xl border border-border bg-surface p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-text">
+              <History className="w-4 h-4 text-accent" />
+              <h2>{tx("سجل التحليلات الذكية", "AI Analysis History")}</h2>
+              <span className="text-xs font-mono text-muted">({filteredHistory.length})</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-muted absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={historyQuery}
+                  onChange={(e) => setHistoryQuery(e.target.value)}
+                  placeholder={tx("بحث بالرمز أو الملخص…", "Filter by symbol or thesis…")}
+                  className="h-8 ps-8 pe-2.5 rounded-lg border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent"
+                />
+              </div>
+              <select
+                value={historySchoolFilter}
+                onChange={(e) => setHistorySchoolFilter(e.target.value)}
+                aria-label={tx("تصفية حسب المدرسة", "Filter by school")}
+                className="h-8 px-2.5 rounded-lg border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent"
+              >
+                <option value="all">{tx("كل المدارس", "All Schools")}</option>
+                {SCHOOL_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {locale === "ar" ? opt.labelAr : opt.labelEn}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {filteredHistory.length === 0 ? (
+            <div className="py-8 text-center text-xs text-muted">
+              {profile
+                ? tx("لا توجد تحليلات مطابقة في السجل.", "No matching saved analyses in your history.")
+                : tx("سجّل الدخول لحفظ واسترجاع تحليلاتك السحابية.", "Sign in to save and manage cloud AI analyses.")}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+              {filteredHistory.map((item) => {
+                const textSummary = locale === "ar" ? item.summary_ar || item.summary_en : item.summary_en || item.summary_ar;
+                return (
+                  <div
+                    key={item.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => handleRestoreHistory(item)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        handleRestoreHistory(item);
+                      }
+                    }}
+                    className="rounded-xl border border-border bg-surface-2/60 hover:border-accent/60 p-3 space-y-1.5 text-start cursor-pointer transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-mono font-bold text-xs text-text">{item.symbol}</span>
+                        <span className="font-mono text-xs text-accent px-1.5 py-0.5 rounded bg-accent/10">
+                          {item.timeframe}
+                        </span>
+                        <span className="text-xs text-muted uppercase">{item.school}</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => void handleDeleteHistory(e, item.id)}
+                        disabled={deletingId === item.id}
+                        className="w-7 h-7 rounded-md border border-border/70 bg-surface flex items-center justify-center text-muted hover:text-down hover:border-down/50 disabled:opacity-40"
+                        aria-label={tx("حذف التحليل", "Delete saved analysis")}
+                        title={tx("حذف التحليل", "Delete saved analysis")}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-[13px] text-text/85 line-clamp-2 leading-relaxed">{textSummary}</p>
+                    <div className="text-xs text-muted font-mono">
+                      {new Date(item.created_at).toLocaleString(locale === "ar" ? "ar-EG" : "en-US")}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </main>
       <MobileNav />
     </div>
   );

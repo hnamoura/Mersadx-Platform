@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { INDICATOR_DEFS } from "@/lib/indicators";
+import { getApiBaseUrl } from "@/lib/api";
 import { isDelayedSymbol, type TickerView } from "@mersadx/shared";
 import {
   getSupabaseClient,
@@ -35,6 +36,7 @@ export type { AISchool, AIZone, AIAnalysisPayload, AILayerVisibility };
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
+export type UiDensity = "compact" | "comfortable" | "large";
 export type TimeZoneOption =
   | "UTC"
   | "Africa/Cairo"
@@ -149,6 +151,7 @@ export interface Alert {
   };
   watchlistWide?: boolean;
   customMessage?: string;
+  expiresAt?: number;
   active: boolean;
   triggered: boolean;
   createdAt: number;
@@ -161,6 +164,10 @@ export interface AlertLogEntry {
   triggerPrice: number | null;
   message: string;
   webhookStatus: number | null;
+  deliveryChannel?: "in_app" | "push" | "webhook";
+  deliveryStatus?: "delivered" | "pending" | "failed" | "skipped";
+  deliveryError?: string | null;
+  retryCount?: number;
   triggeredAt: number;
 }
 
@@ -256,7 +263,11 @@ export interface DrawingTemplate {
   tool: DrawingTool;
   color: string;
   lineWidth?: number;
-  lineStyle?: "solid" | "dashed";
+  lineStyle?: "solid" | "dashed" | "dotted";
+  fillColor?: string;
+  fillOpacity?: number;
+  fontSize?: number;
+  arrowHead?: "none" | "end" | "both";
   degree?: string;
 }
 
@@ -294,7 +305,11 @@ export interface Drawing {
   locked?: boolean;
   label?: string;
   lineWidth?: number;
-  lineStyle?: "solid" | "dashed";
+  lineStyle?: "solid" | "dashed" | "dotted";
+  fillColor?: string;
+  fillOpacity?: number;
+  fontSize?: number;
+  arrowHead?: "none" | "end" | "both";
   timeframe?: string;
   visibilityTf?: "all" | "current" | "above" | "below";
   textAlign?: "start" | "center" | "end";
@@ -306,7 +321,7 @@ export interface Drawing {
 }
 
 export type DrawingDefaultStyle = Partial<
-  Pick<Drawing, "color" | "lineWidth" | "lineStyle" | "degree" | "fibLevels">
+  Pick<Drawing, "color" | "lineWidth" | "lineStyle" | "fillColor" | "fillOpacity" | "fontSize" | "arrowHead" | "degree" | "fibLevels">
 >;
 
 export type DrawingTool =
@@ -361,6 +376,18 @@ export type DrawingTool =
   | "eraser"
   | "spotlight"
   | "magnet";
+
+export type MagnetMode = "off" | "weak" | "strong";
+
+export interface HoveredCandleSnapshot {
+  timestamp: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  changePct: number;
+}
 
 export type SplitView = SplitLayout;
 
@@ -427,10 +454,18 @@ export interface ChartState {
   setSplitLayout: (splitLayout: SplitLayout) => void;
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  uiDensity: UiDensity;
+  setUiDensity: (density: UiDensity) => void;
   locale: Locale;
   setLocale: (locale: Locale) => void;
   gridVisible: boolean;
   setGridVisible: (visible: boolean) => void;
+  sessionBreaksVisible: boolean;
+  setSessionBreaksVisible: (visible: boolean) => void;
+  killzonesVisible: boolean;
+  setKillzonesVisible: (visible: boolean) => void;
+  hoveredCandle: HoveredCandleSnapshot | null;
+  setHoveredCandle: (snap: HoveredCandleSnapshot | null) => void;
   priceScaleMode: PriceScaleMode;
   setPriceScaleMode: (mode: PriceScaleMode) => void;
   candleUpColor: string | null;
@@ -531,8 +566,15 @@ export interface ChartState {
   groupSelectedDrawings: (name: string) => void;
   toggleDrawingGroupVisibility: (groupId: string) => void;
   toggleDrawingGroupLock: (groupId: string) => void;
+  renameDrawingGroup: (groupId: string, name: string) => void;
+  ungroupDrawingGroup: (groupId: string) => void;
+  deleteDrawingGroup: (groupId: string) => void;
+  reorderDrawing: (id: string, direction: "up" | "down" | "front" | "back") => void;
   magnetEnabled: boolean;
   setMagnetEnabled: (enabled: boolean) => void;
+  magnetMode: MagnetMode;
+  setMagnetMode: (mode: MagnetMode) => void;
+  cycleMagnetMode: () => void;
   selectedTool: DrawingTool | null;
   setSelectedTool: (tool: DrawingTool | null) => void;
   activeScriptToolId: string | null;
@@ -620,6 +662,8 @@ export interface ChartState {
   setAlertsModalOpen: (open: boolean) => void;
   prefillSymbol: string | null;
   setPrefillSymbol: (symbol: string | null) => void;
+  prefillAlertPrice: number | null;
+  setPrefillAlertPrice: (price: number | null) => void;
 
   // auth & profile
   profile: Profile | null;
@@ -654,6 +698,7 @@ export interface ChartState {
   setAIBannerVisible: (visible: boolean) => void;
   aiHistory: AIAnalysis[];
   refreshAIHistory: () => Promise<void>;
+  deleteAIHistoryItem: (id: string) => Promise<boolean>;
   setAIAnalysis: (zones: AIZone[], bias: string, summaryAr?: string, summaryEn?: string) => void;
   setAIAnalysisLoading: (loading: boolean) => void;
   aiAnalysis: AIAnalysisPayload | null;
@@ -715,6 +760,10 @@ export interface ChartState {
   setQuickTradeVisible: (visible: boolean) => void;
   paperAccount: PaperAccount;
   paperOrders: PaperOrder[];
+  paperLeverage: number;
+  setPaperLeverage: (lev: number) => void;
+  paperCommissionPct: number;
+  setPaperCommissionPct: (pct: number) => void;
   placePaperOrder: (params: {
     symbol: string;
     side: PaperOrderSide;
@@ -726,10 +775,16 @@ export interface ChartState {
     tp?: number;
     trailingStop?: boolean;
     note?: string;
+    setupTag?: string;
+    mistakeTag?: string;
+    leverage?: number;
+    commissionPct?: number;
   }) => string | null;
-  updatePaperOrder: (id: string, patch: Partial<Pick<PaperOrder, "sl" | "tp" | "entryPrice" | "limitPrice" | "note">>) => void;
+  updatePaperOrder: (id: string, patch: Partial<Pick<PaperOrder, "sl" | "tp" | "entryPrice" | "limitPrice" | "note" | "setupTag" | "mistakeTag">>) => void;
   closePaperOrder: (id: string, exitPrice: number) => void;
   partialClosePaperOrder: (id: string, fraction: number, exitPrice: number) => void;
+  reversePaperOrder: (id: string, exitPrice: number) => void;
+  closeAllPaperOrders: (pricesBySymbol: Record<string, number>) => void;
   cancelPaperOrder: (id: string) => void;
   resetPaperAccount: (initialBalance?: number) => void;
   evaluatePaperTick: (symbol: string, lastPrice: number, high?: number, low?: number) => void;
@@ -751,6 +806,10 @@ function serializeDrawingStyles(d: Drawing): Record<string, any> {
     label: d.label,
     lineWidth: d.lineWidth,
     lineStyle: d.lineStyle,
+    fillColor: d.fillColor,
+    fillOpacity: d.fillOpacity,
+    fontSize: d.fontSize,
+    arrowHead: d.arrowHead,
     visibilityTf: d.visibilityTf,
     textAlign: d.textAlign,
     degree: d.degree,
@@ -772,7 +831,17 @@ function hydrateDrawingRow(d: any): Drawing {
     locked: Boolean(s.locked),
     label: typeof s.label === "string" ? s.label : undefined,
     lineWidth: typeof s.lineWidth === "number" ? s.lineWidth : undefined,
-    lineStyle: s.lineStyle === "dashed" || s.lineStyle === "solid" ? s.lineStyle : undefined,
+    lineStyle:
+      s.lineStyle === "dashed" || s.lineStyle === "dotted" || s.lineStyle === "solid"
+        ? s.lineStyle
+        : undefined,
+    fillColor: typeof s.fillColor === "string" ? s.fillColor : undefined,
+    fillOpacity: typeof s.fillOpacity === "number" ? s.fillOpacity : undefined,
+    fontSize: typeof s.fontSize === "number" ? s.fontSize : undefined,
+    arrowHead:
+      s.arrowHead === "none" || s.arrowHead === "end" || s.arrowHead === "both"
+        ? s.arrowHead
+        : undefined,
     timeframe: typeof d.timeframe === "string" ? d.timeframe : undefined,
     visibilityTf:
       s.visibilityTf === "current" ||
@@ -884,6 +953,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [chartType, setChartTypeState] = React.useState<ChartType>("candles");
   const [splitLayout, setSplitLayoutState] = React.useState<SplitLayout>("1x1");
   const [theme, setThemeState] = React.useState<Theme>("dark");
+  const [uiDensity, setUiDensityState] = React.useState<UiDensity>("comfortable");
   const [fallbackLocale, setFallbackLocale] = React.useState<Locale>("ar");
 
   const locale = localeCtx?.locale ?? fallbackLocale;
@@ -906,6 +976,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [favoriteIndicatorIds, setFavoriteIndicatorIds] = React.useState<string[]>([]);
   const [legendVisible, setLegendVisible] = React.useState(true);
   const [gridVisible, setGridVisible] = React.useState(true);
+  const [sessionBreaksVisible, setSessionBreaksVisible] = React.useState(false);
+  const [killzonesVisible, setKillzonesVisible] = React.useState(false);
+  const [hoveredCandle, setHoveredCandle] = React.useState<HoveredCandleSnapshot | null>(null);
   const [priceScaleMode, setPriceScaleMode] = React.useState<PriceScaleMode>("normal");
   const [candleUpColor, setCandleUpColor] = React.useState<string | null>(null);
   const [candleDownColor, setCandleDownColor] = React.useState<string | null>(null);
@@ -958,7 +1031,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   >({});
   const [selectedDrawingIds, setSelectedDrawingIds] = React.useState<string[]>([]);
   const [drawingGroups, setDrawingGroups] = React.useState<DrawingGroup[]>([]);
-  const [magnetEnabled, setMagnetEnabled] = React.useState(false);
+  const [magnetMode, setMagnetMode] = React.useState<MagnetMode>("off");
+  const magnetEnabled = magnetMode !== "off";
+  const setMagnetEnabled = React.useCallback((enabled: boolean) => {
+    setMagnetMode(enabled ? "weak" : "off");
+  }, []);
+  const cycleMagnetMode = React.useCallback(() => {
+    setMagnetMode((prev) => (prev === "off" ? "weak" : prev === "weak" ? "strong" : "off"));
+  }, []);
   const [undoStack, setUndoStack] = React.useState<Drawing[][]>([]);
   const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
   const [selectedTool, setSelectedToolState] = React.useState<DrawingTool | null>(null);
@@ -1013,6 +1093,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [alertLogs, setAlertLogs] = React.useState<AlertLogEntry[]>([]);
   const [alertsModalOpen, setAlertsModalOpenState] = React.useState(false);
   const [prefillSymbol, setPrefillSymbolState] = React.useState<string | null>(null);
+  const [prefillAlertPrice, setPrefillAlertPrice] = React.useState<number | null>(null);
 
   // auth & cloud workspace
   const [profile, setProfileState] = React.useState<Profile | null>(null);
@@ -1108,10 +1189,26 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     initialBalance: 10000,
   });
   const [paperOrders, setPaperOrders] = React.useState<PaperOrder[]>([]);
+  const [paperLeverage, setPaperLeverageState] = React.useState<number>(1);
+  const [paperCommissionPct, setPaperCommissionPctState] = React.useState<number>(0);
+  const paperLeverageRef = React.useRef<number>(1);
+  const paperCommissionPctRef = React.useRef<number>(0);
+  const setPaperLeverage = React.useCallback((lev: number) => {
+    const clean = Math.max(1, Math.min(20, Math.round(lev)));
+    paperLeverageRef.current = clean;
+    setPaperLeverageState(clean);
+  }, []);
+  const setPaperCommissionPct = React.useCallback((pct: number) => {
+    const clean = Math.max(0, Math.min(0.5, Number(pct)));
+    paperCommissionPctRef.current = Number.isFinite(clean) ? clean : 0;
+    setPaperCommissionPctState(paperCommissionPctRef.current);
+  }, []);
   const paperAccountRef = React.useRef<PaperAccount>(paperAccount);
   paperAccountRef.current = paperAccount;
   const paperOrdersRef = React.useRef<PaperOrder[]>(paperOrders);
   paperOrdersRef.current = paperOrders;
+  paperLeverageRef.current = paperLeverage;
+  paperCommissionPctRef.current = paperCommissionPct;
   const paperHydratedRef = React.useRef(false);
 
   // modals
@@ -1167,10 +1264,31 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       // ignore
     }
     try {
+      const savedDensity = localStorage.getItem("mersadx:ui-density");
+      if (savedDensity === "compact" || savedDensity === "comfortable" || savedDensity === "large") {
+        setUiDensityState(savedDensity);
+        document.documentElement.setAttribute("data-ui-density", savedDensity);
+      }
+    } catch {
+      // ignore
+    }
+    try {
       const raw = localStorage.getItem("mersadx:prefs");
       if (raw) {
         const p = JSON.parse(raw);
+        if (p.uiDensity === "compact" || p.uiDensity === "comfortable" || p.uiDensity === "large") {
+          setUiDensityState(p.uiDensity);
+          document.documentElement.setAttribute("data-ui-density", p.uiDensity);
+        }
         if (typeof p.gridVisible === "boolean") setGridVisible(p.gridVisible);
+        if (typeof p.sessionBreaksVisible === "boolean") setSessionBreaksVisible(p.sessionBreaksVisible);
+        if (typeof p.killzonesVisible === "boolean") setKillzonesVisible(p.killzonesVisible);
+        if (typeof p.paperLeverage === "number" && p.paperLeverage >= 1 && p.paperLeverage <= 20) {
+          setPaperLeverageState(Math.round(p.paperLeverage));
+        }
+        if (typeof p.paperCommissionPct === "number" && p.paperCommissionPct >= 0 && p.paperCommissionPct <= 0.5) {
+          setPaperCommissionPctState(p.paperCommissionPct);
+        }
         if (typeof p.legendVisible === "boolean") setLegendVisible(p.legendVisible);
         if (p.priceScaleMode === "normal" || p.priceScaleMode === "percentage" || p.priceScaleMode === "logarithm") {
           setPriceScaleMode(p.priceScaleMode);
@@ -1504,6 +1622,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         "mersadx:prefs",
         JSON.stringify({
           gridVisible,
+          sessionBreaksVisible,
+          killzonesVisible,
+          paperLeverage,
+          paperCommissionPct,
+          uiDensity,
           legendVisible,
           priceScaleMode,
           replaySpeed,
@@ -1540,7 +1663,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [
     localHydrated,
+    uiDensity,
     gridVisible,
+    sessionBreaksVisible,
+    killzonesVisible,
+    paperLeverage,
+    paperCommissionPct,
     legendVisible,
     priceScaleMode,
     replaySpeed,
@@ -1765,6 +1893,38 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [profile]);
 
+  const deleteAIHistoryItem = React.useCallback(
+    async (id: string): Promise<boolean> => {
+      const cleanId = (id || "").trim();
+      if (!cleanId) return false;
+      const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const supabase = getSupabaseClient();
+      if (supabase && profile && UUID_RE.test(cleanId)) {
+        try {
+          const { data: sessionData } = await supabase.auth.getSession();
+          const token = sessionData.session?.access_token;
+          if (token) {
+            const resp = await fetch(`${getApiBaseUrl()}/api/v1/ai/history/${encodeURIComponent(cleanId)}`, {
+              method: "DELETE",
+              headers: { Authorization: `Bearer ${token}` },
+            });
+            if (!resp.ok && resp.status !== 404) {
+              return false;
+            }
+          } else {
+            const { error } = await supabase.from("ai_analyses").delete().eq("id", cleanId).eq("user_id", profile.id);
+            if (error) return false;
+          }
+        } catch {
+          return false;
+        }
+      }
+      setAIHistory((prev) => prev.filter((item) => item.id !== cleanId));
+      return true;
+    },
+    [profile]
+  );
+
   const refreshProfile = React.useCallback(async () => {
     const supabase = getSupabaseClient();
     if (!supabase) return;
@@ -1908,9 +2068,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             if (prefs.custom_colors_json.candleDownColor !== undefined) setCandleDownColor(prefs.custom_colors_json.candleDownColor ?? null);
           }
           const cs = prefs.chart_settings_json ?? {};
+          if (cs.uiDensity === "compact" || cs.uiDensity === "comfortable" || cs.uiDensity === "large") {
+            setUiDensityState(cs.uiDensity);
+            if (typeof document !== "undefined") {
+              document.documentElement.setAttribute("data-ui-density", cs.uiDensity);
+            }
+          }
           if (cs.timeZone) setTimeZoneState(cs.timeZone);
           if (typeof cs.workspaceName === "string") setWorkspaceNameState(cs.workspaceName);
           if (typeof cs.gridVisible === "boolean") setGridVisible(cs.gridVisible);
+          if (typeof cs.sessionBreaksVisible === "boolean") setSessionBreaksVisible(cs.sessionBreaksVisible);
+          if (typeof cs.killzonesVisible === "boolean") setKillzonesVisible(cs.killzonesVisible);
           if (cs.gridStyle === "solid" || cs.gridStyle === "dashed") setGridStyle(cs.gridStyle);
           if (typeof cs.gridOpacity === "number") setGridOpacity(cs.gridOpacity);
           if (cs.priceAxisPosition === "left" || cs.priceAxisPosition === "right") setPriceAxisPosition(cs.priceAxisPosition);
@@ -2014,6 +2182,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               triggerPrice: l.trigger_price !== null && l.trigger_price !== undefined ? Number(l.trigger_price) : null,
               message: l.message ?? "",
               webhookStatus: l.webhook_status !== null && l.webhook_status !== undefined ? Number(l.webhook_status) : null,
+              deliveryChannel:
+                l.delivery_channel === "push" || l.delivery_channel === "webhook" || l.delivery_channel === "in_app"
+                  ? l.delivery_channel
+                  : undefined,
+              deliveryStatus:
+                l.delivery_status === "delivered" ||
+                l.delivery_status === "pending" ||
+                l.delivery_status === "failed" ||
+                l.delivery_status === "skipped"
+                  ? l.delivery_status
+                  : undefined,
+              deliveryError: typeof l.delivery_error === "string" ? l.delivery_error : null,
+              retryCount: typeof l.retry_count === "number" ? l.retry_count : undefined,
               triggeredAt: new Date(l.triggered_at).getTime(),
             }))
           );
@@ -2044,6 +2225,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               trailingStop: Boolean(r.trailing_stop),
               trailingDistance: r.trailing_distance ? Number(r.trailing_distance) : undefined,
               note: r.note ?? undefined,
+              setupTag: typeof r.setup_tag === "string" ? r.setup_tag : undefined,
+              mistakeTag: typeof r.mistake_tag === "string" ? r.mistake_tag : undefined,
+              leverage: typeof r.leverage === "number" ? Number(r.leverage) : undefined,
+              commissionPaid:
+                r.commission_paid !== null && r.commission_paid !== undefined ? Number(r.commission_paid) : undefined,
               status: r.status,
               exitPrice: r.exit_price ? Number(r.exit_price) : undefined,
               realizedPnl: r.realized_pnl !== null && r.realized_pnl !== undefined ? Number(r.realized_pnl) : undefined,
@@ -2089,6 +2275,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   }
                 : undefined,
             watchlistWide: Boolean(row.watchlist_wide),
+            expiresAt:
+              row.indicator_config && typeof row.indicator_config._expiresAt === "number"
+                ? row.indicator_config._expiresAt
+                : undefined,
             customMessage: (() => {
               if (typeof row.message !== "string") return undefined;
               const trimmed = row.message.trim();
@@ -2201,9 +2391,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         symbol_flags_json: symbolFlags,
         custom_colors_json: { candleUpColor, candleDownColor },
         chart_settings_json: {
+          uiDensity,
           timeZone,
           workspaceName,
           gridVisible,
+          sessionBreaksVisible,
+          killzonesVisible,
           gridStyle,
           gridOpacity,
           priceAxisPosition,
@@ -2259,8 +2452,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     candleUpColor,
     candleDownColor,
     timeZone,
+    uiDensity,
     workspaceName,
     gridVisible,
+    sessionBreaksVisible,
+    killzonesVisible,
     gridStyle,
     gridOpacity,
     priceAxisPosition,
@@ -2356,6 +2552,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           void sb.from("profiles").update({ theme: next }).eq("id", profile.id);
         }
       },
+      uiDensity,
+      setUiDensity: (next) => {
+        setUiDensityState(next);
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute("data-ui-density", next);
+        }
+        try {
+          if (typeof window !== "undefined") localStorage.setItem("mersadx:ui-density", next);
+        } catch {
+          // ignore
+        }
+      },
       locale,
       setLocale: (next) => {
         setLocale(next);
@@ -2366,6 +2574,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       gridVisible,
       setGridVisible,
+      sessionBreaksVisible,
+      setSessionBreaksVisible,
+      killzonesVisible,
+      setKillzonesVisible,
+      hoveredCandle,
+      setHoveredCandle,
       priceScaleMode,
       setPriceScaleMode,
       candleUpColor,
@@ -2729,12 +2943,52 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           prev.map((g) => (g.id === groupId ? { ...g, locked: !g.locked } : g))
         );
       },
+      renameDrawingGroup: (groupId, name) => {
+        const trimmed = name.trim();
+        if (!trimmed) return;
+        setDrawingGroups((prev) =>
+          prev.map((g) => (g.id === groupId ? { ...g, name: trimmed } : g))
+        );
+      },
+      ungroupDrawingGroup: (groupId) => {
+        setDrawings((prev) => prev.map((d) => (d.groupId === groupId ? { ...d, groupId: undefined } : d)));
+        setDrawingGroups((prev) => prev.filter((g) => g.id !== groupId));
+      },
+      deleteDrawingGroup: (groupId) => {
+        setDrawings((prev) => {
+          const toDelete = prev.filter((d) => d.groupId === groupId).map((d) => d.id);
+          const supabase = getSupabaseClient();
+          if (supabase && profile && toDelete.length > 0) {
+            for (const did of toDelete) {
+              void supabase.from("drawings").delete().eq("id", did).eq("user_id", profile.id);
+            }
+          }
+          return prev.filter((d) => d.groupId !== groupId);
+        });
+        setDrawingGroups((prev) => prev.filter((g) => g.id !== groupId));
+      },
+      reorderDrawing: (id, direction) => {
+        setDrawings((prev) => {
+          const idx = prev.findIndex((d) => d.id === id);
+          if (idx < 0) return prev;
+          const next = [...prev];
+          const [item] = next.splice(idx, 1);
+          if (direction === "front") next.push(item);
+          else if (direction === "back") next.unshift(item);
+          else if (direction === "up") next.splice(Math.min(next.length, idx + 1), 0, item);
+          else next.splice(Math.max(0, idx - 1), 0, item);
+          return next;
+        });
+      },
       magnetEnabled,
       setMagnetEnabled,
+      magnetMode,
+      setMagnetMode,
+      cycleMagnetMode,
       selectedTool,
       setSelectedTool: (tool) => {
         if (tool === "magnet") {
-          setMagnetEnabled((prev) => !prev);
+          cycleMagnetMode();
           return;
         }
         if (tool) {
@@ -3114,6 +3368,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setAlertsModalOpen: setAlertsModalOpenState,
       prefillSymbol,
       setPrefillSymbol: setPrefillSymbolState,
+      prefillAlertPrice,
+      setPrefillAlertPrice,
 
       // auth & profile
       profile,
@@ -3215,6 +3471,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setAIBannerVisible,
       aiHistory,
       refreshAIHistory,
+      deleteAIHistoryItem,
       aiAnalysis,
       aiLayerVisibility,
       setAILayerVisibility: (partial) => {
@@ -3328,10 +3585,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
           const dbScriptId = alert.scriptId && UUID_RE.test(alert.scriptId) ? alert.scriptId : null;
           const dbDrawingId = alert.drawingId && UUID_RE.test(alert.drawingId) ? alert.drawingId : null;
-          const indCfg =
+          const baseCfg =
             alert.scriptId && !dbScriptId
               ? { ...(alert.indicatorConfig ?? {}), localScriptId: alert.scriptId }
-              : alert.indicatorConfig || null;
+              : alert.indicatorConfig ?? null;
+          const indCfg =
+            typeof alert.expiresAt === "number" && Number.isFinite(alert.expiresAt)
+              ? { ...(baseCfg ?? {}), _expiresAt: alert.expiresAt }
+              : baseCfg;
           const mapped = conditionToDb(alert.condition, Boolean(alert.repeat));
           const serializedRules = alert.rulesJson?.rules?.length
             ? {
@@ -3423,8 +3684,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (partial.drawingId !== undefined) {
             patch.drawing_id = partial.drawingId && UUID_RE.test(partial.drawingId) ? partial.drawingId : null;
           }
-          if (partial.indicatorConfig !== undefined) {
-            patch.indicator_config = partial.indicatorConfig || null;
+          if (partial.indicatorConfig !== undefined || partial.expiresAt !== undefined) {
+            const baseCfg = partial.indicatorConfig ?? existing?.indicatorConfig ?? {};
+            const merged = { ...baseCfg };
+            if (partial.expiresAt !== undefined) {
+              if (partial.expiresAt > 0) merged._expiresAt = partial.expiresAt;
+              else delete merged._expiresAt;
+            }
+            patch.indicator_config = Object.keys(merged).length > 0 ? merged : null;
           }
           if (partial.scriptId !== undefined) {
             const dbSid = partial.scriptId && UUID_RE.test(partial.scriptId) ? partial.scriptId : null;
@@ -3482,6 +3749,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           let changed = false;
           const nowMs = Date.now();
           const next = prev.map((a) => {
+            if (a.active && a.expiresAt && nowMs > a.expiresAt) {
+              changed = true;
+              const sbExp = getSupabaseClient();
+              if (sbExp && profile) {
+                void sbExp.from("alerts").update({ status: "paused" }).eq("id", a.id).eq("user_id", profile.id);
+              }
+              return { ...a, active: false };
+            }
             if (!a.active || (a.triggered && !a.repeat)) return a;
             const candidateSymbols = a.watchlistWide
               ? Object.keys(tickers)
@@ -3676,6 +3951,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           triggerPrice: entry.triggerPrice,
           message: entry.message,
           webhookStatus: entry.webhookStatus,
+          deliveryChannel: entry.deliveryChannel ?? (entry.webhookStatus !== null ? "webhook" : "in_app"),
+          deliveryStatus:
+            entry.deliveryStatus ??
+            (entry.webhookStatus === null
+              ? "delivered"
+              : entry.webhookStatus >= 200 && entry.webhookStatus < 400
+                ? "delivered"
+                : "failed"),
+          deliveryError: entry.deliveryError ?? null,
+          retryCount: entry.retryCount ?? 0,
           triggeredAt: Date.now(),
         };
         setAlertLogs((prev) => [item, ...prev.slice(0, 99)]);
@@ -3689,6 +3974,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             trigger_price: entry.triggerPrice,
             message: entry.message,
             webhook_status: entry.webhookStatus,
+            delivery_channel: item.deliveryChannel,
+            delivery_status: item.deliveryStatus,
+            delivery_error: item.deliveryError,
+            retry_count: item.retryCount,
           });
         }
       },
@@ -3765,7 +4054,26 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setQuickTradeVisible: setQuickTradeVisibleState,
       paperAccount,
       paperOrders,
-      placePaperOrder: ({ symbol: sym, side, orderType, qty, marketPrice, limitPrice, sl, tp, trailingStop, note }) => {
+      paperLeverage,
+      setPaperLeverage,
+      paperCommissionPct,
+      setPaperCommissionPct,
+      placePaperOrder: ({
+        symbol: sym,
+        side,
+        orderType,
+        qty,
+        marketPrice,
+        limitPrice,
+        sl,
+        tp,
+        trailingStop,
+        note,
+        setupTag,
+        mistakeTag,
+        leverage,
+        commissionPct,
+      }) => {
         if (!Number.isFinite(qty) || qty <= 0) return null;
         const cleanSym = sym.trim().toUpperCase();
         const isImmediate = orderType === "market";
@@ -3778,6 +4086,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             ? execPrice * 0.01
             : undefined;
         const effSl = validSl ?? (trailingStop && slDist ? (side === "buy" ? execPrice - slDist : execPrice + slDist) : undefined);
+        const effLev = Math.max(1, Math.min(20, Math.round(leverage ?? paperLeverageRef.current)));
+        const effCommPct = Math.max(0, Math.min(0.5, commissionPct ?? paperCommissionPctRef.current));
+        const openFee = isImmediate ? execPrice * qty * (effCommPct / 100) : 0;
         const id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `po-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const nextOrder: PaperOrder = {
           id,
@@ -3793,12 +4104,22 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           trailingStop: Boolean(trailingStop),
           trailingDistance: trailingStop && slDist ? slDist : undefined,
           note: note?.trim() || undefined,
+          setupTag: setupTag?.trim() || undefined,
+          mistakeTag: mistakeTag?.trim() || undefined,
+          leverage: effLev,
+          commissionPaid: openFee > 0 ? Number(openFee.toFixed(4)) : 0,
           status: isImmediate ? "open" : "pending",
           createdAt: Date.now(),
         };
         const nextOrders = [nextOrder, ...paperOrdersRef.current];
         paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
+        if (openFee > 0) {
+          const nextBal = Math.max(0, paperAccountRef.current.balance - openFee);
+          const nextAcct = { ...paperAccountRef.current, balance: nextBal };
+          paperAccountRef.current = nextAcct;
+          setPaperAccount(nextAcct);
+        }
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("paper_orders").insert({
@@ -3859,7 +4180,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (!Number.isFinite(exitPrice) || exitPrice <= 0) return;
         const target = paperOrdersRef.current.find((o) => o.id === id && o.status === "open");
         if (!target) return;
-        const pnl = (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) * target.qty;
+        const rawPnl = (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) * target.qty;
+        const exitFee = exitPrice * target.qty * (paperCommissionPctRef.current / 100);
+        const totalComm = Number(((target.commissionPaid ?? 0) + exitFee).toFixed(4));
+        const pnl = rawPnl - exitFee;
         const slRef = target.initialSl ?? target.sl;
         const slDist = slRef ? Math.abs(target.entryPrice - slRef) : (target.trailingDistance ?? 0);
         const rMult = slDist > 0 ? (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) / slDist : undefined;
@@ -3868,7 +4192,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
 
         const nextOrders = paperOrdersRef.current.map((o) =>
           o.id === id && o.status === "open"
-            ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, rMultiple: rRounded, closedAt }
+            ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt }
             : o
         );
         paperOrdersRef.current = nextOrders;
@@ -3904,6 +4228,88 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               { onConflict: "user_id" }
             );
         }
+      },
+      reversePaperOrder: (id, exitPrice) => {
+        if (!Number.isFinite(exitPrice) || exitPrice <= 0) return;
+        const target = paperOrdersRef.current.find((o) => o.id === id && o.status === "open");
+        if (!target) return;
+        const rawPnl = (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) * target.qty;
+        const exitFee = exitPrice * target.qty * (paperCommissionPctRef.current / 100);
+        const pnl = rawPnl - exitFee;
+        const closedAt = Date.now();
+        const nextSide: PaperOrderSide = target.side === "buy" ? "sell" : "buy";
+        const revId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `po-rev-${closedAt}`;
+        const reversedOrder: PaperOrder = {
+          id: revId,
+          symbol: target.symbol,
+          side: nextSide,
+          orderType: "market",
+          qty: target.qty,
+          entryPrice: exitPrice,
+          sl: target.tp,
+          initialSl: target.tp,
+          tp: target.sl,
+          leverage: target.leverage ?? paperLeverageRef.current,
+          commissionPaid: Number((exitPrice * target.qty * (paperCommissionPctRef.current / 100)).toFixed(4)),
+          note: target.note ? `${target.note} [Reversed]` : "Reversed position",
+          setupTag: target.setupTag,
+          status: "open",
+          createdAt: closedAt,
+        };
+        const nextOrders = [
+          reversedOrder,
+          ...paperOrdersRef.current.map((o) =>
+            o.id === id && o.status === "open"
+              ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, closedAt }
+              : o
+          ),
+        ];
+        paperOrdersRef.current = nextOrders;
+        setPaperOrders(nextOrders);
+        const revOpenFee = reversedOrder.commissionPaid ?? 0;
+        const nextBal = Math.max(0, paperAccountRef.current.balance + pnl - revOpenFee);
+        const nextAcct = { ...paperAccountRef.current, balance: nextBal };
+        paperAccountRef.current = nextAcct;
+        setPaperAccount(nextAcct);
+      },
+      closeAllPaperOrders: (pricesBySymbol) => {
+        const openList = paperOrdersRef.current.filter((o) => o.status === "open");
+        if (openList.length === 0) return;
+        const closedAt = Date.now();
+        let balDelta = 0;
+        const supabase = getSupabaseClient();
+        const nextOrders = paperOrdersRef.current.map((o) => {
+          if (o.status !== "open") return o;
+          const exitPrice = pricesBySymbol[o.symbol] || o.entryPrice;
+          const rawPnl = (o.side === "buy" ? exitPrice - o.entryPrice : o.entryPrice - exitPrice) * o.qty;
+          const exitFee = exitPrice * o.qty * (paperCommissionPctRef.current / 100);
+          const pnl = rawPnl - exitFee;
+          balDelta += pnl;
+          const slRef = o.initialSl ?? o.sl;
+          const slDist = slRef ? Math.abs(o.entryPrice - slRef) : (o.trailingDistance ?? 0);
+          const rMult = slDist > 0 ? (o.side === "buy" ? exitPrice - o.entryPrice : o.entryPrice - exitPrice) / slDist : undefined;
+          const rRounded = rMult !== undefined ? Number(rMult.toFixed(2)) : undefined;
+          if (supabase && profile) {
+            void supabase
+              .from("paper_orders")
+              .update({
+                status: "closed",
+                exit_price: exitPrice,
+                realized_pnl: pnl,
+                r_multiple: rRounded ?? null,
+                closed_at: new Date(closedAt).toISOString(),
+              })
+              .eq("id", o.id)
+              .eq("user_id", profile.id);
+          }
+          return { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, rMultiple: rRounded, closedAt };
+        });
+        paperOrdersRef.current = nextOrders;
+        setPaperOrders(nextOrders);
+        const nextBal = Math.max(0, paperAccountRef.current.balance + balDelta);
+        const nextAcct = { ...paperAccountRef.current, balance: nextBal };
+        paperAccountRef.current = nextAcct;
+        setPaperAccount(nextAcct);
       },
       partialClosePaperOrder: (id, fraction, exitPrice) => {
         if (!Number.isFinite(exitPrice) || exitPrice <= 0 || fraction <= 0 || fraction >= 1) return;
@@ -4121,9 +4527,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       chartType,
       splitLayout,
       theme,
+      uiDensity,
       locale,
       setLocale,
       gridVisible,
+      sessionBreaksVisible,
+      killzonesVisible,
+      hoveredCandle,
       priceScaleMode,
       indicatorDefs,
       activeIndicators,
@@ -4154,6 +4564,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       drawings,
       drawingsVisible,
       magnetEnabled,
+      setMagnetEnabled,
+      magnetMode,
+      cycleMagnetMode,
       selectedTool,
       activeScriptToolId,
       activeScriptPointKey,
@@ -4211,6 +4624,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       aiShowAlternateWave,
       aiHistory,
       refreshAIHistory,
+      deleteAIHistoryItem,
       undoStack,
       redoStack,
       connectionStatus,
@@ -4231,6 +4645,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       quickTradeVisible,
       paperAccount,
       paperOrders,
+      paperLeverage,
+      paperCommissionPct,
+      setPaperLeverage,
+      setPaperCommissionPct,
+      prefillAlertPrice,
+      setPrefillAlertPrice,
       allDrawingsLocked,
       favoriteDrawingTools,
       favoritesBarOpen,

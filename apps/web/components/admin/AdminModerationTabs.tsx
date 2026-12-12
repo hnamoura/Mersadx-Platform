@@ -91,11 +91,11 @@ export function AdminModerationTab({
                 <tr key={s.id}>
                   <td className="py-2 px-2">
                     <div className="font-semibold text-text">{s.title}</div>
-                    <div className="text-[11px] text-muted">{s.downloads ?? 0} claims · {s.is_public ? "public" : "private"}</div>
+                    <div className="text-xs text-muted">{s.downloads ?? 0} claims · {s.is_public ? "public" : "private"}</div>
                   </td>
                   <td className="py-2 px-2 font-mono text-muted">{s.kind} · {s.language}</td>
                   <td className="py-2 px-2">
-                    <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${s.moderation_status === "rejected" ? "bg-down/15 text-down" : s.moderation_status === "pending" ? "bg-amber-500/15 text-amber-300" : "bg-up/15 text-up"}`}>
+                    <span className={`px-2 py-0.5 rounded-full text-xs font-mono ${s.moderation_status === "rejected" ? "bg-down/15 text-down" : s.moderation_status === "pending" ? "bg-amber-500/15 text-amber-300" : "bg-up/15 text-up"}`}>
                       {s.moderation_status || "approved"}
                     </span>
                   </td>
@@ -234,7 +234,7 @@ export function AdminModerationTab({
               <span className="font-bold text-sm text-text">{inspectScript.title}</span>
               <button type="button" onClick={() => setInspectScript(null)}><X className="w-4 h-4 text-muted" /></button>
             </div>
-            <pre className="p-3 rounded bg-surface border border-border text-[11px] font-mono overflow-auto max-h-96 whitespace-pre-wrap text-text" dir="ltr">
+            <pre className="p-3 rounded bg-surface border border-border text-xs font-mono overflow-auto max-h-96 whitespace-pre-wrap text-text" dir="ltr">
               {inspectScript.source_code || "// No source_code returned"}
             </pre>
           </div>
@@ -311,7 +311,7 @@ export function AdminChallengesTab({ apiFetch, isAr }: { apiFetch: AdminApiFn; i
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
           <h3 className="font-bold text-sm text-text">{isAr ? "آخر جولات التحديات" : "Recent Challenge Runs"}</h3>
-          <div className="space-y-1.5 max-h-64 overflow-y-auto font-mono text-[11px]">
+          <div className="space-y-1.5 max-h-64 overflow-y-auto font-mono text-xs">
             {runs.map((r) => (
               <div key={r.id} className="flex justify-between border-b border-border/50 pb-1">
                 <span>{r.mode} · {r.symbol} · {r.status}</span>
@@ -323,7 +323,7 @@ export function AdminChallengesTab({ apiFetch, isAr }: { apiFetch: AdminApiFn; i
         </div>
         <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
           <h3 className="font-bold text-sm text-text">{isAr ? "أصوات الحشود اليومية" : "Recent Crowd Votes"}</h3>
-          <div className="space-y-1.5 max-h-64 overflow-y-auto font-mono text-[11px]">
+          <div className="space-y-1.5 max-h-64 overflow-y-auto font-mono text-xs">
             {votes.map((v) => (
               <div key={v.id} className="flex items-center justify-between border-b border-border/50 pb-1">
                 <span>{v.symbol} · {v.direction} · {v.vote_date}</span>

@@ -170,7 +170,7 @@ export default function PlansPage() {
                 }`}
               >
                 {tier.popular && (
-                  <div className="mb-2 w-fit px-2 py-0.5 rounded text-[10px] font-bold text-accent bg-accent/10 border border-accent/30">
+                  <div className="mb-2 w-fit px-2 py-0.5 rounded text-xs font-bold text-accent bg-accent/10 border border-accent/30">
                     {tx("الأكثر شعبية", "Most Popular")}
                   </div>
                 )}
@@ -189,7 +189,7 @@ export default function PlansPage() {
                 <ul className="space-y-2 mb-6 flex-1">
                   {features.map((f, j) => (
                     <li key={j} className="flex items-start gap-2 text-sm">
-                      <span className="w-4 h-4 mt-0.5 rounded-full bg-accent/10 text-accent flex shrink-0 items-center justify-center text-[10px]">
+                      <span className="w-4 h-4 mt-0.5 rounded-full bg-accent/10 text-accent flex shrink-0 items-center justify-center text-xs">
                         ✓
                       </span>
                       <span className="text-text">{f}</span>

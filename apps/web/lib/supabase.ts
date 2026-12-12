@@ -101,6 +101,7 @@ export type Script = {
   is_overlay: boolean;
   is_public: boolean;
   is_private_runtime: boolean;
+  inputs_json?: Record<string, any> | null;
   description?: string | null;
   downloads?: number;
   version: number;

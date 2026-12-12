@@ -144,11 +144,11 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
       }
       aria-label={tx("دليل المؤشرات", "Indicators legend")}
     >
-      <div className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-surface-2/95 text-[11px] text-muted shrink-0">
+      <div className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-surface-2/95 text-xs text-muted shrink-0">
         <button
           type="button"
           onClick={() => setExpanded((prev) => !prev)}
-          className="flex items-center gap-1 hover:text-text transition-colors"
+          className="flex items-center gap-1 hover:text-text transition-colors min-h-7 px-1"
         >
           <span className="font-semibold">{tx("مؤشرات", "Indicators")}</span>
           <span className="font-medium font-mono text-accent">{totalCount}</span>
@@ -157,7 +157,7 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
           <button
             type="button"
             onClick={() => setPillCollapsed((prev) => !prev)}
-            className="w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors text-[10px]"
+            className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors text-xs"
             title={pillCollapsed ? tx("توسيع الشريط", "Expand chips") : tx("طي الشريط", "Collapse chips")}
             aria-label={tx("طي شريط المؤشرات", "Collapse indicator legend")}
           >
@@ -167,11 +167,11 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
         <button
           type="button"
           onClick={() => setLegendVisible(!legendVisible)}
-          className="ms-0.5 w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
+          className="ms-0.5 w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text transition-colors"
           title={tx("إظهار/إخفاء القيم", "Toggle legend")}
           aria-label={tx("إظهار/إخفاء القيم", "Toggle legend")}
         >
-          {legendVisible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+          {legendVisible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
         </button>
       </div>
       {inline && totalCount > 0 && !pillCollapsed && (
@@ -194,27 +194,27 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
                   setDragIdx(null);
                 }}
                 onDragEnd={() => setDragIdx(null)}
-                className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] shrink-0 cursor-grab active:cursor-grabbing ${
+                className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-xs shrink-0 cursor-grab active:cursor-grabbing ${
                   inst.visible
                     ? "bg-surface border-border text-text"
                     : "bg-surface/50 border-border/50 text-muted opacity-60"
                 }`}
                 title={`${title} (${tx("اسحب لإعادة الترتيب · نقر مزدوج للإعدادات", "Drag to reorder · Double-click settings")})`}
               >
-                <span className="text-[9px] text-muted font-mono">#{idx + 1}</span>
+                <span className="text-xs text-muted font-mono">#{idx + 1}</span>
                 {inst.color && (
                   <span
-                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    className="w-2 h-2 rounded-full shrink-0"
                     style={{ backgroundColor: inst.color }}
                   />
                 )}
                 <button
                   type="button"
                   onClick={() => toggleIndicator(inst.id)}
-                  className="text-muted hover:text-text"
+                  className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-text"
                   aria-label={tx("تبديل ظهور المؤشر", "Toggle indicator visibility")}
                 >
-                  {inst.visible ? <Eye className="w-2.5 h-2.5" /> : <EyeOff className="w-2.5 h-2.5" />}
+                  {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
                 </button>
                 <button
                   type="button"
@@ -242,7 +242,7 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
                   onClick={() =>
                     setIndicatorPanel(inst.id, inst.panel === "price" ? "separate" : "price")
                   }
-                  className="text-muted hover:text-accent"
+                  className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-accent"
                   title={
                     inst.panel === "price"
                       ? tx("نقل للوحة مستقلة", "Move to separate pane")
@@ -250,15 +250,15 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
                   }
                   aria-label={tx("تبديل لوحة المؤشر", "Move indicator pane")}
                 >
-                  <ArrowUpDown className="w-2.5 h-2.5" />
+                  <ArrowUpDown className="w-3 h-3" />
                 </button>
                 <button
                   type="button"
                   onClick={() => removeIndicator(inst.id)}
-                  className="text-muted hover:text-down"
+                  className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-down"
                   aria-label={tx("إزالة المؤشر", "Remove indicator")}
                 >
-                  <X className="w-2.5 h-2.5" />
+                  <X className="w-3 h-3" />
                 </button>
               </div>
             );
@@ -268,8 +268,8 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
       {expanded && totalCount > 0 && (
         <div
           className={`${
-            inline ? "absolute top-full start-0 mt-1 w-72 z-30" : ""
-          } flex flex-wrap gap-1 p-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg`}
+            inline ? "absolute top-full start-0 mt-1 w-80 z-30" : ""
+          } flex flex-wrap gap-1 p-2 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg`}
         >
           {activeIndicators.map((inst) => {
             const def = INDICATOR_DEFS.find((d) => d.id === inst.defId);
@@ -279,16 +279,16 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
             return (
               <div
                 key={inst.id}
-                className="flex items-center gap-1 px-2 py-0.5 rounded bg-surface-2 border border-border text-[11px]"
+                className="flex items-center gap-1 px-2 py-0.5 rounded bg-surface-2 border border-border text-xs"
                 title={title}
               >
                 <button
                   type="button"
                   onClick={() => toggleIndicator(inst.id)}
-                  className="text-muted hover:text-text"
+                  className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-text"
                   aria-label={tx("تبديل ظهور المؤشر", "Toggle indicator visibility")}
                 >
-                  {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                  {inst.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                 </button>
                 <button
                   type="button"
@@ -310,22 +310,22 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
                   onClick={() =>
                     setIndicatorPanel(inst.id, inst.panel === "price" ? "separate" : "price")
                   }
-                  className="text-muted hover:text-accent"
+                  className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-accent"
                   title={
                     inst.panel === "price"
                       ? tx("نقل للوحة مستقلة", "Move to separate pane")
                       : tx("نقل على السعر", "Move onto price chart")
                   }
                 >
-                  <ArrowUpDown className="w-3 h-3" />
+                  <ArrowUpDown className="w-3.5 h-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => removeIndicator(inst.id)}
-                  className="text-muted hover:text-down"
+                  className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-down"
                   aria-label={tx("إزالة المؤشر", "Remove indicator")}
                 >
-                  <X className="w-3 h-3" />
+                  <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             );
@@ -333,25 +333,25 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
           {customScripts.map((scr) => (
             <div
               key={scr.id}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-accent/10 border border-accent/40 text-[11px]"
+              className="flex items-center gap-1 px-2 py-0.5 rounded bg-accent/10 border border-accent/40 text-xs"
               title={scr.title}
             >
               <button
                 type="button"
                 onClick={() => toggleCustomScript(scr.id)}
-                className="text-accent hover:text-text"
+                className="min-w-7 min-h-7 flex items-center justify-center text-accent hover:text-text"
                 aria-label={tx("تبديل ظهور السكربت", "Toggle script visibility")}
               >
-                {scr.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                {scr.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
               </button>
-              <span className="text-text font-mono truncate max-w-24">{scr.title}</span>
+              <span className="text-text font-mono truncate max-w-28">{scr.title}</span>
               <button
                 type="button"
                 onClick={() => removeCustomScriptFromChart(scr.id)}
-                className="text-muted hover:text-down"
+                className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-down"
                 aria-label={tx("إزالة السكربت", "Remove script")}
               >
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
           ))}
@@ -397,21 +397,21 @@ export const CompareBar: React.FC<{
           : "absolute top-2 end-2 flex flex-col items-end gap-1 z-20"
       }
     >
-      <div className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-surface-2/95 text-[11px] text-muted">
+      <div className="flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-surface-2/95 text-xs text-muted">
         <span>{tx("مقارنة", "Compare")}</span>
         {symbols.map((s) => (
           <span
             key={s}
             className="flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface text-xs text-muted"
           >
-            <span className="text-[10px] font-medium font-mono text-text">{s}</span>
+            <span className="text-xs font-medium font-mono text-text">{s}</span>
             <button
               onClick={() => onRemove(s)}
-              className="ms-1 w-4 h-4 rounded flex items-center justify-center text-muted hover:bg-red-500 hover:text-white"
+              className="ms-1 w-7 h-7 rounded flex items-center justify-center text-muted hover:bg-red-500 hover:text-white"
               title={tx("إزالة", "Remove")}
               aria-label={tx(`إزالة ${s}`, `Remove ${s}`)}
             >
-              <span className="text-[10px]">×</span>
+              <span className="text-xs">×</span>
             </button>
           </span>
         ))}
@@ -419,7 +419,7 @@ export const CompareBar: React.FC<{
           <div className="flex items-center gap-1">
             <input
               autoFocus
-              className="border border-border rounded bg-surface px-1.5 py-0.5 text-[10px] outline-none text-text w-20"
+              className="border border-border rounded bg-surface px-1.5 py-0.5 text-xs outline-none text-text w-24"
               placeholder="ETHUSDT"
               value={newSymbol}
               onChange={(e) => setNewSymbol(e.target.value)}
@@ -431,48 +431,48 @@ export const CompareBar: React.FC<{
             />
             <button
               onClick={() => handleAdd()}
-              className="w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+              className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
               title={tx("إضافة", "Add")}
               aria-label={tx("إضافة", "Add")}
             >
-              <Plus className="w-3 h-3" />
+              <Plus className="w-3.5 h-3.5" />
             </button>
             <button
               onClick={() => setExpanded(false)}
-              className="w-5 h-5 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-down"
+              className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-down"
               title={tx("إغلاق", "Close")}
               aria-label={tx("إغلاق", "Close")}
             >
-              <X className="w-3 h-3" />
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
         {symbols.length < (maxSymbols || 3) && !expanded && (
           <button
-            className="w-6 h-6 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+            className="w-7 h-7 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
             onClick={() => setExpanded(true)}
             title={tx("إضافة مقارنة", "Add comparison")}
             aria-label={tx("إضافة رمز للمقارنة", "Add comparison symbol")}
           >
-            <Plus className="w-3 h-3" />
+            <Plus className="w-3.5 h-3.5" />
           </button>
         )}
         {symbols.length >= (maxSymbols || 3) && (
-          <span className="text-[10px] text-muted">{tx("الحد الأقصى", "Max")}</span>
+          <span className="text-xs text-muted">{tx("الحد الأقصى", "Max")}</span>
         )}
       </div>
       {expanded && symbols.length < (maxSymbols || 3) && (
         <div
           className={`${
             inline ? "absolute top-full end-0 mt-1 z-30" : ""
-          } flex flex-wrap items-center gap-1 w-56 px-2 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg`}
+          } flex flex-wrap items-center gap-1 w-64 px-2 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg`}
         >
           {COMPARE_SUGGESTIONS.filter((s) => !symbols.includes(s)).map((s) => (
             <button
               key={s}
               type="button"
               onClick={() => handleAdd(s)}
-              className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-[10px] font-mono text-text hover:border-accent"
+              className="px-2 py-0.5 rounded border border-border bg-surface-2 text-xs font-mono text-text hover:border-accent"
             >
               {s}
             </button>
@@ -487,10 +487,16 @@ export const ChartSettingsGear: React.FC = () => {
   const {
     theme,
     setTheme,
+    uiDensity,
+    setUiDensity,
     replayMode,
     setReplayMode,
     gridVisible,
     setGridVisible,
+    sessionBreaksVisible,
+    setSessionBreaksVisible,
+    killzonesVisible,
+    setKillzonesVisible,
     gridStyle,
     setGridStyle,
     gridOpacity,
@@ -539,7 +545,33 @@ export const ChartSettingsGear: React.FC = () => {
   return (
     <div ref={gearRef} className="pointer-events-auto relative z-20">
       {open && (
-        <div className="absolute bottom-full start-0 mb-2 w-64 max-h-[75vh] overflow-y-auto rounded-xl liquid-panel p-2 space-y-1 text-xs z-30">
+        <div className="absolute bottom-full start-0 mb-2 w-72 max-h-[75vh] overflow-y-auto rounded-xl liquid-panel p-2 space-y-1 text-xs z-30">
+          <div className="flex items-center justify-between px-2 py-1 text-text gap-2">
+            <span>{tx("راحة الخط", "Text Comfort")}</span>
+            <div className="flex items-center gap-1" role="group" aria-label={tx("كثافة وحجم الخط", "Text comfort density")}>
+              {(
+                [
+                  { id: "compact", label: "A-" },
+                  { id: "comfortable", label: "A" },
+                  { id: "large", label: "A+" },
+                ] as const
+              ).map((d) => (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => setUiDensity(d.id)}
+                  aria-pressed={uiDensity === d.id}
+                  className={`min-w-7 min-h-7 px-2 rounded border text-xs font-semibold transition-colors ${
+                    uiDensity === d.id
+                      ? "bg-accent border-accent text-white"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          </div>
           <button
             onClick={() => {
               setTheme(theme === "dark" ? "light" : "dark");
@@ -563,7 +595,7 @@ export const ChartSettingsGear: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setGridStyle(gridStyle === "solid" ? "dashed" : "solid")}
-                className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-mono hover:border-accent"
+                className="rounded border border-border bg-surface-2 px-2 py-0.5 text-xs font-mono hover:border-accent"
               >
                 {gridStyle === "solid" ? tx("متصل", "Solid") : tx("متقطع", "Dashed")}
               </button>
@@ -571,7 +603,7 @@ export const ChartSettingsGear: React.FC = () => {
                 value={String(gridOpacity)}
                 onChange={(e) => setGridOpacity(Number(e.target.value))}
                 aria-label={tx("شفافية الشبكة", "Grid opacity")}
-                className="rounded border border-border bg-surface-2 px-1.5 py-0.5 text-[10px] font-mono outline-none"
+                className="rounded border border-border bg-surface-2 px-2 py-0.5 text-xs font-mono outline-none"
               >
                 <option value="0.25">25%</option>
                 <option value="0.5">50%</option>
@@ -605,7 +637,7 @@ export const ChartSettingsGear: React.FC = () => {
                 onChange={(e) => setWatermarkText(e.target.value)}
                 placeholder={tx("نص مخصص للعلامة المائية…", "Custom watermark text/brand…")}
                 maxLength={40}
-                className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-[11px] font-mono text-text outline-none focus:border-accent"
+                className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-xs font-mono text-text outline-none focus:border-accent"
                 aria-label={tx("نص العلامة المائية", "Custom watermark text")}
               />
             </div>
@@ -626,6 +658,24 @@ export const ChartSettingsGear: React.FC = () => {
             <span>{tx("خط إغلاق الأمس", "Prev Day Close")}</span>
             <span className={prevCloseVisible ? "text-accent font-mono" : "text-muted font-mono"}>
               {prevCloseVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <button
+            onClick={() => setSessionBreaksVisible(!sessionBreaksVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("فواصل الجلسات (UTC)", "Session Breaks")}</span>
+            <span className={sessionBreaksVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {sessionBreaksVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <button
+            onClick={() => setKillzonesVisible(!killzonesVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("مناطق السيولة والكيـلزون", "ICT Killzones")}</span>
+            <span className={killzonesVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {killzonesVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
             </span>
           </button>
           <button
@@ -652,7 +702,7 @@ export const ChartSettingsGear: React.FC = () => {
                   type="button"
                   onClick={() => setPriceScaleMode(item.mode)}
                   aria-pressed={priceScaleMode === item.mode}
-                  className={`px-1.5 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+                  className={`px-2 py-0.5 rounded border text-xs font-medium transition-colors ${
                     priceScaleMode === item.mode
                       ? "bg-accent border-accent text-white"
                       : "border-border bg-surface-2 text-muted hover:text-text"
@@ -681,7 +731,7 @@ export const ChartSettingsGear: React.FC = () => {
                   key={pos}
                   type="button"
                   onClick={() => setPriceAxisPosition(pos)}
-                  className={`px-1.5 py-0.5 rounded border text-[10px] font-medium ${
+                  className={`px-2 py-0.5 rounded border text-xs font-medium ${
                     priceAxisPosition === pos
                       ? "bg-accent border-accent text-white"
                       : "border-border bg-surface-2 text-muted hover:text-text"
@@ -739,7 +789,7 @@ export const ChartSettingsGear: React.FC = () => {
                 type="color"
                 value={candleUpColor || (theme === "dark" ? "#22c55e" : "#15803d")}
                 onChange={(e) => setCandleColors(e.target.value, candleDownColor)}
-                className="w-5 h-5 rounded border border-border bg-surface-2 cursor-pointer"
+                className="w-6 h-6 rounded border border-border bg-surface-2 cursor-pointer"
                 title={tx("شمعة صاعدة", "Bullish candle")}
                 aria-label={tx("لون الشمعة الصاعدة", "Bullish candle color")}
               />
@@ -747,7 +797,7 @@ export const ChartSettingsGear: React.FC = () => {
                 type="color"
                 value={candleDownColor || (theme === "dark" ? "#ef4444" : "#b91c1c")}
                 onChange={(e) => setCandleColors(candleUpColor, e.target.value)}
-                className="w-5 h-5 rounded border border-border bg-surface-2 cursor-pointer"
+                className="w-6 h-6 rounded border border-border bg-surface-2 cursor-pointer"
                 title={tx("شمعة هابطة", "Bearish candle")}
                 aria-label={tx("لون الشمعة الهابطة", "Bearish candle color")}
               />
@@ -755,7 +805,7 @@ export const ChartSettingsGear: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => resetCandleColors()}
-                  className="text-[10px] text-accent hover:underline"
+                  className="text-xs text-accent hover:underline"
                 >
                   {tx("إعادة", "Reset")}
                 </button>
@@ -846,7 +896,7 @@ export const DateRangeBar: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpen
 
   return (
     <div
-      className="pointer-events-auto hidden xl:flex items-center gap-0.5 px-2 py-1 rounded-full liquid-pill text-[10px] text-muted"
+      className="pointer-events-auto hidden xl:flex items-center gap-0.5 px-2 py-1 rounded-full liquid-pill text-xs text-muted"
       aria-label={tx("نطاق التاريخ السريع", "Quick date range")}
     >
       {DATE_RANGES.map((r) => (

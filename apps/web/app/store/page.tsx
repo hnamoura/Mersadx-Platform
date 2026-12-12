@@ -431,7 +431,7 @@ export default function StorePage() {
                             : tx("مؤشر", "Indicator")}
                       </span>
                       {item.isPrivateRuntime && (
-                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-[10px]">
+                        <span className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 text-xs">
                           <Lock className="w-2.5 h-2.5" />
                           {tx("تشغيل خاص", "Private")}
                         </span>
@@ -445,7 +445,7 @@ export default function StorePage() {
                     const attr = extractScriptCredit(item.source);
                     if (!attr.credit && !attr.sourceUrl) return null;
                     return (
-                      <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                         {attr.credit && (
                           <span className="px-2 py-0.5 rounded-full border border-border bg-surface text-text/90">
                             {tx("فكرة / إسناد:", "Original Idea / Credit:")} {attr.credit}
@@ -509,11 +509,11 @@ export default function StorePage() {
                           <Star className="w-3.5 h-3.5 fill-amber-400" />
                           <span>{displayRating}</span>
                           {displayReviewCount > 0 && (
-                            <span className="text-[10px] text-muted">({displayReviewCount})</span>
+                            <span className="text-xs text-muted">({displayReviewCount})</span>
                           )}
                         </span>
                       ) : (
-                        <span className="text-[11px] text-muted/80">{tx("بلا تقييمات", "No reviews")}</span>
+                        <span className="text-xs text-muted/80">{tx("بلا تقييمات", "No reviews")}</span>
                       )}
                       <button
                         type="button"
@@ -526,7 +526,7 @@ export default function StorePage() {
                             setReviewText(revStat?.myComment ?? "");
                           }
                         }}
-                        className="text-[11px] text-accent hover:underline"
+                        className="text-xs text-accent hover:underline"
                       >
                         {revStat?.myRating ? tx("تعديل تقييمك", "Edit Review") : tx("أضف تقييم", "Rate")}
                       </button>
@@ -568,7 +568,7 @@ export default function StorePage() {
                   {isReviewOpen && (
                     <div className="p-3 rounded-xl border border-border bg-surface space-y-2">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-muted">{tx("تقييمك (1-5 نجوم)", "Your Rating")}</span>
+                        <span className="text-xs text-muted">{tx("تقييمك (1-5 نجوم)", "Your Rating")}</span>
                         <div className="flex items-center gap-1">
                           {[1, 2, 3, 4, 5].map((n) => (
                             <button
@@ -598,7 +598,7 @@ export default function StorePage() {
                         <button
                           type="button"
                           onClick={() => setReviewSlug(null)}
-                          className="px-2.5 py-1 rounded border border-border text-muted hover:text-text text-[11px]"
+                          className="px-2.5 py-1 rounded border border-border text-muted hover:text-text text-xs"
                         >
                           {tx("إلغاء", "Cancel")}
                         </button>
@@ -606,7 +606,7 @@ export default function StorePage() {
                           type="button"
                           disabled={reviewSaving}
                           onClick={() => void submitReview(item)}
-                          className="px-3 py-1 rounded bg-accent text-white font-semibold text-[11px] disabled:opacity-50"
+                          className="px-3 py-1 rounded bg-accent text-white font-semibold text-xs disabled:opacity-50"
                         >
                           {reviewSaving ? tx("جاري الحفظ…", "Saving…") : tx("حفظ التقييم", "Submit")}
                         </button>
@@ -808,10 +808,10 @@ export default function StorePage() {
                         <span dir="ltr">({rr.toFixed(1)}R)</span>
                       </span>
                     </div>
-                    <div dir="ltr" className="text-muted text-[11px]">
+                    <div dir="ltr" className="text-muted text-xs">
                       E: {p.entry_price} · SL: {p.stop_price} · TP: {p.target_price}
                     </div>
-                    <div className="flex items-center justify-between pt-1 text-[10px]">
+                    <div className="flex items-center justify-between pt-1 text-xs">
                       <span className="text-muted font-sans">{p.author_name}</span>
                       <div className="flex items-center gap-1.5">
                         {p.pnl_pct !== undefined && p.pnl_pct !== null && (
@@ -823,7 +823,7 @@ export default function StorePage() {
                       </div>
                     </div>
                     {(isAuthor || profile?.role === "admin") && p.status === "open" && (
-                      <div className="flex items-center gap-1.5 pt-1 border-t border-border/50 text-[10px] font-sans">
+                      <div className="flex items-center gap-1.5 pt-1 border-t border-border/50 text-xs font-sans">
                         <button
                           type="button"
                           disabled={verifyingPredId === p.id}

@@ -155,50 +155,6 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
       { key: "period", label: "الفترة", labelEn: "Period", type: "number", default: 25, min: 1, max: 100, step: 1 },
     ],
   },
-  {
-    id: "psar",
-    name: "Parabolic Stop and Reverse",
-    nameAr: "نقاط الانعكاس المكافئ",
-    abbr: "PSAR",
-    category: "trend",
-    description: "نقاط التوقف والانعكاس المكافئ لتتبع الزخم",
-    descriptionEn: "Parabolic stop and reverse trailing dots on price bars",
-    native: false,
-    overlay: true,
-    params: [
-      { key: "step", label: "الخطوة", labelEn: "Step", type: "number", default: 2, min: 1, max: 20, step: 1 },
-      { key: "max", label: "الحد الأقصى", labelEn: "Max", type: "number", default: 20, min: 1, max: 50, step: 1 },
-    ],
-  },
-  {
-    id: "keltner-trend",
-    name: "Keltner Channel (Trend)",
-    nameAr: "قناة كيلتنر (اتجاه)",
-    abbr: "KC",
-    category: "trend",
-    description: "قناة كيلتنر لتحديد الاتجاه والتقلبات السعرية",
-    descriptionEn: "EMA envelope widened by ATR for trend breakout detection",
-    native: false,
-    overlay: true,
-    params: [
-      { key: "period", label: "الفترة", labelEn: "Period", type: "number", default: 20, min: 1, max: 100, step: 1 },
-      { key: "multiplier", label: "المضاعف", labelEn: "Multiplier", type: "number", default: 2, min: 0.1, max: 10, step: 0.1 },
-    ],
-  },
-  {
-    id: "donchian-trend",
-    name: "Donchian Channel",
-    nameAr: "قناة دونشيان",
-    abbr: "DONCH",
-    category: "trend",
-    description: "قناة دونشيان لتحديد أعلى وأدنى أسعار الفترة",
-    descriptionEn: "Highest high and lowest low channel for breakout trading",
-    native: false,
-    overlay: true,
-    params: [
-      { key: "period", label: "الفترة", labelEn: "Period", type: "number", default: 20, min: 1, max: 100, step: 1 },
-    ],
-  },
 
   // ===== Momentum (12) =====
   {
@@ -485,20 +441,6 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     params: [],
   },
   {
-    id: "cmf-vol",
-    name: "Chaikin Money Flow (Vol)",
-    nameAr: "تدفق المال (الحجم)",
-    abbr: "CMFV",
-    category: "volume",
-    description: "تدفق المال لتأكيد اتجاه السيولة",
-    descriptionEn: "Volume-weighted money flow oscillator confirming trend direction",
-    native: false,
-    overlay: false,
-    params: [
-      { key: "period", label: "الفترة", labelEn: "Period", type: "number", default: 20, min: 1, max: 100, step: 1 },
-    ],
-  },
-  {
     id: "pvt",
     name: "Price Volume Trend",
     nameAr: "اتجاه السعر والحجم PVT",
@@ -525,22 +467,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     ],
   },
 
-  // ===== Volume Profile & Order Flow (3) =====
-  {
-    id: "vrp",
-    name: "Volume Ratio Profile",
-    nameAr: "ملف نسبة الحجم VRVP",
-    abbr: "VRVP",
-    category: "profile",
-    description: "نسبة ملف الحجم المخصص للنطاق المرئي",
-    descriptionEn: "Visible-range volume ratio profile across price bins",
-    native: false,
-    overlay: true,
-    params: [
-      { key: "period", label: "الفترة", labelEn: "Period", type: "number", default: 100, min: 10, max: 1000, step: 1 },
-      { key: "bins", label: "المستويات", labelEn: "Bins", type: "number", default: 50, min: 10, max: 200, step: 1 },
-    ],
-  },
+  // ===== Volume Profile & Order Flow (2) =====
   {
     id: "session-vp",
     name: "Session Volume Profile",

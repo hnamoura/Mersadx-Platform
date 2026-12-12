@@ -7,6 +7,7 @@ import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore, type Timeframe } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
+import { OrderBookTape } from "@/components/chart/OrderBookTape";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
 import { AssetIcon } from "@/components/ui/AssetIcon";
@@ -296,7 +297,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
         <aside className="w-full md:w-80 max-h-[42dvh] md:max-h-none border-b md:border-b-0 md:border-e border-border bg-surface-2 shrink-0 flex flex-col p-4 overflow-y-auto">
           <div className="space-y-4">
             <div>
-              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+              <h3 className="text-xs font-semibold text-muted mb-2">
                 {tx("السعر الحالي", "Current Price")}
               </h3>
               <div className="flex items-baseline gap-2">
@@ -316,7 +317,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
               <Stat label={tx("الحجم", "Volume")} value={volumeStr} />
             </div>
             <div className="pt-3 border-t border-border">
-              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+              <h3 className="text-xs font-semibold text-muted mb-2">
                 {tx("الملخص الفني", "Summary")}
               </h3>
               <div className="space-y-2 text-xs text-muted">
@@ -361,7 +362,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
             </div>
 
             <div className="pt-3 border-t border-border">
-              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+              <h3 className="text-xs font-semibold text-muted mb-2">
                 {tx("ملاحظاتي على الرمز", "My Symbol Notes")}
               </h3>
               <textarea
@@ -375,7 +376,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
 
             {fundQuery.data && fundQuery.data.marketCap && (
               <div className="pt-3 border-t border-border space-y-2 text-xs">
-                <h3 className="text-xs font-semibold text-muted uppercase tracking-wider">
+                <h3 className="text-xs font-semibold text-muted">
                   {tx("البيانات الأساسية للشركة", "Company Fundamentals")}
                 </h3>
                 <div className="grid grid-cols-2 gap-2">
@@ -401,7 +402,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
 
             {relatedCoins.length > 0 && (
               <div className="pt-3 border-t border-border">
-                <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+                <h3 className="text-xs font-semibold text-muted mb-2">
                   {tx("عملات مشابهة", "Related Coins")}
                 </h3>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -421,7 +422,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                           </span>
                         </div>
                         {t && (
-                          <div dir="ltr" className={`text-[10px] font-mono ${t.priceChangePercent >= 0 ? "text-up" : "text-down"}`}>
+                          <div dir="ltr" className={`text-xs font-mono ${t.priceChangePercent >= 0 ? "text-up" : "text-down"}`}>
                             {t.priceChangePercent >= 0 ? "+" : ""}
                             {t.priceChangePercent.toFixed(2)}%
                           </div>
@@ -432,6 +433,13 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                 </div>
               </div>
             )}
+
+            <div className="pt-3 border-t border-border">
+              <h3 className="text-xs font-semibold text-muted mb-2">
+                {tx("دفتر الأوامر والصفقات", "Order Book & Trades")}
+              </h3>
+              <OrderBookTape symbol={decodedSymbol} compact maxLevels={8} />
+            </div>
           </div>
         </aside>
 

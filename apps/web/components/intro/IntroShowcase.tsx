@@ -270,7 +270,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
       {/* Seamless Infinite Multi-Market Live Marquee */}
       <div className="border-b border-border bg-surface/80 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-4 py-2 flex items-center gap-2.5 overflow-hidden">
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-up/15 text-up text-[10px] font-semibold shrink-0 border border-up/25">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-up/15 text-up text-xs font-semibold shrink-0 border border-up/25">
             <span className="w-1.5 h-1.5 rounded-full bg-up animate-pulse" />
             {tx("مباشر", "LIVE")}
           </span>
@@ -422,7 +422,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                           {profile.display_name || profile.username || "Trader"}
                         </strong>
                       </span>
-                      <span className="px-2 py-0.5 rounded-full bg-accent/15 text-accent font-mono uppercase text-[10px]">
+                      <span className="px-2 py-0.5 rounded-full bg-accent/15 text-accent font-mono uppercase text-xs">
                         {profile.plan_tier}
                       </span>
                     </div>
@@ -474,7 +474,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                           <span>{tx("جرّب الشارت بدون تسجيل (ضيف)", "Try Chart as Guest")}</span>
                           <ArrowRight className="w-4 h-4 text-muted rtl:rotate-180" />
                         </Link>
-                        <p className="text-[11px] text-muted text-center">
+                        <p className="text-xs text-muted text-center">
                           {tx(
                             "التصفح كضيف متاح مؤقتاً — سجّل لحفظ السكربتات والتنبيهات 24/7 والمزامنة السحابية.",
                             "Guest preview is active — sign in anytime to sync workspaces, scripts & 24/7 alerts."
@@ -482,7 +482,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                         </p>
                       </>
                     ) : (
-                      <p className="text-[11px] text-muted text-center">
+                      <p className="text-xs text-muted text-center">
                         {tx(
                           siteConfig.require_invite_code
                             ? "يتطلب فتح المنصة تسجيل الدخول بحساب مسجل وكود دعوة صالح."
@@ -537,7 +537,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
               ].map((stat) => (
                 <div key={stat.val} className="space-y-0.5">
                   <div className="font-mono text-xl sm:text-2xl font-extrabold text-text">{stat.val}</div>
-                  <div className="text-[11px] text-muted">{tx(stat.labelAr, stat.labelEn)}</div>
+                  <div className="text-xs text-muted">{tx(stat.labelAr, stat.labelEn)}</div>
                 </div>
               ))}
             </div>
@@ -575,7 +575,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                   <div className="w-10 h-10 rounded-xl bg-accent/15 border border-accent/30 text-accent flex items-center justify-center">
                     <Waves className="w-5 h-5" />
                   </div>
-                  <div className="flex items-center rounded-lg border border-border/70 bg-bg/60 p-0.5 text-[10px] font-mono">
+                  <div className="flex items-center rounded-lg border border-border/70 bg-bg/60 p-0.5 text-xs font-mono">
                     <button
                       type="button"
                       onClick={() => setWaveMode("primary")}
@@ -669,7 +669,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                       </g>
                     )}
                   </svg>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-up">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-up">
                     <span className="inline-flex items-center gap-1">
                       <CheckCircle2 className="w-3 h-3" /> W2 &lt; 100% W1
                     </span>
@@ -704,7 +704,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                   <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-400 flex items-center justify-center">
                     <Code2 className="w-5 h-5" />
                   </div>
-                  <div className="flex items-center rounded-lg border border-border/70 bg-bg/60 p-0.5 text-[10px] font-mono">
+                  <div className="flex items-center rounded-lg border border-border/70 bg-bg/60 p-0.5 text-xs font-mono">
                     <button
                       type="button"
                       onClick={() => setScriptLang("en")}
@@ -740,7 +740,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
 
                 <pre
                   dir={scriptLang === "ar" ? "rtl" : "ltr"}
-                  className="rounded-xl border border-border/70 bg-bg/80 p-2.5 font-mono text-[10px] text-sky-700 dark:text-sky-300 leading-relaxed overflow-x-auto no-scrollbar"
+                  className="rounded-xl border border-border/70 bg-bg/80 p-2.5 font-mono text-xs text-sky-700 dark:text-sky-300 leading-relaxed overflow-x-auto no-scrollbar"
                 >
                   {scriptLang === "ar"
                     ? `مؤشر "انحياز ذكي" تراكب\nليكن سريع = متوسط_اسي(اغلاق, 9)\nليكن بطيء = متوسط_اسي(اغلاق, 21)\nارسم سريع باسم "EMA9" بلون #38bdf8`
@@ -778,7 +778,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                   <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center">
                     <Globe2 className="w-5 h-5" />
                   </div>
-                  <span className="font-mono text-[10px] text-up font-semibold">$0 Keyless</span>
+                  <span className="font-mono text-xs text-up font-semibold">{tx("بث مباشر", "Live Feed")}</span>
                 </div>
                 <div className="space-y-1">
                   <h3 className="font-bold text-lg text-text">
@@ -797,7 +797,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                         key={`tbl-${item.sym}`}
                         type="button"
                         onClick={() => selectAndScrollToPreview(item.sym)}
-                        className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] font-mono border transition-colors ${
+                        className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-xs font-mono border transition-colors ${
                           active
                             ? "border-accent/50 bg-accent/15 text-text"
                             : "border-border/50 bg-bg/60 text-muted hover:text-text hover:border-border"
@@ -851,7 +851,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                   <div className="w-10 h-10 rounded-xl bg-accent/12 border border-accent/25 text-accent flex items-center justify-center">
                     <Play className="w-5 h-5" />
                   </div>
-                  <div className="flex items-center gap-1 font-mono text-[10px]">
+                  <div className="flex items-center gap-1 font-mono text-xs">
                     {([0.5, 1, 2] as const).map((r) => (
                       <button
                         key={r}
@@ -877,7 +877,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                     "Step candle-by-candle up to 100x speed with automated position sizing and ELO trading duels."
                   )}
                 </p>
-                <div dir="ltr" className="rounded-xl border border-border/60 bg-bg/70 px-3 py-2 flex items-center justify-between text-[11px] font-mono">
+                <div dir="ltr" className="rounded-xl border border-border/60 bg-bg/70 px-3 py-2 flex items-center justify-between text-xs font-mono">
                   <span className="text-down">SL -${riskUsd}</span>
                   <span className="text-muted">1 : 2.5</span>
                   <span className="text-up font-bold">TP +${rewardUsd}</span>
@@ -909,7 +909,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
               </p>
               <div className="grid grid-cols-4 gap-1 pt-1" dir="ltr">
                 {["BTC", "ETH", "BTC.D", "GOLD"].map((lbl) => (
-                  <div key={lbl} className="rounded border border-border/60 bg-bg/60 py-1.5 text-center font-mono text-[9px] text-muted">
+                  <div key={lbl} className="rounded border border-border/60 bg-bg/60 py-1.5 text-center font-mono text-xs text-muted">
                     {lbl}
                   </div>
                 ))}
@@ -934,7 +934,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                   "Server-side alerts across price, waves & scripts delivered cleanly even when your browser is closed."
                 )}
               </p>
-              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 font-mono text-[10px] text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 font-mono text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
                 <span>TRIGGER READY</span>
                 <span>24/7 WORKER</span>
               </div>

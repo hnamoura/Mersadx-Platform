@@ -39,6 +39,8 @@ export const AlertsModal: React.FC = () => {
     setAlertsModalOpen,
     prefillSymbol,
     setPrefillSymbol,
+    prefillAlertPrice,
+    setPrefillAlertPrice,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
@@ -59,6 +61,7 @@ export const AlertsModal: React.FC = () => {
   const [notifPerm, setNotifPerm] = React.useState<NotificationPermission | "unsupported">("unsupported");
   const [watchlistWide, setWatchlistWide] = React.useState(false);
   const [customMessage, setCustomMessage] = React.useState("");
+  const [expiresAtInput, setExpiresAtInput] = React.useState("");
   const [compoundMode, setCompoundMode] = React.useState<"all" | "any">("all");
   const [extraRules, setExtraRules] = React.useState<Array<{ condition: AlertCondition; value: string }>>([]);
   const [nlInput, setNlInput] = React.useState("");
@@ -133,6 +136,15 @@ export const AlertsModal: React.FC = () => {
   }, [prefillSymbol, setPrefillSymbol, setAlertsModalOpen]);
 
   React.useEffect(() => {
+    if (prefillAlertPrice !== null && Number.isFinite(prefillAlertPrice)) {
+      setValue(String(prefillAlertPrice));
+      setCondition(livePrice && prefillAlertPrice < livePrice ? "priceBelow" : "priceAbove");
+      setPrefillAlertPrice(null);
+      setAlertsModalOpen(true);
+    }
+  }, [prefillAlertPrice, livePrice, setPrefillAlertPrice, setAlertsModalOpen]);
+
+  React.useEffect(() => {
     if (alertsModalOpen && !editingId && !prefillSymbol) {
       setSymbol(activeSymbol);
     }
@@ -185,6 +197,7 @@ export const AlertsModal: React.FC = () => {
           : undefined,
       watchlistWide,
       customMessage: customMessage.trim() || undefined,
+      expiresAt: expiresAtInput ? new Date(expiresAtInput).getTime() : undefined,
       active: true,
     };
     if (editingId) {
@@ -200,6 +213,7 @@ export const AlertsModal: React.FC = () => {
     setWebhookUrl("");
     setWatchlistWide(false);
     setCustomMessage("");
+    setExpiresAtInput("");
     setSelectedIndicatorName("");
     setIndicatorPeriod("");
     setIndicatorDirection("both");
@@ -224,6 +238,11 @@ export const AlertsModal: React.FC = () => {
     );
     setWatchlistWide(Boolean(a.watchlistWide));
     setCustomMessage(a.customMessage ?? "");
+    setExpiresAtInput(
+      a.expiresAt && Number.isFinite(a.expiresAt)
+        ? new Date(a.expiresAt - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+        : ""
+    );
     if (a.rulesJson?.rules && a.rulesJson.rules.length > 1) {
       setCompoundMode(a.rulesJson.mode);
       setExtraRules(
@@ -293,7 +312,7 @@ export const AlertsModal: React.FC = () => {
                   <button
                     type="button"
                     onClick={clearAlertLogs}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-2 text-[11px] text-muted hover:text-down"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-2 text-xs text-muted hover:text-down"
                   >
                     <Trash2 className="w-3 h-3" />
                     <span>{tx("مسح السجل بالكامل", "Clear All Logs")}</span>
@@ -306,14 +325,46 @@ export const AlertsModal: React.FC = () => {
                         <div className="font-mono font-semibold text-text">
                           {l.symbol} {l.triggerPrice ? `@ ${l.triggerPrice}` : ""}
                         </div>
-                        <div className="text-muted text-[11px]">{l.message}</div>
+                        <div className="text-muted text-xs">{l.message}</div>
                       </div>
-                      <div className="text-end font-mono text-[10px] text-muted space-y-0.5">
+                      <div className="text-end font-mono text-xs text-muted space-y-1">
                         <div>{new Date(l.triggeredAt).toLocaleString()}</div>
-                        {l.webhookStatus !== null && (
-                          <span className={`inline-block px-1.5 py-0.2 rounded ${l.webhookStatus >= 200 && l.webhookStatus < 300 ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>
-                            Webhook {l.webhookStatus}
-                          </span>
+                        <div className="flex items-center justify-end gap-1.5 flex-wrap">
+                          {l.deliveryChannel && (
+                            <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-text/80 uppercase">
+                              {l.deliveryChannel}
+                            </span>
+                          )}
+                          {l.deliveryStatus && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded ${
+                                l.deliveryStatus === "delivered"
+                                  ? "bg-up/15 text-up"
+                                  : l.deliveryStatus === "failed"
+                                    ? "bg-down/15 text-down"
+                                    : "bg-surface border border-border text-muted"
+                              }`}
+                            >
+                              {l.deliveryStatus}
+                              {typeof l.retryCount === "number" && l.retryCount > 0 ? ` (#${l.retryCount})` : ""}
+                            </span>
+                          )}
+                          {l.webhookStatus !== null && (
+                            <span
+                              className={`inline-block px-1.5 py-0.5 rounded ${
+                                l.webhookStatus >= 200 && l.webhookStatus < 300
+                                  ? "bg-up/15 text-up"
+                                  : "bg-down/15 text-down"
+                              }`}
+                            >
+                              HTTP {l.webhookStatus}
+                            </span>
+                          )}
+                        </div>
+                        {l.deliveryError && (
+                          <div className="text-down truncate max-w-[220px]" title={l.deliveryError}>
+                            {l.deliveryError}
+                          </div>
                         )}
                       </div>
                     </div>
@@ -341,7 +392,7 @@ export const AlertsModal: React.FC = () => {
             <button
               type="button"
               onClick={applyNaturalLanguageHelper}
-              className="px-2 py-0.5 rounded bg-accent/15 text-accent text-[11px] font-medium hover:bg-accent/25"
+              className="px-2 py-0.5 rounded bg-accent/15 text-accent text-xs font-medium hover:bg-accent/25"
             >
               {tx("تعبئة", "Parse")}
             </button>
@@ -376,7 +427,7 @@ export const AlertsModal: React.FC = () => {
                   <label className="text-xs text-muted">{tx("القيمة", "Value")}</label>
                   {pctAway !== null && (
                     <span
-                      className={`text-[10px] font-mono ${
+                      className={`text-xs font-mono ${
                         pctAway >= 0 ? "text-up" : "text-down"
                       }`}
                     >
@@ -403,7 +454,7 @@ export const AlertsModal: React.FC = () => {
                 </button>
               </div>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <div className="relative">
                 <Webhook className="w-3.5 h-3.5 text-muted absolute start-2.5 top-2.5" />
                 <input
@@ -422,6 +473,14 @@ export const AlertsModal: React.FC = () => {
                 placeholder={tx("رسالة مخصصة: {{ticker}} عند {{close}}", "Template: {{ticker}} @ {{close}} ({{action}})")}
                 className="w-full py-1.5 px-2.5 rounded border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent font-mono"
               />
+              <input
+                type="datetime-local"
+                value={expiresAtInput}
+                onChange={(e) => setExpiresAtInput(e.target.value)}
+                aria-label={tx("تاريخ الانتهاء (اختياري)", "Expiration time (optional)")}
+                title={tx("ينتهي التنبيه تلقائياً بعد هذا الوقت", "Auto-pause alert after this time")}
+                className="w-full py-1.5 px-2.5 rounded border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent font-mono"
+              />
             </div>
 
             {extraRules.length > 0 && (
@@ -431,7 +490,7 @@ export const AlertsModal: React.FC = () => {
                   <select
                     value={compoundMode}
                     onChange={(e) => setCompoundMode(e.target.value as "all" | "any")}
-                    className="rounded border border-border bg-surface px-1.5 py-0.5 text-[11px] font-mono"
+                    className="rounded border border-border bg-surface px-1.5 py-0.5 text-xs font-mono"
                   >
                     <option value="all">{tx("الكل (AND)", "Match ALL (AND)")}</option>
                     <option value="any">{tx("أي شرط (OR)", "Match ANY (OR)")}</option>
@@ -594,7 +653,7 @@ export const AlertsModal: React.FC = () => {
                         setValue(String(target));
                         setCondition(pct > 0 ? "priceAbove" : "priceBelow");
                       }}
-                      className="px-2 py-0.5 rounded border border-border bg-surface-2 text-[11px] font-mono text-muted hover:text-text hover:border-accent"
+                      className="px-2 py-0.5 rounded border border-border bg-surface-2 text-xs font-mono text-muted hover:text-text hover:border-accent"
                     >
                       {pct > 0 ? `+${pct}%` : `${pct}%`}
                     </button>
@@ -606,7 +665,7 @@ export const AlertsModal: React.FC = () => {
                       const res = await Notification.requestPermission();
                       setNotifPerm(res);
                     }}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-accent/50 bg-accent/10 text-[11px] text-accent hover:bg-accent/20"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-accent/50 bg-accent/10 text-xs text-accent hover:bg-accent/20"
                   >
                     <Bell className="w-3 h-3" />
                     <span>{tx("تفعيل إشعارات المتصفح", "Enable Push")}</span>
@@ -645,7 +704,7 @@ export const AlertsModal: React.FC = () => {
                           {a.symbol}
                         </span>
                         {isTriggered && (
-                          <span className="text-[10px] text-accent bg-accent/10 px-1.5 py-0.5 rounded">
+                          <span className="text-xs text-accent bg-accent/10 px-1.5 py-0.5 rounded">
                             {tx("تم التفعيل", "Triggered")}
                           </span>
                         )}
@@ -655,12 +714,17 @@ export const AlertsModal: React.FC = () => {
                         <span className="font-mono">{a.value}</span>
                         {a.timeframe && <span className="font-mono">({a.timeframe})</span>}
                         {a.repeat && (
-                          <span className="text-[10px] px-1 rounded bg-surface-2 border border-border text-accent">
+                          <span className="text-xs px-1 rounded bg-surface-2 border border-border text-accent">
                             {tx("متكرر", "Repeat")}
                           </span>
                         )}
                         <span>·</span>
                         <span>{isActive ? tx("فعال", "Active") : tx("معطل", "Paused")}</span>
+                        {a.expiresAt && (
+                          <span className="font-mono text-muted">
+                            · {tx("ينتهي:", "Exp:")} {new Date(a.expiresAt).toLocaleDateString()}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">

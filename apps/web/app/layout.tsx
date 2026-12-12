@@ -31,11 +31,14 @@ const THEME_LOCALE_INIT_SCRIPT = `
     var theme = (t === "light" || t === "dark") ? t : "dark";
     var l = localStorage.getItem("mersadx:locale");
     var locale = (l === "en" || l === "ar") ? l : "ar";
+    var d = localStorage.getItem("mersadx:ui-density");
+    var density = (d === "compact" || d === "comfortable" || d === "large") ? d : "comfortable";
     var root = document.documentElement;
     root.setAttribute("data-theme", theme);
     root.style.colorScheme = theme;
     root.setAttribute("lang", locale);
     root.setAttribute("dir", locale === "en" ? "ltr" : "rtl");
+    root.setAttribute("data-ui-density", density);
   } catch (e) {}
 })();
 `;
@@ -46,6 +49,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       lang="ar"
       dir="rtl"
       data-theme="dark"
+      data-ui-density="comfortable"
       suppressHydrationWarning
       className={`${inter.variable} ${arabicFont.variable} ${jetbrainsMono.variable} font-sans antialiased`}
     >

@@ -105,6 +105,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const [isPrivateRuntime, setIsPrivateRuntime] = React.useState(false);
   const [scriptDescription, setScriptDescription] = React.useState("");
   const [editingScriptId, setEditingScriptId] = React.useState<string | null>(null);
+  const [pendingLangSwitch, setPendingLangSwitch] = React.useState<ScriptLanguage | null>(null);
   const [myScripts, setMyScripts] = React.useState<Script[]>([]);
   const [source, setSource] = React.useState(EXAMPLES.mersadscript);
   const [isRunning, setIsRunning] = React.useState(false);
@@ -389,7 +390,11 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     setScriptDescription(scriptToEdit.description ?? "");
     setError(null);
     setResult(null);
-    setInputOverrides({});
+    setInputOverrides(
+      scriptToEdit.inputs_json && typeof scriptToEdit.inputs_json === "object"
+        ? { ...(scriptToEdit.inputs_json as Record<string, number | string | boolean>) }
+        : {}
+    );
     setScriptToEdit(null);
   }, [open, scriptToEdit, setScriptToEdit]);
 
@@ -610,6 +615,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
             is_overlay: isOverlay,
             is_public: isPublic,
             is_private_runtime: effectivePrivateRuntime,
+            inputs_json: resolvedInputs,
             description: scriptDescription.trim() || null,
             version: existingVer + 1,
           })
@@ -638,6 +644,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
             is_overlay: isOverlay,
             is_public: isPublic,
             is_private_runtime: effectivePrivateRuntime,
+            inputs_json: resolvedInputs,
             description: scriptDescription.trim() || null,
           })
           .select("*")
@@ -672,21 +679,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     clearConsole();
   };
 
-  const handleLanguageChange = (lang: ScriptLanguage) => {
-    if (lang === language) return;
-    const isModified = source.trim() !== EXAMPLES[language].trim();
-    if (
-      isModified &&
-      typeof window !== "undefined" &&
-      !window.confirm(
-        tx(
-          "تغيير اللغة سيستبدل الكود الحالي بمثال افتراضي. هل تريد المتابعة؟",
-          "Switching language will replace current editor code with the starter example. Continue?"
-        )
-      )
-    ) {
-      return;
-    }
+  const applyLanguageSwitch = (lang: ScriptLanguage) => {
     setLanguage(lang);
     if (lang === "js_wasm") setIsPrivateRuntime(false);
     setEditingScriptId(null);
@@ -695,6 +688,17 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     setError(null);
     setResult(null);
     clearConsole();
+    setPendingLangSwitch(null);
+  };
+
+  const handleLanguageChange = (lang: ScriptLanguage) => {
+    if (lang === language) return;
+    const isModified = source.trim() !== EXAMPLES[language].trim();
+    if (isModified) {
+      setPendingLangSwitch(lang);
+      return;
+    }
+    applyLanguageSwitch(lang);
   };
 
   const handleAddToChart = () => {
@@ -747,7 +751,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
             </span>
             <div className="flex gap-1">
               <button
-                className={`px-2 sm:px-2.5 py-1 rounded text-[11px] sm:text-xs border transition-colors ${
+                className={`px-2 sm:px-2.5 py-1 rounded text-xs sm:text-xs border transition-colors ${
                   language === "mersadscript"
                     ? "bg-accent text-white border-accent"
                     : "bg-surface-2 text-muted border-border hover:text-text"
@@ -757,7 +761,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                 {tx("MersadScript (سهل)", "MersadScript (Easy)")}
               </button>
               <button
-                className={`px-2 sm:px-2.5 py-1 rounded text-[11px] sm:text-xs border transition-colors ${
+                className={`px-2 sm:px-2.5 py-1 rounded text-xs sm:text-xs border transition-colors ${
                   language === "js_wasm"
                     ? "bg-accent text-white border-accent"
                     : "bg-surface-2 text-muted border-border hover:text-text"
@@ -824,7 +828,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                 <button
                   type="button"
                   onClick={() => setIsOverlay((p) => !p)}
-                  className={`px-2 py-0.5 rounded border text-[11px] shrink-0 transition-colors ${
+                  className={`px-2 py-0.5 rounded border text-xs shrink-0 transition-colors ${
                     isOverlay
                       ? "border-accent/60 bg-accent/15 text-accent"
                       : "border-border bg-surface text-muted hover:text-text"
@@ -841,7 +845,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                       k === "indicator" ? "strategy" : k === "strategy" ? "tool" : "indicator"
                     )
                   }
-                  className={`px-2 py-0.5 rounded border text-[11px] shrink-0 transition-colors ${
+                  className={`px-2 py-0.5 rounded border text-xs shrink-0 transition-colors ${
                     scriptKind === "strategy"
                       ? "border-up/60 bg-up/15 text-up"
                       : scriptKind === "tool"
@@ -863,7 +867,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                       setOptionsMenuOpen((p) => !p);
                       setExportMenuOpen(false);
                     }}
-                    className={`px-2 py-0.5 rounded border text-[11px] inline-flex items-center gap-1 transition-colors ${
+                    className={`px-2 py-0.5 rounded border text-xs inline-flex items-center gap-1 transition-colors ${
                       deepBacktest || barMagnifier || isPublic || isPrivateRuntime
                         ? "border-accent/50 bg-accent/10 text-accent"
                         : "border-border bg-surface text-muted hover:text-text"
@@ -874,7 +878,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                     <span>{tx("خيارات", "Options")}</span>
                   </button>
                   {optionsMenuOpen && (
-                    <div className="absolute top-full start-0 mt-1 z-50 w-56 rounded-xl border border-border liquid-panel p-2.5 space-y-2 text-[11px] shadow-2xl">
+                    <div className="absolute top-full start-0 mt-1 z-50 w-56 rounded-xl border border-border liquid-panel p-2.5 space-y-2 text-xs shadow-2xl">
                       <label className="flex items-center justify-between gap-2 text-muted hover:text-text cursor-pointer">
                         <span>{tx("اختبار عميق 20k", "Deep Backtest 20k")}</span>
                         <input
@@ -924,7 +928,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                 <button
                   type="button"
                   onClick={() => setDescOpen((p) => !p)}
-                  className={`px-2 py-0.5 rounded border text-[11px] shrink-0 transition-colors ${
+                  className={`px-2 py-0.5 rounded border text-xs shrink-0 transition-colors ${
                     descOpen || scriptDescription.trim()
                       ? "border-accent/60 bg-accent/10 text-accent"
                       : "border-border bg-surface text-muted hover:text-text"
@@ -949,7 +953,11 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                         setIsPrivateRuntime(Boolean(found.is_private_runtime));
                         setScriptDescription(found.description ?? "");
                         setSource(found.source_code);
-                        setInputOverrides({});
+                        setInputOverrides(
+                          found.inputs_json && typeof found.inputs_json === "object"
+                            ? { ...(found.inputs_json as Record<string, number | string | boolean>) }
+                            : {}
+                        );
                         setResult(null);
                       }
                     }}
@@ -1035,7 +1043,7 @@ let p = new_panel("top_right", "small")
 cell_in(p, 0, 0, "Trend", gray)
 cell_in(p, 0, 1, (f > s ? "BULL" : "BEAR"), (f > s ? mint : rose), none, "right", "small", true)`);
                   }}
-                  className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-accent hover:border-accent"
+                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-accent hover:border-accent"
                   title={tx("قالب استراتيجية تداول آلي (MersadScript Expert)", "Load MersadScript Expert Strategy Example")}
                 >
                   {tx("استراتيجية", "Expert")}
@@ -1065,7 +1073,7 @@ let p = new_panel("top_right", "small")
 cell_in(p, 0, 0, "Anchor Bars", gray)
 cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts"), sky, none, "right", "small", true)`);
                   }}
-                  className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-amber-400 hover:border-amber-400"
+                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-amber-400 hover:border-amber-400"
                   title={tx("مثال أداة الرسم التفاعلية بنقاط الشارت", "Load Interactive Point Drawing Tool Example")}
                 >
                   {tx("أداة رسم", "Tool")}
@@ -1077,14 +1085,14 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                       setExportMenuOpen((p) => !p);
                       setOptionsMenuOpen(false);
                     }}
-                    className="px-2 h-7 rounded border border-border bg-surface text-[11px] text-muted hover:text-text flex items-center gap-1"
+                    className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted hover:text-text flex items-center gap-1"
                     title={tx("أدوات ومواصفات التصدير", "Specs & Studio")}
                   >
                     <Download className="w-3 h-3" />
                     <span className="hidden lg:inline">{tx("تصدير", "More")}</span>
                   </button>
                   {exportMenuOpen && (
-                    <div className="absolute top-full end-0 mt-1 z-50 w-48 rounded-xl border border-border liquid-panel p-1.5 space-y-1 text-[11px] shadow-2xl">
+                    <div className="absolute top-full end-0 mt-1 z-50 w-48 rounded-xl border border-border liquid-panel p-1.5 space-y-1 text-xs shadow-2xl">
                       {!standalone && (
                         <Link
                           href="/chart/script"
@@ -1146,13 +1154,13 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
             {descOpen && (
               <div className="px-3 py-2 border-b border-border bg-surface-2/60 shrink-0">
                 <div className="flex items-center justify-between gap-2 mb-1">
-                  <span className="text-[11px] font-medium text-muted">
+                  <span className="text-xs font-medium text-muted">
                     {tx("وصف السكربت (يظهر في المتجر والمجتمع)", "Script Description (shown in Store)")}
                   </span>
                   <button
                     type="button"
                     onClick={() => setDescOpen(false)}
-                    className="text-[10px] text-muted hover:text-text"
+                    className="text-xs text-muted hover:text-text"
                   >
                     {tx("إخفاء", "Hide")}
                   </button>
@@ -1184,7 +1192,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                         setSource(EXAMPLES[language]);
                         setExamplesDrawerOpen(false);
                       }}
-                      className="text-[11px] text-accent hover:underline"
+                      className="text-xs text-accent hover:underline"
                     >
                       {tx("تحميل المثال المبدئي", "Load Starter")}
                     </button>
@@ -1195,7 +1203,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                       value={catalogSearch}
                       onChange={(e) => setCatalogSearch(e.target.value)}
                       placeholder={tx("بحث بالقوالب…", "Search templates…")}
-                      className="px-2 py-1 rounded border border-border bg-surface text-[11px] text-text outline-none focus:border-accent w-44"
+                      className="px-2 py-1 rounded border border-border bg-surface text-xs text-text outline-none focus:border-accent w-44"
                     />
                     <button
                       type="button"
@@ -1213,7 +1221,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                       key={c}
                       type="button"
                       onClick={() => setCatalogCategory(c)}
-                      className={`px-2 py-0.5 rounded border text-[10px] ${
+                      className={`px-2 py-0.5 rounded border text-xs ${
                         catalogCategory === c
                           ? "border-accent bg-accent text-white"
                           : "border-border bg-surface text-muted hover:text-text"
@@ -1257,14 +1265,14 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                         className="text-start p-2 rounded-lg border border-border bg-surface hover:border-accent transition-colors space-y-0.5"
                       >
                         <div className="flex items-center justify-between gap-1">
-                          <span className="text-[11px] font-semibold text-text truncate">
+                          <span className="text-xs font-semibold text-text truncate">
                             {tx(item.titleAr, item.titleEn)}
                           </span>
-                          <span className="text-[9px] font-mono uppercase px-1.5 py-0.5 rounded bg-accent/10 text-accent shrink-0">
+                          <span className="text-xs font-mono uppercase px-1.5 py-0.5 rounded bg-accent/10 text-accent shrink-0">
                             {item.kind || "ind"}
                           </span>
                         </div>
-                        <div className="text-[10px] text-muted truncate">{item.category}</div>
+                        <div className="text-xs text-muted truncate">{item.category}</div>
                       </button>
                     ))}
                 </div>
@@ -1324,7 +1332,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
 
             {parsedInputDefs.length > 0 && (
               <div className="px-3 py-2 border-t border-border bg-surface-2/80 flex flex-wrap items-center gap-3 text-xs">
-                <span className="text-[11px] font-semibold text-muted">
+                <span className="text-xs font-semibold text-muted">
                   {tx("المدخلات:", "Inputs:")}
                 </span>
                 <ScriptInputsForm
@@ -1377,11 +1385,11 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                 </div>
                 {Array.isArray(result.tables) && result.tables.length > 0 && (
                   <div className="p-2 rounded-lg border border-border bg-surface-2 space-y-1 text-xs">
-                    <div className="text-[10px] font-semibold text-muted uppercase">
+                    <div className="text-xs font-semibold text-muted uppercase">
                       {tx("جدول المخرجات", "Script Output Table")}
                     </div>
                     {result.tables.map((row: any, rIdx: number) => (
-                      <div key={rIdx} className="flex items-center justify-between font-mono text-[11px]">
+                      <div key={rIdx} className="flex items-center justify-between font-mono text-xs">
                         <span className="text-muted">{row.name}</span>
                         <span className="font-bold" style={{ color: row.color }}>
                           {row.value}
@@ -1437,42 +1445,42 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                           {st.netProfitPct >= 0 ? "+" : ""}{st.netProfitPct}% (${st.netProfit})
                         </span>
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                      <div className="grid grid-cols-2 gap-1.5 font-mono text-xs">
                         <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-[9px] text-muted font-sans">{tx("الصفقات", "Trades")}</div>
+                          <div className="text-xs text-muted font-sans">{tx("الصفقات", "Trades")}</div>
                           <div>{st.totalTrades}</div>
                         </div>
                         <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-[9px] text-muted font-sans">{tx("النجاح", "Win Rate")}</div>
+                          <div className="text-xs text-muted font-sans">{tx("النجاح", "Win Rate")}</div>
                           <div>{Number(st.winRate ?? 0).toFixed(1)}%</div>
                         </div>
                         <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-[9px] text-muted font-sans">{tx("معامل الربح", "Profit Factor")}</div>
+                          <div className="text-xs text-muted font-sans">{tx("معامل الربح", "Profit Factor")}</div>
                           <div>{Number(st.profitFactor ?? 0).toFixed(2)}</div>
                         </div>
                         <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-[9px] text-muted font-sans">{tx("أقصى تراجع", "Max DD")}</div>
+                          <div className="text-xs text-muted font-sans">{tx("أقصى تراجع", "Max DD")}</div>
                           <div className="text-down">{Number(st.maxDrawdownPct ?? 0).toFixed(2)}%</div>
                         </div>
                         <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-[9px] text-muted font-sans">{tx("نسبة شارب / التوقع", "Sharpe / Expectancy")}</div>
+                          <div className="text-xs text-muted font-sans">{tx("نسبة شارب / التوقع", "Sharpe / Expectancy")}</div>
                           <div>{Number(st.sharpeRatio ?? 0).toFixed(2)} · ${Number(st.expectancy ?? 0).toFixed(1)}</div>
                         </div>
                         <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-[9px] text-muted font-sans">{tx("متوسط ربح / خسارة", "Avg Win / Loss")}</div>
+                          <div className="text-xs text-muted font-sans">{tx("متوسط ربح / خسارة", "Avg Win / Loss")}</div>
                           <div>
                             <span className="text-up">+${Number(st.avgWin ?? 0).toFixed(0)}</span> /{" "}
                             <span className="text-down">${Number(st.avgLoss ?? 0).toFixed(0)}</span>
                           </div>
                         </div>
                         <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-[9px] text-muted font-sans">{tx("شراء / بيع", "Long / Short Win%")}</div>
+                          <div className="text-xs text-muted font-sans">{tx("شراء / بيع", "Long / Short Win%")}</div>
                           <div>
                             L:{st.longTrades ?? 0} ({st.longWinRate ?? 0}%) · S:{st.shortTrades ?? 0} ({st.shortWinRate ?? 0}%)
                           </div>
                         </div>
                         <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-[9px] text-muted font-sans">{tx("إجمالي العمولات", "Total Fees")}</div>
+                          <div className="text-xs text-muted font-sans">{tx("إجمالي العمولات", "Total Fees")}</div>
                           <div>${Number(st.totalFees ?? 0).toFixed(2)}</div>
                         </div>
                       </div>
@@ -1494,26 +1502,26 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                       )}
                       {allTrades.length > 0 && (
                         <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] text-muted">
+                          <div className="flex items-center justify-between text-xs text-muted">
                             <span>{tx("سجل الصفقات", "Trades Ledger")} ({allTrades.length})</span>
                             <div className="flex items-center gap-1">
                               <button
                                 type="button"
                                 onClick={() => downloadReport("csv")}
-                                className="px-1.5 py-0.5 rounded border border-border bg-surface hover:border-accent text-[10px] text-text"
+                                className="px-1.5 py-0.5 rounded border border-border bg-surface hover:border-accent text-xs text-text"
                               >
                                 CSV
                               </button>
                               <button
                                 type="button"
                                 onClick={() => downloadReport("json")}
-                                className="px-1.5 py-0.5 rounded border border-border bg-surface hover:border-accent text-[10px] text-text"
+                                className="px-1.5 py-0.5 rounded border border-border bg-surface hover:border-accent text-xs text-text"
                               >
                                 JSON
                               </button>
                             </div>
                           </div>
-                          <div dir="ltr" className="max-h-36 overflow-y-auto divide-y divide-border/50 text-[10px] font-mono">
+                          <div dir="ltr" className="max-h-36 overflow-y-auto divide-y divide-border/50 text-xs font-mono">
                             {visibleTrades.map((tr: any, idx: number) => (
                               <div key={idx} className="py-1 flex items-center justify-between">
                                 <span className={tr.side === "buy" ? "text-up" : "text-down"}>
@@ -1526,7 +1534,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                             ))}
                           </div>
                           {totalPages > 1 && (
-                            <div className="flex items-center justify-between text-[10px]">
+                            <div className="flex items-center justify-between text-xs">
                               <button
                                 type="button"
                                 disabled={safePage <= 0}
@@ -1559,7 +1567,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                       <span className="w-3 h-3 rounded" style={{ backgroundColor: s.color }} />
                       <span className="text-muted">{s.width}px</span>
                     </div>
-                    <div className="text-[10px] text-muted font-mono truncate">
+                    <div className="text-xs text-muted font-mono truncate">
                       {s.values?.slice(-5).map((v: any) => (v === null ? "null" : Number(v).toFixed(2))).join(", ")}
                     </div>
                   </div>
@@ -1603,6 +1611,46 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
           )}
         </div>
       </div>
+
+      {pendingLangSwitch && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPendingLangSwitch(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
+          >
+            <div className="font-bold text-sm text-text">
+              {tx("تأكيد تبديل اللغة", "Confirm Language Switch")}
+            </div>
+            <p className="text-text/85 leading-relaxed">
+              {tx(
+                "تغيير اللغة سيستبدل الكود الحالي بمثال افتراضي. هل تريد المتابعة؟",
+                "Switching language will replace current editor code with the starter example. Continue?"
+              )}
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingLangSwitch(null)}
+                className="px-3 py-1.5 rounded-lg border border-border bg-surface-2 text-muted hover:text-text"
+              >
+                {tx("إلغاء", "Cancel")}
+              </button>
+              <button
+                type="button"
+                onClick={() => applyLanguageSwitch(pendingLangSwitch)}
+                className="px-3 py-1.5 rounded-lg bg-accent text-white font-semibold hover:bg-accent-hover"
+              >
+                {tx("متابعة", "Continue")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

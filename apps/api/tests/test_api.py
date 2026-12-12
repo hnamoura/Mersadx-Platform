@@ -3229,6 +3229,325 @@ async def test_chart_analyze_tolerates_null_zone_fields_and_intro_empty_ttl(auth
     assert ttls == [5.0]
 
 
+@pytest.mark.asyncio
+async def test_ai_copilot_grounded_and_refunds_on_failure(auth_override, mock_llm, monkeypatch):
+    import main
+
+    refund_calls = []
+
+    async def _fake_reserve(uid, access_token):
+        return 6, True, None
+
+    async def _fake_refund(uid, used_atomic):
+        refund_calls.append((uid, used_atomic))
+
+    monkeypatch.setattr(main, "reserve_ai_quota", _fake_reserve)
+    monkeypatch.setattr(main, "_refund_reserved_quota", _fake_refund)
+
+    bars = [
+        {
+            "timestamp": 1733000000000 + i * 3600_000,
+            "open": 100.0 + i,
+            "high": 102.0 + i,
+            "low": 99.0 + i,
+            "close": 101.0 + i,
+            "volume": 1234.5 + i,
+        }
+        for i in range(6)
+    ]
+
+    mock_llm.generate.return_value = json.dumps({
+        "answer_ar": "الزخم صاعد فوق 101.",
+        "answer_en": "Momentum remains bullish above 101.",
+        "suggested_bias": "bullish",
+    })
+
+    with patch("main.get_llm_provider", return_value=mock_llm):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            ok_resp = await client.post(
+                "/api/v1/ai/copilot",
+                json={
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "school": "smc",
+                    "locale": "en",
+                    "question": "Where is invalidation?",
+                    "candles": bars,
+                    "structural_context": {"bias": "bullish", "invalidationPrice": 99.0},
+                },
+                headers={"Authorization": "Bearer fake-token"},
+            )
+    assert ok_resp.status_code == 200
+    data = ok_resp.json()
+    assert data["suggested_bias"] == "bullish"
+    assert "Momentum remains bullish" in data["answer_en"]
+    assert data["quota_remaining"] == 6
+    assert refund_calls == []
+    prompt_arg = mock_llm.generate.call_args[0][1]
+    assert "1234.5" in prompt_arg
+    assert "invalidationPrice" in prompt_arg
+
+    # LLM exception triggers atomic quota refund cleanly
+    mock_llm.generate.side_effect = RuntimeError("upstream down")
+    with patch("main.get_llm_provider", return_value=mock_llm):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            err_resp = await client.post(
+                "/api/v1/ai/copilot",
+                json={
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "school": "ict",
+                    "locale": "en",
+                    "question": "What now?",
+                    "candles": bars,
+                },
+                headers={"Authorization": "Bearer fake-token"},
+            )
+    assert err_resp.status_code == 500
+    assert len(refund_calls) == 1
+    assert refund_calls[0][1] is True
+
+
+@pytest.mark.asyncio
+async def test_delete_ai_history_validates_uuid_and_deletes(auth_override, monkeypatch):
+    import main
+
+    delete_calls = []
+
+    class _MockClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def delete(self, url, headers=None, params=None):
+            delete_calls.append((url, params))
+
+            class _R:
+                status_code = 204
+
+            return _R()
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_ANON_KEY", "anon-key")
+    monkeypatch.setattr(main.httpx, "AsyncClient", _MockClient)
+
+    valid_id = "123e4567-e89b-12d3-a456-426614174000"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        bad = await client.delete(
+            "/api/v1/ai/history/not-a-uuid",
+            headers={"Authorization": "Bearer fake-token"},
+        )
+        ok = await client.delete(
+            f"/api/v1/ai/history/{valid_id}",
+            headers={"Authorization": "Bearer fake-token"},
+        )
+
+    assert bad.status_code == 400
+    assert ok.status_code == 200
+    assert ok.json() == {"ok": True, "deleted_id": valid_id, "persisted": True}
+    assert len(delete_calls) == 1
+    assert delete_calls[0][1]["id"] == f"eq.{valid_id}"
+    assert "eq." in delete_calls[0][1]["user_id"]
+
+
+@pytest.mark.asyncio
+async def test_chart_analyze_volume_json_repair_and_scenarios(auth_override, mock_llm, monkeypatch):
+    import main
+
+    saved_payloads = []
+
+    class _MockClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            class _R:
+                status_code = 200
+
+                def json(self):
+                    return [{"id": "test-user-123", "plan_tier": "free", "ai_daily_used": 0}]
+
+            return _R()
+
+        async def post(self, url, headers=None, json=None):
+            if json is not None and "ai_analyses" in url:
+                saved_payloads.append(json)
+
+            class _R:
+                status_code = 201
+
+                def json(self):
+                    return [{"allowed": True, "remaining": 7, "plan_tier": "free"}]
+
+            return _R()
+
+    monkeypatch.setattr(main, "SUPABASE_URL", "https://example.supabase.co")
+    monkeypatch.setattr(main, "SUPABASE_ANON_KEY", "anon-key")
+    monkeypatch.setattr(main.httpx, "AsyncClient", _MockClient)
+
+    bars = [
+        {
+            "timestamp": 1733000000000 + i * 3600_000,
+            "open": 100.0 + i,
+            "high": 103.0 + i,
+            "low": 98.5 + i,
+            "close": 101.0 + i,
+            "volume": 9876.54 if i == 9 else 500.0,
+        }
+        for i in range(10)
+    ]
+
+    mock_llm.generate.side_effect = [
+        "NOT VALID JSON {{{ broken",
+        json.dumps({
+            "bias": "bullish",
+            "confidence": 82,
+            "invalidation_price": 98.5,
+            "zones": [
+                {
+                    "type": "OB",
+                    "label": "Demand OB",
+                    "price_high": 101.5,
+                    "price_low": 99.5,
+                    "time_start": bars[2]["timestamp"],
+                    "time_end": bars[6]["timestamp"],
+                }
+            ],
+            "summary_ar": "سيناريو صاعد",
+            "summary_en": "Bullish continuation setup",
+            "bull_scenario": {
+                "probability": 65,
+                "condition_en": "Break above 112",
+                "condition_ar": "اختراق 112",
+                "target_price": 120.0,
+                "invalidation_price": 98.5,
+            },
+            "bear_scenario": {
+                "probability": 35,
+                "condition_en": "Close below 98.5",
+                "condition_ar": "كسر 98.5",
+                "target_price": 92.0,
+                "invalidation_price": 112.0,
+            },
+            "key_levels": [98.5, 101.5, 112.0],
+            "risk_score": 42,
+        }),
+    ]
+
+    with patch("main.get_llm_provider", return_value=mock_llm):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chart-analyze",
+                json={"symbol": "BTCUSDT", "timeframe": "1h", "school": "smc", "locale": "en", "candles": bars},
+                headers={"Authorization": "Bearer fake-token"},
+            )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert mock_llm.generate.call_count == 2
+    first_user_prompt = mock_llm.generate.call_args_list[0][0][1]
+    assert "9876.54" in first_user_prompt
+    assert body["bull_scenario"]["target_price"] == pytest.approx(120.0)
+    assert body["bear_scenario"]["target_price"] == pytest.approx(92.0)
+    assert body["key_levels"] == [98.5, 101.5, 112.0]
+    assert body["risk_score"] == 42
+    assert len(saved_payloads) == 1
+    assert isinstance(saved_payloads[0]["zones_json"], dict)
+    assert saved_payloads[0]["zones_json"]["bias"] == "bullish"
+    assert len(saved_payloads[0]["zones_json"]["zones"]) == 1
+
+
+def test_validate_js_wasm_script_security_and_syntax():
+    import main
+
+    valid = """
+    // Comment mentioning window.fetch safely ignored inside comment
+    function calculate(candles, inputs) {
+      const label = "fetch safe string";
+      return { series: { line: candles.map(c => c.close) }, plots: [{ id: "line", title: label }] };
+    }
+    """
+    assert "function calculate" in main.validate_js_wasm_script(valid)
+
+    with pytest.raises(ValueError, match="Forbidden"):
+        main.validate_js_wasm_script("function calculate(c) { return window.location; }")
+
+    with pytest.raises(ValueError, match="Forbidden"):
+        main.validate_js_wasm_script("function calculate(c) { return fetch('https://evil.test'); }")
+
+    with pytest.raises(ValueError, match="Unbalanced|Unclosed"):
+        main.validate_js_wasm_script("function calculate(c) { return { a: 1 ;")
+
+    with pytest.raises(ValueError, match="calculate"):
+        main.validate_js_wasm_script("const helperFn = (x) => x + 42;")
+
+
+@pytest.mark.asyncio
+async def test_macro_calendar_arabic_glossary(monkeypatch):
+    import market
+
+    assert market._translate_macro_title_ar("CPI m/m") == "مؤشر أسعار المستهلكين (شهري)"
+    assert market._translate_macro_title_ar("Non-Farm Employment Change") == "التغير في الوظائف غير الزراعية (NFP)"
+    assert "الفيدرالي" in market._translate_macro_title_ar("FOMC Statement")
+    assert "الناتج المحلي" in market._translate_macro_title_ar("GDP q/q")
+
+    monkeypatch.setattr(market, "_cache_get", lambda k: None)
+    monkeypatch.setattr(market, "_cache_set", lambda *a, **kw: None)
+
+    class _MockResp:
+        def __init__(self, payload, text=""):
+            self.status_code = 200
+            self._payload = payload
+            self.text = text
+
+        def json(self):
+            return self._payload
+
+    class _MockClient:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, headers=None):
+            return _MockResp([
+                {
+                    "title": "Core CPI m/m",
+                    "country": "USD",
+                    "impact": "High",
+                    "date": "2026-12-18T13:30:00Z",
+                    "forecast": "0.3%",
+                    "previous": "0.2%",
+                }
+            ])
+
+    monkeypatch.setattr(market.httpx, "AsyncClient", _MockClient)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        cal_resp = await client.get("/api/v1/market/calendar")
+
+    assert cal_resp.status_code == 200
+    events = cal_resp.json()["events"]
+    assert len(events) == 1
+    assert events[0]["titleAr"] == "مؤشر أسعار المستهلكين الأساسي (شهري)"
+    assert events[0]["impact"] == "high"
+
+
+
 
 
 

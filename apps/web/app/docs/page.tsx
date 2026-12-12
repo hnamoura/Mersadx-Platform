@@ -266,7 +266,7 @@ export default function DocsPage() {
                       key={cat}
                       type="button"
                       onClick={() => setFnCat(cat)}
-                      className={`px-2.5 py-1 rounded-md border text-[11px] transition-colors ${
+                      className={`px-2.5 py-1 rounded-md border text-xs transition-colors ${
                         fnCat === cat
                           ? "border-accent bg-accent/15 text-accent font-semibold"
                           : "border-border bg-surface-2 text-muted hover:text-text"
@@ -311,14 +311,14 @@ export default function DocsPage() {
                               {fn.signature}
                             </td>
                             <td className="p-3">
-                              <span className="px-2 py-0.5 rounded bg-surface border border-border text-[10px] font-mono text-muted">
+                              <span className="px-2 py-0.5 rounded bg-surface border border-border text-xs font-mono text-muted">
                                 {fn.category}
                               </span>
                             </td>
                             <td className="p-3 space-y-1">
                               <div className="text-text">{fn.meaning}</div>
                               {fn.example && (
-                                <code className="block text-[11px] font-mono text-muted bg-surface px-2 py-1 rounded border border-border/60" dir="ltr">
+                                <code className="block text-xs font-mono text-muted bg-surface px-2 py-1 rounded border border-border/60" dir="ltr">
                                   {fn.example}
                                 </code>
                               )}
@@ -385,7 +385,7 @@ export default function DocsPage() {
                         <tr key={`${a.arabic}-${i}`} className="hover:bg-surface/40">
                           <td className="p-3 font-mono text-text font-semibold">{a.arabic}</td>
                           <td dir="ltr" className="p-3 font-mono text-accent">{a.english}</td>
-                          <td className="p-3 text-muted font-mono text-[11px]">{a.type}</td>
+                          <td className="p-3 text-muted font-mono text-xs">{a.type}</td>
                         </tr>
                       ))
                     )}

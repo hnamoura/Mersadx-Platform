@@ -118,7 +118,7 @@ export function AdminOverviewTab({
             {health.recent_worker_runs.length === 0 ? (
               <div className="text-muted">{isAr ? "لا توجد دورات مسجلة بعد" : "No worker runs recorded yet"}</div>
             ) : (
-              <div className="space-y-1 font-mono text-[11px]">
+              <div className="space-y-1 font-mono text-xs">
                 {health.recent_worker_runs.map((r) => (
                   <div key={r.id} className="flex items-center justify-between gap-2 border-b border-border/50 pb-1">
                     <span dir="ltr" className="text-muted">{new Date(r.ran_at).toLocaleTimeString()}</span>

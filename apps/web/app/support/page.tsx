@@ -225,11 +225,11 @@ export default function SupportPage() {
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <span className="font-semibold text-text text-sm">{t.subject}</span>
                       <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 rounded bg-surface border border-border font-mono text-[10px] text-muted">
+                        <span className="px-2 py-0.5 rounded bg-surface border border-border font-mono text-xs text-muted">
                           {catLabel}
                         </span>
                         <span
-                          className={`px-2 py-0.5 rounded font-mono text-[10px] ${
+                          className={`px-2 py-0.5 rounded font-mono text-xs ${
                             t.status === "resolved" || t.status === "closed"
                               ? "bg-up/15 text-up"
                               : "bg-accent/15 text-accent"
@@ -242,7 +242,7 @@ export default function SupportPage() {
                     <p className="text-muted leading-relaxed">{t.message}</p>
                     {t.admin_reply && (
                       <div className="p-3 rounded-lg border border-up/30 bg-up/10 text-text space-y-1">
-                        <div className="text-[10px] font-semibold text-up uppercase">
+                        <div className="text-xs font-semibold text-up uppercase">
                           {tx("رد فريق الدعم", "Support Team Reply")}
                         </div>
                         <p className="leading-relaxed">{t.admin_reply}</p>

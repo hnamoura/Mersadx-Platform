@@ -99,7 +99,7 @@ export default function AdminPage() {
 
   if (status === "loading") {
     return (
-      <div className="flex h-dvh items-center justify-center bg-surface text-muted">
+      <div className="flex h-dvh items-center justify-center bg-bg text-muted">
         <Loader2 className="w-6 h-6 animate-spin" />
       </div>
     );
@@ -107,7 +107,7 @@ export default function AdminPage() {
 
   if (status === "unauth") {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center bg-surface text-text p-4 gap-4 text-center">
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-bg text-text p-4 gap-4 text-center">
         <Shield className="w-10 h-10 text-accent" />
         <h1 className="text-lg font-bold">{tx("تسجيل دخول المشرف مطلوب", "Admin Sign-In Required")}</h1>
         <p className="text-xs text-muted max-w-sm">
@@ -127,7 +127,7 @@ export default function AdminPage() {
 
   if (status === "forbidden") {
     return (
-      <div className="flex min-h-dvh flex-col items-center justify-center bg-surface text-text p-4 gap-3 text-center">
+      <div className="flex min-h-dvh flex-col items-center justify-center bg-bg text-text p-4 gap-3 text-center">
         <Shield className="w-10 h-10 text-down" />
         <h1 className="text-lg font-bold text-down">{tx("غير مصرح بالدخول", "Admin Access Forbidden")}</h1>
         <button
@@ -153,7 +153,7 @@ export default function AdminPage() {
   ];
 
   return (
-    <div className="flex h-dvh flex-col bg-surface text-text" dir={dir}>
+    <div className="flex h-dvh flex-col bg-bg text-text" dir={dir}>
       <header className="h-12 border-b border-border liquid-glass flex items-center justify-between px-4 shrink-0">
         <div className="flex items-center gap-2 font-bold tracking-tight text-accent">
           <Shield className="w-4 h-4" />

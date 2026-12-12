@@ -9,7 +9,7 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { Sparkline } from "@/components/markets/Sparkline";
 import { AssetIcon } from "@/components/ui/AssetIcon";
-import { BrandLogo } from "@/components/ui/BrandLogo";
+import { MarketingNav } from "@/components/layout/MarketingNav";
 import { fetchMarketQuotes, fetchGlobalCrypto, fetchMarketNews, type MarketQuote } from "@/lib/market-data";
 import {
   ASSET_CLASSES,
@@ -20,8 +20,7 @@ import {
   type AssetClass,
 } from "@mersadx/shared";
 import { MobileNav } from "@/components/layout/MobileNav";
-import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
-import { Sun, Moon, RotateCw } from "lucide-react";
+import { RotateCw, Search } from "lucide-react";
 
 type Category = "all" | "top" | "gainers" | "losers";
 
@@ -34,8 +33,8 @@ const CATEGORY_LABELS: Record<Category, { ar: string; en: string }> = {
 
 export default function MarketsPage() {
   const router = useRouter();
-  const { setSymbol, theme, setTheme } = useChartStore();
-  const { locale, setLocale, tx } = useLocale();
+  const { setSymbol } = useChartStore();
+  const { locale, tx } = useLocale();
   const { tickers, isLoading, dataUpdatedAt } = useBinanceTickers();
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
   const [category, setCategory] = React.useState<Category>("all");
@@ -137,55 +136,23 @@ export default function MarketsPage() {
   }, [quotesQuery.data, category, search]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip bg-bg/95 text-text">
-      <header className="h-12 border-b border-border liquid-glass flex items-center justify-between px-4 shrink-0 gap-3">
-        <div className="flex items-center gap-4 min-w-0">
-          <Link href="/" className="shrink-0">
-            <BrandLogo compact className="sm:hidden" />
-            <BrandLogo className="hidden sm:inline-flex" />
-          </Link>
-          <div className="hidden sm:flex items-center gap-3 text-xs text-muted">
-            <Link href="/chart" className="hover:text-text">
-              {tx("الرسم البياني", "Chart")}
-            </Link>
-            <Link href="/screener" className="hover:text-text">
-              {tx("الفرص", "Screener")}
-            </Link>
-            <Link href="/heatmap" className="hover:text-text">
-              {tx("الحرارة", "Heatmap")}
-            </Link>
-            <Link href="/ai" className="hover:text-text">
-              {tx("الذكاء الاصطناعي", "AI")}
-            </Link>
-          </div>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
+    <div className="flex h-dvh flex-col overflow-x-clip bg-bg text-text">
+      <MarketingNav activePath="/markets" />
+      <div className="border-b border-border bg-surface px-4 py-2 flex items-center justify-between gap-3 shrink-0">
+        <h1 className="text-sm font-bold text-text truncate">
+          {tx("متابعة الأسواق الحية", "Live Markets")}
+        </h1>
+        <div className="relative shrink-0">
+          <Search className="w-3.5 h-3.5 text-muted absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
-            className="px-3 py-1.5 rounded border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent w-36 sm:w-56"
+            className="ps-8 pe-3 py-1.5 rounded border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent w-44 sm:w-64"
             placeholder={tx("البحث عن رمز…", "Search symbol…")}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             aria-label={tx("البحث عن رمز", "Search symbol")}
           />
-          <button
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
-            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            title={theme === "dark" ? tx("الوضع الفاتح", "Light mode") : tx("الوضع الداكن", "Dark mode")}
-          >
-            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </button>
-          <button
-            onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
-            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-muted hover:text-text transition-colors"
-            aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
-            title={locale === "ar" ? "English" : "العربية"}
-          >
-            {locale === "ar" ? "EN" : "AR"}
-          </button>
-          <AccountHeaderButton />
         </div>
-      </header>
+      </div>
 
       <div className="flex gap-1 px-3 py-2 overflow-x-auto no-scrollbar border-b border-border bg-surface shrink-0">
         {ASSET_CLASSES.map((c) => {
@@ -201,7 +168,7 @@ export default function MarketsPage() {
               }`}
             >
               {locale === "ar" ? c.labelAr : c.labelEn}
-              {c.delayed && <span className="ms-1 text-[9px] text-amber-500">•</span>}
+              {c.delayed && <span className="ms-1 text-xs text-amber-500">•</span>}
             </button>
           );
         })}
@@ -226,7 +193,7 @@ export default function MarketsPage() {
           );
         })}
         {secsAgo !== null && (
-          <span className="ms-auto whitespace-nowrap px-1.5 text-[10px] font-mono text-muted">
+          <span className="ms-auto whitespace-nowrap px-1.5 text-xs font-mono text-muted">
             {tx(`${secsAgo}ث`, `${secsAgo}s ago`)}
           </span>
         )}
@@ -234,7 +201,7 @@ export default function MarketsPage() {
 
       <div className="flex-1 flex overflow-hidden">
         <aside className="hidden md:flex w-60 border-e border-border liquid-glass shrink-0 flex-col p-3 overflow-y-auto">
-          <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-3">
+          <h3 className="text-xs font-semibold text-muted mb-3">
             {tx("الفئات", "Categories")}
           </h3>
           <div className="space-y-1">
@@ -261,25 +228,25 @@ export default function MarketsPage() {
               {isCrypto ? sorted.length : quotes.length}
             </p>
             {secsAgo !== null && (
-              <p className="text-[11px] font-mono text-muted">
+              <p className="text-xs font-mono text-muted">
                 {tx(`محدّث منذ ${secsAgo}ث`, `Updated ${secsAgo}s ago`)}
               </p>
             )}
           </div>
           {globalQuery.data && (
             <div className="mt-3 p-2.5 rounded border border-border bg-surface text-xs space-y-1.5">
-              <p className="font-semibold text-accent text-[11px]">
+              <p className="font-semibold text-accent text-xs">
                 {tx("هيمنة السوق العالمي", "Global Crypto Dominance")}
               </p>
-              <div className="flex justify-between font-mono text-[11px]">
+              <div className="flex justify-between font-mono text-xs">
                 <span className="text-muted">BTC.D</span>
                 <span className="text-text font-semibold">{globalQuery.data.btcDominance.toFixed(2)}%</span>
               </div>
-              <div className="flex justify-between font-mono text-[11px]">
+              <div className="flex justify-between font-mono text-xs">
                 <span className="text-muted">ETH.D</span>
                 <span className="text-text font-semibold">{globalQuery.data.ethDominance.toFixed(2)}%</span>
               </div>
-              <div className="flex justify-between font-mono text-[11px]">
+              <div className="flex justify-between font-mono text-xs">
                 <span className="text-muted">TOTAL</span>
                 <span className="text-text font-semibold">
                   ${(globalQuery.data.totalMarketCapUsd / 1e12).toFixed(2)}T
@@ -289,7 +256,7 @@ export default function MarketsPage() {
           )}
           {newsQuery.data && newsQuery.data.length > 0 && (
             <div className="mt-3 p-2.5 rounded border border-border bg-surface text-xs space-y-1.5">
-              <p className="font-semibold text-muted uppercase text-[10px]">
+              <p className="font-semibold text-muted text-xs">
                 {tx("أحدث الأخبار", "Market Headlines")}
               </p>
               <div className="space-y-1.5">
@@ -299,7 +266,7 @@ export default function MarketsPage() {
                     href={art.url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="block text-[11px] text-text hover:text-accent line-clamp-2 leading-snug"
+                    className="block text-[13px] text-text hover:text-accent line-clamp-2 leading-snug"
                   >
                     • {art.title}
                   </a>
@@ -325,8 +292,8 @@ export default function MarketsPage() {
                 </span>
                 <span>{tx("رمزاً", "assets")}</span>
               </div>
-              <span className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${isCrypto ? "bg-up/15 text-up" : "bg-surface text-muted border border-border/60"}`}>
-                {isCrypto ? tx("تحديث فوري $0", "Real-Time Stream") : tx("بيانات متأخرة 15د", "15m Delayed")}
+              <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${isCrypto ? "bg-up/15 text-up" : "bg-surface text-muted border border-border/60"}`}>
+                {isCrypto ? tx("تحديث مباشر", "Real-Time Stream") : tx("بيانات متأخرة 15د", "15m Delayed")}
               </span>
             </div>
 
@@ -358,7 +325,7 @@ export default function MarketsPage() {
                               <span className="font-mono font-semibold text-xs sm:text-sm truncate">
                                 {t.symbol}
                               </span>
-                              <span className="text-[11px] text-muted truncate max-w-[130px]">
+                              <span className="text-xs text-muted truncate max-w-[130px]">
                                 {name}
                               </span>
                             </span>
@@ -452,7 +419,7 @@ export default function MarketsPage() {
                           {q.volume.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                         </td>
                         <td className="p-2">
-                          <span className="text-[10px] text-amber-500 block">
+                          <span className="text-xs text-amber-500 block">
                             {tx("بيانات متأخرة", "Delayed")}
                           </span>
                           <button

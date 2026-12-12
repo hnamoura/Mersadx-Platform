@@ -681,6 +681,144 @@ class ChartAnalyzeResponse(BaseModel):
     summary_en: str
     trade_setup: Optional[Dict[str, Any]] = None
     primary_wave: Optional[Dict[str, Any]] = None
+    bull_scenario: Optional[Dict[str, Any]] = None
+    bear_scenario: Optional[Dict[str, Any]] = None
+    key_levels: Optional[List[float]] = None
+    risk_score: Optional[int] = None
+
+
+class CopilotRequest(BaseModel):
+    symbol: str
+    timeframe: str
+    school: str = Field(default="confluence", pattern="^(smc|ict|sr|fibonacci|elliott|confluence|general)$")
+    locale: str = Field(default="en", pattern="^(ar|en)$")
+    question: str = Field(..., min_length=1, max_length=800)
+    candles: List[CandlePoint] = Field(default_factory=list, max_length=250)
+    structural_context: Optional[Dict[str, Any]] = None
+
+
+class CopilotResponse(BaseModel):
+    answer_ar: str
+    answer_en: str
+    suggested_bias: str = "neutral"
+    quota_remaining: int
+
+
+def _strip_js_comments_and_strings(src: str) -> str:
+    """Strip JS comments and quoted literals before syntax delimiter & identifier validation."""
+    out: List[str] = []
+    i = 0
+    n = len(src)
+    in_line_comment = False
+    in_block_comment = False
+    quote_ch: Optional[str] = None
+    esc = False
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+                out.append(ch)
+            i += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if quote_ch:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == quote_ch:
+                quote_ch = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch in ("'", '"', "`"):
+            quote_ch = ch
+            out.append(" ")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def validate_js_wasm_script(source_code: str) -> str:
+    """Validate Pro JS indicator/strategy scripts for calculate() entry, delimiters, and sandbox safety."""
+    src = (source_code or "").strip()
+    if len(src) < 16:
+        raise ValueError("Generated JS script is empty or too short")
+    stripped = _strip_js_comments_and_strings(src)
+    if not re.search(
+        r"\bfunction\s+calculate\s*\(|\b(?:const|let|var)\s+calculate\s*=|\bexport\s+function\s+calculate\s*\(",
+        stripped,
+    ):
+        raise ValueError("Missing required `calculate(candles, inputs)` entry point")
+    forbidden = re.search(
+        r"\b(eval|Function|window|document|globalThis|fetch|XMLHttpRequest|WebSocket|importScripts|localStorage|sessionStorage|postMessage)\b",
+        stripped,
+    )
+    if forbidden:
+        raise ValueError(f"Forbidden browser/host API identifier `{forbidden.group(1)}`")
+    pairs = {"(": ")", "{": "}", "[": "]"}
+    closing = {")": "(", "}": "{", "]": "["}
+    stack: List[str] = []
+    for ch in stripped:
+        if ch in pairs:
+            stack.append(ch)
+        elif ch in closing:
+            if not stack or stack[-1] != closing[ch]:
+                raise ValueError(f"Unbalanced delimiter `{ch}`")
+            stack.pop()
+    if stack:
+        raise ValueError(f"Unclosed delimiter `{stack[-1]}`")
+    return src
+
+
+def _build_compact_structural_summary(ctx: Optional[Dict[str, Any]], max_chars: int = 3800) -> str:
+    """Serialize structural context safely without slicing mid-JSON."""
+    if not ctx:
+        return ""
+    compact = dict(ctx)
+    list_caps = {
+        "zones": 5,
+        "structureBreaks": 6,
+        "fibLevels": 8,
+        "chartPatterns": 3,
+        "candleConfirmations": 3,
+        "keyLevels": 6,
+    }
+    for key, cap in list_caps.items():
+        if isinstance(compact.get(key), list):
+            compact[key] = compact[key][:cap]
+    serialized = json.dumps(compact, ensure_ascii=False)
+    if len(serialized) <= max_chars:
+        return serialized
+    for key in ("fibLevels", "structureBreaks", "zones", "chartPatterns", "candleConfirmations"):
+        if key in compact:
+            compact.pop(key, None)
+            serialized = json.dumps(compact, ensure_ascii=False)
+            if len(serialized) <= max_chars:
+                return serialized
+    minimal = {
+        k: compact[k]
+        for k in ("confidence", "invalidationPrice", "tradeSetup", "bullScenario", "bearScenario", "riskScore")
+        if k in compact
+    }
+    return json.dumps(minimal, ensure_ascii=False)
 
 
 class GenerateScriptRequest(BaseModel):
@@ -967,15 +1105,11 @@ async def save_ai_analysis(
     if not SUPABASE_URL or not SUPABASE_ANON_KEY or not access_token:
         return
     try:
-        stored_zones = (
-            {
-                "zones": [z.model_dump() for z in zones],
-                "bias": bias,
-                **(extra_meta or {}),
-            }
-            if extra_meta or bias != "neutral"
-            else [z.model_dump() for z in zones]
-        )
+        stored_zones = {
+            "zones": [z.model_dump() for z in zones],
+            "bias": bias,
+            **(extra_meta or {}),
+        }
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.post(
                 f"{SUPABASE_URL}/rest/v1/ai_analyses",
@@ -1175,15 +1309,17 @@ async def chart_analyze(
     price_change = ((closes[-1] - closes[0]) / closes[0]) * 100
     bias = "bullish" if price_change > 0 else "bearish" if price_change < 0 else "neutral"
 
-    # Sample up to 40 uniformly spaced candles so Groq/Gemini receives full-window structure + timestamps
+    # Sample up to 40 uniformly spaced candles so Groq/Gemini receives full-window structure + timestamps + volume
     step = max(1, len(candles) // 40)
     sampled = [
-        [c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6)]
+        [c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)]
         for c in candles[::step]
     ]
     if candles[-1].timestamp != sampled[-1][0]:
         c = candles[-1]
-        sampled.append([c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6)])
+        sampled.append(
+            [c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)]
+        )
 
     swing_high_candle = max(candles, key=lambda c: c.high)
     swing_low_candle = min(candles, key=lambda c: c.low)
@@ -1227,7 +1363,21 @@ async def chart_analyze(
             "focus": "unified Confluence synthesis combining Elliott Wave, SMC/ICT structure, and key zones",
             "negative": "Synthesize cleanly without inventing conflicting levels.",
             "allowed_zones": {"OB", "FVG", "OTE", "SR", "SUPPLY", "DEMAND", "LIQ"},
-            "ctx_keys": ("confidence", "invalidationPrice", "primaryWave", "alternateWave", "tradeSetup", "structureBreaks", "fibLevels"),
+            "ctx_keys": (
+                "confidence",
+                "invalidationPrice",
+                "primaryWave",
+                "alternateWave",
+                "tradeSetup",
+                "structureBreaks",
+                "fibLevels",
+                "bullScenario",
+                "bearScenario",
+                "keyLevels",
+                "riskScore",
+                "chartPatterns",
+                "candleConfirmations",
+            ),
         },
     )
 
@@ -1237,12 +1387,12 @@ async def chart_analyze(
         if raw_ctx
         else None
     )
-    ctx_snippet = json.dumps(ctx, ensure_ascii=False)[:4000] if ctx else ""
+    ctx_snippet = _build_compact_structural_summary(ctx)
 
     allowed_zone_str = ", ".join(sorted(spec["allowed_zones"])) if spec["allowed_zones"] else "NONE (return zones: [])"
     system_prompt = f"""You are an institutional market analyst specializing in {spec["focus"]}.
 {spec["negative"]}
-Return ONLY valid JSON with keys: bias ("bullish"|"bearish"|"neutral"), confidence (0..100), invalidation_price (number|null), zones (array of {{type, label, price_high, price_low, time_start, time_end, color, status, rationale}}), summary_ar, summary_en.
+Return ONLY valid JSON with keys: bias ("bullish"|"bearish"|"neutral"), confidence (0..100), invalidation_price (number|null), zones (array of {{type, label, price_high, price_low, time_start, time_end, color, status, rationale}}), summary_ar, summary_en, bull_scenario ({{probability, condition_ar, condition_en, target_price, invalidation_price}}), bear_scenario ({{probability, condition_ar, condition_en, target_price, invalidation_price}}), key_levels (array of numbers), risk_score (0..100).
 Allowed zone types for this school: {allowed_zone_str}.
 Use UNIX ms timestamps within [{candles[0].timestamp}, {candles[-1].timestamp}] for time_start and time_end.
 If structural_context is provided, anchor your thesis, invalidation, and zones cleanly to those exact computed prices/timestamps and stay consistent with the same bias direction.
@@ -1255,13 +1405,25 @@ Window range ms: {candles[0].timestamp} to {candles[-1].timestamp}.
 Swing High: {swing_high_candle.high} @ {swing_high_candle.timestamp}, Swing Low: {swing_low_candle.low} @ {swing_low_candle.timestamp}.
 Price change over window: {price_change:.2f}%.
 Computed {req.school.upper()} telemetry: {ctx_snippet or "(none provided)"}
-Sampled OHLC [ts, o, h, l, c]: {sampled}
+Sampled OHLCV [ts, o, h, l, c, vol]: {sampled}
 Provide methodology-pure zones aligned to the real timestamps and bilingual summaries."""
 
     try:
         provider = get_llm_provider()
         llm_response = await provider.generate(system_prompt, user_prompt)
-        parsed = _parse_llm_json(llm_response)
+        try:
+            parsed = _parse_llm_json(llm_response)
+        except HTTPException as parse_exc:
+            if parse_exc.status_code != 502:
+                raise
+            logger.info("chart_analyze JSON repair triggered for %s", req.symbol)
+            repair_prompt = (
+                "The previous response was malformed JSON. Repair it and return ONLY a single valid JSON object "
+                "with keys: bias, confidence, invalidation_price, zones, summary_ar, summary_en, "
+                f"bull_scenario, bear_scenario, key_levels, risk_score.\n\nBroken output:\n{llm_response[:3500]}"
+            )
+            repaired_resp = await provider.generate(system_prompt, repair_prompt, temperature=0.1)
+            parsed = _parse_llm_json(repaired_resp)
 
         t_min = candles[0].timestamp
         t_max = candles[-1].timestamp
@@ -1325,6 +1487,21 @@ Provide methodology-pure zones aligned to the real timestamps and bilingual summ
         if conf_val is not None:
             extra_meta["confidence"] = conf_val
 
+        bull_scen = parsed.get("bull_scenario") if isinstance(parsed.get("bull_scenario"), dict) else (ctx.get("bullScenario") if ctx else None)
+        bear_scen = parsed.get("bear_scenario") if isinstance(parsed.get("bear_scenario"), dict) else (ctx.get("bearScenario") if ctx else None)
+        raw_levels = parsed.get("key_levels") if isinstance(parsed.get("key_levels"), list) else (ctx.get("keyLevels") if ctx else None)
+        key_levels = [float(x) for x in raw_levels if isinstance(x, (int, float))][:8] if raw_levels else None
+        raw_risk = parsed.get("risk_score") if isinstance(parsed.get("risk_score"), (int, float)) else (ctx.get("riskScore") if ctx else None)
+        risk_score = int(raw_risk) if isinstance(raw_risk, (int, float)) else None
+        if bull_scen is not None:
+            extra_meta["bullScenario"] = bull_scen
+        if bear_scen is not None:
+            extra_meta["bearScenario"] = bear_scen
+        if key_levels is not None:
+            extra_meta["keyLevels"] = key_levels
+        if risk_score is not None:
+            extra_meta["riskScore"] = risk_score
+
         if not used_atomic_rpc:
             await increment_ai_quota(user_id, access_token, profile)
         await save_ai_analysis(
@@ -1350,6 +1527,10 @@ Provide methodology-pure zones aligned to the real timestamps and bilingual summ
             summary_en=summary_en,
             trade_setup=ctx.get("tradeSetup") if ctx else None,
             primary_wave=ctx.get("primaryWave") if (ctx and school_key in ("elliott", "confluence", "general")) else None,
+            bull_scenario=bull_scen,
+            bear_scenario=bear_scen,
+            key_levels=key_levels,
+            risk_score=risk_score,
         )
     except HTTPException:
         await _refund_reserved_quota(user_id, used_atomic_rpc)
@@ -1495,6 +1676,30 @@ Target language: {req.target_language}"""
                         status_code=502,
                         detail=f"AI generated invalid MersadScript syntax: {repair_err}",
                     )
+        elif req.target_language == "js_wasm":
+            try:
+                source_out = validate_js_wasm_script(source_out)
+            except Exception as first_err:
+                logger.info("JS/WASM AI validation repair triggered: %s", first_err)
+                repair_prompt = (
+                    f"Your generated Pro JS script failed safety/syntax validation:\nERROR: {first_err}\n\n"
+                    f"Broken source_code:\n```javascript\n{source_out}\n```\n\n"
+                    f"Original request: {req.prompt}\n\n"
+                    "Ensure `function calculate(candles, inputs)` is valid pure JS with balanced delimiters and ZERO DOM/network globals "
+                    "(no window/document/fetch/eval/WebSocket). Return ONLY valid JSON with keys: title, language, is_overlay, source_code, explanation."
+                )
+                repair_resp = await provider.generate(system_prompt, repair_prompt, temperature=0.15)
+                repaired_parsed = _parse_llm_json(repair_resp)
+                repaired_src = str(repaired_parsed.get("source_code") or "")
+                try:
+                    source_out = validate_js_wasm_script(repaired_src)
+                    parsed = repaired_parsed
+                except Exception as repair_err:
+                    logger.warning("JS/WASM AI repair still failed validation: %s", repair_err)
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"AI generated invalid Pro JS script: {repair_err}",
+                    )
 
         if not used_atomic_rpc:
             await increment_ai_quota(user_id, access_token, profile)
@@ -1514,6 +1719,100 @@ Target language: {req.target_language}"""
         await _refund_reserved_quota(user_id, used_atomic_rpc)
         logger.warning("generate_script unexpected failure: %s", e)
         raise HTTPException(status_code=500, detail="Script generation failed")
+
+
+@app.post("/api/v1/ai/copilot", response_model=CopilotResponse)
+async def ai_copilot_ask(
+    req: CopilotRequest,
+    authorization: Optional[str] = Header(None),
+    token: Dict[str, Any] = Depends(require_active_user),
+):
+    """Answer free-form chart questions with grounded structural context and OHLCV snapshot."""
+    user_id = token.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+    check_sliding_window(AI_RATE_BUCKETS, f"ai:{user_id}", 20, 60.0, "Too many AI requests; slow down")
+    access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
+    next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
+
+    ctx_summary = _build_compact_structural_summary(req.structural_context, max_chars=2600)
+    tail = req.candles[-24:]
+    compact_bars = [[c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)] for c in tail]
+    sys_prompt = (
+        f"You are an institutional market copilot on MersadX analyzing {req.symbol} ({req.timeframe}, {req.school.upper()}). "
+        "Anchor every level strictly to the supplied structural context and candles; never invent prices. "
+        'Return ONLY valid JSON with keys: answer_ar, answer_en, suggested_bias ("bullish"|"bearish"|"neutral").'
+    )
+    usr_prompt = (
+        f"User question: {req.question.strip()}\n"
+        f"Structural context: {ctx_summary or '(none)'}\n"
+        f"Recent OHLCV: {compact_bars}"
+    )
+    try:
+        provider = get_llm_provider()
+        llm_resp = await provider.generate(sys_prompt, usr_prompt, temperature=0.25)
+        try:
+            parsed = _parse_llm_json(llm_resp)
+        except HTTPException as parse_exc:
+            if parse_exc.status_code != 502:
+                raise
+            repair_resp = await provider.generate(
+                sys_prompt,
+                f"Repair to valid JSON with keys answer_ar, answer_en, suggested_bias:\n{llm_resp[:2500]}",
+                temperature=0.1,
+            )
+            parsed = _parse_llm_json(repair_resp)
+        if not used_atomic_rpc:
+            await increment_ai_quota(user_id, access_token, profile)
+        bias_raw = str(parsed.get("suggested_bias") or "neutral").lower()
+        suggested_bias = bias_raw if bias_raw in ("bullish", "bearish", "neutral") else "neutral"
+        ans_ar = str(parsed.get("answer_ar") or parsed.get("answer_en") or "").strip()
+        ans_en = str(parsed.get("answer_en") or parsed.get("answer_ar") or "").strip()
+        return CopilotResponse(
+            answer_ar=ans_ar or "تعذر استخراج إجابة واضحة.",
+            answer_en=ans_en or "Unable to extract a concise answer.",
+            suggested_bias=suggested_bias,
+            quota_remaining=next_remaining,
+        )
+    except HTTPException:
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
+        raise
+    except Exception as exc:
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
+        logger.warning("ai_copilot_ask failure: %s", exc)
+        raise HTTPException(status_code=500, detail="AI copilot query failed")
+
+
+@app.delete("/api/v1/ai/history/{analysis_id}")
+async def delete_ai_history_item(
+    analysis_id: str,
+    authorization: Optional[str] = Header(None),
+    token: Dict[str, Any] = Depends(require_active_user),
+):
+    """Delete one saved AI chart analysis belonging to the authenticated caller."""
+    user_id = token.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+    if not is_valid_uuid(analysis_id):
+        raise HTTPException(status_code=400, detail="Invalid analysis ID")
+    access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
+    if not SUPABASE_URL or not SUPABASE_ANON_KEY or not access_token:
+        return {"ok": True, "deleted_id": analysis_id, "persisted": False}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.delete(
+                f"{SUPABASE_URL}/rest/v1/ai_analyses",
+                headers=get_supabase_headers(access_token),
+                params={"id": f"eq.{analysis_id}", "user_id": f"eq.{user_id}"},
+            )
+            if resp.status_code not in (200, 204):
+                raise HTTPException(status_code=502, detail=f"Supabase delete error ({resp.status_code})")
+        return {"ok": True, "deleted_id": analysis_id, "persisted": True}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("delete_ai_history_item error: %s", exc)
+        raise HTTPException(status_code=502, detail="Failed to delete analysis record")
 
 async def _fetch_missing_other_candles(
     source_code: str, existing: Dict[str, List[Dict[str, Any]]], timeframe: str

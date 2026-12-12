@@ -123,6 +123,48 @@ export function getDefaultLayersForSchool(school: AISchool): AILayerVisibility {
 
 export const DEFAULT_AI_LAYERS: AILayerVisibility = getDefaultLayersForSchool("confluence");
 
+export interface AIScenarioCase {
+  probability: number;
+  conditionEn: string;
+  conditionAr: string;
+  targetPrice: number;
+  invalidationPrice: number;
+}
+
+export interface AIChartPattern {
+  id: string;
+  name:
+    | "Double Top"
+    | "Double Bottom"
+    | "Rising Wedge"
+    | "Falling Wedge"
+    | "Symmetrical Triangle"
+    | "Ascending Triangle"
+    | "Descending Triangle";
+  nameAr: string;
+  bias: "bullish" | "bearish" | "neutral";
+  confidence: number;
+  targetPrice: number | null;
+  necklinePrice: number | null;
+}
+
+export interface AICandleConfirmation {
+  patternKey: string;
+  nameEn: string;
+  nameAr: string;
+  bias: "bullish" | "bearish" | "neutral";
+  price: number;
+  timestamp: number;
+}
+
+export interface MtfTimeframeSignal {
+  timeframe: string;
+  bias: "bullish" | "bearish" | "neutral";
+  emaAligned: boolean;
+  rsi14: number;
+  lastBos: "bullish" | "bearish" | "none";
+}
+
 export interface AIAnalysisPayload {
   id: string;
   symbol: string;
@@ -139,6 +181,12 @@ export interface AIAnalysisPayload {
   fibLevels: AIFibLevel[];
   tradeSetup: AITradeSetup | null;
   invalidationPrice: number | null;
+  bullScenario?: AIScenarioCase | null;
+  bearScenario?: AIScenarioCase | null;
+  keyLevels?: number[];
+  riskScore?: number;
+  chartPatterns?: AIChartPattern[];
+  candleConfirmations?: AICandleConfirmation[];
   source: "local" | "cloud";
   createdAt: string;
 }

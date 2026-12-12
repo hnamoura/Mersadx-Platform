@@ -113,23 +113,23 @@ export const MobileNav: React.FC = () => {
       <nav className="min-h-14 pb-[env(safe-area-inset-bottom)] border-t border-border liquid-glass flex items-center justify-around px-2 md:hidden shrink-0 sticky bottom-0 z-30">
         <Link href="/chart" className={navCls("/chart")} aria-label={tx("الشارت", "Chart")}>
           <PanelLeft className="w-5 h-5" />
-          <span className="text-[10px]">{tx("الشارت", "Chart")}</span>
+          <span className="text-xs">{tx("الشارت", "Chart")}</span>
         </Link>
         <Link href="/markets" className={navCls("/markets")} aria-label={tx("الأسواق", "Markets")}>
           <TrendingUp className="w-5 h-5" />
-          <span className="text-[10px]">{tx("الأسواق", "Markets")}</span>
+          <span className="text-xs">{tx("الأسواق", "Markets")}</span>
         </Link>
         <Link href="/screener" className={navCls("/screener")} aria-label={tx("الفرص", "Screener")}>
           <Layout className="w-5 h-5" />
-          <span className="text-[10px]">{tx("الفرص", "Screener")}</span>
+          <span className="text-xs">{tx("الفرص", "Screener")}</span>
         </Link>
         <Link href="/heatmap" className={navCls("/heatmap")} aria-label={tx("الحرارة", "Heatmap")}>
           <Grid2X2 className="w-5 h-5" />
-          <span className="text-[10px]">{tx("الحرارة", "Heatmap")}</span>
+          <span className="text-xs">{tx("الحرارة", "Heatmap")}</span>
         </Link>
         <Link href="/ai" className={navCls("/ai")} aria-label={tx("الذكاء", "AI")}>
           <BarChart3 className="w-5 h-5" />
-          <span className="text-[10px]">{tx("الذكاء", "AI")}</span>
+          <span className="text-xs">{tx("الذكاء", "AI")}</span>
         </Link>
         <button
           type="button"
@@ -138,7 +138,7 @@ export const MobileNav: React.FC = () => {
           aria-label={tx("المزيد", "More")}
         >
           <Menu className="w-5 h-5" />
-          <span className="text-[10px]">{tx("المزيد", "More")}</span>
+          <span className="text-xs">{tx("المزيد", "More")}</span>
         </button>
       </nav>
     </>

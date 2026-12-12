@@ -61,7 +61,7 @@ export default function ChangelogPage() {
           <h1 className="text-3xl font-bold tracking-tight">
             {tx("سجل التحديثات", "Changelog")}
           </h1>
-          <span className="px-2 py-0.5 rounded text-[10px] text-muted border border-border">
+          <span className="px-2 py-0.5 rounded text-xs text-muted border border-border">
             {tx("الإصدارات", "Releases")}
           </span>
         </div>
@@ -71,7 +71,7 @@ export default function ChangelogPage() {
             <div key={r.version} className="relative rounded-2xl p-6 liquid-card">
               <span className="w-2.5 h-2.5 rounded-full bg-accent ring-4 ring-bg absolute -start-[25px] top-7" />
               <div className="flex items-center gap-3 mb-3">
-                <span dir="ltr" className="font-mono text-[11px] font-bold text-accent bg-accent/10 border border-accent/30 px-2.5 py-0.5 rounded">
+                <span dir="ltr" className="font-mono text-xs font-bold text-accent bg-accent/10 border border-accent/30 px-2.5 py-0.5 rounded">
                   {r.version}
                 </span>
                 <span dir="ltr" className="font-mono text-xs text-muted">{r.date}</span>

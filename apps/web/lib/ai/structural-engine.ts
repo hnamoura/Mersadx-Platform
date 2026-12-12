@@ -1,18 +1,25 @@
 import {
   computeATRSeries,
+  computeRSISeries,
   detectElliottWaves,
   extractZigZagPivots,
   medianBarStepMs,
   type SimpleBar,
 } from "./elliott-engine";
 export type { SimpleBar };
+import { formatAIPricePlain } from "./format";
+import { detectCandlePatterns } from "@/lib/candle-patterns";
 import type {
   AIAnalysisPayload,
+  AICandleConfirmation,
+  AIChartPattern,
   AIFibLevel,
+  AIScenarioCase,
   AISchool,
   AIStructureBreak,
   AITradeSetup,
   AIZone,
+  MtfTimeframeSignal,
 } from "./types";
 
 function computeFibLadder(bars: SimpleBar[]): {
@@ -275,12 +282,226 @@ function detectStructureAndZones(bars: SimpleBar[]): {
   };
 }
 
+function computeLastEMA(values: number[], period: number): number {
+  if (values.length === 0) return 0;
+  const k = 2 / (period + 1);
+  let ema = values[0];
+  for (let i = 1; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+  }
+  return ema;
+}
+
+/** Detect classic ZigZag chart patterns and recent candlestick confirmations overlapping active zones. */
+export function detectPatternsAndCandles(
+  bars: SimpleBar[],
+  zones: AIZone[]
+): { chartPatterns: AIChartPattern[]; candleConfirmations: AICandleConfirmation[] } {
+  const chartPatterns: AIChartPattern[] = [];
+  const candleConfirmations: AICandleConfirmation[] = [];
+  if (bars.length < 20) return { chartPatterns, candleConfirmations };
+
+  const lastBar = bars[bars.length - 1];
+  const pivots = extractZigZagPivots(bars, 1.45);
+  const highs = pivots.filter((p) => p.kind === "high");
+  const lows = pivots.filter((p) => p.kind === "low");
+
+  if (highs.length >= 2 && lows.length >= 1) {
+    const h1 = highs[highs.length - 2];
+    const h2 = highs[highs.length - 1];
+    const midLow = lows
+      .filter((l) => l.barIndex > h1.barIndex && l.barIndex < h2.barIndex)
+      .sort((a, b) => a.price - b.price)[0];
+    const diffPct = Math.abs(h2.price - h1.price) / Math.max(1e-9, h1.price);
+    if (midLow && diffPct <= 0.012 && h2.barIndex - h1.barIndex >= 4) {
+      const avgTop = (h1.price + h2.price) / 2;
+      chartPatterns.push({
+        id: `pat-dt-${h2.barIndex}`,
+        name: "Double Top",
+        nameAr: "قمة مزدوجة",
+        bias: "bearish",
+        confidence: diffPct <= 0.005 ? 78 : 66,
+        necklinePrice: midLow.price,
+        targetPrice: Math.max(0, midLow.price - (avgTop - midLow.price)),
+      });
+    }
+  }
+
+  if (lows.length >= 2 && highs.length >= 1) {
+    const l1 = lows[lows.length - 2];
+    const l2 = lows[lows.length - 1];
+    const midHigh = highs
+      .filter((h) => h.barIndex > l1.barIndex && h.barIndex < l2.barIndex)
+      .sort((a, b) => b.price - a.price)[0];
+    const diffPct = Math.abs(l2.price - l1.price) / Math.max(1e-9, l1.price);
+    if (midHigh && diffPct <= 0.012 && l2.barIndex - l1.barIndex >= 4) {
+      const avgBot = (l1.price + l2.price) / 2;
+      chartPatterns.push({
+        id: `pat-db-${l2.barIndex}`,
+        name: "Double Bottom",
+        nameAr: "قاع مزدوج",
+        bias: "bullish",
+        confidence: diffPct <= 0.005 ? 78 : 66,
+        necklinePrice: midHigh.price,
+        targetPrice: midHigh.price + (midHigh.price - avgBot),
+      });
+    }
+  }
+
+  if (highs.length >= 2 && lows.length >= 2) {
+    const hA = highs[highs.length - 2];
+    const hB = highs[highs.length - 1];
+    const lA = lows[lows.length - 2];
+    const lB = lows[lows.length - 1];
+    const hSpanBars = Math.max(1, hB.barIndex - hA.barIndex);
+    const lSpanBars = Math.max(1, lB.barIndex - lA.barIndex);
+    const sH = (hB.price - hA.price) / Math.max(1e-9, hA.price) / hSpanBars;
+    const sL = (lB.price - lA.price) / Math.max(1e-9, lA.price) / lSpanBars;
+    const flatEps = 0.00045;
+    const heightSpan = Math.max(0, Math.max(hA.price, hB.price) - Math.min(lA.price, lB.price));
+
+    if (sH > flatEps && sL > flatEps && sH < sL * 0.8) {
+      chartPatterns.push({
+        id: `pat-rw-${lastBar.timestamp}`,
+        name: "Rising Wedge",
+        nameAr: "وتد صاعد",
+        bias: "bearish",
+        confidence: 70,
+        necklinePrice: lB.price,
+        targetPrice: Math.max(0, lB.price - heightSpan * 0.75),
+      });
+    } else if (sH < -flatEps && sL < -flatEps && sL > sH * 0.8) {
+      chartPatterns.push({
+        id: `pat-fw-${lastBar.timestamp}`,
+        name: "Falling Wedge",
+        nameAr: "وتد هابط",
+        bias: "bullish",
+        confidence: 70,
+        necklinePrice: hB.price,
+        targetPrice: hB.price + heightSpan * 0.75,
+      });
+    } else if (Math.abs(sH) <= flatEps && sL > flatEps) {
+      chartPatterns.push({
+        id: `pat-at-${lastBar.timestamp}`,
+        name: "Ascending Triangle",
+        nameAr: "مثلث صاعد",
+        bias: "bullish",
+        confidence: 68,
+        necklinePrice: hB.price,
+        targetPrice: hB.price + heightSpan * 0.8,
+      });
+    } else if (Math.abs(sL) <= flatEps && sH < -flatEps) {
+      chartPatterns.push({
+        id: `pat-dtri-${lastBar.timestamp}`,
+        name: "Descending Triangle",
+        nameAr: "مثلث هابط",
+        bias: "bearish",
+        confidence: 68,
+        necklinePrice: lB.price,
+        targetPrice: Math.max(0, lB.price - heightSpan * 0.8),
+      });
+    } else if (sH < -flatEps && sL > flatEps) {
+      chartPatterns.push({
+        id: `pat-st-${lastBar.timestamp}`,
+        name: "Symmetrical Triangle",
+        nameAr: "مثلث متماثل",
+        bias: "neutral",
+        confidence: 62,
+        necklinePrice: (hB.price + lB.price) / 2,
+        targetPrice: null,
+      });
+    }
+  }
+
+  const detectedCandles = detectCandlePatterns(bars);
+  const seenKeys = new Set<string>();
+  const freshZones = zones.filter((z) => z.status === "fresh");
+  const startScan = Math.max(0, bars.length - 18);
+  for (let i = bars.length - 1; i >= startScan && candleConfirmations.length < 3; i--) {
+    const pat = detectedCandles[i];
+    if (!pat) continue;
+    const bar = bars[i];
+    const nearZone = freshZones.some(
+      (z) => bar.high >= z.price_low * 0.992 && bar.low <= z.price_high * 1.008
+    );
+    const isLatestBars = i >= bars.length - 3;
+    if (!nearZone && !isLatestBars) continue;
+    if (seenKeys.has(pat.code)) continue;
+    seenKeys.add(pat.code);
+    candleConfirmations.push({
+      patternKey: pat.code,
+      nameEn: pat.nameEn,
+      nameAr: pat.nameAr,
+      bias: pat.bull === true ? "bullish" : pat.bull === false ? "bearish" : "neutral",
+      price: bar.close,
+      timestamp: bar.timestamp,
+    });
+  }
+
+  return {
+    chartPatterns: chartPatterns.slice(0, 3),
+    candleConfirmations,
+  };
+}
+
+/** Evaluate directional bias, EMA(20/50) alignment, RSI(14) & recent BOS for one timeframe. */
+export function evaluateTimeframeSignal(timeframe: string, bars: SimpleBar[]): MtfTimeframeSignal {
+  if (bars.length < 15) {
+    return { timeframe, bias: "neutral", emaAligned: false, rsi14: 50, lastBos: "none" };
+  }
+  const closes = bars.map((b) => b.close);
+  const ema20 = computeLastEMA(closes, 20);
+  const ema50 = computeLastEMA(closes, 50);
+  const lastClose = closes[closes.length - 1];
+  const rsiSeries = computeRSISeries(bars, 14);
+  const rsi14 = Number((rsiSeries[rsiSeries.length - 1] ?? 50).toFixed(1));
+  const { breaks } = detectStructureAndZones(bars.slice(-120));
+  const lastBreak = breaks[breaks.length - 1];
+  const lastBos: "bullish" | "bearish" | "none" = lastBreak ? lastBreak.direction : "none";
+
+  let score = 0;
+  if (ema20 > ema50 && lastClose >= ema20) score += 2;
+  else if (ema20 < ema50 && lastClose <= ema20) score -= 2;
+  else if (ema20 > ema50) score += 1;
+  else if (ema20 < ema50) score -= 1;
+
+  if (lastBos === "bullish") score += 1;
+  else if (lastBos === "bearish") score -= 1;
+
+  if (rsi14 >= 54) score += 1;
+  else if (rsi14 <= 46) score -= 1;
+
+  const bias: "bullish" | "bearish" | "neutral" = score >= 2 ? "bullish" : score <= -2 ? "bearish" : "neutral";
+  const emaAligned = (bias === "bullish" && ema20 > ema50) || (bias === "bearish" && ema20 < ema50);
+  return { timeframe, bias, emaAligned, rsi14, lastBos };
+}
+
+/** Fetch & score 4-timeframe structural confluence (15m, 1h, 4h, 1d) client-side at $0 cost. */
+export async function computeMtfConfluence(
+  symbol: string,
+  fetchBars: (sym: string, tf: string, limit: number) => Promise<SimpleBar[]>,
+  timeframes: string[] = ["15m", "1h", "4h", "1d"]
+): Promise<MtfTimeframeSignal[]> {
+  const settled = await Promise.allSettled(
+    timeframes.map(async (tf) => {
+      const tfBars = await fetchBars(symbol, tf, 120);
+      return evaluateTimeframeSignal(tf, tfBars);
+    })
+  );
+  return settled.map((res, idx) =>
+    res.status === "fulfilled"
+      ? res.value
+      : { timeframe: timeframes[idx], bias: "neutral", emaAligned: false, rsi14: 50, lastBos: "none" }
+  );
+}
+
 function buildTradeSetup(
   bars: SimpleBar[],
   bias: "bullish" | "bearish" | "neutral",
   zones: AIZone[],
   invalidationPrice: number | null,
-  targetHint?: { low: number; high: number } | null
+  targetHint?: { low: number; high: number } | null,
+  symbol?: string
 ): AITradeSetup | null {
   if (bars.length < 5) return null;
   const lastBar = bars[bars.length - 1];
@@ -315,8 +536,8 @@ function buildTradeSetup(
       riskReward: Number(((tp1 - entry) / risk).toFixed(2)),
       timeStart: lastBar.timestamp,
       timeEnd: lastBar.timestamp + stepMs * 10,
-      rationaleEn: `Long setup targeting ${tp1.toFixed(2)} / ${tp2.toFixed(2)} with invalidation stop below ${stopLoss.toFixed(2)}.`,
-      rationaleAr: `صفقة شراء مستهدفة ${tp1.toFixed(2)} ثم ${tp2.toFixed(2)} مع وقف خسارة أسفل ${stopLoss.toFixed(2)}.`,
+      rationaleEn: `Long setup targeting ${formatAIPricePlain(tp1, symbol)} / ${formatAIPricePlain(tp2, symbol)} with invalidation stop below ${formatAIPricePlain(stopLoss, symbol)}.`,
+      rationaleAr: `صفقة شراء مستهدفة ${formatAIPricePlain(tp1, symbol)} ثم ${formatAIPricePlain(tp2, symbol)} مع وقف خسارة أسفل ${formatAIPricePlain(stopLoss, symbol)}.`,
     };
   }
 
@@ -342,8 +563,8 @@ function buildTradeSetup(
     riskReward: Number(((entry - tp1) / risk).toFixed(2)),
     timeStart: lastBar.timestamp,
     timeEnd: lastBar.timestamp + stepMs * 10,
-    rationaleEn: `Short setup targeting ${tp1.toFixed(2)} / ${tp2.toFixed(2)} with invalidation stop above ${stopLoss.toFixed(2)}.`,
-    rationaleAr: `صفقة بيع مستهدفة ${tp1.toFixed(2)} ثم ${tp2.toFixed(2)} مع وقف خسارة أعلى ${stopLoss.toFixed(2)}.`,
+    rationaleEn: `Short setup targeting ${formatAIPricePlain(tp1, symbol)} / ${formatAIPricePlain(tp2, symbol)} with invalidation stop above ${formatAIPricePlain(stopLoss, symbol)}.`,
+    rationaleAr: `صفقة بيع مستهدفة ${formatAIPricePlain(tp1, symbol)} ثم ${formatAIPricePlain(tp2, symbol)} مع وقف خسارة أعلى ${formatAIPricePlain(stopLoss, symbol)}.`,
   };
 }
 
@@ -365,7 +586,7 @@ export function analyzeChartLocally(
   const includeFib = school === "fibonacci" || school === "ict" || isConfluence;
 
   const { primary: rawPrimaryWave, alternate: rawAlternateWave } = includeElliott
-    ? detectElliottWaves(windowBars)
+    ? detectElliottWaves(windowBars, symbol)
     : { primary: null, alternate: null };
   const primaryWave = includeElliott ? rawPrimaryWave : null;
   const alternateWave = includeElliott ? rawAlternateWave : null;
@@ -442,16 +663,16 @@ export function analyzeChartLocally(
           ...primaryWave,
           invalidationPrice,
           summaryEn: primaryWave.summaryEn
-            .replace(/\(invalidation [^)]+\)/i, `(invalidation ${invalidationPrice.toFixed(2)})`)
-            .replace(/Invalidation at [\d.,]+/i, `Invalidation at ${invalidationPrice.toFixed(2)}`),
+            .replace(/\(invalidation [^)]+\)/i, `(invalidation ${formatAIPricePlain(invalidationPrice, symbol)})`)
+            .replace(/Invalidation at [\d.,]+/i, `Invalidation at ${formatAIPricePlain(invalidationPrice, symbol)}`),
           summaryAr: primaryWave.summaryAr
-            .replace(/\(الإلغاء [^)]+\)/, `(الإلغاء ${invalidationPrice.toFixed(2)})`)
-            .replace(/الإلغاء عند [\d.,]+/, `الإلغاء عند ${invalidationPrice.toFixed(2)}`),
+            .replace(/\(الإلغاء [^)]+\)/, `(الإلغاء ${formatAIPricePlain(invalidationPrice, symbol)})`)
+            .replace(/الإلغاء عند [\d.,]+/, `الإلغاء عند ${formatAIPricePlain(invalidationPrice, symbol)}`),
         }
       : primaryWave;
 
   const targetHint = syncedPrimaryWave && waveBias === bias ? syncedPrimaryWave.targetZone : null;
-  const tradeSetup = buildTradeSetup(windowBars, bias, filteredZones, invalidationPrice, targetHint);
+  const tradeSetup = buildTradeSetup(windowBars, bias, filteredZones, invalidationPrice, targetHint, symbol);
 
   const confidence = Math.round(
     school === "elliott" && syncedPrimaryWave
@@ -488,7 +709,10 @@ export function analyzeChartLocally(
     summaryAr = `تحليل Smart Money (SMC) لـ ${symbol} (${timeframe}) (ثقة ${confidence}%): تدفق أوامر ${biasAr} مع ${freshCount} كتل أوامر نشطة، ${bosCount} BOS و${chochCount} CHoCH.`;
   } else if (school === "fibonacci") {
     const golden = fibLevels.filter((f) => f.isGolden);
-    const gpText = golden.length === 2 ? `${Math.min(golden[0].price, golden[1].price).toFixed(2)}–${Math.max(golden[0].price, golden[1].price).toFixed(2)}` : "61.8%–78.6%";
+    const gpText =
+      golden.length === 2
+        ? `${formatAIPricePlain(Math.min(golden[0].price, golden[1].price), symbol)}–${formatAIPricePlain(Math.max(golden[0].price, golden[1].price), symbol)}`
+        : "61.8%–78.6%";
     summaryEn = `${symbol} (${timeframe}) Fibonacci Retracement (${confidence}%): ${bias.toUpperCase()} impulse swing with Golden Pocket (61.8%–78.6%) anchored at ${gpText}.`;
     summaryAr = `تحليل فيبوناتشي لـ ${symbol} (${timeframe}) (ثقة ${confidence}%): اتجاه ${biasAr} مع تمركز الجيب الذهبي (61.8%–78.6%) عند ${gpText}.`;
   } else if (school === "sr") {
@@ -508,6 +732,75 @@ export function analyzeChartLocally(
         : `التحليل الشامل لـ ${symbol} (${timeframe}) (${biasAr}، ثقة ${confidence}%): ${freshCount} مناطق سيولة نشطة مع ${bosCount} BOS و${chochCount} CHoCH.`;
   }
 
+  const { chartPatterns, candleConfirmations } = detectPatternsAndCandles(windowBars, filteredZones);
+  const lastPrice = windowBars[windowBars.length - 1]?.close ?? 0;
+  const atrSeries = computeATRSeries(windowBars, 14);
+  const curAtr = atrSeries[atrSeries.length - 1] ?? Math.max(1e-6, lastPrice * 0.01);
+  const atrPct = lastPrice > 0 ? (curAtr / lastPrice) * 100 : 1.0;
+
+  const bullProb =
+    bias === "bullish"
+      ? Math.max(54, Math.min(82, confidence))
+      : bias === "bearish"
+        ? Math.max(18, Math.min(46, 100 - confidence))
+        : 50;
+  const bearProb = 100 - bullProb;
+  const upTarget =
+    bias === "bullish" && tradeSetup
+      ? tradeSetup.tp1
+      : lastPrice + curAtr * 2.2;
+  const downTarget =
+    bias === "bearish" && tradeSetup
+      ? tradeSetup.tp1
+      : Math.max(1e-6, lastPrice - curAtr * 2.2);
+  const bullInv =
+    invalidationPrice && invalidationPrice < lastPrice
+      ? invalidationPrice
+      : Math.max(1e-6, lastPrice - curAtr * 1.4);
+  const bearInv =
+    invalidationPrice && invalidationPrice > lastPrice
+      ? invalidationPrice
+      : lastPrice + curAtr * 1.4;
+
+  const bullScenario: AIScenarioCase | null =
+    lastPrice > 0
+      ? {
+          probability: bullProb,
+          conditionEn: `Hold above ${formatAIPricePlain(bullInv, symbol)} and reclaim ${formatAIPricePlain(lastPrice + curAtr * 0.45, symbol)} toward ${formatAIPricePlain(upTarget, symbol)}.`,
+          conditionAr: `الثبات أعلى ${formatAIPricePlain(bullInv, symbol)} واستعادة ${formatAIPricePlain(lastPrice + curAtr * 0.45, symbol)} نحو ${formatAIPricePlain(upTarget, symbol)}.`,
+          targetPrice: upTarget,
+          invalidationPrice: bullInv,
+        }
+      : null;
+
+  const bearScenario: AIScenarioCase | null =
+    lastPrice > 0
+      ? {
+          probability: bearProb,
+          conditionEn: `Lose ${formatAIPricePlain(bullInv, symbol)} and reject under ${formatAIPricePlain(bearInv, symbol)} toward ${formatAIPricePlain(downTarget, symbol)}.`,
+          conditionAr: `كسر ${formatAIPricePlain(bullInv, symbol)} مع ثبات أسفل ${formatAIPricePlain(bearInv, symbol)} نحو ${formatAIPricePlain(downTarget, symbol)}.`,
+          targetPrice: downTarget,
+          invalidationPrice: bearInv,
+        }
+      : null;
+
+  const levelPool: number[] = [];
+  if (invalidationPrice) levelPool.push(invalidationPrice);
+  if (tradeSetup) {
+    levelPool.push(tradeSetup.entry, tradeSetup.tp1);
+  }
+  const gp618 = fibLevels.find((f) => f.ratio === 0.618)?.price;
+  if (gp618) levelPool.push(gp618);
+  for (const z of filteredZones.slice(0, 2)) {
+    levelPool.push(z.price_low, z.price_high);
+  }
+  const keyLevels = Array.from(new Set(levelPool.filter((n) => Number.isFinite(n) && n > 0))).slice(0, 6);
+  const waveConflictPenalty = syncedPrimaryWave && waveBias !== bias ? 18 : 0;
+  const riskScore = Math.max(
+    15,
+    Math.min(92, Math.round(atrPct * 12 + waveConflictPenalty + (bias === "neutral" ? 20 : 12)))
+  );
+
   return {
     id: `local-${Date.now()}`,
     symbol,
@@ -524,6 +817,12 @@ export function analyzeChartLocally(
     fibLevels,
     tradeSetup,
     invalidationPrice,
+    bullScenario,
+    bearScenario,
+    keyLevels,
+    riskScore,
+    chartPatterns,
+    candleConfirmations,
     source: "local",
     createdAt: new Date().toISOString(),
   };
@@ -548,9 +847,33 @@ export function answerLocalQuestion(
     if (!inv) return tx("لا يوجد مستوى إلغاء محدد حالياً.", "No structural invalidation level active.");
     const dist = (((inv - lastClose) / lastClose) * 100).toFixed(2);
     return tx(
-      `مستوى الإلغاء الهيكلي عند ${inv.toFixed(2)} (${dist}% عن السعر الحالي ${lastClose.toFixed(2)}). كسر هذا السعر يُبطل العدّ الموجي الأساسي.`,
-      `Structural invalidation sits at ${inv.toFixed(2)} (${dist}% from current price ${lastClose.toFixed(2)}). A breach invalidates the primary wave count.`
+      `مستوى الإلغاء الهيكلي عند ${formatAIPricePlain(inv, analysis.symbol)} (${dist}% عن السعر الحالي ${formatAIPricePlain(lastClose, analysis.symbol)}). كسر هذا السعر يُبطل العدّ الموجي الأساسي.`,
+      `Structural invalidation sits at ${formatAIPricePlain(inv, analysis.symbol)} (${dist}% from current price ${formatAIPricePlain(lastClose, analysis.symbol)}). A breach invalidates the primary wave count.`
     );
+  }
+
+  if (q.includes("bull") || q.includes("bear") || q.includes("صعود") || q.includes("هبوط")) {
+    const bull = analysis.bullScenario;
+    const bear = analysis.bearScenario;
+    if (bull && bear) {
+      return tx(
+        `السيناريو الصاعد (${bull.probability}%): ${bull.conditionAr}\nالسيناريو الهابط (${bear.probability}%): ${bear.conditionAr}`,
+        `Bull case (${bull.probability}%): ${bull.conditionEn}\nBear case (${bear.probability}%): ${bear.conditionEn}`
+      );
+    }
+  }
+
+  if (q.includes("pattern") || q.includes("candle") || q.includes("نموذج") || q.includes("شموع")) {
+    const pats = (analysis.chartPatterns ?? []).map((p) => `${tx(p.nameAr, p.name)} (${p.bias})`).join(" | ");
+    const cands = (analysis.candleConfirmations ?? [])
+      .map((c) => `${tx(c.nameAr, c.nameEn)} @ ${formatAIPricePlain(c.price, analysis.symbol)}`)
+      .join(" | ");
+    if (pats || cands) {
+      return tx(
+        `${pats ? `النماذج الهندسية: ${pats}` : ""}${pats && cands ? " — " : ""}${cands ? `تأكيدات الشموع: ${cands}` : ""}`,
+        `${pats ? `Chart patterns: ${pats}` : ""}${pats && cands ? " — " : ""}${cands ? `Candle confirmations: ${cands}` : ""}`
+      );
+    }
   }
 
   if (q.includes("fvg") || q.includes("ote") || q.includes("فجوة") || q.includes("order block") || q.includes("كتل") || q.includes("support") || q.includes("resistance") || q.includes("دعم") || q.includes("مقاوم")) {
@@ -560,7 +883,7 @@ export function answerLocalQuestion(
     }
     const list = zones
       .slice(0, 3)
-      .map((z) => `[${z.type}] ${z.label}: ${z.price_low.toFixed(2)}–${z.price_high.toFixed(2)}`)
+      .map((z) => `[${z.type}] ${z.label}: ${formatAIPricePlain(z.price_low, analysis.symbol)}–${formatAIPricePlain(z.price_high, analysis.symbol)}`)
       .join(" | ");
     return tx(`أهم المناطق في هذا التحليل: ${list}`, `Key zones in this scan: ${list}`);
   }
@@ -570,7 +893,7 @@ export function answerLocalQuestion(
     if (!brks.length) {
       return tx("لم يُسجّل كسر هيكل BOS/CHoCH ضمن النطاق الحالي.", "No recent BOS/CHoCH structural shifts recorded in this window.");
     }
-    const recent = brks.slice(-3).map((b) => `${b.kind} (${b.direction}) @ ${b.price.toFixed(2)}`).join(" | ");
+    const recent = brks.slice(-3).map((b) => `${b.kind} (${b.direction}) @ ${formatAIPricePlain(b.price, analysis.symbol)}`).join(" | ");
     return tx(`أحدث تحولات الهيكل: ${recent}`, `Recent structural shifts: ${recent}`);
   }
 
@@ -579,7 +902,7 @@ export function answerLocalQuestion(
     if (!golden.length) {
       return tx("مستويات فيبوناتشي غير مفعلة لهذه المدرسة.", "Fibonacci levels are not active for this school.");
     }
-    const txt = golden.map((f) => `${f.label}: ${f.price.toFixed(2)}`).join(" | ");
+    const txt = golden.map((f) => `${f.label}: ${formatAIPricePlain(f.price, analysis.symbol)}`).join(" | ");
     return tx(`منطقة الجيب الذهبي (Golden Pocket): ${txt}`, `Golden Pocket levels: ${txt}`);
   }
 
@@ -588,7 +911,7 @@ export function answerLocalQuestion(
     if (!w) {
       const setup = analysis.tradeSetup;
       return setup
-        ? tx(`الأهداف الهيكلية عند ${setup.tp1.toFixed(2)} و${setup.tp2.toFixed(2)}.`, `Structural targets sit at ${setup.tp1.toFixed(2)} and ${setup.tp2.toFixed(2)}.`)
+        ? tx(`الأهداف الهيكلية عند ${formatAIPricePlain(setup.tp1, analysis.symbol)} و${formatAIPricePlain(setup.tp2, analysis.symbol)}.`, `Structural targets sit at ${formatAIPricePlain(setup.tp1, analysis.symbol)} and ${formatAIPricePlain(setup.tp2, analysis.symbol)}.`)
         : tx("لم يكتمل عد موجي واضح على الإطار الحالي.", "No complete Elliott impulse confirmed on this window yet.");
     }
     return tx(
@@ -618,7 +941,7 @@ export function answerLocalQuestion(
 
   const freshZones = analysis.zones.filter((z) => z.status === "fresh").slice(0, 3);
   const zoneText = freshZones
-    .map((z) => `${z.label} (${z.price_low.toFixed(2)}–${z.price_high.toFixed(2)})`)
+    .map((z) => `${z.label} (${formatAIPricePlain(z.price_low, analysis.symbol)}–${formatAIPricePlain(z.price_high, analysis.symbol)})`)
     .join(" | ");
   return tx(
     `${analysis.summaryAr}${zoneText ? `\nأبرز المناطق النشطة: ${zoneText}` : ""}`,

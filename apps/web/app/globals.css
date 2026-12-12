@@ -67,9 +67,40 @@
   --skeleton-shine: rgba(15, 23, 42, 0.13);
 }
 
+:root,
+[data-ui-density="comfortable"] {
+  --ui-scale: 1;
+  --ui-leading: 1.55;
+  --ar-optical: 1;
+}
+
+[data-ui-density="compact"] {
+  --ui-scale: 0.94;
+  --ui-leading: 1.46;
+}
+
+[data-ui-density="large"] {
+  --ui-scale: 1.08;
+  --ui-leading: 1.65;
+}
+
+html[lang="ar"] {
+  --ar-optical: 1.05;
+  --ui-leading: 1.62;
+}
+
+html[lang="ar"][data-ui-density="compact"] {
+  --ui-leading: 1.54;
+}
+
+html[lang="ar"][data-ui-density="large"] {
+  --ui-leading: 1.72;
+}
+
 @layer base {
   html {
-    line-height: 1.5;
+    font-size: calc(16px * var(--ui-scale) * var(--ar-optical));
+    line-height: var(--ui-leading);
     tab-size: 4;
     background-color: var(--bg);
     color: var(--text);
@@ -85,7 +116,18 @@
       radial-gradient(ellipse 80% 50% at 15% -10%, rgba(124, 58, 237, 0.08), transparent 55%),
       radial-gradient(ellipse 65% 45% at 88% 110%, rgba(56, 189, 248, 0.06), transparent 55%);
     font-family: var(--font-sans);
+    line-height: var(--ui-leading);
     font-feature-settings: "rlig" 1, "calt" 1;
+  }
+
+  html[lang="ar"] h1,
+  html[lang="ar"] h2,
+  html[lang="ar"] h3,
+  html[lang="ar"] h4,
+  html[lang="ar"] .tracking-wider,
+  html[lang="ar"] .tracking-widest,
+  html[lang="ar"] .tracking-wide {
+    letter-spacing: 0 !important;
   }
 
   a {

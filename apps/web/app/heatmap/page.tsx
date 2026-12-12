@@ -408,7 +408,7 @@ export default function HeatmapPage() {
             >
               {formatSignedPercent(item.changePct)}
             </span>
-            <span className="font-mono text-[10px] opacity-80 truncate max-w-full mt-0.5" dir="ltr">
+            <span className="font-mono text-xs opacity-80 truncate max-w-full mt-0.5" dir="ltr">
               {isCrypto || activeClass === "us" || activeClass === "metals" ? "$" : ""}
               {formatAssetPrice(item.price, item.symbol)}
             </span>
@@ -416,8 +416,8 @@ export default function HeatmapPage() {
         )}
         {showMedium && (
           <div className="flex flex-col items-center justify-center max-w-full leading-none">
-            <span className="text-[11px] font-bold truncate max-w-full">{item.shortName}</span>
-            <span dir="ltr" className="text-[10px] font-mono opacity-95 mt-0.5">
+            <span className="text-xs font-bold truncate max-w-full">{item.shortName}</span>
+            <span dir="ltr" className="text-xs font-mono opacity-95 mt-0.5">
               {formatSignedPercent(item.changePct)}
             </span>
           </div>
@@ -425,7 +425,7 @@ export default function HeatmapPage() {
         {showCompact && (
           <span
             dir="ltr"
-            className="text-[9px] font-bold font-mono leading-none truncate max-w-full px-0.5"
+            className="text-xs font-bold font-mono leading-none truncate max-w-full px-0.5"
           >
             {item.shortName} {item.changePct >= 0 ? "+" : ""}
             {item.changePct.toFixed(1)}%
@@ -451,7 +451,7 @@ export default function HeatmapPage() {
                   key={c.value}
                   type="button"
                   onClick={() => setActiveClass(c.value)}
-                  className={`whitespace-nowrap px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                  className={`whitespace-nowrap px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
                     active ? "bg-accent text-white shadow-sm" : "text-muted hover:text-text"
                   }`}
                 >
@@ -476,7 +476,7 @@ export default function HeatmapPage() {
 
         {/* Grouping, Metric, Stablecoins, Top N */}
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center rounded-lg border border-border bg-surface-2/80 p-0.5 text-[11px]">
+          <div className="flex items-center rounded-lg border border-border bg-surface-2/80 p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setGroupBySector((v) => !v)}
@@ -509,7 +509,7 @@ export default function HeatmapPage() {
             <button
               type="button"
               onClick={() => setIncludeStables((s) => !s)}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
                 includeStables
                   ? "border-accent bg-accent/15 text-accent"
                   : "border-border bg-surface-2 text-muted hover:text-text"
@@ -522,7 +522,7 @@ export default function HeatmapPage() {
           )}
 
           {isCrypto && (
-            <div className="flex items-center rounded-lg border border-border bg-surface-2/80 p-0.5 text-[11px]">
+            <div className="flex items-center rounded-lg border border-border bg-surface-2/80 p-0.5 text-xs">
               {([30, 50, 100, 200] as const).map((n) => (
                 <button
                   key={n}
@@ -541,7 +541,7 @@ export default function HeatmapPage() {
       </div>
 
       {/* Market breadth & Color scale bar */}
-      <div className="border-b border-border/60 bg-surface-2/40 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+      <div className="border-b border-border/60 bg-surface-2/40 px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 font-mono">
           <span className="px-2 py-0.5 rounded-full bg-up/15 text-up font-semibold">
             ▲ {stats.up} {tx("صاعد", "Up")}
@@ -553,13 +553,13 @@ export default function HeatmapPage() {
             • {stats.flat} {tx("محايد", "Flat")}
           </span>
           {!isCrypto && (
-            <span className="text-[10px] text-amber-400">
+            <span className="text-xs text-amber-400">
               {tx("بيانات يومية متأخرة", "Delayed Market Feed")}
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted" dir="ltr">
+        <div className="flex items-center gap-1.5 font-mono text-xs text-muted" dir="ltr">
           <span>-8%</span>
           <div
             className="w-28 h-2.5 rounded-full border border-border/60"
@@ -617,7 +617,7 @@ export default function HeatmapPage() {
                 {sec.headerH > 0 && (
                   <div
                     style={{ height: sec.headerH }}
-                    className="px-2 flex items-center justify-between text-[10px] font-bold text-text/90 bg-surface-2/90 border-b border-border/60 truncate"
+                    className="px-2 flex items-center justify-between text-xs font-bold text-text/90 bg-surface-2/90 border-b border-border/60 truncate"
                   >
                     <span className="truncate">{sec.name}</span>
                   </div>
@@ -656,17 +656,17 @@ export default function HeatmapPage() {
                   {formatSignedPercent(hovered.item.changePct)}
                 </span>
               </div>
-              <div className="text-[11px] text-muted truncate">
+              <div className="text-xs text-muted truncate">
                 {hovered.item.fullName} · {hovered.item.sector}
               </div>
-              <div className="flex items-center justify-between text-[11px] pt-1 border-t border-border/60">
+              <div className="flex items-center justify-between text-xs pt-1 border-t border-border/60">
                 <span className="text-muted">{tx("السعر", "Price")}</span>
                 <span dir="ltr" className="font-mono text-text font-semibold">
                   {isCrypto || activeClass === "us" || activeClass === "metals" ? "$" : ""}
                   {formatAssetPrice(hovered.item.price, hovered.item.symbol)}
                 </span>
               </div>
-              <div className="flex items-center justify-between text-[11px]">
+              <div className="flex items-center justify-between text-xs">
                 <span className="text-muted">{tx("حجم 24س", "24h Vol")}</span>
                 <span dir="ltr" className="font-mono text-text">
                   {(() => {

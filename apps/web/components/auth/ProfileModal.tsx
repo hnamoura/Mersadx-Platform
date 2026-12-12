@@ -287,7 +287,7 @@ export function ProfileModal({
               <h2 className="text-sm font-bold text-text">
                 {profile.display_name || tx("حساب المتداول", "Trader Account")}
               </h2>
-              <div className="flex items-center gap-2 text-[11px] text-muted">
+              <div className="flex items-center gap-2 text-xs text-muted">
                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-accent/15 text-accent font-semibold uppercase">
                   <Crown className="w-3 h-3" />
                   {profile.plan_tier || "free"}
@@ -386,7 +386,7 @@ export function ProfileModal({
             <div className="sm:col-span-2">
               <label className="flex items-center justify-between text-muted mb-1">
                 <span>{tx("معرّف تيليجرام للتنبيهات 24/7", "Telegram Chat ID (24/7 Alerts)")}</span>
-                <span className="text-[10px] font-mono text-accent">@userinfobot</span>
+                <span className="text-xs font-mono text-accent">@userinfobot</span>
               </label>
               <input
                 type="text"
@@ -400,7 +400,7 @@ export function ProfileModal({
             <div className="sm:col-span-2">
               <label className="flex items-center justify-between text-muted mb-1">
                 <span>{tx("بريد إشعارات التنبيهات 24/7", "24/7 Alerts Notification Email")}</span>
-                <span className="text-[10px] text-muted">{tx("اختياري — بديل لبريد الحساب", "Optional override")}</span>
+                <span className="text-xs text-muted">{tx("اختياري — بديل لبريد الحساب", "Optional override")}</span>
               </label>
               <input
                 type="email"
@@ -418,7 +418,7 @@ export function ProfileModal({
                   <div className="text-xs font-medium text-text">
                     {tx("إشعارات الدفع الفورية (Web Push)", "Instant Browser Web Push")}
                   </div>
-                  <div className="text-[10px] text-muted">
+                  <div className="text-xs text-muted">
                     {pushSubscribed
                       ? tx("مفعّل على هذا الجهاز", "Active on this browser")
                       : tx("استلم التنبيهات حتى عند إغلاق المنصة", "Receive alerts even when tabs are closed")}
@@ -429,7 +429,7 @@ export function ProfileModal({
                 type="button"
                 disabled={pushBusy}
                 onClick={handleToggleWebPush}
-                className={`px-3 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                className={`px-3 py-1 rounded-md border text-xs font-medium transition-colors ${
                   pushSubscribed
                     ? "border-down/40 bg-down/10 text-down hover:bg-down/20"
                     : "border-accent/50 bg-accent/15 text-accent hover:bg-accent/25"
@@ -512,7 +512,7 @@ export function ProfileModal({
               <div className="flex items-center gap-1.5 font-semibold text-text">
                 <KeyRound className="w-3.5 h-3.5 text-accent" />
                 <span>{tx("أكواد الدعوة", "Invite Codes")}</span>
-                <span className="text-[10px] text-muted">
+                <span className="text-xs text-muted">
                   ({tx("متاح", "Left")}: {profile.invite_quota ?? 0})
                 </span>
               </div>
@@ -533,7 +533,7 @@ export function ProfileModal({
                 {invites.map((inv) => (
                   <div
                     key={inv.code}
-                    className="flex items-center justify-between rounded border border-border bg-surface px-2.5 py-1.5 font-mono text-[11px]"
+                    className="flex items-center justify-between rounded border border-border bg-surface px-2.5 py-1.5 font-mono text-xs"
                   >
                     <span className="text-text">{inv.code}</span>
                     <div className="flex items-center gap-2">
@@ -556,7 +556,7 @@ export function ProfileModal({
                 ))}
               </div>
             ) : (
-              <div className="text-[11px] text-muted">
+              <div className="text-xs text-muted">
                 {tx("لم تقم بإنشاء أكواد دعوة بعد.", "No personal invite codes generated yet.")}
               </div>
             )}
@@ -564,7 +564,7 @@ export function ProfileModal({
         </form>
 
         <div className="px-5 py-3 border-t border-border bg-surface flex items-center justify-between">
-          <span className="text-[11px] text-muted">
+          <span className="text-xs text-muted">
             {tx(`المعرف: ${profile.id.slice(0, 8)}...`, `ID: ${profile.id.slice(0, 8)}...`)}
           </span>
           <button

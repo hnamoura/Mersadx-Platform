@@ -454,7 +454,7 @@ export const SymbolSearchModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setQuery(isCommandMode ? "" : "> ")}
-            className={`px-1.5 py-0.5 rounded border text-[10px] font-mono transition-colors ${
+            className={`min-w-7 min-h-7 px-2 py-0.5 rounded border text-xs font-mono transition-colors ${
               isCommandMode
                 ? "border-accent bg-accent text-white"
                 : "border-border bg-surface text-muted hover:text-text"
@@ -496,7 +496,7 @@ export const SymbolSearchModal: React.FC = () => {
                 }`}
               >
                 {locale === "ar" ? c.labelAr : c.labelEn}
-                {c.delayed && <span className="ms-1 text-[9px] text-amber-500">•</span>}
+                {c.delayed && <span className="ms-1 text-xs text-amber-500">•</span>}
               </button>
             );
           })}
@@ -505,8 +505,8 @@ export const SymbolSearchModal: React.FC = () => {
         <div ref={resultsContainerRef} className="max-h-[50vh] overflow-y-auto p-2 space-y-0.5">
           {filteredCommands.length > 0 && (
             <div className="mb-2 pb-2 border-b border-border/60 space-y-0.5">
-              <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-accent flex items-center gap-1">
-                <Terminal className="w-3 h-3" />
+              <div className="px-2 py-1 text-xs font-semibold text-accent flex items-center gap-1">
+                <Terminal className="w-3.5 h-3.5" />
                 <span>{tx("أوامر سريعة", "Quick Commands")}</span>
               </div>
               {filteredCommands.map((cmd, idx) => (
@@ -521,7 +521,7 @@ export const SymbolSearchModal: React.FC = () => {
                   }`}
                 >
                   <span>{locale === "ar" ? cmd.titleAr : cmd.titleEn}</span>
-                  <kbd className="px-1.5 py-0.5 rounded border border-border bg-surface-2 font-mono text-[10px] text-muted">
+                  <kbd className="px-1.5 py-0.5 rounded border border-border bg-surface-2 font-mono text-xs text-muted">
                     {cmd.hint}
                   </kbd>
                 </button>
@@ -535,7 +535,7 @@ export const SymbolSearchModal: React.FC = () => {
                 <div className="text-xs font-mono font-semibold text-text truncate">
                   {freeEntryCandidate.symbol}
                 </div>
-                <div className="text-[10px] text-muted">
+                <div className="text-xs text-muted">
                   {tx("إضافة أو فتح رمز مخصص", "Open or add custom symbol")} · {freeEntryCandidate.exchangeLabel}
                 </div>
               </div>
@@ -545,15 +545,15 @@ export const SymbolSearchModal: React.FC = () => {
                   onClick={() => {
                     addToWatchlist(freeEntryCandidate.symbol);
                   }}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface text-[11px] font-medium text-text hover:border-accent"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface text-xs font-medium text-text hover:border-accent"
                 >
-                  <Plus className="w-3 h-3" />
+                  <Plus className="w-3.5 h-3.5" />
                   <span>{tx("للمراقبة", "Watchlist")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => select(freeEntryCandidate.symbol)}
-                  className="px-2.5 py-1 rounded bg-accent text-white text-[11px] font-medium hover:opacity-90"
+                  className="px-2.5 py-1 rounded bg-accent text-white text-xs font-medium hover:opacity-90"
                 >
                   {tx("فتح الشارت", "Open Chart")}
                 </button>
@@ -606,14 +606,14 @@ export const SymbolSearchModal: React.FC = () => {
                           )}
                         </span>
                       )}
-                      <span className="text-[10px] text-muted">{sourceBadgeText(a)}</span>
+                      <span className="text-xs text-muted">{sourceBadgeText(a)}</span>
                     </span>
                   </button>
                   <button
                     onClick={() =>
                       inWatchlist ? removeFromWatchlist(a.symbol) : addToWatchlist(a.symbol)
                     }
-                    className={`ms-2 p-1 rounded hover:bg-surface ${
+                    className={`ms-2 min-w-7 min-h-7 rounded flex items-center justify-center hover:bg-surface ${
                       inWatchlist ? "text-amber-400" : "text-muted hover:text-text"
                     }`}
                     title={

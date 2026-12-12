@@ -1,13 +1,18 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter, usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { fetchMarketQuotes } from "@/lib/market-data";
+import { fetchMarketQuotes, fetchUnifiedKlines } from "@/lib/market-data";
+import {
+  computeScreenerTA,
+  type ScreenerRating,
+  type ScreenerTAResult,
+  type ScreenerTimeframe,
+} from "@/lib/screener-ta";
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import {
   ASSET_CLASSES,
@@ -22,9 +27,22 @@ import {
   type SectorKey,
 } from "@mersadx/shared";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
+import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
-import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
-import { ArrowRight, TrendingUp, TrendingDown, Bell, Search, Sun, Moon } from "lucide-react";
+import { useToast } from "@/lib/toast";
+import {
+  TrendingUp,
+  TrendingDown,
+  Bell,
+  Search,
+  Download,
+  RefreshCw,
+  Plus,
+  Check,
+  Activity,
+} from "lucide-react";
+
+const SCREENER_TIMEFRAMES: ScreenerTimeframe[] = ["15m", "1h", "4h", "1d"];
 
 const VOL_FILTERS = [
   { labelAr: "لا شيء", labelEn: "None", value: "0" },
@@ -37,19 +55,57 @@ const FILTER_OPTIONS = [
   { labelAr: "الكل", labelEn: "All", value: "all" },
   { labelAr: "الصاعدون", labelEn: "Gainers", value: "gainers" },
   { labelAr: "الهابطون", labelEn: "Losers", value: "losers" },
+  { labelAr: "تشبع بيعي (RSI < 30)", labelEn: "RSI < 30", value: "rsi-oversold" },
+  { labelAr: "تشبع شرائي (RSI > 70)", labelEn: "RSI > 70", value: "rsi-overbought" },
+  { labelAr: "تقاطع ذهبي", labelEn: "Golden Cross", value: "golden-cross" },
+  { labelAr: "تذبذب مرتفع (ATR%)", labelEn: "High Vol (ATR%)", value: "high-vol" },
   { labelAr: "سيولة عالية", labelEn: "High Liquidity", value: "high-liquidity" },
   { labelAr: "قريب من القمة", labelEn: "Near High", value: "near-high" },
   { labelAr: "قريب من القاع", labelEn: "Near Low", value: "near-low" },
 ];
 
-type SortKey = "change" | "volume" | "price" | "symbol";
+type SortKey = "change" | "volume" | "price" | "symbol" | "rsi" | "rating";
 
 const SORT_OPTIONS: { labelAr: string; labelEn: string; value: SortKey }[] = [
   { labelAr: "التغيير", labelEn: "Change", value: "change" },
+  { labelAr: "التقييم الفني", labelEn: "TA Rating", value: "rating" },
+  { labelAr: "مؤشر RSI", labelEn: "RSI(14)", value: "rsi" },
   { labelAr: "الحجم", labelEn: "Volume", value: "volume" },
   { labelAr: "السعر", labelEn: "Price", value: "price" },
   { labelAr: "الرمز", labelEn: "Symbol", value: "symbol" },
 ];
+
+const VALID_SORT_KEYS: SortKey[] = ["change", "volume", "price", "symbol", "rsi", "rating"];
+
+function formatRatingLabel(rating: ScreenerRating, tx: (ar: string, en: string) => string): string {
+  switch (rating) {
+    case "strong_buy":
+      return tx("شراء قوي", "Strong Buy");
+    case "buy":
+      return tx("شراء", "Buy");
+    case "sell":
+      return tx("بيع", "Sell");
+    case "strong_sell":
+      return tx("بيع قوي", "Strong Sell");
+    default:
+      return tx("محايد", "Neutral");
+  }
+}
+
+function ratingBadgeClass(rating: ScreenerRating): string {
+  switch (rating) {
+    case "strong_buy":
+      return "bg-emerald-500/20 text-emerald-400 border-emerald-500/40";
+    case "buy":
+      return "bg-up/15 text-up border-up/35";
+    case "sell":
+      return "bg-down/15 text-down border-down/35";
+    case "strong_sell":
+      return "bg-rose-500/20 text-rose-400 border-rose-500/40";
+    default:
+      return "bg-surface-2 text-muted border-border";
+  }
+}
 
 function parseInitialSort(): { sort: SortKey; order: "asc" | "desc" } {
   if (typeof window === "undefined") return { sort: "change", order: "desc" };
@@ -59,14 +115,12 @@ function parseInitialSort(): { sort: SortKey; order: "asc" | "desc" } {
   if (rawSort.includes("_")) {
     const [k, dir] = rawSort.split("_");
     return {
-      sort: (["change", "volume", "price", "symbol"].includes(k) ? k : "change") as SortKey,
+      sort: (VALID_SORT_KEYS.includes(k as SortKey) ? k : "change") as SortKey,
       order: dir === "asc" ? "asc" : "desc",
     };
   }
   return {
-    sort: (["change", "volume", "price", "symbol"].includes(rawSort)
-      ? rawSort
-      : "change") as SortKey,
+    sort: (VALID_SORT_KEYS.includes(rawSort as SortKey) ? rawSort : "change") as SortKey,
     order: rawOrder === "asc" ? "asc" : "desc",
   };
 }
@@ -80,11 +134,17 @@ export default function ScreenerPage() {
   const router = useRouter();
   const pathname = usePathname();
   const { tickers, isLoading } = useBinanceTickers();
-  const { setPrefillSymbol, setAlertsModalOpen, theme, setTheme } = useChartStore();
-  const { locale, setLocale, tx } = useLocale();
+  const { setPrefillSymbol, setAlertsModalOpen, watchlist, addToWatchlist } = useChartStore();
+  const { locale, tx } = useLocale();
+  const toast = useToast();
 
   const initialSort = React.useMemo(() => parseInitialSort(), []);
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
+  const [taTimeframe, setTaTimeframe] = React.useState<ScreenerTimeframe>("1h");
+  const [taMap, setTaMap] = React.useState<Record<string, ScreenerTAResult>>({});
+  const taCacheRef = React.useRef<Record<string, ScreenerTAResult>>({});
+  const [scanningTa, setScanningTa] = React.useState(false);
+  const [scanTrigger, setScanTrigger] = React.useState(0);
   const [minVolStr, setMinVolStr] = React.useState(() => readSearchParam("minVol", "0"));
   const [sort, setSort] = React.useState<SortKey>(initialSort.sort);
   const [order, setOrder] = React.useState<"asc" | "desc">(initialSort.order);
@@ -95,6 +155,11 @@ export default function ScreenerPage() {
   const [secsAgo, setSecsAgo] = React.useState(0);
   const [page, setPage] = React.useState(0);
   const PAGE_SIZE = 25;
+
+  const watchlistSymbols = React.useMemo(
+    () => new Set(watchlist.map((w) => w.symbol)),
+    [watchlist]
+  );
 
   React.useEffect(() => {
     setPage(0);
@@ -182,6 +247,25 @@ export default function ScreenerPage() {
       list = list.filter((t) => t.priceChangePercent > 0);
     } else if (filter === "losers") {
       list = list.filter((t) => t.priceChangePercent < 0);
+    } else if (filter === "rsi-oversold") {
+      list = list.filter((t) => {
+        const ta = taMap[`${t.symbol}:${taTimeframe}`];
+        return ta?.rsi14 !== null && ta?.rsi14 !== undefined && ta.rsi14 < 30;
+      });
+    } else if (filter === "rsi-overbought") {
+      list = list.filter((t) => {
+        const ta = taMap[`${t.symbol}:${taTimeframe}`];
+        return ta?.rsi14 !== null && ta?.rsi14 !== undefined && ta.rsi14 > 70;
+      });
+    } else if (filter === "golden-cross") {
+      list = list.filter((t) => Boolean(taMap[`${t.symbol}:${taTimeframe}`]?.goldenCross));
+    } else if (filter === "high-vol") {
+      list = list.filter((t) => {
+        const ta = taMap[`${t.symbol}:${taTimeframe}`];
+        if (ta?.atrPct !== null && ta?.atrPct !== undefined) return ta.atrPct >= 2.5;
+        const spanPct = t.lastPrice > 0 ? (((t.highPrice ?? 0) - (t.lowPrice ?? 0)) / t.lastPrice) * 100 : 0;
+        return spanPct >= 5;
+      });
     } else if (filter === "high-liquidity") {
       list = list.filter((t) => t.quoteVolume >= 50000000);
     } else if (filter === "near-high") {
@@ -201,7 +285,17 @@ export default function ScreenerPage() {
       if (sort === "symbol") {
         return a.symbol.localeCompare(b.symbol) * dir;
       }
-      const fieldMap: Record<Exclude<SortKey, "symbol">, keyof typeof a> = {
+      if (sort === "rsi") {
+        const ra = taMap[`${a.symbol}:${taTimeframe}`]?.rsi14 ?? (order === "desc" ? -999 : 999);
+        const rb = taMap[`${b.symbol}:${taTimeframe}`]?.rsi14 ?? (order === "desc" ? -999 : 999);
+        return (ra - rb) * dir;
+      }
+      if (sort === "rating") {
+        const sa = taMap[`${a.symbol}:${taTimeframe}`]?.score ?? (order === "desc" ? -999 : 999);
+        const sb = taMap[`${b.symbol}:${taTimeframe}`]?.score ?? (order === "desc" ? -999 : 999);
+        return (sa - sb) * dir;
+      }
+      const fieldMap: Record<"change" | "volume" | "price", keyof typeof a> = {
         change: "priceChangePercent",
         volume: "quoteVolume",
         price: "lastPrice",
@@ -212,34 +306,139 @@ export default function ScreenerPage() {
       return (va - vb) * dir;
     });
     return list;
-  }, [isCrypto, tickers, quotesQuery.data, minVol, sector, queryText, sort, order, filter]);
+  }, [isCrypto, tickers, quotesQuery.data, minVol, sector, queryText, sort, order, filter, taMap, taTimeframe]);
+
+  const baseCandidates = React.useMemo(() => {
+    const sourceRows = isCrypto
+      ? tickers
+      : (quotesQuery.data ?? []).map((q) => ({
+          symbol: q.symbol,
+          quoteVolume: q.volume,
+        }));
+    let list = sourceRows.filter((t) => (isCrypto ? t.quoteVolume >= minVol : true));
+    if (isCrypto && sector !== "all") {
+      list = list.filter((t) => SECTOR_SYMBOLS[sector].has(t.symbol.replace(/USDT$/, "")));
+    }
+    if (queryText.trim()) {
+      const q = queryText.trim().toLowerCase();
+      list = list.filter((t) => t.symbol.toLowerCase().includes(q));
+    }
+    return list;
+  }, [isCrypto, tickers, quotesQuery.data, minVol, sector, queryText]);
+
+  const visibleSymbolsKey = React.useMemo(() => {
+    const isTaFilter =
+      filter === "rsi-oversold" ||
+      filter === "rsi-overbought" ||
+      filter === "golden-cross" ||
+      filter === "high-vol";
+    const pool = isTaFilter
+      ? baseCandidates.slice(0, 30)
+      : data.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+    return pool.map((r) => r.symbol).join(",");
+  }, [filter, baseCandidates, data, page]);
+
+  React.useEffect(() => {
+    if (!visibleSymbolsKey) return;
+    const syms = visibleSymbolsKey.split(",").filter(Boolean);
+    const missing = syms.filter((sym) => !taCacheRef.current[`${sym}:${taTimeframe}`]);
+    if (missing.length === 0) return;
+
+    let active = true;
+    setScanningTa(true);
+
+    void (async () => {
+      const BATCH_SIZE = 5;
+      for (let i = 0; i < missing.length && active; i += BATCH_SIZE) {
+        const batch = missing.slice(i, i + BATCH_SIZE);
+        const batchEntries: Array<[string, ScreenerTAResult]> = [];
+        await Promise.all(
+          batch.map(async (sym) => {
+            try {
+              const { klines } = await fetchUnifiedKlines(sym, taTimeframe, 220);
+              if (klines && klines.length >= 20) {
+                const ta = computeScreenerTA(klines);
+                batchEntries.push([`${sym}:${taTimeframe}`, ta]);
+              }
+            } catch {
+              // ignore unavailable symbol history cleanly
+            }
+          })
+        );
+        if (!active) break;
+        if (batchEntries.length > 0) {
+          for (const [k, v] of batchEntries) {
+            taCacheRef.current[k] = v;
+          }
+          setTaMap((prev) => {
+            const next = { ...prev };
+            for (const [k, v] of batchEntries) next[k] = v;
+            return next;
+          });
+        }
+      }
+      if (active) setScanningTa(false);
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [visibleSymbolsKey, taTimeframe, scanTrigger]);
+
+  const exportCsv = React.useCallback(() => {
+    const headers = [
+      "Symbol",
+      "Price",
+      "Change%",
+      "Volume",
+      "RSI14",
+      "EMA_Trend",
+      "MACD",
+      "ATR%",
+      "Rating",
+    ];
+    const rows = data.map((t) => {
+      const ta = taMap[`${t.symbol}:${taTimeframe}`];
+      return [
+        t.symbol,
+        t.lastPrice,
+        t.priceChangePercent.toFixed(2),
+        Math.round(t.quoteVolume),
+        ta?.rsi14 !== null && ta?.rsi14 !== undefined ? ta.rsi14.toFixed(1) : "",
+        ta?.emaTrend ?? "",
+        ta?.macdCross ?? "",
+        ta?.atrPct !== null && ta?.atrPct !== undefined ? ta.atrPct.toFixed(2) : "",
+        ta?.rating ?? "",
+      ].join(",");
+    });
+    const csv = [headers.join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `mersadx-screener-${activeClass}-${taTimeframe}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [data, taMap, taTimeframe, activeClass]);
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip bg-bg/95 text-text">
+    <div className="flex h-dvh flex-col overflow-x-clip bg-bg text-text">
       <AlertsModal />
-      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <Link
-            href="/chart"
-            className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
-            aria-label={tx("رجوع", "Back")}
-            title={tx("العودة للرسم البياني", "Back to Chart")}
-          >
-            <ArrowRight className="w-4 h-4 rtl:rotate-0 ltr:rotate-180" />
-          </Link>
-          <div className="flex flex-col min-w-0">
-            <span className="font-bold text-text text-sm truncate">
-              {tx("منصة الفرص", "Screener")}
-            </span>
-            <span className="text-[11px] text-muted hidden sm:block truncate">
-              {tx(
-                `مباشر · حُدّث منذ ${secsAgo} ث`,
-                `Live · Updated ${secsAgo}s ago`
-              )}
-            </span>
-          </div>
+      <MarketingNav activePath="/screener" />
+      <div className="border-b border-border bg-surface px-4 py-2 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Activity className="w-4 h-4 text-accent shrink-0" />
+          <h1 className="font-bold text-text text-sm truncate">
+            {tx("الماسح الفني والفرص", "Technical Screener")}
+          </h1>
+          <span className="text-xs text-muted hidden sm:inline truncate">
+            {tx(
+              `مباشر · حُدّث منذ ${secsAgo} ث`,
+              `Live · Updated ${secsAgo}s ago`
+            )}
+          </span>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-muted absolute start-2.5 top-1/2 -translate-y-1/2" />
             <input
@@ -247,28 +446,52 @@ export default function ScreenerPage() {
               onChange={(e) => setQueryText(e.target.value)}
               placeholder={tx("بحث عن رمز…", "Filter symbol…")}
               aria-label={tx("بحث عن رمز", "Filter symbol")}
-              className="ps-8 pe-3 py-1 rounded border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent w-32 sm:w-52"
+              className="ps-8 pe-3 py-1 rounded border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent w-32 sm:w-48"
             />
           </div>
+          <div className="inline-flex items-center rounded border border-border bg-surface-2 p-0.5">
+            {SCREENER_TIMEFRAMES.map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                onClick={() => setTaTimeframe(tf)}
+                className={`px-2 py-0.5 rounded text-xs font-mono transition-colors ${
+                  taTimeframe === tf
+                    ? "bg-accent text-white font-semibold"
+                    : "text-muted hover:text-text"
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
           <button
-            onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="rounded border border-border bg-surface-2 p-1.5 text-muted hover:text-text transition-colors"
-            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            title={theme === "dark" ? tx("الوضع الفاتح", "Light mode") : tx("الوضع الداكن", "Dark mode")}
+            type="button"
+            onClick={() => {
+              const syms = visibleSymbolsKey.split(",").filter(Boolean);
+              for (const sym of syms) {
+                delete taCacheRef.current[`${sym}:${taTimeframe}`];
+              }
+              setScanTrigger((c) => c + 1);
+            }}
+            disabled={scanningTa}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-border bg-surface-2 text-xs text-accent hover:border-accent disabled:opacity-50"
           >
-            {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            <RefreshCw className={`w-3.5 h-3.5 ${scanningTa ? "animate-spin" : ""}`} />
+            <span>{scanningTa ? tx("جاري المسح…", "Scanning…") : tx("مسح فني", "Scan TA")}</span>
           </button>
           <button
-            onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
-            className="rounded border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-muted hover:text-text transition-colors"
-            aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
-            title={locale === "ar" ? "English" : "العربية"}
+            type="button"
+            onClick={exportCsv}
+            disabled={data.length === 0}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-border bg-surface-2 text-xs text-muted hover:text-text hover:border-accent disabled:opacity-40"
+            title={tx("تصدير CSV", "Export CSV")}
           >
-            {locale === "ar" ? "EN" : "AR"}
+            <Download className="w-3.5 h-3.5" />
+            <span>CSV</span>
           </button>
-          <AccountHeaderButton />
         </div>
-      </header>
+      </div>
 
       <div className="flex gap-1 px-3 py-2 overflow-x-auto no-scrollbar border-b border-border bg-surface shrink-0">
         {ASSET_CLASSES.map((c) => {
@@ -291,7 +514,7 @@ export default function ScreenerPage() {
               }`}
             >
               {locale === "ar" ? c.labelAr : c.labelEn}
-              {c.delayed && <span className="ms-1 text-[9px] text-amber-500">•</span>}
+              {c.delayed && <span className="ms-1 text-xs text-amber-500">•</span>}
             </button>
           );
         })}
@@ -343,7 +566,7 @@ export default function ScreenerPage() {
             </option>
           ))}
         </select>
-        <span className="text-[11px] font-mono text-muted ms-auto shrink-0">{data.length}</span>
+        <span className="text-xs font-mono text-muted ms-auto shrink-0">{data.length}</span>
       </div>
 
       {isCrypto && (
@@ -356,7 +579,7 @@ export default function ScreenerPage() {
                 setSector(opt.key);
                 syncUrl({ sector: opt.key });
               }}
-              className={`whitespace-nowrap px-2.5 py-0.5 rounded text-[11px] font-medium transition-colors ${
+              className={`whitespace-nowrap px-2.5 py-0.5 rounded text-xs font-medium transition-colors ${
                 sector === opt.key
                   ? "bg-accent text-white"
                   : "bg-surface border border-border text-muted hover:text-text"
@@ -369,7 +592,7 @@ export default function ScreenerPage() {
             <button
               type="button"
               onClick={clearAllFilters}
-              className="ms-auto whitespace-nowrap px-2 py-0.5 rounded border border-border bg-surface text-[11px] text-accent hover:bg-accent/10"
+              className="ms-auto whitespace-nowrap px-2 py-0.5 rounded border border-border bg-surface text-xs text-accent hover:bg-accent/10"
             >
               {tx("مسح الفلاتر", "Clear Filters")}
             </button>
@@ -382,7 +605,7 @@ export default function ScreenerPage() {
           <div className="space-y-4">
             {isCrypto && (
               <div>
-                <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+                <h3 className="text-xs font-semibold text-muted mb-2">
                   {tx("الحد الأدنى للحجم", "Min Volume")}
                 </h3>
                 <div className="space-y-1">
@@ -410,7 +633,7 @@ export default function ScreenerPage() {
             )}
 
             <div>
-              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+              <h3 className="text-xs font-semibold text-muted mb-2">
                 {tx("التصفية", "Filter")}
               </h3>
               <div className="space-y-1">
@@ -437,7 +660,7 @@ export default function ScreenerPage() {
             </div>
 
             <div>
-              <h3 className="text-xs font-semibold text-muted uppercase tracking-wider mb-2">
+              <h3 className="text-xs font-semibold text-muted mb-2">
                 {tx("الترتيب", "Sort")}
               </h3>
               <div className="space-y-1">
@@ -478,7 +701,7 @@ export default function ScreenerPage() {
               <button
                 type="button"
                 onClick={clearAllFilters}
-                className="w-full py-1 px-2 rounded border border-border bg-surface-2 text-[11px] text-accent hover:bg-accent/10"
+                className="w-full py-1 px-2 rounded border border-border bg-surface-2 text-xs text-accent hover:bg-accent/10"
               >
                 {tx("مسح الفلاتر", "Clear Filters")}
               </button>
@@ -509,6 +732,27 @@ export default function ScreenerPage() {
                   >
                     {tx("التغيير", "Change")}{sort === "change" ? (order === "asc" ? " ▲" : " ▼") : ""}
                   </th>
+                  <th
+                    className="p-2 font-normal text-end cursor-pointer hover:text-text hidden sm:table-cell"
+                    onClick={() => toggleSort("rsi")}
+                  >
+                    {tx("RSI(14)", "RSI(14)")}{sort === "rsi" ? (order === "asc" ? " ▲" : " ▼") : ""}
+                  </th>
+                  <th className="p-2 font-normal text-center hidden lg:table-cell">
+                    {tx("اتجاه EMA", "EMA 20/50/200")}
+                  </th>
+                  <th className="p-2 font-normal text-center hidden xl:table-cell">
+                    MACD
+                  </th>
+                  <th
+                    className="p-2 font-normal text-center cursor-pointer hover:text-text hidden md:table-cell"
+                    onClick={() => toggleSort("rating")}
+                  >
+                    {tx("التقييم", "Rating")}{sort === "rating" ? (order === "asc" ? " ▲" : " ▼") : ""}
+                  </th>
+                  <th className="p-2 font-normal text-end hidden xl:table-cell">
+                    ATR%
+                  </th>
                   <th className="p-2 font-normal text-center hidden md:table-cell">
                     {tx("مدى اليوم", "Day Range")}
                   </th>
@@ -538,6 +782,8 @@ export default function ScreenerPage() {
                   const secKey = isCrypto ? getCryptoSector(t.symbol) : null;
                   const secOpt = secKey ? SECTOR_OPTIONS.find((o) => o.key === secKey) : null;
                   const displayName = getAssetDisplayName(t.symbol, locale);
+                  const ta = taMap[`${t.symbol}:${taTimeframe}`];
+                  const inWl = watchlistSymbols.has(t.symbol);
                   return (
                     <tr key={t.symbol} className="hover:bg-surface-2/50 transition-colors">
                       <td className="p-2 text-text">
@@ -547,7 +793,7 @@ export default function ScreenerPage() {
                             <span className="font-mono font-semibold text-xs sm:text-sm truncate">
                               {t.symbol}
                             </span>
-                            <span className="text-[11px] text-muted truncate max-w-[140px]">
+                            <span className="text-xs text-muted truncate max-w-[140px]">
                               {displayName}
                             </span>
                           </div>
@@ -561,6 +807,79 @@ export default function ScreenerPage() {
                         className={`p-2 font-mono text-end ${up ? "text-up" : "text-down"}`}
                       >
                         {formatSignedPercent(t.priceChangePercent)}
+                      </td>
+                      <td
+                        dir="ltr"
+                        className={`p-2 font-mono text-end text-xs hidden sm:table-cell ${
+                          ta?.rsi14 !== null && ta?.rsi14 !== undefined
+                            ? ta.rsi14 <= 30
+                              ? "text-up font-semibold"
+                              : ta.rsi14 >= 70
+                                ? "text-down font-semibold"
+                                : "text-text"
+                            : "text-muted"
+                        }`}
+                      >
+                        {ta?.rsi14 !== null && ta?.rsi14 !== undefined ? ta.rsi14.toFixed(1) : "--"}
+                      </td>
+                      <td className="p-2 text-center hidden lg:table-cell">
+                        {ta ? (
+                          <span
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium border ${
+                              ta.emaTrend === "bullish"
+                                ? "bg-up/15 text-up border-up/30"
+                                : ta.emaTrend === "bearish"
+                                  ? "bg-down/15 text-down border-down/30"
+                                  : "bg-surface-2 text-muted border-border"
+                            }`}
+                          >
+                            {ta.emaTrend === "bullish"
+                              ? tx("صاعد", "Bull")
+                              : ta.emaTrend === "bearish"
+                                ? tx("هابط", "Bear")
+                                : tx("متداخل", "Mixed")}
+                            {ta.goldenCross && (
+                              <span title={tx("تقاطع ذهبي", "Golden Cross")}>★</span>
+                            )}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted">--</span>
+                        )}
+                      </td>
+                      <td className="p-2 text-center hidden xl:table-cell text-xs font-mono">
+                        {ta ? (
+                          <span
+                            className={
+                              ta.macdCross === "bull"
+                                ? "text-up font-semibold"
+                                : ta.macdCross === "bear"
+                                  ? "text-down font-semibold"
+                                  : "text-muted"
+                            }
+                          >
+                            {ta.macdCross === "bull"
+                              ? tx("إيجابي", "Bull")
+                              : ta.macdCross === "bear"
+                                ? tx("سلبي", "Bear")
+                                : "—"}
+                          </span>
+                        ) : (
+                          <span className="text-muted">--</span>
+                        )}
+                      </td>
+                      <td className="p-2 text-center hidden md:table-cell">
+                        {ta ? (
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded border text-xs font-semibold ${ratingBadgeClass(ta.rating)}`}
+                          >
+                            {formatRatingLabel(ta.rating, tx)}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-muted">--</span>
+                        )}
+                      </td>
+                      <td dir="ltr" className="p-2 font-mono text-end text-xs text-muted hidden xl:table-cell">
+                        {ta?.atrPct !== null && ta?.atrPct !== undefined ? `${ta.atrPct.toFixed(2)}%` : "--"}
                       </td>
                       <td className="p-2 hidden md:table-cell">
                         <div className="w-24 mx-auto">
@@ -577,7 +896,7 @@ export default function ScreenerPage() {
                       </td>
                       <td className="p-2 text-xs text-muted hidden lg:table-cell">
                         {secOpt ? (
-                          <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border text-[10px]">
+                          <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border text-xs">
                             {locale === "ar" ? secOpt.ar : secOpt.en}
                           </span>
                         ) : (
@@ -591,6 +910,27 @@ export default function ScreenerPage() {
                             onClick={() => router.push(`/market/${encodeURIComponent(t.symbol)}`)}
                           >
                             {tx("عرض", "View")}
+                          </button>
+                          <button
+                            type="button"
+                            className={`w-8 py-1 rounded border text-xs flex items-center justify-center transition-colors ${
+                              inWl
+                                ? "border-up/40 bg-up/15 text-up"
+                                : "border-border bg-surface text-muted hover:bg-accent hover:text-white"
+                            }`}
+                            onClick={() => {
+                              if (!inWl) {
+                                addToWatchlist(t.symbol);
+                                toast.add({
+                                  title: tx(`تمت إضافة ${t.symbol} للمراقبة`, `Added ${t.symbol} to Watchlist`),
+                                  type: "success",
+                                });
+                              }
+                            }}
+                            title={inWl ? tx("في المراقبة", "In Watchlist") : tx("إضافة للمراقبة", "+ Watchlist")}
+                            aria-label={inWl ? tx("في المراقبة", "In Watchlist") : tx("إضافة للمراقبة", "+ Watchlist")}
+                          >
+                            {inWl ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
                           </button>
                           <button
                             className="w-8 py-1 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white flex items-center justify-center transition-colors"
@@ -614,15 +954,20 @@ export default function ScreenerPage() {
                       <td className="p-2"><div className="h-4 w-24 rounded mx-skeleton" /></td>
                       <td className="p-2"><div className="h-4 w-16 rounded mx-skeleton ms-auto" /></td>
                       <td className="p-2"><div className="h-4 w-14 rounded mx-skeleton ms-auto" /></td>
+                      <td className="p-2 hidden sm:table-cell"><div className="h-4 w-10 rounded mx-skeleton ms-auto" /></td>
+                      <td className="p-2 hidden lg:table-cell"><div className="h-4 w-14 rounded mx-skeleton mx-auto" /></td>
+                      <td className="p-2 hidden xl:table-cell"><div className="h-4 w-12 rounded mx-skeleton mx-auto" /></td>
+                      <td className="p-2 hidden md:table-cell"><div className="h-4 w-16 rounded mx-skeleton mx-auto" /></td>
+                      <td className="p-2 hidden xl:table-cell"><div className="h-4 w-10 rounded mx-skeleton ms-auto" /></td>
                       <td className="p-2 hidden md:table-cell"><div className="h-3 w-20 rounded mx-skeleton mx-auto" /></td>
                       <td className="p-2 hidden sm:table-cell"><div className="h-4 w-16 rounded mx-skeleton ms-auto" /></td>
                       <td className="p-2 hidden lg:table-cell"><div className="h-4 w-14 rounded mx-skeleton" /></td>
-                      <td className="p-2"><div className="h-6 w-14 rounded mx-skeleton" /></td>
+                      <td className="p-2"><div className="h-6 w-20 rounded mx-skeleton" /></td>
                     </tr>
                   ))}
                 {data.length === 0 && !(isCrypto ? isLoading : quotesQuery.isLoading) && (
                   <tr>
-                    <td colSpan={7} className="py-8 text-center text-xs text-muted">
+                    <td colSpan={12} className="py-8 text-center text-xs text-muted">
                       {!isCrypto && quotesQuery.isError
                         ? tx("تعذر تحميل الأسعار المتأخرة من الخادم.", "Failed to load delayed market quotes.")
                         : tx("لا توجد نتائج", "No results")}
@@ -632,11 +977,11 @@ export default function ScreenerPage() {
               </tbody>
             </table>
           </div>
-          <div className="px-3 py-2 text-[11px] text-muted border-t border-border flex flex-wrap items-center justify-between gap-2">
+          <div className="px-3 py-2 text-xs text-muted border-t border-border flex flex-wrap items-center justify-between gap-2">
             <span>
               {isCrypto
                 ? tx("بيانات مباشرة من Binance Vision لأزواج USDT · للأغراض التعليمية فقط.", "Live Binance Vision USDT spot data · For information & learning only.")
-                : tx("بيانات الأسواق العالمية عبر Yahoo Finance (متأخرة) · للأغراض التعليمية فقط.", "Global market quotes from Yahoo Finance (delayed) · For information & learning only.")}
+                : tx("بيانات الأسواق العالمية من Yahoo Finance (متأخرة) · للأغراض التعليمية فقط.", "Global market quotes from Yahoo Finance (delayed) · For information & learning only.")}
             </span>
             <div className="flex items-center gap-2">
               {data.length > PAGE_SIZE && (

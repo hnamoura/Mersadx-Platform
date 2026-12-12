@@ -1,4 +1,5 @@
 import type { AICardinalCheck, AIElliottCount, AIWavePoint } from "./types";
+import { formatAIPricePlain } from "./format";
 
 export interface SimpleBar {
   timestamp: number;
@@ -194,7 +195,8 @@ function fmtPct(ratio: number): string {
 /** Validate the 3 non-negotiable Elliott Wave cardinal rules on an impulse sequence [W0..Wn]. */
 export function validateImpulseRules(
   pts: ZigZagPivot[],
-  direction: "bullish" | "bearish"
+  direction: "bullish" | "bearish",
+  symbol?: string
 ): { valid: boolean; checks: AICardinalCheck[]; score: number; guidelines: string[] } {
   if (pts.length < 4) {
     return { valid: false, checks: [], score: 0, guidelines: [] };
@@ -252,7 +254,7 @@ export function validateImpulseRules(
       labelEn: "W4 does not overlap W1 territory",
       labelAr: "الموجة 4 لا تتداخل مع نطاق الموجة 1",
       passed: r4NoOverlap,
-      detail: w4 ? `${w4.price.toFixed(2)} vs W1 ${w1.price.toFixed(2)}` : "Pending W4",
+      detail: w4 ? `${formatAIPricePlain(w4.price, symbol)} vs W1 ${formatAIPricePlain(w1.price, symbol)}` : "Pending W4",
     },
   ];
 
@@ -299,9 +301,10 @@ function scoreImpulseCandidate(
   degree: "Primary" | "Intermediate" | "Minor",
   stepMs: number,
   rsiSeries: number[],
-  bars: SimpleBar[]
+  bars: SimpleBar[],
+  symbol?: string
 ): AIElliottCount | null {
-  const res = validateImpulseRules(pts, direction);
+  const res = validateImpulseRules(pts, direction, symbol);
   if (!res.valid) return null;
 
   const bull = direction === "bullish";
@@ -447,11 +450,11 @@ function scoreImpulseCandidate(
 
   const actionBull = actionableBias === "bullish";
   const summaryEn = isCompleted5
-    ? `${degree} ${direction} 5-wave impulse completed at ${pts[5].price.toFixed(2)}; expecting ${actionableBias} ABC leg toward ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)} (invalidation ${invalidationPrice.toFixed(2)}).`
-    : `${degree} ${direction} impulse in ${activeWave}. Invalidation at ${invalidationPrice.toFixed(2)}; target ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)}.`;
+    ? `${degree} ${direction} 5-wave impulse completed at ${formatAIPricePlain(pts[5].price, symbol)}; expecting ${actionableBias} ABC leg toward ${formatAIPricePlain(targetLow, symbol)}–${formatAIPricePlain(targetHigh, symbol)} (invalidation ${formatAIPricePlain(invalidationPrice, symbol)}).`
+    : `${degree} ${direction} impulse in ${activeWave}. Invalidation at ${formatAIPricePlain(invalidationPrice, symbol)}; target ${formatAIPricePlain(targetLow, symbol)}–${formatAIPricePlain(targetHigh, symbol)}.`;
   const summaryAr = isCompleted5
-    ? `اكتملت موجة دافعة (${degree}) ${bull ? "صاعدة" : "هابطة"} من 5 موجات عند ${pts[5].price.toFixed(2)}؛ المتوقع تصحيح ABC ${actionBull ? "صاعد" : "هابط"} نحو ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)} (الإلغاء ${invalidationPrice.toFixed(2)}).`
-    : `نموذج موجي دافع (${degree}) في اتجاه ${bull ? "صاعد" : "هابط"} (${activeWave}). الإلغاء عند ${invalidationPrice.toFixed(2)} والهدف ${targetLow.toFixed(2)}–${targetHigh.toFixed(2)}.`;
+    ? `اكتملت موجة دافعة (${degree}) ${bull ? "صاعدة" : "هابطة"} من 5 موجات عند ${formatAIPricePlain(pts[5].price, symbol)}؛ المتوقع تصحيح ABC ${actionBull ? "صاعد" : "هابط"} نحو ${formatAIPricePlain(targetLow, symbol)}–${formatAIPricePlain(targetHigh, symbol)} (الإلغاء ${formatAIPricePlain(invalidationPrice, symbol)}).`
+    : `نموذج موجي دافع (${degree}) في اتجاه ${bull ? "صاعد" : "هابط"} (${activeWave}). الإلغاء عند ${formatAIPricePlain(invalidationPrice, symbol)} والهدف ${formatAIPricePlain(targetLow, symbol)}–${formatAIPricePlain(targetHigh, symbol)}.`;
 
   return {
     id: `ew-imp-${degree}-${lastPt.barIndex}-${direction}`,
@@ -476,7 +479,8 @@ function detectABCWave(
   pivots: ZigZagPivot[],
   degree: "Primary" | "Intermediate" | "Minor",
   stepMs: number,
-  bars: SimpleBar[]
+  bars: SimpleBar[],
+  symbol?: string
 ): AIElliottCount | null {
   if (pivots.length < 4) return null;
   const pts = pivots.slice(-4); // [0, A, B, C]
@@ -555,15 +559,15 @@ function detectABCWave(
         ? `Expanded/Regular Flat: Wave B retraced ${fmtPct(retraceB)} of Wave A`
         : `Sharp Zigzag correction: Wave B retraced ${fmtPct(retraceB)} of Wave A`,
     ],
-    summaryEn: `${degree} ${direction} ${isFlat ? "Flat" : "Zigzag"} (0-A-B-C) corrective wave. Invalidation ${invalidationPrice.toFixed(2)}.`,
-    summaryAr: `موجة تصحيحية (${isFlat ? "مسطحة" : "زجزاج"} 0-A-B-C) باتجاه ${bullCorr ? "صاعد" : "هابط"}. الإلغاء ${invalidationPrice.toFixed(2)}.`,
+    summaryEn: `${degree} ${direction} ${isFlat ? "Flat" : "Zigzag"} (0-A-B-C) corrective wave. Invalidation ${formatAIPricePlain(invalidationPrice, symbol)}.`,
+    summaryAr: `موجة تصحيحية (${isFlat ? "مسطحة" : "زجزاج"} 0-A-B-C) باتجاه ${bullCorr ? "صاعد" : "هابط"}. الإلغاء ${formatAIPricePlain(invalidationPrice, symbol)}.`,
   };
 }
 
 /**
  * Multi-degree zero-cost Elliott Wave detector returning ranked Primary + Alternate counts.
  */
-export function detectElliottWaves(bars: SimpleBar[]): {
+export function detectElliottWaves(bars: SimpleBar[], symbol?: string): {
   primary: AIElliottCount | null;
   alternate: AIElliottCount | null;
 } {
@@ -586,7 +590,7 @@ export function detectElliottWaves(bars: SimpleBar[]): {
         const slice = pivots.slice(start, start + 6);
         if (slice.length === 6) {
           const dir: "bullish" | "bearish" = slice[1].price > slice[0].price ? "bullish" : "bearish";
-          const cand = scoreImpulseCandidate(slice, dir, degree, stepMs, rsiSeries, bars);
+          const cand = scoreImpulseCandidate(slice, dir, degree, stepMs, rsiSeries, bars, symbol);
           if (cand) candidates.push(cand);
         }
       }
@@ -594,16 +598,16 @@ export function detectElliottWaves(bars: SimpleBar[]): {
     if (pivots.length >= 5) {
       const slice5 = pivots.slice(-5);
       const dir: "bullish" | "bearish" = slice5[1].price > slice5[0].price ? "bullish" : "bearish";
-      const cand5 = scoreImpulseCandidate(slice5, dir, degree, stepMs, rsiSeries, bars);
+      const cand5 = scoreImpulseCandidate(slice5, dir, degree, stepMs, rsiSeries, bars, symbol);
       if (cand5) candidates.push(cand5);
     }
     if (pivots.length >= 4) {
       const slice4 = pivots.slice(-4);
       const dir: "bullish" | "bearish" = slice4[1].price > slice4[0].price ? "bullish" : "bearish";
-      const cand4 = scoreImpulseCandidate(slice4, dir, degree, stepMs, rsiSeries, bars);
+      const cand4 = scoreImpulseCandidate(slice4, dir, degree, stepMs, rsiSeries, bars, symbol);
       if (cand4) candidates.push(cand4);
     }
-    const abc = detectABCWave(pivots, degree, stepMs, bars);
+    const abc = detectABCWave(pivots, degree, stepMs, bars, symbol);
     if (abc) candidates.push(abc);
   }
 

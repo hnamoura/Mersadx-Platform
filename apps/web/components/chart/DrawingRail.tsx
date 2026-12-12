@@ -52,8 +52,8 @@ export const DrawingRail: React.FC = () => {
     toggleFavoriteDrawingTool,
     favoritesBarOpen,
     setFavoritesBarOpen,
-    magnetEnabled,
-    setMagnetEnabled,
+    magnetMode,
+    cycleMagnetMode,
     clearDrawings,
     stayInDrawingMode,
     setStayInDrawingMode,
@@ -292,7 +292,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         >
           <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
             <span className="font-semibold text-amber-400">{tx("أدوات مرصاد التفاعلية", "Mersad Tools")}</span>
-            <span className="text-[11px] font-mono text-muted">{toolScripts.length + MERSAD_TOOL_PRESETS.length}</span>
+            <span className="text-xs font-mono text-muted">{toolScripts.length + MERSAD_TOOL_PRESETS.length}</span>
           </div>
           <div className="max-h-72 overflow-y-auto space-y-1">
             {toolScripts.map((scr) => {
@@ -324,7 +324,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                   }`}
                 >
                   <span className="font-medium truncate">{scr.title}</span>
-                  <span className="text-[10px] font-mono text-muted shrink-0 ms-2">
+                  <span className="text-xs font-mono text-muted shrink-0 ms-2">
                     {ptCount === 0
                       ? tx("تلقائي", "Auto")
                       : isActive
@@ -334,7 +334,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                 </button>
               );
             })}
-            <div className="px-2 pt-1 text-[10px] font-semibold uppercase text-muted">
+            <div className="px-2 pt-1 text-xs font-semibold uppercase text-muted">
               {tx("قوالب جاهزة", "Quick Presets")}
             </div>
             {MERSAD_TOOL_PRESETS.map((preset) => (
@@ -376,7 +376,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                 className="w-full flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-surface-2 text-text text-start transition-colors"
               >
                 <span className="font-medium truncate">{preset.title}</span>
-                <span className="text-[10px] font-mono text-accent shrink-0 ms-2">+ {tx("تفعيل", "Use")}</span>
+                <span className="text-xs font-mono text-accent shrink-0 ms-2">+ {tx("تفعيل", "Use")}</span>
               </button>
             ))}
           </div>
@@ -393,7 +393,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         >
           <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
             <span className="font-semibold text-text">{tx(openCat.ar, openCat.en)}</span>
-            <span className="text-[11px] font-mono text-muted">
+            <span className="text-xs font-mono text-muted">
               {openCat.tools.length} {tx("أداة", "tools")}
             </span>
           </div>
@@ -419,7 +419,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                   >
                     <span className="font-medium">{tx(item.ar, item.en)}</span>
                     {item.shortcut && (
-                      <kbd className="text-[9px] font-mono text-muted border border-border px-1 rounded">
+                      <kbd className="text-xs font-mono text-muted border border-border px-1 rounded">
                         {item.shortcut}
                       </kbd>
                     )}
@@ -462,16 +462,29 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
 
         <button
           type="button"
-          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
-            magnetEnabled
-              ? "border-accent bg-accent/15 text-accent"
-              : "border-border bg-surface-2 text-muted hover:text-text"
+          className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+            magnetMode === "strong"
+              ? "border-accent bg-accent text-white"
+              : magnetMode === "weak"
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
           }`}
-          title={tx("مغناطيس الالتقاط بالشموع", "Candle OHLC Magnet")}
+          title={
+            magnetMode === "strong"
+              ? tx("مغناطيس قوي (التقاط دائم OHLC)", "Strong Magnet (Always OHLC)")
+              : magnetMode === "weak"
+                ? tx("مغناطيس خفيف (قرب الشموع)", "Weak Magnet (Proximity)")
+                : tx("مغناطيس متوقف", "Magnet Off")
+          }
           aria-label={tx("مغناطيس", "Magnet")}
-          onClick={() => setMagnetEnabled(!magnetEnabled)}
+          onClick={cycleMagnetMode}
         >
           <Magnet className="w-4 h-4" />
+          {magnetMode !== "off" && (
+            <span className="absolute -bottom-0.5 -end-0.5 text-xs leading-none font-mono font-bold px-0.5 rounded bg-bg text-accent">
+              {magnetMode === "strong" ? "S" : "W"}
+            </span>
+          )}
         </button>
 
         <button

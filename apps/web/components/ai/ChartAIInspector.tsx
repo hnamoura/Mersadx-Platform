@@ -15,12 +15,20 @@ import {
   Waves,
   ChevronDown,
   ChevronUp,
+  GripVertical,
+  Layers,
+  ShieldAlert,
 } from "lucide-react";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
+import { getApiBaseUrl } from "@/lib/api";
+import { getSupabaseClient } from "@/lib/supabase";
+import { fetchUnifiedKlines } from "@/lib/market-data";
+import { formatAIPrice, roundAIPrice } from "@/lib/ai/format";
 import {
   answerLocalQuestion,
+  computeMtfConfluence,
   type SimpleBar,
 } from "@/lib/ai/structural-engine";
 import type {
@@ -29,6 +37,7 @@ import type {
   AISchool,
   AITradeSetup,
   AIZone,
+  MtfTimeframeSignal,
 } from "@/lib/ai/types";
 import { ElliottWaveCard } from "./ElliottWaveCard";
 import { TradeSetupCard } from "./TradeSetupCard";
@@ -53,8 +62,11 @@ const LAYER_META: Array<{ key: keyof AILayerVisibility; en: string; ar: string }
 
 interface ChartAIInspectorProps {
   bars?: SimpleBar[];
-  onRunLocalScan?: (schoolOverride?: AISchool) => void;
+  onRunLocalScan?: (schoolOverride?: AISchool, limitOverride?: 30 | 60 | 120 | 200) => void;
   onEnhanceCloud?: () => void;
+  aiBarsLimit?: 30 | 60 | 120 | 200;
+  onChangeBarsLimit?: (limit: 30 | 60 | 120 | 200) => void;
+  mtfSignals?: MtfTimeframeSignal[];
   embedded?: boolean;
   docked?: boolean;
 }
@@ -63,6 +75,9 @@ export function ChartAIInspector({
   bars = [],
   onRunLocalScan,
   onEnhanceCloud,
+  aiBarsLimit,
+  onChangeBarsLimit,
+  mtfSignals: externalMtfSignals,
   embedded = false,
   docked = false,
 }: ChartAIInspectorProps) {
@@ -101,6 +116,37 @@ export function ChartAIInspector({
   const [collapsed, setCollapsed] = React.useState(false);
   const [qaInput, setQaInput] = React.useState("");
   const [qaReply, setQaReply] = React.useState<string | null>(null);
+  const [qaLoading, setQaLoading] = React.useState(false);
+  const [localMtf, setLocalMtf] = React.useState<MtfTimeframeSignal[]>([]);
+  const [mtfLoading, setMtfLoading] = React.useState(false);
+  const [dockWidth, setDockWidth] = React.useState<number>(() => {
+    if (typeof window === "undefined") return 368;
+    const saved = Number(window.localStorage.getItem("mersadx:ai-inspector-width"));
+    return Number.isFinite(saved) && saved >= 320 && saved <= 440 ? saved : 368;
+  });
+
+  React.useEffect(() => {
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("mersadx:ai-inspector-width", String(dockWidth));
+    }
+  }, [dockWidth]);
+
+  const startResize = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = dockWidth;
+    const isRtl = typeof document !== "undefined" && document.documentElement.dir === "rtl";
+    const onMove = (ev: MouseEvent) => {
+      const dx = isRtl ? ev.clientX - startX : startX - ev.clientX;
+      setDockWidth(Math.max(320, Math.min(440, startW + dx)));
+    };
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   const activeSchool = aiAnalysis?.school ?? aiSchool;
   const targetSymbol = aiAnalysis?.symbol || symbol;
@@ -136,7 +182,7 @@ export function ChartAIInspector({
   };
   const biasColor = biasColors[aiBias] ?? "#f59e0b";
   const summary = locale === "ar" ? aiSummaryAr || aiSummaryEn : aiSummaryEn || aiSummaryAr;
-  const fmt = (p: number) => (p >= 100 ? p.toFixed(2) : p.toFixed(4));
+  const fmt = (p: number) => formatAIPrice(p, targetSymbol);
 
   const focusTimestamp = (ts: number) => {
     chartActionsRef.current?.scrollToTimestamp?.(ts);
@@ -217,6 +263,7 @@ export function ChartAIInspector({
     const riskUsd = Math.max(50, (paperAccount?.balance ?? 100000) * 0.01);
     const slDist = Math.max(1e-6, Math.abs(setup.entry - setup.stopLoss));
     const qty = Number(Math.max(0.001, riskUsd / slDist).toFixed(4));
+    const invNote = aiAnalysis?.invalidationPrice ? ` | Inv ${fmt(aiAnalysis.invalidationPrice)}` : "";
     placePaperOrder({
       symbol: targetSymbol,
       side: setup.direction === "long" ? "buy" : "sell",
@@ -225,7 +272,8 @@ export function ChartAIInspector({
       marketPrice: livePrice > 0 ? livePrice : setup.entry,
       sl: setup.stopLoss,
       tp: setup.tp1,
-      note: `AI ${activeSchool.toUpperCase()} 1:${setup.riskReward}`,
+      setupTag: `AI ${activeSchool.toUpperCase()}`,
+      note: `[AI ${activeSchool.toUpperCase()}] ${setup.direction.toUpperCase()} R:R 1:${setup.riskReward}${invNote}`,
     });
     setPaperTerminalOpen(true);
     addToast({
@@ -247,7 +295,7 @@ export function ChartAIInspector({
     addAlert({
       symbol: targetSymbol,
       condition: cond,
-      value: Number(price.toFixed(price >= 100 ? 2 : 4)),
+      value: roundAIPrice(price, targetSymbol),
       active: true,
       customMessage: label,
       timeframe: targetTimeframe,
@@ -260,11 +308,101 @@ export function ChartAIInspector({
     });
   };
 
-  const askQuestion = (q: string) => {
-    if (!q.trim()) return;
-    const ans = answerLocalQuestion(q, aiAnalysis, bars, locale);
-    setQaReply(ans);
+  const handleAlertBundle = (setup: AITradeSetup) => {
+    const entryDir = livePrice && setup.entry < livePrice ? "below" : "above";
+    const slDir = setup.direction === "long" ? "below" : "above";
+    const tpDir = setup.direction === "long" ? "above" : "below";
+    const levels: Array<{ price: number; label: string; dir: "above" | "below" }> = [
+      { price: setup.entry, label: tx("نقطة الدخول", "Entry"), dir: entryDir },
+      { price: setup.stopLoss, label: tx("وقف الخسارة", "Stop Loss"), dir: slDir },
+      { price: setup.tp1, label: "TP1", dir: tpDir },
+    ];
+    for (const lvl of levels) {
+      addAlert({
+        symbol: targetSymbol,
+        condition: lvl.dir === "above" ? "priceAbove" : "priceBelow",
+        value: roundAIPrice(lvl.price, targetSymbol),
+        active: true,
+        customMessage: lvl.label,
+        timeframe: targetTimeframe,
+      });
+    }
+    addToast({
+      title: tx("تم إنشاء حزمة التنبيهات (3 مستويات)", "Alert Bundle Armed (Entry / SL / TP1)"),
+      description: `${targetSymbol} @ ${fmt(setup.entry)} / ${fmt(setup.stopLoss)} / ${fmt(setup.tp1)}`,
+      type: "success",
+      duration: 3000,
+    });
+  };
+
+  const runMtfScan = async () => {
+    if (mtfLoading) return;
+    setMtfLoading(true);
+    try {
+      const results = await computeMtfConfluence(targetSymbol, async (sym, tf, lim) => {
+        const { klines } = await fetchUnifiedKlines(sym, tf, lim);
+        return klines.map((k) => ({
+          timestamp: k.openTime,
+          open: k.open,
+          high: k.high,
+          low: k.low,
+          close: k.close,
+          volume: k.volume,
+        }));
+      });
+      setLocalMtf(results);
+    } catch {
+      // ignore
+    } finally {
+      setMtfLoading(false);
+    }
+  };
+
+  const activeMtf = localMtf.length > 0 ? localMtf : (externalMtfSignals ?? []);
+
+  const askQuestion = async (q: string) => {
+    const clean = q.trim();
+    if (!clean) return;
+    const localAns = answerLocalQuestion(clean, aiAnalysis, bars, locale);
+    setQaReply(localAns);
     setQaInput("");
+
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
+      if (!token) return;
+      setQaLoading(true);
+      const sourceBars = (bars.length > 0 ? bars : snapBars ?? []).slice(-60);
+      const resp = await fetch(`${getApiBaseUrl()}/api/v1/ai/copilot`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          symbol: targetSymbol,
+          timeframe: targetTimeframe,
+          school: activeSchool,
+          locale,
+          question: clean,
+          candles: sourceBars,
+          structural_context: aiAnalysis ?? undefined,
+        }),
+      });
+      if (resp.ok) {
+        const json = await resp.json();
+        const cloudText = locale === "ar" ? json.answer_ar || json.answer_en : json.answer_en || json.answer_ar;
+        if (typeof cloudText === "string" && cloudText.trim()) {
+          setQaReply(cloudText.trim());
+        }
+      }
+    } catch {
+      // Keep instant local fallback
+    } finally {
+      setQaLoading(false);
+    }
   };
 
   const visibleLayerMeta = LAYER_META.filter((l) => {
@@ -321,11 +459,26 @@ export function ChartAIInspector({
   const shellClasses = embedded
     ? "w-full rounded-xl border border-border bg-surface/95 flex flex-col overflow-hidden"
     : docked
-      ? "fixed inset-x-2 bottom-14 max-h-[62dvh] rounded-xl border border-border/90 xl:rounded-none xl:border-y-0 xl:border-e-0 xl:border-s xl:border-border xl:static xl:inset-auto xl:max-h-none xl:h-full xl:w-[320px] shrink-0 z-30 bg-surface/95 backdrop-blur-xl shadow-2xl xl:shadow-none flex flex-col overflow-hidden"
-      : "fixed md:absolute top-14 md:top-3 end-3 bottom-14 md:bottom-auto md:max-h-[calc(100%-4.5rem)] w-[calc(100vw-1.5rem)] sm:w-[355px] z-30 rounded-xl border border-border/90 bg-surface/95 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden";
+      ? "fixed inset-x-2 bottom-14 max-h-[62dvh] rounded-xl border border-border/90 xl:rounded-none xl:border-y-0 xl:border-e-0 xl:border-s xl:border-border xl:static xl:inset-auto xl:max-h-none xl:h-full xl:[width:var(--ai-dock-w)] shrink-0 z-30 bg-surface/95 backdrop-blur-xl shadow-2xl xl:shadow-none flex flex-col overflow-hidden relative"
+      : "fixed md:absolute top-14 md:top-3 end-3 bottom-14 md:bottom-auto md:max-h-[calc(100%-4.5rem)] w-[calc(100vw-1.5rem)] sm:w-[368px] z-30 rounded-xl border border-border/90 bg-surface/95 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden";
 
   return (
-    <aside className={shellClasses} aria-label={tx("لوحة التحليل الذكي التفاعلية", "Interactive Chart AI Inspector")}>
+    <aside
+      className={shellClasses}
+      style={docked && !embedded ? ({ "--ai-dock-w": `${dockWidth}px` } as React.CSSProperties) : undefined}
+      aria-label={tx("لوحة التحليل الذكي التفاعلية", "Interactive Chart AI Inspector")}
+    >
+      {docked && !embedded && (
+        <button
+          type="button"
+          onMouseDown={startResize}
+          className="hidden xl:flex absolute inset-y-0 start-0 w-1.5 cursor-col-resize items-center justify-center hover:bg-accent/30 text-muted/40 hover:text-accent z-40"
+          aria-label={tx("تغيير عرض اللوحة", "Resize inspector panel")}
+          title={tx("اسحب لتغيير العرض", "Drag to resize width")}
+        >
+          <GripVertical className="w-3 h-3" />
+        </button>
+      )}
       {/* Header */}
       <div className="px-3 py-2 border-b border-border/80 flex items-center justify-between gap-2 bg-surface-2/60 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
@@ -335,7 +488,7 @@ export function ChartAIInspector({
             {tx("محلل مِرصاد التفاعلي", "Chart AI Inspector")}
           </span>
           <span
-            className="font-mono text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-bg/70"
+            className="font-mono text-xs font-bold uppercase px-1.5 py-0.5 rounded bg-bg/70"
             style={{ color: biasColor }}
           >
             {aiBias}
@@ -399,7 +552,7 @@ export function ChartAIInspector({
                       setAISchool(opt.id);
                       onRunLocalScan?.(opt.id);
                     }}
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-medium border transition-colors ${
+                    className={`px-2 py-0.5 rounded-md text-xs font-medium border transition-colors ${
                       active
                         ? "border-accent bg-accent text-white"
                         : "border-border/70 bg-surface-2/60 text-muted hover:text-text"
@@ -411,15 +564,40 @@ export function ChartAIInspector({
               })}
             </div>
 
+            {onChangeBarsLimit && (
+              <div className="flex items-center justify-between gap-1.5 text-xs">
+                <span className="text-muted shrink-0">{tx("نطاق الشموع", "AI Region")}:</span>
+                <div className="flex items-center gap-1" role="group" aria-label={tx("نطاق الشموع", "AI Region")}>
+                  {([30, 60, 120, 200] as const).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => {
+                        onChangeBarsLimit(n);
+                        onRunLocalScan?.(undefined, n);
+                      }}
+                      className={`px-2 py-0.5 rounded border font-mono text-xs transition-colors ${
+                        aiBarsLimit === n
+                          ? "border-accent bg-accent/15 text-accent font-semibold"
+                          : "border-border/60 bg-surface-2/50 text-muted hover:text-text"
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             <div className="flex items-center gap-1.5">
               {onRunLocalScan && (
                 <button
                   type="button"
                   onClick={() => onRunLocalScan()}
-                  className="flex-1 flex items-center justify-center gap-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 px-2 py-1 text-[10px] font-medium text-text transition-colors"
+                  className="flex-1 flex items-center justify-center gap-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 px-2 py-1 text-xs font-medium text-text transition-colors"
                 >
                   <RefreshCw className="w-3 h-3" />
-                  <span>{tx("تحديث فوري ($0)", "Instant Rescan")}</span>
+                  <span>{tx("تحديث فوري", "Instant Rescan")}</span>
                 </button>
               )}
               {onEnhanceCloud && (
@@ -427,7 +605,7 @@ export function ChartAIInspector({
                   type="button"
                   onClick={onEnhanceCloud}
                   disabled={aiAnalysisLoading}
-                  className="flex-1 flex items-center justify-center gap-1 rounded-md bg-accent/15 border border-accent/40 hover:bg-accent/25 px-2 py-1 text-[10px] font-semibold text-accent transition-colors disabled:opacity-50"
+                  className="flex-1 flex items-center justify-center gap-1 rounded-md bg-accent/15 border border-accent/40 hover:bg-accent/25 px-2 py-1 text-xs font-semibold text-accent transition-colors disabled:opacity-50"
                 >
                   <Sparkles className="w-3 h-3" />
                   <span>
@@ -448,7 +626,7 @@ export function ChartAIInspector({
                   key={layer.key}
                   type="button"
                   onClick={() => setAILayerVisibility({ [layer.key]: !on })}
-                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border transition-colors ${
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs border transition-colors ${
                     on
                       ? "border-accent/40 bg-accent/10 text-text"
                       : "border-border/50 bg-bg/40 text-muted line-through opacity-65"
@@ -462,8 +640,41 @@ export function ChartAIInspector({
 
           {/* Thesis Summary */}
           {summary && (
-            <div className="rounded-lg bg-bg/50 border border-border/60 p-2 text-[11px] text-text/90 leading-relaxed">
-              {summary}
+            <div className="rounded-lg bg-bg/50 border border-border/60 p-2.5 text-[13px] text-text/90 leading-relaxed space-y-1.5">
+              <div>{summary}</div>
+              {typeof aiAnalysis?.riskScore === "number" && (
+                <div className="flex items-center justify-between pt-1 border-t border-border/40 text-xs">
+                  <span className="inline-flex items-center gap-1 text-muted">
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
+                    {tx("درجة المخاطرة الهيكلية", "Structural Risk Score")}
+                  </span>
+                  <span className="font-mono font-semibold text-text">{aiAnalysis.riskScore}/100</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Bull vs Bear Scenarios */}
+          {aiAnalysis?.bullScenario && aiAnalysis?.bearScenario && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="rounded-lg border border-up/35 bg-up/5 p-2 space-y-1 text-xs">
+                <div className="flex items-center justify-between font-semibold text-up">
+                  <span>{tx("السيناريو الصاعد", "Bull Case")}</span>
+                  <span className="font-mono">{aiAnalysis.bullScenario.probability}%</span>
+                </div>
+                <p className="text-text/85 leading-snug">
+                  {locale === "ar" ? aiAnalysis.bullScenario.conditionAr : aiAnalysis.bullScenario.conditionEn}
+                </p>
+              </div>
+              <div className="rounded-lg border border-down/35 bg-down/5 p-2 space-y-1 text-xs">
+                <div className="flex items-center justify-between font-semibold text-down">
+                  <span>{tx("السيناريو الهابط", "Bear Case")}</span>
+                  <span className="font-mono">{aiAnalysis.bearScenario.probability}%</span>
+                </div>
+                <p className="text-text/85 leading-snug">
+                  {locale === "ar" ? aiAnalysis.bearScenario.conditionAr : aiAnalysis.bearScenario.conditionEn}
+                </p>
+              </div>
             </div>
           )}
 
@@ -477,6 +688,7 @@ export function ChartAIInspector({
               onFocusWave={focusTimestamp}
               onPromoteWave={promoteWaveToDrawing}
               onAlertInvalidation={(px) => triggerAlert(px, "Elliott Invalidation")}
+              symbol={targetSymbol}
               tx={tx}
               locale={locale}
             />
@@ -491,15 +703,78 @@ export function ChartAIInspector({
               onPromoteSetup={promoteSetupToDrawing}
               onSendPaperTrade={handlePaperTrade}
               onAlertPrice={(px, lbl, dir) => triggerAlert(px, lbl, dir)}
+              onAlertBundle={handleAlertBundle}
+              symbol={targetSymbol}
               tx={tx}
               locale={locale}
             />
           )}
 
+          {/* Patterns & Candle Confirmations */}
+          {((aiAnalysis?.chartPatterns?.length ?? 0) > 0 || (aiAnalysis?.candleConfirmations?.length ?? 0) > 0) && (
+            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
+              <div className="font-semibold text-text/85">{tx("النماذج والشموع التأكيدية", "Patterns & Candle Confirmations")}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {aiAnalysis?.chartPatterns?.map((pat) => (
+                  <span
+                    key={pat.id}
+                    className={`px-2 py-0.5 rounded border font-medium ${
+                      pat.bias === "bullish"
+                        ? "border-up/40 bg-up/10 text-up"
+                        : pat.bias === "bearish"
+                          ? "border-down/40 bg-down/10 text-down"
+                          : "border-border bg-surface-2 text-muted"
+                    }`}
+                  >
+                    {locale === "ar" ? pat.nameAr : pat.name} · {pat.confidence}%
+                  </span>
+                ))}
+                {aiAnalysis?.candleConfirmations?.map((c) => (
+                  <span
+                    key={c.patternKey}
+                    className="px-2 py-0.5 rounded border border-accent/40 bg-accent/10 text-accent font-medium"
+                  >
+                    {locale === "ar" ? c.nameAr : c.nameEn}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Multi-Timeframe Confluence Matrix */}
+          <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 font-semibold text-text/85">
+                <Layers className="w-3.5 h-3.5 text-accent" />
+                {tx("توافق الأطر الزمنية", "MTF Confluence")}
+              </span>
+              <button
+                type="button"
+                onClick={() => void runMtfScan()}
+                disabled={mtfLoading}
+                className="px-2 py-0.5 rounded border border-border bg-surface-2 hover:border-accent/60 text-xs text-muted hover:text-text disabled:opacity-50"
+              >
+                {mtfLoading ? tx("جاري الفحص…", "Scanning…") : activeMtf.length > 0 ? tx("تحديث", "Refresh") : tx("فحص 15m–1D", "Scan 15m–1D")}
+              </button>
+            </div>
+            {activeMtf.length > 0 && (
+              <div className="grid grid-cols-4 gap-1 text-center font-mono">
+                {activeMtf.map((m) => (
+                  <div key={m.timeframe} className="rounded border border-border/60 bg-surface-2/60 p-1">
+                    <div className="font-bold text-text">{m.timeframe}</div>
+                    <div className={m.bias === "bullish" ? "text-up" : m.bias === "bearish" ? "text-down" : "text-muted"}>
+                      {m.bias === "bullish" ? "▲" : m.bias === "bearish" ? "▼" : "•"} {m.rsi14}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* Interactive Zones List */}
           {scopedZones.length > 0 && (
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-muted px-0.5">
+              <div className="flex items-center justify-between text-xs font-semibold text-muted px-0.5">
                 <span>{tx(`المناطق والسيولة (${scopedZones.length})`, `Detected Zones (${scopedZones.length})`)}</span>
                 {livePrice > 0 && (
                   <span className="font-mono text-text/80">{tx("السعر:", "Px:")} {fmt(livePrice)}</span>
@@ -531,17 +806,17 @@ export function ChartAIInspector({
                           className="w-2 h-2 rounded-sm shrink-0"
                           style={{ backgroundColor: z.color || "#7c3aed" }}
                         />
-                        <span className="font-mono text-[10px] font-bold text-text shrink-0">
+                        <span className="font-mono text-xs font-bold text-text shrink-0">
                           [{z.type}]
                         </span>
-                        <span className="text-[11px] font-medium text-text truncate">{z.label}</span>
+                        <span className="text-xs font-medium text-text truncate">{z.label}</span>
                       </div>
                       <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
                         {z.status && (
                           <span
-                            className={`text-[9px] px-1 rounded ${
+                            className={`text-xs px-1.5 rounded ${
                               z.status === "fresh"
-                                ? "bg-emerald-500/15 text-emerald-400"
+                                ? "bg-up/15 text-up"
                                 : "bg-surface text-muted"
                             }`}
                           >
@@ -575,12 +850,12 @@ export function ChartAIInspector({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between text-[10px] font-mono text-muted">
+                    <div className="flex items-center justify-between text-xs font-mono text-muted">
                       <span>
                         {fmt(z.price_low)} – {fmt(z.price_high)}
                       </span>
                       {distPct !== null && (
-                        <span className={distPct >= 0 ? "text-emerald-400" : "text-rose-400"}>
+                        <span className={distPct >= 0 ? "text-up" : "text-down"}>
                           {distPct >= 0 ? "+" : ""}
                           {distPct.toFixed(2)}%
                         </span>
@@ -595,7 +870,7 @@ export function ChartAIInspector({
           {/* Structure Breaks (BOS / CHoCH) */}
           {allowBreaks && aiAnalysis && aiAnalysis.structureBreaks.length > 0 && (
             <div className="space-y-1">
-              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted px-0.5">
+              <div className="text-xs font-semibold text-muted px-0.5">
                 {tx("تحولات الهيكل السعري", "Structure Shifts (BOS / CHoCH)")}
               </div>
               <div className="flex flex-wrap gap-1">
@@ -607,10 +882,10 @@ export function ChartAIInspector({
                       setSelectedAIOverlayId(brk.id);
                       focusTimestamp(brk.toTime);
                     }}
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-mono transition-colors ${
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-xs font-mono transition-colors ${
                       brk.direction === "bullish"
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                        : "border-rose-500/30 bg-rose-500/10 text-rose-400"
+                        ? "border-up/30 bg-up/10 text-up"
+                        : "border-down/30 bg-down/10 text-down"
                     }`}
                   >
                     <Crosshair className="w-2.5 h-2.5" />
@@ -623,17 +898,18 @@ export function ChartAIInspector({
           )}
 
           {/* Grounded Interactive Q&A */}
-          <div className="rounded-xl border border-border/80 bg-bg/50 p-2 space-y-1.5">
-            <div className="text-[10px] font-semibold text-muted">
-              {tx("اسأل المحلل عن هذا الشارت ($0 فوري)", "Ask About This Chart ($0 Instant)")}
+          <div className="rounded-xl border border-border/80 bg-bg/50 p-2.5 space-y-1.5">
+            <div className="text-xs font-semibold text-muted flex items-center justify-between">
+              <span>{tx("اسأل مساعد المحلل الذكي", "Ask Chart AI Copilot")}</span>
+              {qaLoading && <span className="text-accent">{tx("تحليل سحابي…", "Cloud Copilot…")}</span>}
             </div>
             <div className="flex flex-wrap gap-1">
               {qaChips.map((chip) => (
                 <button
                   key={chip}
                   type="button"
-                  onClick={() => askQuestion(chip)}
-                  className="px-1.5 py-0.5 rounded bg-surface-2 hover:border-accent/50 border border-border/60 text-[10px] text-text/90 transition-colors"
+                  onClick={() => void askQuestion(chip)}
+                  className="px-2 py-0.5 rounded bg-surface-2 hover:border-accent/50 border border-border/60 text-xs text-text/90 transition-colors"
                 >
                   {chip}
                 </button>
@@ -642,7 +918,7 @@ export function ChartAIInspector({
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                askQuestion(qaInput);
+                void askQuestion(qaInput);
               }}
               className="flex items-center gap-1"
             >
@@ -651,18 +927,18 @@ export function ChartAIInspector({
                 value={qaInput}
                 onChange={(e) => setQaInput(e.target.value)}
                 placeholder={tx("اسأل عن الأهداف، الإلغاء، المناطق...", "Ask about targets, invalidation, zones...")}
-                className="flex-1 min-w-0 h-7 px-2 rounded border border-border bg-surface text-[11px] text-text outline-none focus:border-accent"
+                className="flex-1 min-w-0 h-8 px-2.5 rounded border border-border bg-surface text-xs text-text outline-none focus:border-accent"
               />
               <button
                 type="submit"
-                className="h-7 px-2 rounded bg-accent text-white hover:bg-accent/90 flex items-center justify-center"
+                className="h-8 px-2.5 rounded bg-accent text-white hover:bg-accent/90 flex items-center justify-center"
                 aria-label={tx("إرسال السؤال", "Ask question")}
               >
-                <Send className="w-3 h-3 rtl:rotate-180" />
+                <Send className="w-3.5 h-3.5 rtl:rotate-180" />
               </button>
             </form>
             {qaReply && (
-              <div className="rounded-md bg-surface-2/80 border border-accent/30 p-2 text-[11px] text-text leading-relaxed whitespace-pre-line">
+              <div className="rounded-md bg-surface-2/80 border border-accent/30 p-2.5 text-[13px] text-text leading-relaxed whitespace-pre-line">
                 {qaReply}
               </div>
             )}

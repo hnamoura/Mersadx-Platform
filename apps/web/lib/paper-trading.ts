@@ -17,6 +17,10 @@ export interface PaperOrder {
   trailingStop?: boolean;
   trailingDistance?: number;
   note?: string;
+  setupTag?: string;
+  mistakeTag?: string;
+  leverage?: number;
+  commissionPaid?: number;
   status: PaperOrderStatus;
   exitPrice?: number;
   realizedPnl?: number;
@@ -114,6 +118,7 @@ export interface PaperStats {
   worstTradePnl: number;
   equityCurve: number[];
   hourlyPnl: Array<{ hour: number; pnl: number; count: number }>;
+  perSymbolPnl: Array<{ symbol: string; trades: number; wins: number; netPnl: number }>;
   coachNotesAr: string[];
   coachNotesEn: string[];
 }
@@ -136,6 +141,7 @@ export function calcPaperStats(orders: PaperOrder[], initialBalance: number): Pa
   let worst = 0;
   const equityCurve: number[] = [initialBalance];
   const hourly = Array.from({ length: 24 }, (_, hour) => ({ hour, pnl: 0, count: 0 }));
+  const bySymbol: Record<string, { symbol: string; trades: number; wins: number; netPnl: number }> = {};
 
   let consecLosses = 0;
   let lossesAfterTwoLosses = 0;
@@ -144,6 +150,13 @@ export function calcPaperStats(orders: PaperOrder[], initialBalance: number): Pa
 
   for (const t of closed) {
     const pnl = t.realizedPnl ?? 0;
+    const symKey = t.symbol || "UNKNOWN";
+    if (!bySymbol[symKey]) {
+      bySymbol[symKey] = { symbol: symKey, trades: 0, wins: 0, netPnl: 0 };
+    }
+    bySymbol[symKey].trades += 1;
+    if (pnl > 0) bySymbol[symKey].wins += 1;
+    bySymbol[symKey].netPnl += pnl;
     if (pnl > 0) {
       wins += 1;
       grossProfit += pnl;
@@ -225,6 +238,7 @@ export function calcPaperStats(orders: PaperOrder[], initialBalance: number): Pa
     worstTradePnl: worst,
     equityCurve,
     hourlyPnl: hourly,
+    perSymbolPnl: Object.values(bySymbol).sort((a, b) => Math.abs(b.netPnl) - Math.abs(a.netPnl)),
     coachNotesAr,
     coachNotesEn,
   };

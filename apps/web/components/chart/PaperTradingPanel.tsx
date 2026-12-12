@@ -25,7 +25,14 @@ import {
   Download,
   TrendingUp,
   Info,
+  Pencil,
+  Check,
+  X,
+  RefreshCw,
 } from "lucide-react";
+
+const SETUP_TAGS = ["Breakout", "Pullback", "Reversal", "SMC", "Elliott", "Scalp"] as const;
+const MISTAKE_TAGS = ["FOMO", "Early Exit", "Moved SL", "Over-sized", "Revenge"] as const;
 
 export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePriceHint }) => {
   const {
@@ -38,10 +45,16 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     setQuickTradeVisible,
     paperAccount,
     paperOrders,
+    paperLeverage,
+    setPaperLeverage,
+    paperCommissionPct,
+    setPaperCommissionPct,
     placePaperOrder,
     updatePaperOrder,
     closePaperOrder,
     partialClosePaperOrder,
+    reversePaperOrder,
+    closeAllPaperOrders,
     cancelPaperOrder,
     resetPaperAccount,
     evaluatePaperTick,
@@ -83,6 +96,16 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
   const [tpInput, setTpInput] = React.useState("");
   const [trailingStop, setTrailingStop] = React.useState(false);
   const [note, setNote] = React.useState("");
+  const [setupTag, setSetupTag] = React.useState("");
+  const [mistakeTag, setMistakeTag] = React.useState("");
+  const [editingOrderId, setEditingOrderId] = React.useState<string | null>(null);
+  const [editSl, setEditSl] = React.useState("");
+  const [editTp, setEditTp] = React.useState("");
+  const [editingNoteId, setEditingNoteId] = React.useState<string | null>(null);
+  const [editNoteText, setEditNoteText] = React.useState("");
+  const [historySymbolFilter, setHistorySymbolFilter] = React.useState("all");
+  const [historyOutcomeFilter, setHistoryOutcomeFilter] = React.useState<"all" | "wins" | "losses">("all");
+  const [eqHoverIdx, setEqHoverIdx] = React.useState<number | null>(null);
   const [showMcGrid, setShowMcGrid] = React.useState(false);
   const [delayedMap, setDelayedMap] = React.useState<Record<string, number>>({});
 
@@ -245,11 +268,39 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
       tp: parsedTp,
       trailingStop,
       note,
+      setupTag: setupTag || undefined,
+      mistakeTag: mistakeTag || undefined,
+      leverage: paperLeverage,
+      commissionPct: paperCommissionPct,
     });
     if (id) {
       setNote("");
+      setSetupTag("");
+      setMistakeTag("");
       setPaperTerminalTab(orderType === "market" ? "open" : "pending");
     }
+  };
+
+  const openInlineSlTp = (orderId: string, curSl?: number, curTp?: number) => {
+    setEditingOrderId(orderId);
+    setEditSl(curSl !== undefined ? String(curSl) : "");
+    setEditTp(curTp !== undefined ? String(curTp) : "");
+  };
+
+  const saveInlineSlTp = (orderId: string) => {
+    const slVal = editSl.trim() === "" ? undefined : Number(editSl);
+    const tpVal = editTp.trim() === "" ? undefined : Number(editTp);
+    updatePaperOrder(orderId, {
+      sl: slVal !== undefined && Number.isFinite(slVal) && slVal > 0 ? slVal : undefined,
+      tp: tpVal !== undefined && Number.isFinite(tpVal) && tpVal > 0 ? tpVal : undefined,
+    });
+    setEditingOrderId(null);
+  };
+
+  const handleCloseAll = () => {
+    const prices: Record<string, number> = { ...tickerMap };
+    if (activeLivePrice > 0) prices[symbol] = activeLivePrice;
+    closeAllPaperOrders(prices);
   };
 
   const exportHistoryCsv = () => {
@@ -329,7 +380,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   setPaperTerminalTab(t.id);
                   if (!paperTerminalOpen) setPaperTerminalOpen(true);
                 }}
-                className={`px-2 py-1 rounded text-[11px] font-medium transition-colors flex items-center gap-1 ${
+                className={`px-2 py-1 rounded text-xs font-medium transition-colors flex items-center gap-1 ${
                   paperTerminalTab === t.id && paperTerminalOpen
                     ? "bg-accent/15 text-accent border border-accent/40"
                     : "text-muted hover:text-text"
@@ -337,7 +388,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
               >
                 <span>{tx(t.ar, t.en)}</span>
                 {typeof t.count === "number" && t.count > 0 && (
-                  <span className="px-1 rounded-full bg-surface text-[10px] font-mono text-text border border-border">
+                  <span className="px-1 rounded-full bg-surface text-xs font-mono text-text border border-border">
                     {t.count}
                   </span>
                 )}
@@ -347,7 +398,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
         </div>
 
         {/* Account Strip + Settings */}
-        <div className="flex items-center gap-3 text-[11px] font-mono shrink-0">
+        <div className="flex items-center gap-3 text-xs font-mono shrink-0">
           <span className="text-muted hidden sm:inline">
             {tx("الرصيد", "Balance")}{" "}
             <strong dir="ltr" className="text-text">${paperAccount.balance.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
@@ -366,6 +417,21 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
             {tx("الصافي", "Net")}{" "}
             <strong dir="ltr">{netPct >= 0 ? "+" : ""}{netPct.toFixed(2)}%</strong>
           </span>
+          {(paperLeverage > 1 || paperCommissionPct > 0) && (
+            <span dir="ltr" className="hidden xl:inline px-1.5 py-0.5 rounded bg-surface border border-border text-xs text-muted">
+              {paperLeverage}×{paperCommissionPct > 0 ? ` · ${paperCommissionPct}%` : ""}
+            </span>
+          )}
+          {openOrders.length > 0 && (
+            <button
+              type="button"
+              onClick={handleCloseAll}
+              className="px-2 py-0.5 rounded border border-down/40 bg-down/10 text-down hover:bg-down hover:text-white font-sans text-xs transition-colors"
+              title={tx("إغلاق جميع الصفقات المفتوحة", "Close all open positions")}
+            >
+              {tx("إغلاق الكل", "Close All")}
+            </button>
+          )}
           <div ref={settingsRef} className="relative">
             <button
               type="button"
@@ -377,7 +443,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
               <Settings className="w-3.5 h-3.5" />
             </button>
             {settingsOpen && (
-              <div className="absolute end-0 bottom-8 z-50 w-56 rounded-lg border border-border bg-surface p-2.5 shadow-2xl space-y-2 text-xs font-sans">
+              <div className="absolute end-0 bottom-8 z-50 w-64 rounded-lg border border-border bg-surface p-3 shadow-2xl space-y-2.5 text-xs font-sans">
                 <label className="flex items-center justify-between gap-2 cursor-pointer">
                   <span>{tx("أزرار شراء/بيع السريعة على الشارت", "Floating chart Buy/Sell")}</span>
                   <input
@@ -387,8 +453,52 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     className="accent-accent"
                   />
                 </label>
+                <div className="border-t border-border pt-2 space-y-1">
+                  <div className="flex items-center justify-between text-xs text-muted">
+                    <span>{tx("الرافعة المالية", "Leverage")}</span>
+                    <span dir="ltr" className="font-mono text-text font-semibold">{paperLeverage}×</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {[1, 2, 5, 10, 20].map((lv) => (
+                      <button
+                        key={lv}
+                        type="button"
+                        onClick={() => setPaperLeverage(lv)}
+                        className={`py-1 rounded border font-mono text-xs ${
+                          paperLeverage === lv
+                            ? "border-accent bg-accent/15 text-accent font-semibold"
+                            : "border-border bg-surface-2 text-muted hover:text-text"
+                        }`}
+                      >
+                        {lv}×
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="border-t border-border pt-2 space-y-1">
+                  <div className="flex items-center justify-between text-xs text-muted">
+                    <span>{tx("عمولة التنفيذ", "Commission %")}</span>
+                    <span dir="ltr" className="font-mono text-text font-semibold">{paperCommissionPct.toFixed(2)}%</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {[0, 0.02, 0.05, 0.1, 0.2].map((fee) => (
+                      <button
+                        key={fee}
+                        type="button"
+                        onClick={() => setPaperCommissionPct(fee)}
+                        className={`py-1 rounded border font-mono text-xs ${
+                          Math.abs(paperCommissionPct - fee) < 0.001
+                            ? "border-accent bg-accent/15 text-accent font-semibold"
+                            : "border-border bg-surface-2 text-muted hover:text-text"
+                        }`}
+                      >
+                        {fee}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
                 <div className="border-t border-border pt-2">
-                  <div className="text-[11px] text-muted mb-1">{tx("إعادة ضبط الرصيد الأولي", "Reset starting balance")}</div>
+                  <div className="text-xs text-muted mb-1">{tx("إعادة ضبط الرصيد الأولي", "Reset starting balance")}</div>
                   <div className="grid grid-cols-2 gap-1">
                     {[1000, 10000, 50000, 100000].map((amt) => (
                       <button
@@ -398,7 +508,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                           resetPaperAccount(amt);
                           setSettingsOpen(false);
                         }}
-                        className="px-2 py-1 rounded border border-border bg-surface-2 hover:border-accent font-mono text-[11px] flex items-center justify-center gap-1"
+                        className="px-2 py-1 rounded border border-border bg-surface-2 hover:border-accent font-mono text-xs flex items-center justify-center gap-1"
                       >
                         <RotateCcw className="w-3 h-3" />
                         ${(amt / 1000).toFixed(0)}k
@@ -456,7 +566,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                       key={ot.id}
                       type="button"
                       onClick={() => setOrderType(ot.id)}
-                      className={`py-1 rounded text-[11px] border transition-colors ${
+                      className={`py-1 rounded text-xs border transition-colors ${
                         orderType === ot.id
                           ? "border-accent bg-accent/15 text-accent font-medium"
                           : "border-border bg-surface-2 text-muted hover:text-text"
@@ -469,7 +579,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
 
                 {orderType !== "market" && (
                   <label className="block space-y-1">
-                    <span className="text-[11px] text-muted">{tx("سعر التنفيذ", "Trigger Price")}</span>
+                    <span className="text-xs text-muted">{tx("سعر التنفيذ", "Trigger Price")}</span>
                     <input
                       type="number"
                       step="any"
@@ -482,7 +592,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
 
                 <div className="grid grid-cols-2 gap-2">
                   <label className="space-y-1">
-                    <span className="text-[11px] text-muted block">{tx("وقف الخسارة (SL)", "Stop Loss")}</span>
+                    <span className="text-xs text-muted block">{tx("وقف الخسارة (SL)", "Stop Loss")}</span>
                     <input
                       type="number"
                       step="any"
@@ -493,7 +603,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     />
                   </label>
                   <label className="space-y-1">
-                    <span className="text-[11px] text-muted block">{tx("جني الأرباح (TP)", "Take Profit")}</span>
+                    <span className="text-xs text-muted block">{tx("جني الأرباح (TP)", "Take Profit")}</span>
                     <input
                       type="number"
                       step="any"
@@ -506,13 +616,13 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                 </div>
 
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[11px] text-muted">{tx("هدف بنسبة:", "R:R Target:")}</span>
+                  <span className="text-xs text-muted">{tx("هدف بنسبة:", "R:R Target:")}</span>
                   {[1, 1.5, 2, 3].map((r) => (
                     <button
                       key={r}
                       type="button"
                       onClick={() => applyRR(r)}
-                      className="px-2 py-0.5 rounded border border-border bg-surface-2 font-mono text-[11px] text-muted hover:text-text hover:border-accent"
+                      className="px-2 py-0.5 rounded border border-border bg-surface-2 font-mono text-xs text-muted hover:text-text hover:border-accent"
                     >
                       1:{r}
                     </button>
@@ -526,7 +636,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   <button
                     type="button"
                     onClick={() => setSizingMode("risk_pct")}
-                    className={`py-1.5 rounded text-[11px] border ${
+                    className={`py-1.5 rounded text-xs border ${
                       sizingMode === "risk_pct"
                         ? "border-accent bg-accent/15 text-accent font-medium"
                         : "border-border bg-surface-2 text-muted hover:text-text"
@@ -537,7 +647,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   <button
                     type="button"
                     onClick={() => setSizingMode("fixed_qty")}
-                    className={`py-1.5 rounded text-[11px] border ${
+                    className={`py-1.5 rounded text-xs border ${
                       sizingMode === "fixed_qty"
                         ? "border-accent bg-accent/15 text-accent font-medium"
                         : "border-border bg-surface-2 text-muted hover:text-text"
@@ -549,7 +659,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
 
                 {sizingMode === "risk_pct" ? (
                   <label className="block space-y-1">
-                    <span className="text-[11px] text-muted">{tx("المخاطرة % من الحساب", "Account Risk %")}</span>
+                    <span className="text-xs text-muted">{tx("المخاطرة % من الحساب", "Account Risk %")}</span>
                     <input
                       type="number"
                       step="0.25"
@@ -562,7 +672,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   </label>
                 ) : (
                   <label className="block space-y-1">
-                    <span className="text-[11px] text-muted">{tx("الكمية الثابتة", "Fixed Quantity")}</span>
+                    <span className="text-xs text-muted">{tx("الكمية الثابتة", "Fixed Quantity")}</span>
                     <input
                       type="number"
                       step="any"
@@ -574,7 +684,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   </label>
                 )}
 
-                <label className="flex items-center gap-2 text-[11px] text-muted cursor-pointer">
+                <label className="flex items-center gap-2 text-xs text-muted cursor-pointer">
                   <input
                     type="checkbox"
                     checked={trailingStop}
@@ -583,6 +693,34 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   />
                   <span>{tx("وقف خسارة متحرك (بمسافة الوقف نفسها)", "Trailing stop (by initial SL distance)")}</span>
                 </label>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={setupTag}
+                    onChange={(e) => setSetupTag(e.target.value)}
+                    aria-label={tx("نموذج الإعداد", "Setup Tag")}
+                    className="rounded border border-border bg-surface-2 px-2 py-1.5 text-xs text-text outline-none focus:border-accent"
+                  >
+                    <option value="">{tx("الإعداد: عام", "Setup: None")}</option>
+                    {SETUP_TAGS.map((tag) => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={paperLeverage}
+                    onChange={(e) => setPaperLeverage(Number(e.target.value))}
+                    aria-label={tx("الرافعة", "Leverage")}
+                    className="rounded border border-border bg-surface-2 px-2 py-1.5 font-mono text-xs text-text outline-none focus:border-accent"
+                  >
+                    {[1, 2, 3, 5, 10, 20].map((lv) => (
+                      <option key={lv} value={lv}>
+                        {tx(`رافعة ${lv}×`, `Lev ${lv}×`)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
                 <input
                   type="text"
@@ -595,14 +733,16 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
 
               {/* Column 3: Live Summary + Submit */}
               <div className="lg:col-span-3 rounded-lg border border-border bg-surface-2/60 p-2.5 flex flex-col justify-between gap-2">
-                <div className="space-y-1 text-[11px] font-mono">
+                <div className="space-y-1 text-xs font-mono">
                   <div className="flex justify-between">
                     <span className="text-muted font-sans">{tx("الكمية", "Qty")}</span>
                     <span dir="ltr" className="text-text">{sizing.qty.toFixed(entryRef > 100 ? 4 : 2)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-muted font-sans">{tx("قيمة الصفقة", "Order Value")}</span>
-                    <span dir="ltr" className="text-text">${sizing.orderValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+                    <span className="text-muted font-sans">{tx("الهامش", "Margin")}</span>
+                    <span dir="ltr" className="text-text">
+                      ${(sizing.orderValue / Math.max(1, paperLeverage)).toLocaleString(undefined, { maximumFractionDigits: 2 })} ({paperLeverage}×)
+                    </span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-muted font-sans">{tx("المخاطرة", "Risk")}</span>
@@ -618,6 +758,14 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     <span className="text-muted font-sans">R:R</span>
                     <span dir="ltr" className="text-accent font-semibold">1 : {sizing.rr.toFixed(2)}</span>
                   </div>
+                  {paperCommissionPct > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-muted font-sans">{tx("العمولة المقدرة", "Est. Fee")}</span>
+                      <span dir="ltr" className="text-muted">
+                        ${(sizing.orderValue * (paperCommissionPct / 100)).toFixed(2)}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-1.5">
@@ -633,7 +781,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     {side === "buy" ? tx("شراء", "Buy") : tx("بيع", "Sell")}{" "}
                     {sizing.qty.toFixed(entryRef > 100 ? 3 : 1)} @ {formatAssetPrice(entryRef, symbol)}
                   </button>
-                  <div className="flex items-center gap-1 text-[10px] text-muted">
+                  <div className="flex items-center gap-1 text-xs text-muted">
                     <Info className="w-3 h-3 shrink-0" />
                     <span>{tx("يمكنك سحب خطوط الوقف والهدف على الشارت.", "You can drag SL & TP lines directly on the chart.")}</span>
                   </div>
@@ -647,7 +795,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
               {openOrders.length === 0 ? (
                 <div className="py-10 text-center text-muted">{tx("لا توجد صفقات مفتوحة حالياً.", "No open positions right now.")}</div>
               ) : (
-                <table className="w-full text-start font-mono text-[11px]">
+                <table className="w-full text-start font-mono text-xs">
                   <thead className="border-b border-border text-muted font-sans">
                     <tr>
                       <th className="py-1.5 text-start">{tx("الرمز", "Symbol")}</th>
@@ -667,7 +815,12 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                       const pnlPct = o.entryPrice > 0 ? (pnl / (o.entryPrice * o.qty)) * 100 : 0;
                       return (
                         <tr key={o.id} className="hover:bg-surface-2/40">
-                          <td className="py-1.5 font-semibold text-text">{o.symbol}</td>
+                          <td className="py-1.5 font-semibold text-text">
+                            {o.symbol}
+                            {o.leverage && o.leverage > 1 && (
+                              <span className="ms-1 text-xs text-accent">{o.leverage}×</span>
+                            )}
+                          </td>
                           <td className={`py-1.5 font-semibold ${o.side === "buy" ? "text-up" : "text-down"}`}>
                             {o.side === "buy" ? tx("شراء", "LONG") : tx("بيع", "SHORT")}
                           </td>
@@ -675,7 +828,54 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                           <td dir="ltr" className="py-1.5 text-end">{formatAssetPrice(o.entryPrice, o.symbol)}</td>
                           <td dir="ltr" className="py-1.5 text-end">{formatAssetPrice(mark, o.symbol)}</td>
                           <td dir="ltr" className="py-1.5 text-end text-muted">
-                            {o.sl ? formatAssetPrice(o.sl, o.symbol) : "--"} / {o.tp ? formatAssetPrice(o.tp, o.symbol) : "--"}
+                            {editingOrderId === o.id ? (
+                              <div className="inline-flex items-center gap-1 justify-end">
+                                <input
+                                  type="number"
+                                  step="any"
+                                  value={editSl}
+                                  onChange={(e) => setEditSl(e.target.value)}
+                                  placeholder="SL"
+                                  className="w-20 rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-text outline-none focus:border-accent"
+                                />
+                                <input
+                                  type="number"
+                                  step="any"
+                                  value={editTp}
+                                  onChange={(e) => setEditTp(e.target.value)}
+                                  placeholder="TP"
+                                  className="w-20 rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-text outline-none focus:border-accent"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => saveInlineSlTp(o.id)}
+                                  className="p-0.5 text-up hover:opacity-80"
+                                  title={tx("حفظ", "Save")}
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingOrderId(null)}
+                                  className="p-0.5 text-muted hover:text-down"
+                                  title={tx("إلغاء", "Cancel")}
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => openInlineSlTp(o.id, o.sl, o.tp)}
+                                className="inline-flex items-center gap-1 hover:text-text"
+                                title={tx("تعديل الوقف والهدف", "Edit SL / TP")}
+                              >
+                                <span>
+                                  {o.sl ? formatAssetPrice(o.sl, o.symbol) : "--"} / {o.tp ? formatAssetPrice(o.tp, o.symbol) : "--"}
+                                </span>
+                                <Pencil className="w-3 h-3 opacity-60" />
+                              </button>
+                            )}
                           </td>
                           <td dir="ltr" className={`py-1.5 text-end font-semibold ${pnl >= 0 ? "text-up" : "text-down"}`}>
                             {pnl >= 0 ? "+" : ""}${pnl.toFixed(2)} ({pnlPct >= 0 ? "+" : ""}{pnlPct.toFixed(2)}%)
@@ -685,7 +885,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                               <button
                                 type="button"
                                 onClick={() => updatePaperOrder(o.id, { sl: o.entryPrice })}
-                                className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-[10px] hover:border-accent"
+                                className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-xs hover:border-accent"
                                 title={tx("نقل الوقف لنقطة الدخول", "Move SL to Breakeven")}
                               >
                                 BE
@@ -693,15 +893,24 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                               <button
                                 type="button"
                                 onClick={() => partialClosePaperOrder(o.id, 0.5, mark)}
-                                className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-[10px] text-amber-400 hover:border-amber-400"
+                                className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-xs text-amber-400 hover:border-amber-400"
                                 title={tx("إغلاق 50% من الحجم", "Partial Close 50%")}
                               >
                                 50%
                               </button>
                               <button
                                 type="button"
+                                onClick={() => reversePaperOrder(o.id, mark)}
+                                className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-xs text-accent hover:border-accent inline-flex items-center gap-0.5"
+                                title={tx("عكس الاتجاه فوراً", "Reverse Position")}
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                <span>{tx("عكس", "Rev")}</span>
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => closePaperOrder(o.id, mark)}
-                                className="px-2 py-0.5 rounded bg-down/15 border border-down/40 text-down hover:bg-down hover:text-white text-[10px]"
+                                className="px-2 py-0.5 rounded bg-down/15 border border-down/40 text-down hover:bg-down hover:text-white text-xs"
                               >
                                 {tx("إغلاق", "Close")}
                               </button>
@@ -721,7 +930,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
               {pendingOrders.length === 0 ? (
                 <div className="py-10 text-center text-muted">{tx("لا توجد أوامر معلقة.", "No pending limit or stop orders.")}</div>
               ) : (
-                <table className="w-full text-start font-mono text-[11px]">
+                <table className="w-full text-start font-mono text-xs">
                   <thead className="border-b border-border text-muted font-sans">
                     <tr>
                       <th className="py-1.5 text-start">{tx("الرمز", "Symbol")}</th>
@@ -742,13 +951,60 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                         <td dir="ltr" className="py-1.5 text-end">{formatAssetPrice(o.limitPrice ?? o.entryPrice, o.symbol)}</td>
                         <td dir="ltr" className="py-1.5 text-end">{o.qty}</td>
                         <td dir="ltr" className="py-1.5 text-end text-muted">
-                          {o.sl ? formatAssetPrice(o.sl, o.symbol) : "--"} / {o.tp ? formatAssetPrice(o.tp, o.symbol) : "--"}
+                          {editingOrderId === o.id ? (
+                            <div className="inline-flex items-center gap-1 justify-end">
+                              <input
+                                type="number"
+                                step="any"
+                                value={editSl}
+                                onChange={(e) => setEditSl(e.target.value)}
+                                placeholder="SL"
+                                className="w-20 rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-text outline-none focus:border-accent"
+                              />
+                              <input
+                                type="number"
+                                step="any"
+                                value={editTp}
+                                onChange={(e) => setEditTp(e.target.value)}
+                                placeholder="TP"
+                                className="w-20 rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-text outline-none focus:border-accent"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => saveInlineSlTp(o.id)}
+                                className="p-0.5 text-up hover:opacity-80"
+                                title={tx("حفظ", "Save")}
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingOrderId(null)}
+                                className="p-0.5 text-muted hover:text-down"
+                                title={tx("إلغاء", "Cancel")}
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => openInlineSlTp(o.id, o.sl, o.tp)}
+                              className="inline-flex items-center gap-1 hover:text-text"
+                              title={tx("تعديل الوقف والهدف", "Edit SL / TP")}
+                            >
+                              <span>
+                                {o.sl ? formatAssetPrice(o.sl, o.symbol) : "--"} / {o.tp ? formatAssetPrice(o.tp, o.symbol) : "--"}
+                              </span>
+                              <Pencil className="w-3 h-3 opacity-60" />
+                            </button>
+                          )}
                         </td>
                         <td className="py-1.5 text-end">
                           <button
                             type="button"
                             onClick={() => cancelPaperOrder(o.id)}
-                            className="px-2 py-0.5 rounded border border-border hover:border-down text-down text-[10px]"
+                            className="px-2 py-0.5 rounded border border-border hover:border-down text-down text-xs"
                           >
                             {tx("إلغاء", "Cancel")}
                           </button>
@@ -761,84 +1017,207 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
             </div>
           )}
 
-          {paperTerminalTab === "history" && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="text-muted text-[11px]">{tx("سجل الصفقات المغلقة والملاحظات", "Closed trades & journal notes")}</span>
-                {closedOrders.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={exportHistoryCsv}
-                    className="flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 hover:border-accent text-[11px]"
-                  >
-                    <Download className="w-3 h-3" />
-                    CSV
-                  </button>
+          {paperTerminalTab === "history" && (() => {
+            const historySymbols = Array.from(new Set(closedOrders.map((o) => o.symbol)));
+            const filteredClosed = closedOrders.filter((o) => {
+              if (historySymbolFilter !== "all" && o.symbol !== historySymbolFilter) return false;
+              if (historyOutcomeFilter === "wins" && (o.realizedPnl ?? 0) <= 0) return false;
+              if (historyOutcomeFilter === "losses" && (o.realizedPnl ?? 0) >= 0) return false;
+              return true;
+            });
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-muted text-xs me-1">{tx("سجل الصفقات والمراجعة", "Trade Journal")}</span>
+                    {historySymbols.length > 1 && (
+                      <select
+                        value={historySymbolFilter}
+                        onChange={(e) => setHistorySymbolFilter(e.target.value)}
+                        aria-label={tx("فلتر الرمز", "Symbol Filter")}
+                        className="rounded border border-border bg-surface-2 px-2 py-0.5 text-xs text-text font-mono"
+                      >
+                        <option value="all">{tx("كل الرموز", "All Symbols")}</option>
+                        {historySymbols.map((sym) => (
+                          <option key={sym} value={sym}>
+                            {sym}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {(["all", "wins", "losses"] as const).map((out) => (
+                      <button
+                        key={out}
+                        type="button"
+                        onClick={() => setHistoryOutcomeFilter(out)}
+                        className={`px-2 py-0.5 rounded border text-xs ${
+                          historyOutcomeFilter === out
+                            ? "border-accent bg-accent/15 text-accent font-semibold"
+                            : "border-border bg-surface-2 text-muted hover:text-text"
+                        }`}
+                      >
+                        {out === "all" ? tx("الكل", "All") : out === "wins" ? tx("رابحة", "Wins") : tx("خاسرة", "Losses")}
+                      </button>
+                    ))}
+                  </div>
+                  {closedOrders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={exportHistoryCsv}
+                      className="flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 hover:border-accent text-xs"
+                    >
+                      <Download className="w-3 h-3" />
+                      CSV
+                    </button>
+                  )}
+                </div>
+                {filteredClosed.length === 0 ? (
+                  <div className="py-8 text-center text-muted">
+                    {closedOrders.length === 0
+                      ? tx("لا يوجد سجل صفقات مغلقة بعد.", "No closed trade history yet.")
+                      : tx("لا توجد صفقات مطابقة للفلتر.", "No trades match current filter.")}
+                  </div>
+                ) : (
+                  <table className="w-full text-start font-mono text-xs">
+                    <thead className="border-b border-border text-muted font-sans">
+                      <tr>
+                        <th className="py-1 text-start">{tx("الرمز", "Symbol")}</th>
+                        <th className="py-1 text-end">{tx("الدخول", "Entry")}</th>
+                        <th className="py-1 text-end">{tx("الخروج", "Exit")}</th>
+                        <th className="py-1 text-end">{tx("الربح", "PnL")}</th>
+                        <th className="py-1 text-end">R</th>
+                        <th className="py-1 text-start ps-2">{tx("الإعداد / الخطأ", "Tags")}</th>
+                        <th className="py-1 text-start ps-2">{tx("الملاحظة", "Journal")}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/50">
+                      {filteredClosed.slice(0, 50).map((o) => (
+                        <tr key={o.id}>
+                          <td className="py-1 font-semibold">
+                            {o.symbol}{" "}
+                            <span className={o.side === "buy" ? "text-up" : "text-down"}>
+                              ({o.side === "buy" ? "L" : "S"})
+                            </span>
+                          </td>
+                          <td dir="ltr" className="py-1 text-end">{formatAssetPrice(o.entryPrice, o.symbol)}</td>
+                          <td dir="ltr" className="py-1 text-end">{o.exitPrice ? formatAssetPrice(o.exitPrice, o.symbol) : "--"}</td>
+                          <td dir="ltr" className={`py-1 text-end font-semibold ${(o.realizedPnl ?? 0) >= 0 ? "text-up" : "text-down"}`}>
+                            {(o.realizedPnl ?? 0) >= 0 ? "+" : ""}${(o.realizedPnl ?? 0).toFixed(2)}
+                          </td>
+                          <td dir="ltr" className="py-1 text-end text-accent">{o.rMultiple !== undefined ? `${o.rMultiple}R` : "--"}</td>
+                          <td className="py-1 ps-2 font-sans">
+                            <div className="flex items-center gap-1">
+                              {o.setupTag && (
+                                <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent text-xs">
+                                  {o.setupTag}
+                                </span>
+                              )}
+                              <select
+                                value={o.mistakeTag ?? ""}
+                                onChange={(e) =>
+                                  updatePaperOrder(o.id, { mistakeTag: e.target.value || undefined })
+                                }
+                                aria-label={tx("وسم الخطأ", "Mistake Tag")}
+                                className="rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-muted hover:text-text outline-none"
+                              >
+                                <option value="">{tx("+ خطأ", "+ Mistake")}</option>
+                                {MISTAKE_TAGS.map((m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </td>
+                          <td className="py-1 text-start ps-2 text-muted font-sans max-w-[200px]">
+                            {editingNoteId === o.id ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  updatePaperOrder(o.id, { note: editNoteText.trim() || undefined });
+                                  setEditingNoteId(null);
+                                }}
+                                className="flex items-center gap-1"
+                              >
+                                <input
+                                  type="text"
+                                  value={editNoteText}
+                                  onChange={(e) => setEditNoteText(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Escape") setEditingNoteId(null);
+                                  }}
+                                  placeholder={tx("أضف ملاحظة…", "Add journal note…")}
+                                  aria-label={tx("تحرير الملاحظة", "Edit journal note")}
+                                  autoFocus
+                                  className="w-32 rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-text outline-none focus:border-accent"
+                                />
+                                <button
+                                  type="submit"
+                                  className="p-0.5 text-up hover:opacity-80"
+                                  title={tx("حفظ الملاحظة", "Save note")}
+                                  aria-label={tx("حفظ الملاحظة", "Save note")}
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingNoteId(null)}
+                                  className="p-0.5 text-muted hover:text-down"
+                                  title={tx("إلغاء", "Cancel")}
+                                  aria-label={tx("إلغاء", "Cancel")}
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </form>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingNoteId(o.id);
+                                  setEditNoteText(o.note ?? "");
+                                }}
+                                className="inline-flex items-center gap-1 max-w-full text-start hover:text-text"
+                                title={tx("تعديل الملاحظة", "Edit journal note")}
+                              >
+                                <span className="truncate">{o.note || tx("إضافة ملاحظة", "Add note")}</span>
+                                <Pencil className="w-3 h-3 shrink-0 opacity-60" />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 )}
               </div>
-              {closedOrders.length === 0 ? (
-                <div className="py-8 text-center text-muted">{tx("لا يوجد سجل صفقات مغلقة بعد.", "No closed trade history yet.")}</div>
-              ) : (
-                <table className="w-full text-start font-mono text-[11px]">
-                  <thead className="border-b border-border text-muted font-sans">
-                    <tr>
-                      <th className="py-1 text-start">{tx("الرمز", "Symbol")}</th>
-                      <th className="py-1 text-end">{tx("الدخول", "Entry")}</th>
-                      <th className="py-1 text-end">{tx("الخروج", "Exit")}</th>
-                      <th className="py-1 text-end">{tx("الربح", "PnL")}</th>
-                      <th className="py-1 text-end">R</th>
-                      <th className="py-1 text-start ps-3">{tx("الملاحظة", "Journal")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/50">
-                    {closedOrders.slice(0, 50).map((o) => (
-                      <tr key={o.id}>
-                        <td className="py-1 font-semibold">
-                          {o.symbol}{" "}
-                          <span className={o.side === "buy" ? "text-up" : "text-down"}>
-                            ({o.side === "buy" ? "L" : "S"})
-                          </span>
-                        </td>
-                        <td dir="ltr" className="py-1 text-end">{formatAssetPrice(o.entryPrice, o.symbol)}</td>
-                        <td dir="ltr" className="py-1 text-end">{o.exitPrice ? formatAssetPrice(o.exitPrice, o.symbol) : "--"}</td>
-                        <td dir="ltr" className={`py-1 text-end font-semibold ${(o.realizedPnl ?? 0) >= 0 ? "text-up" : "text-down"}`}>
-                          {(o.realizedPnl ?? 0) >= 0 ? "+" : ""}${(o.realizedPnl ?? 0).toFixed(2)}
-                        </td>
-                        <td dir="ltr" className="py-1 text-end text-accent">{o.rMultiple !== undefined ? `${o.rMultiple}R` : "--"}</td>
-                        <td className="py-1 text-start ps-3 text-muted font-sans truncate max-w-[180px]">{o.note || "--"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-            </div>
-          )}
+            );
+          })()}
 
           {paperTerminalTab === "stats" && (
             <div className="space-y-3">
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 font-mono">
                 <div className="p-2 rounded border border-border bg-surface-2">
-                  <div className="text-[10px] text-muted font-sans">{tx("نسبة النجاح", "Win Rate")}</div>
+                  <div className="text-xs text-muted font-sans">{tx("نسبة النجاح", "Win Rate")}</div>
                   <div className="text-sm font-bold text-text">{stats.winRate.toFixed(1)}%</div>
                 </div>
                 <div className="p-2 rounded border border-border bg-surface-2">
-                  <div className="text-[10px] text-muted font-sans">{tx("معامل الربح", "Profit Factor")}</div>
+                  <div className="text-xs text-muted font-sans">{tx("معامل الربح", "Profit Factor")}</div>
                   <div className="text-sm font-bold text-accent">{stats.profitFactor.toFixed(2)}</div>
                 </div>
                 <div className="p-2 rounded border border-border bg-surface-2">
-                  <div className="text-[10px] text-muted font-sans">{tx("متوسط R", "Average R")}</div>
+                  <div className="text-xs text-muted font-sans">{tx("متوسط R", "Average R")}</div>
                   <div className="text-sm font-bold text-text">{stats.avgR.toFixed(2)}R</div>
                 </div>
                 <div className="p-2 rounded border border-border bg-surface-2">
-                  <div className="text-[10px] text-muted font-sans">{tx("أقصى تراجع", "Max Drawdown")}</div>
+                  <div className="text-xs text-muted font-sans">{tx("أقصى تراجع", "Max Drawdown")}</div>
                   <div className="text-sm font-bold text-down">{stats.maxDrawdownPct.toFixed(2)}%</div>
                 </div>
                 <div className="p-2 rounded border border-border bg-surface-2">
-                  <div className="text-[10px] text-muted font-sans">{tx("عدد الصفقات", "Closed Trades")}</div>
+                  <div className="text-xs text-muted font-sans">{tx("عدد الصفقات", "Closed Trades")}</div>
                   <div className="text-sm font-bold text-text">{stats.totalTrades}</div>
                 </div>
                 <div className="p-2 rounded border border-border bg-surface-2">
-                  <div className="text-[10px] text-muted font-sans">{tx("صافي العائد", "Net PnL")}</div>
+                  <div className="text-xs text-muted font-sans">{tx("صافي العائد", "Net PnL")}</div>
                   <div dir="ltr" className={`text-sm font-bold ${stats.netPnl >= 0 ? "text-up" : "text-down"}`}>
                     {stats.netPnl >= 0 ? "+" : ""}${stats.netPnl.toFixed(2)}
                   </div>
@@ -848,7 +1227,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 {/* Equity Curve SVG */}
                 <div className="p-2.5 rounded border border-border bg-surface-2/60">
-                  <div className="flex items-center justify-between mb-1.5 text-[11px] font-semibold">
+                  <div className="flex items-center justify-between mb-1.5 text-xs font-semibold">
                     <span className="flex items-center gap-1">
                       <TrendingUp className="w-3.5 h-3.5 text-accent" />
                       {tx("منحنى حقوق الملكية", "Equity Curve")}
@@ -856,46 +1235,149 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     <button
                       type="button"
                       onClick={() => setShowMcGrid((p) => !p)}
-                      className="text-[10px] px-2 py-0.5 rounded border border-accent/40 text-accent hover:bg-accent/10"
+                      className="text-xs px-2 py-0.5 rounded border border-accent/40 text-accent hover:bg-accent/10"
                     >
                       {showMcGrid ? tx("إخفاء مونت كارلو", "Hide Monte Carlo / What-If") : tx("تشغيل مونت كارلو (1000) & ماذا لو؟", "Run Monte Carlo (1,000) & What-If")}
                     </button>
                   </div>
                   {(() => {
                     const pts = stats.equityCurve;
-                    const min = Math.min(...pts);
-                    const max = Math.max(...pts);
+                    const base = paperAccount.initialBalance;
+                    const min = Math.min(...pts, base);
+                    const max = Math.max(...pts, base);
                     const span = Math.max(1, max - min);
-                    const poly = pts
-                      .map((v, i) => {
-                        const x = pts.length <= 1 ? 150 : (i / (pts.length - 1)) * 300;
-                        const y = 55 - ((v - min) / span) * 45;
-                        return `${x.toFixed(1)},${y.toFixed(1)}`;
-                      })
-                      .join(" ");
+                    const W = 320;
+                    const H = 88;
+                    const padTop = 10;
+                    const padBot = 14;
+                    const mapY = (v: number) =>
+                      H - padBot - ((v - min) / span) * (H - padTop - padBot);
+                    const mapX = (i: number) =>
+                      pts.length <= 1 ? W / 2 : 12 + (i / (pts.length - 1)) * (W - 24);
+
+                    const coords = pts.map((v, i) => ({ x: mapX(i), y: mapY(v), v }));
+                    const poly = coords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+                    const baseY = mapY(base);
+
+                    // Compute peak-to-valley drawdown fill path
+                    let runningPeak = pts[0] ?? base;
+                    const peakCoords = pts.map((v, i) => {
+                      if (v > runningPeak) runningPeak = v;
+                      return { x: mapX(i), y: mapY(runningPeak), peak: runningPeak, v };
+                    });
+                    const ddAreaPath =
+                      coords.length > 1
+                        ? [
+                            `M ${coords[0].x.toFixed(1)} ${peakCoords[0].y.toFixed(1)}`,
+                            ...coords.slice(1).map((p, idx) => `L ${p.x.toFixed(1)} ${peakCoords[idx + 1].y.toFixed(1)}`),
+                            ...[...coords].reverse().map((p) => `L ${p.x.toFixed(1)} ${p.y.toFixed(1)}`),
+                            "Z",
+                          ].join(" ")
+                        : "";
+
+                    const hoverPt =
+                      eqHoverIdx !== null && eqHoverIdx >= 0 && eqHoverIdx < coords.length
+                        ? { ...coords[eqHoverIdx], ...peakCoords[eqHoverIdx], idx: eqHoverIdx }
+                        : null;
+                    const hoverDdPct =
+                      hoverPt && hoverPt.peak > 0
+                        ? Math.max(0, ((hoverPt.peak - hoverPt.v) / hoverPt.peak) * 100)
+                        : 0;
+
                     return (
-                      <svg viewBox="0 0 300 64" className="w-full h-16">
-                        <polyline fill="none" stroke="var(--accent)" strokeWidth="2" points={poly} />
-                      </svg>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-xs font-mono text-muted" dir="ltr">
+                          <span>Min: ${min.toFixed(0)}</span>
+                          {hoverPt ? (
+                            <span className="text-text font-semibold">
+                              #{hoverPt.idx}: ${hoverPt.v.toFixed(2)} (DD -{hoverDdPct.toFixed(1)}%)
+                            </span>
+                          ) : (
+                            <span>Max: ${max.toFixed(0)}</span>
+                          )}
+                        </div>
+                        <svg
+                          viewBox={`0 0 ${W} ${H}`}
+                          className="w-full h-24 overflow-visible"
+                          onMouseLeave={() => setEqHoverIdx(null)}
+                          onMouseMove={(e) => {
+                            if (coords.length === 0) return;
+                            const rect = e.currentTarget.getBoundingClientRect();
+                            const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+                            const idx = Math.round(relX * (coords.length - 1));
+                            setEqHoverIdx(idx);
+                          }}
+                        >
+                          <line
+                            x1={12}
+                            y1={baseY}
+                            x2={W - 12}
+                            y2={baseY}
+                            stroke="currentColor"
+                            strokeOpacity="0.25"
+                            strokeDasharray="3 3"
+                          />
+                          {ddAreaPath && <path d={ddAreaPath} fill="rgba(244,63,94,0.16)" />}
+                          <polyline fill="none" stroke="var(--accent)" strokeWidth="2" points={poly} />
+                          {hoverPt && (
+                            <>
+                              <line
+                                x1={hoverPt.x}
+                                y1={padTop}
+                                x2={hoverPt.x}
+                                y2={H - padBot}
+                                stroke="var(--accent)"
+                                strokeOpacity="0.45"
+                                strokeDasharray="2 2"
+                              />
+                              <circle cx={hoverPt.x} cy={hoverPt.y} r="3.5" fill="var(--accent)" />
+                            </>
+                          )}
+                        </svg>
+                      </div>
                     );
                   })()}
                 </div>
 
-                {/* Automatic Coach */}
-                <div className="p-2.5 rounded border border-border bg-surface-2/60 space-y-1.5">
-                  <div className="text-[11px] font-semibold text-text">{tx("المدرب التلقائي للسلوك", "Automatic Execution Coach")}</div>
-                  <ul className="space-y-1 text-[11px] text-muted leading-relaxed">
-                    {stats.coachNotesAr.map((n, i) => (
-                      <li key={i}>• {tx(n, stats.coachNotesEn[i] ?? n)}</li>
-                    ))}
-                  </ul>
+                {/* Automatic Coach + Per-Symbol PnL Breakdown */}
+                <div className="p-2.5 rounded border border-border bg-surface-2/60 space-y-2.5">
+                  <div>
+                    <div className="text-xs font-semibold text-text mb-1">{tx("المدرب التلقائي للسلوك", "Automatic Execution Coach")}</div>
+                    <ul className="space-y-1 text-xs text-muted leading-relaxed">
+                      {stats.coachNotesAr.map((n, i) => (
+                        <li key={i}>• {tx(n, stats.coachNotesEn[i] ?? n)}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  {stats.perSymbolPnl.length > 0 && (
+                    <div className="border-t border-border pt-2">
+                      <div className="text-xs font-semibold text-text mb-1">
+                        {tx("الأداء حسب الرمز", "Per-Symbol Breakdown")}
+                      </div>
+                      <div className="space-y-1 font-mono text-xs max-h-24 overflow-y-auto">
+                        {stats.perSymbolPnl.map((row) => (
+                          <div key={row.symbol} className="flex items-center justify-between">
+                            <span className="text-text font-semibold">
+                              {row.symbol}{" "}
+                              <span className="text-muted font-normal">
+                                ({row.wins}/{row.trades})
+                              </span>
+                            </span>
+                            <span dir="ltr" className={row.netPnl >= 0 ? "text-up" : "text-down"}>
+                              {row.netPnl >= 0 ? "+" : ""}${row.netPnl.toFixed(2)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
               {showMcGrid && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
                   {mc && mc.runs > 0 ? (
-                    <div className="p-2.5 rounded border border-border bg-surface-2/60 space-y-1 font-mono text-[11px]">
+                    <div className="p-2.5 rounded border border-border bg-surface-2/60 space-y-1 font-mono text-xs">
                       <div className="font-sans font-semibold text-text">{tx("محاكاة مونت كارلو (1,000 سيناريو)", "Monte Carlo (1,000 Runs)")}</div>
                       {mc.samplePaths.length > 0 && mc.samplePaths[0].length > 1 && (() => {
                         const allVals = mc.samplePaths.flat();
@@ -935,17 +1417,17 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                       </div>
                     </div>
                   ) : (
-                    <div className="p-2.5 rounded border border-border bg-surface-2/60 text-muted text-[11px]">
+                    <div className="p-2.5 rounded border border-border bg-surface-2/60 text-muted text-xs">
                       {tx("يلزم صفقات مغلقة لحساب مونت كارلو.", "Closed trades required for Monte Carlo simulation.")}
                     </div>
                   )}
 
                   <div className="p-2.5 rounded border border-border bg-surface-2/60 space-y-1.5">
-                    <div className="font-semibold text-[11px] text-text">{tx("شبكة ماذا لو؟ (مضاعفات الوقف والهدف)", "What-If SL/TP Multiplier Matrix")}</div>
+                    <div className="font-semibold text-xs text-text">{tx("شبكة ماذا لو؟ (مضاعفات الوقف والهدف)", "What-If SL/TP Multiplier Matrix")}</div>
                     {whatIf.length === 0 ? (
-                      <div className="text-muted text-[11px]">{tx("لا توجد بيانات صفقات.", "No closed trade data.")}</div>
+                      <div className="text-muted text-xs">{tx("لا توجد بيانات صفقات.", "No closed trade data.")}</div>
                     ) : (
-                      <div className="grid grid-cols-6 gap-1 font-mono text-[10px]">
+                      <div className="grid grid-cols-6 gap-1 font-mono text-xs">
                         {whatIf.map((c, idx) => (
                           <div
                             key={idx}

@@ -65,7 +65,7 @@ export const ShortcutsModal: React.FC = () => {
           {SHORTCUT_ITEMS.map((item) => (
             <div key={item.keys} className="py-2 flex items-center justify-between text-xs gap-4">
               <span className="text-text">{tx(item.ar, item.en)}</span>
-              <kbd className="px-2 py-0.5 rounded border border-border bg-surface-2 font-mono text-[11px] text-accent shrink-0">
+              <kbd className="px-2 py-0.5 rounded border border-border bg-surface-2 font-mono text-xs text-accent shrink-0">
                 {item.keys}
               </kbd>
             </div>

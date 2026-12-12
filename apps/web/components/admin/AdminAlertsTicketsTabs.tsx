@@ -97,7 +97,7 @@ export function AdminAlertsTab({
                   <div className="font-mono font-semibold text-text">
                     {a.symbol} · {a.condition_type} {a.watchlist_wide ? "(WL)" : ""}
                   </div>
-                  <div className="text-[11px] text-muted">{a.timeframe} · {a.status}</div>
+                  <div className="text-xs text-muted">{a.timeframe} · {a.status}</div>
                 </div>
                 <button
                   type="button"
@@ -120,7 +120,7 @@ export function AdminAlertsTab({
 
         <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
           <h4 className="font-bold text-text">{isAr ? "دورات Worker وسجل التسليم" : "Delivery Logs & Worker Runs"}</h4>
-          <div className="max-h-32 overflow-y-auto space-y-1 font-mono text-[11px] border-b border-border pb-2">
+          <div className="max-h-32 overflow-y-auto space-y-1 font-mono text-xs border-b border-border pb-2">
             {runs.map((r) => (
               <div key={r.id} className="flex justify-between">
                 <span>{new Date(r.ran_at).toLocaleString()}</span>
@@ -129,7 +129,7 @@ export function AdminAlertsTab({
             ))}
             {runs.length === 0 && <div className="text-muted">No worker runs yet</div>}
           </div>
-          <div className="max-h-40 overflow-y-auto divide-y divide-border font-mono text-[11px]">
+          <div className="max-h-40 overflow-y-auto divide-y divide-border font-mono text-xs">
             {logs.map((l) => (
               <div key={l.id} className="py-1.5">
                 <div className="flex justify-between">
@@ -237,7 +237,7 @@ export function AdminTicketsAuditTab({
                       {t.admin_reply}
                     </div>
                   )}
-                  <div className="text-[10px] font-mono text-muted">{t.email || t.user_id || "guest"}</div>
+                  <div className="text-xs font-mono text-muted">{t.email || t.user_id || "guest"}</div>
                 </td>
                 <td className="py-2 px-2">
                   <select
@@ -315,7 +315,7 @@ export function AdminTicketsAuditTab({
 
       <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
         <h3 className="font-bold text-sm text-text">{isAr ? "سجل عمليات الإدارة (Audit Log)" : "Admin Audit Trail"}</h3>
-        <div className="max-h-60 overflow-y-auto divide-y divide-border font-mono text-[11px]">
+        <div className="max-h-60 overflow-y-auto divide-y divide-border font-mono text-xs">
           {auditLogs.map((log) => (
             <div key={log.id} className="py-1.5 flex flex-wrap items-center justify-between gap-2">
               <div>

@@ -215,8 +215,8 @@ describe("ChartStore", () => {
     expect(getByTestId("tool").textContent).toBe("none");
   });
 
-  it("has 66 indicator definitions across 6 categories", () => {
-    expect(INDICATOR_DEFS.length).toBe(66);
+  it("has 61 deduplicated indicator definitions across 6 categories", () => {
+    expect(INDICATOR_DEFS.length).toBe(61);
     const cats = new Set(INDICATOR_DEFS.map((d) => d.category));
     expect(cats.size).toBe(6);
   });

@@ -464,7 +464,7 @@ export function AuthModal({ open, initialMode = "signin", onClose, onAuthenticat
                         setError(null);
                         setNotice(null);
                       }}
-                      className="text-[11px] text-accent hover:underline"
+                      className="text-xs text-accent hover:underline"
                     >
                       {tx("نسيت كلمة المرور؟", "Forgot password?")}
                     </button>
@@ -549,7 +549,7 @@ export function AuthModal({ open, initialMode = "signin", onClose, onAuthenticat
                     type="button"
                     disabled={resending}
                     onClick={handleResendConfirmation}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-up/40 bg-up/10 text-[11px] font-medium text-up hover:bg-up/20"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-up/40 bg-up/10 text-xs font-medium text-up hover:bg-up/20"
                   >
                     <RefreshCw className={`w-3 h-3 ${resending ? "animate-spin" : ""}`} />
                     {tx("إعادة إرسال رابط التفعيل", "Resend confirmation email")}

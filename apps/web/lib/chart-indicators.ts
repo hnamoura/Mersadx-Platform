@@ -1,5 +1,6 @@
 import type { KLineData } from "klinecharts";
 import { detectCandlePatterns } from "@/lib/candle-patterns";
+import { formatAIPricePlain, solvePixelYCollisions } from "@/lib/ai/format";
 import type {
   LevelResult,
   PaintBarResult,
@@ -2913,6 +2914,8 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         status?: string;
         confidence?: number;
         selected?: boolean;
+        theme?: "dark" | "light";
+        labelOffsetY?: number;
       };
       const color = ext.color || "#7c3aed";
       const isMitigated = ext.status === "mitigated";
@@ -2922,7 +2925,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const width = Math.max(24, Math.abs(p2.x - p1.x));
       const height = Math.max(8, Math.abs(p2.y - p1.y));
       const confTag = typeof ext.confidence === "number" ? ` · ${ext.confidence}%` : "";
-      const alphaHex = isSelected ? "26" : isMitigated ? "0a" : "14";
+      const alphaHex = isSelected ? "26" : isMitigated ? "0a" : "16";
       const tagText = isSelected
         ? `${ext.type ? `[${ext.type}] ` : ""}${ext.label || "Zone"}${confTag}`
         : `${ext.type || "ZONE"}`;
@@ -2934,7 +2937,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           styles: {
             style: "stroke_fill",
             color: `${color}${alphaHex}`,
-            borderColor: `${color}${isMitigated ? "66" : "aa"}`,
+            borderColor: `${color}${isMitigated ? "66" : "bb"}`,
             borderSize: isSelected ? 1.8 : 1,
             borderStyle: isMitigated ? "dashed" : "solid",
           },
@@ -2953,20 +2956,22 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ignoreEvent: true,
           attrs: {
             x: Math.max(x + 6, x + width - 8),
-            y: y + 4,
+            y: y + 6 + (ext.labelOffsetY ?? 0),
             text: tagText,
             align: "right",
           },
           styles: {
             style: "fill",
             color: "#ffffff",
-            size: isSelected ? 10 : 9,
-            backgroundColor: `${color}${isSelected ? "ee" : isMitigated ? "77" : "bb"}`,
-            paddingLeft: 5,
-            paddingRight: 5,
-            paddingTop: 1,
-            paddingBottom: 1,
-            borderRadius: 3,
+            size: isSelected ? 12 : 11,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: `${color}${isSelected ? "f2" : isMitigated ? "88" : "cc"}`,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
           },
         },
       ];
@@ -2990,7 +2995,9 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         degree?: string;
         isAlternate?: boolean;
         selected?: boolean;
+        theme?: "dark" | "light";
       };
+      const isLight = ext.theme === "light";
       const pts = ext.points ?? [];
       if (pts.length < 2) return [];
 
@@ -3018,11 +3025,11 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       };
 
       const baseColor = ext.isAlternate
-        ? "#f59e0b"
+        ? (isLight ? "#d97706" : "#f59e0b")
         : ext.direction === "bearish"
-          ? "#f43f5e"
-          : "#8b5cf6";
-      const lineSize = ext.selected ? 2.8 : ext.isAlternate ? 1.5 : 2.2;
+          ? (isLight ? "#e11d48" : "#f43f5e")
+          : (isLight ? "#6d28d9" : "#8b5cf6");
+      const lineSize = ext.selected ? 2.8 : ext.isAlternate ? 1.6 : 2.2;
       const waveCoords = pts.map(toPixelPt);
       const figures: any[] = [
         {
@@ -3058,28 +3065,30 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           figures.push({
             type: "circle",
             ignoreEvent: true,
-            attrs: { x: pc.x, y: pc.y, r: 3.5 },
-            styles: { style: "stroke", color: baseColor, borderSize: 1.5 },
+            attrs: { x: pc.x, y: pc.y, r: 4 },
+            styles: { style: "stroke", color: baseColor, borderSize: 1.6 },
           });
           figures.push({
             type: "text",
             ignoreEvent: true,
             attrs: {
               x: pc.x,
-              y: isHigh ? pc.y - 17 : pc.y + 9,
+              y: isHigh ? pc.y - 19 : pc.y + 10,
               text: ext.selected && pp.fibRatioLabel ? `${pp.label} ${pp.fibRatioLabel}` : pp.label,
               align: "center",
             },
             styles: {
               style: "fill",
               color: "#ffffff",
-              size: 9,
-              backgroundColor: `${baseColor}bb`,
-              paddingLeft: 4,
-              paddingRight: 4,
-              paddingTop: 1,
-              paddingBottom: 1,
-              borderRadius: 3,
+              size: 11,
+              weight: "bold",
+              family: '"JetBrains Mono", ui-monospace, monospace',
+              backgroundColor: `${baseColor}dd`,
+              paddingLeft: 5,
+              paddingRight: 5,
+              paddingTop: 2,
+              paddingBottom: 2,
+              borderRadius: 4,
             },
           });
         });
@@ -3092,7 +3101,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         const tag = ext.degree === "Primary" ? `((${pt.label}))` : ext.degree === "Minor" ? pt.label : `(${pt.label})`;
         figures.push({
           type: "circle",
-          attrs: { x: c.x, y: c.y, r: 4 },
+          attrs: { x: c.x, y: c.y, r: 4.5 },
           styles: { style: "fill", color: baseColor },
         });
         figures.push({
@@ -3100,19 +3109,21 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ignoreEvent: true,
           attrs: {
             x: c.x,
-            y: isHigh ? c.y - 16 : c.y + 8,
+            y: isHigh ? c.y - 20 : c.y + 10,
             text: tag,
             align: "center",
           },
           styles: {
             style: "fill",
             color: "#ffffff",
-            size: 10,
+            size: 12,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
             backgroundColor: baseColor,
-            paddingLeft: 5,
-            paddingRight: 5,
-            paddingTop: 1,
-            paddingBottom: 1,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
             borderRadius: 4,
           },
         });
@@ -3123,18 +3134,24 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             ignoreEvent: true,
             attrs: {
               x: (prevC.x + c.x) / 2,
-              y: (prevC.y + c.y) / 2 - 8,
+              y: (prevC.y + c.y) / 2 - 10,
               text: pt.fibRatioLabel,
               align: "center",
             },
             styles: {
               style: "fill",
-              color: baseColor,
-              size: 9,
-              backgroundColor: "rgba(15, 17, 23, 0.78)",
-              paddingLeft: 3,
-              paddingRight: 3,
-              borderRadius: 2,
+              color: isLight ? "#0f172a" : "#eef2f7",
+              size: 11,
+              weight: "bold",
+              family: '"JetBrains Mono", ui-monospace, monospace',
+              backgroundColor: isLight ? "rgba(241, 245, 249, 0.94)" : "rgba(15, 17, 23, 0.88)",
+              borderColor: baseColor,
+              borderSize: 1,
+              paddingLeft: 5,
+              paddingRight: 5,
+              paddingTop: 1,
+              paddingBottom: 1,
+              borderRadius: 3,
             },
           });
         }
@@ -3154,13 +3171,14 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       if (coordinates.length < 1) return [];
       const y = coordinates[0].y;
       const val = Number(overlay.points?.[0]?.value ?? 0);
-      const ext = (overlay.extendData || {}) as { labelOffsetY?: number };
+      const ext = (overlay.extendData || {}) as { labelOffsetY?: number; symbol?: string; theme?: "dark" | "light" };
       const labelY = y - 10 + (ext.labelOffsetY ?? 0);
+      const isLight = ext.theme === "light";
       return [
         {
           type: "line",
           attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] },
-          styles: { style: "dashed", color: "rgba(239, 68, 68, 0.72)", size: 1.2, dashedValue: [6, 4] },
+          styles: { style: "dashed", color: isLight ? "rgba(185, 28, 28, 0.78)" : "rgba(239, 68, 68, 0.78)", size: 1.3, dashedValue: [6, 4] },
         },
         {
           type: "text",
@@ -3168,20 +3186,22 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           attrs: {
             x: Math.max(8, bounding.width - 10),
             y: labelY,
-            text: `INV ${val.toFixed(val >= 100 ? 2 : 4)}`,
+            text: `INV ${formatAIPricePlain(val, ext.symbol)}`,
             align: "right",
             baseline: "middle",
           },
           styles: {
             style: "fill",
             color: "#ffffff",
-            size: 9,
-            backgroundColor: "rgba(220, 38, 38, 0.88)",
-            paddingLeft: 5,
-            paddingRight: 5,
-            paddingTop: 1,
-            paddingBottom: 1,
-            borderRadius: 3,
+            size: 11,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: isLight ? "rgba(185, 28, 28, 0.94)" : "rgba(220, 38, 38, 0.92)",
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
           },
         },
       ];
@@ -3202,35 +3222,39 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         direction?: "bullish" | "bearish";
         swingTag?: string;
         hideSwingTag?: boolean;
+        theme?: "dark" | "light";
       };
+      const isLight = ext.theme === "light";
       const bull = ext.direction !== "bearish";
-      const color = bull ? "#22c55e" : "#ef4444";
+      const color = bull ? (isLight ? "#15803d" : "#22c55e") : (isLight ? "#b91c1c" : "#ef4444");
       const midX = (p1.x + p2.x) / 2;
       const figures: any[] = [
         {
           type: "line",
           attrs: { coordinates: [{ x: p1.x, y: p1.y }, { x: p2.x, y: p1.y }] },
-          styles: { color, size: 1.3, style: "dashed", dashedValue: [4, 3] },
+          styles: { color, size: 1.4, style: "dashed", dashedValue: [4, 3] },
         },
         {
           type: "text",
           ignoreEvent: true,
           attrs: {
             x: midX,
-            y: bull ? p1.y - 11 : p1.y + 4,
+            y: bull ? p1.y - 13 : p1.y + 5,
             text: ext.kind || "BOS",
             align: "center",
           },
           styles: {
             style: "fill",
             color: "#ffffff",
-            size: 9,
+            size: 11,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
             backgroundColor: color,
-            paddingLeft: 4,
-            paddingRight: 4,
-            paddingTop: 1,
-            paddingBottom: 1,
-            borderRadius: 3,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
           },
         },
       ];
@@ -3240,15 +3264,24 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ignoreEvent: true,
           attrs: {
             x: p1.x,
-            y: bull ? p1.y + 8 : p1.y - 12,
+            y: bull ? p1.y + 8 : p1.y - 16,
             text: ext.swingTag,
             align: "center",
           },
           styles: {
             style: "fill",
             color,
-            size: 9,
-            backgroundColor: "transparent",
+            size: 11,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: isLight ? "rgba(255, 255, 255, 0.92)" : "rgba(15, 17, 23, 0.88)",
+            borderColor: color,
+            borderSize: 1,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 1,
+            paddingBottom: 1,
+            borderRadius: 3,
           },
         });
       }
@@ -3266,11 +3299,14 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       if (!chart || !xAxis || !yAxis || coordinates.length < 2) return [];
       const ext = (overlay.extendData || {}) as {
         levels?: Array<{ ratio: number; label: string; price: number; isGolden?: boolean }>;
+        symbol?: string;
+        theme?: "dark" | "light";
       };
+      const isLight = ext.theme === "light";
       const levels = ext.levels ?? [];
       if (!levels.length) return [];
       const x1 = Math.min(coordinates[0].x, coordinates[1].x);
-      const x2 = Math.max(coordinates[0].x, coordinates[1].x, x1 + 80);
+      const x2 = Math.max(coordinates[0].x, coordinates[1].x, x1 + 96);
       const figures: any[] = [];
       const l618 = levels.find((l) => l.ratio === 0.618);
       const l786 = levels.find((l) => l.ratio === 0.786);
@@ -3288,20 +3324,30 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           },
           styles: {
             style: "fill",
-            color: "rgba(168, 85, 247, 0.05)",
+            color: "rgba(168, 85, 247, 0.08)",
           },
         });
       }
-      for (const lv of levels) {
-        const y = yAxis.convertToPixel(lv.price);
-        const color = lv.isGolden ? "#a855f7" : "#94a3b8";
+
+      const yRawItems = levels.map((lv, idx) => ({
+        id: `fib-${idx}`,
+        y: yAxis.convertToPixel(lv.price),
+      }));
+      const yOffsets = solvePixelYCollisions(yRawItems, 18);
+
+      levels.forEach((lv, idx) => {
+        const y = yRawItems[idx].y;
+        const offsetY = yOffsets[`fib-${idx}`] ?? 0;
+        const color = lv.isGolden
+          ? (isLight ? "#7e22ce" : "#d8b4fe")
+          : (isLight ? "#334155" : "#cbd5e1");
         figures.push({
           type: "line",
           ignoreEvent: true,
           attrs: { coordinates: [{ x: x1, y }, { x: x2, y }] },
           styles: {
-            color: lv.isGolden ? "rgba(168, 85, 247, 0.72)" : "rgba(148,163,184,0.35)",
-            size: lv.isGolden ? 1.2 : 1,
+            color: lv.isGolden ? "rgba(168, 85, 247, 0.78)" : "rgba(148,163,184,0.42)",
+            size: lv.isGolden ? 1.3 : 1,
             style: "dashed",
             dashedValue: [4, 4],
           },
@@ -3311,18 +3357,25 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ignoreEvent: true,
           attrs: {
             x: x2 - 6,
-            y: y - 9,
-            text: `${lv.label} · ${lv.price.toFixed(lv.price >= 100 ? 2 : 4)}`,
+            y: y + offsetY - 9,
+            text: `${lv.label} · ${formatAIPricePlain(lv.price, ext.symbol)}`,
             align: "right",
           },
           styles: {
             style: "fill",
             color,
-            size: 9,
-            backgroundColor: "transparent",
+            size: 11,
+            weight: lv.isGolden ? "bold" : "normal",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: isLight ? "rgba(248, 250, 252, 0.9)" : "rgba(15, 17, 23, 0.84)",
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 1,
+            paddingBottom: 1,
+            borderRadius: 3,
           },
         });
-      }
+      });
       return figures;
     },
   });
@@ -3342,16 +3395,19 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         tp1: number;
         tp2: number;
         riskReward: number;
-        labelOffsets?: { entry?: number; sl?: number; tp2?: number };
+        symbol?: string;
+        theme?: "dark" | "light";
+        labelOffsets?: { entry?: number; sl?: number; tp1?: number; tp2?: number };
       };
+      const isLight = ext.theme === "light";
       const x1 = Math.min(coordinates[0].x, coordinates[1].x);
-      const x2 = Math.min(x1 + 150, Math.max(coordinates[0].x, coordinates[1].x, x1 + 88));
+      const x2 = Math.min(x1 + 170, Math.max(coordinates[0].x, coordinates[1].x, x1 + 104));
       const w = x2 - x1;
       const yE = yAxis.convertToPixel(ext.entry);
       const ySL = yAxis.convertToPixel(ext.stopLoss);
       const yTP1 = yAxis.convertToPixel(ext.tp1);
       const yTP2 = yAxis.convertToPixel(ext.tp2);
-      const fmtP = (p: number) => p.toFixed(p >= 100 ? 2 : 4);
+      const fmtP = (p: number) => formatAIPricePlain(p, ext.symbol);
       const offs = ext.labelOffsets || {};
 
       return [
@@ -3359,45 +3415,51 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         {
           type: "rect",
           attrs: { x: x1, y: Math.min(yE, yTP2), width: w, height: Math.max(6, Math.abs(yTP2 - yE)) },
-          styles: { style: "stroke_fill", color: "rgba(34, 197, 94, 0.07)", borderColor: "rgba(34, 197, 94, 0.55)", borderSize: 1, borderStyle: "dashed", borderDashedValue: [4, 3] },
+          styles: { style: "stroke_fill", color: "rgba(34, 197, 94, 0.08)", borderColor: "rgba(34, 197, 94, 0.58)", borderSize: 1, borderStyle: "dashed", borderDashedValue: [4, 3] },
         },
         // Risk area (Entry -> SL)
         {
           type: "rect",
           attrs: { x: x1, y: Math.min(yE, ySL), width: w, height: Math.max(6, Math.abs(ySL - yE)) },
-          styles: { style: "stroke_fill", color: "rgba(239, 68, 68, 0.07)", borderColor: "rgba(239, 68, 68, 0.55)", borderSize: 1, borderStyle: "dashed", borderDashedValue: [4, 3] },
+          styles: { style: "stroke_fill", color: "rgba(239, 68, 68, 0.08)", borderColor: "rgba(239, 68, 68, 0.58)", borderSize: 1, borderStyle: "dashed", borderDashedValue: [4, 3] },
         },
         // Entry line
         {
           type: "line",
           ignoreEvent: true,
           attrs: { coordinates: [{ x: x1, y: yE }, { x: x2, y: yE }] },
-          styles: { color: "#06b6d4", size: 1.5 },
+          styles: { color: "#06b6d4", size: 1.6 },
         },
         // TP1 inner guide
         {
           type: "line",
           ignoreEvent: true,
           attrs: { coordinates: [{ x: x1, y: yTP1 }, { x: x2, y: yTP1 }] },
-          styles: { color: "rgba(34, 197, 94, 0.7)", size: 1, style: "dashed", dashedValue: [4, 3] },
+          styles: { color: "rgba(34, 197, 94, 0.78)", size: 1.2, style: "dashed", dashedValue: [4, 3] },
         },
         {
           type: "text",
           ignoreEvent: true,
-          attrs: { x: x2 - 6, y: yE - 10 + (offs.entry ?? 0), text: `ENTRY ${fmtP(ext.entry)} · 1:${ext.riskReward}`, align: "right" },
-          styles: { style: "fill", color: "#ffffff", size: 9, backgroundColor: "rgba(8, 145, 178, 0.9)", paddingLeft: 5, paddingRight: 5, paddingTop: 1, paddingBottom: 1, borderRadius: 3 },
+          attrs: { x: x2 - 6, y: yE + (offs.entry ?? 0), text: `ENTRY ${fmtP(ext.entry)} · 1:${ext.riskReward}`, align: "right", baseline: "middle" },
+          styles: { style: "fill", color: "#ffffff", size: 11, weight: "bold", family: '"JetBrains Mono", ui-monospace, monospace', backgroundColor: "rgba(8, 145, 178, 0.94)", paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2, borderRadius: 4 },
         },
         {
           type: "text",
           ignoreEvent: true,
-          attrs: { x: x2 - 6, y: yTP2 - 10 + (offs.tp2 ?? 0), text: `TP2 ${fmtP(ext.tp2)}`, align: "right" },
-          styles: { style: "fill", color: "#22c55e", size: 9, backgroundColor: "transparent" },
+          attrs: { x: x2 - 6, y: yTP1 + (offs.tp1 ?? 0), text: `TP1 ${fmtP(ext.tp1)}`, align: "right", baseline: "middle" },
+          styles: { style: "fill", color: isLight ? "#15803d" : "#4ade80", size: 11, weight: "bold", family: '"JetBrains Mono", ui-monospace, monospace', backgroundColor: isLight ? "rgba(240, 253, 244, 0.94)" : "rgba(15, 17, 23, 0.88)", paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2, borderRadius: 4 },
         },
         {
           type: "text",
           ignoreEvent: true,
-          attrs: { x: x2 - 6, y: ySL + 4 + (offs.sl ?? 0), text: `SL ${fmtP(ext.stopLoss)}`, align: "right" },
-          styles: { style: "fill", color: "#ef4444", size: 9, backgroundColor: "transparent" },
+          attrs: { x: x2 - 6, y: yTP2 + (offs.tp2 ?? 0), text: `TP2 ${fmtP(ext.tp2)}`, align: "right", baseline: "middle" },
+          styles: { style: "fill", color: "#ffffff", size: 11, weight: "bold", family: '"JetBrains Mono", ui-monospace, monospace', backgroundColor: isLight ? "rgba(21, 128, 61, 0.94)" : "rgba(22, 163, 74, 0.92)", paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2, borderRadius: 4 },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: x2 - 6, y: ySL + (offs.sl ?? 0), text: `SL ${fmtP(ext.stopLoss)}`, align: "right", baseline: "middle" },
+          styles: { style: "fill", color: "#ffffff", size: 11, weight: "bold", family: '"JetBrains Mono", ui-monospace, monospace', backgroundColor: isLight ? "rgba(185, 28, 28, 0.94)" : "rgba(220, 38, 38, 0.92)", paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2, borderRadius: 4 },
         },
       ];
     },
@@ -4916,28 +4978,127 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     },
   });
 
+  const _mxImgCache = new Map<
+    string,
+    { img: HTMLImageElement; status: "loading" | "loaded" | "error" }
+  >();
+
+  const getCachedOverlayImage = (url: string) => {
+    if (typeof Image === "undefined") return null;
+    if (!/^(https?:\/\/|data:image\/)/i.test(url)) return null;
+    const hit = _mxImgCache.get(url);
+    if (hit) return hit;
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    const rec: { img: HTMLImageElement; status: "loading" | "loaded" | "error" } = {
+      img,
+      status: "loading",
+    };
+    img.onload = () => {
+      rec.status = img.naturalWidth > 0 ? "loaded" : "error";
+    };
+    img.onerror = () => {
+      rec.status = "error";
+    };
+    img.src = url;
+    _mxImgCache.set(url, rec);
+    return rec;
+  };
+
+  if (typeof (kc as any).registerFigure === "function") {
+    (kc as any).registerFigure({
+      name: "mxImageBox",
+      checkEventOn: (coordinate: { x: number; y: number }, attrs: any) => {
+        if (!attrs) return false;
+        return (
+          coordinate.x >= attrs.x &&
+          coordinate.x <= attrs.x + attrs.width &&
+          coordinate.y >= attrs.y &&
+          coordinate.y <= attrs.y + attrs.height
+        );
+      },
+      draw: (ctx: CanvasRenderingContext2D, attrs: any, styles: any) => {
+        const { x, y, width, height, url, caption } = attrs;
+        const borderCol = styles?.borderColor || "#7c3aed";
+        const entry = url ? getCachedOverlayImage(url) : null;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, y, width, height);
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        ctx.fill();
+        if (entry && entry.status === "loaded" && entry.img.naturalWidth > 0) {
+          ctx.clip();
+          try {
+            ctx.drawImage(entry.img, x, y, width, height);
+          } catch {
+            // ignore tainted/cross-origin fallback
+          }
+          ctx.restore();
+          ctx.save();
+          ctx.strokeStyle = borderCol;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x, y, width, height);
+        } else {
+          ctx.strokeStyle = borderCol;
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(x, y, width, height);
+          ctx.fillStyle = "#e2e8f0";
+          ctx.font = '12px "IBM Plex Sans Arabic", Inter, sans-serif';
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(`🖼 ${caption}`, x + width / 2, y + height / 2);
+        }
+        ctx.restore();
+      },
+    });
+  }
+
   kc.registerOverlay({
     name: "mxImage",
-    totalStep: 2,
+    totalStep: 3,
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: false,
     needDefaultYAxisFigure: false,
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 1) return [];
-      const { x, y } = coordinates[0];
+      const c0 = coordinates[0];
+      const c1 = coordinates[1];
       const color = (overlay.styles as any)?.line?.color || "#7c3aed";
       const raw = typeof overlay.extendData === "string" && overlay.extendData.trim() ? overlay.extendData.trim() : "Chart Snapshot";
-      const caption = raw.replace(/^https?:\/\/.*\//, "").slice(0, 22) || "Image Overlay";
+      const isUrl = /^(https?:\/\/|data:image\/)/i.test(raw);
+      const caption = raw.replace(/^https?:\/\/.*\//, "").slice(0, 24) || "Image Overlay";
+      const entry = isUrl ? getCachedOverlayImage(raw) : null;
+      const w = c1
+        ? Math.max(80, Math.abs(c1.x - c0.x))
+        : entry?.status === "loaded"
+          ? 180
+          : 156;
+      const h = c1
+        ? Math.max(44, Math.abs(c1.y - c0.y))
+        : entry?.status === "loaded" && entry.img.naturalWidth > 0
+          ? Math.max(60, Math.min(220, Math.round(w * (entry.img.naturalHeight / entry.img.naturalWidth))))
+          : 40;
+      const x = c1 ? Math.min(c0.x, c1.x) : c0.x;
+      const y = c1 ? Math.min(c0.y, c1.y) : c0.y;
+      if (typeof (kc as any).registerFigure === "function") {
+        return [
+          {
+            type: "mxImageBox",
+            attrs: { x, y, width: w, height: h, url: isUrl ? raw : "", caption },
+            styles: { borderColor: color },
+          },
+        ];
+      }
       return [
         {
           type: "rect",
-          attrs: { x, y, width: 140, height: 34 },
+          attrs: { x, y, width: w, height: h },
           styles: { style: "stroke_fill", color: "rgba(15, 23, 42, 0.85)", borderColor: color, borderSize: 1.5 },
         },
         {
           type: "text",
-          attrs: { x: x + 70, y: y + 17, text: `🖼 ${caption}`, align: "center", baseline: "middle" },
-          styles: { style: "fill", color: "#e2e8f0", size: 10, backgroundColor: "transparent" },
+          attrs: { x: x + w / 2, y: y + h / 2, text: `🖼 ${caption}`, align: "center", baseline: "middle" },
+          styles: { style: "fill", color: "#e2e8f0", size: 12, backgroundColor: "transparent" },
         },
       ];
     },

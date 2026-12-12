@@ -141,13 +141,17 @@ export default function ChartPage() {
     new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10)
   );
   const splitContainerRef = React.useRef<HTMLDivElement>(null);
-  const [aiBarsLimit, setAiBarsLimit] = React.useState<30 | 60 | 120>(120);
+  const [aiBarsLimit, setAiBarsLimit] = React.useState<30 | 60 | 120 | 200>(120);
   const [goToDateOpen, setGoToDateOpen] = React.useState(false);
   const [goToDateVal, setGoToDateVal] = React.useState(() =>
     new Date().toISOString().slice(0, 10)
   );
   const [justTypeTf, setJustTypeTf] = React.useState("");
   const [floatingCardOpen, setFloatingCardOpen] = React.useState(false);
+  const [liveFloatPrice, setLiveFloatPrice] = React.useState<number | null>(null);
+  const pipWinRef = React.useRef<Window | null>(null);
+  const [paneSymbolTargetIdx, setPaneSymbolTargetIdx] = React.useState<number | null>(null);
+  const [paneSymbolDraft, setPaneSymbolDraft] = React.useState("");
   const [paperOpen, setPaperOpen] = React.useState(false);
   const [liveViewerRoom, setLiveViewerRoom] = React.useState<string | null>(null);
   const [aiCandles, setAICandles] = React.useState<SimpleBar[]>([]);
@@ -358,6 +362,7 @@ export default function ChartPage() {
           v: "vertical-line",
           c: "cross-line",
           f: "fib-retracement",
+          e: "eraser",
         };
         if (altToolMap[lowKey]) {
           e.preventDefault();
@@ -462,16 +467,48 @@ export default function ChartPage() {
     removeDrawing,
   ]);
 
-  // Auto-advance replay bar timer scaled by speed (1x / 2x / 5x)
+  // Auto-advance replay bar timer scaled by speed & auto-stop at end
   React.useEffect(() => {
     if (!replayMode || !replayPlaying) return;
     const stepBars = replaySpeed >= 50 ? Math.floor(replaySpeed / 12) : replaySpeed >= 25 ? 2 : 1;
     const ms = Math.max(40, Math.round(600 / replaySpeed));
     const timer = setInterval(() => {
-      setReplayVisibleCount((n) => n + stepBars);
+      const total = chartActionsRef.current?.getReplayState?.().totalBars;
+      setReplayVisibleCount((n) => {
+        const next = n + stepBars;
+        if (typeof total === "number" && total > 0 && next >= total) {
+          setReplayPlaying(false);
+          return total;
+        }
+        return next;
+      });
     }, ms);
     return () => clearInterval(timer);
-  }, [replayMode, replayPlaying, replaySpeed, setReplayVisibleCount]);
+  }, [replayMode, replayPlaying, replaySpeed, setReplayVisibleCount, setReplayPlaying, chartActionsRef]);
+
+  // Keep Document PiP and floating price card updated live
+  React.useEffect(() => {
+    const syncPrice = () => {
+      const px = replayMode
+        ? chartActionsRef.current?.getReplayState?.().currentPrice
+        : chartActionsRef.current?.getSnapshot?.()?.bars?.slice(-1)[0]?.close;
+      if (typeof px === "number" && Number.isFinite(px)) {
+        setLiveFloatPrice(px);
+        const pip = pipWinRef.current;
+        if (pip && !pip.closed) {
+          const valEl = pip.document.getElementById("pip-price");
+          const symEl = pip.document.getElementById("pip-sym");
+          if (symEl) symEl.textContent = `${symbol} · ${timeframe}`;
+          if (valEl) valEl.textContent = String(px);
+        } else if (pip?.closed) {
+          pipWinRef.current = null;
+        }
+      }
+    };
+    syncPrice();
+    const timer = setInterval(syncPrice, 750);
+    return () => clearInterval(timer);
+  }, [symbol, timeframe, replayMode, floatingCardOpen, replayVisibleCount, chartActionsRef]);
 
   React.useEffect(() => {
     const checkViewport = () => setIsMobileViewport(window.innerWidth < 768);
@@ -483,9 +520,23 @@ export default function ChartPage() {
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
 
-  const loadAICandles = async (): Promise<SimpleBar[]> => {
-    const { klines } = await fetchUnifiedKlines(symbol, timeframe, aiBarsLimit);
-    const bars = klines.slice(-aiBarsLimit).map((k) => ({
+  const loadAICandles = async (limitOverride?: 30 | 60 | 120 | 200): Promise<SimpleBar[]> => {
+    const effLimit = limitOverride ?? aiBarsLimit;
+    if (replayMode) {
+      const visibleSnap = chartActionsRef.current?.getSnapshot?.()?.bars ?? [];
+      const bars = visibleSnap.slice(-effLimit).map((b) => ({
+        timestamp: b.time,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume,
+      }));
+      setAICandles(bars);
+      return bars;
+    }
+    const { klines } = await fetchUnifiedKlines(symbol, timeframe, effLimit);
+    const bars = klines.slice(-effLimit).map((k) => ({
       timestamp: k.openTime,
       open: k.open,
       high: k.high,
@@ -497,10 +548,10 @@ export default function ChartPage() {
     return bars;
   };
 
-  const runLocalAIScan = async (schoolOverride?: AISchool) => {
+  const runLocalAIScan = async (schoolOverride?: AISchool, limitOverride?: 30 | 60 | 120 | 200) => {
     const targetSchool = schoolOverride ?? aiSchool;
     try {
-      const candles = await loadAICandles();
+      const candles = await loadAICandles(limitOverride);
       if (!candles.length) {
         throw new Error(tx("لا توجد بيانات شموع متاحة للتحليل.", "No candle data available for analysis."));
       }
@@ -599,6 +650,10 @@ export default function ChartPage() {
         summaryEn: data.summary_en || localPayload.summaryEn,
         zones: cloudZones.length > 0 ? cloudZones : localPayload.zones,
         tradeSetup: keepSetup ? localPayload.tradeSetup : null,
+        bullScenario: data.bull_scenario ?? localPayload.bullScenario,
+        bearScenario: data.bear_scenario ?? localPayload.bearScenario,
+        keyLevels: Array.isArray(data.key_levels) ? data.key_levels : localPayload.keyLevels,
+        riskScore: typeof data.risk_score === "number" ? data.risk_score : localPayload.riskScore,
         source: "cloud",
       });
 
@@ -694,9 +749,13 @@ export default function ChartPage() {
         const pipWin = await pipApi.requestWindow({ width: 260, height: 110 });
         const snap = chartActionsRef.current?.getSnapshot?.();
         const last = snap?.bars?.[snap.bars.length - 1];
+        pipWinRef.current = pipWin;
+        pipWin.addEventListener("pagehide", () => {
+          if (pipWinRef.current === pipWin) pipWinRef.current = null;
+        });
         pipWin.document.body.style.cssText =
-          "margin:0;padding:12px;font-family:system-ui,sans-serif;background:#131315;color:#eaeaea;display:flex;flex-direction:column;justify-content:center;";
-        pipWin.document.body.innerHTML = `<div style="font-size:12px;color:#8a8a90;">${symbol} · ${timeframe}</div><div style="font-size:22px;font-weight:700;font-family:ui-monospace,monospace;margin-top:4px;">${last ? last.close : "--"}</div>`;
+          "margin:0;padding:12px;font-family:system-ui,sans-serif;background:#0f1117;color:#eaeaea;display:flex;flex-direction:column;justify-content:center;";
+        pipWin.document.body.innerHTML = `<div id="pip-sym" style="font-size:12px;color:#94a3b8;">${symbol} · ${timeframe}</div><div id="pip-price" style="font-size:22px;font-weight:700;font-family:ui-monospace,monospace;margin-top:4px;">${last ? last.close : "--"}</div>`;
         return;
       } catch {
         // fallback to in-app floating badge
@@ -759,13 +818,16 @@ export default function ChartPage() {
           <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-border/70 liquid-glass text-xs shrink-0 z-20">
             <FoldChip inline />
             {!simpleChartMode && (
-            <div className="hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-full border border-border bg-surface text-[10px] text-muted shrink-0">
+            <div className="hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-full border border-border bg-surface text-xs text-muted shrink-0">
               <span>{tx("نطاق AI:", "AI Region:")}</span>
-              {([30, 60, 120] as const).map((n) => (
+              {([30, 60, 120, 200] as const).map((n) => (
                 <button
                   key={n}
                   type="button"
-                  onClick={() => setAiBarsLimit(n)}
+                  onClick={() => {
+                    setAiBarsLimit(n);
+                    if (aiAnalysis) void runLocalAIScan(undefined, n);
+                  }}
                   className={`px-1.5 py-0.5 rounded font-mono ${
                     aiBarsLimit === n ? "bg-accent text-white" : "hover:text-text"
                   }`}
@@ -783,7 +845,7 @@ export default function ChartPage() {
               maxSymbols={3}
             />
             {count > 1 && (
-              <div className="hidden md:flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-[10px] text-muted shrink-0">
+              <div className="hidden md:flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-xs text-muted shrink-0">
                 <button
                   type="button"
                   onClick={() => setSyncSplitCrosshair(!syncSplitCrosshair)}
@@ -814,7 +876,7 @@ export default function ChartPage() {
               <button
                 type="button"
                 onClick={() => setAIBannerVisible(true)}
-                className="flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-0.5 text-[10px] font-medium text-accent hover:bg-accent/20 transition-colors shrink-0"
+                className="flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-0.5 text-xs font-medium text-accent hover:bg-accent/20 transition-colors shrink-0"
                 title={tx("فتح لوحة التحليل الذكي", "Open Chart AI Inspector")}
               >
                 <span className="font-mono uppercase">{aiSchool}</span>
@@ -862,7 +924,7 @@ export default function ChartPage() {
                   className="relative bg-surface min-w-0 min-h-0 overflow-hidden"
                 >
                   {count > 1 && i > 0 && (
-                    <div className="absolute top-8 start-2 z-20 flex items-center gap-1 liquid-pill rounded-full px-2 py-0.5 text-[11px]">
+                    <div className="absolute top-8 start-2 z-20 flex items-center gap-1 liquid-pill rounded-full px-2 py-0.5 text-xs">
                       <select
                         value={paneSym}
                         onChange={(e) => {
@@ -892,16 +954,10 @@ export default function ChartPage() {
                       <button
                         type="button"
                         onClick={() => {
-                          const typed = typeof window !== "undefined"
-                            ? window.prompt("Enter symbol (e.g. BTC.D, TOTAL, MEXC:KASUSDT, AAPL):", paneSym)
-                            : null;
-                          if (!typed?.trim()) return;
-                          const nextSym = parseSymbolDescriptor(typed).canonical;
-                          if (nextSym) {
-                            setPaneSymbols((prev) => prev.map((s, idx) => (idx === i ? nextSym : s)));
-                          }
+                          setPaneSymbolTargetIdx(i);
+                          setPaneSymbolDraft(paneSym);
                         }}
-                        className="px-1 text-[10px] text-muted hover:text-accent"
+                        className="px-1 text-xs text-muted hover:text-accent"
                         title="Custom symbol for this pane"
                         aria-label={`Custom symbol for pane ${i + 1}`}
                       >
@@ -953,7 +1009,7 @@ export default function ChartPage() {
                             )
                           );
                         }}
-                        className="px-1 rounded text-[10px] text-muted hover:text-accent border-s border-border ps-1"
+                        className="px-1 rounded text-xs text-muted hover:text-accent border-s border-border ps-1"
                         title={tx("مزامنة المؤشرات لهذه اللوحة", "Sync indicators to this pane")}
                       >
                         {tx("مؤشرات", "Ind")} ({paneIndicators[i]?.length ?? activeIndicators.length})
@@ -1077,7 +1133,7 @@ export default function ChartPage() {
                     <button
                       key={sp}
                       onClick={() => setReplaySpeed(sp)}
-                      className={`px-1 py-0.5 rounded font-mono text-[10px] ${
+                      className={`px-1 py-0.5 rounded font-mono text-xs ${
                         replaySpeed === sp
                           ? "bg-accent text-white"
                           : "text-muted hover:text-text"
@@ -1098,14 +1154,14 @@ export default function ChartPage() {
                       chartActionsRef.current?.jumpToReplayDate?.(ts);
                     }
                   }}
-                  className="hidden sm:inline-block rounded border border-border bg-surface-2 px-1 py-0.5 text-[10px] font-mono text-text outline-none focus:border-accent"
+                  className="hidden sm:inline-block rounded border border-border bg-surface-2 px-1 py-0.5 text-xs font-mono text-text outline-none focus:border-accent"
                   title={tx("الانتقال لتاريخ البداية", "Jump replay to date")}
                   aria-label="Replay start date"
                 />
                 <button
                   type="button"
                   onClick={() => chartActionsRef.current?.jumpToExtremeReplay?.("ath")}
-                  className="hidden md:inline px-1.5 py-0.5 rounded border border-border bg-surface-2 text-[10px] font-mono text-muted hover:text-up"
+                  className="hidden md:inline px-1.5 py-0.5 rounded border border-border bg-surface-2 text-xs font-mono text-muted hover:text-up"
                   title={tx("القفز لأعلى قمة تاريخية", "Jump to historical Peak")}
                 >
                   ATH
@@ -1113,7 +1169,7 @@ export default function ChartPage() {
                 <button
                   type="button"
                   onClick={() => chartActionsRef.current?.jumpToExtremeReplay?.("crash")}
-                  className="hidden md:inline px-1.5 py-0.5 rounded border border-border bg-surface-2 text-[10px] font-mono text-muted hover:text-down"
+                  className="hidden md:inline px-1.5 py-0.5 rounded border border-border bg-surface-2 text-xs font-mono text-muted hover:text-down"
                   title={tx("القفز لأقوى هبوط تاريخي", "Jump to historical Drop")}
                 >
                   Low
@@ -1121,7 +1177,7 @@ export default function ChartPage() {
                 <button
                   type="button"
                   onClick={() => setReplayPickingBar(!replayPickingBar)}
-                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] transition-colors ${
+                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-xs transition-colors ${
                     replayPickingBar
                       ? "border-accent bg-accent text-white"
                       : "border-border bg-surface-2 text-muted hover:text-text"
@@ -1132,6 +1188,29 @@ export default function ChartPage() {
                   <Scissors className="w-3 h-3" />
                   <span className="hidden sm:inline">{tx("اختر شمعة", "Pick Bar")}</span>
                 </button>
+                {replayPickingBar && (
+                  <span className="px-2 py-0.5 rounded bg-accent/15 text-accent text-xs font-medium">
+                    {tx("انقر على أي شمعة بالشارت للرجوع إليها", "Click any candle to rewind")}
+                  </span>
+                )}
+                {(() => {
+                  const total = Math.max(20, chartActionsRef.current?.getReplayState?.().totalBars ?? 250);
+                  return (
+                    <input
+                      type="range"
+                      min={10}
+                      max={total}
+                      value={Math.min(replayVisibleCount, total)}
+                      onChange={(e) => {
+                        setReplayPlaying(false);
+                        setReplayVisibleCount(Number(e.target.value));
+                      }}
+                      className="w-24 sm:w-32 accent-accent cursor-pointer"
+                      aria-label={tx("شريط تمرير الإعادة", "Replay scrubber")}
+                      title={`${replayVisibleCount} / ${total}`}
+                    />
+                  );
+                })()}
                 <button
                   onClick={() => {
                     const total = chartActionsRef.current?.getReplayState?.().totalBars ?? 250;
@@ -1147,7 +1226,7 @@ export default function ChartPage() {
                 </button>
                 <button
                   onClick={() => setPaperOpen((p) => !p)}
-                  className={`px-2 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+                  className={`px-2 py-0.5 rounded border text-xs font-medium transition-colors ${
                     paperOpen
                       ? "border-accent bg-accent/15 text-accent"
                       : "border-border bg-surface-2 text-muted hover:text-text"
@@ -1166,7 +1245,7 @@ export default function ChartPage() {
             )}
 
             {replayMode && paperOpen && (
-              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur text-[11px] shadow-lg font-mono">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur text-xs shadow-lg font-mono">
                 <span className="text-muted">
                   {tx("الرصيد:", "Bal:")}{" "}
                   <strong className="text-text">${(paperAccount.balance + openPaperPnl).toFixed(2)}</strong>
@@ -1221,18 +1300,18 @@ export default function ChartPage() {
             <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent bg-surface/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg flex items-center gap-2">
               <span className="text-muted">{tx("الإطار الزمني:", "Timeframe:")}</span>
               <span className="font-mono font-bold text-accent">{justTypeTf}</span>
-              <span className="text-[10px] text-muted">{tx("Enter للتأكيد", "Enter to switch")}</span>
+              <span className="text-xs text-muted">{tx("Enter للتأكيد", "Enter to switch")}</span>
             </div>
           )}
 
           {floatingCardOpen && (
             <div className="fixed bottom-12 end-6 z-50 rounded-xl border border-accent/60 bg-surface/95 backdrop-blur px-4 py-2.5 shadow-2xl flex items-center gap-3">
               <div>
-                <div className="text-[10px] text-muted font-mono">
+                <div className="text-xs text-muted font-mono">
                   {symbol} · {timeframe}
                 </div>
                 <div className="text-sm font-bold font-mono text-text">
-                  {chartActionsRef.current?.getSnapshot?.()?.bars?.slice(-1)[0]?.close ?? "--"}
+                  {liveFloatPrice ?? chartActionsRef.current?.getSnapshot?.()?.bars?.slice(-1)[0]?.close ?? "--"}
                 </div>
               </div>
               <button
@@ -1243,6 +1322,56 @@ export default function ChartPage() {
               >
                 <X className="w-3.5 h-3.5" />
               </button>
+            </div>
+          )}
+
+          {paneSymbolTargetIdx !== null && (
+            <div
+              className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+              onClick={() => setPaneSymbolTargetIdx(null)}
+            >
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const nextSym = parseSymbolDescriptor(paneSymbolDraft).canonical;
+                  if (nextSym) {
+                    setPaneSymbols((prev) =>
+                      prev.map((s, idx) => (idx === paneSymbolTargetIdx ? nextSym : s))
+                    );
+                  }
+                  setPaneSymbolTargetIdx(null);
+                }}
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-xs rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
+              >
+                <div className="font-bold text-sm text-text">
+                  {tx(`تعيين رمز اللوحة ${paneSymbolTargetIdx + 1}`, `Set Pane ${paneSymbolTargetIdx + 1} Symbol`)}
+                </div>
+                <input
+                  type="text"
+                  autoFocus
+                  dir="ltr"
+                  value={paneSymbolDraft}
+                  onChange={(e) => setPaneSymbolDraft(e.target.value.toUpperCase())}
+                  placeholder="BTCUSDT, AAPL, GC=F, EURUSD=X"
+                  className="w-full h-9 px-3 rounded-lg border border-border bg-surface-2 font-mono text-text outline-none focus:border-accent"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPaneSymbolTargetIdx(null)}
+                    className="px-3 py-1.5 rounded-lg border border-border bg-surface-2 text-muted hover:text-text"
+                  >
+                    {tx("إلغاء", "Cancel")}
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded-lg bg-accent text-white font-semibold hover:bg-accent-hover"
+                  >
+                    {tx("تطبيق", "Apply")}
+                  </button>
+                </div>
+              </form>
             </div>
           )}
 
@@ -1302,7 +1431,9 @@ export default function ChartPage() {
           <AIAnalysisBanner
             docked
             bars={aiCandles}
-            onRunLocalScan={(s) => void runLocalAIScan(s)}
+            aiBarsLimit={aiBarsLimit}
+            onChangeBarsLimit={setAiBarsLimit}
+            onRunLocalScan={(s, l) => void runLocalAIScan(s, l)}
             onEnhanceCloud={() => void runCloudEnhancement()}
           />
           </div>

@@ -185,16 +185,16 @@ export function AdminUsersTab({
                         <BadgeCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                       )}
                     </div>
-                    <div className="text-[11px] text-muted font-mono">
+                    <div className="text-xs text-muted font-mono">
                       {u.email || "—"} {u.username ? `· @${u.username}` : ""}
                     </div>
                     {u.ban_reason && (
-                      <div className="text-[10px] text-down mt-0.5">{u.ban_reason}</div>
+                      <div className="text-xs text-down mt-0.5">{u.ban_reason}</div>
                     )}
                   </td>
                   <td className="py-2 px-2">
                     <span
-                      className={`inline-block px-2 py-0.5 rounded-full font-mono text-[10px] uppercase ${
+                      className={`inline-block px-2 py-0.5 rounded-full font-mono text-xs uppercase ${
                         st === "active"
                           ? "bg-up/15 text-up"
                           : st === "banned" || st === "suspended"
@@ -366,7 +366,7 @@ export function AdminUsersTab({
                     ? "حظر الحساب"
                     : "Ban Account"}
             </h3>
-            <div className="text-[11px] font-mono text-muted">
+            <div className="text-xs font-mono text-muted">
               {actionUser.user.email || actionUser.user.id}
             </div>
             {actionUser.mode === "override" ? (
@@ -591,7 +591,7 @@ export function AdminInvitesTab({ apiFetch, isAr }: { apiFetch: AdminApiFn; isAr
                 <td className="py-2 px-2 font-mono font-bold text-text">{inv.code}</td>
                 <td className="py-2 px-2 font-mono text-muted">{inv.used_count}/{inv.max_uses}</td>
                 <td className="py-2 px-2">
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono ${inv.is_active !== false ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-mono ${inv.is_active !== false ? "bg-up/15 text-up" : "bg-down/15 text-down"}`}>
                     {inv.is_active !== false ? "active" : "revoked"}
                   </span>
                 </td>
