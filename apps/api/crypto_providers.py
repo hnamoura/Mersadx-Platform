@@ -85,6 +85,8 @@ EXCHANGE_PREFIXES = {
     "OKX": "OKX",
     "GATE": "GATE",
     "GATEIO": "GATE",
+    "KUCOIN": "KUCOIN",
+    "BITGET": "BITGET",
     "CG": "CG",
     "COINGECKO": "CG",
     "GT": "GT",
@@ -1164,6 +1166,76 @@ async def _ohlcv_geckoterminal(
     return {"source": "geckoterminal", "resolved_symbol": f"GT:{network}/{address}", "candles": bars}
 
 
+async def _ohlcv_kucoin(
+    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
+    base, quote = split_base_quote(body)
+    if not base or not quote:
+        return None
+    pair = f"{base}-{quote}"
+    tf_map = {
+        "1m": "1min", "3m": "3min", "5m": "5min", "15m": "15min", "30m": "30min",
+        "1h": "1hour", "2h": "2hour", "4h": "4hour", "6h": "6hour", "8h": "8hour", "12h": "12hour",
+        "1d": "1day", "1w": "1week",
+    }
+    k_tf = tf_map.get(interval, "1hour")
+    params: Dict[str, Any] = {"symbol": pair, "type": k_tf}
+    if end_time:
+        params["endAt"] = str(int(end_time // 1000))
+    r = await client.get("https://api.kucoin.com/api/v1/market/candles", params=params)
+    data = (_json_or_none(r) or {}).get("data") or []
+    bars = [
+        {
+            "timestamp": int(float(row[0])) * 1000,
+            "open": float(row[1]),
+            "close": float(row[2]),
+            "high": float(row[3]),
+            "low": float(row[4]),
+            "volume": float(row[5]) if len(row) > 5 else 0.0,
+        }
+        for row in reversed(data[:300])
+        if len(row) >= 5
+    ]
+    if not bars:
+        return None
+    return {"source": "kucoin", "resolved_symbol": f"KUCOIN:{pair}", "candles": bars}
+
+
+async def _ohlcv_bitget(
+    client: httpx.AsyncClient, body: str, interval: str, end_time: Optional[int] = None
+) -> Optional[Dict[str, Any]]:
+    base, quote = split_base_quote(body)
+    if not base or not quote:
+        return None
+    pair = f"{base}{quote}"
+    tf_map = {
+        "1m": "1min", "3m": "3min", "5m": "5min", "15m": "15min", "30m": "30min",
+        "1h": "1h", "4h": "4h", "6h": "6h", "12h": "12h", "1d": "1day", "1w": "1week",
+    }
+    b_tf = tf_map.get(interval, "1h")
+    params: Dict[str, Any] = {"symbol": pair, "granularity": b_tf, "limit": "300"}
+    if end_time:
+        params["endTime"] = str(int(end_time))
+    r = await client.get("https://api.bitget.com/api/v2/spot/market/candles", params=params)
+    data = (_json_or_none(r) or {}).get("data") or []
+    bars = [
+        {
+            "timestamp": int(row[0]),
+            "open": float(row[1]),
+            "high": float(row[2]),
+            "low": float(row[3]),
+            "close": float(row[4]),
+            "volume": float(row[5]) if len(row) > 5 else 0.0,
+        }
+        for row in data[:300]
+        if len(row) >= 5
+    ]
+    if not bars:
+        return None
+    bars.sort(key=lambda b: b["timestamp"])
+    return {"source": "bitget", "resolved_symbol": f"BITGET:{pair}", "candles": bars}
+
+
 _EXCHANGE_OHLCV_MAP = {
     "BINANCE": _ohlcv_binance_spot,
     "BINANCEF": _ohlcv_binance_futures,
@@ -1172,6 +1244,8 @@ _EXCHANGE_OHLCV_MAP = {
     "BYBIT": _ohlcv_bybit,
     "OKX": _ohlcv_okx,
     "GATE": _ohlcv_gate,
+    "KUCOIN": lambda c, b, iv, et=None: _ohlcv_kucoin(c, b, iv, et),
+    "BITGET": lambda c, b, iv, et=None: _ohlcv_bitget(c, b, iv, et),
     "CG": _ohlcv_coingecko,
     "GT": _ohlcv_geckoterminal,
 }
@@ -1453,6 +1527,54 @@ async def fetch_keyless_crypto_quote(
                 "source": "gate_spot",
             }
 
+        async def _try_kucoin() -> Optional[Dict[str, Any]]:
+            kpair = f"{base}-{quote}"
+            r = await client.get("https://api.kucoin.com/api/v1/market/stats", params={"symbol": kpair})
+            data = (_json_or_none(r) or {}).get("data") or {}
+            price = _safe_float(data.get("last"))
+            if price <= 0:
+                return None
+            chg_pct = _safe_float(data.get("changeRate")) * 100.0
+            return {
+                "symbol": f"KUCOIN:{kpair}",
+                "nameEn": f"{base}/{quote} (KuCoin)",
+                "nameAr": f"{base}/{quote} (KuCoin)",
+                "price": price,
+                "change": price * (chg_pct / 100.0),
+                "changePercent": chg_pct,
+                "high": _safe_float(data.get("high"), price),
+                "low": _safe_float(data.get("low"), price),
+                "volume": _safe_float(data.get("vol")),
+                "quoteVolume": _safe_float(data.get("volValue")),
+                "delayed": False,
+                "source": "kucoin_spot",
+            }
+
+        async def _try_bitget() -> Optional[Dict[str, Any]]:
+            r = await client.get("https://api.bitget.com/api/v2/spot/market/tickers", params={"symbol": pair})
+            rows = (_json_or_none(r) or {}).get("data") or []
+            if not rows:
+                return None
+            row = rows[0]
+            price = _safe_float(row.get("lastPr"))
+            if price <= 0:
+                return None
+            chg_pct = _safe_float(row.get("change24h")) * 100.0
+            return {
+                "symbol": f"BITGET:{pair}",
+                "nameEn": f"{base}/{quote} (Bitget)",
+                "nameAr": f"{base}/{quote} (Bitget)",
+                "price": price,
+                "change": price * (chg_pct / 100.0),
+                "changePercent": chg_pct,
+                "high": _safe_float(row.get("high24h"), price),
+                "low": _safe_float(row.get("low24h"), price),
+                "volume": _safe_float(row.get("baseVolume")),
+                "quoteVolume": _safe_float(row.get("quoteVolume")),
+                "delayed": False,
+                "source": "bitget_spot",
+            }
+
         providers = {
             "BINANCE": _try_binance_spot,
             "BINANCEF": _try_binance_fut,
@@ -1461,6 +1583,8 @@ async def fetch_keyless_crypto_quote(
             "BYBIT": _try_bybit,
             "OKX": _try_okx,
             "GATE": _try_gate,
+            "KUCOIN": _try_kucoin,
+            "BITGET": _try_bitget,
         }
         if pref_ex in ("CG", "GT"):
             # Direct CG/GT resolution — skip probing centralized CEX orderbooks

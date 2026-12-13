@@ -116,6 +116,7 @@ export function ChartAIInspector({
   const [collapsed, setCollapsed] = React.useState(false);
   const [qaInput, setQaInput] = React.useState("");
   const [qaReply, setQaReply] = React.useState<string | null>(null);
+  const [qaHistory, setQaHistory] = React.useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
   const [qaLoading, setQaLoading] = React.useState(false);
   const [localMtf, setLocalMtf] = React.useState<MtfTimeframeSignal[]>([]);
   const [mtfLoading, setMtfLoading] = React.useState(false);
@@ -367,6 +368,9 @@ export function ChartAIInspector({
     setQaReply(localAns);
     setQaInput("");
 
+    const priorTurns = qaHistory.slice(-6);
+    setQaHistory((prev) => [...prev.slice(-6), { role: "user", content: clean }]);
+
     const supabase = getSupabaseClient();
     if (!supabase) return;
     try {
@@ -375,27 +379,83 @@ export function ChartAIInspector({
       if (!token) return;
       setQaLoading(true);
       const sourceBars = (bars.length > 0 ? bars : snapBars ?? []).slice(-60);
+      const payloadBody = JSON.stringify({
+        symbol: targetSymbol,
+        timeframe: targetTimeframe,
+        school: activeSchool,
+        locale,
+        question: clean,
+        candles: sourceBars,
+        structural_context: aiAnalysis ?? undefined,
+        history: priorTurns,
+      });
+      const headers = {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      };
+
+      // Try SSE token streaming first for instant response rendering
+      const streamResp = await fetch(`${getApiBaseUrl()}/api/v1/ai/copilot/stream`, {
+        method: "POST",
+        headers,
+        body: payloadBody,
+      });
+
+      if (streamResp.ok && streamResp.body) {
+        const reader = streamResp.body.getReader();
+        const decoder = new TextDecoder();
+        let sseBuf = "";
+        let streamedText = "";
+        let curEvent = "message";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          sseBuf += decoder.decode(value, { stream: true });
+          const lines = sseBuf.split(/\r?\n/);
+          sseBuf = lines.pop() ?? "";
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) {
+              curEvent = "message";
+              continue;
+            }
+            if (line.startsWith("event:")) {
+              curEvent = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              try {
+                const evtData = JSON.parse(line.slice(5).trim());
+                if (curEvent === "delta" && typeof evtData.text === "string") {
+                  streamedText += evtData.text;
+                  setQaReply(streamedText);
+                } else if (curEvent === "done") {
+                  const finalTxt = (evtData.answer || (locale === "ar" ? evtData.answer_ar : evtData.answer_en) || streamedText).trim();
+                  if (finalTxt) {
+                    setQaReply(finalTxt);
+                    setQaHistory((prev) => [...prev.slice(-7), { role: "assistant", content: finalTxt }]);
+                  }
+                }
+              } catch {
+                // ignore malformed chunk frame
+              }
+            }
+          }
+        }
+        if (streamedText.trim()) return;
+      }
+
       const resp = await fetch(`${getApiBaseUrl()}/api/v1/ai/copilot`, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          symbol: targetSymbol,
-          timeframe: targetTimeframe,
-          school: activeSchool,
-          locale,
-          question: clean,
-          candles: sourceBars,
-          structural_context: aiAnalysis ?? undefined,
-        }),
+        headers,
+        body: payloadBody,
       });
       if (resp.ok) {
         const json = await resp.json();
         const cloudText = locale === "ar" ? json.answer_ar || json.answer_en : json.answer_en || json.answer_ar;
         if (typeof cloudText === "string" && cloudText.trim()) {
-          setQaReply(cloudText.trim());
+          const finalTxt = cloudText.trim();
+          setQaReply(finalTxt);
+          setQaHistory((prev) => [...prev.slice(-7), { role: "assistant", content: finalTxt }]);
         }
       }
     } catch {

@@ -464,6 +464,18 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     overlay: true,
     params: [
       { key: "period", label: "الفترة", labelEn: "Period", type: "number", default: 50, min: 1, max: 500, step: 1 },
+      {
+        key: "rows",
+        label: "الصفوف",
+        labelEn: "Rows",
+        type: "select",
+        default: "24",
+        options: [
+          { label: "24", labelEn: "24 Rows", value: "24" },
+          { label: "48", labelEn: "48 Rows", value: "48" },
+          { label: "72", labelEn: "72 Rows", value: "72" },
+        ],
+      },
     ],
   },
 
@@ -490,6 +502,25 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
           { label: "الأسبوع", labelEn: "Week", value: "week" },
           { label: "الشهر", labelEn: "Month", value: "month" },
         ],
+      },
+      {
+        key: "rows",
+        label: "الصفوف",
+        labelEn: "Rows",
+        type: "select",
+        default: "24",
+        options: [
+          { label: "24", labelEn: "24 Rows", value: "24" },
+          { label: "48", labelEn: "48 Rows", value: "48" },
+          { label: "72", labelEn: "72 Rows", value: "72" },
+        ],
+      },
+      {
+        key: "nakedPoc",
+        label: "تمديد nPOC",
+        labelEn: "Naked POC",
+        type: "boolean",
+        default: true,
       },
     ],
   },

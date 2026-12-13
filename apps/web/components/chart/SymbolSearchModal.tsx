@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { X, Search, Star, Check, Terminal, Plus, Loader2 } from "lucide-react";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
@@ -24,6 +25,7 @@ interface PaletteCommand {
   titleEn: string;
   hint: string;
   keywords: string;
+  navigate?: string;
   run: () => void;
 }
 
@@ -70,6 +72,9 @@ export const SymbolSearchModal: React.FC = () => {
     setScriptEditorOpen,
   } = useChartStore();
   const { locale, tx } = useLocale();
+  const router = useRouter();
+  const pathname = usePathname();
+  const onChartRoute = (pathname ?? "").startsWith("/chart");
   const { allTickers } = useBinanceTickers();
   const [activeTab, setActiveTab] = React.useState<SearchTab>("all");
   const [query, setQuery] = React.useState("");
@@ -318,6 +323,16 @@ export const SymbolSearchModal: React.FC = () => {
       { id: "cmd-tf-1h", titleAr: "إطار ساعة 1H", titleEn: "Timeframe 1h", hint: "1h", keywords: "1h timeframe", run: () => setTimeframe("1h") },
       { id: "cmd-tf-4h", titleAr: "إطار 4 ساعات", titleEn: "Timeframe 4h", hint: "4h", keywords: "4h timeframe", run: () => setTimeframe("4h") },
       { id: "cmd-tf-1d", titleAr: "إطار يومي 1D", titleEn: "Timeframe 1d", hint: "1d", keywords: "1d daily timeframe", run: () => setTimeframe("1d") },
+      { id: "nav-chart", titleAr: "الانتقال إلى الرسم البياني", titleEn: "Go to Chart", hint: "Page", keywords: "chart page go navigate terminal", navigate: "/chart", run: () => router.push("/chart") },
+      { id: "nav-markets", titleAr: "الانتقال إلى الأسواق", titleEn: "Go to Markets", hint: "Page", keywords: "markets page go navigate overview dominance", navigate: "/markets", run: () => router.push("/markets") },
+      { id: "nav-screener", titleAr: "الانتقال إلى الفرص", titleEn: "Go to Screener", hint: "Page", keywords: "screener page go navigate filter scan", navigate: "/screener", run: () => router.push("/screener") },
+      { id: "nav-heatmap", titleAr: "الانتقال إلى الخريطة الحرارية", titleEn: "Go to Heatmap", hint: "Page", keywords: "heatmap page go navigate treemap bubble", navigate: "/heatmap", run: () => router.push("/heatmap") },
+      { id: "nav-portfolio", titleAr: "الانتقال إلى المحفظة", titleEn: "Go to Portfolio", hint: "Page", keywords: "portfolio page go navigate holdings pnl lots", navigate: "/portfolio", run: () => router.push("/portfolio") },
+      { id: "nav-ai", titleAr: "الانتقال إلى الذكاء الاصطناعي", titleEn: "Go to AI Copilot", hint: "Page", keywords: "ai copilot page go navigate briefing analysis", navigate: "/ai", run: () => router.push("/ai") },
+      { id: "nav-ideas", titleAr: "الانتقال إلى أفكار التداول", titleEn: "Go to Trade Ideas", hint: "Page", keywords: "ideas page go navigate social setups predictions", navigate: "/ideas", run: () => router.push("/ideas") },
+      { id: "nav-store", titleAr: "الانتقال إلى المتجر", titleEn: "Go to Script Store", hint: "Page", keywords: "store page go navigate scripts marketplace", navigate: "/store", run: () => router.push("/store") },
+      { id: "nav-challenges", titleAr: "الانتقال إلى التحديات", titleEn: "Go to Challenges", hint: "Page", keywords: "challenges page go navigate leaderboard puzzle", navigate: "/challenges", run: () => router.push("/challenges") },
+      { id: "nav-studio", titleAr: "الانتقال إلى استوديو السكربت", titleEn: "Go to Script Studio", hint: "Page", keywords: "studio script page go navigate ide", navigate: "/chart/script", run: () => router.push("/chart/script") },
     ],
     [
       setIndicatorsModalOpen,
@@ -334,6 +349,7 @@ export const SymbolSearchModal: React.FC = () => {
       setZenMode,
       setChartType,
       setTimeframe,
+      router,
     ]
   );
 
@@ -369,11 +385,17 @@ export const SymbolSearchModal: React.FC = () => {
   const select = (sym: string) => {
     setSymbol(sym);
     setSymbolSearchOpen(false);
+    if (!onChartRoute) {
+      router.push(`/chart?symbol=${encodeURIComponent(sym)}`);
+    }
   };
 
   const runCommand = (cmd: PaletteCommand) => {
     cmd.run();
     setSymbolSearchOpen(false);
+    if (!cmd.navigate && !onChartRoute) {
+      router.push("/chart");
+    }
   };
 
   const sourceBadgeText = (row: DisplayRow) => {
@@ -513,6 +535,7 @@ export const SymbolSearchModal: React.FC = () => {
                 <button
                   key={cmd.id}
                   type="button"
+                  data-kbd-idx={isCommandMode ? idx : undefined}
                   onClick={() => runCommand(cmd)}
                   className={`w-full flex items-center justify-between px-3 py-1.5 rounded text-xs transition-colors ${
                     isCommandMode && idx === commandIdx

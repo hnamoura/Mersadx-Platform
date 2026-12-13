@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { Search, Layers, BarChart2, ShieldOff, RotateCw } from "lucide-react";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
-import { fetchMarketQuotes } from "@/lib/market-data";
+import { fetchMarketQuotes, fetchMarketHeatmap } from "@/lib/market-data";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { MarketingNav } from "@/components/layout/MarketingNav";
@@ -17,6 +17,7 @@ import {
   formatCompactUsd,
   formatSignedPercent,
   getAssetDisplayName,
+  getCryptoSector,
   squarifyTreemap,
   type AssetClass,
   type NonCryptoAssetClass,
@@ -34,7 +35,8 @@ type HeatmapItem = {
   delayed?: boolean;
 };
 
-type SizeMetric = "volume" | "volatility";
+type SizeMetric = "marketCap" | "volume" | "volatility";
+type HeatmapTf = "1h" | "4h" | "24h" | "7d";
 
 const STABLE_BASES = new Set([
   "USDC",
@@ -71,6 +73,9 @@ const SECTOR_MEME = new Set([
 ]);
 
 const STOCK_TECH = new Set(["AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "NFLX", "AMD", "AVGO", "INTC", "ORCL", "CRM", "TSM"]);
+const STOCK_FINANCE = new Set(["JPM", "V", "MA", "BAC", "GS", "BRK-B", "WFC", "C", "PYPL", "SQ"]);
+const STOCK_HEALTH = new Set(["LLY", "UNH", "JNJ", "PFE", "ABBV", "MRK", "TMO", "AMGN"]);
+const STOCK_ENERGY = new Set(["XOM", "CVX", "COP", "SLB", "OXY", "EOG"]);
 
 const SECTOR_LABELS: Record<string, { ar: string; en: string }> = {
   "Layer 1": { ar: "الطبقة الأولى L1", en: "Layer 1" },
@@ -79,7 +84,10 @@ const SECTOR_LABELS: Record<string, { ar: string; en: string }> = {
   "Meme & Alt": { ar: "عملات الميم والبديلة", en: "Meme & Alt" },
   "Other Cap": { ar: "أصول أخرى", en: "Other Cap" },
   "Tech & Semis": { ar: "التقنية والرقائق", en: "Tech & Semis" },
-  "Finance & Consumer": { ar: "المال والمستهلك", en: "Finance & Consumer" },
+  Financials: { ar: "القطاع المالي", en: "Financials" },
+  Healthcare: { ar: "الرعاية الصحية", en: "Healthcare" },
+  Energy: { ar: "الطاقة", en: "Energy" },
+  "Consumer & Ind": { ar: "الاستهلاك والصناعة", en: "Consumer & Ind" },
   "USD Majors": { ar: "الأزواج الرئيسية", en: "USD Majors" },
   "Cross Pairs": { ar: "الأزواج التقاطعية", en: "Cross Pairs" },
   Metals: { ar: "المعادن", en: "Metals" },
@@ -97,13 +105,26 @@ function classifySector(
   const base = symbol.replace(/USDT$/i, "").toUpperCase();
   let key = "Other Cap";
   if (assetClass === "crypto") {
-    if (SECTOR_L1.has(base)) key = "Layer 1";
+    const sharedSec = getCryptoSector(symbol);
+    if (sharedSec === "l1") key = "Layer 1";
+    else if (sharedSec === "defi" || sharedSec === "infra") key = "DeFi & L2";
+    else if (sharedSec === "ai") key = "AI & Infra";
+    else if (sharedSec === "meme") key = "Meme & Alt";
+    else if (SECTOR_L1.has(base)) key = "Layer 1";
     else if (SECTOR_DEFI.has(base)) key = "DeFi & L2";
     else if (SECTOR_AI.has(base)) key = "AI & Infra";
     else if (SECTOR_MEME.has(base)) key = "Meme & Alt";
     else key = "Other Cap";
   } else if (assetClass === "us") {
-    key = STOCK_TECH.has(base) ? "Tech & Semis" : "Finance & Consumer";
+    key = STOCK_TECH.has(base)
+      ? "Tech & Semis"
+      : STOCK_FINANCE.has(base)
+        ? "Financials"
+        : STOCK_HEALTH.has(base)
+          ? "Healthcare"
+          : STOCK_ENERGY.has(base)
+            ? "Energy"
+            : "Consumer & Ind";
   } else if (assetClass === "forex") {
     key = base.includes("USD") ? "USD Majors" : "Cross Pairs";
   } else if (assetClass === "metals") {
@@ -176,8 +197,12 @@ export default function HeatmapPage() {
   const { tickers, isLoading } = useBinanceTickers();
 
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
+  const [heatmapTf, setHeatmapTf] = React.useState<HeatmapTf>("24h");
+  const [displayMode, setDisplayMode] = React.useState<"treemap" | "bubble">("treemap");
+  const [focusedSector, setFocusedSector] = React.useState<string | null>(null);
+  const [mobilePicked, setMobilePicked] = React.useState<HeatmapItem | null>(null);
   const [topN, setTopN] = React.useState<30 | 50 | 100 | 200>(50);
-  const [sizeMetric, setSizeMetric] = React.useState<SizeMetric>("volume");
+  const [sizeMetric, setSizeMetric] = React.useState<SizeMetric>("marketCap");
   const [groupBySector, setGroupBySector] = React.useState<boolean>(true);
   const [includeStables, setIncludeStables] = React.useState<boolean>(false);
   const [search, setSearch] = React.useState("");
@@ -213,11 +238,39 @@ export default function HeatmapPage() {
     retry: 1,
   });
 
+  const backendHeatmapQuery = useQuery({
+    queryKey: ["heatmap-backend", heatmapTf, topN],
+    queryFn: () => fetchMarketHeatmap(heatmapTf, Math.min(100, Math.max(30, topN))),
+    enabled: isCrypto && (heatmapTf !== "24h" || sizeMetric === "marketCap"),
+    staleTime: 120_000,
+    retry: 1,
+  });
+
   const items: HeatmapItem[] = React.useMemo(() => {
     const q = search.trim().toLowerCase();
     let list: HeatmapItem[];
 
-    if (isCrypto) {
+    if (isCrypto && backendHeatmapQuery.data && backendHeatmapQuery.data.length > 0 && (heatmapTf !== "24h" || sizeMetric === "marketCap")) {
+      list = backendHeatmapQuery.data.map((m) => {
+        const shortName = m.symbol.replace(/USDT$/i, "");
+        const baseWeight =
+          sizeMetric === "marketCap"
+            ? Math.sqrt(Math.max(m.marketCap, 1e6))
+            : sizeMetric === "volume"
+              ? Math.sqrt(Math.max(m.volume24h, 1))
+              : Math.max(0.25, Math.abs(m.changePct)) * Math.pow(Math.max(m.volume24h, 1), 0.15);
+        return {
+          symbol: m.symbol,
+          shortName,
+          fullName: m.name || getAssetDisplayName(m.symbol, locale),
+          price: m.price,
+          changePct: m.changePct,
+          volumeUsd: m.volume24h,
+          area: Math.max(1, baseWeight),
+          sector: m.sector,
+        };
+      });
+    } else if (isCrypto) {
       list = tickers
         .filter((t) => {
           const base = t.symbol.replace(/USDT$/i, "").toUpperCase();
@@ -230,7 +283,9 @@ export default function HeatmapPage() {
           const volWeight =
             sizeMetric === "volume"
               ? Math.sqrt(baseVol)
-              : Math.max(0.25, Math.abs(t.priceChangePercent)) * Math.pow(baseVol, 0.15);
+              : sizeMetric === "marketCap"
+                ? Math.sqrt(baseVol)
+                : Math.max(0.25, Math.abs(t.priceChangePercent)) * Math.pow(baseVol, 0.15);
           return {
             symbol: t.symbol,
             shortName,
@@ -246,9 +301,9 @@ export default function HeatmapPage() {
       list = (quotesQuery.data ?? []).map((mq) => {
         const baseVol = Math.max(mq.volume * Math.max(mq.price, 1), 1e5);
         const w =
-          sizeMetric === "volume"
-            ? Math.sqrt(baseVol)
-            : Math.max(0.25, Math.abs(mq.changePercent)) * 100;
+          sizeMetric === "volatility"
+            ? Math.max(0.25, Math.abs(mq.changePercent)) * 100
+            : Math.sqrt(baseVol);
         return {
           symbol: mq.symbol,
           shortName: mq.symbol.replace(/=X$|\^|\.CA$/i, ""),
@@ -263,6 +318,10 @@ export default function HeatmapPage() {
       });
     }
 
+    if (focusedSector) {
+      list = list.filter((it) => it.sector === focusedSector);
+    }
+
     if (q) {
       list = list.filter(
         (it) =>
@@ -274,7 +333,7 @@ export default function HeatmapPage() {
 
     list.sort((a, b) => b.area - a.area);
     return list.slice(0, topN);
-  }, [tickers, quotesQuery.data, isCrypto, activeClass, topN, sizeMetric, includeStables, search, locale]);
+  }, [tickers, quotesQuery.data, backendHeatmapQuery.data, heatmapTf, focusedSector, isCrypto, activeClass, topN, sizeMetric, includeStables, search, locale]);
 
   const stats = React.useMemo(() => {
     let up = 0;
@@ -306,11 +365,11 @@ export default function HeatmapPage() {
       sectorMap.set(it.sector, arr);
     }
 
-    const sectorGroups = Array.from(sectorMap.entries()).map(([name, tiles]) => ({
-      name,
-      tiles,
-      area: tiles.reduce((acc, t) => acc + t.area, 0),
-    }));
+    const sectorGroups = Array.from(sectorMap.entries()).map(([name, tiles]) => {
+      const areaSum = tiles.reduce((acc, t) => acc + t.area, 0);
+      const avgPct = areaSum > 0 ? tiles.reduce((acc, t) => acc + t.changePct * t.area, 0) / areaSum : 0;
+      return { name, tiles, area: areaSum, avgPct };
+    });
 
     const sectorNodes = squarifyTreemap(sectorGroups, 0, 0, size.w, size.h);
     const sectors = sectorNodes.map((sn) => {
@@ -321,6 +380,7 @@ export default function HeatmapPage() {
       const childTiles = squarifyTreemap(sn.item.tiles, 0, 0, innerW, innerH);
       return {
         name: sn.item.name,
+        avgPct: sn.item.avgPct,
         x: sn.x,
         y: sn.y,
         width: sn.w,
@@ -357,6 +417,10 @@ export default function HeatmapPage() {
         key={`${keyPrefix}-${item.symbol}`}
         type="button"
         onClick={() => {
+          if (typeof window !== "undefined" && window.innerWidth < 768) {
+            setMobilePicked(item);
+            return;
+          }
           setSymbol(item.symbol);
           router.push(`/chart?symbol=${encodeURIComponent(item.symbol)}`);
         }}
@@ -474,8 +538,44 @@ export default function HeatmapPage() {
           </div>
         </div>
 
-        {/* Grouping, Metric, Stablecoins, Top N */}
+        {/* Grouping, Metric, Timeframe, View, Stablecoins, Top N */}
         <div className="flex flex-wrap items-center gap-2">
+          {focusedSector && (
+            <button
+              type="button"
+              onClick={() => setFocusedSector(null)}
+              className="px-2 py-1 rounded-lg border border-accent bg-accent/15 text-accent text-xs font-medium"
+            >
+              ← {tx("كل القطاعات", "All Sectors")} ({focusedSector})
+            </button>
+          )}
+          {isCrypto && (
+            <div className="flex items-center rounded-lg border border-border bg-surface-2/80 p-0.5 text-xs font-mono">
+              {(["1h", "4h", "24h", "7d"] as const).map((tf) => (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setHeatmapTf(tf)}
+                  className={`px-2 py-1 rounded transition-colors ${
+                    heatmapTf === tf ? "bg-accent text-white" : "text-muted hover:text-text"
+                  }`}
+                >
+                  {tf}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex items-center rounded-lg border border-border bg-surface-2/80 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setDisplayMode((m) => (m === "treemap" ? "bubble" : "treemap"))}
+              className={`px-2 py-1 rounded transition-colors ${
+                displayMode === "bubble" ? "bg-accent text-white" : "text-muted hover:text-text"
+              }`}
+            >
+              {displayMode === "bubble" ? tx("فقاعات", "Bubbles") : tx("خريطة", "Treemap")}
+            </button>
+          </div>
           <div className="flex items-center rounded-lg border border-border bg-surface-2/80 p-0.5 text-xs">
             <button
               type="button"
@@ -491,16 +591,18 @@ export default function HeatmapPage() {
             <button
               type="button"
               onClick={() =>
-                setSizeMetric((m) => (m === "volume" ? "volatility" : "volume"))
+                setSizeMetric((m) => (m === "marketCap" ? "volume" : m === "volume" ? "volatility" : "marketCap"))
               }
               className="flex items-center gap-1 px-2 py-1 rounded text-muted hover:text-text"
               title={tx("مقياس حجم المربعات", "Tile sizing metric")}
             >
               <BarChart2 className="w-3 h-3" />
               <span>
-                {sizeMetric === "volume"
-                  ? tx("بالحجم", "Volume")
-                  : tx("بالتذبذب", "Volatility")}
+                {sizeMetric === "marketCap"
+                  ? tx("القيمة السوقية", "Market Cap")
+                  : sizeMetric === "volume"
+                    ? tx("بالحجم", "Volume")
+                    : tx("بالتذبذب", "Volatility")}
               </span>
             </button>
           </div>
@@ -600,6 +702,33 @@ export default function HeatmapPage() {
             <div className="absolute inset-0 flex items-center justify-center text-muted text-sm">
               {tx("لا توجد رموز مطابقة للبحث", "No matching tickers found")}
             </div>
+          ) : displayMode === "bubble" ? (
+            <div className="w-full h-full p-4 overflow-y-auto flex flex-wrap items-center justify-center gap-3">
+              {items.slice(0, 48).map((item) => {
+                const maxArea = Math.max(items[0]?.area ?? 1, 1);
+                const px = Math.round(52 + Math.sqrt(item.area / maxArea) * 86);
+                const col = getHeatColor(item.changePct, isDark);
+                return (
+                  <button
+                    key={`bub-${item.symbol}`}
+                    type="button"
+                    onClick={() => {
+                      if (typeof window !== "undefined" && window.innerWidth < 768) {
+                        setMobilePicked(item);
+                        return;
+                      }
+                      setSymbol(item.symbol);
+                      router.push(`/chart?symbol=${encodeURIComponent(item.symbol)}`);
+                    }}
+                    style={{ width: px, height: px, backgroundColor: col.bg, borderColor: col.border, color: col.text }}
+                    className="rounded-full border-2 flex flex-col items-center justify-center text-center p-1 transition-transform hover:scale-105 shadow-md"
+                  >
+                    <span className="font-bold text-xs truncate max-w-[90%]">{item.shortName}</span>
+                    <span dir="ltr" className="font-mono text-xs">{formatSignedPercent(item.changePct)}</span>
+                  </button>
+                );
+              })}
+            </div>
           ) : layout.kind === "flat" ? (
             layout.tiles.map((t) => renderTile(t.item, t.x, t.y, t.w, t.h, "flat"))
           ) : (
@@ -615,12 +744,18 @@ export default function HeatmapPage() {
                 className="absolute border border-border/70 bg-surface/40 overflow-hidden"
               >
                 {sec.headerH > 0 && (
-                  <div
+                  <button
+                    type="button"
+                    onClick={() => setFocusedSector((cur) => (cur === sec.name ? null : sec.name))}
                     style={{ height: sec.headerH }}
-                    className="px-2 flex items-center justify-between text-xs font-bold text-text/90 bg-surface-2/90 border-b border-border/60 truncate"
+                    className="w-full px-2 flex items-center justify-between text-xs font-bold text-text/90 bg-surface-2/90 hover:bg-accent/15 border-b border-border/60 truncate"
+                    title={tx("اضغط للتركيز على القطاع", "Click to drill down sector")}
                   >
                     <span className="truncate">{sec.name}</span>
-                  </div>
+                    <span dir="ltr" className={`font-mono ${sec.avgPct >= 0 ? "text-up" : "text-down"}`}>
+                      {formatSignedPercent(sec.avgPct)}
+                    </span>
+                  </button>
                 )}
                 {sec.children.map((ch) =>
                   renderTile(
@@ -684,6 +819,46 @@ export default function HeatmapPage() {
           )}
         </div>
       </main>
+
+      {mobilePicked && (
+        <div
+          className="md:hidden fixed inset-x-0 bottom-14 z-50 mx-3 rounded-2xl border border-border bg-surface/95 backdrop-blur p-3.5 shadow-2xl space-y-2.5"
+          dir={dir}
+        >
+          <div className="flex items-center justify-between">
+            <div>
+              <div className="font-mono font-bold text-sm text-text">{mobilePicked.symbol}</div>
+              <div className="text-xs text-muted">{mobilePicked.fullName} · {mobilePicked.sector}</div>
+            </div>
+            <button type="button" onClick={() => setMobilePicked(null)} className="px-2 py-1 text-muted">×</button>
+          </div>
+          <div className="flex items-center justify-between text-xs font-mono">
+            <span>{formatAssetPrice(mobilePicked.price, mobilePicked.symbol)}</span>
+            <span className={mobilePicked.changePct >= 0 ? "text-up font-bold" : "text-down font-bold"}>
+              {formatSignedPercent(mobilePicked.changePct)}
+            </span>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setSymbol(mobilePicked.symbol);
+                router.push(`/chart?symbol=${encodeURIComponent(mobilePicked.symbol)}`);
+              }}
+              className="flex-1 py-2 rounded-lg bg-accent text-white text-xs font-semibold"
+            >
+              {tx("فتح الشارت", "Open Chart")}
+            </button>
+            <button
+              type="button"
+              onClick={() => router.push(`/market/${encodeURIComponent(mobilePicked.symbol)}`)}
+              className="flex-1 py-2 rounded-lg border border-border bg-surface-2 text-text text-xs font-semibold"
+            >
+              {tx("تفاصيل الأصل", "Asset Overview")}
+            </button>
+          </div>
+        </div>
+      )}
 
       <MobileNav />
     </div>

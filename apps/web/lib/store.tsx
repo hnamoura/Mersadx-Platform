@@ -55,7 +55,8 @@ export const TIMEZONE_OPTIONS: Array<{ id: TimeZoneOption; ar: string; en: strin
   { id: "local", ar: "توقيت الجهاز", en: "Local" },
 ];
 export type SyncStatus = "idle" | "syncing" | "saved" | "offline" | "error";
-export type PaperTerminalTab = "order" | "open" | "pending" | "history" | "stats";
+export type PaperTerminalTab = "order" | "open" | "pending" | "history" | "stats" | "strategy";
+export type ChartThemePreset = "default" | "oled" | "midnight" | "paper";
 export type ChartType =
   | "candles"
   | "hollow-candles"
@@ -176,6 +177,11 @@ export interface PortfolioEntry {
   symbol: string;
   qty: number;
   buyPrice: number;
+  boughtAt?: string;
+  fee?: number;
+  sellPrice?: number;
+  closedAt?: string;
+  note?: string;
 }
 
 export interface IndicatorTemplate {
@@ -252,6 +258,7 @@ export interface CustomChartScript {
   isPrivateRuntime?: boolean;
   deepBacktest?: boolean;
   barMagnifier?: boolean;
+  autoForwardPaper?: boolean;
   inputs?: Record<string, number | string | boolean>;
   inputDefs?: ScriptInputDef[];
   timestamps?: number[];
@@ -299,6 +306,7 @@ export const ELLIOTT_DEGREES = [
 export interface Drawing {
   id: string;
   tool: DrawingTool;
+  symbol?: string;
   points: Array<{ timestamp: number; value: number; dataIndex?: number }> | number[];
   color: string;
   visible: boolean;
@@ -318,6 +326,9 @@ export interface Drawing {
   degree?: string;
   fibLevels?: FibLevelConfig[];
   groupId?: string;
+  vwapSource?: "hlc3" | "close" | "hl2" | "ohlc4";
+  vwapBands?: number;
+  ghostSeed?: number;
 }
 
 export type DrawingDefaultStyle = Partial<
@@ -361,6 +372,7 @@ export type DrawingTool =
   | "callout"
   | "price-range"
   | "date-range"
+  | "date-price-range"
   | "bars-pattern"
   | "ghost-feed"
   | "long-short"
@@ -433,6 +445,7 @@ export interface ChartControllerActions {
   scrollRight: () => void;
   resetView: () => void;
   exportImage: () => void;
+  getChartPictureUrl?: () => string | null;
   clearOverlays: () => void;
   scrollToTimestamp?: (timestampMs: number) => void;
   zoomToRangeDays?: (days: number) => void;
@@ -482,16 +495,26 @@ export interface ChartState {
   setWatermarkVisible: (visible: boolean) => void;
   watermarkText: string;
   setWatermarkText: (text: string) => void;
+  watermarkOpacity: number;
+  setWatermarkOpacity: (opacity: number) => void;
   countdownVisible: boolean;
   setCountdownVisible: (visible: boolean) => void;
   prevCloseVisible: boolean;
   setPrevCloseVisible: (visible: boolean) => void;
+  extendedHoursVisible: boolean;
+  setExtendedHoursVisible: (visible: boolean) => void;
   priceInverted: boolean;
   setPriceInverted: (inverted: boolean) => void;
+  priceToBarLocked: boolean;
+  setPriceToBarLocked: (locked: boolean) => void;
   priceAxisPosition: "left" | "right";
   setPriceAxisPosition: (pos: "left" | "right") => void;
   scalePriceOnly: boolean;
   setScalePriceOnly: (only: boolean) => void;
+  renkoBoxSize: number;
+  setRenkoBoxSize: (size: number) => void;
+  chartThemePreset: ChartThemePreset;
+  setChartThemePreset: (preset: ChartThemePreset) => void;
   bidAskVisible: boolean;
   setBidAskVisible: (visible: boolean) => void;
   volumeOverlay: boolean;
@@ -544,6 +567,7 @@ export interface ChartState {
   updateCustomScriptInputs: (id: string, inputs: Record<string, number | string | boolean>) => void;
   updateCustomScriptResult: (id: string, result: EvalResult, timestamps?: number[]) => void;
   toggleCustomScriptOverlay: (id: string) => void;
+  toggleScriptAutoPaper: (id: string) => void;
 
   // drawings & favorites & groups
   drawings: Drawing[];
@@ -557,6 +581,7 @@ export interface ChartState {
   setFavoritesBarOpen: (open: boolean) => void;
   drawingTemplates: DrawingTemplate[];
   saveDrawingTemplate: (name: string, drawing: Drawing) => void;
+  updateDrawingTemplate: (id: string, patch: { name?: string; drawing?: Drawing }) => void;
   deleteDrawingTemplate: (id: string) => void;
   defaultDrawingStyles: Partial<Record<DrawingTool, DrawingDefaultStyle>>;
   saveDrawingAsDefault: (drawing: Drawing) => void;
@@ -684,6 +709,8 @@ export interface ChartState {
   setSymbolNote: (symbol: string, note: string) => void;
   portfolioEntries: PortfolioEntry[];
   addPortfolioEntry: (entry: Omit<PortfolioEntry, "id">) => void;
+  closePortfolioEntry: (id: string, sellPrice: number, closedAt?: string) => void;
+  importPortfolioEntries: (entries: Array<Omit<PortfolioEntry, "id">>) => number;
   removePortfolioEntry: (id: string) => void;
 
   // AI analysis
@@ -732,12 +759,16 @@ export interface ChartState {
   setTimeZone: (tz: TimeZoneOption) => void;
   workspaceName: string;
   setWorkspaceName: (name: string) => void;
+  activePaneIndex: number;
+  setActivePaneIndex: (idx: number) => void;
   syncSplitCrosshair: boolean;
   setSyncSplitCrosshair: (sync: boolean) => void;
   syncSplitRange: boolean;
   setSyncSplitRange: (sync: boolean) => void;
   syncSplitDrawings: boolean;
   setSyncSplitDrawings: (sync: boolean) => void;
+  syncSplitSymbol: boolean;
+  setSyncSplitSymbol: (sync: boolean) => void;
   paneSymbols: string[];
   setPaneSymbols: React.Dispatch<React.SetStateAction<string[]>>;
   paneTimeframes: Timeframe[];
@@ -800,6 +831,7 @@ const ChartContext = React.createContext<ChartState | null>(null);
 
 function serializeDrawingStyles(d: Drawing): Record<string, any> {
   return {
+    symbol: d.symbol,
     color: d.color,
     visible: d.visible,
     locked: Boolean(d.locked),
@@ -817,6 +849,9 @@ function serializeDrawingStyles(d: Drawing): Record<string, any> {
     extendRight: d.extendRight,
     fibLevels: d.fibLevels,
     groupId: d.groupId,
+    vwapSource: d.vwapSource,
+    vwapBands: d.vwapBands,
+    ghostSeed: d.ghostSeed,
   };
 }
 
@@ -825,6 +860,7 @@ function hydrateDrawingRow(d: any): Drawing {
   return {
     id: d.id,
     tool: d.overlay_type as DrawingTool,
+    symbol: typeof d?.symbol === "string" ? d.symbol : typeof s?.symbol === "string" ? s.symbol : undefined,
     points: Array.isArray(d.points_json) ? d.points_json : [],
     color: s.color || "#7c3aed",
     visible: s.visible !== false,
@@ -856,6 +892,12 @@ function hydrateDrawingRow(d: any): Drawing {
     degree: typeof s.degree === "string" ? s.degree : undefined,
     fibLevels: Array.isArray(s.fibLevels) ? s.fibLevels : undefined,
     groupId: typeof s.groupId === "string" ? s.groupId : undefined,
+    vwapSource:
+      s.vwapSource === "close" || s.vwapSource === "hl2" || s.vwapSource === "ohlc4" || s.vwapSource === "hlc3"
+        ? s.vwapSource
+        : undefined,
+    vwapBands: typeof s.vwapBands === "number" ? s.vwapBands : undefined,
+    ghostSeed: typeof s.ghostSeed === "number" ? s.ghostSeed : undefined,
   };
 }
 
@@ -987,11 +1029,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [crosshairVisible, setCrosshairVisible] = React.useState(true);
   const [watermarkVisible, setWatermarkVisible] = React.useState(true);
   const [watermarkText, setWatermarkText] = React.useState("");
+  const [watermarkOpacity, setWatermarkOpacity] = React.useState<number>(0.04);
   const [countdownVisible, setCountdownVisible] = React.useState(true);
   const [prevCloseVisible, setPrevCloseVisible] = React.useState(true);
+  const [extendedHoursVisible, setExtendedHoursVisible] = React.useState(false);
   const [priceInverted, setPriceInverted] = React.useState(false);
+  const [priceToBarLocked, setPriceToBarLocked] = React.useState(false);
   const [priceAxisPosition, setPriceAxisPosition] = React.useState<"left" | "right">("right");
   const [scalePriceOnly, setScalePriceOnly] = React.useState(false);
+  const [renkoBoxSize, setRenkoBoxSize] = React.useState<number>(0);
+  const [chartThemePreset, setChartThemePreset] = React.useState<ChartThemePreset>("default");
   const [bidAskVisible, setBidAskVisible] = React.useState(false);
   const [volumeOverlay, setVolumeOverlay] = React.useState(true);
   const [linkPaneTimeframe, setLinkPaneTimeframe] = React.useState(true);
@@ -1133,9 +1180,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [aiShowAlternateWave, setAIShowAlternateWave] = React.useState(false);
   const [connectionStatus, setConnectionStatus] = React.useState<ConnectionStatus>("live");
   const [timeZone, setTimeZoneState] = React.useState<TimeZoneOption>("UTC");
+  const [activePaneIndex, setActivePaneIndex] = React.useState(0);
   const [syncSplitCrosshair, setSyncSplitCrosshair] = React.useState(true);
   const [syncSplitRange, setSyncSplitRange] = React.useState(true);
   const [syncSplitDrawings, setSyncSplitDrawings] = React.useState(false);
+  const [syncSplitSymbol, setSyncSplitSymbol] = React.useState(false);
   const [workspaceName, setWorkspaceNameState] = React.useState("تحليلي الرئيسي");
   const [paneSymbols, setPaneSymbols] = React.useState<string[]>([
     "BTCUSDT",
@@ -1305,11 +1354,25 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof p.crosshairVisible === "boolean") setCrosshairVisible(p.crosshairVisible);
         if (typeof p.watermarkVisible === "boolean") setWatermarkVisible(p.watermarkVisible);
         if (typeof p.watermarkText === "string") setWatermarkText(p.watermarkText);
+        if (typeof p.watermarkOpacity === "number" && p.watermarkOpacity >= 0.01 && p.watermarkOpacity <= 0.25) {
+          setWatermarkOpacity(p.watermarkOpacity);
+        }
         if (typeof p.countdownVisible === "boolean") setCountdownVisible(p.countdownVisible);
         if (typeof p.prevCloseVisible === "boolean") setPrevCloseVisible(p.prevCloseVisible);
+        if (typeof p.extendedHoursVisible === "boolean") setExtendedHoursVisible(p.extendedHoursVisible);
         if (typeof p.priceInverted === "boolean") setPriceInverted(p.priceInverted);
+        if (typeof p.priceToBarLocked === "boolean") setPriceToBarLocked(p.priceToBarLocked);
         if (p.priceAxisPosition === "left" || p.priceAxisPosition === "right") setPriceAxisPosition(p.priceAxisPosition);
         if (typeof p.scalePriceOnly === "boolean") setScalePriceOnly(p.scalePriceOnly);
+        if (typeof p.renkoBoxSize === "number" && p.renkoBoxSize >= 0) setRenkoBoxSize(p.renkoBoxSize);
+        if (
+          p.chartThemePreset === "default" ||
+          p.chartThemePreset === "oled" ||
+          p.chartThemePreset === "midnight" ||
+          p.chartThemePreset === "paper"
+        ) {
+          setChartThemePreset(p.chartThemePreset);
+        }
         if (typeof p.bidAskVisible === "boolean") setBidAskVisible(p.bidAskVisible);
         if (typeof p.volumeOverlay === "boolean") setVolumeOverlay(p.volumeOverlay);
         if (typeof p.linkPaneTimeframe === "boolean") setLinkPaneTimeframe(p.linkPaneTimeframe);
@@ -1637,11 +1700,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           crosshairVisible,
           watermarkVisible,
           watermarkText,
+          watermarkOpacity,
           countdownVisible,
           prevCloseVisible,
+          extendedHoursVisible,
           priceInverted,
+          priceToBarLocked,
           priceAxisPosition,
           scalePriceOnly,
+          renkoBoxSize,
+          chartThemePreset,
           bidAskVisible,
           volumeOverlay,
           linkPaneTimeframe,
@@ -1679,11 +1747,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     crosshairVisible,
     watermarkVisible,
     watermarkText,
+    watermarkOpacity,
     countdownVisible,
     prevCloseVisible,
+    extendedHoursVisible,
     priceInverted,
+    priceToBarLocked,
     priceAxisPosition,
     scalePriceOnly,
+    renkoBoxSize,
+    chartThemePreset,
     bidAskVisible,
     volumeOverlay,
     linkPaneTimeframe,
@@ -2086,11 +2159,25 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (typeof cs.crosshairVisible === "boolean") setCrosshairVisible(cs.crosshairVisible);
           if (typeof cs.watermarkVisible === "boolean") setWatermarkVisible(cs.watermarkVisible);
           if (typeof cs.watermarkText === "string") setWatermarkText(cs.watermarkText);
+          if (typeof cs.watermarkOpacity === "number" && cs.watermarkOpacity >= 0.01 && cs.watermarkOpacity <= 0.25) {
+            setWatermarkOpacity(cs.watermarkOpacity);
+          }
           if (typeof cs.countdownVisible === "boolean") setCountdownVisible(cs.countdownVisible);
           if (typeof cs.prevCloseVisible === "boolean") setPrevCloseVisible(cs.prevCloseVisible);
+          if (typeof cs.extendedHoursVisible === "boolean") setExtendedHoursVisible(cs.extendedHoursVisible);
           if (cs.priceScaleMode === "normal" || cs.priceScaleMode === "percentage" || cs.priceScaleMode === "logarithm") setPriceScaleMode(cs.priceScaleMode);
           if (typeof cs.priceInverted === "boolean") setPriceInverted(cs.priceInverted);
+          if (typeof cs.priceToBarLocked === "boolean") setPriceToBarLocked(cs.priceToBarLocked);
           if (typeof cs.scalePriceOnly === "boolean") setScalePriceOnly(cs.scalePriceOnly);
+          if (typeof cs.renkoBoxSize === "number" && cs.renkoBoxSize >= 0) setRenkoBoxSize(cs.renkoBoxSize);
+          if (
+            cs.chartThemePreset === "default" ||
+            cs.chartThemePreset === "oled" ||
+            cs.chartThemePreset === "midnight" ||
+            cs.chartThemePreset === "paper"
+          ) {
+            setChartThemePreset(cs.chartThemePreset);
+          }
           if (typeof cs.bidAskVisible === "boolean") setBidAskVisible(cs.bidAskVisible);
           if (typeof cs.volumeOverlay === "boolean") setVolumeOverlay(cs.volumeOverlay);
           if (typeof cs.linkPaneTimeframe === "boolean") setLinkPaneTimeframe(cs.linkPaneTimeframe);
@@ -2170,6 +2257,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               symbol: r.symbol,
               qty: Number(r.qty ?? r.amount ?? 0),
               buyPrice: Number(r.buy_price ?? r.avg_buy_price ?? 0),
+              boughtAt: typeof r.bought_at === "string" ? r.bought_at : typeof r.created_at === "string" ? r.created_at : undefined,
+              fee: r.fee !== null && r.fee !== undefined ? Number(r.fee) : undefined,
+              sellPrice: r.sell_price !== null && r.sell_price !== undefined ? Number(r.sell_price) : undefined,
+              closedAt: typeof r.closed_at === "string" ? r.closed_at : undefined,
+              note: typeof r.note === "string" ? r.note : undefined,
             }))
           );
         }
@@ -2404,11 +2496,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           crosshairVisible,
           watermarkVisible,
           watermarkText,
+          watermarkOpacity,
           countdownVisible,
           prevCloseVisible,
+          extendedHoursVisible,
           priceScaleMode,
           priceInverted,
+          priceToBarLocked,
           scalePriceOnly,
+          renkoBoxSize,
+          chartThemePreset,
           bidAskVisible,
           volumeOverlay,
           linkPaneTimeframe,
@@ -2464,11 +2561,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     crosshairVisible,
     watermarkVisible,
     watermarkText,
+    watermarkOpacity,
     countdownVisible,
     prevCloseVisible,
+    extendedHoursVisible,
     priceScaleMode,
     priceInverted,
+    priceToBarLocked,
     scalePriceOnly,
+    renkoBoxSize,
+    chartThemePreset,
     bidAskVisible,
     volumeOverlay,
     simpleChartMode,
@@ -2602,16 +2704,26 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setWatermarkVisible,
       watermarkText,
       setWatermarkText,
+      watermarkOpacity,
+      setWatermarkOpacity,
       countdownVisible,
       setCountdownVisible,
       prevCloseVisible,
       setPrevCloseVisible,
+      extendedHoursVisible,
+      setExtendedHoursVisible,
       priceInverted,
       setPriceInverted,
+      priceToBarLocked,
+      setPriceToBarLocked,
       priceAxisPosition,
       setPriceAxisPosition,
       scalePriceOnly,
       setScalePriceOnly,
+      renkoBoxSize,
+      setRenkoBoxSize,
+      chartThemePreset,
+      setChartThemePreset,
       bidAskVisible,
       setBidAskVisible,
       volumeOverlay,
@@ -2679,13 +2791,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setGridOpacity(1);
         setCrosshairVisible(true);
         setWatermarkVisible(true);
+        setWatermarkOpacity(0.04);
         setCountdownVisible(true);
         setPrevCloseVisible(true);
+        setExtendedHoursVisible(false);
         setLegendVisible(true);
         setPriceScaleMode("normal");
         setPriceInverted(false);
+        setPriceToBarLocked(false);
         setPriceAxisPosition("right");
         setScalePriceOnly(false);
+        setRenkoBoxSize(0);
+        setChartThemePreset("default");
         setBidAskVisible(false);
         setVolumeOverlay(true);
         setLockTerminalRails(true);
@@ -2853,6 +2970,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           prev.map((s) => (s.id === id ? { ...s, overlay: !s.overlay } : s))
         );
       },
+      toggleScriptAutoPaper: (id) => {
+        setCustomScripts((prev) =>
+          prev.map((s) => (s.id === id ? { ...s, autoForwardPaper: !s.autoForwardPaper } : s))
+        );
+      },
       drawings,
       drawingsVisible,
       setDrawingsVisible,
@@ -2881,9 +3003,38 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           color: d.color,
           lineWidth: d.lineWidth,
           lineStyle: d.lineStyle,
+          fillColor: d.fillColor,
+          fillOpacity: d.fillOpacity,
+          fontSize: d.fontSize,
+          arrowHead: d.arrowHead,
           degree: d.degree,
         };
         setDrawingTemplates((prev) => [tpl, ...prev.slice(0, 19)]);
+      },
+      updateDrawingTemplate: (id, patch) => {
+        setDrawingTemplates((prev) =>
+          prev.map((t) => {
+            if (t.id !== id) return t;
+            const d = patch.drawing;
+            return {
+              ...t,
+              name: patch.name?.trim() ? patch.name.trim() : t.name,
+              ...(d
+                ? {
+                    tool: d.tool,
+                    color: d.color,
+                    lineWidth: d.lineWidth,
+                    lineStyle: d.lineStyle,
+                    fillColor: d.fillColor,
+                    fillOpacity: d.fillOpacity,
+                    fontSize: d.fontSize,
+                    arrowHead: d.arrowHead,
+                    degree: d.degree,
+                  }
+                : {}),
+            };
+          })
+        );
       },
       deleteDrawingTemplate: (id) => {
         setDrawingTemplates((prev) => prev.filter((t) => t.id !== id));
@@ -2896,6 +3047,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             color: d.color,
             lineWidth: d.lineWidth,
             lineStyle: d.lineStyle,
+            fillColor: d.fillColor,
+            fillOpacity: d.fillOpacity,
+            fontSize: d.fontSize,
+            arrowHead: d.arrowHead,
             degree: d.degree,
             fibLevels: d.fibLevels,
           },
@@ -3008,16 +3163,24 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setSelectedDrawingId,
       addDrawing: (drawing) => {
         const defStyle = defaultDrawingStyles[drawing.tool];
+        const baseDrawing: Drawing = {
+          ...drawing,
+          symbol: drawing.symbol ?? symbol,
+        };
         const styledDrawing: Drawing = defStyle
           ? {
-              ...drawing,
-              color: defStyle.color ?? drawing.color,
-              lineWidth: defStyle.lineWidth ?? drawing.lineWidth,
-              lineStyle: defStyle.lineStyle ?? drawing.lineStyle,
-              degree: defStyle.degree ?? drawing.degree,
-              fibLevels: defStyle.fibLevels ?? drawing.fibLevels,
+              ...baseDrawing,
+              color: defStyle.color ?? baseDrawing.color,
+              lineWidth: defStyle.lineWidth ?? baseDrawing.lineWidth,
+              lineStyle: defStyle.lineStyle ?? baseDrawing.lineStyle,
+              fillColor: defStyle.fillColor ?? baseDrawing.fillColor,
+              fillOpacity: defStyle.fillOpacity ?? baseDrawing.fillOpacity,
+              fontSize: defStyle.fontSize ?? baseDrawing.fontSize,
+              arrowHead: defStyle.arrowHead ?? baseDrawing.arrowHead,
+              degree: defStyle.degree ?? baseDrawing.degree,
+              fibLevels: defStyle.fibLevels ?? baseDrawing.fibLevels,
             }
-          : drawing;
+          : baseDrawing;
         setUndoStack((prev) => [...prev, drawings]);
         setRedoStack([]);
         setDrawings((prev) => [...prev, styledDrawing]);
@@ -3026,7 +3189,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           void supabase.from("drawings").upsert({
             id: styledDrawing.id,
             user_id: profile.id,
-            symbol,
+            symbol: styledDrawing.symbol ?? symbol,
             timeframe,
             overlay_type: styledDrawing.tool,
             points_json: styledDrawing.points,
@@ -3424,28 +3587,122 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       portfolioEntries,
       addPortfolioEntry: (entry) => {
         const cleanSym = entry.symbol.trim().toUpperCase();
-        if (!cleanSym || entry.qty <= 0 || entry.buyPrice <= 0) return;
+        if (!cleanSym || !(entry.qty > 0) || !(entry.buyPrice > 0)) return;
         const id =
           typeof crypto !== "undefined" && crypto.randomUUID
             ? crypto.randomUUID()
-            : `pf-${Date.now()}`;
+            : `pf-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const boughtAt = entry.boughtAt || new Date().toISOString();
+        const fee = entry.fee !== undefined && Number.isFinite(entry.fee) && entry.fee >= 0 ? entry.fee : 0;
         const nextItem: PortfolioEntry = {
           id,
           symbol: cleanSym,
           qty: entry.qty,
           buyPrice: entry.buyPrice,
+          boughtAt,
+          fee: fee > 0 ? fee : undefined,
+          sellPrice: entry.sellPrice && entry.sellPrice > 0 ? entry.sellPrice : undefined,
+          closedAt: entry.closedAt || undefined,
+          note: entry.note?.trim() || undefined,
         };
         setPortfolioEntries((prev) => [nextItem, ...prev]);
         const sb = getSupabaseClient();
         if (sb && profile) {
-          void sb.from("portfolio_lots").insert({
+          void (async () => {
+            const { error } = await sb.from("portfolio_lots").insert({
+              id,
+              user_id: profile.id,
+              symbol: cleanSym,
+              qty: entry.qty,
+              buy_price: entry.buyPrice,
+              bought_at: boughtAt,
+              fee,
+              sell_price: nextItem.sellPrice ?? null,
+              closed_at: nextItem.closedAt ?? null,
+              note: nextItem.note ?? null,
+            });
+            if (error) {
+              // Fallback for pre-migration schemas without extended portfolio_lots columns
+              await sb.from("portfolio_lots").insert({
+                id,
+                user_id: profile.id,
+                symbol: cleanSym,
+                qty: entry.qty,
+                buy_price: entry.buyPrice,
+              });
+            }
+          })();
+        }
+      },
+      closePortfolioEntry: (id, sellPrice, closedAt) => {
+        if (!Number.isFinite(sellPrice) || sellPrice <= 0) return;
+        const closedIso = closedAt || new Date().toISOString();
+        setPortfolioEntries((prev) =>
+          prev.map((p) => (p.id === id ? { ...p, sellPrice, closedAt: closedIso } : p))
+        );
+        const sb = getSupabaseClient();
+        if (sb && profile) {
+          void sb
+            .from("portfolio_lots")
+            .update({ sell_price: sellPrice, closed_at: closedIso })
+            .eq("id", id)
+            .eq("user_id", profile.id);
+        }
+      },
+      importPortfolioEntries: (entries) => {
+        const items: PortfolioEntry[] = [];
+        for (const entry of entries) {
+          const cleanSym = (entry.symbol || "").trim().toUpperCase();
+          if (!cleanSym || !(entry.qty > 0) || !(entry.buyPrice > 0)) continue;
+          const id =
+            typeof crypto !== "undefined" && crypto.randomUUID
+              ? crypto.randomUUID()
+              : `pf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+          items.push({
             id,
-            user_id: profile.id,
             symbol: cleanSym,
             qty: entry.qty,
-            buy_price: entry.buyPrice,
+            buyPrice: entry.buyPrice,
+            boughtAt: entry.boughtAt || new Date().toISOString(),
+            fee: entry.fee && entry.fee > 0 ? entry.fee : undefined,
+            sellPrice: entry.sellPrice && entry.sellPrice > 0 ? entry.sellPrice : undefined,
+            closedAt: entry.closedAt || undefined,
+            note: entry.note?.trim() || undefined,
           });
         }
+        if (items.length === 0) return 0;
+        setPortfolioEntries((prev) => [...items, ...prev]);
+        const sb = getSupabaseClient();
+        if (sb && profile) {
+          void (async () => {
+            const { error } = await sb.from("portfolio_lots").insert(
+              items.map((it) => ({
+                id: it.id,
+                user_id: profile.id,
+                symbol: it.symbol,
+                qty: it.qty,
+                buy_price: it.buyPrice,
+                bought_at: it.boughtAt ?? null,
+                fee: it.fee ?? 0,
+                sell_price: it.sellPrice ?? null,
+                closed_at: it.closedAt ?? null,
+                note: it.note ?? null,
+              }))
+            );
+            if (error) {
+              await sb.from("portfolio_lots").insert(
+                items.map((it) => ({
+                  id: it.id,
+                  user_id: profile.id,
+                  symbol: it.symbol,
+                  qty: it.qty,
+                  buy_price: it.buyPrice,
+                }))
+              );
+            }
+          })();
+        }
+        return items.length;
       },
       removePortfolioEntry: (id) => {
         setPortfolioEntries((prev) => prev.filter((p) => p.id !== id));
@@ -4024,12 +4281,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setTimeZone: setTimeZoneState,
       workspaceName,
       setWorkspaceName: setWorkspaceNameState,
+      activePaneIndex,
+      setActivePaneIndex,
       syncSplitCrosshair,
       setSyncSplitCrosshair,
       syncSplitRange,
       setSyncSplitRange,
       syncSplitDrawings,
       setSyncSplitDrawings,
+      syncSplitSymbol,
+      setSyncSplitSymbol,
       paneSymbols,
       setPaneSymbols,
       paneTimeframes,
@@ -4546,11 +4807,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       crosshairVisible,
       watermarkVisible,
       watermarkText,
+      watermarkOpacity,
       countdownVisible,
       prevCloseVisible,
+      extendedHoursVisible,
       priceInverted,
+      priceToBarLocked,
       priceAxisPosition,
       scalePriceOnly,
+      renkoBoxSize,
+      chartThemePreset,
       bidAskVisible,
       volumeOverlay,
       linkPaneTimeframe,
@@ -4634,9 +4900,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       paneTimeframes,
       paneChartTypes,
       paneIndicators,
+      activePaneIndex,
       syncSplitCrosshair,
       syncSplitRange,
       syncSplitDrawings,
+      syncSplitSymbol,
       syncStatus,
       lastSyncedAt,
       forceCloudSync,

@@ -21,11 +21,15 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     toggleDrawing,
     drawingTemplates,
     saveDrawingTemplate,
+    updateDrawingTemplate,
     deleteDrawingTemplate,
     saveDrawingAsDefault,
   } = useChartStore();
   const { tx } = useLocale();
   const [tplOpen, setTplOpen] = React.useState(false);
+  const [showAllTplTools, setShowAllTplTools] = React.useState(false);
+  const [editingTplId, setEditingTplId] = React.useState<string | null>(null);
+  const [editingTplName, setEditingTplName] = React.useState("");
   const [coordsOpen, setCoordsOpen] = React.useState(false);
   const [fibOpen, setFibOpen] = React.useState(false);
   const [tplName, setTplName] = React.useState("");
@@ -231,6 +235,48 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         />
       )}
 
+      {(drawing.tool === "anchored-vwap") && (
+        <div className="flex items-center gap-1 border-s border-border ps-1.5">
+          <select
+            value={drawing.vwapSource ?? "hlc3"}
+            onChange={(e) =>
+              updateDrawing(drawing.id, {
+                vwapSource: e.target.value as "hlc3" | "close" | "hl2" | "ohlc4",
+              })
+            }
+            className="rounded border border-border bg-surface-2 px-1 py-0.5 text-xs font-mono text-text outline-none"
+            title={tx("مصدر السعر", "Price source")}
+          >
+            <option value="hlc3">HLC3</option>
+            <option value="close">Close</option>
+            <option value="hl2">HL2</option>
+            <option value="ohlc4">OHLC4</option>
+          </select>
+          <select
+            value={drawing.vwapBands ?? 1}
+            onChange={(e) => updateDrawing(drawing.id, { vwapBands: Number(e.target.value) })}
+            className="rounded border border-border bg-surface-2 px-1 py-0.5 text-xs font-mono text-text outline-none"
+            title={tx("حزم الانحراف المعياري", "StdDev Bands")}
+          >
+            <option value={0}>0σ</option>
+            <option value={1}>±1σ</option>
+            <option value={2}>±2σ</option>
+            <option value={3}>±3σ</option>
+          </select>
+        </div>
+      )}
+
+      {drawing.tool === "ghost-feed" && (
+        <button
+          type="button"
+          onClick={() => updateDrawing(drawing.id, { ghostSeed: ((drawing.ghostSeed ?? 0) + 1) % 999 })}
+          className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-xs text-muted hover:text-accent"
+          title={tx("إعادة توليد شموع الشبح", "Re-seed ghost bars")}
+        >
+          ↻ {tx("نمط جديد", "Re-seed")}
+        </button>
+      )}
+
       {drawing.tool.startsWith("elliott") && (
         <select
           value={drawing.degree ?? "Primary"}
@@ -360,41 +406,109 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
                 {tx("حفظ", "Save")}
               </button>
             </div>
-            {drawingTemplates.map((t) => (
-              <div
-                key={t.id}
-                className="w-full px-1.5 py-1 rounded hover:bg-surface-2 flex items-center justify-between gap-1 text-xs"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    updateDrawing(drawing.id, {
-                      color: t.color,
-                      lineWidth: t.lineWidth,
-                      lineStyle: t.lineStyle,
-                      fillColor: t.fillColor,
-                      fillOpacity: t.fillOpacity,
-                      fontSize: t.fontSize,
-                      arrowHead: t.arrowHead,
-                      degree: t.degree,
-                    });
-                    setTplOpen(false);
-                  }}
-                  className="text-start truncate flex-1 flex items-center gap-1.5"
-                >
-                  <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
-                  <span className="truncate">{t.name}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => deleteDrawingTemplate(t.id)}
-                  className="text-muted hover:text-down px-1"
-                  aria-label={tx("حذف القالب", "Delete template")}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
+            {(() => {
+              const matching = drawingTemplates.filter((t) => showAllTplTools || t.tool === drawing.tool);
+              return (
+                <>
+                  <div className="flex items-center justify-between text-xs text-muted pt-0.5">
+                    <span>
+                      {matching.length} {tx("قالب", "tpl")}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllTplTools((v) => !v)}
+                      className="text-accent hover:underline"
+                    >
+                      {showAllTplTools ? tx("لهذه الأداة فقط", "This tool only") : tx("كل الأدوات", "All tools")}
+                    </button>
+                  </div>
+                  {matching.length === 0 ? (
+                    <div className="py-1.5 text-center text-xs text-muted">
+                      {tx("لا توجد قوالب لهذه الأداة", "No templates for this tool")}
+                    </div>
+                  ) : (
+                    matching.map((t) => (
+                      <div
+                        key={t.id}
+                        className="w-full px-1.5 py-1 rounded hover:bg-surface-2 flex items-center justify-between gap-1 text-xs"
+                      >
+                        {editingTplId === t.id ? (
+                          <input
+                            type="text"
+                            autoFocus
+                            value={editingTplName}
+                            onChange={(e) => setEditingTplName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                updateDrawingTemplate(t.id, { name: editingTplName });
+                                setEditingTplId(null);
+                              } else if (e.key === "Escape") {
+                                setEditingTplId(null);
+                              }
+                            }}
+                            onBlur={() => {
+                              updateDrawingTemplate(t.id, { name: editingTplName });
+                              setEditingTplId(null);
+                            }}
+                            className="flex-1 min-w-0 rounded border border-accent bg-surface-2 px-1 py-0.5 text-xs outline-none"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateDrawing(drawing.id, {
+                                color: t.color,
+                                lineWidth: t.lineWidth,
+                                lineStyle: t.lineStyle,
+                                fillColor: t.fillColor,
+                                fillOpacity: t.fillOpacity,
+                                fontSize: t.fontSize,
+                                arrowHead: t.arrowHead,
+                                degree: t.degree,
+                              });
+                              setTplOpen(false);
+                            }}
+                            className="text-start truncate flex-1 flex items-center gap-1.5"
+                          >
+                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: t.color }} />
+                            <span className="truncate">{t.name}</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => updateDrawingTemplate(t.id, { drawing })}
+                          className="text-muted hover:text-accent px-0.5"
+                          title={tx("تحديث بالتنسيق الحالي", "Overwrite with current style")}
+                          aria-label={tx("تحديث القالب", "Overwrite template")}
+                        >
+                          ↻
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingTplId(t.id);
+                            setEditingTplName(t.name);
+                          }}
+                          className="text-muted hover:text-text px-0.5"
+                          title={tx("إعادة تسمية", "Rename template")}
+                          aria-label={tx("إعادة تسمية القالب", "Rename template")}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteDrawingTemplate(t.id)}
+                          className="text-muted hover:text-down px-1"
+                          aria-label={tx("حذف القالب", "Delete template")}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </>
+              );
+            })()}
           </div>
         )}
       </div>

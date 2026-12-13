@@ -99,6 +99,13 @@ export default function AIPage() {
   const [historyQuery, setHistoryQuery] = React.useState("");
   const [historySchoolFilter, setHistorySchoolFilter] = React.useState<string>("all");
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
+  const [aiBriefing, setAiBriefing] = React.useState<{
+    symbol: string;
+    bias: string;
+    brief: string;
+    source: string;
+    metrics?: { rsi14?: number; change_pct?: number };
+  } | null>(null);
 
   React.useEffect(() => {
     setSymbolInput(symbol);
@@ -163,6 +170,25 @@ export default function AIPage() {
   React.useEffect(() => {
     void loadMtfStrip(symbol);
   }, [symbol, loadMtfStrip]);
+
+  React.useEffect(() => {
+    let active = true;
+    const base = getApiBaseUrl();
+    if (!base) return;
+    void fetch(`${base}/api/v1/ai/briefing?symbol=${encodeURIComponent(symbol)}&locale=${locale}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.brief === "string") {
+          setAiBriefing(data);
+        }
+      })
+      .catch(() => {
+        // optional briefing digest
+      });
+    return () => {
+      active = false;
+    };
+  }, [symbol, locale]);
 
   // Auto-sync Position R:R Sizer from active tradeSetup or latest candle close
   React.useEffect(() => {
@@ -539,6 +565,26 @@ export default function AIPage() {
         {errorMsg && (
           <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
             {errorMsg}
+          </div>
+        )}
+
+        {aiBriefing && aiBriefing.symbol === symbol.toUpperCase() && (
+          <div className="rounded-xl border border-accent/25 bg-accent/5 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <Sparkles className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <span className="font-semibold text-accent me-1.5">
+                  {tx("موجز الجلسة الذكي", "Session Briefing")}:
+                </span>
+                <span className="text-text leading-relaxed">{aiBriefing.brief}</span>
+              </div>
+            </div>
+            {aiBriefing.metrics && (
+              <div dir="ltr" className="flex items-center gap-2 font-mono text-xs shrink-0 text-muted">
+                <span>24h: {(aiBriefing.metrics.change_pct ?? 0) >= 0 ? "+" : ""}{aiBriefing.metrics.change_pct ?? 0}%</span>
+                <span>RSI: {aiBriefing.metrics.rsi14 ?? "--"}</span>
+              </div>
+            )}
           </div>
         )}
 

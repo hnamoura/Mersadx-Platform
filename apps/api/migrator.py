@@ -14,6 +14,17 @@ logger = logging.getLogger("mersadx.migrator")
 
 _MIGRATION_LOCK_KEY = 88421009
 
+_LAST_MIGRATION_STATUS: Dict[str, Any] = {
+    "ok": True,
+    "status": "not_run",
+    "applied": [],
+    "baselined": [],
+}
+
+
+def get_migration_status() -> Dict[str, Any]:
+    return dict(_LAST_MIGRATION_STATUS)
+
 _TRACK_TABLE_SQL = """
 create table if not exists public._mersadx_schema_migrations (
   version text primary key,
@@ -259,10 +270,14 @@ async def apply_pending_migrations(
 
 async def run_startup_migrations() -> Dict[str, Any]:
     """Run startup migrations cleanly without crashing API boot on transient network blips."""
+    global _LAST_MIGRATION_STATUS
     try:
         res = await apply_pending_migrations()
+        _LAST_MIGRATION_STATUS = dict(res)
         logger.info("startup_migrations %s", res)
         return res
     except Exception as exc:
         logger.warning("startup_migrations skipped due to error: %s", exc)
-        return {"ok": False, "status": "error", "error": str(exc), "applied": []}
+        err_res = {"ok": False, "status": "error", "error": str(exc), "applied": []}
+        _LAST_MIGRATION_STATUS = dict(err_res)
+        return err_res

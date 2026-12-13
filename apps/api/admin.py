@@ -9,6 +9,7 @@ the server and are never exposed to the browser.
 from __future__ import annotations
 
 import asyncio
+import html
 import logging
 import os
 import re
@@ -398,6 +399,7 @@ async def admin_health(token: Dict[str, Any] = Depends(require_admin)):
     import time
     from crypto_providers import _binance_vision_in_cooldown
     from market import _cache_get
+    from migrator import get_migration_status
 
     runs: List[Dict[str, Any]] = []
     try:
@@ -417,6 +419,7 @@ async def admin_health(token: Dict[str, Any] = Depends(require_admin)):
         "errors_5xx": metrics["errors_5xx"],
         "last_latency_ms": metrics["last_latency_ms"],
         "binance_vision_cooldown": _binance_vision_in_cooldown(_cache_get),
+        "migrations": get_migration_status(),
         "recent_worker_runs": runs,
         "top_routes": dict(sorted(metrics["routes"].items(), key=lambda kv: -kv[1])[:10]),
     }
@@ -1252,12 +1255,15 @@ async def admin_reply_ticket(
     resend_from = (os.getenv("RESEND_FROM_EMAIL") or "MersadX Support <support@mersadx.com>").strip()
     if req.send_email and resend_key and recipient_email:
         try:
-            subj = f"Re: {ticket.get('subject', 'MersadX Support')} [#{safe_tid[:8]}]"
+            safe_subject_txt = str(ticket.get("subject") or "MersadX Support").replace("\r", " ").replace("\n", " ")[:180]
+            subj = f"Re: {safe_subject_txt} [#{safe_tid[:8]}]"
+            escaped_subj = html.escape(str(ticket.get("subject") or ""))
+            escaped_reply = html.escape(req.reply.strip())
             body_html = (
                 "<div style='font-family:sans-serif;max-width:560px;margin:0 auto;padding:16px'>"
                 "<h3 style='color:#2563eb;margin-top:0'>MersadX Support Update</h3>"
-                f"<p><strong>Subject:</strong> {ticket.get('subject', '')}</p>"
-                f"<div style='background:#f8fafc;border-left:3px solid #2563eb;padding:12px;white-space:pre-wrap'>{req.reply.strip()}</div>"
+                f"<p><strong>Subject:</strong> {escaped_subj}</p>"
+                f"<div style='background:#f8fafc;border-left:3px solid #2563eb;padding:12px;white-space:pre-wrap'>{escaped_reply}</div>"
                 "</div>"
             )
             async with httpx.AsyncClient(timeout=10.0) as client:

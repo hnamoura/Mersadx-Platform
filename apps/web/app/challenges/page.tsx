@@ -272,21 +272,33 @@ export default function ChallengesPage() {
     const today = new Date().toISOString().slice(0, 10);
 
     void sb
-      .from("crowd_votes")
-      .select("user_id,symbol,direction")
-      .eq("vote_date", today)
-      .then(({ data }) => {
-        if (!active || !Array.isArray(data)) return;
+      .rpc("list_crowd_sentiment_today")
+      .then(async ({ data, error }) => {
+        let rows: any[] = Array.isArray(data) ? data : [];
+        if (error) {
+          const fallback = await sb
+            .from("crowd_votes")
+            .select("user_id,symbol,direction")
+            .eq("vote_date", today);
+          rows = Array.isArray(fallback.data) ? fallback.data : [];
+        }
+        if (!active) return;
         setVotes(() => {
           const next: Record<string, { buy: number; sell: number; myVote?: "buy" | "sell" }> = {};
           for (const a of CROWD_ASSETS) next[a.symbol] = { buy: 0, sell: 0 };
-          for (const r of data as any[]) {
+          for (const r of rows) {
             const sym = String(r.symbol);
             if (!next[sym]) next[sym] = { buy: 0, sell: 0 };
-            if (r.direction === "buy") next[sym].buy += 1;
-            else if (r.direction === "sell") next[sym].sell += 1;
-            if (profile && r.user_id === profile.id) {
-              next[sym].myVote = r.direction === "buy" ? "buy" : "sell";
+            if (typeof r.buy_count === "number" || typeof r.sell_count === "number") {
+              next[sym].buy = Number(r.buy_count ?? 0);
+              next[sym].sell = Number(r.sell_count ?? 0);
+              if (r.my_vote === "buy" || r.my_vote === "sell") next[sym].myVote = r.my_vote;
+            } else {
+              if (r.direction === "buy") next[sym].buy += 1;
+              else if (r.direction === "sell") next[sym].sell += 1;
+              if (profile && r.user_id === profile.id) {
+                next[sym].myVote = r.direction === "buy" ? "buy" : "sell";
+              }
             }
           }
           return next;

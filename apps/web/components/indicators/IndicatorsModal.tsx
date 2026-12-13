@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useChartStore, TIER_LIMITS } from "@/lib/store";
-import type { IndicatorDef, IndicatorSource, IndicatorView } from "@/lib/store";
+import type { ActiveIndicator, IndicatorDef, IndicatorSource, IndicatorView } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import {
   INDICATOR_DEFS,
@@ -716,6 +716,90 @@ export const IndicatorsModal: React.FC = () => {
               </div>
 
               <div className="mt-4 pt-3 border-t border-border">
+                <h3 className="text-xs font-semibold text-muted mb-2">
+                  {tx("قوالب مؤسسية جاهزة", "Curated Presets")}
+                </h3>
+                <div className="space-y-1 mb-3">
+                  {(
+                    [
+                      {
+                        ar: "جلسات السيولة ICT",
+                        en: "ICT / SMC Session",
+                        items: [
+                          { defId: "session-vp", visible: true, panel: "price", params: { session: "day", rows: "24", nakedPoc: true } },
+                          { defId: "key-levels", visible: true, panel: "price", params: {} },
+                          { defId: "vwap", visible: true, panel: "price", params: {} },
+                        ],
+                      },
+                      {
+                        ar: "شريط الاتجاه Triple EMA + SuperTrend",
+                        en: "Trend Ribbon (EMA + ST)",
+                        items: [
+                          { defId: "ema", visible: true, panel: "price", params: { period: 9 }, color: "#38bdf8" },
+                          { defId: "ema", visible: true, panel: "price", params: { period: 21 }, color: "#f59e0b" },
+                          { defId: "ema", visible: true, panel: "price", params: { period: 55 }, color: "#a855f7" },
+                          { defId: "supertrend", visible: true, panel: "price", params: { period: 10, multiplier: 3 } },
+                        ],
+                      },
+                      {
+                        ar: "الزخم والانعكاس",
+                        en: "Momentum & Reversal",
+                        items: [
+                          { defId: "rsi", visible: true, panel: "separate", params: { period: 14 } },
+                          { defId: "macd", visible: true, panel: "separate", params: { fast: 12, slow: 26, signal: 9 } },
+                          { defId: "stoch-rsi", visible: true, panel: "separate", params: { rsiLen: 14, stochLen: 14, k: 3, d: 3 } },
+                        ],
+                      },
+                      {
+                        ar: "اختراق التقلب",
+                        en: "Volatility Breakout",
+                        items: [
+                          { defId: "bollinger", visible: true, panel: "price", params: { period: 20, stdDev: 2 } },
+                          { defId: "keltner", visible: true, panel: "price", params: { period: 20, multiplier: 1.5 } },
+                          { defId: "atr", visible: true, panel: "separate", params: { period: 14 } },
+                        ],
+                      },
+                      {
+                        ar: "تدفق الأوامر وملف الحجم",
+                        en: "Order Flow & VP",
+                        items: [
+                          { defId: "volume-profile", visible: true, panel: "price", params: { period: 50, rows: "48" } },
+                          { defId: "vwap", visible: true, panel: "price", params: {} },
+                          { defId: "delta", visible: true, panel: "separate", params: {} },
+                          { defId: "cmf", visible: true, panel: "separate", params: { period: 20 } },
+                        ],
+                      },
+                      {
+                        ar: "الارتداد للمتوسط",
+                        en: "Mean Reversion",
+                        items: [
+                          { defId: "bollinger", visible: true, panel: "price", params: { period: 20, stdDev: 2 } },
+                          { defId: "cci", visible: true, panel: "separate", params: { period: 20 } },
+                          { defId: "mfi", visible: true, panel: "separate", params: { period: 14 } },
+                        ],
+                      },
+                    ] as Array<{ ar: string; en: string; items: Array<Omit<ActiveIndicator, "id">> }>
+                  ).map((preset) => (
+                    <button
+                      key={preset.en}
+                      type="button"
+                      onClick={() => {
+                        applyIndicatorTemplate(preset.items);
+                        add({
+                          title: tx("تم تطبيق القالب", "Preset applied"),
+                          description: tx(preset.ar, preset.en),
+                          type: "success",
+                          duration: 2000,
+                        });
+                      }}
+                      className="w-full text-start px-2 py-1 rounded border border-border bg-surface-2 hover:border-accent hover:text-accent text-xs transition-colors flex items-center justify-between gap-1"
+                    >
+                      <span className="truncate">{tx(preset.ar, preset.en)}</span>
+                      <span className="font-mono text-muted">{preset.items.length}</span>
+                    </button>
+                  ))}
+                </div>
+
                 <h3 className="text-xs font-semibold text-muted mb-2">
                   {tx("قوالب المؤشرات", "Templates")}
                 </h3>

@@ -240,9 +240,15 @@ export async function fetchMarketQuotes(
 export interface GlobalCryptoStats {
   btcDominance: number;
   ethDominance: number;
+  usdtDominance?: number;
   totalMarketCapUsd: number;
   marketCapChange24h: number;
   activeCryptos: number;
+  fearGreed?: {
+    value: number;
+    classification: string;
+    classificationAr?: string;
+  };
 }
 
 export interface MarketNewsArticle {
@@ -250,9 +256,18 @@ export interface MarketNewsArticle {
   url: string;
   source: string;
   seendate: string;
+  sentiment?: "bullish" | "bearish" | "neutral";
 }
 
 export async function fetchGlobalCrypto(): Promise<GlobalCryptoStats> {
+  try {
+    const backendRes = await fetch(`${marketApiBase()}/api/v1/market/global`, {
+      headers: await getAuthFetchHeaders(),
+    });
+    if (backendRes.ok) return (await backendRes.json()) as GlobalCryptoStats;
+  } catch {
+    // fallback to Next.js API route cleanly
+  }
   const res = await fetch(`/api/market/global`);
   if (!res.ok) throw new Error(`Global proxy ${res.status}`);
   return (await res.json()) as GlobalCryptoStats;
@@ -260,10 +275,74 @@ export async function fetchGlobalCrypto(): Promise<GlobalCryptoStats> {
 
 export async function fetchMarketNews(query?: string): Promise<MarketNewsArticle[]> {
   const qs = query ? `?${new URLSearchParams({ q: query })}` : "";
+  try {
+    const bRes = await fetch(`${marketApiBase()}/api/v1/market/news${qs}`, {
+      headers: await getAuthFetchHeaders(),
+    });
+    if (bRes.ok) {
+      const bData = await bRes.json();
+      if (Array.isArray(bData?.articles) && bData.articles.length > 0) {
+        return bData.articles as MarketNewsArticle[];
+      }
+    }
+  } catch {
+    // fallback cleanly
+  }
   const res = await fetch(`/api/market/news${qs}`);
   if (!res.ok) throw new Error(`News proxy ${res.status}`);
   const data = await res.json();
   return (data.articles ?? []) as MarketNewsArticle[];
+}
+
+export async function fetchMarketDerivatives(): Promise<{
+  rows: import("@mersadx/shared").DerivativesRow[];
+  updatedAt?: number;
+}> {
+  const res = await fetch(`${marketApiBase()}/api/v1/market/derivatives`, {
+    headers: await getAuthFetchHeaders(),
+  });
+  if (!res.ok) throw new Error(`Derivatives ${res.status}`);
+  return (await res.json()) as { rows: import("@mersadx/shared").DerivativesRow[]; updatedAt?: number };
+}
+
+export async function fetchFearGreed(): Promise<{
+  current: import("@mersadx/shared").FearGreedPoint;
+  history: import("@mersadx/shared").FearGreedPoint[];
+} | null> {
+  try {
+    const res = await fetch(`${marketApiBase()}/api/v1/market/fear-greed`, {
+      headers: await getAuthFetchHeaders(),
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchMarketHeatmap(
+  timeframe: "1h" | "4h" | "24h" | "7d" = "24h",
+  limit = 60
+): Promise<import("@mersadx/shared").MarketHeatmapItem[]> {
+  const qs = new URLSearchParams({ timeframe, limit: String(limit) });
+  const res = await fetch(`${marketApiBase()}/api/v1/market/heatmap?${qs}`, {
+    headers: await getAuthFetchHeaders(),
+  });
+  if (!res.ok) throw new Error(`Heatmap ${res.status}`);
+  const data = await res.json();
+  return (data?.items ?? []) as import("@mersadx/shared").MarketHeatmapItem[];
+}
+
+export async function fetchMarketCorrelation(
+  symbols: string[],
+  days = 30
+): Promise<import("@mersadx/shared").CorrelationMatrixPayload> {
+  const qs = new URLSearchParams({ symbols: symbols.join(","), days: String(days) });
+  const res = await fetch(`${marketApiBase()}/api/v1/market/correlation?${qs}`, {
+    headers: await getAuthFetchHeaders(),
+  });
+  if (!res.ok) throw new Error(`Correlation ${res.status}`);
+  return (await res.json()) as import("@mersadx/shared").CorrelationMatrixPayload;
 }
 
 export interface MarketFundamentals {

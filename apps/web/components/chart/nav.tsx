@@ -507,16 +507,26 @@ export const ChartSettingsGear: React.FC = () => {
     setWatermarkVisible,
     watermarkText,
     setWatermarkText,
+    watermarkOpacity,
+    setWatermarkOpacity,
     countdownVisible,
     setCountdownVisible,
     prevCloseVisible,
     setPrevCloseVisible,
+    extendedHoursVisible,
+    setExtendedHoursVisible,
     priceInverted,
     setPriceInverted,
+    priceToBarLocked,
+    setPriceToBarLocked,
     priceAxisPosition,
     setPriceAxisPosition,
     scalePriceOnly,
     setScalePriceOnly,
+    renkoBoxSize,
+    setRenkoBoxSize,
+    chartThemePreset,
+    setChartThemePreset,
     bidAskVisible,
     setBidAskVisible,
     volumeOverlay,
@@ -630,7 +640,7 @@ export const ChartSettingsGear: React.FC = () => {
             </span>
           </button>
           {watermarkVisible && (
-            <div className="px-2 pb-1.5">
+            <div className="px-2 pb-1.5 space-y-1.5">
               <input
                 type="text"
                 value={watermarkText}
@@ -640,8 +650,50 @@ export const ChartSettingsGear: React.FC = () => {
                 className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-xs font-mono text-text outline-none focus:border-accent"
                 aria-label={tx("نص العلامة المائية", "Custom watermark text")}
               />
+              <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                <span>{tx("الشفافية", "Opacity")}</span>
+                <input
+                  type="range"
+                  min={2}
+                  max={20}
+                  step={1}
+                  value={Math.round(watermarkOpacity * 100)}
+                  onChange={(e) => setWatermarkOpacity(Number(e.target.value) / 100)}
+                  className="w-24 accent-accent cursor-pointer"
+                  aria-label={tx("شفافية العلامة المائية", "Watermark opacity")}
+                />
+                <span className="font-mono w-8 text-end">{Math.round(watermarkOpacity * 100)}%</span>
+              </div>
             </div>
           )}
+          <div className="px-2 py-1 space-y-1 text-text">
+            <div className="flex items-center justify-between">
+              <span>{tx("ثيم الشارت", "Canvas Theme")}</span>
+            </div>
+            <div className="grid grid-cols-4 gap-1">
+              {(
+                [
+                  { id: "default", ar: "افتراضي", en: "Auto" },
+                  { id: "oled", ar: "OLED", en: "OLED" },
+                  { id: "midnight", ar: "ليلي", en: "Navy" },
+                  { id: "paper", ar: "ورقي", en: "Paper" },
+                ] as const
+              ).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setChartThemePreset(preset.id)}
+                  className={`px-1.5 py-0.5 rounded border text-xs transition-colors ${
+                    chartThemePreset === preset.id
+                      ? "bg-accent border-accent text-white"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                >
+                  {tx(preset.ar, preset.en)}
+                </button>
+              ))}
+            </div>
+          </div>
           <button
             onClick={() => setCountdownVisible(!countdownVisible)}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
@@ -660,6 +712,39 @@ export const ChartSettingsGear: React.FC = () => {
               {prevCloseVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
             </span>
           </button>
+          <button
+            onClick={() => setExtendedHoursVisible(!extendedHoursVisible)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("جلسات ما قبل/بعد السوق (ET)", "Extended Hours Shading")}</span>
+            <span className={extendedHoursVisible ? "text-accent font-mono" : "text-muted font-mono"}>
+              {extendedHoursVisible ? tx("مفعّل", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <div className="flex items-center justify-between px-2 py-1 text-text gap-2">
+            <span>{tx("حجم صندوق رينكو", "Renko Box Size")}</span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setRenkoBoxSize(0)}
+                className={`px-1.5 py-0.5 rounded border text-xs font-mono ${
+                  renkoBoxSize === 0 ? "border-accent bg-accent text-white" : "border-border bg-surface-2 text-muted"
+                }`}
+              >
+                ATR
+              </button>
+              <input
+                type="number"
+                step="any"
+                min={0}
+                value={renkoBoxSize || ""}
+                placeholder="Auto"
+                onChange={(e) => setRenkoBoxSize(Math.max(0, Number(e.target.value) || 0))}
+                className="w-16 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs font-mono text-text outline-none"
+                aria-label={tx("حجم صندوق رينكو", "Renko fixed box size")}
+              />
+            </div>
+          </div>
           <button
             onClick={() => setSessionBreaksVisible(!sessionBreaksVisible)}
             className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
@@ -750,6 +835,16 @@ export const ChartSettingsGear: React.FC = () => {
             <span>{tx("تحجيم السعر فقط", "Scale Price Only")}</span>
             <span className={scalePriceOnly ? "text-accent font-mono" : "text-muted font-mono"}>
               {scalePriceOnly ? tx("مفعّل", "On") : tx("كامل", "Off")}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setPriceToBarLocked(!priceToBarLocked)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("قفل نسبة السعر للبار", "Lock Price-to-Bar Ratio")}</span>
+            <span className={priceToBarLocked ? "text-accent font-mono" : "text-muted font-mono"}>
+              {priceToBarLocked ? tx("مقفل", "Locked") : tx("تلقائي", "Off")}
             </span>
           </button>
           <button
@@ -877,6 +972,77 @@ const DATE_RANGES: Array<{ label: string; days: number }> = [
   { label: "1Y", days: 365 },
   { label: "ALL", days: 0 },
 ];
+
+export const ScaleControlsStrip: React.FC = () => {
+  const {
+    priceScaleMode,
+    setPriceScaleMode,
+    priceInverted,
+    setPriceInverted,
+    scalePriceOnly,
+    setScalePriceOnly,
+    priceToBarLocked,
+    setPriceToBarLocked,
+  } = useChartStore();
+  const { tx } = useLocale();
+
+  const btnCls = (active: boolean) =>
+    `px-1.5 py-0.5 rounded font-mono text-xs transition-colors ${
+      active ? "bg-accent text-white" : "text-muted hover:text-text hover:bg-surface"
+    }`;
+
+  return (
+    <div
+      className="pointer-events-auto hidden md:flex items-center gap-0.5 px-2 py-1 rounded-full liquid-pill text-xs shrink-0"
+      role="group"
+      aria-label={tx("أدوات مقياس السعر السريعة", "Quick price scale controls")}
+    >
+      <button
+        type="button"
+        onClick={() => {
+          setScalePriceOnly(!scalePriceOnly);
+          if (priceToBarLocked) setPriceToBarLocked(false);
+        }}
+        className={btnCls(scalePriceOnly && !priceToBarLocked)}
+        title={tx("تحجيم تلقائي للشموع الظاهرة", "Auto-fit visible price scale")}
+      >
+        Auto
+      </button>
+      <button
+        type="button"
+        onClick={() => setPriceScaleMode(priceScaleMode === "logarithm" ? "normal" : "logarithm")}
+        className={btnCls(priceScaleMode === "logarithm")}
+        title={tx("مقياس لوغاريتمي", "Logarithmic scale")}
+      >
+        Log
+      </button>
+      <button
+        type="button"
+        onClick={() => setPriceScaleMode(priceScaleMode === "percentage" ? "normal" : "percentage")}
+        className={btnCls(priceScaleMode === "percentage")}
+        title={tx("مقياس النسبة المئوية", "Percentage scale")}
+      >
+        %
+      </button>
+      <button
+        type="button"
+        onClick={() => setPriceInverted(!priceInverted)}
+        className={btnCls(priceInverted)}
+        title={tx("عكس المحور السعري (Alt+I)", "Invert price scale (Alt+I)")}
+      >
+        Inv
+      </button>
+      <button
+        type="button"
+        onClick={() => setPriceToBarLocked(!priceToBarLocked)}
+        className={btnCls(priceToBarLocked)}
+        title={tx("قفل نسبة السعر إلى الشمعة", "Lock price-to-bar ratio")}
+      >
+        Lock
+      </button>
+    </div>
+  );
+};
 
 export const DateRangeBar: React.FC<{ onOpenGoToDate?: () => void }> = ({ onOpenGoToDate }) => {
   const { chartActionsRef } = useChartStore();

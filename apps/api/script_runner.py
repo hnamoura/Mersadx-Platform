@@ -767,7 +767,17 @@ def _tokenize(src: str, deadline: Optional[float] = None) -> List[Tuple[str, Any
             pos += 1
             continue
         two = src[pos : pos + 2]
-        op2 = {"==": "EQEQ", "!=": "NOTEQ", ":=": "COLONEQ", ">=": "GTE", "<=": "LTE"}
+        op2 = {
+            "==": "EQEQ",
+            "!=": "NOTEQ",
+            ":=": "COLONEQ",
+            "+=": "PLUSEQ",
+            "-=": "MINUSEQ",
+            "*=": "STAREQ",
+            "/=": "SLASHEQ",
+            ">=": "GTE",
+            "<=": "LTE",
+        }
         if two in op2:
             tokens.append((op2[two], two))
             pos += 2
@@ -1286,6 +1296,9 @@ class _Parser:
                         draw_style = "columns"
                     else:
                         self.pos += 1
+                elif self.cur()[0] == "STRING":
+                    name = str(self.cur()[1])
+                    self.pos += 1
                 else:
                     self.pos += 1
             return {
@@ -1435,6 +1448,21 @@ class _Parser:
         if ct == "CONTINUE":
             self.pos += 1
             return {"kind": "continue"}
+
+        # Compound assignments (`x += expr`, `x -= expr`, `x *= expr`, `x /= expr`)
+        if ct == "IDENT" and self.peek_type(1) in ("PLUSEQ", "MINUSEQ", "STAREQ", "SLASHEQ"):
+            name = str(self.cur()[1])
+            op_tok = self.tokens[self.pos + 1][0]
+            self.pos += 2
+            rhs = self._parse_expr()
+            op_map = {"PLUSEQ": "PLUS", "MINUSEQ": "MINUS", "STAREQ": "STAR", "SLASHEQ": "SLASH"}
+            return {
+                "kind": "let",
+                "name": name,
+                "expr": {"kind": "binary", "op": op_map[op_tok], "left": {"kind": "ident", "name": name}, "right": rhs},
+                "is_decl": False,
+                "persist": False,
+            }
 
         # Assignment without let (`x = expr` or `x := expr`)
         if ct == "IDENT" and self.peek_type(1) in ("EQ", "COLONEQ"):
@@ -1605,8 +1633,22 @@ class _Parser:
             self.pos += 1
             return {"kind": "literal", "value": False}
         if t == "NONE":
+            if self.peek_type(1) == "LPAREN" and str(v).lower() == "na":
+                name = str(v).lower()
+                self.pos += 1
+                self.expect("LPAREN")
+                args_na: List[Dict[str, Any]] = []
+                if self.cur()[0] != "RPAREN":
+                    args_na.append(self._parse_expr())
+                    while self.match("COMMA"):
+                        args_na.append(self._parse_expr())
+                self.expect("RPAREN")
+                return {"kind": "call", "name": name, "args": args_na}
             self.pos += 1
             return {"kind": "literal", "value": None}
+        if t == "CLOSE_POS" and str(v) == "اغلاق":
+            self.pos += 1
+            return {"kind": "ident", "name": "close"}
         if t == "LPAREN":
             self.pos += 1
             e = self._parse_expr()

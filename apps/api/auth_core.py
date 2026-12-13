@@ -50,6 +50,10 @@ AI_RATE_BUCKETS: Dict[str, Deque[float]] = {}
 PRIVATE_EXEC_RATE_BUCKETS: Dict[str, Deque[float]] = {}
 MARKET_RATE_BUCKETS: Dict[str, Deque[float]] = {}
 INTRO_PREVIEW_RATE_BUCKETS: Dict[str, Deque[float]] = {}
+AUTH_RATE_BUCKETS: Dict[str, Deque[float]] = {}
+CHALLENGE_RATE_BUCKETS: Dict[str, Deque[float]] = {}
+WEBHOOK_RATE_BUCKETS: Dict[str, Deque[float]] = {}
+SUPPORT_RATE_BUCKETS: Dict[str, Deque[float]] = {}
 
 
 def parse_admin_emails(raw: str) -> Set[str]:
@@ -99,12 +103,22 @@ def check_sliding_window(
     detail: str,
 ) -> None:
     now = time.monotonic()
-    for k in list(buckets.keys()):
-        b = buckets[k]
-        while b and (now - b[0]) > window_sec:
-            b.popleft()
-        if not b and k != key:
-            buckets.pop(k, None)
+    bucket = buckets.get(key)
+    if bucket is not None:
+        while bucket and (now - bucket[0]) > window_sec:
+            bucket.popleft()
+    if len(buckets) > 128:
+        # Amortized stale-bucket eviction: inspect a small slice per call instead of O(N) scan
+        checked = 0
+        for k in list(buckets.keys()):
+            if checked >= 32:
+                break
+            checked += 1
+            if k == key:
+                continue
+            b = buckets.get(k)
+            if not b or (now - b[-1]) > window_sec:
+                buckets.pop(k, None)
     if key not in buckets and len(buckets) >= _MAX_RATE_BUCKETS:
         buckets.pop(next(iter(buckets)), None)
     bucket = buckets.setdefault(key, deque())
@@ -381,3 +395,29 @@ async def enforce_active_user(
     enriched = dict(token)
     enriched["_profile"] = profile
     return enriched
+
+
+async def enforce_platform_access(
+    supabase_url: str,
+    service_role_key: str,
+    anon_key: str,
+    *,
+    feature_key: Optional[str] = None,
+    user: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Enforce admin-configured maintenance_mode and feature_flags_json for non-admin callers."""
+    profile = (user or {}).get("_profile") if isinstance(user, dict) else None
+    role = str((profile or {}).get("role") or "user").lower()
+    if role == "admin":
+        return
+    cfg = await get_site_config(supabase_url, service_role_key, anon_key)
+    if cfg.get("maintenance_mode"):
+        msg = cfg.get("maintenance_message_en") or "MersadX is temporarily under maintenance"
+        raise HTTPException(status_code=503, detail=str(msg))
+    if feature_key:
+        flags = cfg.get("feature_flags_json") or {}
+        if flags.get(feature_key) is False:
+            raise HTTPException(
+                status_code=403,
+                detail=f"Feature '{feature_key}' is currently disabled by administrator",
+            )

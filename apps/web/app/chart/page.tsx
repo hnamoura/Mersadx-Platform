@@ -13,7 +13,8 @@ import type { SimpleBar } from "@/lib/ai/elliott-engine";
 import { useLocale } from "@/lib/locale";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav, CHART_TYPE_LABELS } from "@/components/layout/shell";
-import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar } from "@/components/chart/nav";
+import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar, ScaleControlsStrip } from "@/components/chart/nav";
+import { SnapshotModal } from "@/components/chart/SnapshotModal";
 import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
 import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
 import { PaperTradingPanel } from "@/components/chart/PaperTradingPanel";
@@ -86,14 +87,19 @@ export default function ChartPage() {
     removeDrawing,
     priceInverted,
     setPriceInverted,
+    addIndicator,
     linkPaneTimeframe,
     setLinkPaneTimeframe,
+    activePaneIndex,
+    setActivePaneIndex,
     syncSplitCrosshair,
     setSyncSplitCrosshair,
     syncSplitRange,
     setSyncSplitRange,
     syncSplitDrawings,
     setSyncSplitDrawings,
+    syncSplitSymbol,
+    setSyncSplitSymbol,
     lockTerminalRails,
     undo,
     redo,
@@ -155,6 +161,8 @@ export default function ChartPage() {
   const [paperOpen, setPaperOpen] = React.useState(false);
   const [liveViewerRoom, setLiveViewerRoom] = React.useState<string | null>(null);
   const [aiCandles, setAICandles] = React.useState<SimpleBar[]>([]);
+  const [snapshotOpen, setSnapshotOpen] = React.useState(false);
+  const [snapshotRawUrl, setSnapshotRawUrl] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -193,6 +201,27 @@ export default function ChartPage() {
     }
     if (qLay && ["1x1", "1x2", "2x1", "2x2", "1x3", "2x3", "3x2", "4x2"].includes(qLay)) {
       setSplitLayout(qLay as SplitLayout);
+    }
+    const qChartType = sp.get("chartType");
+    if (qChartType && qChartType in CHART_TYPE_LABELS) {
+      setChartType(qChartType as ChartType);
+    }
+    const qScale = sp.get("scale");
+    if (qScale) {
+      const [modePart, invPart] = qScale.split(":");
+      if (modePart === "normal" || modePart === "logarithm" || modePart === "percentage") {
+        setPriceScaleMode(modePart);
+      }
+      if (invPart === "inv") setPriceInverted(true);
+    }
+    const qInd = sp.get("ind");
+    if (qInd) {
+      qInd
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 8)
+        .forEach((id) => addIndicator(id));
     }
     if (qLive && qLive.trim()) {
       setLiveViewerRoom(qLive.trim().toUpperCase());
@@ -735,7 +764,13 @@ export default function ChartPage() {
   };
 
   const handleExportImage = () => {
-    chartActionsRef.current?.exportImage();
+    const raw = chartActionsRef.current?.getChartPictureUrl?.() ?? null;
+    if (raw) {
+      setSnapshotRawUrl(raw);
+      setSnapshotOpen(true);
+    } else {
+      chartActionsRef.current?.exportImage();
+    }
   };
 
   const handleOpenFloatingPrice = async () => {
@@ -870,6 +905,18 @@ export default function ChartPage() {
                 >
                   ✏
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !syncSplitSymbol;
+                    setSyncSplitSymbol(next);
+                    if (next) setPaneSymbols((prev) => prev.map(() => symbol));
+                  }}
+                  className={`px-1.5 py-0.5 rounded font-mono ${syncSplitSymbol ? "bg-accent/15 text-accent" : "hover:text-text"}`}
+                  title={tx("مزامنة الرمز عبر اللوحات", "Sync symbol across panes")}
+                >
+                  ⇄
+                </button>
               </div>
             )}
             {!aiBannerVisible && (aiAnalysis || aiZones.length > 0) && (
@@ -916,12 +963,18 @@ export default function ChartPage() {
             }}
           >
             {Array.from({ length: count }).map((_, i) => {
-              const paneSym = i === 0 ? symbol : paneSymbols[i] || symbol;
+              const paneSym = i === 0 || syncSplitSymbol ? symbol : paneSymbols[i] || symbol;
               const paneTf = i === 0 || linkPaneTimeframe ? timeframe : paneTimeframes[i] || timeframe;
+              const isPaneFocused = count === 1 ? i === 0 : i === Math.min(activePaneIndex, count - 1);
               return (
                 <div
                   key={i}
-                  className="relative bg-surface min-w-0 min-h-0 overflow-hidden"
+                  onMouseDown={() => {
+                    if (count > 1 && activePaneIndex !== i) setActivePaneIndex(i);
+                  }}
+                  className={`relative bg-surface min-w-0 min-h-0 overflow-hidden ${
+                    count > 1 && isPaneFocused ? "ring-1 ring-inset ring-accent/70" : ""
+                  }`}
                 >
                   {count > 1 && i > 0 && (
                     <div className="absolute top-8 start-2 z-20 flex items-center gap-1 liquid-pill rounded-full px-2 py-0.5 text-xs">
@@ -929,7 +982,12 @@ export default function ChartPage() {
                         value={paneSym}
                         onChange={(e) => {
                           const val = e.target.value;
-                          setPaneSymbols((prev) => prev.map((s, idx) => (idx === i ? val : s)));
+                          if (syncSplitSymbol) {
+                            setSymbol(val);
+                            setPaneSymbols((prev) => prev.map(() => val));
+                          } else {
+                            setPaneSymbols((prev) => prev.map((s, idx) => (idx === i ? val : s)));
+                          }
                         }}
                         className="bg-transparent text-text outline-none font-mono"
                         aria-label={`Pane ${i + 1} symbol`}
@@ -1035,6 +1093,7 @@ export default function ChartPage() {
                     paneId={i === 0 ? "mersadx-chart" : `mersadx-chart-${i}`}
                     paneIndex={i}
                     isPrimary={i === 0}
+                    isFocusedPane={isPaneFocused}
                     symbol={paneSym}
                     interval={paneTf}
                     chartType={i === 0 ? chartType : paneChartTypes[i] || chartType}
@@ -1440,11 +1499,19 @@ export default function ChartPage() {
           {!zenMode && (
             <div className="shrink-0 flex items-center justify-between gap-2 px-2 py-1 border-t border-border/70 liquid-glass z-20">
               <ChartSettingsGear />
-              <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
+              <div className="flex items-center gap-1.5">
+                <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
+                <ScaleControlsStrip />
+              </div>
               <ChartNav onOpenGoToDate={() => setGoToDateOpen(true)} />
             </div>
           )}
           {!zenMode && <PaperTradingPanel livePriceHint={replayPrice} />}
+          <SnapshotModal
+            open={snapshotOpen}
+            rawDataUrl={snapshotRawUrl}
+            onClose={() => setSnapshotOpen(false)}
+          />
         </main>
         {!zenMode && (
           <Watchlist

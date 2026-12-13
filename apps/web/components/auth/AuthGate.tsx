@@ -11,6 +11,7 @@ import { useLocale } from "@/lib/locale";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { ProfileModal } from "@/components/auth/ProfileModal";
 import { AlertsChecker } from "@/components/chart/AlertsChecker";
+import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
 import {
   Ban,
   Clock,
@@ -70,7 +71,21 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     setProfileModalOpen,
     signOut,
     refreshProfile,
+    setSymbolSearchOpen,
   } = useChartStore();
+
+  // Global Ctrl/Cmd+K command palette on every route (the chart terminal binds its own shortcut)
+  React.useEffect(() => {
+    if ((pathname ?? "").startsWith("/chart")) return;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSymbolSearchOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pathname, setSymbolSearchOpen]);
 
   const [inviteInput, setInviteInput] = React.useState("");
   const [inviteSubmitting, setInviteSubmitting] = React.useState(false);
@@ -160,6 +175,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
         }}
       />
       <ProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
+      <SymbolSearchModal />
     </>
   );
 

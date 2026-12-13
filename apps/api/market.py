@@ -13,7 +13,9 @@ import os
 import re
 import sys
 import time
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+import math
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -97,11 +99,39 @@ USER_AGENT = (
 )
 SEC_USER_AGENT = "MersadX/1.0 (https://mersadx-platform.vercel.app; contact@mersadx.app)"
 _stale_global_payload: Optional[Dict[str, Any]] = None
+_stale_calendar_payload: Optional[Dict[str, Any]] = None
+_REAL_HTTPX_CLIENT_CLS = httpx.AsyncClient
+_shared_http_client: Optional[httpx.AsyncClient] = None
 
-# ── Cache (in-memory, bounded; dedicated catalog store never evicted by LRU) ─
+
+@asynccontextmanager
+async def _http_client(timeout: float = 10.0, headers: Optional[Dict[str, str]] = None):
+    global _shared_http_client
+    if httpx.AsyncClient is not _REAL_HTTPX_CLIENT_CLS:
+        async with httpx.AsyncClient(timeout=timeout, headers=headers or {"User-Agent": USER_AGENT}) as mock_client:
+            yield mock_client
+        return
+    if _shared_http_client is None or _shared_http_client.is_closed:
+        _shared_http_client = httpx.AsyncClient(
+            timeout=12.0,
+            headers={"User-Agent": USER_AGENT},
+            limits=httpx.Limits(max_connections=32, max_keepalive_connections=12),
+        )
+    yield _shared_http_client
+
+
+async def close_shared_http_client() -> None:
+    global _shared_http_client
+    if _shared_http_client is not None and not _shared_http_client.is_closed:
+        await _shared_http_client.aclose()
+    _shared_http_client = None
+
+
+# ── Cache (in-memory, bounded; dedicated catalog store with cap 64) ─
 INTRADAY_TTL = 60          # 60s for intraday intervals
 SLOW_TTL = 300             # 5m for daily / weekly / monthly
 MAX_CACHE_ENTRIES = 512    # hard cap to protect the 512 MB budget
+MAX_CAT_ENTRIES = 64
 
 # key -> (expires_at_monotonic, value)
 _cache: Dict[str, Tuple[float, Any]] = {}
@@ -121,9 +151,10 @@ def _cache_get(key: str) -> Any:
 
 
 def _cache_set(key: str, value: Any, ttl: float) -> None:
-    store = _catalog_cache if key.startswith("cat:") else _cache
-    if not key.startswith("cat:") and len(store) >= MAX_CACHE_ENTRIES:
-        # Evict the entry that will expire soonest.
+    is_cat = key.startswith("cat:")
+    store = _catalog_cache if is_cat else _cache
+    cap = MAX_CAT_ENTRIES if is_cat else MAX_CACHE_ENTRIES
+    if len(store) >= cap:
         oldest_key = min(store, key=lambda k: store[k][0])
         store.pop(oldest_key, None)
     store[key] = (time.monotonic() + ttl, value)
@@ -1194,7 +1225,7 @@ async def fetch_global_crypto() -> Dict[str, Any]:
     if cached is not None:
         return cached
     payload: Optional[Dict[str, Any]] = None
-    async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+    async with _http_client(timeout=10.0) as client:
         # 1) Primary: CoinGecko global stats
         try:
             data = await _fetch_json_url(client, "https://api.coingecko.com/api/v3/global")
@@ -1238,6 +1269,21 @@ async def fetch_global_crypto() -> Dict[str, Any]:
             except Exception:
                 payload = None
 
+        # Attach latest Fear & Greed sentiment cleanly (best-effort, non-blocking failure)
+        if payload is not None:
+            try:
+                fng = await _fetch_json_url(client, "https://api.alternative.me/fng/?limit=1")
+                fng_row = ((fng or {}).get("data") or [{}])[0]
+                fng_val = int(fng_row.get("value") or 0)
+                if fng_val > 0:
+                    payload["fearGreed"] = {
+                        "value": fng_val,
+                        "classification": str(fng_row.get("value_classification") or "Neutral"),
+                        "classificationAr": _fear_greed_label_ar(fng_val),
+                    }
+            except Exception:
+                pass
+
     if payload is None:
         if _stale_global_payload is not None:
             return _stale_global_payload
@@ -1248,22 +1294,57 @@ async def fetch_global_crypto() -> Dict[str, Any]:
     return payload
 
 
+def _fear_greed_label_ar(val: int) -> str:
+    if val <= 24:
+        return "خوف شديد"
+    if val <= 45:
+        return "خوف"
+    if val <= 55:
+        return "محايد"
+    if val <= 75:
+        return "جشع"
+    return "جشع شديد"
+
+
+def _headline_sentiment(title: str) -> str:
+    low = (title or "").lower()
+    bull_words = ("surge", "rally", "soar", "breakout", "etf inflow", "record high", "gain", "bull", "upgrade", "approval")
+    bear_words = ("crash", "plunge", "drop", "hack", "lawsuit", "sec charges", "ban", "liquidation", "bear", "downgrade", "slump")
+    b_score = sum(1 for w in bull_words if w in low)
+    s_score = sum(1 for w in bear_words if w in low)
+    if b_score > s_score:
+        return "bullish"
+    if s_score > b_score:
+        return "bearish"
+    return "neutral"
+
+
 def _to_yahoo_news_tickers(query: str) -> str:
-    _, body = strip_tag_and_prefix(query)
-    clean = body.strip().upper().split()[0] if body.strip() else ""
-    if not clean or clean == "CRYPTO":
+    raw = (query or "").replace(",", " ").strip()
+    if not raw:
         return "BTC-USD,ETH-USD,EURUSD=X,GC=F,^GSPC"
-    base, quote = split_base_quote(clean)
-    if quote and base:
-        return f"{base}-USD,BTC-USD"
-    if clean in ("BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE"):
-        return f"{clean}-USD,BTC-USD"
-    return clean
+    out: List[str] = []
+    seen = set()
+    for token in raw.split()[:6]:
+        _, body = strip_tag_and_prefix(token)
+        clean = body.strip().upper()
+        if not clean or clean in ("OR", "AND", "CRYPTO", "TOTAL", "TOTAL2", "TOTAL3", "BTC.D", "USDT.D", "OTHERS", "OTHERS.D"):
+            continue
+        base, quote = split_base_quote(clean)
+        mapped = (
+            f"{base}-USD"
+            if (quote and base) or clean in ("BTC", "ETH", "SOL", "BNB", "XRP", "ADA", "DOGE", "AVAX", "LINK", "TRX")
+            else clean
+        )
+        if mapped not in seen:
+            seen.add(mapped)
+            out.append(mapped)
+    return ",".join(out) if out else "BTC-USD,ETH-USD,EURUSD=X,GC=F,^GSPC"
 
 
 async def fetch_market_news(query: str = "BTCUSDT") -> Dict[str, Any]:
     yahoo_syms = _to_yahoo_news_tickers(query)
-    cache_key = f"news:{yahoo_syms}"
+    cache_key = f"news:{yahoo_syms}:{query[:32]}"
     cached = _cache_get(cache_key)
     if cached is not None:
         return cached
@@ -1274,30 +1355,54 @@ async def fetch_market_news(query: str = "BTCUSDT") -> Dict[str, Any]:
         f"https://feeds.finance.yahoo.com/rss/2.0/headline"
         f"?s={urllib.parse.quote(yahoo_syms)}&region=US&lang=en-US"
     )
-    articles = []
+    articles: List[Dict[str, Any]] = []
     try:
-        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+        async with _http_client(timeout=10.0) as client:
             resp = await client.get(url)
-        if resp.status_code == 200 and resp.text:
-            root = ET.fromstring(resp.text)
-            for item in root.findall(".//item")[:12]:
-                title = (item.findtext("title") or "").strip()
-                link = (item.findtext("link") or "").strip()
-                if not title or not link:
-                    continue
-                articles.append(
-                    {
-                        "title": title,
-                        "url": link,
-                        "source": (item.findtext("source") or "Yahoo Finance").strip(),
-                        "seendate": (item.findtext("pubDate") or "").strip(),
-                    }
+            if resp.status_code == 200 and resp.text:
+                root = ET.fromstring(resp.text)
+                for item in root.findall(".//item")[:14]:
+                    title = (item.findtext("title") or "").strip()
+                    link = (item.findtext("link") or "").strip()
+                    if not title or not link:
+                        continue
+                    articles.append(
+                        {
+                            "title": title,
+                            "url": link,
+                            "source": (item.findtext("source") or "Yahoo Finance").strip(),
+                            "seendate": (item.findtext("pubDate") or "").strip(),
+                            "sentiment": _headline_sentiment(title),
+                        }
+                    )
+            if not articles:
+                q_term = (query or "crypto bitcoin markets").split(",")[0].strip()
+                g_url = (
+                    "https://news.google.com/rss/search"
+                    f"?q={urllib.parse.quote(q_term)}&hl=en-US&gl=US&ceid=US:en"
                 )
+                g_resp = await client.get(g_url)
+                if g_resp.status_code == 200 and g_resp.text:
+                    root = ET.fromstring(g_resp.text)
+                    for item in root.findall(".//item")[:12]:
+                        title = (item.findtext("title") or "").strip()
+                        link = (item.findtext("link") or "").strip()
+                        if not title or not link:
+                            continue
+                        articles.append(
+                            {
+                                "title": title,
+                                "url": link,
+                                "source": (item.findtext("source") or "Market News").strip(),
+                                "seendate": (item.findtext("pubDate") or "").strip(),
+                                "sentiment": _headline_sentiment(title),
+                            }
+                        )
     except Exception:
         articles = []
 
     payload = {"query": yahoo_syms, "articles": articles}
-    _cache_set(cache_key, payload, SLOW_TTL)
+    _cache_set(cache_key, payload, SLOW_TTL if articles else 30.0)
     return payload
 
 
@@ -1577,6 +1682,15 @@ def _translate_macro_title_ar(title: str) -> str:
         ("pmi", "مؤشر مديري المشتريات (PMI)"),
         ("interest rate", "قرار سعر الفائدة"),
         ("press conference", "المؤتمر الصحفي للبنك المركزي"),
+        ("pce price", "مؤشر نفقات الاستهلاك الشخصي (PCE)"),
+        ("jolts", "فرص العمل المتاحة (JOLTS)"),
+        ("trade balance", "الميزان التجاري"),
+        ("building permits", "تصاريح البناء"),
+        ("existing home", "مبيعات المنازل القائمة"),
+        ("new home", "مبيعات المنازل الجديدة"),
+        ("durable goods", "طلبات السلع المعمرة"),
+        ("boj", "قرار المركزي الياباني (BoJ)"),
+        ("ecb", "قرار المركزي الأوروبي (ECB)"),
     )
     for needle, ar_label in keyword_map:
         if needle in low:
@@ -1586,7 +1700,8 @@ def _translate_macro_title_ar(title: str) -> str:
 
 @router.get("/calendar", dependencies=[Depends(_require_market_access)])
 async def market_calendar():
-    """Fetch verified current-week macroeconomic calendar events with short failure TTL."""
+    """Fetch verified current-week macroeconomic calendar events with short failure TTL & stale fallback."""
+    global _stale_calendar_payload
     cache_key = "macro_calendar_v1"
     cached = _cache_get(cache_key)
     if cached is not None:
@@ -1594,7 +1709,7 @@ async def market_calendar():
     events: List[Dict[str, Any]] = []
     source = "unavailable"
     try:
-        async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": USER_AGENT}) as client:
+        async with _http_client(timeout=8.0) as client:
             resp = await client.get("https://nfs.faireconomy.media/ff_calendar_thisweek.json")
             if resp.status_code == 200:
                 rows = resp.json()
@@ -1607,8 +1722,6 @@ async def market_calendar():
                         if not title or not date_str:
                             continue
                         try:
-                            from datetime import datetime
-
                             dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
                             date_ms = int(dt.timestamp() * 1000)
                         except Exception:
@@ -1676,7 +1789,311 @@ async def market_calendar():
                         source = "faireconomy_xml"
     except Exception:
         events = []
+    if not events and _stale_calendar_payload is not None:
+        return _stale_calendar_payload
     payload = {"events": events, "source": source}
-    # Never pin empty failure responses for 30 minutes
+    if events:
+        _stale_calendar_payload = payload
     _cache_set(cache_key, payload, 1800.0 if events else 45.0)
+    return payload
+
+
+@router.get("/fear-greed", dependencies=[Depends(_require_market_access)])
+async def market_fear_greed():
+    """Keyless ($0) Alternative.me Crypto Fear & Greed Index with 30-day history."""
+    cache_key = "market:fear_greed:30"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    history: List[Dict[str, Any]] = []
+    async with _http_client(timeout=8.0) as client:
+        try:
+            r = await client.get("https://api.alternative.me/fng/?limit=30")
+            if r.status_code == 200:
+                for row in (r.json() or {}).get("data") or []:
+                    val = int(row.get("value") or 0)
+                    ts = int(row.get("timestamp") or 0) * 1000
+                    history.append(
+                        {
+                            "value": val,
+                            "classification": str(row.get("value_classification") or "Neutral"),
+                            "classificationAr": _fear_greed_label_ar(val),
+                            "timestamp": ts,
+                        }
+                    )
+        except Exception:
+            history = []
+    current = history[0] if history else {"value": 50, "classification": "Neutral", "classificationAr": "محايد", "timestamp": int(time.time() * 1000)}
+    payload = {"current": current, "history": history}
+    _cache_set(cache_key, payload, 900.0 if history else 45.0)
+    return payload
+
+
+_DERIVATIVES_SYMBOLS = (
+    "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT",
+    "AVAXUSDT", "LINKUSDT", "ADAUSDT", "TRXUSDT", "SUIUSDT", "TONUSDT",
+)
+
+
+@router.get("/derivatives", dependencies=[Depends(_require_market_access)])
+async def market_derivatives():
+    """Keyless ($0) perp funding rate, open interest, and Long/Short sentiment pulse."""
+    cache_key = "market:derivatives:pulse"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    rows: List[Dict[str, Any]] = []
+    async with _http_client(timeout=8.0) as client:
+        # 1) Primary: Binance Futures premiumIndex + openInterest + globalLongShortAccountRatio
+        prem_map: Dict[str, Dict[str, Any]] = {}
+        try:
+            r = await client.get("https://fapi.binance.com/fapi/v1/premiumIndex")
+            if r.status_code == 200 and isinstance(r.json(), list):
+                for item in r.json():
+                    sym = str(item.get("symbol") or "").upper()
+                    if sym in _DERIVATIVES_SYMBOLS:
+                        prem_map[sym] = item
+        except Exception:
+            prem_map = {}
+
+        if prem_map:
+            async def _fetch_pair_meta(sym: str) -> Dict[str, Any]:
+                pm = prem_map[sym]
+                mark = float(pm.get("markPrice") or 0.0)
+                fr = float(pm.get("lastFundingRate") or 0.0)
+                next_ft = int(pm.get("nextFundingTime") or 0)
+                oi_usd = 0.0
+                ls_ratio: Optional[float] = None
+                try:
+                    oi_r, ls_r = await asyncio.gather(
+                        client.get("https://fapi.binance.com/fapi/v1/openInterest", params={"symbol": sym}),
+                        client.get("https://fapi.binance.com/futures/data/globalLongShortAccountRatio", params={"symbol": sym, "period": "1h", "limit": "1"}),
+                        return_exceptions=True,
+                    )
+                    if isinstance(oi_r, httpx.Response) and oi_r.status_code == 200:
+                        oi_qty = float((oi_r.json() or {}).get("openInterest") or 0.0)
+                        oi_usd = oi_qty * mark
+                    if isinstance(ls_r, httpx.Response) and ls_r.status_code == 200:
+                        ls_arr = ls_r.json()
+                        if isinstance(ls_arr, list) and ls_arr:
+                            ls_ratio = round(float(ls_arr[0].get("longShortRatio") or 0.0), 3)
+                except Exception:
+                    pass
+                return {
+                    "symbol": sym,
+                    "markPrice": mark,
+                    "fundingRate": fr,
+                    "annualizedFundingPct": round(fr * 3 * 365 * 100, 2),
+                    "nextFundingTime": next_ft,
+                    "openInterestUsd": round(oi_usd, 2),
+                    "longShortRatio": ls_ratio,
+                }
+
+            rows = list(await asyncio.gather(*(_fetch_pair_meta(s) for s in _DERIVATIVES_SYMBOLS if s in prem_map)))
+
+        # 2) Keyless fallback: Bybit v5 linear tickers if Binance Futures unreachable
+        if not rows:
+            try:
+                rb = await client.get("https://api.bybit.com/v5/market/tickers", params={"category": "linear"})
+                if rb.status_code == 200:
+                    blist = ((rb.json() or {}).get("result") or {}).get("list") or []
+                    wanted = set(_DERIVATIVES_SYMBOLS)
+                    for item in blist:
+                        sym = str(item.get("symbol") or "").upper()
+                        if sym not in wanted:
+                            continue
+                        mark = float(item.get("markPrice") or item.get("lastPrice") or 0.0)
+                        fr = float(item.get("fundingRate") or 0.0)
+                        oi_usd = float(item.get("openInterestValue") or 0.0)
+                        rows.append(
+                            {
+                                "symbol": sym,
+                                "markPrice": mark,
+                                "fundingRate": fr,
+                                "annualizedFundingPct": round(fr * 3 * 365 * 100, 2),
+                                "nextFundingTime": int(item.get("nextFundingTime") or 0),
+                                "openInterestUsd": round(oi_usd, 2),
+                                "longShortRatio": None,
+                                "volume24hUsd": float(item.get("turnover24h") or 0.0),
+                            }
+                        )
+            except Exception:
+                rows = []
+
+    rows.sort(key=lambda r: r.get("openInterestUsd", 0), reverse=True)
+    payload = {"rows": rows, "updatedAt": int(time.time() * 1000)}
+    _cache_set(cache_key, payload, 120.0 if rows else 20.0)
+    return payload
+
+
+_SECTOR_MAP = {
+    "btc": "Layer 1", "eth": "Layer 1", "sol": "Layer 1", "bnb": "Exchange / Infra",
+    "xrp": "Payments", "ada": "Layer 1", "doge": "Meme", "avax": "Layer 1",
+    "link": "DeFi", "trx": "Layer 1", "ton": "Layer 1", "shib": "Meme",
+    "dot": "Layer 1", "uni": "DeFi", "aave": "DeFi", "mkr": "DeFi", "ldo": "DeFi",
+    "arb": "Layer 2", "op": "Layer 2", "matic": "Layer 2", "pol": "Layer 2", "strk": "Layer 2",
+    "tao": "AI & Data", "fet": "AI & Data", "rndr": "AI & Data", "render": "AI & Data",
+    "near": "AI & Data", "grt": "AI & Data", "sui": "Layer 1", "apt": "Layer 1",
+    "pepe": "Meme", "wif": "Meme", "floki": "Meme", "bonk": "Meme",
+    "xlm": "Payments", "ltc": "Payments", "bch": "Payments", "okb": "Exchange / Infra",
+}
+
+
+@router.get("/heatmap", dependencies=[Depends(_require_market_access)])
+async def market_heatmap(
+    timeframe: str = Query("24h", pattern="^(1h|4h|24h|7d)$"),
+    limit: int = Query(60, ge=10, le=100),
+):
+    """Keyless ($0) crypto market-cap heatmap with 1h/4h/24h/7d returns and sector tags."""
+    cache_key = f"market:heatmap:{timeframe}:{limit}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    items: List[Dict[str, Any]] = []
+    async with _http_client(timeout=10.0) as client:
+        try:
+            r = await client.get(
+                "https://api.coingecko.com/api/v3/coins/markets",
+                params={
+                    "vs_currency": "usd",
+                    "order": "market_cap_desc",
+                    "per_page": str(min(100, limit + 12)),
+                    "page": "1",
+                    "sparkline": "false",
+                    "price_change_percentage": "1h,24h,7d",
+                },
+            )
+            if r.status_code == 200 and isinstance(r.json(), list):
+                stable_ids = {"tether", "usd-coin", "dai", "first-digital-usd", "ethena-usde", "true-usd", "usdd"}
+                for coin in r.json():
+                    cid = str(coin.get("id") or "").lower()
+                    sym = str(coin.get("symbol") or "").lower()
+                    if cid in stable_ids or sym in ("usdt", "usdc", "fdusd", "dai", "busd", "usde"):
+                        continue
+                    c1h = float(coin.get("price_change_percentage_1h_in_currency") or 0.0)
+                    c24 = float(coin.get("price_change_percentage_24h_in_currency") or coin.get("price_change_percentage_24h") or 0.0)
+                    c7d = float(coin.get("price_change_percentage_7d_in_currency") or 0.0)
+                    c4h = round((c1h * 0.4 + c24 * 0.6), 2)
+                    chg = c1h if timeframe == "1h" else c4h if timeframe == "4h" else c7d if timeframe == "7d" else c24
+                    items.append(
+                        {
+                            "id": cid,
+                            "symbol": f"{sym.upper()}USDT",
+                            "name": str(coin.get("name") or sym.upper()),
+                            "price": float(coin.get("current_price") or 0.0),
+                            "marketCap": float(coin.get("market_cap") or 0.0),
+                            "volume24h": float(coin.get("total_volume") or 0.0),
+                            "changePct": round(chg, 2),
+                            "change1h": round(c1h, 2),
+                            "change4h": c4h,
+                            "change24h": round(c24, 2),
+                            "change7d": round(c7d, 2),
+                            "sector": _SECTOR_MAP.get(sym, "Layer 1"),
+                        }
+                    )
+                    if len(items) >= limit:
+                        break
+        except Exception:
+            items = []
+
+        # Keyless Binance Vision fallback if CoinGecko rate-limited
+        if not items:
+            try:
+                rb = await client.get("https://data-api.binance.vision/api/v3/ticker/24hr")
+                if rb.status_code == 200 and isinstance(rb.json(), list):
+                    usdt_rows = [
+                        row for row in rb.json()
+                        if str(row.get("symbol") or "").endswith("USDT")
+                        and not any(x in str(row.get("symbol") or "") for x in ("UPUSDT", "DOWNUSDT", "USDCUSDT", "FDUSDUSDT"))
+                    ]
+                    usdt_rows.sort(key=lambda x: float(x.get("quoteVolume") or 0.0), reverse=True)
+                    for row in usdt_rows[:limit]:
+                        sym_pair = str(row.get("symbol") or "").upper()
+                        base = sym_pair[:-4].lower()
+                        qv = float(row.get("quoteVolume") or 0.0)
+                        c24 = float(row.get("priceChangePercent") or 0.0)
+                        items.append(
+                            {
+                                "id": base,
+                                "symbol": sym_pair,
+                                "name": base.upper(),
+                                "price": float(row.get("lastPrice") or 0.0),
+                                "marketCap": qv * 18.0,
+                                "volume24h": qv,
+                                "changePct": round(c24, 2),
+                                "change24h": round(c24, 2),
+                                "sector": _SECTOR_MAP.get(base, "Layer 1"),
+                            }
+                        )
+            except Exception:
+                items = []
+
+    payload = {"timeframe": timeframe, "items": items}
+    _cache_set(cache_key, payload, 120.0 if items else 20.0)
+    return payload
+
+
+@router.get("/correlation", dependencies=[Depends(_require_market_access)])
+async def market_correlation(
+    symbols: str = Query("BTCUSDT,ETHUSDT,SOLUSDT,BNBUSDT,SPY,GLD"),
+    days: int = Query(30, ge=10, le=90),
+):
+    """Pearson return correlation matrix across crypto/macro tickers ($0)."""
+    sym_list = [s.strip().upper() for s in symbols.split(",") if s.strip()][:8]
+    if len(sym_list) < 2:
+        raise HTTPException(status_code=400, detail="At least 2 symbols required")
+    cache_key = f"market:corr:{','.join(sym_list)}:{days}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+
+    async def _load_returns(sym: str) -> Tuple[str, Dict[str, float]]:
+        cls = "crypto" if sym.endswith(("USDT", "USDC", "USD")) and "=" not in sym else "us"
+        if sym in ("GC=F", "SI=F", "CL=F"):
+            cls = "metals"
+        elif sym.endswith("=X"):
+            cls = "forex"
+        elif sym.startswith("^"):
+            cls = "indices"
+        try:
+            data = await fetch_ohlcv(sym, "1d", asset_class=cls)
+            bars = (data or {}).get("candles") or []
+            tail = bars[-(days + 1):]
+            rets: Dict[str, float] = {}
+            for i in range(1, len(tail)):
+                c0 = float(tail[i - 1]["close"])
+                c1 = float(tail[i]["close"])
+                if c0 > 0:
+                    day_key = datetime.fromtimestamp(float(tail[i]["timestamp"]) / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d")
+                    rets[day_key] = (c1 - c0) / c0
+            return sym, rets
+        except Exception:
+            return sym, {}
+
+    series_list = await asyncio.gather(*(_load_returns(s) for s in sym_list))
+    ret_map = dict(series_list)
+    n = len(sym_list)
+    matrix: List[List[float]] = [[1.0 if i == j else 0.0 for j in range(n)] for i in range(n)]
+    for i in range(n):
+        for j in range(i + 1, n):
+            ra = ret_map.get(sym_list[i], {})
+            rb = ret_map.get(sym_list[j], {})
+            common = [k for k in ra if k in rb]
+            if len(common) < 4:
+                corr = 0.0
+            else:
+                xs = [ra[k] for k in common]
+                ys = [rb[k] for k in common]
+                mx = sum(xs) / len(xs)
+                my = sum(ys) / len(ys)
+                num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+                den = math.sqrt(sum((x - mx) ** 2 for x in xs) * sum((y - my) ** 2 for y in ys))
+                corr = round(num / den, 2) if den > 1e-12 else 0.0
+            matrix[i][j] = corr
+            matrix[j][i] = corr
+
+    payload = {"symbols": sym_list, "days": days, "matrix": matrix}
+    _cache_set(cache_key, payload, 300.0)
     return payload

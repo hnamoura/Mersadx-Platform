@@ -11,8 +11,9 @@ import { OrderBookTape } from "@/components/chart/OrderBookTape";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
 import { AssetIcon } from "@/components/ui/AssetIcon";
-import { fetchMarketQuotes, fetchMarketQuoteSingle, fetchMarketFundamentals } from "@/lib/market-data";
+import { fetchMarketQuotes, fetchMarketQuoteSingle, fetchMarketFundamentals, fetchMarketNews } from "@/lib/market-data";
 import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
+import { TechnicalGauge } from "@/components/markets/TechnicalGauge";
 import {
   formatAssetPrice,
   formatCompactUsd,
@@ -51,6 +52,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
   const { locale, setLocale, tx } = useLocale();
   const [interval, setInterval] = React.useState<Timeframe>("1h");
   const [futuresInfo, setFuturesInfo] = React.useState<PerpFuturesInfo | null>(null);
+  const [mobileTab, setMobileTab] = React.useState<"chart" | "overview" | "book">("chart");
   const note = symbolNotes[decodedSymbol] ?? "";
 
   const inWatchlist = watchlist.some((w) => w.symbol === decodedSymbol);
@@ -109,6 +111,13 @@ export default function MarketClient({ symbol }: MarketClientProps) {
     queryKey: ["market-fundamentals", decodedSymbol],
     queryFn: () => fetchMarketFundamentals(decodedSymbol),
     enabled: delayed && (assetClass === "us" || /^[A-Z]{1,6}$/.test(decodedSymbol)),
+    retry: 1,
+  });
+
+  const newsQuery = useQuery({
+    queryKey: ["market-symbol-news", decodedSymbol],
+    queryFn: () => fetchMarketNews(decodedSymbol),
+    staleTime: 180_000,
     retry: 1,
   });
 
@@ -293,9 +302,31 @@ export default function MarketClient({ symbol }: MarketClientProps) {
         </div>
       </header>
 
+      <div className="flex md:hidden border-b border-border bg-surface-2 px-3 py-1 gap-1 shrink-0">
+        {(
+          [
+            { id: "chart", ar: "الشارت", en: "Chart" },
+            { id: "overview", ar: "المقياس والبيانات", en: "Gauge & Info" },
+            { id: "book", ar: "الأوامر والأخبار", en: "Book & News" },
+          ] as const
+        ).map((tb) => (
+          <button
+            key={tb.id}
+            type="button"
+            onClick={() => setMobileTab(tb.id)}
+            className={`flex-1 py-1.5 rounded text-xs font-medium transition-colors ${
+              mobileTab === tb.id ? "bg-accent text-white" : "text-muted hover:text-text"
+            }`}
+          >
+            {tx(tb.ar, tb.en)}
+          </button>
+        ))}
+      </div>
+
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
-        <aside className="w-full md:w-80 max-h-[42dvh] md:max-h-none border-b md:border-b-0 md:border-e border-border bg-surface-2 shrink-0 flex flex-col p-4 overflow-y-auto">
+        <aside className={`${mobileTab === "chart" ? "hidden md:flex" : "flex flex-1 md:flex-none"} w-full md:w-80 border-b md:border-b-0 md:border-e border-border bg-surface-2 shrink-0 flex-col p-4 overflow-y-auto`}>
           <div className="space-y-4">
+            <div className={mobileTab === "book" ? "hidden md:block space-y-4" : "space-y-4"}>
             <div>
               <h3 className="text-xs font-semibold text-muted mb-2">
                 {tx("السعر الحالي", "Current Price")}
@@ -347,6 +378,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                     <span dir="ltr" className={`font-mono ${futuresInfo.fundingRate >= 0 ? "text-up" : "text-down"}`}>
                       {futuresInfo.fundingRate >= 0 ? "+" : ""}
                       {(futuresInfo.fundingRate * 100).toFixed(4)}%
+                      {futuresInfo.annualizedFundingPct != null ? ` (${futuresInfo.annualizedFundingPct.toFixed(1)}% APR)` : ""}
                     </span>
                   </div>
                 )}
@@ -358,8 +390,18 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                     </span>
                   </div>
                 )}
+                {futuresInfo?.longShortRatio != null && (
+                  <div className="flex justify-between">
+                    <span>{tx("نسبة الشراء/البيع L/S", "Long / Short Ratio")}</span>
+                    <span dir="ltr" className={`font-mono ${futuresInfo.longShortRatio >= 1 ? "text-up" : "text-down"}`}>
+                      {futuresInfo.longShortRatio.toFixed(2)}×
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
+
+            <TechnicalGauge symbol={decodedSymbol} />
 
             <div className="pt-3 border-t border-border">
               <h3 className="text-xs font-semibold text-muted mb-2">
@@ -434,16 +476,49 @@ export default function MarketClient({ symbol }: MarketClientProps) {
               </div>
             )}
 
-            <div className="pt-3 border-t border-border">
-              <h3 className="text-xs font-semibold text-muted mb-2">
-                {tx("دفتر الأوامر والصفقات", "Order Book & Trades")}
-              </h3>
-              <OrderBookTape symbol={decodedSymbol} compact maxLevels={8} />
+            </div>
+
+            <div className={mobileTab === "overview" ? "hidden md:block space-y-4" : "space-y-4"}>
+              <div className="pt-3 border-t border-border">
+                <h3 className="text-xs font-semibold text-muted mb-2">
+                  {tx("دفتر الأوامر والصفقات", "Order Book & Trades")}
+                </h3>
+                <OrderBookTape symbol={decodedSymbol} compact maxLevels={8} />
+              </div>
+
+              {newsQuery.data && newsQuery.data.length > 0 && (
+                <div className="pt-3 border-t border-border space-y-2">
+                  <h3 className="text-xs font-semibold text-muted">
+                    {tx("أخبار الرمز", "Recent News")}
+                  </h3>
+                  <div className="space-y-1.5">
+                    {newsQuery.data.slice(0, 5).map((art, idx) => (
+                      <a
+                        key={`${art.url}-${idx}`}
+                        href={art.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="block p-2 rounded border border-border bg-surface hover:border-accent text-xs transition-colors"
+                      >
+                        <div className="text-text font-medium line-clamp-2">{art.title}</div>
+                        <div className="flex items-center justify-between text-xs text-muted mt-1">
+                          <span>{art.source}</span>
+                          {art.sentiment && art.sentiment !== "neutral" && (
+                            <span className={art.sentiment === "bullish" ? "text-up font-semibold" : "text-down font-semibold"}>
+                              {art.sentiment === "bullish" ? tx("إيجابي", "Bullish") : tx("سلبي", "Bearish")}
+                            </span>
+                          )}
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </aside>
 
-        <main className="flex-1 min-w-0 relative bg-surface min-h-[260px]">
+        <main className={`${mobileTab === "chart" ? "flex-1" : "hidden md:block md:flex-1"} min-w-0 relative bg-surface min-h-[260px]`}>
           <KLineChartAdapter
             symbol={decodedSymbol}
             interval={interval}

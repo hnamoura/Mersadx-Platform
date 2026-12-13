@@ -26,6 +26,8 @@ import { getSupabaseClient, isSupabaseConfigured, type Script } from "@/lib/supa
 import { getApiBaseUrl } from "@/lib/api";
 import { useChartStore, type ScriptInputDef } from "@/lib/store";
 import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
+import { StrategyTesterView } from "@/components/scripting/StrategyTesterView";
+import { mersadScriptExtensions } from "@/lib/scripting/codemirror-mersadscript";
 import { useLocale } from "@/lib/locale";
 import { isDelayedSymbol } from "@mersadx/shared";
 import { fetchUnifiedKlineChartPoints } from "@/lib/market-data";
@@ -91,8 +93,18 @@ interface ScriptEditorProps {
 
 export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }: ScriptEditorProps) {
   const { add } = useToast();
-  const { symbol, timeframe, theme, profile, setAuthModalOpen, scriptToEdit, setScriptToEdit } =
-    useChartStore();
+  const {
+    symbol,
+    timeframe,
+    theme,
+    profile,
+    setAuthModalOpen,
+    scriptToEdit,
+    setScriptToEdit,
+    chartActionsRef,
+    setPrefillSymbol,
+    setAlertsModalOpen,
+  } = useChartStore();
   const { locale, tx } = useLocale();
 
   const [language, setLanguage] = React.useState<ScriptLanguage>("mersadscript");
@@ -115,9 +127,10 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const [evalTime, setEvalTime] = React.useState(0);
   const [consoleOpen, setConsoleOpen] = React.useState(true);
   const [consoleLogs, setConsoleLogs] = React.useState<string[]>([]);
+  const [consoleFilter, setConsoleFilter] = React.useState<"all" | "log" | "alert" | "error">("all");
+  const [consoleViewMode, setConsoleViewMode] = React.useState<"logs" | "vars">("logs");
   const [candles, setCandles] = React.useState<Candle[]>([]);
   const [inputOverrides, setInputOverrides] = React.useState<Record<string, number | string | boolean>>({});
-  const [tradesPage, setTradesPage] = React.useState(0);
   const [descOpen, setDescOpen] = React.useState(false);
   const [optionsMenuOpen, setOptionsMenuOpen] = React.useState(false);
   const [exportMenuOpen, setExportMenuOpen] = React.useState(false);
@@ -281,11 +294,14 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
 
   const editorContainerRef = React.useRef<HTMLDivElement>(null);
 
+  const cmExtensions = React.useMemo(() => mersadScriptExtensions(language), [language]);
+
   const { view, setContainer } = useCodeMirror({
     container: editorContainerRef.current,
     value: source,
     theme: theme === "light" ? "light" : "dark",
     basicSetup: true,
+    extensions: cmExtensions,
     onChange: (value: string) => {
       setSource(value);
       setError(null);
@@ -1363,7 +1379,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
           </div>
 
           {result && (
-            <div className="w-full md:w-80 max-h-[45%] md:max-h-none border-t md:border-t-0 bg-surface flex flex-col shrink-0">
+            <div className={`w-full ${result.strategy ? "md:w-[420px]" : "md:w-80"} max-h-[45%] md:max-h-none border-t md:border-t-0 bg-surface flex flex-col shrink-0`}>
               <div className="h-10 border-b border-border bg-surface-2 flex items-center justify-between px-3 shrink-0">
                 <span className="text-xs font-semibold text-text">{tx("النتيجة", "Result")}</span>
                 <Activity className="w-4 h-4 text-muted" />
@@ -1398,167 +1414,28 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                     ))}
                   </div>
                 )}
-                {result.strategy && (() => {
-                  const st = result.strategy;
-                  const allTrades = [...(st.trades ?? [])].reverse();
-                  const TRADES_PER_PAGE = 12;
-                  const totalPages = Math.max(1, Math.ceil(allTrades.length / TRADES_PER_PAGE));
-                  const safePage = Math.min(tradesPage, totalPages - 1);
-                  const visibleTrades = allTrades.slice(
-                    safePage * TRADES_PER_PAGE,
-                    (safePage + 1) * TRADES_PER_PAGE
-                  );
-                  const downloadReport = (fmt: "csv" | "json") => {
-                    const text =
-                      fmt === "json"
-                        ? JSON.stringify(st, null, 2)
-                        : [
-                            "side,entryTime,entryPrice,exitTime,exitPrice,pnl,pnlPct,reason",
-                            ...st.trades.map((tr: any) =>
-                              [
-                                tr.side,
-                                new Date(tr.entryTime).toISOString(),
-                                tr.entryPrice,
-                                new Date(tr.exitTime).toISOString(),
-                                tr.exitPrice,
-                                tr.pnl,
-                                tr.pnlPct,
-                                tr.reason ?? "",
-                              ].join(",")
-                            ),
-                          ].join("\n");
-                    const blob = new Blob([text], {
-                      type: fmt === "json" ? "application/json" : "text/csv;charset=utf-8;",
-                    });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = `mersadx-backtest-${title.replace(/\s+/g, "-").toLowerCase()}.${fmt}`;
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  };
-                  return (
-                    <div className="p-2.5 rounded-lg border border-accent/40 bg-surface-2 space-y-2 text-xs">
-                      <div className="font-semibold text-accent flex items-center justify-between gap-2">
-                        <span>{tx("تقرير الاختبار الخلفي", "Strategy Backtest Report")}</span>
-                        <span className={st.netProfitPct >= 0 ? "text-up font-mono" : "text-down font-mono"}>
-                          {st.netProfitPct >= 0 ? "+" : ""}{st.netProfitPct}% (${st.netProfit})
-                        </span>
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5 font-mono text-xs">
-                        <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-xs text-muted font-sans">{tx("الصفقات", "Trades")}</div>
-                          <div>{st.totalTrades}</div>
-                        </div>
-                        <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-xs text-muted font-sans">{tx("النجاح", "Win Rate")}</div>
-                          <div>{Number(st.winRate ?? 0).toFixed(1)}%</div>
-                        </div>
-                        <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-xs text-muted font-sans">{tx("معامل الربح", "Profit Factor")}</div>
-                          <div>{Number(st.profitFactor ?? 0).toFixed(2)}</div>
-                        </div>
-                        <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-xs text-muted font-sans">{tx("أقصى تراجع", "Max DD")}</div>
-                          <div className="text-down">{Number(st.maxDrawdownPct ?? 0).toFixed(2)}%</div>
-                        </div>
-                        <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-xs text-muted font-sans">{tx("نسبة شارب / التوقع", "Sharpe / Expectancy")}</div>
-                          <div>{Number(st.sharpeRatio ?? 0).toFixed(2)} · ${Number(st.expectancy ?? 0).toFixed(1)}</div>
-                        </div>
-                        <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-xs text-muted font-sans">{tx("متوسط ربح / خسارة", "Avg Win / Loss")}</div>
-                          <div>
-                            <span className="text-up">+${Number(st.avgWin ?? 0).toFixed(0)}</span> /{" "}
-                            <span className="text-down">${Number(st.avgLoss ?? 0).toFixed(0)}</span>
-                          </div>
-                        </div>
-                        <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-xs text-muted font-sans">{tx("شراء / بيع", "Long / Short Win%")}</div>
-                          <div>
-                            L:{st.longTrades ?? 0} ({st.longWinRate ?? 0}%) · S:{st.shortTrades ?? 0} ({st.shortWinRate ?? 0}%)
-                          </div>
-                        </div>
-                        <div className="p-1.5 rounded bg-surface border border-border">
-                          <div className="text-xs text-muted font-sans">{tx("إجمالي العمولات", "Total Fees")}</div>
-                          <div>${Number(st.totalFees ?? 0).toFixed(2)}</div>
-                        </div>
-                      </div>
-                      {st.equityCurve.length > 1 && (
-                        <svg viewBox="0 0 240 48" className="w-full h-12 bg-surface rounded border border-border/50 p-1">
-                          <polyline
-                            fill="none"
-                            stroke="#22c55e"
-                            strokeWidth="1.8"
-                            points={(() => {
-                              const pts: number[] = st.equityCurve;
-                              const mn = Math.min(...pts);
-                              const mx = Math.max(...pts);
-                              const sp = Math.max(1, mx - mn);
-                              return pts.map((v: number, idx: number) => `${((idx / (pts.length - 1)) * 232 + 4).toFixed(1)},${(42 - ((v - mn) / sp) * 36).toFixed(1)}`).join(" ");
-                            })()}
-                          />
-                        </svg>
-                      )}
-                      {allTrades.length > 0 && (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between text-xs text-muted">
-                            <span>{tx("سجل الصفقات", "Trades Ledger")} ({allTrades.length})</span>
-                            <div className="flex items-center gap-1">
-                              <button
-                                type="button"
-                                onClick={() => downloadReport("csv")}
-                                className="px-1.5 py-0.5 rounded border border-border bg-surface hover:border-accent text-xs text-text"
-                              >
-                                CSV
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => downloadReport("json")}
-                                className="px-1.5 py-0.5 rounded border border-border bg-surface hover:border-accent text-xs text-text"
-                              >
-                                JSON
-                              </button>
-                            </div>
-                          </div>
-                          <div dir="ltr" className="max-h-36 overflow-y-auto divide-y divide-border/50 text-xs font-mono">
-                            {visibleTrades.map((tr: any, idx: number) => (
-                              <div key={idx} className="py-1 flex items-center justify-between">
-                                <span className={tr.side === "buy" ? "text-up" : "text-down"}>
-                                  {tr.side.toUpperCase()} {Number(tr.entryPrice).toFixed(2)} → {Number(tr.exitPrice).toFixed(2)}
-                                </span>
-                                <span className={tr.pnl >= 0 ? "text-up font-semibold" : "text-down font-semibold"}>
-                                  {tr.pnl >= 0 ? "+" : ""}{Number(tr.pnlPct).toFixed(2)}%
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                          {totalPages > 1 && (
-                            <div className="flex items-center justify-between text-xs">
-                              <button
-                                type="button"
-                                disabled={safePage <= 0}
-                                onClick={() => setTradesPage((p) => Math.max(0, p - 1))}
-                                className="px-2 py-0.5 rounded border border-border bg-surface disabled:opacity-40"
-                              >
-                                {tx("السابق", "Prev")}
-                              </button>
-                              <span className="font-mono text-muted">{safePage + 1}/{totalPages}</span>
-                              <button
-                                type="button"
-                                disabled={safePage + 1 >= totalPages}
-                                onClick={() => setTradesPage((p) => Math.min(totalPages - 1, p + 1))}
-                                className="px-2 py-0.5 rounded border border-border bg-surface disabled:opacity-40"
-                              >
-                                {tx("التالي", "Next")}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
+                {result.strategy && (
+                  <div className="p-2.5 rounded-lg border border-accent/40 bg-surface-2">
+                    <StrategyTesterView
+                      strategy={result.strategy}
+                      scriptTitle={title}
+                      symbol={symbol}
+                      candles={candles}
+                      source={source}
+                      language={language}
+                      inputs={resolvedInputs}
+                      inputDefs={parsedInputDefs}
+                      onJumpToTime={(ts) => chartActionsRef.current?.scrollToTimestamp?.(ts)}
+                      onCreateAlertFromScript={() => {
+                        setPrefillSymbol(symbol);
+                        setAlertsModalOpen(true);
+                      }}
+                      onApplyOptimizedInputs={(patch) => {
+                        setInputOverrides((prev) => ({ ...prev, ...patch }));
+                      }}
+                    />
+                  </div>
+                )}
 
                 {result.series?.slice(0, 5).map((s: any, i: number) => (
                   <div key={i} className="p-2 rounded bg-surface-2 border border-border/50">
@@ -1587,26 +1464,94 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
 
         <div className="border-t border-border bg-surface shrink-0">
           <div
-            className="flex items-center justify-between px-3 py-1.5 bg-surface-2 cursor-pointer"
+            className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 bg-surface-2 cursor-pointer"
             onClick={() => setConsoleOpen(!consoleOpen)}
           >
-            <div className="flex items-center gap-2 text-xs text-muted">
-              <span className="font-mono">{tx("التشخيص / Console", "Console")}</span>
-              <span>· {consoleLogs.length}</span>
+            <div className="flex items-center gap-2 text-xs text-muted" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setConsoleOpen(true)}
+                className="font-mono text-text"
+              >
+                {tx("التشخيص / Console", "Console")} · {consoleLogs.length}
+              </button>
+              <div className="flex items-center gap-1">
+                {(["logs", "vars"] as const).map((vm) => (
+                  <button
+                    key={vm}
+                    type="button"
+                    onClick={() => {
+                      setConsoleViewMode(vm);
+                      setConsoleOpen(true);
+                    }}
+                    className={`px-1.5 py-0.5 rounded border text-xs ${
+                      consoleViewMode === vm ? "border-accent bg-accent/15 text-accent" : "border-border text-muted"
+                    }`}
+                  >
+                    {vm === "logs" ? tx("السجل", "Logs") : tx("متغيرات آخر شمعة", "Bar Inspector")}
+                  </button>
+                ))}
+              </div>
+              {consoleViewMode === "logs" && (
+                <div className="hidden sm:flex items-center gap-1">
+                  {(["all", "log", "alert", "error"] as const).map((sev) => (
+                    <button
+                      key={sev}
+                      type="button"
+                      onClick={() => setConsoleFilter(sev)}
+                      className={`px-1.5 py-0.5 rounded text-xs uppercase font-mono ${
+                        consoleFilter === sev ? "bg-surface text-accent border border-accent/40" : "text-muted hover:text-text"
+                      }`}
+                    >
+                      {sev}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             {consoleOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
           </div>
           {consoleOpen && (
             <div dir="ltr" className="p-2.5 h-28 overflow-y-auto font-mono text-xs text-muted space-y-1 border-t border-border/50">
-              {consoleLogs.length > 0 ? (
-                consoleLogs.map((log, i) => (
-                  <div key={i} className="text-text/80">
-                    {log}
+              {consoleViewMode === "vars" ? (
+                result?.lastBarEnv && Object.keys(result.lastBarEnv).length > 0 ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {Object.entries(result.lastBarEnv).map(([k, v]) => (
+                      <div key={k} className="px-2 py-1 rounded bg-surface-2 border border-border/60 flex items-center justify-between gap-2">
+                        <span className="text-muted truncate">{k}</span>
+                        <span className="text-text font-semibold truncate">{String(v)}</span>
+                      </div>
+                    ))}
                   </div>
-                ))
-              ) : (
-                <div className="text-muted italic">{tx("لا توجد سجلات بعد", "No logs yet")}</div>
-              )}
+                ) : (
+                  <div className="text-muted italic">{tx("شغّل السكربت لعرض قيم متغيرات آخر شمعة.", "Run script to inspect final bar variables.")}</div>
+                )
+              ) : (() => {
+                const visibleLogs = consoleLogs.filter((lg) => {
+                  if (consoleFilter === "all") return true;
+                  if (consoleFilter === "log") return lg.startsWith("[LOG]");
+                  if (consoleFilter === "alert") return lg.startsWith("[ALERT]");
+                  return lg.startsWith("Error");
+                });
+                return visibleLogs.length > 0 ? (
+                  visibleLogs.map((log, i) => (
+                    <div
+                      key={i}
+                      className={
+                        log.startsWith("Error")
+                          ? "text-down"
+                          : log.startsWith("[ALERT]")
+                            ? "text-accent"
+                            : "text-text/80"
+                      }
+                    >
+                      {log}
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-muted italic">{tx("لا توجد سجلات مطابقة", "No matching logs yet")}</div>
+                );
+              })()}
             </div>
           )}
         </div>

@@ -57,6 +57,10 @@ const FILTER_OPTIONS = [
   { labelAr: "الهابطون", labelEn: "Losers", value: "losers" },
   { labelAr: "تشبع بيعي (RSI < 30)", labelEn: "RSI < 30", value: "rsi-oversold" },
   { labelAr: "تشبع شرائي (RSI > 70)", labelEn: "RSI > 70", value: "rsi-overbought" },
+  { labelAr: "تشبع Stoch (%K < 20)", labelEn: "Stoch %K < 20", value: "stoch-oversold" },
+  { labelAr: "اتجاه قوي (ADX > 25)", labelEn: "Strong Trend (ADX > 25)", value: "adx-trend" },
+  { labelAr: "ضغط بولنجر (BB Squeeze)", labelEn: "BB Squeeze", value: "bb-squeeze" },
+  { labelAr: "تقاطع MACD إيجابي", labelEn: "MACD Bull Cross", value: "macd-bull" },
   { labelAr: "تقاطع ذهبي", labelEn: "Golden Cross", value: "golden-cross" },
   { labelAr: "تذبذب مرتفع (ATR%)", labelEn: "High Vol (ATR%)", value: "high-vol" },
   { labelAr: "سيولة عالية", labelEn: "High Liquidity", value: "high-liquidity" },
@@ -155,6 +159,20 @@ export default function ScreenerPage() {
   const [secsAgo, setSecsAgo] = React.useState(0);
   const [page, setPage] = React.useState(0);
   const PAGE_SIZE = 25;
+  const [savedPresets, setSavedPresets] = React.useState<Array<{ id: string; name: string; minVol: string; filter: string; sort: SortKey; order: "asc" | "desc"; sector: SectorKey }>>([]);
+  const [presetName, setPresetName] = React.useState("");
+
+  React.useEffect(() => {
+    try {
+      const raw = localStorage.getItem("mersadx:screener-presets");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setSavedPresets(parsed.slice(0, 12));
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const watchlistSymbols = React.useMemo(
     () => new Set(watchlist.map((w) => w.symbol)),
@@ -230,7 +248,7 @@ export default function ScreenerPage() {
           highPrice: q.high,
           lowPrice: q.low,
           volume: q.volume,
-          quoteVolume: q.volume,
+          quoteVolume: q.price * q.volume,
         }));
     let list = sourceRows.filter((t) => (isCrypto ? t.quoteVolume >= minVol : true));
 
@@ -259,6 +277,20 @@ export default function ScreenerPage() {
       });
     } else if (filter === "golden-cross") {
       list = list.filter((t) => Boolean(taMap[`${t.symbol}:${taTimeframe}`]?.goldenCross));
+    } else if (filter === "stoch-oversold") {
+      list = list.filter((t) => {
+        const ta = taMap[`${t.symbol}:${taTimeframe}`];
+        return ta?.stochK !== null && ta?.stochK !== undefined && ta.stochK < 20;
+      });
+    } else if (filter === "adx-trend") {
+      list = list.filter((t) => {
+        const ta = taMap[`${t.symbol}:${taTimeframe}`];
+        return ta?.adx14 !== null && ta?.adx14 !== undefined && ta.adx14 >= 25;
+      });
+    } else if (filter === "bb-squeeze") {
+      list = list.filter((t) => Boolean(taMap[`${t.symbol}:${taTimeframe}`]?.bbSqueeze));
+    } else if (filter === "macd-bull") {
+      list = list.filter((t) => taMap[`${t.symbol}:${taTimeframe}`]?.macdCross === "bull");
     } else if (filter === "high-vol") {
       list = list.filter((t) => {
         const ta = taMap[`${t.symbol}:${taTimeframe}`];
@@ -313,7 +345,7 @@ export default function ScreenerPage() {
       ? tickers
       : (quotesQuery.data ?? []).map((q) => ({
           symbol: q.symbol,
-          quoteVolume: q.volume,
+          quoteVolume: q.price * q.volume,
         }));
     let list = sourceRows.filter((t) => (isCrypto ? t.quoteVolume >= minVol : true));
     if (isCrypto && sector !== "all") {
@@ -323,7 +355,7 @@ export default function ScreenerPage() {
       const q = queryText.trim().toLowerCase();
       list = list.filter((t) => t.symbol.toLowerCase().includes(q));
     }
-    return list;
+    return [...list].sort((a, b) => Number(b.quoteVolume || 0) - Number(a.quoteVolume || 0));
   }, [isCrypto, tickers, quotesQuery.data, minVol, sector, queryText]);
 
   const visibleSymbolsKey = React.useMemo(() => {
@@ -331,9 +363,13 @@ export default function ScreenerPage() {
       filter === "rsi-oversold" ||
       filter === "rsi-overbought" ||
       filter === "golden-cross" ||
+      filter === "stoch-oversold" ||
+      filter === "adx-trend" ||
+      filter === "bb-squeeze" ||
+      filter === "macd-bull" ||
       filter === "high-vol";
     const pool = isTaFilter
-      ? baseCandidates.slice(0, 30)
+      ? baseCandidates.slice(0, 40)
       : data.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
     return pool.map((r) => r.symbol).join(",");
   }, [filter, baseCandidates, data, page]);
@@ -706,6 +742,77 @@ export default function ScreenerPage() {
                 {tx("مسح الفلاتر", "Clear Filters")}
               </button>
             )}
+            <div className="pt-2 border-t border-border/60 space-y-1.5">
+              <div className="font-semibold text-xs text-text">{tx("إعدادات الفرز المحفوظة", "Saved Presets")}</div>
+              <div className="flex gap-1">
+                <input
+                  type="text"
+                  value={presetName}
+                  onChange={(e) => setPresetName(e.target.value)}
+                  placeholder={tx("اسم الفلتر…", "Preset name…")}
+                  className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!presetName.trim()) return;
+                    const entry = {
+                      id: `sp-${Date.now()}`,
+                      name: presetName.trim(),
+                      minVol: minVolStr,
+                      filter,
+                      sort,
+                      order,
+                      sector,
+                    };
+                    const next = [entry, ...savedPresets].slice(0, 12);
+                    setSavedPresets(next);
+                    setPresetName("");
+                    try {
+                      localStorage.setItem("mersadx:screener-presets", JSON.stringify(next));
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="px-2 py-0.5 rounded bg-accent text-white text-xs"
+                >
+                  {tx("حفظ", "Save")}
+                </button>
+              </div>
+              {savedPresets.map((p) => (
+                <div key={p.id} className="flex items-center justify-between gap-1 px-1.5 py-0.5 rounded bg-surface-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMinVolStr(p.minVol);
+                      setFilter(p.filter);
+                      setSort(p.sort);
+                      setOrder(p.order);
+                      setSector(p.sector);
+                      syncUrl({ minVol: p.minVol, filter: p.filter, sort: p.sort, order: p.order, sector: p.sector });
+                    }}
+                    className="truncate text-text hover:text-accent text-start flex-1"
+                  >
+                    {p.name}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = savedPresets.filter((x) => x.id !== p.id);
+                      setSavedPresets(next);
+                      try {
+                        localStorage.setItem("mersadx:screener-presets", JSON.stringify(next));
+                      } catch {
+                        // ignore
+                      }
+                    }}
+                    className="text-muted hover:text-down"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
           </div>
         </aside>
 
@@ -752,6 +859,15 @@ export default function ScreenerPage() {
                   </th>
                   <th className="p-2 font-normal text-end hidden xl:table-cell">
                     ATR%
+                  </th>
+                  <th className="p-2 font-normal text-end hidden 2xl:table-cell">
+                    Stoch%K
+                  </th>
+                  <th className="p-2 font-normal text-end hidden 2xl:table-cell">
+                    ADX
+                  </th>
+                  <th className="p-2 font-normal text-center hidden 2xl:table-cell">
+                    BB Sqz
                   </th>
                   <th className="p-2 font-normal text-center hidden md:table-cell">
                     {tx("مدى اليوم", "Day Range")}
@@ -880,6 +996,19 @@ export default function ScreenerPage() {
                       </td>
                       <td dir="ltr" className="p-2 font-mono text-end text-xs text-muted hidden xl:table-cell">
                         {ta?.atrPct !== null && ta?.atrPct !== undefined ? `${ta.atrPct.toFixed(2)}%` : "--"}
+                      </td>
+                      <td dir="ltr" className="p-2 font-mono text-end text-xs text-muted hidden 2xl:table-cell">
+                        {ta?.stochK !== null && ta?.stochK !== undefined ? ta.stochK.toFixed(0) : "--"}
+                      </td>
+                      <td dir="ltr" className="p-2 font-mono text-end text-xs text-muted hidden 2xl:table-cell">
+                        {ta?.adx14 !== null && ta?.adx14 !== undefined ? ta.adx14.toFixed(0) : "--"}
+                      </td>
+                      <td className="p-2 text-center hidden 2xl:table-cell text-xs">
+                        {ta?.bbSqueeze ? (
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 font-mono">SQZ</span>
+                        ) : (
+                          <span className="text-muted">—</span>
+                        )}
                       </td>
                       <td className="p-2 hidden md:table-cell">
                         <div className="w-24 mx-auto">

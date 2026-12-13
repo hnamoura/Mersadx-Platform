@@ -96,6 +96,7 @@ export const DRAWING_CATEGORIES: DrawingToolCategory[] = [
       { tool: "long-short", ar: "صفقة شراء / بيع", en: "Long / Short Position" },
       { tool: "price-range", ar: "مسطرة السعر", en: "Price Range", shortcut: "Alt+Shift+M" },
       { tool: "date-range", ar: "نطاق زمني", en: "Date Range" },
+      { tool: "date-price-range", ar: "قياس السعر والزمن", en: "Date & Price Range" },
       { tool: "bars-pattern", ar: "نمط الشموع (نسخ)", en: "Bars Pattern" },
       { tool: "ghost-feed", ar: "تغذية شبحية", en: "Ghost Feed" },
       { tool: "text", ar: "نص", en: "Text" },

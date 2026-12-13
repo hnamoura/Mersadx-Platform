@@ -13,7 +13,6 @@ import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
 import type { TickerView } from "@mersadx/shared";
 import { IndicatorsModal } from "@/components/indicators/IndicatorsModal";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
-import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
 import { DrawingRail } from "@/components/chart/DrawingRail";
 import { OrderBookTape } from "@/components/chart/OrderBookTape";
 import { ScriptEditor } from "@/components/scripting/ScriptEditor";
@@ -21,6 +20,7 @@ import { ShortcutsModal } from "@/components/chart/ShortcutsModal";
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { useToast } from "@/lib/toast";
+import { computePortfolioSummary, formatPortfolioCsv, resolvePortfolioQuote } from "@/lib/portfolio-utils";
 import {
   fetchMarketQuotes,
   fetchMarketNews,
@@ -497,7 +497,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     <>
       <IndicatorsModal />
       <AlertsModal />
-      <SymbolSearchModal />
       <ScriptEditor
         open={scriptEditorOpen}
         onClose={() => {
@@ -1411,6 +1410,10 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const [calendarLoaded, setCalendarLoaded] = React.useState(false);
   const [groupInputName, setGroupInputName] = React.useState("");
   const [watchlistMenuOpen, setWatchlistMenuOpen] = React.useState(false);
+  const [wlQuery, setWlQuery] = React.useState("");
+  const [wlSort, setWlSort] = React.useState<"custom" | "symbol" | "price" | "change">("custom");
+  const [wlSortDir, setWlSortDir] = React.useState<"asc" | "desc">("desc");
+  const [wlFlagFilter, setWlFlagFilter] = React.useState<string | null>(null);
   const watchlistMenuRef = React.useRef<HTMLDivElement>(null);
 
   React.useEffect(() => {
@@ -1639,6 +1642,11 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     return m;
   }, [allTickers, delayedQuotesMap]);
 
+  const getRailQuote = React.useCallback(
+    (sym: string) => resolvePortfolioQuote(sym, tickerMap),
+    [tickerMap]
+  );
+
   const fullTickerMap = React.useMemo(() => {
     const m = new Map<string, TickerView>();
     for (const t of allTickers) m.set(t.symbol, t);
@@ -1646,17 +1654,53 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   }, [allTickers]);
   const activeFullTicker = fullTickerMap.get(stripSymbolWorkspaceTag(activeSymbol).toUpperCase()) ?? fullTickerMap.get(activeSymbol);
 
+  const navWatchlist = React.useMemo(
+    () => watchlist.filter((w) => !isWatchlistSectionEntry(w.symbol)),
+    [watchlist]
+  );
+
+  React.useEffect(() => {
+    if (tab !== "watchlist" || (!drawerOpen && !mobileOpen) || navWatchlist.length === 0) return;
+    const onDocKey = (e: KeyboardEvent) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"]'))
+      ) {
+        return;
+      }
+      e.preventDefault();
+      const idx = navWatchlist.findIndex((w) => w.symbol === activeSymbol);
+      const safeIdx = idx < 0 ? 0 : idx;
+      if (e.key === "ArrowDown") {
+        const next = navWatchlist[(safeIdx + 1) % navWatchlist.length];
+        if (next) setSymbol(next.symbol);
+      } else {
+        const prev = navWatchlist[(safeIdx - 1 + navWatchlist.length) % navWatchlist.length];
+        if (prev) setSymbol(prev.symbol);
+      }
+    };
+    window.addEventListener("keydown", onDocKey);
+    return () => window.removeEventListener("keydown", onDocKey);
+  }, [tab, drawerOpen, mobileOpen, navWatchlist, activeSymbol, setSymbol]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (tab !== "watchlist" || watchlist.length === 0) return;
-    const idx = watchlist.findIndex((w) => w.symbol === activeSymbol);
+    if (tab !== "watchlist" || navWatchlist.length === 0) return;
+    const idx = navWatchlist.findIndex((w) => w.symbol === activeSymbol);
+    const safeIdx = idx < 0 ? 0 : idx;
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      const next = watchlist[(idx + 1) % watchlist.length];
-      setSymbol(next.symbol);
+      const next = navWatchlist[(safeIdx + 1) % navWatchlist.length];
+      if (next) setSymbol(next.symbol);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      const prev = watchlist[(idx - 1 + watchlist.length) % watchlist.length];
-      setSymbol(prev.symbol);
+      const prev = navWatchlist[(safeIdx - 1 + navWatchlist.length) % navWatchlist.length];
+      if (prev) setSymbol(prev.symbol);
     }
   };
 
@@ -1987,6 +2031,70 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               </button>
             </form>
           )}
+          <div className="mb-2 px-1 space-y-1.5">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute start-2 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+              <input
+                type="text"
+                value={wlQuery}
+                onChange={(e) => setWlQuery(e.target.value)}
+                placeholder={tx("تصفية الرموز…", "Filter symbols…")}
+                aria-label={tx("تصفية قائمة المراقبة", "Filter watchlist")}
+                className="w-full rounded border border-border bg-surface-2 ps-7 pe-2 py-1 text-xs text-text outline-none focus:border-accent"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {([
+                ["custom", tx("مخصص", "Custom")],
+                ["symbol", tx("الرمز", "Symbol")],
+                ["price", tx("السعر", "Price")],
+                ["change", "%"],
+              ] as const).map(([key, label]) => {
+                const active = wlSort === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => {
+                      if (active && key !== "custom") {
+                        setWlSortDir((d) => (d === "asc" ? "desc" : "asc"));
+                      } else {
+                        setWlSort(key);
+                        setWlSortDir(key === "symbol" ? "asc" : "desc");
+                      }
+                    }}
+                    className={`px-2 py-0.5 rounded text-xs border transition-colors ${
+                      active ? "border-accent text-accent bg-accent/10" : "border-border text-muted hover:text-text"
+                    }`}
+                  >
+                    {label}
+                    {active && key !== "custom" ? (wlSortDir === "asc" ? " ↑" : " ↓") : ""}
+                  </button>
+                );
+              })}
+              {Array.from(
+                new Set(
+                  watchlist
+                    .map((w) => symbolFlags[w.symbol])
+                    .filter((c): c is string => typeof c === "string" && c.length > 0)
+                )
+              ).map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  onClick={() => setWlFlagFilter((prev) => (prev === color ? null : color))}
+                  title={tx("تصفية حسب اللون", "Filter by flag")}
+                  aria-label={tx("تصفية حسب اللون", "Filter by flag")}
+                  aria-pressed={wlFlagFilter === color}
+                  className={`w-6 h-6 rounded flex items-center justify-center border ${
+                    wlFlagFilter === color ? "border-accent bg-accent/10" : "border-border"
+                  }`}
+                >
+                  <Flag className="w-3 h-3" style={{ color, fill: color }} />
+                </button>
+              ))}
+            </div>
+          </div>
           <div
             className="flex-1 overflow-y-auto space-y-1"
             role="grid"
@@ -1994,7 +2102,36 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           >
             {(() => {
               let currentSectionCollapsed = false;
-              return watchlist.map((item, idx) => {
+              const wlProActive = wlSort !== "custom" || wlQuery.trim() !== "" || wlFlagFilter !== null;
+              const indexed = watchlist.map((item, idx) => ({ item, idx }));
+              const q = wlQuery.trim().toUpperCase();
+              const rows = !wlProActive
+                ? indexed
+                : indexed
+                    .filter(({ item }) => !isWatchlistSectionEntry(item.symbol))
+                    .filter(({ item }) => !q || item.symbol.toUpperCase().includes(q))
+                    .filter(({ item }) => !wlFlagFilter || symbolFlags[item.symbol] === wlFlagFilter)
+                    .sort((a, b) => {
+                      if (wlSort === "custom") return a.idx - b.idx;
+                      const dir = wlSortDir === "asc" ? 1 : -1;
+                      if (wlSort === "symbol") return a.item.symbol.localeCompare(b.item.symbol) * dir;
+                      const qa = resolvePortfolioQuote(a.item.symbol, tickerMap);
+                      const qb = resolvePortfolioQuote(b.item.symbol, tickerMap);
+                      const va = wlSort === "price" ? qa?.price : qa?.pct;
+                      const vb = wlSort === "price" ? qb?.price : qb?.pct;
+                      if (va === undefined && vb === undefined) return 0;
+                      if (va === undefined) return 1;
+                      if (vb === undefined) return -1;
+                      return (va - vb) * dir;
+                    });
+              if (wlProActive && rows.length === 0) {
+                return (
+                  <div className="py-6 text-center text-xs text-muted">
+                    {tx("لا توجد رموز مطابقة", "No matching symbols")}
+                  </div>
+                );
+              }
+              return rows.map(({ item, idx }) => {
                 if (isWatchlistSectionEntry(item.symbol)) {
                   const secKey = `${activeWatchlistId}:${item.symbol}:${idx}`;
                   const isCollapsed = Boolean(collapsedSections[secKey]);
@@ -2032,18 +2169,21 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                 }
                 if (currentSectionCollapsed) return null;
                 const { base: baseSym, tag: wsTag } = splitSymbolWorkspaceTag(item.symbol);
-                const t = tickerMap.get(baseSym) ?? tickerMap.get(item.symbol);
+                const t = tickerMap.get(baseSym) ?? tickerMap.get(item.symbol) ?? (() => {
+                  const rq = resolvePortfolioQuote(item.symbol, tickerMap);
+                  return rq ? { lastPrice: rq.price, priceChangePercent: rq.pct } : undefined;
+                })();
                 const isSelected = item.symbol === activeSymbol;
                 const up = (t?.priceChangePercent ?? 0) >= 0;
                 return (
                   <div
                     key={item.symbol}
-                    draggable
+                    draggable={!wlProActive}
                     role="gridcell"
                     onDragStart={() => setDragIndex(idx)}
                     onDragOver={(e) => e.preventDefault()}
                     onDrop={() => {
-                      if (dragIndex === null || dragIndex === idx) return;
+                      if (wlProActive || dragIndex === null || dragIndex === idx) return;
                       const next = watchlist.map((w) => w.symbol);
                       const [moved] = next.splice(dragIndex, 1);
                       next.splice(idx, 0, moved);
@@ -3408,33 +3548,33 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         <div className="flex-1 flex flex-col overflow-hidden text-xs space-y-2">
           <div className="flex items-center justify-between px-1">
             <span className="font-semibold text-muted">{tx("محفظتي", "My Portfolio")}</span>
-            {portfolio.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  const rows = [
-                    "symbol,qty,buyPrice,currentPrice,value,pnl",
-                    ...portfolio.map((h) => {
-                      const cur = tickerMap.get(h.symbol)?.lastPrice ?? h.buyPrice;
-                      const val = cur * h.qty;
-                      const pnl = (cur - h.buyPrice) * h.qty;
-                      return [h.symbol, h.qty, h.buyPrice, cur, val.toFixed(2), pnl.toFixed(2)].join(",");
-                    }),
-                  ];
-                  const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement("a");
-                  a.href = url;
-                  a.download = "mersadx-portfolio.csv";
-                  a.click();
-                  URL.revokeObjectURL(url);
-                }}
+            <div className="flex items-center gap-1">
+              <Link
+                href="/portfolio"
                 className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface-2 text-xs text-accent hover:border-accent"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>CSV</span>
-              </button>
-            )}
+                {tx("لوحة المحفظة", "Full view")}
+              </Link>
+              {portfolio.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const csv = formatPortfolioCsv(portfolio, getRailQuote);
+                    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = "mersadx-portfolio.csv";
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface-2 text-xs text-accent hover:border-accent"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV</span>
+                </button>
+              )}
+            </div>
           </div>
           <form
             onSubmit={(e) => {
@@ -3484,16 +3624,15 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           </form>
 
           {(() => {
-            const totalVal = portfolio.reduce((s, h) => {
-              const p = tickerMap.get(h.symbol)?.lastPrice ?? h.buyPrice;
-              return s + p * h.qty;
-            }, 0);
-            const totalCost = portfolio.reduce((s, h) => s + h.buyPrice * h.qty, 0);
-            const totalPnl = totalVal - totalCost;
-            const totalPct = totalCost > 0 ? (totalPnl / totalCost) * 100 : 0;
+            const railSummary = computePortfolioSummary(portfolio, getRailQuote);
+            const openPortfolio = railSummary.openLots;
+            const totalVal = railSummary.totalValue;
+            const totalPnl = railSummary.unrealizedPnl;
+            const totalPct = railSummary.unrealizedPnlPct;
+            const realizedPnl = railSummary.realizedPnl;
             // Compute weighted-average summary per symbol when multiple buy lots exist
             const bySymbol = new Map<string, { qty: number; cost: number; lots: typeof portfolio }>();
-            for (const lot of portfolio) {
+            for (const lot of openPortfolio) {
               const prev = bySymbol.get(lot.symbol) ?? { qty: 0, cost: 0, lots: [] };
               prev.qty += lot.qty;
               prev.cost += lot.qty * lot.buyPrice;
@@ -3504,18 +3643,28 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             return (
               <div className="flex-1 overflow-y-auto space-y-1.5">
                 {portfolio.length > 0 && (
-                  <div dir="ltr" className="p-2 rounded border border-border bg-surface-2 flex items-center justify-between font-mono text-xs">
-                    <span className="text-text font-semibold">${totalVal.toFixed(2)}</span>
-                    <span className={totalPnl >= 0 ? "text-up" : "text-down"}>
-                      {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)} ({totalPct.toFixed(2)}%)
-                    </span>
+                  <div dir="ltr" className="p-2 rounded border border-border bg-surface-2 space-y-0.5 font-mono text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-text font-semibold">${totalVal.toFixed(2)}</span>
+                      <span className={totalPnl >= 0 ? "text-up" : "text-down"}>
+                        {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)} ({totalPct.toFixed(2)}%)
+                      </span>
+                    </div>
+                    {railSummary.closedLots.length > 0 && (
+                      <div className="flex items-center justify-between text-muted">
+                        <span>{tx("محقق", "Realized")}</span>
+                        <span className={realizedPnl >= 0 ? "text-up" : "text-down"}>
+                          {realizedPnl >= 0 ? "+" : ""}${realizedPnl.toFixed(2)}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
                 {multiLotSymbols.length > 0 && (
                   <div className="space-y-1">
                     {multiLotSymbols.map(([sym, grp]) => {
                       const avgBuy = grp.qty > 0 ? grp.cost / grp.qty : 0;
-                      const cur = tickerMap.get(sym)?.lastPrice ?? avgBuy;
+                      const cur = getRailQuote(sym)?.price ?? avgBuy;
                       const val = cur * grp.qty;
                       const pnlPct = avgBuy > 0 ? ((cur - avgBuy) / avgBuy) * 100 : 0;
                       return (
@@ -3535,13 +3684,13 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                     })}
                   </div>
                 )}
-                {portfolio.length === 0 ? (
+                {openPortfolio.length === 0 ? (
                   <div className="py-6 text-center text-muted">
                     {tx("أضف ممتلكاتك لمتابعة الربح والخسارة الحية", "Add holdings to track live PnL")}
                   </div>
                 ) : (
-                  portfolio.map((h) => {
-                    const cur = tickerMap.get(h.symbol)?.lastPrice ?? h.buyPrice;
+                  openPortfolio.map((h) => {
+                    const cur = getRailQuote(h.symbol)?.price ?? h.buyPrice;
                     const val = cur * h.qty;
                     const pnl = (cur - h.buyPrice) * h.qty;
                     const pnlPct = h.buyPrice > 0 ? ((cur - h.buyPrice) / h.buyPrice) * 100 : 0;

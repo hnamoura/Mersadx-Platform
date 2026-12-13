@@ -104,6 +104,7 @@ export interface StrategyTrade {
   exitPrice: number;
   pnl: number;
   pnlPct: number;
+  barsHeld?: number;
   reason?: "signal" | "stop" | "target" | "exit" | "end";
 }
 
@@ -117,6 +118,13 @@ export interface StrategyReport {
   maxDrawdownPct: number;
   equityCurve: number[];
   sharpeRatio: number;
+  sortinoRatio: number;
+  calmarRatio: number;
+  maxConsecutiveWins: number;
+  maxConsecutiveLosses: number;
+  avgBarsInTrade: number;
+  buyHoldReturnPct: number;
+  monthlyReturns: Array<{ month: string; pnl: number; pnlPct: number }>;
   expectancy: number;
   avgWin: number;
   avgLoss: number;
@@ -150,6 +158,7 @@ export interface EvalResult {
   tables?: TableResult[];
   info?: InfoMeta;
   logs?: string[];
+  lastBarEnv?: Record<string, string | number | boolean | null>;
   strategy?: StrategyReport;
 }
 
@@ -577,6 +586,7 @@ export function evaluate(
     const gross = side === "buy" ? (px - entryPrice) * absQ : (entryPrice - px) * absQ;
     const pnl = gross - entryFee - exitFee;
     const cost = absQ * entryPrice;
+    const barsHeld = entryBar >= 0 ? Math.max(0, barIdx - entryBar) : 0;
     tradeHistory.push({
       side,
       entryTime,
@@ -585,8 +595,30 @@ export function evaluate(
       exitPrice: px,
       pnl: Number(pnl.toFixed(2)),
       pnlPct: Number((cost > 0 ? (pnl / cost) * 100 : 0).toFixed(2)),
+      barsHeld,
       reason,
     });
+    const exitLbl = reason === "stop" ? "SL" : reason === "target" ? "TP" : "×";
+    markers.push({
+      time: times[barIdx],
+      price: side === "buy" ? highs[barIdx] : lows[barIdx],
+      symbol: exitLbl,
+      color: pnl >= 0 ? "#22c55e" : "#f59e0b",
+      position: side === "buy" ? "above" : "below",
+    });
+    if (entryBar >= 0) {
+      addDrawingObj({
+        type: "line",
+        x1: entryBar,
+        y1: entryPrice,
+        x2: barIdx,
+        y2: px,
+        color: pnl >= 0 ? "#22c55e" : "#ef4444",
+        width: 1.4,
+        style: "dashed",
+        extend: "none",
+      });
+    }
     qty = 0;
     stopLevel = null;
     targetLevel = null;
@@ -1969,16 +2001,52 @@ export function evaluate(
         : 0;
     const stdRet = Math.sqrt(varRet);
     const sharpeRatio = stdRet > 1e-9 ? (meanRet / stdRet) * Math.sqrt(rets.length) : 0;
+    const negRets = rets.filter((r) => r < 0);
+    const downVar = negRets.length > 0 ? negRets.reduce((s, r) => s + r * r, 0) / Math.max(1, rets.length) : 0;
+    const sortinoRatio = downVar > 1e-9 ? (meanRet / Math.sqrt(downVar)) * Math.sqrt(rets.length) : sharpeRatio;
+    const netProfitPctVal = Number((((finalEq - initialCapital) / initialCapital) * 100).toFixed(2));
+    const calmarRatio = maxDd > 0.01 ? Number((netProfitPctVal / maxDd).toFixed(2)) : 0;
+    let maxConsecW = 0, maxConsecL = 0, curW = 0, curL = 0, barsSum = 0;
+    const monthBuckets = new Map<string, number>();
+    for (const tr of tradeHistory) {
+      barsSum += tr.barsHeld ?? 0;
+      if (tr.pnl > 0) {
+        curW++;
+        curL = 0;
+        if (curW > maxConsecW) maxConsecW = curW;
+      } else if (tr.pnl < 0) {
+        curL++;
+        curW = 0;
+        if (curL > maxConsecL) maxConsecL = curL;
+      }
+      const d = new Date(toMs(tr.exitTime));
+      const mKey = Number.isNaN(d.getTime()) ? "Unknown" : d.toISOString().slice(0, 7);
+      monthBuckets.set(mKey, (monthBuckets.get(mKey) ?? 0) + tr.pnl);
+    }
+    const avgBarsInTrade = tradeHistory.length > 0 ? Number((barsSum / tradeHistory.length).toFixed(1)) : 0;
+    const buyHoldReturnPct = n > 1 && closes[0] > 0 ? Number((((closes[n - 1] - closes[0]) / closes[0]) * 100).toFixed(2)) : 0;
+    const monthlyReturns = Array.from(monthBuckets.entries()).map(([month, pnl]) => ({
+      month,
+      pnl: Number(pnl.toFixed(2)),
+      pnlPct: Number(((pnl / initialCapital) * 100).toFixed(2)),
+    }));
     strategy = {
       trades: tradeHistory,
       totalTrades: tradeHistory.length,
       winRate: Number(winRatePct.toFixed(2)),
       profitFactor: Number((grossL > 0 ? grossW / grossL : grossW > 0 ? 99 : 0).toFixed(2)),
       netProfit: Number((finalEq - initialCapital).toFixed(2)),
-      netProfitPct: Number((((finalEq - initialCapital) / initialCapital) * 100).toFixed(2)),
+      netProfitPct: netProfitPctVal,
       maxDrawdownPct: Number(maxDd.toFixed(2)),
       equityCurve,
       sharpeRatio: Number(sharpeRatio.toFixed(2)),
+      sortinoRatio: Number(sortinoRatio.toFixed(2)),
+      calmarRatio,
+      maxConsecutiveWins: maxConsecW,
+      maxConsecutiveLosses: maxConsecL,
+      avgBarsInTrade,
+      buyHoldReturnPct,
+      monthlyReturns,
       expectancy: Number(expectancy.toFixed(2)),
       avgWin: Number(avgWin.toFixed(2)),
       avgLoss: Number(avgLoss.toFixed(2)),
@@ -2038,6 +2106,21 @@ export function evaluate(
 
   const tables = Array.from(tablesMap.values());
   const drawingsOut = Array.from(objectsMap.values());
+  const lastBarEnv: Record<string, string | number | boolean | null> = {};
+  if (n > 0) {
+    lastBarEnv.close = Number(closes[n - 1].toPrecision(6));
+    lastBarEnv.open = Number(opens[n - 1].toPrecision(6));
+    lastBarEnv.high = Number(highs[n - 1].toPrecision(6));
+    lastBarEnv.low = Number(lows[n - 1].toPrecision(6));
+    let count = 0;
+    for (const [k, v] of env.entries()) {
+      if (count >= 24) break;
+      if (typeof v === "number" || typeof v === "boolean" || typeof v === "string" || v === null) {
+        lastBarEnv[k] = typeof v === "number" && Number.isFinite(v) ? Number(v.toPrecision(6)) : v;
+        count++;
+      }
+    }
+  }
 
   return {
     series,
@@ -2049,6 +2132,7 @@ export function evaluate(
     ...(paintBars.length > 0 ? { paintBars } : {}),
     ...(tables.length > 0 ? { tables } : {}),
     ...(Object.keys(def.info).length > 0 ? { info: def.info } : {}),
+    ...(Object.keys(lastBarEnv).length > 0 ? { lastBarEnv } : {}),
     strategy,
   };
 }

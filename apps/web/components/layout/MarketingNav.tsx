@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { BrandLogo } from "@/components/ui/BrandLogo";
-import { Sun, Moon, Lock, User, Menu, X, ChevronDown } from "lucide-react";
+import { Sun, Moon, Lock, User, Menu, X, ChevronDown, Search } from "lucide-react";
 
 const PRIMARY_NAV = [
   { href: "/intro", ar: "الجولة", en: "Intro" },
@@ -17,6 +17,8 @@ const PRIMARY_NAV = [
 ];
 
 const ECOSYSTEM_NAV = [
+  { href: "/portfolio", ar: "المحفظة", en: "Portfolio" },
+  { href: "/ideas", ar: "أفكار التداول", en: "Trade Ideas" },
   { href: "/heatmap", ar: "الخريطة الحرارية", en: "Heatmap" },
   { href: "/challenges", ar: "التحديات", en: "Challenges" },
   { href: "/store", ar: "المتجر", en: "Store" },
@@ -38,6 +40,7 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
     profile,
     setAuthModalOpen,
     setProfileModalOpen,
+    setSymbolSearchOpen,
   } = useChartStore();
   const { locale, setLocale } = useLocale();
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -145,6 +148,25 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setSymbolSearchOpen(true)}
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2/80 px-2 py-1 text-xs text-muted hover:text-text hover:border-accent transition-colors"
+            aria-label={locale === "ar" ? "بحث (Ctrl+K)" : "Search (Ctrl+K)"}
+            title="Ctrl+K"
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span>{locale === "ar" ? "بحث" : "Search"}</span>
+            <kbd dir="ltr" className="font-mono text-xs opacity-70">⌘K</kbd>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSymbolSearchOpen(true)}
+            className="sm:hidden rounded-lg p-1.5 text-muted hover:text-text hover:bg-surface-2 transition-colors"
+            aria-label={locale === "ar" ? "بحث" : "Search"}
+          >
+            <Search className="w-4 h-4" />
+          </button>
           <button
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             className="rounded-lg p-1.5 text-muted hover:text-text hover:bg-surface-2 transition-colors"

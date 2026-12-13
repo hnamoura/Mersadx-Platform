@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useChartStore, type PaperTerminalTab } from "@/lib/store";
+import { StrategyTesterView } from "@/components/scripting/StrategyTesterView";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { fetchMarketQuotes } from "@/lib/market-data";
@@ -59,6 +60,12 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     resetPaperAccount,
     evaluatePaperTick,
     chartActionsRef,
+    customScripts,
+    toggleScriptAutoPaper,
+    updateCustomScriptInputs,
+    setPrefillSymbol,
+    setAlertsModalOpen,
+    setScriptEditorOpen,
   } = useChartStore();
   const { tx } = useLocale();
   const { tickers } = useBinanceTickers();
@@ -343,6 +350,12 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     { id: "pending", ar: "أوامر معلقة", en: "Pending", count: pendingOrders.length },
     { id: "history", ar: "السجل", en: "History", count: closedOrders.length },
     { id: "stats", ar: "الإحصائيات", en: "Statistics" },
+    {
+      id: "strategy",
+      ar: "مختبر الاستراتيجيات",
+      en: "Strategy Tester",
+      count: customScripts.filter((s) => Boolean(s.result?.strategy)).length,
+    },
   ];
 
   return (
@@ -1446,6 +1459,49 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
               )}
             </div>
           )}
+
+          {paperTerminalTab === "strategy" && (() => {
+            const strategyScripts = customScripts.filter((s) => Boolean(s.result?.strategy));
+            const activeScr = strategyScripts[0];
+            if (!activeScr || !activeScr.result?.strategy) {
+              return (
+                <div className="p-4 flex flex-col items-center justify-center text-center gap-2 text-xs text-muted">
+                  <p>{tx("لا توجد استراتيجية نشطة على الشارت حالياً.", "No active strategy script on chart yet.")}</p>
+                  <button
+                    type="button"
+                    onClick={() => setScriptEditorOpen(true)}
+                    className="px-3 py-1.5 rounded bg-accent text-white font-medium hover:bg-accent-hover"
+                  >
+                    {tx("فتح محرر مرصاد لتشغيل استراتيجية", "Open MersadScript Editor")}
+                  </button>
+                </div>
+              );
+            }
+            const snapBars = chartActionsRef.current?.getSnapshot?.()?.bars ?? [];
+            return (
+              <div className="p-3">
+                <StrategyTesterView
+                  compact
+                  strategy={activeScr.result.strategy}
+                  scriptTitle={activeScr.title}
+                  symbol={symbol}
+                  candles={snapBars}
+                  source={activeScr.source}
+                  language={activeScr.language}
+                  inputs={activeScr.inputs}
+                  inputDefs={activeScr.inputDefs}
+                  autoForwardPaper={Boolean(activeScr.autoForwardPaper)}
+                  onToggleAutoForward={() => toggleScriptAutoPaper(activeScr.id)}
+                  onCreateAlertFromScript={() => {
+                    setPrefillSymbol(symbol);
+                    setAlertsModalOpen(true);
+                  }}
+                  onJumpToTime={(ts) => chartActionsRef.current?.scrollToTimestamp?.(ts)}
+                  onApplyOptimizedInputs={(patch) => updateCustomScriptInputs(activeScr.id, patch)}
+                />
+              </div>
+            );
+          })()}
         </div>
       )}
     </section>

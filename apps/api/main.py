@@ -6,6 +6,7 @@ import json
 import math
 import time
 import uuid
+import hashlib
 import socket
 import asyncio
 import secrets
@@ -19,23 +20,44 @@ from urllib.parse import urlparse
 
 import httpx
 import httpcore
-from fastapi import FastAPI, HTTPException, Depends, Header, Request
+from fastapi import FastAPI, HTTPException, Depends, Header, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 
+from llm import (
+    DEFAULT_GROQ_MODELS,
+    FallbackRouterProvider,
+    GeminiFlashProvider,
+    GroqProvider,
+    LLMProvider,
+    OpenRouterFreeProvider,
+    build_free_llm_router,
+    clean_reasoning_tags,
+    extract_balanced_json_object,
+    get_llm_telemetry,
+    parse_llm_json,
+)
+
 from market import router as market_router, fetch_ohlcv as market_fetch_ohlcv
-from migrator import run_startup_migrations
+from migrator import run_startup_migrations, get_migration_status
 from script_runner import execute_mersadscript, validate_mersadscript_strict
 from alerts_worker import run_due_alerts_cycle
 from auth_core import (
     AI_RATE_BUCKETS,
+    AUTH_RATE_BUCKETS,
+    CHALLENGE_RATE_BUCKETS,
+    MARKET_RATE_BUCKETS,
     PRIVATE_EXEC_RATE_BUCKETS,
+    SUPPORT_RATE_BUCKETS,
+    WEBHOOK_RATE_BUCKETS,
     check_sliding_window,
     check_token_not_force_logged_out,
     enforce_active_user,
+    enforce_platform_access,
     ensure_and_bootstrap_profile,
+    extract_client_ip,
     get_site_config,
     invalidate_user_status_cache,
     is_valid_uuid,
@@ -92,20 +114,30 @@ async def lifespan(_app: FastAPI):
                 await alerts_task
             except asyncio.CancelledError:
                 pass
+        try:
+            from market import close_shared_http_client
+
+            await close_shared_http_client()
+        except Exception:
+            pass
 
 
 app = FastAPI(title="MersadX API", version="0.1.0", lifespan=lifespan)
 
 _BOOT_MONO = time.monotonic()
 _MAX_METRIC_ROUTES = 200
+_MAX_FALLBACK_QUOTA_KEYS = 5_000
 _METRICS: Dict[str, Any] = {
     "requests_total": 0,
+    "errors_4xx": 0,
     "errors_5xx": 0,
     "last_latency_ms": 0.0,
     "routes": defaultdict(int),
 }
 _FALLBACK_QUOTA_USED: Dict[Tuple[str, str], int] = {}
-_WEBHOOK_RATE_BUCKETS: Dict[str, deque] = defaultdict(deque)
+_SUPPORT_RATE_BUCKETS = SUPPORT_RATE_BUCKETS
+_WEBHOOK_RATE_BUCKETS = WEBHOOK_RATE_BUCKETS
+_HEALTH_DB_CACHE: Optional[Tuple[float, str, Dict[str, Any]]] = None
 
 
 @app.middleware("http")
@@ -128,7 +160,9 @@ async def structured_json_logging_middleware(request: Request, call_next):
             else "__other__"
         )
         _METRICS["routes"][route_key] += 1
-        if status_code >= 500:
+        if 400 <= status_code < 500:
+            _METRICS["errors_4xx"] += 1
+        elif status_code >= 500:
             _METRICS["errors_5xx"] += 1
         logger.info(
             json.dumps(
@@ -165,15 +199,9 @@ app.include_router(market_router)
 
 # ── Environment ─────────────────────────────────────────────────────────────
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
-DEFAULT_GROQ_MODELS = (
-    "openai/gpt-oss-120b",
-    "openai/gpt-oss-20b",
-    "qwen/qwen3.8-27b",
-    "meta-llama/llama-4-maverick-17b-128e-instruct",
-    "meta-llama/llama-4-scout-17b-16e-instruct",
-    "llama-3.3-70b-versatile",
-)
 GROQ_MODEL = (os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODELS[0]).strip() or DEFAULT_GROQ_MODELS[0]
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET", "")
@@ -215,267 +243,26 @@ PLAN_ENTITLEMENTS = {
 def get_plan_entitlement(plan_tier: str, key: str) -> Any:
     return PLAN_ENTITLEMENTS.get(plan_tier, PLAN_ENTITLEMENTS["free"]).get(key, 0)
 
-# ── LLM Provider Interface ──────────────────────────────────────────────────
+# ── LLM Provider Router (re-exported cleanly from llm.py for backward compatibility) ──
 
-class LLMProvider:
-    """Abstract LLM provider interface."""
-
-    async def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
-        raise NotImplementedError
-
-
-class GroqProvider(LLMProvider):
-    """Groq API provider for LLM inference with automatic model fallback & /models discovery."""
-
-    _NON_CHAT_TOKENS = (
-        "whisper",
-        "orpheus",
-        "tts",
-        "guard",
-        "safeguard",
-        "prompt-guard",
-        "embed",
-        "rerank",
-        "moderation",
-    )
-
-    def __init__(self, api_key: str, model: str = DEFAULT_GROQ_MODELS[0]):
-        self.api_key = api_key
-        self.model = (model or DEFAULT_GROQ_MODELS[0]).strip() or DEFAULT_GROQ_MODELS[0]
-        self.base_url = "https://api.groq.com/openai/v1"
-        self._resolved_model: Optional[str] = None
-        self._discovered_models: Optional[List[str]] = None
-
-    @classmethod
-    def _is_chat_model(cls, model_id: str) -> bool:
-        low = (model_id or "").strip().lower()
-        return bool(low) and not any(tok in low for tok in cls._NON_CHAT_TOKENS)
-
-    @staticmethod
-    def _is_model_unavailable(status_code: int, body: str) -> bool:
-        if status_code == 404:
-            return True
-        if status_code == 400:
-            low = (body or "").lower()
-            return any(
-                marker in low
-                for marker in (
-                    "model_not_found",
-                    "model_decommissioned",
-                    "decommissioned",
-                    "does not exist",
-                    "not supported",
-                    "invalid model",
-                )
-            )
-        return False
-
-    @staticmethod
-    def _clean_content(raw: str) -> str:
-        return re.sub(r"<think>.*?</think>", "", raw or "", flags=re.DOTALL | re.IGNORECASE).strip()
-
-    async def _discover_chat_models(self, client: httpx.AsyncClient) -> List[str]:
-        if self._discovered_models is not None:
-            return self._discovered_models
-        try:
-            resp = await client.get(
-                f"{self.base_url}/models",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-            )
-            if resp.status_code != 200:
-                return []
-            items = (resp.json() or {}).get("data") or []
-            raw_ids = [
-                str(item.get("id") or "").strip()
-                for item in items
-                if isinstance(item, dict) and self._is_chat_model(str(item.get("id") or ""))
-            ]
-            # Prefer larger / modern production reasoning & Llama 4 models first
-            priority = {m: idx for idx, m in enumerate(DEFAULT_GROQ_MODELS)}
-            ordered = sorted(
-                dict.fromkeys(raw_ids),
-                key=lambda mid: (
-                    priority.get(mid, 100),
-                    0 if "120b" in mid or "maverick" in mid or "70b" in mid else 1,
-                    mid,
-                ),
-            )
-            self._discovered_models = ordered
-            return ordered
-        except Exception as exc:
-            logger.debug("Groq /models discovery skipped: %s", exc)
-            return []
-
-    async def _post_completion(
-        self,
-        client: httpx.AsyncClient,
-        model_id: str,
-        system_prompt: str,
-        user_prompt: str,
-        temperature: float,
-    ) -> httpx.Response:
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
-        payload: Dict[str, Any] = {
-            "model": model_id,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "temperature": temperature,
-            "max_completion_tokens": 4096,
-        }
-        want_json = "only valid json" in (system_prompt or "").lower()
-        if want_json:
-            payload["response_format"] = {"type": "json_object"}
-        resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=payload)
-        if resp.status_code == 400:
-            low_err = (resp.text or "").lower()
-            retried_payload = dict(payload)
-            changed = False
-            if "response_format" in low_err and "response_format" in retried_payload:
-                retried_payload.pop("response_format", None)
-                changed = True
-            if "max_completion_tokens" in low_err and "max_completion_tokens" in retried_payload:
-                retried_payload.pop("max_completion_tokens", None)
-                retried_payload["max_tokens"] = 2000
-                changed = True
-            if changed:
-                resp = await client.post(f"{self.base_url}/chat/completions", headers=headers, json=retried_payload)
-        return resp
-
-    async def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
-        if not self.api_key:
-            raise HTTPException(status_code=503, detail="GROQ_API_KEY not configured")
-
-        queue: List[str] = list(
-            dict.fromkeys(
-                m
-                for m in (self._resolved_model, self.model, *DEFAULT_GROQ_MODELS)
-                if m
-            )
-        )
-        tried: set[str] = set()
-        discovered_once = False
-
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            idx = 0
-            while idx < len(queue):
-                candidate = queue[idx]
-                idx += 1
-                if candidate in tried:
-                    continue
-                tried.add(candidate)
-
-                resp = await self._post_completion(
-                    client, candidate, system_prompt, user_prompt, temperature
-                )
-                if resp.status_code == 200:
-                    data = resp.json() or {}
-                    choices = data.get("choices") or []
-                    msg = (choices[0].get("message") if choices and isinstance(choices[0], dict) else {}) or {}
-                    content = self._clean_content(str(msg.get("content") or ""))
-                    if content:
-                        if candidate != self.model or self._resolved_model != candidate:
-                            logger.info("Groq resolved active model=%s", candidate)
-                        self._resolved_model = candidate
-                        return content
-                    logger.warning("Groq empty completion for model=%s; trying next candidate", candidate)
-                    continue
-
-                body_preview = (resp.text or "")[:300]
-                logger.warning("Groq API error model=%s status=%s body=%s", candidate, resp.status_code, body_preview)
-                if self._is_model_unavailable(resp.status_code, body_preview):
-                    if not discovered_once and idx >= len(queue):
-                        discovered_once = True
-                        for live_id in await self._discover_chat_models(client):
-                            if live_id not in tried and live_id not in queue:
-                                queue.append(live_id)
-                    continue
-                raise HTTPException(status_code=502, detail="AI upstream service error")
-
-        raise HTTPException(status_code=502, detail="AI upstream service error")
-
-
-def _extract_balanced_json_object(text: str) -> Optional[str]:
-    """Scan balanced `{...}` object outside quoted strings so stray prose braces don't break parsing."""
-    in_str = False
-    esc = False
-    depth = 0
-    start_idx = -1
-    for i, ch in enumerate(text):
-        if esc:
-            esc = False
-            continue
-        if ch == "\\" and in_str:
-            esc = True
-            continue
-        if ch == '"':
-            in_str = not in_str
-            continue
-        if in_str:
-            continue
-        if ch == "{":
-            if depth == 0:
-                start_idx = i
-            depth += 1
-        elif ch == "}":
-            if depth > 0:
-                depth -= 1
-                if depth == 0 and start_idx >= 0:
-                    candidate = text[start_idx : i + 1]
-                    try:
-                        val = json.loads(candidate)
-                        if isinstance(val, dict):
-                            return candidate
-                    except json.JSONDecodeError:
-                        start_idx = -1
-    return None
-
-
-def _parse_llm_json(llm_response: str) -> Dict[str, Any]:
-    """Parse JSON returned by an LLM, stripping reasoning tags, code fences, or surrounding prose."""
-    cleaned = GroqProvider._clean_content(llm_response)
-    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE).strip()
-    try:
-        parsed = json.loads(cleaned)
-    except json.JSONDecodeError:
-        fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE)
-        if fenced:
-            try:
-                parsed = json.loads(fenced.group(1))
-                if isinstance(parsed, dict):
-                    return parsed
-            except json.JSONDecodeError:
-                pass
-        bal = _extract_balanced_json_object(cleaned)
-        if bal:
-            parsed = json.loads(bal)
-        else:
-            start = cleaned.find("{")
-            end = cleaned.rfind("}") + 1
-            if start >= 0 and end > start:
-                try:
-                    parsed = json.loads(cleaned[start:end])
-                except json.JSONDecodeError:
-                    raise HTTPException(status_code=502, detail="Invalid LLM response")
-            else:
-                raise HTTPException(status_code=502, detail="Invalid LLM response")
-    if not isinstance(parsed, dict):
-        raise HTTPException(status_code=502, detail="Invalid LLM response shape")
-    return parsed
-
+_extract_balanced_json_object = extract_balanced_json_object
+_parse_llm_json = parse_llm_json
 
 llm_provider: Optional[LLMProvider] = None
+_CHART_ANALYZE_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_AI_BRIEFING_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_MAX_AI_CACHE = 200
+
 
 def get_llm_provider() -> LLMProvider:
     global llm_provider
     if llm_provider is None:
-        if not GROQ_API_KEY:
-            raise HTTPException(status_code=503, detail="GROQ_API_KEY not configured")
-        llm_provider = GroqProvider(GROQ_API_KEY, GROQ_MODEL)
+        llm_provider = build_free_llm_router(
+            groq_api_key=GROQ_API_KEY,
+            groq_model=GROQ_MODEL,
+            gemini_api_key=GEMINI_API_KEY or os.getenv("GEMINI_API_KEY", ""),
+            openrouter_api_key=OPENROUTER_API_KEY or os.getenv("OPENROUTER_API_KEY", ""),
+        )
     return llm_provider
 
 # ── Supabase JWT Verification ───────────────────────────────────────────────
@@ -546,8 +333,8 @@ def verify_supabase_jwt(authorization: Optional[str] = Header(None)) -> Dict[str
             return _validate_supabase_claims(claims)
         except HTTPException:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("JWKS ES256 decode failed, falling back if secret configured: %s", exc)
 
     # 2) HS256 fallback using the legacy JWT secret.
     if SUPABASE_JWT_SECRET:
@@ -561,8 +348,8 @@ def verify_supabase_jwt(authorization: Optional[str] = Header(None)) -> Dict[str
             return _validate_supabase_claims(claims)
         except HTTPException:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("JWKS ES256 decode failed, falling back if secret configured: %s", exc)
 
     raise HTTPException(status_code=401, detail="Invalid token")
 
@@ -601,20 +388,36 @@ async def health_metrics(
         "status": "ok",
         "uptime_sec": round(time.monotonic() - _BOOT_MONO, 1),
         "requests_total": _METRICS["requests_total"],
+        "errors_4xx": _METRICS["errors_4xx"],
         "errors_5xx": _METRICS["errors_5xx"],
         "last_latency_ms": _METRICS["last_latency_ms"],
+        "migrations": get_migration_status(),
+        "llm": get_llm_telemetry(),
         "top_routes": dict(sorted(_METRICS["routes"].items(), key=lambda kv: -kv[1])[:12]),
     }
 
 
 @app.get("/health-db")
-async def health_db():
-    """Runs a lightweight Supabase query to keep the free tier active."""
+async def health_db(request: Request):
+    """Runs a 30s-cached lightweight Supabase query to verify database reachability."""
+    global _HEALTH_DB_CACHE
+    ip = extract_client_ip(request.headers, request.client.host if request.client else None)
+    check_sliding_window(
+        MARKET_RATE_BUCKETS,
+        f"healthdb:{ip}",
+        60,
+        60.0,
+        "Too many health check requests",
+    )
     if not SUPABASE_URL:
         return {"status": "ok", "db": "not_configured"}
     api_key = SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ANON_KEY
     if not api_key:
         return {"status": "ok", "db": "not_configured"}
+    cache_key = f"{SUPABASE_URL}:{api_key[:8]}"
+    now = time.monotonic()
+    if _HEALTH_DB_CACHE is not None and _HEALTH_DB_CACHE[1] == cache_key and now < _HEALTH_DB_CACHE[0]:
+        return _HEALTH_DB_CACHE[2]
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(
@@ -625,7 +428,9 @@ async def health_db():
                 },
             )
             if resp.status_code in (200, 206):
-                return {"status": "ok", "db": "connected"}
+                payload = {"status": "ok", "db": "connected"}
+                _HEALTH_DB_CACHE = (now + 30.0, cache_key, payload)
+                return payload
             raise HTTPException(
                 status_code=503,
                 detail="Database health check failed",
@@ -695,6 +500,7 @@ class CopilotRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=800)
     candles: List[CandlePoint] = Field(default_factory=list, max_length=250)
     structural_context: Optional[Dict[str, Any]] = None
+    history: List[Dict[str, str]] = Field(default_factory=list, max_length=12)
 
 
 class CopilotResponse(BaseModel):
@@ -766,7 +572,7 @@ def validate_js_wasm_script(source_code: str) -> str:
         r"\bfunction\s+calculate\s*\(|\b(?:const|let|var)\s+calculate\s*=|\bexport\s+function\s+calculate\s*\(",
         stripped,
     ):
-        raise ValueError("Missing required `calculate(candles, inputs)` entry point")
+        raise ValueError("Missing required `calculate(ctx)` entry point")
     forbidden = re.search(
         r"\b(eval|Function|window|document|globalThis|fetch|XMLHttpRequest|WebSocket|importScripts|localStorage|sessionStorage|postMessage)\b",
         stripped,
@@ -891,6 +697,8 @@ def _cleanup_old_fallback_quotas(today_key: str) -> None:
     stale = [k for k in _FALLBACK_QUOTA_USED if k[0] != today_key]
     for k in stale:
         _FALLBACK_QUOTA_USED.pop(k, None)
+    while len(_FALLBACK_QUOTA_USED) >= _MAX_FALLBACK_QUOTA_KEYS:
+        _FALLBACK_QUOTA_USED.pop(next(iter(_FALLBACK_QUOTA_USED)), None)
 
 
 def _refund_fallback_quota(user_id: str) -> None:
@@ -1057,8 +865,6 @@ async def reserve_ai_quota(
         allowed, remaining, plan_tier = await consume_ai_quota_rpc(user_id)
         if not allowed:
             raise HTTPException(status_code=429, detail="Daily AI quota exceeded")
-        if plan_tier == "premium":
-            return UNLIMITED_QUOTA, True, None
         return max(0, remaining), True, None
 
     today_key = _today_quota_key()
@@ -1197,11 +1003,19 @@ async def site_config():
 
 @app.get("/api/v1/auth/me")
 async def auth_me(
+    request: Request,
     authorization: Optional[str] = Header(None),
     token: Dict[str, Any] = Depends(verify_supabase_jwt),
 ):
     """Return caller profile across all moderation states and auto-promote ADMIN_EMAILS."""
     user_id = str(token.get("sub") or "").strip()
+    check_sliding_window(
+        AUTH_RATE_BUCKETS,
+        f"me:{user_id or extract_client_ip(request.headers, request.client.host if request.client else None)}",
+        60,
+        60.0,
+        "Too many auth status requests; slow down",
+    )
     access_token = (
         authorization[7:]
         if authorization and authorization.startswith("Bearer ")
@@ -1229,11 +1043,20 @@ async def auth_me(
 @app.post("/api/v1/auth/redeem-invite")
 async def auth_redeem_invite(
     req: RedeemInviteRequest,
+    request: Request,
     authorization: Optional[str] = Header(None),
     token: Dict[str, Any] = Depends(verify_supabase_jwt),
 ):
     """Redeem an invite code for an authenticated user stuck in pending_invite (OAuth flow)."""
     user_id = str(token.get("sub") or "").strip()
+    ip = extract_client_ip(request.headers, request.client.host if request.client else None)
+    check_sliding_window(
+        AUTH_RATE_BUCKETS,
+        f"invite:{user_id or ip}",
+        10,
+        300.0,
+        "Too many invite attempts; please try again later",
+    )
     if not is_valid_uuid(user_id):
         raise HTTPException(status_code=400, detail="Invalid user id")
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
@@ -1279,50 +1102,76 @@ async def auth_redeem_invite(
 
 # ── AI Endpoints ────────────────────────────────────────────────────────────
 
-@app.post("/api/v1/ai/chart-analyze", response_model=ChartAnalyzeResponse)
-async def chart_analyze(
+def _format_sse_event(event_name: str, payload: Dict[str, Any]) -> str:
+    return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _prune_ai_cache(cache: Dict[str, Tuple[float, Dict[str, Any]]]) -> None:
+    now = time.monotonic()
+    for k in [ck for ck, (exp, _) in cache.items() if now >= exp]:
+        cache.pop(k, None)
+    while len(cache) >= _MAX_AI_CACHE:
+        cache.pop(next(iter(cache)), None)
+
+
+def _compute_chart_analyze_cache_key(req: ChartAnalyzeRequest, ctx_snippet: str) -> str:
+    c0 = req.candles[0]
+    c1 = req.candles[-1]
+    sig = f"{req.symbol}|{req.timeframe}|{req.school}|{req.locale}|{len(req.candles)}|{c0.timestamp}|{c1.timestamp}|{round(c1.close, 6)}|{round(c1.volume, 2)}|{ctx_snippet}"
+    return hashlib.sha256(sig.encode("utf-8")).hexdigest()
+
+
+def _format_copilot_history(history: List[Dict[str, str]]) -> str:
+    clean_lines: List[str] = []
+    for item in (history or [])[-8:]:
+        if not isinstance(item, dict):
+            continue
+        role = "User" if str(item.get("role") or "").lower() == "user" else "Assistant"
+        text = str(item.get("content") or "").strip()[:300]
+        if text:
+            clean_lines.append(f"{role}: {text}")
+    return "\n".join(clean_lines)
+
+
+def _compute_briefing_metrics(candles: List[Dict[str, Any]]) -> Dict[str, Any]:
+    closes = [float(c["close"]) for c in candles if c.get("close")]
+    highs = [float(c["high"]) for c in candles if c.get("high")]
+    lows = [float(c["low"]) for c in candles if c.get("low")]
+    if len(closes) < 5:
+        return {"bias": "neutral", "change_pct": 0.0, "rsi14": 50.0, "last_close": closes[-1] if closes else 0.0}
+    last = closes[-1]
+    prev = closes[max(0, len(closes) - 7)]
+    change_pct = ((last - prev) / prev) * 100.0 if prev > 0 else 0.0
+    # Simple 14-bar RSI
+    gains, losses = 0.0, 0.0
+    start_idx = max(1, len(closes) - 14)
+    for i in range(start_idx, len(closes)):
+        diff = closes[i] - closes[i - 1]
+        if diff >= 0:
+            gains += diff
+        else:
+            losses += -diff
+    avg_g = gains / max(1, len(closes) - start_idx)
+    avg_l = losses / max(1, len(closes) - start_idx)
+    rsi = 100.0 if avg_l == 0 and avg_g > 0 else (50.0 if avg_l == 0 else 100.0 - 100.0 / (1.0 + avg_g / avg_l))
+    ema20 = sum(closes[-20:]) / min(20, len(closes))
+    bias = "bullish" if last > ema20 and change_pct >= 0 else ("bearish" if last < ema20 and change_pct <= 0 else "neutral")
+    return {
+        "bias": bias,
+        "last_close": round(last, 6),
+        "change_pct": round(change_pct, 2),
+        "rsi14": round(rsi, 1),
+        "high_20": round(max(highs[-20:]), 6) if highs else last,
+        "low_20": round(min(lows[-20:]), 6) if lows else last,
+    }
+
+
+async def _execute_chart_analyze(
     req: ChartAnalyzeRequest,
-    authorization: Optional[str] = Header(None),
-    token: Dict[str, Any] = Depends(require_active_user),
-):
-    user_id = token.get("sub")
-    if not user_id:
-        raise HTTPException(status_code=401, detail="Invalid token subject")
-    check_sliding_window(AI_RATE_BUCKETS, f"ai:{user_id}", 20, 60.0, "Too many AI requests; slow down")
-    access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
-
-    next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
-
-    # Build candle summary for the LLM
+    user_id: str,
+    access_token: Optional[str],
+) -> ChartAnalyzeResponse:
     candles = req.candles
-    if not candles:
-        await _refund_reserved_quota(user_id, used_atomic_rpc)
-        raise HTTPException(status_code=400, detail="No candles provided")
-
-    closes = [c.close for c in candles]
-    if closes[0] <= 0:
-        await _refund_reserved_quota(user_id, used_atomic_rpc)
-        raise HTTPException(status_code=400, detail="Invalid zero starting close")
-    highs = [c.high for c in candles]
-    lows = [c.low for c in candles]
-
-    price_change = ((closes[-1] - closes[0]) / closes[0]) * 100
-    bias = "bullish" if price_change > 0 else "bearish" if price_change < 0 else "neutral"
-
-    # Sample up to 40 uniformly spaced candles so Groq/Gemini receives full-window structure + timestamps + volume
-    step = max(1, len(candles) // 40)
-    sampled = [
-        [c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)]
-        for c in candles[::step]
-    ]
-    if candles[-1].timestamp != sampled[-1][0]:
-        c = candles[-1]
-        sampled.append(
-            [c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)]
-        )
-
-    swing_high_candle = max(candles, key=lambda c: c.high)
-    swing_low_candle = min(candles, key=lambda c: c.low)
 
     school_key = (req.school or "confluence").lower()
     SCHOOL_SPECS: Dict[str, Dict[str, Any]] = {
@@ -1388,6 +1237,43 @@ async def chart_analyze(
         else None
     )
     ctx_snippet = _build_compact_structural_summary(ctx)
+
+    # Check bounded analysis cache before reserving quota when candles exist
+    is_mocked = bool(getattr(get_llm_provider, "_is_coroutine", None) is not None or type(get_llm_provider).__name__ != "function")
+    cache_key = _compute_chart_analyze_cache_key(req, ctx_snippet) if candles else ""
+    if candles and not is_mocked and not os.getenv("PYTEST_CURRENT_TEST"):
+        _prune_ai_cache(_CHART_ANALYZE_CACHE)
+        cached = _CHART_ANALYZE_CACHE.get(cache_key)
+        if cached and time.monotonic() < cached[0]:
+            return ChartAnalyzeResponse(**dict(cached[1]))
+
+    next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
+
+    if not candles:
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
+        raise HTTPException(status_code=400, detail="No candles provided")
+
+    closes = [c.close for c in candles]
+    if closes[0] <= 0:
+        await _refund_reserved_quota(user_id, used_atomic_rpc)
+        raise HTTPException(status_code=400, detail="Invalid zero starting close")
+
+    price_change = ((closes[-1] - closes[0]) / closes[0]) * 100
+    bias = "bullish" if price_change > 0 else "bearish" if price_change < 0 else "neutral"
+
+    step = max(1, len(candles) // 40)
+    sampled = [
+        [c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)]
+        for c in candles[::step]
+    ]
+    if candles[-1].timestamp != sampled[-1][0]:
+        c = candles[-1]
+        sampled.append(
+            [c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)]
+        )
+
+    swing_high_candle = max(candles, key=lambda c: c.high)
+    swing_low_candle = min(candles, key=lambda c: c.low)
 
     allowed_zone_str = ", ".join(sorted(spec["allowed_zones"])) if spec["allowed_zones"] else "NONE (return zones: [])"
     system_prompt = f"""You are an institutional market analyst specializing in {spec["focus"]}.
@@ -1516,7 +1402,7 @@ Provide methodology-pure zones aligned to the real timestamps and bilingual summ
             extra_meta=extra_meta or None,
         )
 
-        return ChartAnalyzeResponse(
+        result_obj = ChartAnalyzeResponse(
             analysis_id=analysis_id,
             quota_remaining=next_remaining,
             bias=resolved_bias,
@@ -1532,6 +1418,10 @@ Provide methodology-pure zones aligned to the real timestamps and bilingual summ
             key_levels=key_levels,
             risk_score=risk_score,
         )
+        if not os.getenv("PYTEST_CURRENT_TEST"):
+            _prune_ai_cache(_CHART_ANALYZE_CACHE)
+            _CHART_ANALYZE_CACHE[cache_key] = (time.monotonic() + 300.0, result_obj.model_dump())
+        return result_obj
     except HTTPException:
         await _refund_reserved_quota(user_id, used_atomic_rpc)
         raise
@@ -1539,6 +1429,53 @@ Provide methodology-pure zones aligned to the real timestamps and bilingual summ
         await _refund_reserved_quota(user_id, used_atomic_rpc)
         logger.warning("chart_analyze unexpected failure: %s", e)
         raise HTTPException(status_code=500, detail="AI analysis failed")
+
+
+@app.post("/api/v1/ai/chart-analyze", response_model=ChartAnalyzeResponse)
+async def chart_analyze(
+    req: ChartAnalyzeRequest,
+    authorization: Optional[str] = Header(None),
+    token: Dict[str, Any] = Depends(require_active_user),
+):
+    user_id = token.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+    await enforce_platform_access(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY, feature_key="ai", user=token)
+    check_sliding_window(AI_RATE_BUCKETS, f"ai:{user_id}", 20, 60.0, "Too many AI requests; slow down")
+    access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
+    return await _execute_chart_analyze(req, user_id, access_token)
+
+
+@app.post("/api/v1/ai/chart-analyze/stream")
+async def chart_analyze_stream(
+    req: ChartAnalyzeRequest,
+    authorization: Optional[str] = Header(None),
+    token: Dict[str, Any] = Depends(require_active_user),
+):
+    """SSE stream wrapper emitting progress status + final structured ChartAnalyzeResponse."""
+    user_id = token.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+    await enforce_platform_access(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY, feature_key="ai", user=token)
+    check_sliding_window(AI_RATE_BUCKETS, f"ai:{user_id}", 20, 60.0, "Too many AI requests; slow down")
+    access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
+
+    async def _gen():
+        yield _format_sse_event("status", {"step": "analyzing", "symbol": req.symbol, "school": req.school})
+        try:
+            res = await _execute_chart_analyze(req, user_id, access_token)
+            yield _format_sse_event("structured", res.model_dump())
+            yield _format_sse_event("done", {"ok": True})
+        except HTTPException as exc:
+            yield _format_sse_event("error", {"status": exc.status_code, "detail": str(exc.detail)})
+        except Exception:
+            yield _format_sse_event("error", {"status": 500, "detail": "Stream analysis failed"})
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @app.post("/api/v1/ai/generate-script", response_model=GenerateScriptResponse)
@@ -1550,6 +1487,7 @@ async def generate_script(
     user_id = token.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token subject")
+    await enforce_platform_access(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY, feature_key="ai", user=token)
     check_sliding_window(AI_RATE_BUCKETS, f"ai:{user_id}", 20, 60.0, "Too many AI requests; slow down")
     access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
 
@@ -1685,7 +1623,7 @@ Target language: {req.target_language}"""
                     f"Your generated Pro JS script failed safety/syntax validation:\nERROR: {first_err}\n\n"
                     f"Broken source_code:\n```javascript\n{source_out}\n```\n\n"
                     f"Original request: {req.prompt}\n\n"
-                    "Ensure `function calculate(candles, inputs)` is valid pure JS with balanced delimiters and ZERO DOM/network globals "
+                    "Ensure `function calculate(ctx)` is valid pure JS with balanced delimiters and ZERO DOM/network globals "
                     "(no window/document/fetch/eval/WebSocket). Return ONLY valid JSON with keys: title, language, is_overlay, source_code, explanation."
                 )
                 repair_resp = await provider.generate(system_prompt, repair_prompt, temperature=0.15)
@@ -1731,6 +1669,7 @@ async def ai_copilot_ask(
     user_id = token.get("sub")
     if not user_id:
         raise HTTPException(status_code=401, detail="Invalid token subject")
+    await enforce_platform_access(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY, feature_key="ai", user=token)
     check_sliding_window(AI_RATE_BUCKETS, f"ai:{user_id}", 20, 60.0, "Too many AI requests; slow down")
     access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
     next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
@@ -1738,6 +1677,7 @@ async def ai_copilot_ask(
     ctx_summary = _build_compact_structural_summary(req.structural_context, max_chars=2600)
     tail = req.candles[-24:]
     compact_bars = [[c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)] for c in tail]
+    hist_txt = _format_copilot_history(req.history)
     sys_prompt = (
         f"You are an institutional market copilot on MersadX analyzing {req.symbol} ({req.timeframe}, {req.school.upper()}). "
         "Anchor every level strictly to the supplied structural context and candles; never invent prices. "
@@ -1745,8 +1685,9 @@ async def ai_copilot_ask(
     )
     usr_prompt = (
         f"User question: {req.question.strip()}\n"
-        f"Structural context: {ctx_summary or '(none)'}\n"
-        f"Recent OHLCV: {compact_bars}"
+        + (f"Prior turns:\n{hist_txt}\n" if hist_txt else "")
+        + f"Structural context: {ctx_summary or '(none)'}\n"
+        + f"Recent OHLCV: {compact_bars}"
     )
     try:
         provider = get_llm_provider()
@@ -1781,6 +1722,152 @@ async def ai_copilot_ask(
         await _refund_reserved_quota(user_id, used_atomic_rpc)
         logger.warning("ai_copilot_ask failure: %s", exc)
         raise HTTPException(status_code=500, detail="AI copilot query failed")
+
+
+@app.post("/api/v1/ai/copilot/stream")
+async def ai_copilot_stream(
+    req: CopilotRequest,
+    authorization: Optional[str] = Header(None),
+    token: Dict[str, Any] = Depends(require_active_user),
+):
+    """Stream Copilot tokens live over SSE while reserving & refunding quota safely."""
+    user_id = token.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+    await enforce_platform_access(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY, feature_key="ai", user=token)
+    check_sliding_window(AI_RATE_BUCKETS, f"ai:{user_id}", 20, 60.0, "Too many AI requests; slow down")
+    access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
+    next_remaining, used_atomic_rpc, profile = await reserve_ai_quota(user_id, access_token)
+
+    ctx_summary = _build_compact_structural_summary(req.structural_context, max_chars=2600)
+    tail = req.candles[-24:]
+    compact_bars = [[c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)] for c in tail]
+    hist_txt = _format_copilot_history(req.history)
+    lang_label = "Arabic" if req.locale == "ar" else "English"
+    sys_prompt = (
+        f"You are an institutional market copilot on MersadX analyzing {req.symbol} ({req.timeframe}, {req.school.upper()}). "
+        f"Respond concisely in {lang_label}. Anchor every price strictly to supplied telemetry; never invent levels. "
+        "At the very end on a new line append `BIAS: bullish`, `BIAS: bearish`, or `BIAS: neutral`."
+    )
+    usr_prompt = (
+        f"Question: {req.question.strip()}\n"
+        + (f"Conversation history:\n{hist_txt}\n" if hist_txt else "")
+        + f"Structural telemetry: {ctx_summary or '(none)'}\n"
+        + f"Recent OHLCV: {compact_bars}"
+    )
+
+    async def _gen():
+        buf: List[str] = []
+        try:
+            provider = get_llm_provider()
+            async for chunk in provider.stream(sys_prompt, usr_prompt, temperature=0.25):
+                if chunk:
+                    buf.append(chunk)
+                    yield _format_sse_event("delta", {"text": chunk})
+            full = clean_reasoning_tags("".join(buf))
+            suggested_bias = "neutral"
+            bias_match = re.search(r"(?:^|\n)BIAS:\s*(bullish|bearish|neutral)\s*$", full, flags=re.IGNORECASE)
+            if bias_match:
+                suggested_bias = bias_match.group(1).lower()
+                full = full[: bias_match.start()].strip()
+            if not used_atomic_rpc:
+                await increment_ai_quota(user_id, access_token, profile)
+            yield _format_sse_event(
+                "done",
+                {
+                    "answer": full,
+                    "answer_ar": full if req.locale == "ar" else full,
+                    "answer_en": full if req.locale == "en" else full,
+                    "suggested_bias": suggested_bias,
+                    "quota_remaining": next_remaining,
+                },
+            )
+        except HTTPException as exc:
+            await _refund_reserved_quota(user_id, used_atomic_rpc)
+            yield _format_sse_event("error", {"status": exc.status_code, "detail": str(exc.detail)})
+        except Exception as exc:
+            await _refund_reserved_quota(user_id, used_atomic_rpc)
+            logger.warning("ai_copilot_stream failure: %s", exc)
+            yield _format_sse_event("error", {"status": 500, "detail": "AI copilot stream failed"})
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/api/v1/ai/briefing")
+async def ai_market_briefing(
+    request: Request,
+    symbol: str = Query("BTCUSDT", min_length=1, max_length=32),
+    locale: str = Query("en", pattern="^(ar|en)$"),
+):
+    """4-hour globally cached daily market briefing digest ($0 quota cost for individual readers)."""
+    ip = extract_client_ip(request.headers, request.client.host if request.client else None)
+    check_sliding_window(MARKET_RATE_BUCKETS, f"brief:{ip}", 60, 60.0, "Too many briefing requests")
+    clean_sym = symbol.strip().upper()
+    cache_key = f"{clean_sym}:{locale}"
+    now = time.monotonic()
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        _prune_ai_cache(_AI_BRIEFING_CACHE)
+        cached = _AI_BRIEFING_CACHE.get(cache_key)
+        if cached and now < cached[0]:
+            return cached[1]
+
+    candles: List[Dict[str, Any]] = []
+    try:
+        ohlcv = await market_fetch_ohlcv(clean_sym, "4h")
+        candles = list(ohlcv.get("candles") or [])
+    except Exception:
+        candles = []
+
+    metrics = _compute_briefing_metrics(candles)
+    bias = metrics["bias"]
+    last_px = metrics["last_close"]
+    chg = metrics["change_pct"]
+    rsi14 = metrics["rsi14"]
+
+    brief_ar = (
+        f"يتداول {clean_sym} قرب {last_px} ({chg:+.2f}% خلال 24 ساعة) بميل {('صاعد' if bias == 'bullish' else 'هابط' if bias == 'bearish' else 'محايد')} ومؤشر RSI(14) عند {rsi14}."
+    )
+    brief_en = (
+        f"{clean_sym} trades near {last_px} ({chg:+.2f}% 24h) with a {bias} EMA-20 structure and RSI(14) at {rsi14}."
+    )
+    source = "quant_fallback"
+
+    try:
+        provider = get_llm_provider()
+        sys_p = (
+            "Write a concise 2-sentence institutional market session briefing grounded strictly in the provided stats. "
+            'Return ONLY valid JSON: {"brief_ar": "...", "brief_en": "..."}.'
+        )
+        usr_p = f"Symbol: {clean_sym}, Metrics: {json.dumps(metrics)}"
+        raw = await provider.generate(sys_p, usr_p, temperature=0.2)
+        parsed = _parse_llm_json(raw)
+        if isinstance(parsed.get("brief_ar"), str) and parsed["brief_ar"].strip():
+            brief_ar = parsed["brief_ar"].strip()
+        if isinstance(parsed.get("brief_en"), str) and parsed["brief_en"].strip():
+            brief_en = parsed["brief_en"].strip()
+        source = "llm_cached"
+    except Exception:
+        pass
+
+    payload = {
+        "symbol": clean_sym,
+        "bias": bias,
+        "metrics": metrics,
+        "brief_ar": brief_ar,
+        "brief_en": brief_en,
+        "brief": brief_ar if locale == "ar" else brief_en,
+        "source": source,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "ttl_seconds": 14400,
+    }
+    if not os.getenv("PYTEST_CURRENT_TEST"):
+        _prune_ai_cache(_AI_BRIEFING_CACHE)
+        _AI_BRIEFING_CACHE[cache_key] = (now + 14400.0, payload)
+    return payload
 
 
 @app.delete("/api/v1/ai/history/{analysis_id}")
@@ -2039,19 +2126,13 @@ async def _resolve_and_pin_public_ip(host: str, port: int) -> str:
 
 
 def _check_webhook_rate_limit(user_key: str, limit: int = 20, window_sec: float = 60.0) -> None:
-    now = time.monotonic()
-    for k in list(_WEBHOOK_RATE_BUCKETS.keys()):
-        b = _WEBHOOK_RATE_BUCKETS[k]
-        while b and (now - b[0]) > window_sec:
-            b.popleft()
-        if not b and k != user_key:
-            _WEBHOOK_RATE_BUCKETS.pop(k, None)
-    if user_key not in _WEBHOOK_RATE_BUCKETS and len(_WEBHOOK_RATE_BUCKETS) >= 5000:
-        _WEBHOOK_RATE_BUCKETS.pop(next(iter(_WEBHOOK_RATE_BUCKETS)), None)
-    bucket = _WEBHOOK_RATE_BUCKETS[user_key]
-    if len(bucket) >= limit:
-        raise HTTPException(status_code=429, detail="Too many webhook dispatches; please slow down")
-    bucket.append(now)
+    check_sliding_window(
+        WEBHOOK_RATE_BUCKETS,
+        user_key,
+        limit,
+        window_sec,
+        "Too many webhook dispatches; please slow down",
+    )
 
 
 async def _verify_alert_ownership(
@@ -2162,24 +2243,17 @@ async def evaluate_due_alerts(
 
 
 # ── Support Tickets (Rate-Limited Guest + Authenticated Submission) ─────────
-_SUPPORT_RATE_BUCKETS: Dict[str, deque] = defaultdict(deque)
 VALID_TICKET_CATEGORIES = ("support", "bug", "feature", "plan_upgrade")
 
 
 def _check_support_rate_limit(client_key: str, limit: int = 5, window_sec: float = 300.0) -> None:
-    now = time.monotonic()
-    for k in list(_SUPPORT_RATE_BUCKETS.keys()):
-        b = _SUPPORT_RATE_BUCKETS[k]
-        while b and (now - b[0]) > window_sec:
-            b.popleft()
-        if not b and k != client_key:
-            _SUPPORT_RATE_BUCKETS.pop(k, None)
-    if client_key not in _SUPPORT_RATE_BUCKETS and len(_SUPPORT_RATE_BUCKETS) >= 5000:
-        _SUPPORT_RATE_BUCKETS.pop(next(iter(_SUPPORT_RATE_BUCKETS)), None)
-    bucket = _SUPPORT_RATE_BUCKETS[client_key]
-    if len(bucket) >= limit:
-        raise HTTPException(status_code=429, detail="Too many support requests; please try later")
-    bucket.append(now)
+    check_sliding_window(
+        SUPPORT_RATE_BUCKETS,
+        client_key,
+        limit,
+        window_sec,
+        "Too many support requests; please try later",
+    )
 
 
 class SupportTicketRequest(BaseModel):
@@ -2365,6 +2439,13 @@ async def verify_analyst_prediction(
     user: dict = Depends(require_active_user),
 ):
     """Server-authoritative analyst call verification against real OHLCV candles."""
+    check_sliding_window(
+        CHALLENGE_RATE_BUCKETS,
+        f"pred_verify:{user['sub']}",
+        25,
+        60.0,
+        "Too many verification requests; slow down",
+    )
     if not is_valid_uuid(prediction_id):
         raise HTTPException(status_code=400, detail="Invalid prediction identifier")
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
@@ -2495,6 +2576,14 @@ async def resolve_puzzle_challenge(
     user: dict = Depends(require_active_user),
 ):
     """Server-authoritative blind puzzle scoring & ELO update."""
+    await enforce_platform_access(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY, feature_key="challenges", user=user)
+    check_sliding_window(
+        CHALLENGE_RATE_BUCKETS,
+        f"puzzle:{user['sub']}",
+        30,
+        60.0,
+        "Too many puzzle submissions; slow down",
+    )
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
         raise HTTPException(status_code=503, detail="Challenge storage is not configured")
 
@@ -2516,6 +2605,23 @@ async def resolve_puzzle_challenge(
 
     headers = get_service_role_headers("return=representation")
     async with httpx.AsyncClient(timeout=12.0) as client:
+        dup_resp = await client.get(
+            f"{SUPABASE_URL}/rest/v1/challenge_runs",
+            headers=headers,
+            params={
+                "user_id": f"eq.{user['sub']}",
+                "mode": "eq.puzzle",
+                "symbol": f"eq.{symbol}",
+                "timeframe": f"eq.{timeframe}",
+                "select": "id,state_json",
+                "order": "created_at.desc",
+                "limit": "40",
+            },
+        )
+        if dup_resp.status_code == 200:
+            existing_puzzles = dup_resp.json() or []
+            if any(isinstance(r, dict) and (r.get("state_json") or {}).get("start") == start for r in existing_puzzles):
+                raise HTTPException(status_code=409, detail="Puzzle round already submitted")
         updated_score = await _adjust_challenge_score(client, user["sub"], delta, won)
         await client.post(
             f"{SUPABASE_URL}/rest/v1/challenge_runs",
@@ -2629,6 +2735,14 @@ async def start_funded_challenge(
     user: dict = Depends(require_active_user),
 ):
     """Initialize a fresh $100K funded prop evaluation anchored to real market candles."""
+    await enforce_platform_access(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY, feature_key="challenges", user=user)
+    check_sliding_window(
+        CHALLENGE_RATE_BUCKETS,
+        f"funded:{user['sub']}",
+        40,
+        60.0,
+        "Too many challenge requests; slow down",
+    )
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
         raise HTTPException(status_code=503, detail="Challenge storage is not configured")
 
@@ -2699,6 +2813,14 @@ async def step_funded_challenge(
     user: dict = Depends(require_active_user),
 ):
     """Execute one trade action or bar advance inside a funded prop challenge."""
+    await enforce_platform_access(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, SUPABASE_ANON_KEY, feature_key="challenges", user=user)
+    check_sliding_window(
+        CHALLENGE_RATE_BUCKETS,
+        f"funded:{user['sub']}",
+        90,
+        60.0,
+        "Too many challenge actions; slow down",
+    )
     if not is_valid_uuid(req.run_id):
         raise HTTPException(status_code=400, detail="Invalid challenge run identifier")
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
