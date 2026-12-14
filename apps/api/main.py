@@ -2682,6 +2682,8 @@ def _sanitize_funded_run(row: Dict[str, Any]) -> Dict[str, Any]:
         "pos": state.get("pos"),
         "last_event": state.get("last_event"),
         "visible_bars": visible_bars,
+        "trades": list(state.get("trades") or []),
+        "equity_history": list(state.get("equity_history") or [float(row.get("initial_balance") or 100000.0)]),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
     }
@@ -2851,9 +2853,22 @@ async def step_funded_challenge(
         idx = max(0, min(len(series) - 1, int(state.get("idx") or 40)))
         cash = float(state.get("cash") or 100000.0)
         pos = dict(state["pos"]) if isinstance(state.get("pos"), dict) else None
+        trades = list(state.get("trades") or [])
+        eq_hist = list(state.get("equity_history") or [float(row.get("initial_balance") or 100000.0)])
         last_event: Optional[str] = None
         cur_bar = series[idx]
         cur_px = float(cur_bar["close"])
+
+        def _record_closed_trade(closed_pos: Dict[str, Any], exit_px: float, pnl_val: float, reason: str) -> None:
+            trades.append({
+                "side": closed_pos["side"],
+                "qty": closed_pos["qty"],
+                "entry": round(float(closed_pos["entry"]), 6),
+                "exit": round(float(exit_px), 6),
+                "pnl": round(float(pnl_val), 2),
+                "reason": reason,
+                "bar_idx": idx,
+            })
 
         if req.action in ("buy", "sell"):
             if pos and pos.get("side") != ("long" if req.action == "buy" else "short"):
@@ -2864,6 +2879,7 @@ async def step_funded_challenge(
                     else (float(pos["entry"]) - cur_px) * float(pos["qty"])
                 )
                 cash += pnl
+                _record_closed_trade(pos, cur_px, pnl, "reversed")
                 pos = None
             if not pos and cur_px > 0 and cash > 0:
                 alloc = cash * (req.risk_pct / 100.0)
@@ -2883,14 +2899,18 @@ async def step_funded_challenge(
                     else (float(pos["entry"]) - cur_px) * float(pos["qty"])
                 )
                 cash += pnl
+                _record_closed_trade(pos, cur_px, pnl, "manual")
                 pos = None
                 last_event = "closed_manual"
         elif req.action == "next_bar":
             if idx < len(series) - 1:
                 idx += 1
                 cur_bar = series[idx]
+                prev_cash = cash
                 cash, _, hit_reason = _compute_funded_equity(cash, pos, cur_bar)
-                if hit_reason:
+                if hit_reason and pos:
+                    exit_px = float(pos.get("tp") or cur_bar["close"]) if hit_reason == "hit_tp" else float(pos.get("sl") or cur_bar["close"])
+                    _record_closed_trade(pos, exit_px, cash - prev_cash, hit_reason)
                     pos = None
                     last_event = hit_reason
             else:
@@ -2899,6 +2919,10 @@ async def step_funded_challenge(
         _, equity, _ = _compute_funded_equity(cash, pos, series[idx])
         equity = round(equity, 2)
         cash = round(cash, 2)
+        if not eq_hist or req.action in ("next_bar", "close") or last_event:
+            eq_hist.append(equity)
+            if len(eq_hist) > 120:
+                eq_hist = eq_hist[-120:]
         peak_equity = round(max(float(row.get("peak_equity") or 100000.0), equity), 2)
         dd_from_peak = ((peak_equity - equity) / peak_equity) * 100.0 if peak_equity > 0 else 0.0
         max_dd = round(max(float(row.get("max_drawdown_pct") or 0.0), dd_from_peak), 2)
@@ -2925,6 +2949,8 @@ async def step_funded_challenge(
                 "cash": cash,
                 "pos": pos,
                 "last_event": last_event,
+                "trades": trades[-100:],
+                "equity_history": eq_hist,
                 "series": series,
             },
         }
