@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
@@ -10,6 +12,7 @@ import type { Kline } from "@mersadx/shared";
 import { fetchUnifiedKlines } from "@/lib/market-data";
 import { getSupabaseClient } from "@/lib/supabase";
 import { useToast } from "@/lib/toast";
+import { computeAnalystStats, type AnalystPrediction, type AnalystStats } from "@/lib/ideas-utils";
 import {
   Trophy,
   TrendingUp,
@@ -43,7 +46,17 @@ const FUNDED_ASSETS = [
   { symbol: "NVDA", labelAr: "إنفيديا", labelEn: "NVDA" },
 ];
 
-type ChallengeTab = "arena" | "funded" | "leaderboard";
+type ChallengeTab = "arena" | "funded" | "leaderboard" | "analysts";
+
+type FundedClosedTrade = {
+  side: "long" | "short";
+  qty: number;
+  entry: number;
+  exit: number;
+  pnl: number;
+  reason: string;
+  bar_idx: number;
+};
 
 type FundedRunState = {
   id: string;
@@ -60,6 +73,8 @@ type FundedRunState = {
   pos: { side: "long" | "short"; qty: number; entry: number; sl?: number | null; tp?: number | null } | null;
   last_event?: string | null;
   visible_bars: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }>;
+  trades?: FundedClosedTrade[];
+  equity_history?: number[];
 };
 
 type LeaderboardRow = {
@@ -112,8 +127,22 @@ export default function ChallengesPage() {
   const [fundedSlInput, setFundedSlInput] = React.useState("");
   const [fundedTpInput, setFundedTpInput] = React.useState("");
 
-  // Top Traders Leaderboard
+  // Top Traders Leaderboard & Analyst Leaderboard
   const [leaderboard, setLeaderboard] = React.useState<LeaderboardRow[]>([]);
+  const [analystsBoard, setAnalystsBoard] = React.useState<AnalystStats[]>([]);
+
+  const loadAnalystLeaderboard = React.useCallback(async () => {
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    const { data } = await sb
+      .from("analyst_predictions")
+      .select("id,user_id,author_name,symbol,timeframe,direction,entry_price,stop_price,target_price,status,pnl_pct,notes,created_at")
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if (Array.isArray(data)) {
+      setAnalystsBoard(computeAnalystStats(data as AnalystPrediction[]));
+    }
+  }, []);
 
   const getToken = React.useCallback(async () => {
     const sb = getSupabaseClient();
@@ -541,6 +570,21 @@ export default function ChallengesPage() {
           >
             <Award className="w-4 h-4" />
             <span>{tx("قائمة المتصدرين (ELO)", "Top Traders Leaderboard")}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("analysts");
+              void loadAnalystLeaderboard();
+            }}
+            className={`flex items-center gap-1.5 px-4 py-2 rounded-lg border text-xs font-semibold transition-colors ${
+              activeTab === "analysts"
+                ? "bg-accent text-white border-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+          >
+            <TrendingUp className="w-4 h-4" />
+            <span>{tx("تصنيف المحللين", "Analyst Rankings")}</span>
           </button>
         </div>
 
@@ -986,6 +1030,69 @@ export default function ChallengesPage() {
                 <span dir="ltr">{fundedRun ? fundedRun.idx + 1 : 0} / {fundedRun?.bars_total ?? 0}</span>
               </span>
             </div>
+
+            {((fundedRun?.equity_history && fundedRun.equity_history.length >= 2) ||
+              (fundedRun?.trades && fundedRun.trades.length > 0)) && (
+              <div className="grid md:grid-cols-2 gap-4 pt-2 border-t border-border/60">
+                <div className="rounded-xl border border-border bg-surface p-3 space-y-2">
+                  <div className="text-xs font-semibold text-muted">
+                    {tx("منحنى رصيد الحساب الممول", "Funded Equity Curve")}
+                  </div>
+                  {fundedRun?.equity_history && fundedRun.equity_history.length >= 2 ? (() => {
+                    const eqs = fundedRun.equity_history;
+                    const mn = Math.min(96000, ...eqs);
+                    const mx = Math.max(108000, ...eqs);
+                    const sp = Math.max(1, mx - mn);
+                    const pts = eqs
+                      .map((v, i) => `${((i / (eqs.length - 1)) * 380 + 10).toFixed(1)},${(88 - ((v - mn) / sp) * 76).toFixed(1)}`)
+                      .join(" ");
+                    const baseY = (88 - ((100000 - mn) / sp) * 76).toFixed(1);
+                    return (
+                      <svg viewBox="0 0 400 96" className="w-full h-24" role="img" aria-label="Funded Equity Curve">
+                        <line x1="10" x2="390" y1={baseY} y2={baseY} stroke="currentColor" strokeOpacity="0.2" strokeDasharray="3 3" />
+                        <polyline fill="none" stroke={fundedEquity >= 100000 ? "#089981" : "#f23645"} strokeWidth="2" points={pts} />
+                      </svg>
+                    );
+                  })() : (
+                    <div className="text-xs text-muted py-6 text-center">{tx("تقدم بالشموع لعرض المنحنى.", "Step bars to plot curve.")}</div>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-border bg-surface p-3 space-y-2 max-h-48 overflow-y-auto">
+                  <div className="text-xs font-semibold text-muted">
+                    {tx("سجل الصفقات المغلقة", "Closed Trades Log")}
+                  </div>
+                  {fundedRun?.trades && fundedRun.trades.length > 0 ? (
+                    <table className="w-full text-xs font-mono">
+                      <thead className="text-muted border-b border-border/50">
+                        <tr>
+                          <th className="py-1 text-start">{tx("الاتجاه", "Side")}</th>
+                          <th className="py-1 text-end">{tx("دخول", "Entry")}</th>
+                          <th className="py-1 text-end">{tx("خروج", "Exit")}</th>
+                          <th className="py-1 text-end">PnL</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...fundedRun.trades].reverse().map((tr, i) => (
+                          <tr key={`${tr.bar_idx}-${i}`} className="border-b border-border/30">
+                            <td className={`py-1 font-semibold ${tr.side === "long" ? "text-up" : "text-down"}`}>
+                              {tr.side.toUpperCase()}
+                            </td>
+                            <td dir="ltr" className="py-1 text-end">{tr.entry}</td>
+                            <td dir="ltr" className="py-1 text-end">{tr.exit}</td>
+                            <td dir="ltr" className={`py-1 text-end font-semibold ${tr.pnl >= 0 ? "text-up" : "text-down"}`}>
+                              {tr.pnl >= 0 ? `+$${tr.pnl.toFixed(0)}` : `-$${Math.abs(tr.pnl).toFixed(0)}`}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="text-xs text-muted py-6 text-center">{tx("لا توجد صفقات مغلقة بعد.", "No closed trades yet.")}</div>
+                  )}
+                </div>
+              </div>
+            )}
           </section>
         )}
 
@@ -1045,7 +1152,82 @@ export default function ChallengesPage() {
             </div>
           </section>
         )}
+
+        {activeTab === "analysts" && (
+          <section className="rounded-2xl liquid-card p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold text-text flex items-center gap-2">
+                  <TrendingUp className="w-5 h-5 text-up" />
+                  <span>{tx("تصنيف المحللين الموثقين", "Verified Analysts Leaderboard")}</span>
+                </h2>
+                <p className="text-xs text-muted">
+                  {tx(
+                    "ترتيب المحللين بناءً على التوصيات الموثقة بالخادم ونسبة الفوز ومتوسط العائد R.",
+                    "Ranked by server-verified trade calls, win rate, and average R-multiple."
+                  )}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/ideas"
+                  className="px-3 py-1.5 rounded bg-accent text-white text-xs font-semibold hover:bg-accent-hover"
+                >
+                  {tx("أفكار التداول", "Trade Ideas Feed")}
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => void loadAnalystLeaderboard()}
+                  className="px-3 py-1.5 rounded border border-border bg-surface text-xs text-muted hover:text-text flex items-center gap-1"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{tx("تحديث", "Refresh")}</span>
+                </button>
+              </div>
+            </div>
+            <div className="rounded-xl border border-border bg-surface overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-surface-2 border-b border-border text-muted">
+                  <tr>
+                    <th className="p-3 text-start">#</th>
+                    <th className="p-3 text-start">{tx("المحلل", "Analyst")}</th>
+                    <th className="p-3 text-end">ELO</th>
+                    <th className="p-3 text-end">{tx("نسبة الفوز", "Win Rate")}</th>
+                    <th className="p-3 text-end">{tx("متوسط R", "Avg R")}</th>
+                    <th className="p-3 text-end">{tx("محقق / الكل", "Resolved / Total")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50 font-mono">
+                  {analystsBoard.map((a, idx) => (
+                    <tr key={a.key} className="hover:bg-surface-2/40">
+                      <td className="p-3 font-bold text-amber-400">#{idx + 1}</td>
+                      <td className="p-3 font-sans font-medium text-text">
+                        <Link href={`/developers/${encodeURIComponent(a.key)}`} className="hover:text-accent hover:underline">
+                          {a.authorName}
+                        </Link>
+                      </td>
+                      <td dir="ltr" className="p-3 text-end font-bold text-accent">{a.eloScore}</td>
+                      <td dir="ltr" className="p-3 text-end">{a.winRatePct}%</td>
+                      <td dir="ltr" className={`p-3 text-end font-bold ${a.avgR >= 0 ? "text-up" : "text-down"}`}>
+                        {a.avgR >= 0 ? `+${a.avgR}R` : `${a.avgR}R`}
+                      </td>
+                      <td dir="ltr" className="p-3 text-end text-muted">{a.resolvedCalls} / {a.totalCalls}</td>
+                    </tr>
+                  ))}
+                  {analystsBoard.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-muted font-sans">
+                        {tx("لا توجد توصيات مصنفة بعد — تصفح أفكار التداول.", "No analyst stats recorded yet — publish calls on Trade Ideas.")}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
       </main>
+      <MarketingFooter />
       <MobileNav />
     </div>
   );

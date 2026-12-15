@@ -3,6 +3,7 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useChartStore, TIMEZONE_OPTIONS, type AlertCondition, type AISchool, type ChartSnapshot, type TimeZoneOption } from "@/lib/store";
 import { getSupabaseClient } from "@/lib/supabase";
@@ -11,15 +12,28 @@ import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
 import type { TickerView } from "@mersadx/shared";
-import { IndicatorsModal } from "@/components/indicators/IndicatorsModal";
-import { AlertsModal } from "@/components/indicators/AlertsModal";
+const IndicatorsModal = dynamic(
+  () => import("@/components/indicators/IndicatorsModal").then((m) => m.IndicatorsModal),
+  { ssr: false }
+);
+const AlertsModal = dynamic(
+  () => import("@/components/indicators/AlertsModal").then((m) => m.AlertsModal),
+  { ssr: false }
+);
 import { DrawingRail } from "@/components/chart/DrawingRail";
 import { OrderBookTape } from "@/components/chart/OrderBookTape";
-import { ScriptEditor } from "@/components/scripting/ScriptEditor";
-import { ShortcutsModal } from "@/components/chart/ShortcutsModal";
+const ScriptEditor = dynamic(
+  () => import("@/components/scripting/ScriptEditor").then((m) => m.ScriptEditor),
+  { ssr: false }
+);
+const ShortcutsModal = dynamic(
+  () => import("@/components/chart/ShortcutsModal").then((m) => m.ShortcutsModal),
+  { ssr: false }
+);
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { useToast } from "@/lib/toast";
+import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
 import { computePortfolioSummary, formatPortfolioCsv, resolvePortfolioQuote } from "@/lib/portfolio-utils";
 import {
   fetchMarketQuotes,
@@ -273,6 +287,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [similarOpen, setSimilarOpen] = React.useState(false);
   const [similarMatches, setSimilarMatches] = React.useState<SimilarMomentMatch[]>([]);
   const [liveRoomId, setLiveRoomId] = React.useState<string | null>(null);
+  const [liveRoomTitle, setLiveRoomTitle] = React.useState<string>("");
+  const [liveChatMessages, setLiveChatMessages] = React.useState<LiveChatMessage[]>([]);
   const liveChannelRef = React.useRef<any>(null);
   const router = useRouter();
 
@@ -286,24 +302,40 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   React.useEffect(() => {
     if (!liveRoomId || !liveChannelRef.current) return;
-    try {
-      void liveChannelRef.current.send({
-        type: "broadcast",
-        event: "state",
-        payload: {
-          symbol,
-          timeframe,
-          chartType,
-          activeIndicators,
-          drawings: drawings.slice(0, 80),
-          room: liveRoomId,
-          updatedAt: Date.now(),
-        },
-      });
-    } catch {
-      // ignore offline
-    }
-  }, [liveRoomId, symbol, timeframe, chartType, activeIndicators, drawings]);
+    const sendState = () => {
+      try {
+        void liveChannelRef.current?.send({
+          type: "broadcast",
+          event: "state",
+          payload: {
+            symbol,
+            timeframe,
+            chartType,
+            activeIndicators,
+            drawings: drawings.slice(0, 80),
+            title: liveRoomTitle || `${symbol} · ${timeframe}`,
+            room: liveRoomId,
+            updatedAt: Date.now(),
+          },
+        });
+      } catch {
+        // ignore offline
+      }
+    };
+    sendState();
+    const hb = setInterval(() => {
+      sendState();
+      const sb = getSupabaseClient();
+      if (sb && profile) {
+        void sb
+          .from("live_rooms")
+          .update({ symbol, timeframe, updated_at: new Date().toISOString() })
+          .eq("id", liveRoomId)
+          .eq("host_id", profile.id);
+      }
+    }, 10_000);
+    return () => clearInterval(hb);
+  }, [liveRoomId, liveRoomTitle, symbol, timeframe, chartType, activeIndicators, drawings, profile]);
 
   React.useEffect(() => {
     return () => {
@@ -314,6 +346,32 @@ export const TopBar: React.FC<TopBarProps> = ({
       }
     };
   }, []);
+
+  const sendLiveChatMessage = (text: string) => {
+    if (!liveRoomId || !liveChannelRef.current) return;
+    const msg: LiveChatMessage = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      author: profile?.display_name || profile?.username || "Host",
+      text,
+      at: Date.now(),
+      isHost: true,
+    };
+    setLiveChatMessages((prev) => [...prev.slice(-49), msg]);
+    void liveChannelRef.current.send({ type: "broadcast", event: "chat", payload: msg });
+  };
+
+  const updateLiveRoomTitle = (nextTitle: string) => {
+    setLiveRoomTitle(nextTitle);
+    if (!liveRoomId) return;
+    const sb = getSupabaseClient();
+    if (sb && profile) {
+      void sb
+        .from("live_rooms")
+        .update({ title: nextTitle, updated_at: new Date().toISOString() })
+        .eq("id", liveRoomId)
+        .eq("host_id", profile.id);
+    }
+  };
 
   const handleToggleBroadcast = () => {
     const sb = getSupabaseClient();
@@ -330,10 +388,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           .eq("host_id", profile.id);
       }
       setLiveRoomId(null);
+      setLiveChatMessages([]);
       return;
     }
     const id = Math.random().toString(36).slice(2, 8).toUpperCase();
+    const initialTitle = `${symbol} · ${timeframe}`;
     setLiveRoomId(id);
+    setLiveRoomTitle(initialTitle);
+    setLiveChatMessages([]);
     try {
       const url = `${window.location.origin}/chart?symbol=${encodeURIComponent(symbol)}&interval=${timeframe}&live=${id}`;
       void navigator.clipboard?.writeText(url);
@@ -343,7 +405,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             id,
             host_id: profile.id,
             host_name: profile.display_name || profile.username || "Analyst",
-            title: `${symbol} · ${timeframe}`,
+            title: initialTitle,
             symbol,
             timeframe,
             is_active: true,
@@ -365,6 +427,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               chartType,
               activeIndicators,
               drawings: drawings.slice(0, 80),
+              title: initialTitle,
               room: id,
               updatedAt: Date.now(),
             },
@@ -372,6 +435,13 @@ export const TopBar: React.FC<TopBarProps> = ({
         };
         ch.on("broadcast", { event: "sync-request" }, () => {
           sendCurrentSnapshot();
+        });
+        ch.on("broadcast", { event: "chat" }, ({ payload }: any) => {
+          if (payload?.text && payload?.id) {
+            setLiveChatMessages((prev) =>
+              prev.some((m) => m.id === payload.id) ? prev : [...prev.slice(-49), payload as LiveChatMessage]
+            );
+          }
         });
         ch.on("presence", { event: "sync" }, () => {
           if (!sb || !profile) return;
@@ -506,6 +576,19 @@ export const TopBar: React.FC<TopBarProps> = ({
         onAddToChart={(payload) => addCustomScriptToChart(payload)}
       />
       <ShortcutsModal />
+      {liveRoomId && (
+        <div className="fixed top-14 left-1/2 -translate-x-1/2 z-40 pointer-events-none">
+          <LiveRoomPanel
+            roomId={liveRoomId}
+            isHost
+            roomTitle={liveRoomTitle}
+            onTitleChange={updateLiveRoomTitle}
+            messages={liveChatMessages}
+            onSendMessage={sendLiveChatMessage}
+            onCloseOrStop={handleToggleBroadcast}
+          />
+        </div>
+      )}
 
       <div className="relative h-12 border-b border-border liquid-glass flex items-center shrink-0 no-select z-30">
         {hasOverflow && (

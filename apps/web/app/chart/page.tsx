@@ -17,6 +17,7 @@ import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar, ScaleC
 import { SnapshotModal } from "@/components/chart/SnapshotModal";
 import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
 import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
+import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
 import { PaperTradingPanel } from "@/components/chart/PaperTradingPanel";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
@@ -136,6 +137,7 @@ export default function ChartPage() {
     setPaperTerminalOpen,
     addCustomScriptToChart,
     chartActionsRef,
+    profile,
   } = useChartStore();
   const { locale, dir, tx } = useLocale();
   const { add } = useToast();
@@ -160,6 +162,12 @@ export default function ChartPage() {
   const [paneSymbolDraft, setPaneSymbolDraft] = React.useState("");
   const [paperOpen, setPaperOpen] = React.useState(false);
   const [liveViewerRoom, setLiveViewerRoom] = React.useState<string | null>(null);
+  const [liveLatencyMs, setLiveLatencyMs] = React.useState<number | null>(null);
+  const [liveHostTitle, setLiveHostTitle] = React.useState<string | undefined>(undefined);
+  const liveLastPingRef = React.useRef<number>(0);
+  const [liveStale, setLiveStale] = React.useState(false);
+  const [liveViewerMessages, setLiveViewerMessages] = React.useState<LiveChatMessage[]>([]);
+  const liveViewerChRef = React.useRef<any>(null);
   const [aiCandles, setAICandles] = React.useState<SimpleBar[]>([]);
   const [snapshotOpen, setSnapshotOpen] = React.useState(false);
   const [snapshotRawUrl, setSnapshotRawUrl] = React.useState<string | null>(null);
@@ -263,7 +271,18 @@ export default function ChartPage() {
     const sb = getSupabaseClient();
     if (!sb) return;
     const ch = sb.channel(`mersadx-live-${liveViewerRoom}`);
+    liveViewerChRef.current = ch;
+    setLiveViewerMessages([]);
+    liveLastPingRef.current = Date.now();
+    setLiveStale(false);
     ch.on("broadcast", { event: "state" }, ({ payload }: any) => {
+      const now = Date.now();
+      liveLastPingRef.current = now;
+      setLiveStale(false);
+      if (typeof payload?.updatedAt === "number") {
+        setLiveLatencyMs(Math.max(1, Math.min(9999, now - payload.updatedAt)));
+      }
+      if (typeof payload?.title === "string") setLiveHostTitle(payload.title);
       if (payload?.symbol) setSymbol(String(payload.symbol));
       if (payload?.timeframe) setTimeframe(payload.timeframe as Timeframe);
       if (payload?.chartType) setChartType(payload.chartType);
@@ -274,13 +293,28 @@ export default function ChartPage() {
         });
       }
     });
+    ch.on("broadcast", { event: "chat" }, ({ payload }: any) => {
+      if (payload?.text && payload?.id) {
+        setLiveViewerMessages((prev) =>
+          prev.some((m) => m.id === payload.id) ? prev : [...prev.slice(-49), payload as LiveChatMessage]
+        );
+      }
+    });
     ch.subscribe((st) => {
       if (st === "SUBSCRIBED") {
         void ch.track({ viewer: true, joinedAt: Date.now() });
         void ch.send({ type: "broadcast", event: "sync-request", payload: { room: liveViewerRoom } });
       }
     });
+    const staleTimer = setInterval(() => {
+      const elapsed = Date.now() - liveLastPingRef.current;
+      if (liveLastPingRef.current > 0 && elapsed > 25_000) {
+        setLiveStale(true);
+      }
+    }, 5_000);
     return () => {
+      clearInterval(staleTimer);
+      liveViewerChRef.current = null;
       void sb.removeChannel(ch);
     };
   }, [liveViewerRoom, setSymbol, setTimeframe, setChartType, applyLiveChartSnapshot]);
@@ -1141,18 +1175,26 @@ export default function ChartPage() {
 
           <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[calc(100%-1rem)]">
             {liveViewerRoom && (
-              <div className="pointer-events-auto flex items-center gap-2 px-3 py-1 rounded-lg border border-up/50 bg-up/15 text-up text-xs shadow-lg font-mono">
-                <span className="w-2 h-2 rounded-full bg-up animate-pulse" />
-                <span>{tx(`بث مباشر #${liveViewerRoom}`, `LIVE VIEW #${liveViewerRoom}`)}</span>
-                <button
-                  type="button"
-                  onClick={() => setLiveViewerRoom(null)}
-                  className="text-muted hover:text-text"
-                  title={tx("مغادرة البث", "Leave stream")}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <LiveRoomPanel
+                roomId={liveViewerRoom}
+                isHost={false}
+                roomTitle={liveHostTitle}
+                latencyMs={liveLatencyMs}
+                isStale={liveStale}
+                messages={liveViewerMessages}
+                onSendMessage={(text) => {
+                  const msg: LiveChatMessage = {
+                    id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                    author: profile?.display_name || profile?.username || tx("مشاهد", "Viewer"),
+                    text,
+                    at: Date.now(),
+                    isHost: false,
+                  };
+                  setLiveViewerMessages((prev) => [...prev.slice(-49), msg]);
+                  void liveViewerChRef.current?.send({ type: "broadcast", event: "chat", payload: msg });
+                }}
+                onCloseOrStop={() => setLiveViewerRoom(null)}
+              />
             )}
             {aiAnalysisLoading && (
               <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">

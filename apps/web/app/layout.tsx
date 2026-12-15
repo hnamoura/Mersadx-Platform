@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans_Arabic, Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { QueryProviders } from "@/lib/providers";
@@ -18,10 +18,51 @@ const arabicFont = IBM_Plex_Sans_Arabic({
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono" });
 
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://mersadx.app").replace(/\/$/, "");
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  themeColor: [
+    { media: "(prefers-color-scheme: dark)", color: "#0a0a0b" },
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+  ],
+};
+
 export const metadata: Metadata = {
-  title: "MersadX — Crypto & Markets Charting Workbench",
+  metadataBase: new URL(SITE_URL),
+  title: {
+    default: "MersadX — Multi-Asset Charting & Quant Workbench",
+    template: "%s | MersadX",
+  },
   description:
-    "Bilingual Arabic-first crypto and multi-market charting, screener, heatmap, AI analysis, and dual-mode scripting.",
+    "Bilingual Arabic-first crypto, equities, forex & commodities charting workbench with AI Copilot, technical gauges, dual-mode MersadScript, and 24/7 cloud alerts.",
+  manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/icon-192.png",
+    apple: "/icon-192.png",
+  },
+  appleWebApp: {
+    capable: true,
+    title: "MersadX",
+    statusBarStyle: "black-translucent",
+  },
+  openGraph: {
+    type: "website",
+    siteName: "MersadX",
+    title: "MersadX — Multi-Asset Charting & Quant Workbench",
+    description:
+      "Bilingual Arabic-first charting, multi-timeframe technical screener, AI analysis, and backtesting workbench.",
+    url: SITE_URL,
+    images: [{ url: "/icon-512.png", width: 512, height: 512, alt: "MersadX" }],
+  },
+  twitter: {
+    card: "summary",
+    title: "MersadX — Multi-Asset Charting & Quant Workbench",
+    description:
+      "Arabic-first live charts, multi-timeframe indicators, portfolio analytics, and 24/7 cloud alerts.",
+    images: ["/icon-512.png"],
+  },
 };
 
 const THEME_LOCALE_INIT_SCRIPT = `

@@ -3,14 +3,21 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 import { Copy, Check, Code2, ArrowUpRight, Search, Terminal, Sparkles } from "lucide-react";
 import { extractScriptCredit } from "@/lib/scripting/inputs";
 
 const CATEGORY_LABELS: Record<string, { ar: string; en: string }> = {
-  Trend: { ar: "الاتجاه", en: "Trend" },
+  Averages: { ar: "المتوسطات", en: "Averages" },
+  "Bands & Channels": { ar: "النطاقات والقنوات", en: "Bands & Channels" },
+  "Classic Studies": { ar: "الدراسات الكلاسيكية", en: "Classic Studies" },
+  "Trend & Structure": { ar: "الاتجاه والهيكل", en: "Trend & Structure" },
   Momentum: { ar: "الزخم", en: "Momentum" },
+  Volatility: { ar: "التذبذب", en: "Volatility" },
+  Volume: { ar: "أحجام التداول", en: "Volume" },
+  Trend: { ar: "الاتجاه", en: "Trend" },
   "Multi-Asset": { ar: "متعدد الأصول", en: "Multi-Asset" },
   Astronomy: { ar: "الفلك الزمني", en: "Astronomy" },
   Strategy: { ar: "استراتيجيات", en: "Strategy" },
@@ -491,6 +498,7 @@ export default function LibraryPage() {
           </div>
         )}
       </main>
+      <MarketingFooter />
       <MobileNav />
     </div>
   );

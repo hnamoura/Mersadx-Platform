@@ -1,7 +1,7 @@
 {
-  "name": "MersadX",
+  "name": "MersadX — Charting & Quant Terminal",
   "short_name": "MersadX",
-  "description": "Arabic-first crypto charting workbench on Binance Vision.",
+  "description": "Arabic-first multi-asset charting, AI Copilot, screener, portfolio analytics, and 24/7 cloud alerts.",
   "start_url": "/chart",
   "display": "standalone",
   "orientation": "any",
@@ -16,7 +16,34 @@
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Chart Terminal",
+      "short_name": "Chart",
+      "url": "/chart",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Markets Overview",
+      "short_name": "Markets",
+      "url": "/markets",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Portfolio Pro",
+      "short_name": "Portfolio",
+      "url": "/portfolio",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Trade Ideas",
+      "short_name": "Ideas",
+      "url": "/ideas",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192" }]
     }
   ]
 }

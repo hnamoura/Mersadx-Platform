@@ -5,7 +5,7 @@ const cspReportOnly = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data: https:",
-  "connect-src 'self' https://data-api.binance.vision wss://data-stream.binance.vision https://*.supabase.co wss://*.supabase.co https://mersadx-api.onrender.com http://localhost:8000",
+  "connect-src 'self' https://data-api.binance.vision wss://data-stream.binance.vision https://fapi.binance.com wss://fstream.binance.com https://*.supabase.co wss://*.supabase.co https://mersadx-api.onrender.com http://localhost:8000",
   "worker-src 'self' blob:",
   "frame-ancestors 'none'",
 ].join("; ");

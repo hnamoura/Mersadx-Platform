@@ -36,13 +36,21 @@ export default function LiveBroadcastPage() {
     }
     setLoadingRooms(true);
     try {
+      const cutoffIso = new Date(Date.now() - 5 * 60_000).toISOString();
       const { data } = await sb
         .from("live_rooms")
         .select("id,host_name,title,symbol,timeframe,viewer_count,updated_at")
         .eq("is_active", true)
+        .gte("updated_at", cutoffIso)
         .order("updated_at", { ascending: false })
         .limit(24);
-      if (Array.isArray(data)) setRooms(data as LiveRoomItem[]);
+      if (Array.isArray(data)) {
+        const fresh = (data as LiveRoomItem[]).filter((rm) => {
+          const ts = Date.parse(rm.updated_at);
+          return !Number.isFinite(ts) || Date.now() - ts <= 5 * 60_000;
+        });
+        setRooms(fresh);
+      }
     } catch {
       // ignore if unauthenticated or offline
     } finally {
@@ -175,7 +183,14 @@ export default function LiveBroadcastPage() {
                       <AssetIcon symbol={rm.symbol} size={18} />
                       <span dir="ltr" className="font-mono text-xs">{rm.symbol} · {rm.timeframe}</span>
                     </div>
-                    <div className="text-xs text-muted">{tx("المحلل:", "Host:")} {rm.host_name}</div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-muted">
+                      <span>{tx("المحلل:", "Host:")} {rm.host_name}</span>
+                      {rm.updated_at && (
+                        <span dir="ltr" className="font-mono text-up">
+                          {Math.max(0, Math.round((Date.now() - Date.parse(rm.updated_at)) / 1000))}s
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <Link
                     href={`/chart?live=${encodeURIComponent(rm.id)}`}

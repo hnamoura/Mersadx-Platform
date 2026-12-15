@@ -1,7 +1,19 @@
-const CACHE_NAME = "mersadx-v2";
+const CACHE_NAME = "mersadx-v3";
+const OFFLINE_URL = "/offline";
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(
+    caches
+      .open(CACHE_NAME)
+      .then((cache) => cache.add(OFFLINE_URL).catch(() => undefined))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    void self.skipWaiting();
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -28,7 +40,7 @@ self.addEventListener("fetch", (event) => {
           void caches.open(CACHE_NAME).then((c) => c.put(req, clone));
           return res;
         })
-        .catch(() => caches.match(req))
+        .catch(async () => (await caches.match(req)) || (await caches.match(OFFLINE_URL)))
     );
     return;
   }

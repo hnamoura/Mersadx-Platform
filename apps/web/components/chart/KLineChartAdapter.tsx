@@ -2092,6 +2092,17 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     };
   }, [isPrimary, symbol, interval, theme, chartReadyTick, scriptEvalTick, replayMode, replayVisibleCount, replayCutoffTs, customScripts, updateCustomScriptResult, addToast, tx]);
 
+  const paperForwardRef = React.useRef({
+    liveLastPrice,
+    balance: paperAccount.balance,
+    placePaperOrder,
+  });
+  paperForwardRef.current = {
+    liveLastPrice,
+    balance: paperAccount.balance,
+    placePaperOrder,
+  };
+
   // Sync Custom Scripts onto the chart (only on matching primary symbol pane)
   React.useEffect(() => {
     const chart = chartRef.current;
@@ -2234,10 +2245,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               const fwdKey = `fwd:${s.id}:${symbol}:${lastTr.entryTime}:${lastTr.side}`;
               if (!notifiedScriptAlertsRef.current.has(fwdKey)) {
                 notifiedScriptAlertsRef.current.add(fwdKey);
-                const px = liveLastPrice ?? lastTr.entryPrice;
-                const riskAmt = Math.max(10, paperAccount.balance * 0.01);
+                const fwd = paperForwardRef.current;
+                const px = fwd.liveLastPrice ?? lastTr.entryPrice;
+                const riskAmt = Math.max(10, fwd.balance * 0.01);
                 const qty = Number((riskAmt / Math.max(1e-8, px * 0.01)).toFixed(px > 100 ? 4 : 2));
-                placePaperOrder({
+                fwd.placePaperOrder({
                   symbol,
                   side: lastTr.side,
                   orderType: "market",

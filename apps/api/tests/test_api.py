@@ -3547,6 +3547,285 @@ async def test_macro_calendar_arabic_glossary(monkeypatch):
     assert events[0]["impact"] == "high"
 
 
+def test_migration_11_v17_hardening_sql_structure():
+    from pathlib import Path
+
+    sql_path = Path(__file__).resolve().parents[3] / "infra" / "supabase" / "migrations" / "20261214000011_v17_hardening.sql"
+    assert sql_path.exists()
+    sql = sql_path.read_text(encoding="utf-8")
+    for required in [
+        "'elliott'",
+        "'confluence'",
+        "next_retry_at",
+        "payload_json",
+        "bought_at",
+        "sell_price",
+        "list_crowd_sentiment_today",
+        "idx_alert_logs_retry_queue",
+    ]:
+        assert required in sql
+
+
+def test_script_runner_v17_na_pluseq_draw_and_arabic_close():
+    from script_runner import execute_mersadscript
+
+    bars = [
+        {"timestamp": 1733000000000 + i * 3600_000, "open": 100.0 + i, "high": 103.0 + i, "low": 99.0 + i, "close": 101.0 + i, "volume": 500.0 + i * 10}
+        for i in range(25)
+    ]
+    src = """
+indicator "v17 Syntax Parity" overlay
+let sumClose = 0
+sumClose += اغلاق
+let s = sma(close, 10)
+let missing = na(s) ? 1 : 0
+draw missing name "NAFlag" color amber
+"""
+    res = execute_mersadscript(src, bars, {})
+    vals = res["series"][0]["values"]
+    assert len(vals) == 25
+    assert vals[0] == 1.0
+    assert vals[-1] == 0.0
+
+
+@pytest.mark.asyncio
+async def test_llm_multi_provider_failover_and_v17_ai_routes(monkeypatch):
+    import llm
+    import main
+    from starlette.requests import Request
+
+    class _BadProv(llm.LLMProvider):
+        name = "bad_primary"
+
+        async def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
+            raise HTTPException(status_code=429, detail="rate_limited")
+
+    class _GoodProv(llm.LLMProvider):
+        name = "good_backup"
+
+        async def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.3) -> str:
+            return "<think>reasoning</think>Actionable setup.\nBIAS: bullish"
+
+    router = llm.FallbackRouterProvider([_BadProv(), _GoodProv()], cooldown_sec=30.0)
+    out = await router.generate("sys", "usr")
+    assert "Actionable setup" in out
+    assert router._failures["bad_primary"] == 1
+    out2 = await router.generate("sys", "usr")
+    assert "Actionable setup" in out2
+    assert router._is_in_cooldown("bad_primary")
+
+    async def _fake_stream_gen(sys_p, usr_p, temperature=0.25):
+        yield "First chunk. "
+        yield "Second chunk.\nBIAS: bullish"
+
+    class _FakeRouter:
+        async def generate(self, sys_p, usr_p, temperature=0.2):
+            return '{"brief_ar":"ملخص الجلسة","brief_en":"Strong uptrend briefing."}'
+
+        async def stream(self, sys_p, usr_p, temperature=0.25):
+            async for ch in _fake_stream_gen(sys_p, usr_p, temperature):
+                yield ch
+
+    monkeypatch.setattr(main, "llm_provider", _FakeRouter(), raising=False)
+    monkeypatch.setattr(main, "get_llm_provider", lambda: _FakeRouter())
+    monkeypatch.setattr(main, "enforce_platform_access", AsyncMock(return_value=None))
+    monkeypatch.setattr(main, "reserve_ai_quota", AsyncMock(return_value=(19, True, {"tier": "pro"})))
+    app.dependency_overrides[main.require_active_user] = lambda: {"sub": "user-v17", "role": "authenticated"}
+
+    candles_payload = [
+        {"timestamp": 1733000000000 + i * 3600_000, "open": 100.0 + i, "high": 102.0 + i, "low": 99.0 + i, "close": 101.0 + i, "volume": 1000.0}
+        for i in range(30)
+    ]
+
+    try:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            sse_res = await client.post(
+                "/api/v1/ai/copilot/stream",
+                headers={"Authorization": "Bearer fake-token"},
+                json={"symbol": "BTCUSDT", "timeframe": "1h", "school": "smc", "question": "Trend?", "candles": candles_payload},
+            )
+            assert sse_res.status_code == 200
+            assert "First chunk." in sse_res.text
+            assert "event: done" in sse_res.text
+
+            monkeypatch.setattr(main, "market_fetch_ohlcv", AsyncMock(return_value={"candles": candles_payload}))
+            brief_res = await client.get("/api/v1/ai/briefing?symbol=BTCUSDT&locale=en")
+            assert brief_res.status_code == 200
+            bjson = brief_res.json()
+            assert bjson["symbol"] == "BTCUSDT"
+            assert bjson["source"] == "llm_cached"
+            assert "Strong uptrend" in bjson["brief_en"]
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_market_v17_endpoints_and_kucoin_bitget_routing(monkeypatch):
+    import crypto_providers
+    import market
+
+    assert crypto_providers.EXCHANGE_PREFIXES["KUCOIN"] == "KUCOIN"
+    assert crypto_providers.EXCHANGE_PREFIXES["BITGET"] == "BITGET"
+
+    monkeypatch.setattr(market, "_cache_get", lambda k: None)
+    monkeypatch.setattr(market, "_cache_set", lambda *a, **kw: None)
+
+    class _MockResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _MockClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url, params=None, headers=None):
+            if "alternative.me/fng" in url:
+                return _MockResp(200, {"data": [{"value": "72", "value_classification": "Greed", "timestamp": "1733000000"}]})
+            if "premiumIndex" in url:
+                return _MockResp(200, [{"symbol": "BTCUSDT", "markPrice": "95000", "lastFundingRate": "0.0001", "nextFundingTime": 1733011200000}])
+            if "openInterest" in url:
+                return _MockResp(200, {"openInterest": "82000"})
+            if "globalLongShortAccountRatio" in url:
+                return _MockResp(200, [{"longShortRatio": "1.35"}])
+            if "coingecko.com/api/v3/coins/markets" in url:
+                return _MockResp(200, [
+                    {
+                        "id": "bitcoin",
+                        "symbol": "btc",
+                        "name": "Bitcoin",
+                        "current_price": 95000.0,
+                        "market_cap": 1_850_000_000_000,
+                        "total_volume": 45_000_000_000,
+                        "price_change_percentage_1h_in_currency": 0.4,
+                        "price_change_percentage_24h": 2.5,
+                        "price_change_percentage_7d_in_currency": 6.2,
+                    }
+                ] * 10)
+            return _MockResp(404, {})
+
+    monkeypatch.setattr(market.httpx, "AsyncClient", lambda *a, **kw: _MockClient())
+    bars_up = [{"timestamp": 1733000000000 + i * 86400_000, "close": 100.0 + i * 2.0} for i in range(15)]
+    monkeypatch.setattr(market, "fetch_ohlcv", AsyncMock(return_value={"candles": bars_up}))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        fg = await client.get("/api/v1/market/fear-greed")
+        assert fg.status_code == 200
+        assert fg.json()["current"]["value"] == 72
+
+        drv = await client.get("/api/v1/market/derivatives")
+        assert drv.status_code == 200
+        assert any(r["symbol"] == "BTCUSDT" for r in drv.json()["rows"])
+
+        hm = await client.get("/api/v1/market/heatmap?timeframe=24h&limit=10")
+        assert hm.status_code == 200
+        assert len(hm.json()["items"]) >= 1
+
+        bad_corr = await client.get("/api/v1/market/correlation?symbols=BTCUSDT")
+        assert bad_corr.status_code == 400
+
+        corr = await client.get("/api/v1/market/correlation?symbols=BTCUSDT,ETHUSDT&days=15")
+        assert corr.status_code == 200
+        mat = corr.json()["matrix"]
+        assert mat[0][0] == pytest.approx(1.0)
+        assert mat[0][1] == pytest.approx(1.0, abs=1e-4)
+
+
+@pytest.mark.asyncio
+async def test_alerts_worker_v2_indicators_templates_webhooks_and_dead_letter(monkeypatch):
+    import alerts_worker
+
+    candles = [
+        {"timestamp": 1733000000000 + i * 3600_000, "open": 100.0, "high": 102.0, "low": 99.0, "close": 100.0 + i * 0.2, "volume": 100.0}
+        for i in range(25)
+    ]
+    candles[-1] = {"timestamp": 1733000000000 + 25 * 3600_000, "open": 104.0, "high": 120.0, "low": 103.5, "close": 118.0, "volume": 450.0}
+
+    assert alerts_worker.evaluate_single_rule("vol_spike", 2.0, candles) is True
+    assert alerts_worker.evaluate_single_rule("bb_cross", 0.0, candles, {"indicatorName": "BB", "direction": "up"}) is True
+
+    rendered = alerts_worker.interpolate_alert_template(
+        "{{symbol}} @ {{price}} chg={{change_pct}} vol={{volume}} tgt={{target}}",
+        "BTCUSDT",
+        118.0,
+        "vol_spike",
+        "1h",
+        candle=candles[-1],
+        target_val=2.0,
+        triggered_at="2026-12-15T00:00:00Z",
+    )
+    assert "BTCUSDT @ 118" in rendered
+    assert "tgt=2" in rendered
+
+    discord_payload = alerts_worker.format_webhook_payload(
+        "https://discord.com/api/webhooks/123/abc",
+        {"symbol": "BTCUSDT", "price": 118.0, "timestamp": "2026-12-15T00:00:00Z"},
+        "Breakout",
+        "https://mersadx.app/chart?symbol=BTCUSDT&interval=1h",
+        13.46,
+    )
+    assert "embeds" in discord_payload and discord_payload["embeds"][0]["url"].endswith("interval=1h")
+
+    patched_logs = []
+
+    class _DLResp:
+        def __init__(self, status_code, data=None):
+            self.status_code = status_code
+            self._data = data
+
+        def json(self):
+            return self._data
+
+    class _DLClient:
+        async def get(self, url, headers=None, params=None):
+            if url.endswith("/alert_logs"):
+                return _DLResp(
+                    200,
+                    [
+                        {
+                            "id": "log-dl-1",
+                            "alert_id": "al-dl-1",
+                            "user_id": "u-dl-1",
+                            "symbol": "ETHUSDT",
+                            "trigger_price": 3200.0,
+                            "message": "ETH Trigger",
+                            "retry_count": 1,
+                            "next_retry_at": "2020-01-01T00:00:00Z",
+                            "payload_json": {
+                                "symbol": "ETHUSDT",
+                                "timeframe": "4h",
+                                "price": 3200.0,
+                                "message": "ETH Trigger",
+                                "webhook_url": "https://hooks.example.com/retry",
+                            },
+                        }
+                    ],
+                )
+            return _DLResp(200, [])
+
+        async def patch(self, url, headers=None, params=None, json=None):
+            patched_logs.append(json)
+            return _DLResp(204, None)
+
+    dl_stats = await alerts_worker._retry_failed_alert_logs(
+        _DLClient(),
+        "https://mock.supabase.co/rest/v1",
+        {"apikey": "srv"},
+        AsyncMock(return_value={"ok": True, "status": 200}),
+        {"u-dl-1": {"id": "u-dl-1"}},
+        __import__("datetime").datetime(2026, 12, 15, tzinfo=__import__("datetime").timezone.utc),
+    )
+    assert dl_stats["recovered"] == 1
+    assert patched_logs[0]["delivery_status"] == "sent"
+
+
+
 
 
 

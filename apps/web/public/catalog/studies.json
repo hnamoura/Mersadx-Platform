@@ -3,7 +3,7 @@
     {
       "id": "sma",
       "titleEn": "Simple Moving Average",
-      "titleAr": "Simple Moving Average",
+      "titleAr": "المتوسط المتحرك البسيط",
       "category": "Averages",
       "kind": "indicator",
       "isOverlay": true,
@@ -17,7 +17,7 @@
     {
       "id": "ema",
       "titleEn": "Exponential Moving Average",
-      "titleAr": "Exponential Moving Average",
+      "titleAr": "المتوسط المتحرك الأسي",
       "category": "Averages",
       "kind": "indicator",
       "isOverlay": true,
@@ -31,7 +31,7 @@
     {
       "id": "wma",
       "titleEn": "Weighted Moving Average",
-      "titleAr": "Weighted Moving Average",
+      "titleAr": "المتوسط المتحرك الموزون",
       "category": "Averages",
       "kind": "indicator",
       "isOverlay": true,
@@ -45,7 +45,7 @@
     {
       "id": "hma",
       "titleEn": "Hull Moving Average",
-      "titleAr": "Hull Moving Average",
+      "titleAr": "متوسط هال المتحرك",
       "category": "Averages",
       "kind": "indicator",
       "isOverlay": true,
@@ -59,7 +59,7 @@
     {
       "id": "dema",
       "titleEn": "Double Exponential Moving Average",
-      "titleAr": "Double Exponential Moving Average",
+      "titleAr": "المتوسط الأسي المزدوج",
       "category": "Averages",
       "kind": "indicator",
       "isOverlay": true,
@@ -73,7 +73,7 @@
     {
       "id": "tema",
       "titleEn": "Triple Exponential Moving Average",
-      "titleAr": "Triple Exponential Moving Average",
+      "titleAr": "المتوسط الأسي الثلاثي",
       "category": "Averages",
       "kind": "indicator",
       "isOverlay": true,
@@ -87,7 +87,7 @@
     {
       "id": "kama",
       "titleEn": "Kaufman Adaptive Moving Average",
-      "titleAr": "Kaufman Adaptive Moving Average",
+      "titleAr": "متوسط كوفمان التكيفي",
       "category": "Averages",
       "kind": "indicator",
       "isOverlay": true,
@@ -101,7 +101,7 @@
     {
       "id": "vwap",
       "titleEn": "VWAP",
-      "titleAr": "VWAP",
+      "titleAr": "متوسط السعر المرجح بالحجم VWAP",
       "category": "Averages",
       "kind": "indicator",
       "isOverlay": true,
@@ -115,7 +115,7 @@
     {
       "id": "bollinger",
       "titleEn": "Bollinger Bands",
-      "titleAr": "Bollinger Bands",
+      "titleAr": "نطاقات بولينجر",
       "category": "Bands & Channels",
       "kind": "indicator",
       "isOverlay": true,
@@ -129,7 +129,7 @@
     {
       "id": "keltner",
       "titleEn": "Keltner Channels",
-      "titleAr": "Keltner Channels",
+      "titleAr": "قنوات كيلتنر",
       "category": "Bands & Channels",
       "kind": "indicator",
       "isOverlay": true,
@@ -143,7 +143,7 @@
     {
       "id": "donchian",
       "titleEn": "Donchian Channels",
-      "titleAr": "Donchian Channels",
+      "titleAr": "قنوات دونشيان",
       "category": "Bands & Channels",
       "kind": "indicator",
       "isOverlay": true,
@@ -157,7 +157,7 @@
     {
       "id": "envelopes",
       "titleEn": "Moving Average Envelopes",
-      "titleAr": "Moving Average Envelopes",
+      "titleAr": "أغلفة المتوسط المتحرك",
       "category": "Bands & Channels",
       "kind": "indicator",
       "isOverlay": true,
@@ -171,7 +171,7 @@
     {
       "id": "smt-divergence",
       "titleEn": "SMT divergence",
-      "titleAr": "SMT divergence",
+      "titleAr": "تباعد المال الذكي SMT",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,
@@ -185,7 +185,7 @@
     {
       "id": "parabolic-sar",
       "titleEn": "Parabolic SAR",
-      "titleAr": "Parabolic SAR",
+      "titleAr": "بارابوليك سار",
       "category": "Trend & Structure",
       "kind": "indicator",
       "isOverlay": true,
@@ -199,7 +199,7 @@
     {
       "id": "supertrend",
       "titleEn": "SuperTrend",
-      "titleAr": "SuperTrend",
+      "titleAr": "سوبر ترند",
       "category": "Trend & Structure",
       "kind": "indicator",
       "isOverlay": true,
@@ -213,7 +213,7 @@
     {
       "id": "ichimoku",
       "titleEn": "Ichimoku Cloud",
-      "titleAr": "Ichimoku Cloud",
+      "titleAr": "سحابة إيشيموكو",
       "category": "Trend & Structure",
       "kind": "indicator",
       "isOverlay": true,
@@ -227,7 +227,7 @@
     {
       "id": "adx",
       "titleEn": "ADX and DMI",
-      "titleAr": "ADX and DMI",
+      "titleAr": "مؤشر الاتجاه المتوسط ADX و DMI",
       "category": "Trend & Structure",
       "kind": "indicator",
       "isOverlay": true,
@@ -241,7 +241,7 @@
     {
       "id": "aroon",
       "titleEn": "Aroon",
-      "titleAr": "Aroon",
+      "titleAr": "مؤشر أرون",
       "category": "Trend & Structure",
       "kind": "indicator",
       "isOverlay": true,
@@ -255,7 +255,7 @@
     {
       "id": "pivots-classic",
       "titleEn": "Classic Pivot Points (daily)",
-      "titleAr": "Classic Pivot Points (daily)",
+      "titleAr": "نقاط البيفوت الكلاسيكية (يومي)",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,
@@ -269,7 +269,7 @@
     {
       "id": "rsi",
       "titleEn": "Relative Strength Index",
-      "titleAr": "Relative Strength Index",
+      "titleAr": "مؤشر القوة النسبية RSI",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -283,7 +283,7 @@
     {
       "id": "stochastic",
       "titleEn": "Stochastic Oscillator",
-      "titleAr": "Stochastic Oscillator",
+      "titleAr": "مؤشر ستوكاستيك",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -297,7 +297,7 @@
     {
       "id": "stoch-rsi",
       "titleEn": "Stochastic RSI",
-      "titleAr": "Stochastic RSI",
+      "titleAr": "ستوكاستيك RSI",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -311,7 +311,7 @@
     {
       "id": "macd",
       "titleEn": "MACD",
-      "titleAr": "MACD",
+      "titleAr": "مؤشر الماكد MACD",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -325,7 +325,7 @@
     {
       "id": "cci",
       "titleEn": "Commodity Channel Index",
-      "titleAr": "Commodity Channel Index",
+      "titleAr": "مؤشر قناة السلع CCI",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -339,7 +339,7 @@
     {
       "id": "williams-r",
       "titleEn": "Williams %R",
-      "titleAr": "Williams %R",
+      "titleAr": "مؤشر ويليامز %R",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -353,7 +353,7 @@
     {
       "id": "roc",
       "titleEn": "Rate of Change",
-      "titleAr": "Rate of Change",
+      "titleAr": "معدل التغير ROC",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -367,7 +367,7 @@
     {
       "id": "awesome",
       "titleEn": "Awesome Oscillator",
-      "titleAr": "Awesome Oscillator",
+      "titleAr": "مؤشر الزخم الرائع",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -381,7 +381,7 @@
     {
       "id": "ultimate",
       "titleEn": "Ultimate Oscillator",
-      "titleAr": "Ultimate Oscillator",
+      "titleAr": "المذبذب النهائي",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -395,7 +395,7 @@
     {
       "id": "trix",
       "titleEn": "TRIX",
-      "titleAr": "TRIX",
+      "titleAr": "مؤشر TRIX الثلاثي",
       "category": "Momentum",
       "kind": "indicator",
       "isOverlay": true,
@@ -409,7 +409,7 @@
     {
       "id": "cmo",
       "titleEn": "Chande Momentum Oscillator",
-      "titleAr": "Chande Momentum Oscillator",
+      "titleAr": "مذبذب زخم شاندي CMO",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,
@@ -423,7 +423,7 @@
     {
       "id": "elder-ray",
       "titleEn": "Elder Ray (Bull and Bear Power)",
-      "titleAr": "Elder Ray (Bull and Bear Power)",
+      "titleAr": "مؤشر إيلدر راي (قوة الثيران والدببة)",
       "category": "Trend & Structure",
       "kind": "indicator",
       "isOverlay": true,
@@ -437,7 +437,7 @@
     {
       "id": "coppock",
       "titleEn": "Coppock Curve",
-      "titleAr": "Coppock Curve",
+      "titleAr": "منحنى كوبوك",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,
@@ -451,7 +451,7 @@
     {
       "id": "atr",
       "titleEn": "Average True Range",
-      "titleAr": "Average True Range",
+      "titleAr": "متوسط المدى الحقيقي ATR",
       "category": "Volatility",
       "kind": "indicator",
       "isOverlay": true,
@@ -465,7 +465,7 @@
     {
       "id": "choppiness",
       "titleEn": "Choppiness Index",
-      "titleAr": "Choppiness Index",
+      "titleAr": "مؤشر التذبذب العرضي",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,
@@ -479,7 +479,7 @@
     {
       "id": "historical-volatility",
       "titleEn": "Historical Volatility",
-      "titleAr": "Historical Volatility",
+      "titleAr": "التقلب التاريخي",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,
@@ -493,7 +493,7 @@
     {
       "id": "obv",
       "titleEn": "On Balance Volume",
-      "titleAr": "On Balance Volume",
+      "titleAr": "حجم التداول التراكمي OBV",
       "category": "Volume",
       "kind": "indicator",
       "isOverlay": true,
@@ -507,7 +507,7 @@
     {
       "id": "mfi",
       "titleEn": "Money Flow Index",
-      "titleAr": "Money Flow Index",
+      "titleAr": "مؤشر تدفق السيولة MFI",
       "category": "Volume",
       "kind": "indicator",
       "isOverlay": true,
@@ -521,7 +521,7 @@
     {
       "id": "cmf",
       "titleEn": "Chaikin Money Flow",
-      "titleAr": "Chaikin Money Flow",
+      "titleAr": "تدفق أموال تشايكين CMF",
       "category": "Volume",
       "kind": "indicator",
       "isOverlay": true,
@@ -535,7 +535,7 @@
     {
       "id": "accumulation-distribution",
       "titleEn": "Accumulation / Distribution",
-      "titleAr": "Accumulation / Distribution",
+      "titleAr": "التجميع والتصريف A/D",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,
@@ -549,7 +549,7 @@
     {
       "id": "chaikin-oscillator",
       "titleEn": "Chaikin Oscillator",
-      "titleAr": "Chaikin Oscillator",
+      "titleAr": "مذبذب تشايكين",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,
@@ -563,7 +563,7 @@
     {
       "id": "force-index",
       "titleEn": "Elder Force Index",
-      "titleAr": "Elder Force Index",
+      "titleAr": "مؤشر قوة إيلدر",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,
@@ -577,7 +577,7 @@
     {
       "id": "volume-ma",
       "titleEn": "Volume with Moving Average",
-      "titleAr": "Volume with Moving Average",
+      "titleAr": "حجم التداول مع المتوسط المتحرك",
       "category": "Classic Studies",
       "kind": "indicator",
       "isOverlay": true,

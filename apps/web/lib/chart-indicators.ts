@@ -132,6 +132,109 @@ function calcATR(dataList: KLineData[], period: number): Array<number | undefine
   });
 }
 
+export interface VolumeProfileResult {
+  bins: number[];
+  buyBins: number[];
+  sellBins: number[];
+  lo: number;
+  step: number;
+  pocIdx: number;
+  vahIdx: number;
+  valIdx: number;
+  poc: number;
+  vah: number;
+  val: number;
+  maxBin: number;
+}
+
+export function computeVolumeProfileBins(
+  bars: Array<{ high: number; low: number; close: number; volume?: number }>,
+  binsCount: number
+): VolumeProfileResult | null {
+  if (bars.length === 0) return null;
+  let hi = -Infinity;
+  let lo = Infinity;
+  for (const b of bars) {
+    if (b.high > hi) hi = b.high;
+    if (b.low < lo) lo = b.low;
+  }
+  if (!Number.isFinite(hi) || !Number.isFinite(lo)) return null;
+  if (hi <= lo) {
+    const mid = bars[bars.length - 1].close;
+    return {
+      bins: [1],
+      buyBins: [0.5],
+      sellBins: [0.5],
+      lo: mid,
+      step: 1e-6,
+      pocIdx: 0,
+      vahIdx: 0,
+      valIdx: 0,
+      poc: mid,
+      vah: mid,
+      val: mid,
+      maxBin: 1,
+    };
+  }
+  const n = Math.max(6, Math.min(120, Math.round(binsCount)));
+  const step = (hi - lo) / n;
+  const bins = new Array<number>(n).fill(0);
+  const buyBins = new Array<number>(n).fill(0);
+  const sellBins = new Array<number>(n).fill(0);
+  let totalVol = 0;
+
+  for (const b of bars) {
+    const vol = Math.max(1e-6, b.volume ?? 0);
+    const buyRatio = Math.max(0, Math.min(1, (b.close - b.low) / Math.max(1e-9, b.high - b.low)));
+    const lowIdx = Math.max(0, Math.min(n - 1, Math.floor((b.low - lo) / step)));
+    const highIdx = Math.max(lowIdx, Math.min(n - 1, Math.floor((b.high - lo) / step)));
+    const span = highIdx - lowIdx + 1;
+    const perBin = vol / span;
+    for (let k = lowIdx; k <= highIdx; k++) {
+      bins[k] += perBin;
+      buyBins[k] += perBin * buyRatio;
+      sellBins[k] += perBin * (1 - buyRatio);
+    }
+    totalVol += vol;
+  }
+
+  let pocIdx = 0;
+  for (let i = 1; i < n; i++) {
+    if (bins[i] > bins[pocIdx]) pocIdx = i;
+  }
+  let vaVol = bins[pocIdx];
+  let valIdx = pocIdx;
+  let vahIdx = pocIdx;
+  const target = totalVol * 0.7;
+  while (vaVol < target && (valIdx > 0 || vahIdx < n - 1)) {
+    const downVol = valIdx > 0 ? bins[valIdx - 1] : -1;
+    const upVol = vahIdx < n - 1 ? bins[vahIdx + 1] : -1;
+    if (upVol >= downVol && vahIdx < n - 1) {
+      vahIdx++;
+      vaVol += bins[vahIdx];
+    } else if (valIdx > 0) {
+      valIdx--;
+      vaVol += bins[valIdx];
+    } else {
+      break;
+    }
+  }
+  return {
+    bins,
+    buyBins,
+    sellBins,
+    lo,
+    step,
+    pocIdx,
+    vahIdx,
+    valIdx,
+    poc: lo + (pocIdx + 0.5) * step,
+    vah: lo + (vahIdx + 1) * step,
+    val: lo + valIdx * step,
+    maxBin: Math.max(...bins, 1e-9),
+  };
+}
+
 export async function ensureCustomChartRegistrations(): Promise<void> {
   if (registered) return;
   const kc = await import("klinecharts");
@@ -1493,109 +1596,6 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       return false;
     },
   });
-
-  type VolumeProfileResult = {
-    bins: number[];
-    buyBins: number[];
-    sellBins: number[];
-    lo: number;
-    step: number;
-    pocIdx: number;
-    vahIdx: number;
-    valIdx: number;
-    poc: number;
-    vah: number;
-    val: number;
-    maxBin: number;
-  };
-
-  function computeVolumeProfileBins(
-    bars: Array<{ high: number; low: number; close: number; volume?: number }>,
-    binsCount: number
-  ): VolumeProfileResult | null {
-    if (bars.length === 0) return null;
-    let hi = -Infinity;
-    let lo = Infinity;
-    for (const b of bars) {
-      if (b.high > hi) hi = b.high;
-      if (b.low < lo) lo = b.low;
-    }
-    if (!Number.isFinite(hi) || !Number.isFinite(lo)) return null;
-    if (hi <= lo) {
-      const mid = bars[bars.length - 1].close;
-      return {
-        bins: [1],
-        buyBins: [0.5],
-        sellBins: [0.5],
-        lo: mid,
-        step: 1e-6,
-        pocIdx: 0,
-        vahIdx: 0,
-        valIdx: 0,
-        poc: mid,
-        vah: mid,
-        val: mid,
-        maxBin: 1,
-      };
-    }
-    const n = Math.max(6, Math.min(120, Math.round(binsCount)));
-    const step = (hi - lo) / n;
-    const bins = new Array<number>(n).fill(0);
-    const buyBins = new Array<number>(n).fill(0);
-    const sellBins = new Array<number>(n).fill(0);
-    let totalVol = 0;
-
-    for (const b of bars) {
-      const vol = Math.max(1e-6, b.volume ?? 0);
-      const buyRatio = Math.max(0, Math.min(1, (b.close - b.low) / Math.max(1e-9, b.high - b.low)));
-      const lowIdx = Math.max(0, Math.min(n - 1, Math.floor((b.low - lo) / step)));
-      const highIdx = Math.max(lowIdx, Math.min(n - 1, Math.floor((b.high - lo) / step)));
-      const span = highIdx - lowIdx + 1;
-      const perBin = vol / span;
-      for (let k = lowIdx; k <= highIdx; k++) {
-        bins[k] += perBin;
-        buyBins[k] += perBin * buyRatio;
-        sellBins[k] += perBin * (1 - buyRatio);
-      }
-      totalVol += vol;
-    }
-
-    let pocIdx = 0;
-    for (let i = 1; i < n; i++) {
-      if (bins[i] > bins[pocIdx]) pocIdx = i;
-    }
-    let vaVol = bins[pocIdx];
-    let valIdx = pocIdx;
-    let vahIdx = pocIdx;
-    const target = totalVol * 0.7;
-    while (vaVol < target && (valIdx > 0 || vahIdx < n - 1)) {
-      const downVol = valIdx > 0 ? bins[valIdx - 1] : -1;
-      const upVol = vahIdx < n - 1 ? bins[vahIdx + 1] : -1;
-      if (upVol >= downVol && vahIdx < n - 1) {
-        vahIdx++;
-        vaVol += bins[vahIdx];
-      } else if (valIdx > 0) {
-        valIdx--;
-        vaVol += bins[valIdx];
-      } else {
-        break;
-      }
-    }
-    return {
-      bins,
-      buyBins,
-      sellBins,
-      lo,
-      step,
-      pocIdx,
-      vahIdx,
-      valIdx,
-      poc: lo + (pocIdx + 0.5) * step,
-      vah: lo + (vahIdx + 1) * step,
-      val: lo + valIdx * step,
-      maxBin: Math.max(...bins, 1e-9),
-    };
-  }
 
   kc.registerIndicator({
     name: "MX_VOLUME_PROFILE",

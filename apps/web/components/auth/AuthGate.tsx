@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { isSupabaseConfigured, getSupabaseClient } from "@/lib/supabase";
 import { getApiBaseUrl, validateNextPath } from "@/lib/api";
@@ -11,7 +12,10 @@ import { useLocale } from "@/lib/locale";
 import { AuthModal } from "@/components/auth/AuthModal";
 import { ProfileModal } from "@/components/auth/ProfileModal";
 import { AlertsChecker } from "@/components/chart/AlertsChecker";
-import { SymbolSearchModal } from "@/components/chart/SymbolSearchModal";
+const SymbolSearchModal = dynamic(
+  () => import("@/components/chart/SymbolSearchModal").then((m) => m.SymbolSearchModal),
+  { ssr: false }
+);
 import {
   Ban,
   Clock,

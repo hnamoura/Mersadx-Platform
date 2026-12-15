@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { RefreshCw, TrendingUp, TrendingDown, PlusCircle, LineChart, Award } from "lucide-react";
 import { formatAssetPrice, stripSymbolWorkspaceTag } from "@mersadx/shared";
-import { useChartStore } from "@/lib/store";
+import { useChartStore, type Timeframe } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
@@ -204,7 +204,7 @@ export default function TradeIdeasPage() {
 
   const openSetupOnChart = (sym: string, tf: string) => {
     setSymbol(sym);
-    setTimeframe(tf);
+    setTimeframe(tf as Timeframe);
     router.push(`/chart?symbol=${encodeURIComponent(sym)}&interval=${encodeURIComponent(tf)}`);
   };
 

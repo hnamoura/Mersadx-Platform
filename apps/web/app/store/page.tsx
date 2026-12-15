@@ -3,39 +3,54 @@
 import * as React from "react";
 import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient, type Script } from "@/lib/supabase";
-import { getApiBaseUrl } from "@/lib/api";
 import { parseScriptInputDefs, resolveScriptInputValues, extractScriptCredit } from "@/lib/scripting/inputs";
 import { CURATED_STORE_ITEMS, type StoreListing } from "@/lib/store-catalog";
+import { fetchIntroPreview } from "@/lib/market-data";
 import { parse } from "@/lib/scripting/mersadscript/parser";
-import { evaluate } from "@/lib/scripting/mersadscript/evaluator";
+import { evaluate, type Candle, type StrategyReport } from "@/lib/scripting/mersadscript/evaluator";
 import { useToast } from "@/lib/toast";
-import { Store as StoreIcon, CheckCircle2, Star, ArrowUpRight, User, Lock, ShieldCheck, RefreshCw } from "lucide-react";
+import { Store as StoreIcon, CheckCircle2, Star, ArrowUpRight, User, Lock, ShieldCheck, Search, MessageSquare } from "lucide-react";
 
-const SAMPLE_PREVIEW_BARS = Array.from({ length: 32 }, (_, i) => {
+const SAMPLE_PREVIEW_BARS: Candle[] = Array.from({ length: 48 }, (_, i) => {
   const base = 100 + Math.sin(i * 0.35) * 6 + i * 0.45;
   return { time: (i + 1) * 3600_000, open: base - 0.5, high: base + 1.2, low: base - 1.2, close: base, volume: 1000 + i * 20 };
 });
 
-function buildListingPreview(item: StoreListing): { mainPts: string; subPts: string } {
+interface PreviewSummary {
+  mainPts: string;
+  subPts: string;
+  candlesSlice: Candle[];
+  strategy: StrategyReport | null;
+}
+
+function buildListingPreview(item: StoreListing, bars: Candle[]): PreviewSummary {
+  const candlesSlice = bars.slice(-24);
   if (!item.isPrivateRuntime && item.language === "mersadscript" && item.source.trim()) {
     try {
-      const res = evaluate(parse(item.source), SAMPLE_PREVIEW_BARS);
+      const res = evaluate(parse(item.source), bars);
       const vals = res.series[0]?.values.filter((v): v is number => typeof v === "number" && Number.isFinite(v)) ?? [];
       if (vals.length >= 4) {
-        const mn = Math.min(...vals);
-        const mx = Math.max(...vals, mn + 1e-6);
+        const sliced = vals.slice(-24);
+        const subVals = (res.series[1]?.values.filter((v): v is number => typeof v === "number" && Number.isFinite(v)) ?? []).slice(-24);
+        const allVals = item.isOverlay
+          ? [...sliced, ...subVals, ...candlesSlice.map((b) => b.low), ...candlesSlice.map((b) => b.high)]
+          : [...sliced, ...subVals];
+        const mn = Math.min(...allVals);
+        const mx = Math.max(...allVals, mn + 1e-6);
         const toPts = (arr: number[]) =>
           arr
-            .map((v, idx) => `${((idx / (arr.length - 1)) * 272 + 4).toFixed(1)},${(46 - ((v - mn) / (mx - mn)) * 38).toFixed(1)}`)
+            .map((v, idx) => `${((idx / Math.max(1, arr.length - 1)) * 272 + 4).toFixed(1)},${(46 - ((v - mn) / (mx - mn)) * 38).toFixed(1)}`)
             .join(" ");
-        const subVals = res.series[1]?.values.filter((v): v is number => typeof v === "number" && Number.isFinite(v)) ?? [];
         return {
-          mainPts: toPts(vals.slice(-24)),
-          subPts: subVals.length >= 4 ? toPts(subVals.slice(-24)) : "4,44 276,22",
+          mainPts: toPts(sliced),
+          subPts: subVals.length >= 4 ? toPts(subVals) : "",
+          candlesSlice,
+          strategy: res.strategy && res.strategy.totalTrades > 0 ? res.strategy : null,
         };
       }
     } catch {
@@ -49,36 +64,85 @@ function buildListingPreview(item: StoreListing): { mainPts: string; subPts: str
     const y = 10 + ((h + i * 19 + ((i % 2) * 11)) % 34);
     return `${x},${y}`;
   }).join(" ");
-  return { mainPts: pts, subPts: "4,46 90,46 140,28 276,28" };
+  return { mainPts: pts, subPts: "4,46 90,46 140,28 276,28", candlesSlice, strategy: null };
 }
+
+const ScriptPreviewMini = React.memo(function ScriptPreviewMini({
+  item,
+  bars,
+}: {
+  item: StoreListing;
+  bars: Candle[];
+}) {
+  const { tx } = useLocale();
+  const prev = React.useMemo(() => buildListingPreview(item, bars), [item, bars]);
+  const candleBars = React.useMemo(() => {
+    const cs = prev.candlesSlice;
+    if (cs.length === 0) return null;
+    const mn = Math.min(...cs.map((b) => b.low));
+    const mx = Math.max(...cs.map((b) => b.high), mn + 1e-6);
+    const toY = (v: number) => 46 - ((v - mn) / (mx - mn)) * 38;
+    return cs.map((b, i) => {
+      const x = (i / Math.max(1, cs.length - 1)) * 272 + 4;
+      return {
+        x,
+        yH: toY(b.high),
+        yL: toY(b.low),
+        yTop: Math.min(toY(b.open), toY(b.close)),
+        h: Math.max(1.5, Math.abs(toY(b.close) - toY(b.open))),
+        up: b.close >= b.open,
+      };
+    });
+  }, [prev.candlesSlice]);
+
+  return (
+    <div className="space-y-1.5">
+      <div className="h-20 rounded-lg border border-border bg-surface flex items-center justify-center px-3">
+        <svg viewBox="0 0 280 54" className="w-full h-14">
+          {candleBars &&
+            candleBars.map((c, idx) => (
+              <g key={idx} opacity={item.isOverlay ? 0.45 : 0.2}>
+                <line x1={c.x} x2={c.x} y1={c.yH} y2={c.yL} stroke={c.up ? "#089981" : "#f23645"} strokeWidth="1" />
+                <rect x={c.x - 2} y={c.yTop} width="4" height={c.h} fill={c.up ? "#089981" : "#f23645"} />
+              </g>
+            ))}
+          <polyline fill="none" stroke="#7c3aed" strokeWidth="2" points={prev.mainPts} />
+          {prev.subPts && (
+            <polyline fill="none" stroke="#22c55e" strokeWidth="1.2" strokeDasharray="4 3" points={prev.subPts} />
+          )}
+        </svg>
+      </div>
+      {prev.strategy && (
+        <div dir="ltr" className="flex flex-wrap items-center gap-2 text-xs font-mono text-muted">
+          <span className="px-2 py-0.5 rounded bg-surface border border-border/60">
+            {prev.strategy.totalTrades} {tx("صفقة", "trades")}
+          </span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border/60 text-up">
+            {prev.strategy.winRate.toFixed(0)}% {tx("فوز", "WR")}
+          </span>
+          <span className="px-2 py-0.5 rounded bg-surface border border-border/60">
+            PF {Number.isFinite(prev.strategy.profitFactor) ? prev.strategy.profitFactor.toFixed(2) : "∞"}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+});
 
 export default function StorePage() {
   const { tx } = useLocale();
   const { addCustomScriptToChart, profile, activeIndicators, drawings, alerts, paperOrders, customScripts } = useChartStore();
   const { add: addToast } = useToast();
   const [filterKind, setFilterKind] = React.useState<"all" | "indicator" | "strategy" | "tool">("all");
+  const [filterLang, setFilterLang] = React.useState<"all" | "mersadscript" | "js_wasm">("all");
+  const [sortBy, setSortBy] = React.useState<"installs" | "rating" | "title">("installs");
+  const [searchQuery, setSearchQuery] = React.useState("");
   const [communityItems, setCommunityItems] = React.useState<StoreListing[]>([]);
-  const [predictions, setPredictions] = React.useState<
-    Array<{
-      id: string;
-      user_id?: string | null;
-      author_name: string;
-      symbol: string;
-      timeframe: string;
-      direction: "long" | "short";
-      entry_price: number;
-      stop_price: number;
-      target_price: number;
-      status: string;
-      pnl_pct?: number | null;
-      notes?: string | null;
-    }>
-  >([]);
-  const [predSym, setPredSym] = React.useState("BTCUSDT");
-  const [predDir, setPredDir] = React.useState<"long" | "short">("long");
-  const [predEntry, setPredEntry] = React.useState("95000");
-  const [predStop, setPredStop] = React.useState("92500");
-  const [predTarget, setPredTarget] = React.useState("102000");
+  const [previewBars, setPreviewBars] = React.useState<Candle[]>(SAMPLE_PREVIEW_BARS);
+  const [expandedCommentsSlug, setExpandedCommentsSlug] = React.useState<string | null>(null);
+  const [reviewsListMap, setReviewsListMap] = React.useState<
+    Record<string, Array<{ rating: number; comment: string; createdAt?: string; isMine?: boolean }>>
+  >({});
   const [completedChecklist, setCompletedChecklist] = React.useState<string[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -104,27 +168,64 @@ export default function StorePage() {
   const [reviewStars, setReviewStars] = React.useState(5);
   const [reviewText, setReviewText] = React.useState("");
   const [reviewSaving, setReviewSaving] = React.useState(false);
-  const [verifyingPredId, setVerifyingPredId] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    let active = true;
+    void fetchIntroPreview("BTCUSDT", "1h").then((payload) => {
+      if (!active || !payload?.candles?.length) return;
+      const mapped: Candle[] = payload.candles.slice(-64).map((c) => ({
+        time: Number(c.timestamp ?? 0),
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: c.volume,
+      }));
+      if (mapped.length >= 16) setPreviewBars(mapped);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   React.useEffect(() => {
     const sb = getSupabaseClient();
     if (!sb) return;
     let active = true;
+    const slugs = Array.from(
+      new Set([...CURATED_STORE_ITEMS.map((i) => i.slug), ...communityItems.map((i) => i.slug)])
+    );
+    if (slugs.length === 0) return;
     void sb
       .from("script_reviews")
-      .select("target_slug,user_id,rating,comment")
+      .select("target_slug,user_id,rating,comment,created_at")
+      .in("target_slug", slugs)
+      .order("created_at", { ascending: false })
+      .limit(250)
       .then(({ data }) => {
         if (!active || !Array.isArray(data)) return;
         const grouped: Record<string, { sum: number; count: number; myRating?: number; myComment?: string }> = {};
+        const listMap: Record<string, Array<{ rating: number; comment: string; createdAt?: string; isMine?: boolean }>> = {};
         for (const r of data as any[]) {
           const slug = String(r.target_slug || "");
           if (!slug) continue;
           if (!grouped[slug]) grouped[slug] = { sum: 0, count: 0 };
-          grouped[slug].sum += Number(r.rating || 0);
+          const ratingNum = Number(r.rating || 0);
+          grouped[slug].sum += ratingNum;
           grouped[slug].count += 1;
-          if (profile && String(r.user_id || "") === profile.id) {
+          const isMine = Boolean(profile && String(r.user_id || "") === profile.id);
+          if (isMine) {
             grouped[slug].myRating = Number(r.rating || 5);
             grouped[slug].myComment = r.comment ? String(r.comment) : "";
+          }
+          if (r.comment && String(r.comment).trim()) {
+            if (!listMap[slug]) listMap[slug] = [];
+            listMap[slug].push({
+              rating: ratingNum,
+              comment: String(r.comment).trim(),
+              createdAt: typeof r.created_at === "string" ? r.created_at : undefined,
+              isMine,
+            });
           }
         }
         const out: typeof reviewsMap = {};
@@ -137,11 +238,12 @@ export default function StorePage() {
           };
         }
         setReviewsMap(out);
+        setReviewsListMap(listMap);
       });
     return () => {
       active = false;
     };
-  }, [profile]);
+  }, [profile, communityItems]);
 
   const submitReview = async (item: StoreListing) => {
     const sb = getSupabaseClient();
@@ -261,16 +363,7 @@ export default function StorePage() {
 
   React.useEffect(() => {
     const sb = getSupabaseClient();
-    if (!sb) return;
-    void sb
-      .from("analyst_predictions")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(12)
-      .then(({ data }) => {
-        if (Array.isArray(data)) setPredictions(data as any);
-      });
-    if (!profile) return;
+    if (!sb || !profile) return;
     void sb
       .from("store_claims")
       .select("listing_slug")
@@ -362,8 +455,30 @@ export default function StorePage() {
     });
   };
 
-  const allItems = [...CURATED_STORE_ITEMS, ...communityItems];
-  const visible = allItems.filter((it) => filterKind === "all" || it.kind === (filterKind as string));
+  const allItems = React.useMemo(() => [...CURATED_STORE_ITEMS, ...communityItems], [communityItems]);
+  const visible = React.useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return allItems
+      .filter((it) => filterKind === "all" || it.kind === (filterKind as string))
+      .filter((it) => filterLang === "all" || it.language === filterLang)
+      .filter(
+        (it) =>
+          !q ||
+          it.titleEn.toLowerCase().includes(q) ||
+          it.titleAr.toLowerCase().includes(q) ||
+          it.descEn.toLowerCase().includes(q) ||
+          it.developer.toLowerCase().includes(q)
+      )
+      .sort((a, b) => {
+        if (sortBy === "title") return a.titleEn.localeCompare(b.titleEn);
+        if (sortBy === "rating") {
+          const ra = reviewsMap[a.slug]?.avg ?? a.rating ?? 0;
+          const rb = reviewsMap[b.slug]?.avg ?? b.rating ?? 0;
+          return rb - ra || b.users - a.users;
+        }
+        return b.users - a.users;
+      });
+  }, [allItems, filterKind, filterLang, searchQuery, sortBy, reviewsMap]);
 
   return (
     <div className="min-h-screen bg-bg text-text flex flex-col">
@@ -402,6 +517,43 @@ export default function StorePage() {
                 {tx(f.ar, f.en)}
               </button>
             ))}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 absolute start-2.5 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={tx("ابحث عن مؤشر أو مطور…", "Search scripts or developers…")}
+              className="w-full rounded-lg border border-border bg-surface-2 ps-8 pe-3 py-1.5 text-text outline-none focus:border-accent"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {(["all", "mersadscript", "js_wasm"] as const).map((langKey) => (
+              <button
+                key={langKey}
+                type="button"
+                onClick={() => setFilterLang(langKey)}
+                className={`px-2.5 py-1 rounded border ${
+                  filterLang === langKey ? "border-primary bg-primary/15 text-primary font-semibold" : "border-border text-muted"
+                }`}
+              >
+                {langKey === "all" ? tx("كل اللغات", "All Runtimes") : langKey === "mersadscript" ? "MersadScript" : "JS / WASM"}
+              </button>
+            ))}
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as "installs" | "rating" | "title")}
+              className="rounded border border-border bg-surface-2 px-2.5 py-1 text-text"
+              aria-label={tx("ترتيب حسب", "Sort by")}
+            >
+              <option value="installs">{tx("الأكثر تثبيتاً", "Most Installed")}</option>
+              <option value="rating">{tx("الأعلى تقييماً", "Highest Rated")}</option>
+              <option value="title">{tx("أبجدي A-Z", "Title A-Z")}</option>
+            </select>
           </div>
         </div>
 
@@ -465,28 +617,7 @@ export default function StorePage() {
                       </div>
                     );
                   })()}
-                  {(() => {
-                    const prev = buildListingPreview(item);
-                    return (
-                      <div className="h-20 rounded-lg border border-border bg-surface flex items-center justify-center px-3">
-                        <svg viewBox="0 0 280 54" className="w-full h-12">
-                          <polyline
-                            fill="none"
-                            stroke="#7c3aed"
-                            strokeWidth="2"
-                            points={prev.mainPts}
-                          />
-                          <polyline
-                            fill="none"
-                            stroke="#22c55e"
-                            strokeWidth="1.2"
-                            strokeDasharray="4 3"
-                            points={prev.subPts}
-                          />
-                        </svg>
-                      </div>
-                    );
-                  })()}
+                  <ScriptPreviewMini item={item} bars={previewBars} />
                 </div>
 
                 <div className="space-y-3 pt-2 border-t border-border/60 text-xs">
@@ -530,6 +661,18 @@ export default function StorePage() {
                       >
                         {revStat?.myRating ? tx("تعديل تقييمك", "Edit Review") : tx("أضف تقييم", "Rate")}
                       </button>
+                      {(reviewsListMap[item.slug]?.length ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedCommentsSlug((prev) => (prev === item.slug ? null : item.slug))
+                          }
+                          className="inline-flex items-center gap-1 text-xs text-muted hover:text-text"
+                        >
+                          <MessageSquare className="w-3 h-3" />
+                          <span>{reviewsListMap[item.slug].length}</span>
+                        </button>
+                      )}
                       <span className="font-mono">{item.users} {tx("تثبيت", "installs")}</span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -564,6 +707,22 @@ export default function StorePage() {
                       </button>
                     </div>
                   </div>
+
+                  {expandedCommentsSlug === item.slug && (reviewsListMap[item.slug]?.length ?? 0) > 0 && (
+                    <div className="p-2.5 rounded-xl border border-border/70 bg-surface/80 space-y-1.5 max-h-36 overflow-y-auto">
+                      {reviewsListMap[item.slug].map((rev, rIdx) => (
+                        <div key={rIdx} className="text-xs border-b last:border-b-0 border-border/40 pb-1 last:pb-0">
+                          <div className="flex items-center justify-between text-amber-400">
+                            <span dir="ltr">{"★".repeat(Math.max(1, Math.min(5, rev.rating)))}</span>
+                            {rev.createdAt && (
+                              <span dir="ltr" className="text-muted font-mono">{rev.createdAt.slice(0, 10)}</span>
+                            )}
+                          </div>
+                          <p className="text-text/90 mt-0.5">{rev.comment}</p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {isReviewOpen && (
                     <div className="p-3 rounded-xl border border-border bg-surface space-y-2">
@@ -653,203 +812,28 @@ export default function StorePage() {
           </div>
         </section>
 
-        {/* Verified Analyst Predictions Ledger */}
-        <section className="rounded-2xl liquid-card p-5 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-base font-bold text-text">
-                {tx("سجل توقعات المحللين الموثق", "Verified Analyst Predictions Ledger")}
-              </h2>
-              <p className="text-xs text-muted">
-                {tx("توثيق غير قابل للتعديل لإعدادات الدخول والوقف والأهداف.", "Immutable R:R predictions tracked transparently by entry, stop, and target.")}
-              </p>
-            </div>
-            {profile && (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  const entryP = Number(predEntry);
-                  const stopP = Number(predStop);
-                  const targetP = Number(predTarget);
-                  if (
-                    !predSym.trim() ||
-                    !Number.isFinite(entryP) ||
-                    entryP <= 0 ||
-                    !Number.isFinite(stopP) ||
-                    stopP <= 0 ||
-                    !Number.isFinite(targetP) ||
-                    targetP <= 0
-                  ) {
-                    addToast({
-                      title: tx("بيانات غير صالحة", "Invalid Prediction"),
-                      description: tx(
-                        "يرجى إدخال رمز وسعر دخول ووقف وهدف أكبر من صفر.",
-                        "Please enter a symbol and positive entry, stop, and target prices."
-                      ),
-                      type: "warning",
-                    });
-                    return;
-                  }
-                  const row = {
-                    id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `pred-${Date.now()}`,
-                    user_id: profile.id,
-                    author_name: profile.display_name || profile.username || "Analyst",
-                    symbol: predSym.trim().toUpperCase(),
-                    timeframe: "4h",
-                    direction: predDir,
-                    entry_price: entryP,
-                    stop_price: stopP,
-                    target_price: targetP,
-                    status: "open",
-                  };
-                  const sb = getSupabaseClient();
-                  if (sb) {
-                    const { error } = await sb.from("analyst_predictions").insert(row);
-                    if (error) {
-                      addToast({
-                        title: tx("فشل نشر التوقع", "Prediction Failed"),
-                        description: error.message,
-                        type: "error",
-                      });
-                      return;
-                    }
-                  }
-                  setPredictions((prev) => [row, ...prev]);
-                  addToast({ title: tx("تم نشر التوقع الموثق", "Prediction Logged"), type: "success" });
-                }}
-                className="flex flex-wrap items-center gap-1.5 text-xs"
-              >
-                <input dir="ltr" value={predSym} onChange={(e) => setPredSym(e.target.value)} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" aria-label="Prediction symbol" />
-                <select value={predDir} onChange={(e) => setPredDir(e.target.value as "long" | "short")} className="rounded border border-border bg-surface px-1.5 py-1 font-mono">
-                  <option value="long">{tx("شراء", "LONG")}</option>
-                  <option value="short">{tx("بيع", "SHORT")}</option>
-                </select>
-                <input dir="ltr" type="number" step="any" value={predEntry} onChange={(e) => setPredEntry(e.target.value)} placeholder={tx("دخول", "Entry")} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title={tx("سعر الدخول", "Entry")} />
-                <input dir="ltr" type="number" step="any" value={predStop} onChange={(e) => setPredStop(e.target.value)} placeholder={tx("وقف", "Stop")} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title={tx("وقف الخسارة", "Stop")} />
-                <input dir="ltr" type="number" step="any" value={predTarget} onChange={(e) => setPredTarget(e.target.value)} placeholder={tx("هدف", "Target")} className="w-20 rounded border border-border bg-surface px-1.5 py-1 font-mono" title={tx("الهدف", "Target")} />
-                <button type="submit" className="px-2.5 py-1 rounded bg-accent text-white font-semibold">
-                  {tx("نشر التوقع", "Publish Call")}
-                </button>
-              </form>
-            )}
+        <section className="rounded-2xl liquid-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="text-base font-bold text-text">
+              {tx("أفكار التداول وتوقعات المحللين", "Verified Trade Ideas & Analyst Calls")}
+            </h2>
+            <p className="text-xs text-muted">
+              {tx(
+                "انتقل سجل التوصيات الموثق إلى صفحة أفكار التداول المخصصة مع إرفاق الشارت وتصنيف المحللين.",
+                "Live R:R trade ideas, thesis notes, and verified win-rate rankings now live in the dedicated Trade Ideas hub."
+              )}
+            </p>
           </div>
-
-          {predictions.length === 0 ? (
-            <div className="text-xs text-muted py-4 text-center">
-              {tx("لا توجد توقعات مسجلة حالياً — سجل دخولك لنشر أول توصية موثقة.", "No verified calls logged yet — sign in to publish your first tracked setup.")}
-            </div>
-          ) : (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs font-mono">
-              {predictions.map((p) => {
-                const rr = Math.abs(p.target_price - p.entry_price) / Math.max(1e-9, Math.abs(p.entry_price - p.stop_price));
-                const isAuthor = Boolean(profile && p.user_id === profile.id);
-                const verifyOnServer = async (action: "auto" | "close") => {
-                  const sb = getSupabaseClient();
-                  const token = sb ? (await sb.auth.getSession()).data.session?.access_token : null;
-                  if (!token) {
-                    addToast({ title: tx("سجّل دخولك للتحقق", "Sign in required"), type: "warning" });
-                    return;
-                  }
-                  setVerifyingPredId(p.id);
-                  try {
-                    const resp = await fetch(
-                      `${getApiBaseUrl()}/api/v1/predictions/${encodeURIComponent(p.id)}/verify`,
-                      {
-                        method: "POST",
-                        headers: {
-                          "Content-Type": "application/json",
-                          Authorization: `Bearer ${token}`,
-                        },
-                        body: JSON.stringify({ action }),
-                      }
-                    );
-                    const json = await resp.json().catch(() => ({}));
-                    if (!resp.ok) throw new Error(json.detail || `Error ${resp.status}`);
-                    if (json.resolved && json.prediction) {
-                      setPredictions((prev) =>
-                        prev.map((row) => (row.id === p.id ? { ...row, ...json.prediction } : row))
-                      );
-                      addToast({
-                        title: tx("تم التحقق الموثق من الخادم", "Server Verification Complete"),
-                        description: `${json.prediction.status} (${json.prediction.pnl_pct}%)`,
-                        type: "success",
-                      });
-                    } else {
-                      addToast({
-                        title: tx("التوقع ما زال مفتوحاً", "Call Still Active"),
-                        description: `${tx("آخر سعر:", "Last price:")} ${json.last_price} (${json.unrealized_pnl_pct >= 0 ? "+" : ""}${json.unrealized_pnl_pct}%)`,
-                        type: "info",
-                      });
-                    }
-                  } catch (err: any) {
-                    addToast({
-                      title: tx("فشل التحقق", "Verification Failed"),
-                      description: err?.message,
-                      type: "error",
-                    });
-                  } finally {
-                    setVerifyingPredId(null);
-                  }
-                };
-                const statusLabel =
-                  p.status === "hit_tp"
-                    ? tx("تحقق الهدف", "HIT TP")
-                    : p.status === "hit_sl"
-                      ? tx("ضرب الوقف", "HIT SL")
-                      : p.status === "closed"
-                        ? tx("مغلق", "CLOSED")
-                        : tx("مفتوح", "OPEN");
-                return (
-                  <div key={p.id} className="p-3 rounded-xl border border-border bg-surface space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span dir="ltr" className="font-bold text-text">{p.symbol} · {p.timeframe}</span>
-                      <span className={p.direction === "long" ? "text-up font-bold" : "text-down font-bold"}>
-                        {p.direction === "long" ? tx("شراء", "LONG") : tx("بيع", "SHORT")}{" "}
-                        <span dir="ltr">({rr.toFixed(1)}R)</span>
-                      </span>
-                    </div>
-                    <div dir="ltr" className="text-muted text-xs">
-                      E: {p.entry_price} · SL: {p.stop_price} · TP: {p.target_price}
-                    </div>
-                    <div className="flex items-center justify-between pt-1 text-xs">
-                      <span className="text-muted font-sans">{p.author_name}</span>
-                      <div className="flex items-center gap-1.5">
-                        {p.pnl_pct !== undefined && p.pnl_pct !== null && (
-                          <span dir="ltr" className={p.pnl_pct >= 0 ? "text-up font-bold" : "text-down font-bold"}>
-                            {p.pnl_pct >= 0 ? `+${p.pnl_pct}%` : `${p.pnl_pct}%`}
-                          </span>
-                        )}
-                        <span className="px-1.5 py-0.5 rounded bg-surface-2 uppercase text-accent">{statusLabel}</span>
-                      </div>
-                    </div>
-                    {(isAuthor || profile?.role === "admin") && p.status === "open" && (
-                      <div className="flex items-center gap-1.5 pt-1 border-t border-border/50 text-xs font-sans">
-                        <button
-                          type="button"
-                          disabled={verifyingPredId === p.id}
-                          onClick={() => void verifyOnServer("auto")}
-                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-accent/15 text-accent hover:bg-accent/25 disabled:opacity-50"
-                        >
-                          <RefreshCw className={`w-3 h-3 ${verifyingPredId === p.id ? "animate-spin" : ""}`} />
-                          <span>{tx("تحقق بالشموع الحية", "Verify Live Price")}</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={verifyingPredId === p.id}
-                          onClick={() => void verifyOnServer("close")}
-                          className="px-2 py-0.5 rounded border border-border bg-surface-2 text-muted hover:text-text ms-auto disabled:opacity-50"
-                        >
-                          {tx("إغلاق بالسعر الحالي", "Close at Market")}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          <Link
+            href="/ideas"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-accent text-white text-xs font-semibold hover:bg-accent-hover shrink-0"
+          >
+            <span>{tx("تصفح أفكار التداول", "Open Trade Ideas")}</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </Link>
         </section>
       </main>
+      <MarketingFooter />
       <MobileNav />
     </div>
   );

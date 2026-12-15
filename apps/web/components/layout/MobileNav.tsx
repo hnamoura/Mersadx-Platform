@@ -19,6 +19,8 @@ import {
   BookOpen,
   User,
   Lock,
+  Wallet,
+  Lightbulb,
 } from "lucide-react";
 
 export const MobileNav: React.FC = () => {
@@ -79,6 +81,14 @@ export const MobileNav: React.FC = () => {
             <Link href="/live" onClick={() => setMoreOpen(false)} className="flex items-center gap-1.5 p-2 rounded border border-border bg-surface text-text">
               <TrendingUp className="w-3.5 h-3.5 text-up" />
               <span>{tx("بث مباشر", "Live")}</span>
+            </Link>
+            <Link href="/portfolio" onClick={() => setMoreOpen(false)} className="flex items-center gap-1.5 p-2 rounded border border-border bg-surface text-text">
+              <Wallet className="w-3.5 h-3.5 text-primary" />
+              <span>{tx("المحفظة", "Portfolio")}</span>
+            </Link>
+            <Link href="/ideas" onClick={() => setMoreOpen(false)} className="flex items-center gap-1.5 p-2 rounded border border-border bg-surface text-text">
+              <Lightbulb className="w-3.5 h-3.5 text-amber-400" />
+              <span>{tx("الأفكار", "Ideas")}</span>
             </Link>
             {profile ? (
               <button
