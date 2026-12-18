@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
@@ -25,42 +26,38 @@ export default function LiveBroadcastPage() {
   const router = useRouter();
   const { tx } = useLocale();
   const [roomCode, setRoomCode] = React.useState("");
-  const [rooms, setRooms] = React.useState<LiveRoomItem[]>([]);
-  const [loadingRooms, setLoadingRooms] = React.useState(true);
 
-  const loadRooms = React.useCallback(async () => {
-    const sb = getSupabaseClient();
-    if (!sb) {
-      setLoadingRooms(false);
-      return;
-    }
-    setLoadingRooms(true);
-    try {
-      const cutoffIso = new Date(Date.now() - 5 * 60_000).toISOString();
-      const { data } = await sb
-        .from("live_rooms")
-        .select("id,host_name,title,symbol,timeframe,viewer_count,updated_at")
-        .eq("is_active", true)
-        .gte("updated_at", cutoffIso)
-        .order("updated_at", { ascending: false })
-        .limit(24);
-      if (Array.isArray(data)) {
-        const fresh = (data as LiveRoomItem[]).filter((rm) => {
+  const {
+    data: rooms = [],
+    isFetching: loadingRooms,
+    refetch: refetchRooms,
+  } = useQuery<LiveRoomItem[]>({
+    queryKey: ["live-broadcast-rooms"],
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+    queryFn: async () => {
+      const sb = getSupabaseClient();
+      if (!sb) return [];
+      try {
+        const cutoffIso = new Date(Date.now() - 5 * 60_000).toISOString();
+        const { data } = await sb
+          .from("live_rooms")
+          .select("id,host_name,title,symbol,timeframe,viewer_count,updated_at")
+          .eq("is_active", true)
+          .gte("updated_at", cutoffIso)
+          .order("updated_at", { ascending: false })
+          .limit(24);
+        if (!Array.isArray(data)) return [];
+        return (data as LiveRoomItem[]).filter((rm) => {
           const ts = Date.parse(rm.updated_at);
           return !Number.isFinite(ts) || Date.now() - ts <= 5 * 60_000;
         });
-        setRooms(fresh);
+      } catch {
+        // ignore if unauthenticated or offline
+        return [];
       }
-    } catch {
-      // ignore if unauthenticated or offline
-    } finally {
-      setLoadingRooms(false);
-    }
-  }, []);
-
-  React.useEffect(() => {
-    void loadRooms();
-  }, [loadRooms]);
+    },
+  });
 
   const joinRoom = (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +138,7 @@ export default function LiveBroadcastPage() {
             </h2>
             <button
               type="button"
-              onClick={() => void loadRooms()}
+              onClick={() => void refetchRooms()}
               className="px-3 py-1.5 rounded-lg border border-border bg-surface-2 text-xs text-muted hover:text-text flex items-center gap-1.5"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingRooms ? "animate-spin" : ""}`} />

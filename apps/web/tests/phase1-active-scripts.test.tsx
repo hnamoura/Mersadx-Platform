@@ -354,7 +354,12 @@ describe("Phase 1 — Active Scripts & Chart-Side Controls", () => {
     expect(adapterSrc).not.toContain("if (!isPrimary || allKlinesRef.current.length === 0 || customScripts.length === 0)");
 
     const shellSrc = fs.readFileSync(path.resolve("components/layout/shell.tsx"), "utf8");
-    expect(shellSrc).toContain("openCustomScriptEditor(cs.id)");
-    expect(shellSrc).toContain("setSelectedCustomScriptId(cs.id)");
+    const objectsTabSrc = fs.readFileSync(
+      path.resolve("components/layout/ObjectsRailTab.tsx"),
+      "utf8"
+    );
+    expect(shellSrc).toContain("<ObjectsRailTab />");
+    expect(objectsTabSrc).toContain("openCustomScriptEditor(cs.id)");
+    expect(objectsTabSrc).toContain("setSelectedCustomScriptId(cs.id)");
   });
 });

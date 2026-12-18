@@ -38,11 +38,14 @@ import { WatchlistRow } from "@/components/layout/WatchlistRow";
 import { NewsRailTab } from "@/components/layout/NewsRailTab";
 import { CalendarRailTab } from "@/components/layout/CalendarRailTab";
 import { AlertsRailTab } from "@/components/layout/AlertsRailTab";
+import { ObjectsRailTab } from "@/components/layout/ObjectsRailTab";
+import { ScreenerRailTab } from "@/components/layout/ScreenerRailTab";
+import { PortfolioRailTab } from "@/components/layout/PortfolioRailTab";
 import { MacroGaugesStrip } from "@/components/markets/MacroGaugesStrip";
 import { useToast } from "@/lib/toast";
 import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
 import { useLiveRoomVoice, type VoiceSignalPayload } from "@/lib/live-voice";
-import { computePortfolioSummary, formatPortfolioCsv, resolvePortfolioQuote } from "@/lib/portfolio-utils";
+import { resolvePortfolioQuote } from "@/lib/portfolio-utils";
 import {
   fetchMarketQuotes,
   fetchMarketFundamentals,
@@ -70,10 +73,7 @@ import {
   List,
   BookOpen,
   Keyboard,
-  Eye,
-  EyeOff,
   Trash2,
-  Unlock,
   ChevronDown,
   ChevronUp,
   ChevronLeft,
@@ -103,7 +103,6 @@ import {
   User,
   MoreHorizontal,
   Activity,
-  Settings,
   Code2,
   Pin,
 } from "lucide-react";
@@ -2032,36 +2031,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     setAlertsModalOpen,
     setPrefillAlertPrice,
     hoveredCandle,
-    activeIndicators,
-    toggleIndicator,
-    removeIndicator,
-    reorderIndicator,
-    customScripts,
-    toggleCustomScript,
-    removeCustomScriptFromChart,
-    reorderCustomScripts,
-    setSelectedCustomScriptId,
-    openCustomScriptEditor,
-    setSelectedIndicator,
-    setIndicatorsModalOpen,
-    compareSymbols,
-    removeCompareSymbol,
     drawings,
-    selectedDrawingId,
-    setSelectedDrawingId,
-    selectedDrawingIds,
-    toggleSelectDrawing,
-    drawingGroups,
-    groupSelectedDrawings,
-    toggleDrawingGroupVisibility,
-    toggleDrawingGroupLock,
-    renameDrawingGroup,
-    ungroupDrawingGroup,
-    deleteDrawingGroup,
-    reorderDrawing,
-    toggleDrawing,
-    updateDrawing,
-    removeDrawing,
     aiZones,
     aiSummaryAr,
     aiSummaryEn,
@@ -2073,8 +2043,6 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     symbolNotes,
     setSymbolNote,
     portfolioEntries: portfolio,
-    addPortfolioEntry,
-    removePortfolioEntry,
     pinnedRightRailTabs,
     togglePinnedRightRailTab,
   } = useChartStore();
@@ -2085,10 +2053,6 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const [railMoreOpen, setRailMoreOpen] = React.useState(false);
   const railMoreRef = React.useRef<HTMLDivElement>(null);
   const [drawerOpen, setDrawerOpen] = React.useState(true);
-  const [editingGroupId, setEditingGroupId] = React.useState<string | null>(null);
-  const [editingGroupName, setEditingGroupName] = React.useState("");
-  const [screenerFilter, setScreenerFilter] = React.useState<"all" | "gainers" | "losers">("all");
-  const [screenerQuery, setScreenerQuery] = React.useState("");
   const [qaOutput, setQaOutput] = React.useState<string>("");
   const [dragIndex, setDragIndex] = React.useState<number | null>(null);
   const [detailsOpen, setDetailsOpen] = React.useState(true);
@@ -2104,17 +2068,10 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const symbolNote = symbolNotes[activeSymbol] ?? "";
   const handleNoteChange = (val: string) => setSymbolNote(activeSymbol, val);
   const importInputRef = React.useRef<HTMLInputElement>(null);
-  const [pfSymbol, setPfSymbol] = React.useState("");
-  const [pfQty, setPfQty] = React.useState("");
-  const [pfBuy, setPfBuy] = React.useState("");
   const [delayedQuotesMap, setDelayedQuotesMap] = React.useState<
     Record<string, { lastPrice: number; priceChangePercent: number }>
   >({});
-  const [screenerDelayedRows, setScreenerDelayedRows] = React.useState<
-    Array<{ symbol: string; lastPrice: number; priceChangePercent: number; quoteVolume: number; delayed?: boolean }>
-  >([]);
   const [symbolFundamentals, setSymbolFundamentals] = React.useState<MarketFundamentals | null>(null);
-  const [groupInputName, setGroupInputName] = React.useState("");
   const [watchlistMenuOpen, setWatchlistMenuOpen] = React.useState(false);
   const [wlQuery, setWlQuery] = React.useState("");
   const [wlSort, setWlSort] = React.useState<"custom" | "symbol" | "price" | "change">("custom");
@@ -2139,35 +2096,6 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
       document.removeEventListener("mousedown", onDown);
     };
   }, [watchlistMenuOpen]);
-
-  React.useEffect(() => {
-    if (tab !== "screener") return;
-    let active = true;
-    void (async () => {
-      const classes = ["forex", "us", "metals", "indices", "egx", "tadawul"] as const;
-      const merged: Array<{ symbol: string; lastPrice: number; priceChangePercent: number; quoteVolume: number; delayed: boolean }> = [];
-      for (const cls of classes) {
-        try {
-          const rows = await fetchMarketQuotes(cls);
-          for (const q of rows) {
-            merged.push({
-              symbol: q.symbol,
-              lastPrice: q.price,
-              priceChangePercent: q.changePercent,
-              quoteVolume: q.volume,
-              delayed: true,
-            });
-          }
-        } catch {
-          // ignore offline API
-        }
-      }
-      if (active) setScreenerDelayedRows(merged);
-    })();
-    return () => {
-      active = false;
-    };
-  }, [tab]);
 
   React.useEffect(() => {
     if (!isDelayedSymbol(activeSymbol)) {
@@ -3110,548 +3038,15 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           )}
         </div>
       )}
-      {tab === "objects" && (
-        <div className="flex-1 overflow-y-auto space-y-1.5">
-          {selectedDrawingIds.length >= 2 && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                groupSelectedDrawings(groupInputName || tx("مجموعة", "Group"));
-                setGroupInputName("");
-              }}
-              className="flex items-center gap-1 p-1.5 rounded border border-accent/50 bg-accent/10"
-            >
-              <input
-                type="text"
-                value={groupInputName}
-                onChange={(e) => setGroupInputName(e.target.value)}
-                placeholder={tx("اسم المجموعة…", "Group name…")}
-                className="flex-1 min-w-0 rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
-              />
-              <button
-                type="submit"
-                className="px-2.5 py-1 rounded bg-accent text-white text-xs font-semibold"
-              >
-                {tx("تجميع", "Group")} ({selectedDrawingIds.length})
-              </button>
-            </form>
-          )}
-          {drawings.length === 0 &&
-          activeIndicators.length === 0 &&
-          customScripts.length === 0 &&
-          compareSymbols.length === 0 ? (
-            <div className="py-8 text-center text-xs text-muted px-2">
-              {tx("لا توجد عناصر أو رسومات على هذا الشارت", "No drawings or indicators on this chart")}
-            </div>
-          ) : (
-            <>
-              {activeIndicators.length > 0 && (
-                <div className="space-y-1 pb-1.5 border-b border-border/50">
-                  <div className="text-xs font-semibold text-muted px-1">
-                    {tx("المؤشرات", "Indicators")} ({activeIndicators.length})
-                  </div>
-                  {activeIndicators.map((ind, idx) => (
-                    <div
-                      key={ind.id}
-                      className="flex items-center justify-between p-1.5 rounded border border-border/50 bg-surface-2 text-xs gap-1"
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: ind.color || "#38bdf8" }}
-                        />
-                        <span className="truncate font-mono text-text">{ind.defId}</span>
-                      </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => reorderIndicator(idx, idx - 1)}
-                          className="p-1 text-muted hover:text-text disabled:opacity-30"
-                          title={tx("تحريك للأعلى", "Move up")}
-                        >
-                          <ChevronUp className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === activeIndicators.length - 1}
-                          onClick={() => reorderIndicator(idx, idx + 1)}
-                          className="p-1 text-muted hover:text-text disabled:opacity-30"
-                          title={tx("تحريك للأسفل", "Move down")}
-                        >
-                          <ChevronDown className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleIndicator(ind.id)}
-                          className="p-1 text-muted hover:text-text"
-                          aria-label={ind.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
-                        >
-                          {ind.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => removeIndicator(ind.id)}
-                          className="p-1 text-muted hover:text-down"
-                          aria-label={tx("حذف", "Delete")}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {customScripts.length > 0 && (
-                <div className="space-y-1 pb-1.5 border-b border-border/50">
-                  <div className="text-xs font-semibold text-muted px-1">
-                    {tx("سكربتات مرصاد", "MersadScript")} ({customScripts.length})
-                  </div>
-                  {customScripts.map((cs, idx) => {
-                    const canEditSource = !cs.isPrivateRuntime && Boolean(cs.source?.trim());
-                    return (
-                      <div
-                        key={cs.id}
-                        className="flex items-center justify-between p-1.5 rounded border border-border/50 bg-surface-2 text-xs gap-1"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSelectedIndicator(null);
-                            setSelectedCustomScriptId(cs.id);
-                            setIndicatorsModalOpen(true);
-                          }}
-                          className="truncate font-mono text-accent hover:underline text-start flex-1 min-w-0"
-                          title={tx("إعدادات السكربت", "Script settings")}
-                        >
-                          {cs.title}
-                        </button>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => reorderCustomScripts(idx, idx - 1)}
-                            className="p-1 text-muted hover:text-text disabled:opacity-30"
-                            title={tx("تحريك للأعلى", "Move up")}
-                          >
-                            <ChevronUp className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === customScripts.length - 1}
-                            onClick={() => reorderCustomScripts(idx, idx + 1)}
-                            className="p-1 text-muted hover:text-text disabled:opacity-30"
-                            title={tx("تحريك للأسفل", "Move down")}
-                          >
-                            <ChevronDown className="w-3 h-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedIndicator(null);
-                              setSelectedCustomScriptId(cs.id);
-                              setIndicatorsModalOpen(true);
-                            }}
-                            className="p-1 text-muted hover:text-accent"
-                            title={tx("إعدادات السكربت", "Script settings")}
-                            aria-label={tx("إعدادات السكربت", "Script settings")}
-                          >
-                            <Settings className="w-3 h-3" />
-                          </button>
-                          {canEditSource && (
-                            <button
-                              type="button"
-                              onClick={() => openCustomScriptEditor(cs.id)}
-                              className="p-1 text-muted hover:text-accent"
-                              title={tx("تعديل الكود", "Edit source")}
-                              aria-label={tx("تعديل الكود", "Edit source")}
-                            >
-                              <Code2 className="w-3 h-3" />
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => toggleCustomScript(cs.id)}
-                            className="p-1 text-muted hover:text-text"
-                            aria-label={cs.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
-                          >
-                            {cs.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => removeCustomScriptFromChart(cs.id)}
-                            className="p-1 text-muted hover:text-down"
-                            aria-label={tx("حذف", "Delete")}
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {compareSymbols.length > 0 && (
-                <div className="space-y-1 pb-1.5 border-b border-border/50">
-                  <div className="text-xs font-semibold text-muted px-1">
-                    {tx("رموز المقارنة", "Compare Symbols")} ({compareSymbols.length})
-                  </div>
-                  {compareSymbols.map((sym) => (
-                    <div
-                      key={sym}
-                      className="flex items-center justify-between p-1.5 rounded border border-border/50 bg-surface-2 text-xs gap-1"
-                    >
-                      <span className="truncate font-mono text-text">{sym}</span>
-                      <button
-                        type="button"
-                        onClick={() => removeCompareSymbol(sym)}
-                        className="p-1 text-muted hover:text-down"
-                        aria-label={tx("حذف", "Delete")}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {drawings.length > 0 && (
-                <div className="text-xs font-semibold text-muted px-1">
-                  {tx("الرسومات", "Drawings")} ({drawings.length})
-                </div>
-              )}
-
-              {drawingGroups.map((grp) => {
-                const grpMembers = drawings.filter((d) => d.groupId === grp.id);
-                if (grpMembers.length === 0) return null;
-                return (
-                  <div key={grp.id} className="rounded border border-border/60 bg-surface-2/60 p-1.5 space-y-1">
-                    <div className="flex items-center justify-between text-xs font-semibold text-text gap-1">
-                      {editingGroupId === grp.id ? (
-                        <form
-                          onSubmit={(e) => {
-                            e.preventDefault();
-                            renameDrawingGroup(grp.id, editingGroupName);
-                            setEditingGroupId(null);
-                          }}
-                          className="flex-1 flex items-center gap-1 min-w-0"
-                        >
-                          <input
-                            type="text"
-                            value={editingGroupName}
-                            onChange={(e) => setEditingGroupName(e.target.value)}
-                            onBlur={() => {
-                              renameDrawingGroup(grp.id, editingGroupName);
-                              setEditingGroupId(null);
-                            }}
-                            autoFocus
-                            className="flex-1 min-w-0 rounded border border-accent bg-surface px-1.5 py-0.5 text-xs text-text outline-none"
-                          />
-                        </form>
-                      ) : (
-                        <span className="truncate">
-                          {grp.name} ({grpMembers.length})
-                        </span>
-                      )}
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingGroupId(grp.id);
-                            setEditingGroupName(grp.name);
-                          }}
-                          className="p-0.5 text-muted hover:text-text"
-                          title={tx("إعادة تسمية المجموعة", "Rename group")}
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleDrawingGroupLock(grp.id)}
-                          className="p-0.5 text-muted hover:text-text"
-                          title={grp.locked ? tx("فتح قفل المجموعة", "Unlock group") : tx("قفل المجموعة", "Lock group")}
-                        >
-                          {grp.locked ? <Lock className="w-3 h-3 text-accent" /> : <Unlock className="w-3 h-3" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleDrawingGroupVisibility(grp.id)}
-                          className="p-0.5 text-muted hover:text-text"
-                          title={grp.visible ? tx("إخفاء المجموعة", "Hide group") : tx("إظهار المجموعة", "Show group")}
-                        >
-                          {grp.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => ungroupDrawingGroup(grp.id)}
-                          className="p-0.5 text-muted hover:text-accent"
-                          title={tx("فك التجميع", "Ungroup")}
-                        >
-                          <Layers className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteDrawingGroup(grp.id)}
-                          className="p-0.5 text-muted hover:text-down"
-                          title={tx("حذف المجموعة", "Delete group")}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                    {grpMembers.map((d) => {
-                      const isSelected = selectedDrawingId === d.id;
-                      const isChecked = selectedDrawingIds.includes(d.id);
-                      return (
-                        <div
-                          key={d.id}
-                          onClick={() => {
-                            setSelectedDrawingId(d.id);
-                            const firstPt = d.points?.[0];
-                            if (firstPt && typeof firstPt === "object" && Number.isFinite(firstPt.timestamp)) {
-                              chartActionsRef.current?.scrollToTimestamp?.(firstPt.timestamp);
-                            }
-                          }}
-                          className={`flex items-center justify-between ps-2 p-1.5 rounded border text-xs cursor-pointer ${
-                            isSelected ? "border-accent bg-accent/10" : "border-border/40 bg-surface hover:border-border"
-                          }`}
-                        >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              onClick={(e) => e.stopPropagation()}
-                              onChange={() => toggleSelectDrawing(d.id)}
-                              className="accent-accent w-3 h-3 shrink-0"
-                            />
-                            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: d.color || "#7c3aed" }} />
-                            <span className="truncate font-mono text-text">{d.label || d.tool}</span>
-                          </div>
-                          <div className="flex items-center gap-0.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                reorderDrawing(d.id, "up");
-                              }}
-                              className="p-1 text-muted hover:text-text"
-                              title={tx("للأعلى", "Move up")}
-                            >
-                              <ChevronUp className="w-3 h-3" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                reorderDrawing(d.id, "down");
-                              }}
-                              className="p-1 text-muted hover:text-text"
-                              title={tx("للأسفل", "Move down")}
-                            >
-                              <ChevronDown className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleDrawing(d.id);
-                              }}
-                              className="p-1 text-muted hover:text-text"
-                              aria-label={d.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
-                            >
-                              {d.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                removeDrawing(d.id);
-                              }}
-                              className="p-1 text-muted hover:text-down"
-                              aria-label={tx("حذف", "Delete")}
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })}
-
-              {drawings
-                .filter((d) => !d.groupId || !drawingGroups.some((g) => g.id === d.groupId))
-                .map((d) => {
-                  const isSelected = selectedDrawingId === d.id;
-                  const isChecked = selectedDrawingIds.includes(d.id);
-                  return (
-                    <div
-                      key={d.id}
-                      onClick={() => {
-                        setSelectedDrawingId(d.id);
-                        const firstPt = d.points?.[0];
-                        if (firstPt && typeof firstPt === "object" && Number.isFinite(firstPt.timestamp)) {
-                          chartActionsRef.current?.scrollToTimestamp?.(firstPt.timestamp);
-                        }
-                      }}
-                      className={`flex items-center justify-between p-2 rounded border text-xs cursor-pointer ${
-                        isSelected
-                          ? "border-accent bg-accent/10"
-                          : "border-border/50 bg-surface-2 hover:border-border"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={() => toggleSelectDrawing(d.id)}
-                          className="accent-accent w-3 h-3 shrink-0"
-                        />
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: d.color || "#7c3aed" }}
-                        />
-                        <span className="truncate font-mono text-text">
-                          {d.label || d.tool}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            reorderDrawing(d.id, "up");
-                          }}
-                          className="p-1 text-muted hover:text-text"
-                          title={tx("للأعلى", "Move up")}
-                        >
-                          <ChevronUp className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            reorderDrawing(d.id, "down");
-                          }}
-                          className="p-1 text-muted hover:text-text"
-                          title={tx("للأسفل", "Move down")}
-                        >
-                          <ChevronDown className="w-3 h-3" />
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            updateDrawing(d.id, { locked: !d.locked });
-                          }}
-                          className="p-1 text-muted hover:text-text"
-                          aria-label={d.locked ? tx("فتح القفل", "Unlock") : tx("قفل", "Lock")}
-                        >
-                          {d.locked ? <Lock className="w-3 h-3 text-accent" /> : <Unlock className="w-3 h-3" />}
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleDrawing(d.id);
-                          }}
-                          className="p-1 text-muted hover:text-text"
-                          aria-label={d.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
-                        >
-                          {d.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
-                        </button>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            removeDrawing(d.id);
-                          }}
-                          className="p-1 text-muted hover:text-down"
-                          aria-label={tx("حذف", "Delete")}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-            </>
-          )}
-        </div>
-      )}
+      {tab === "objects" && <ObjectsRailTab />}
 
       {tab === "screener" && (
-        <div className="flex-1 flex flex-col overflow-hidden text-xs space-y-2">
-          <div className="flex items-center gap-1">
-            {(
-              [
-                { id: "all", ar: "الأكثر تداولاً", en: "Volume" },
-                { id: "gainers", ar: "رابحون", en: "Gainers" },
-                { id: "losers", ar: "خاسرون", en: "Losers" },
-              ] as const
-            ).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setScreenerFilter(f.id)}
-                className={`flex-1 py-1 rounded border text-xs ${
-                  screenerFilter === f.id
-                    ? "border-accent bg-accent/15 text-accent font-medium"
-                    : "border-border bg-surface-2 text-muted hover:text-text"
-                }`}
-              >
-                {tx(f.ar, f.en)}
-              </button>
-            ))}
-          </div>
-          <input
-            type="text"
-            value={screenerQuery}
-            onChange={(e) => setScreenerQuery(e.target.value)}
-            placeholder={tx("تصفية الرمز…", "Filter symbol…")}
-            className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-xs outline-none focus:border-accent"
-          />
-          <div className="flex-1 overflow-y-auto divide-y divide-border/50">
-            {[...allTickers, ...screenerDelayedRows]
-              .filter((t) => !screenerQuery || t.symbol.toLowerCase().includes(screenerQuery.toLowerCase()))
-              .filter((t) =>
-                screenerFilter === "gainers"
-                  ? t.priceChangePercent > 0
-                  : screenerFilter === "losers"
-                  ? t.priceChangePercent < 0
-                  : true
-              )
-              .sort((a, b) =>
-                screenerFilter === "gainers"
-                  ? b.priceChangePercent - a.priceChangePercent
-                  : screenerFilter === "losers"
-                  ? a.priceChangePercent - b.priceChangePercent
-                  : b.quoteVolume - a.quoteVolume
-              )
-              .slice(0, 50)
-              .map((t) => (
-                <button
-                  key={t.symbol}
-                  type="button"
-                  onClick={() => {
-                    setSymbol(t.symbol);
-                    onCloseMobile?.();
-                  }}
-                  className={`w-full py-1.5 px-1.5 flex items-center justify-between hover:bg-surface-2 text-xs font-mono ${
-                    t.symbol === activeSymbol ? "bg-accent/10 text-accent" : "text-text"
-                  }`}
-                >
-                  <span className="flex items-center gap-1.5 min-w-0 max-w-[105px]">
-                    <AssetIcon symbol={t.symbol} size={16} />
-                    <span className="font-semibold truncate">{t.symbol}</span>
-                  </span>
-                  <span dir="ltr" className="text-muted">{formatAssetPrice(t.lastPrice, t.symbol)}</span>
-                  <span dir="ltr" className={t.priceChangePercent >= 0 ? "text-up" : "text-down"}>
-                    {formatSignedPercent(t.priceChangePercent)}
-                  </span>
-                </button>
-              ))}
-          </div>
-        </div>
+        <ScreenerRailTab
+          allTickers={allTickers}
+          activeSymbol={activeSymbol}
+          setSymbol={setSymbol}
+          onCloseMobile={onCloseMobile}
+        />
       )}
 
       {tab === "qa" && (
@@ -3892,197 +3287,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
       {tab === "calendar" && <CalendarRailTab />}
 
       {tab === "portfolio" && (
-        <div className="flex-1 flex flex-col overflow-hidden text-xs space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <span className="font-semibold text-muted">{tx("محفظتي", "My Portfolio")}</span>
-            <div className="flex items-center gap-1">
-              <Link
-                href="/portfolio"
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface-2 text-xs text-accent hover:border-accent"
-              >
-                {tx("لوحة المحفظة", "Full view")}
-              </Link>
-              {portfolio.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const csv = formatPortfolioCsv(portfolio, getRailQuote);
-                    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = "mersadx-portfolio.csv";
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface-2 text-xs text-accent hover:border-accent"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>CSV</span>
-                </button>
-              )}
-            </div>
-          </div>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const sym = (pfSymbol || activeSymbol).trim().toUpperCase();
-              const qty = Number(pfQty);
-              const buyPrice = Number(pfBuy);
-              if (!sym || !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(buyPrice) || buyPrice <= 0) {
-                return;
-              }
-              addPortfolioEntry({ symbol: sym, qty, buyPrice });
-              setPfQty("");
-              setPfBuy("");
-            }}
-            className="grid grid-cols-3 gap-1 p-1.5 rounded border border-border bg-surface-2"
-          >
-            <input
-              value={pfSymbol}
-              onChange={(e) => setPfSymbol(e.target.value)}
-              placeholder={activeSymbol}
-              className="rounded border border-border bg-surface px-1.5 py-1 text-xs font-mono outline-none"
-            />
-            <input
-              type="number"
-              step="any"
-              value={pfQty}
-              onChange={(e) => setPfQty(e.target.value)}
-              placeholder={tx("الكمية", "Qty")}
-              className="rounded border border-border bg-surface px-1.5 py-1 text-xs font-mono outline-none"
-            />
-            <div className="flex gap-1">
-              <input
-                type="number"
-                step="any"
-                value={pfBuy}
-                onChange={(e) => setPfBuy(e.target.value)}
-                placeholder={tx("سعر", "Buy")}
-                className="w-full min-w-0 rounded border border-border bg-surface px-1.5 py-1 text-xs font-mono outline-none"
-              />
-              <button
-                type="submit"
-                className="px-2 rounded bg-accent text-white text-xs shrink-0"
-              >
-                +
-              </button>
-            </div>
-          </form>
-
-          {(() => {
-            const railSummary = computePortfolioSummary(portfolio, getRailQuote);
-            const openPortfolio = railSummary.openLots;
-            const totalVal = railSummary.totalValue;
-            const totalPnl = railSummary.unrealizedPnl;
-            const totalPct = railSummary.unrealizedPnlPct;
-            const realizedPnl = railSummary.realizedPnl;
-            // Compute weighted-average summary per symbol when multiple buy lots exist
-            const bySymbol = new Map<string, { qty: number; cost: number; lots: typeof portfolio }>();
-            for (const lot of openPortfolio) {
-              const prev = bySymbol.get(lot.symbol) ?? { qty: 0, cost: 0, lots: [] };
-              prev.qty += lot.qty;
-              prev.cost += lot.qty * lot.buyPrice;
-              prev.lots.push(lot);
-              bySymbol.set(lot.symbol, prev);
-            }
-            const multiLotSymbols = Array.from(bySymbol.entries()).filter(([, g]) => g.lots.length > 1);
-            return (
-              <div className="flex-1 overflow-y-auto space-y-1.5">
-                {portfolio.length > 0 && (
-                  <div dir="ltr" className="p-2 rounded border border-border bg-surface-2 space-y-0.5 font-mono text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-text font-semibold">${totalVal.toFixed(2)}</span>
-                      <span className={totalPnl >= 0 ? "text-up" : "text-down"}>
-                        {totalPnl >= 0 ? "+" : ""}${totalPnl.toFixed(2)} ({totalPct.toFixed(2)}%)
-                      </span>
-                    </div>
-                    {railSummary.closedLots.length > 0 && (
-                      <div className="flex items-center justify-between text-muted">
-                        <span>{tx("محقق", "Realized")}</span>
-                        <span className={realizedPnl >= 0 ? "text-up" : "text-down"}>
-                          {realizedPnl >= 0 ? "+" : ""}${realizedPnl.toFixed(2)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                )}
-                {multiLotSymbols.length > 0 && (
-                  <div className="space-y-1">
-                    {multiLotSymbols.map(([sym, grp]) => {
-                      const avgBuy = grp.qty > 0 ? grp.cost / grp.qty : 0;
-                      const cur = getRailQuote(sym)?.price ?? avgBuy;
-                      const val = cur * grp.qty;
-                      const pnlPct = avgBuy > 0 ? ((cur - avgBuy) / avgBuy) * 100 : 0;
-                      return (
-                        <div
-                          key={`avg-${sym}`}
-                          className="px-2 py-1 rounded border border-accent/30 bg-accent/5 flex items-center justify-between text-xs font-mono"
-                        >
-                          <span className="text-text font-semibold">
-                            {sym} ({grp.lots.length}× {tx("متوسط", "avg")} @ {formatAssetPrice(avgBuy, sym)})
-                          </span>
-                          <span dir="ltr" className={pnlPct >= 0 ? "text-up" : "text-down"}>
-                            ${val.toFixed(2)} ({pnlPct >= 0 ? "+" : ""}
-                            {pnlPct.toFixed(2)}%)
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-                {openPortfolio.length === 0 ? (
-                  <div className="py-6 text-center text-muted">
-                    {tx("أضف ممتلكاتك لمتابعة الربح والخسارة الحية", "Add holdings to track live PnL")}
-                  </div>
-                ) : (
-                  openPortfolio.map((h) => {
-                    const cur = getRailQuote(h.symbol)?.price ?? h.buyPrice;
-                    const val = cur * h.qty;
-                    const pnl = (cur - h.buyPrice) * h.qty;
-                    const pnlPct = h.buyPrice > 0 ? ((cur - h.buyPrice) / h.buyPrice) * 100 : 0;
-                    const sharePct = totalVal > 0 ? (val / totalVal) * 100 : 0;
-                    return (
-                      <div
-                        key={h.id}
-                        className="p-2 rounded border border-border/60 bg-surface-2/60 flex items-center justify-between gap-2"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <AssetIcon symbol={h.symbol} size={20} />
-                          <div className="min-w-0">
-                            <div className="font-mono font-semibold text-text">
-                              {h.symbol} · {sharePct.toFixed(0)}%
-                            </div>
-                            <div dir="ltr" className="text-xs font-mono text-muted">
-                              {h.qty} @ {h.buyPrice} → {formatAssetPrice(cur, h.symbol)}
-                            </div>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <div dir="ltr" className="text-end font-mono">
-                            <div className="text-text">${val.toFixed(2)}</div>
-                            <div className={`text-xs ${pnl >= 0 ? "text-up" : "text-down"}`}>
-                              {pnl >= 0 ? "+" : ""}
-                              {pnlPct.toFixed(2)}%
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => removePortfolioEntry(h.id)}
-                            className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-down"
-                            aria-label={tx("حذف", "Delete")}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })
-                )}
-              </div>
-            );
-          })()}
-        </div>
+        <PortfolioRailTab activeSymbol={activeSymbol} getQuote={getRailQuote} />
       )}
         </aside>
   ) : null;
