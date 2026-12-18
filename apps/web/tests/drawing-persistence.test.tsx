@@ -353,13 +353,13 @@ describe("Drawing persistence regressions", () => {
     });
   });
 
-  it("registers every TOOL_TO_OVERLAY target in chart-indicators.ts or klinecharts built-ins", () => {
+  it("registers every TOOL_TO_OVERLAY target in chart-drawing-overlays.ts or klinecharts built-ins", () => {
     const adapterSrc = readFileSync(
-      resolve(__dirname, "../components/chart/KLineChartAdapter.tsx"),
+      resolve(__dirname, "../components/chart/chart-adapter-utils.ts"),
       "utf8"
     );
     const indicatorsSrc = readFileSync(
-      resolve(__dirname, "../lib/chart-indicators.ts"),
+      resolve(__dirname, "../lib/chart-drawing-overlays.ts"),
       "utf8"
     );
 

@@ -353,7 +353,7 @@ describe("Phase 1 — Active Scripts & Chart-Side Controls", () => {
     expect(adapterSrc).toContain("paneScriptResults");
     expect(adapterSrc).not.toContain("if (!isPrimary || allKlinesRef.current.length === 0 || customScripts.length === 0)");
 
-    const shellSrc = fs.readFileSync(path.resolve("components/layout/shell.tsx"), "utf8");
+    const shellSrc = fs.readFileSync(path.resolve("components/layout/RightRail.tsx"), "utf8");
     const objectsTabSrc = fs.readFileSync(
       path.resolve("components/layout/ObjectsRailTab.tsx"),
       "utf8"

@@ -442,7 +442,7 @@ describe("Phase 3A — Automatic Harmonic Analysis Engine, UI & Overlays", () =>
   });
 
   it("registers aiHarmonicPattern overlay and wires ai-harmonics group into KLineChartAdapter", () => {
-    const indicatorsSrc = fs.readFileSync(path.resolve("lib/chart-indicators.ts"), "utf8");
+    const indicatorsSrc = fs.readFileSync(path.resolve("lib/chart-drawing-overlays.ts"), "utf8");
     const adapterSrc = fs.readFileSync(path.resolve("components/chart/KLineChartAdapter.tsx"), "utf8");
 
     expect(indicatorsSrc).toContain('name: "aiHarmonicPattern"');

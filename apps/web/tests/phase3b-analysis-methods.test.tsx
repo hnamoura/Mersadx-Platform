@@ -364,7 +364,7 @@ describe("Phase 3B — Additional $0 Local Analysis Engines, UI & Overlays", () 
     fireEvent.click(screen.getByTestId("load-wyckoff"));
     expect(screen.getByText(/Wyckoff ·/i)).toBeTruthy();
 
-    const indicatorsSrc = fs.readFileSync(path.resolve("lib/chart-indicators.ts"), "utf8");
+    const indicatorsSrc = fs.readFileSync(path.resolve("lib/chart-drawing-overlays.ts"), "utf8");
     const adapterSrc = fs.readFileSync(path.resolve("components/chart/KLineChartAdapter.tsx"), "utf8");
     for (const overlayName of [
       "aiWyckoff",
