@@ -119,6 +119,7 @@ vi.mock("klinecharts", () => ({
 }));
 
 import { ChartProvider, useChartStore } from "@/lib/store";
+import { useDrawingStore } from "@/lib/stores/drawing-store";
 import { LocaleProvider } from "@/lib/locale";
 import { ToastProvider } from "@/lib/toast";
 import { TopBar, MobileNav } from "@/components/layout/shell";
@@ -163,6 +164,7 @@ function setViewport(width: number, height: number) {
 describe("Phase 2D — Dedicated Mobile-First Experience", () => {
   beforeEach(() => {
     localStorage.clear();
+    useDrawingStore.getState().resetDrawings();
     vi.clearAllMocks();
     setViewport(375, 812);
   });

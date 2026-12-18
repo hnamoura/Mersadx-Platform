@@ -20,6 +20,17 @@ import {
   type IndicatorTemplate,
   type IndicatorView,
 } from "@/lib/stores/indicator-store";
+import {
+  useDrawingStore,
+  ELLIOTT_DEGREES,
+  type Drawing,
+  type DrawingDefaultStyle,
+  type DrawingGroup,
+  type DrawingTemplate,
+  type DrawingTool,
+  type MagnetMode,
+} from "@/lib/stores/drawing-store";
+export { ELLIOTT_DEGREES };
 export type {
   CustomChartScript,
   ScriptInputDef,
@@ -30,6 +41,12 @@ export type {
   IndicatorSource,
   IndicatorTemplate,
   IndicatorView,
+  Drawing,
+  DrawingDefaultStyle,
+  DrawingGroup,
+  DrawingTemplate,
+  DrawingTool,
+  MagnetMode,
 };
 import { getApiBaseUrl } from "@/lib/api";
 import { isDelayedSymbol, parseSymbolDescriptor, type TickerView } from "@mersadx/shared";
@@ -57,7 +74,7 @@ import {
 } from "@/lib/paper-trading";
 import { LocaleContext } from "@/lib/locale";
 import type { EvalResult } from "@/lib/scripting/mersadscript/evaluator";
-import { isDrawingVisibleForTimeframe, type FibLevelConfig } from "@/lib/quant-indicators";
+import { isDrawingVisibleForTimeframe } from "@/lib/quant-indicators";
 import {
   getDefaultLayersForSchool,
   type AIAnalysisPayload,
@@ -327,166 +344,6 @@ export const DEFAULT_APPEARANCE_TEMPLATES: AppearanceTemplate[] = [
     builtIn: true,
   },
 ];
-
-export interface DrawingTemplate {
-  id: string;
-  name: string;
-  tool: DrawingTool;
-  color: string;
-  lineWidth?: number;
-  lineStyle?: "solid" | "dashed" | "dotted";
-  fillColor?: string;
-  fillOpacity?: number;
-  fontSize?: number;
-  arrowHead?: "none" | "end" | "both";
-  degree?: string;
-  showPriceOnYAxis?: boolean;
-  showStats?: boolean;
-  showMidline?: boolean;
-  fibReverse?: boolean;
-  fibLogScale?: boolean;
-  textVAlign?: "top" | "middle" | "bottom";
-  riskPct?: number;
-}
-
-export interface DrawingGroup {
-  id: string;
-  name: string;
-  visible: boolean;
-  locked: boolean;
-}
-
-export const ELLIOTT_DEGREES = [
-  "Grand Supercycle",
-  "Supercycle",
-  "Cycle",
-  "Primary",
-  "Intermediate",
-  "Minor",
-  "Minute",
-  "Minuette",
-  "Subminuette",
-  "Micro",
-  "Submicro",
-  "Miniscule",
-  "Supermillennium",
-  "Millennium",
-  "Submillennium",
-] as const;
-
-export interface Drawing {
-  id: string;
-  tool: DrawingTool;
-  symbol?: string;
-  points: Array<{ timestamp: number; value: number; dataIndex?: number }> | number[];
-  color: string;
-  visible: boolean;
-  locked?: boolean;
-  label?: string;
-  lineWidth?: number;
-  lineStyle?: "solid" | "dashed" | "dotted";
-  fillColor?: string;
-  fillOpacity?: number;
-  fontSize?: number;
-  arrowHead?: "none" | "end" | "both";
-  timeframe?: string;
-  visibilityTf?: "all" | "current" | "above" | "below";
-  textAlign?: "start" | "center" | "end";
-  extendLeft?: boolean;
-  extendRight?: boolean;
-  degree?: string;
-  fibLevels?: FibLevelConfig[];
-  groupId?: string;
-  vwapSource?: "hlc3" | "close" | "hl2" | "ohlc4";
-  vwapBands?: number;
-  ghostSeed?: number;
-  showPriceOnYAxis?: boolean;
-  showStats?: boolean;
-  showMidline?: boolean;
-  fibReverse?: boolean;
-  fibLogScale?: boolean;
-  textVAlign?: "top" | "middle" | "bottom";
-  riskPct?: number;
-  accountSize?: number;
-}
-
-export type DrawingDefaultStyle = Partial<
-  Pick<
-    Drawing,
-    | "color"
-    | "lineWidth"
-    | "lineStyle"
-    | "fillColor"
-    | "fillOpacity"
-    | "fontSize"
-    | "arrowHead"
-    | "degree"
-    | "fibLevels"
-    | "showPriceOnYAxis"
-    | "showStats"
-    | "showMidline"
-    | "fibReverse"
-    | "fibLogScale"
-    | "textVAlign"
-    | "riskPct"
-  >
->;
-
-export type DrawingTool =
-  | "crosshair"
-  | "trendline"
-  | "horizontal-line"
-  | "vertical-line"
-  | "horizontal-ray"
-  | "vertical-ray"
-  | "cross-line"
-  | "extended-line"
-  | "info-line"
-  | "parallel-channel"
-  | "price-channel"
-  | "regression-channel"
-  | "flat-channel"
-  | "disjoint-channel"
-  | "rectangle"
-  | "circle"
-  | "ellipse"
-  | "triangle"
-  | "arc"
-  | "fib-retracement"
-  | "fib-extension"
-  | "fib-time"
-  | "pitchfork"
-  | "gann-box"
-  | "elliott-wave"
-  | "elliott-abc"
-  | "elliott-wxy"
-  | "xabcd"
-  | "abcd"
-  | "head-shoulders"
-  | "brush"
-  | "highlighter"
-  | "text"
-  | "callout"
-  | "price-range"
-  | "date-range"
-  | "date-price-range"
-  | "bars-pattern"
-  | "ghost-feed"
-  | "long-short"
-  | "anchored-vwap"
-  | "fixed-vp"
-  | "gann-star"
-  | "polyline"
-  | "rotated-rect"
-  | "pin"
-  | "emoji"
-  | "table-note"
-  | "image-overlay"
-  | "eraser"
-  | "spotlight"
-  | "magnet";
-
-export type MagnetMode = "off" | "weak" | "strong";
 
 export interface HoveredCandleSnapshot {
   timestamp: number;
@@ -1404,43 +1261,63 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [localHydrated, setLocalHydrated] = React.useState(false);
   const sessionHydratedRef = React.useRef(false);
 
-  // drawings
-  const [drawings, setDrawings] = React.useState<Drawing[]>([]);
-  const drawingsRef = React.useRef<Drawing[]>([]);
-  drawingsRef.current = drawings;
-  const [drawingsVisible, setDrawingsVisible] = React.useState(true);
-  const [allDrawingsLocked, setAllDrawingsLocked] = React.useState(false);
-  const [favoriteDrawingTools, setFavoriteDrawingTools] = React.useState<DrawingTool[]>([
-    "trendline",
-    "horizontal-line",
-    "parallel-channel",
-    "fib-retracement",
-    "rectangle",
-    "long-short",
-  ]);
-  const [favoritesBarOpen, setFavoritesBarOpen] = React.useState(false);
-  const [drawingTemplates, setDrawingTemplates] = React.useState<DrawingTemplate[]>([]);
-  const [defaultDrawingStyles, setDefaultDrawingStyles] = React.useState<
-    Partial<Record<DrawingTool, DrawingDefaultStyle>>
-  >({});
-  const [selectedDrawingIds, setSelectedDrawingIds] = React.useState<string[]>([]);
-  const [drawingGroups, setDrawingGroups] = React.useState<DrawingGroup[]>([]);
-  const [magnetMode, setMagnetMode] = React.useState<MagnetMode>("off");
+  // drawings (backed by Zustand useDrawingStore slice)
+  const drawings = useDrawingStore((s) => s.drawings);
+  const setDrawings = useDrawingStore((s) => s.setDrawings);
+  const drawingsVisible = useDrawingStore((s) => s.drawingsVisible);
+  const setDrawingsVisible = useDrawingStore((s) => s.setDrawingsVisible);
+  const allDrawingsLocked = useDrawingStore((s) => s.allDrawingsLocked);
+  const setAllDrawingsLocked = useDrawingStore((s) => s.setAllDrawingsLocked);
+  const toggleLockAllDrawingsAction = useDrawingStore((s) => s.toggleLockAllDrawings);
+  const favoriteDrawingTools = useDrawingStore((s) => s.favoriteDrawingTools);
+  const setFavoriteDrawingTools = useDrawingStore((s) => s.setFavoriteDrawingTools);
+  const toggleFavoriteDrawingToolAction = useDrawingStore((s) => s.toggleFavoriteDrawingTool);
+  const favoritesBarOpen = useDrawingStore((s) => s.favoritesBarOpen);
+  const setFavoritesBarOpen = useDrawingStore((s) => s.setFavoritesBarOpen);
+  const drawingTemplates = useDrawingStore((s) => s.drawingTemplates);
+  const setDrawingTemplates = useDrawingStore((s) => s.setDrawingTemplates);
+  const saveDrawingTemplateAction = useDrawingStore((s) => s.saveDrawingTemplate);
+  const updateDrawingTemplateAction = useDrawingStore((s) => s.updateDrawingTemplate);
+  const deleteDrawingTemplateAction = useDrawingStore((s) => s.deleteDrawingTemplate);
+  const defaultDrawingStyles = useDrawingStore((s) => s.defaultDrawingStyles);
+  const setDefaultDrawingStyles = useDrawingStore((s) => s.setDefaultDrawingStyles);
+  const saveDrawingAsDefaultAction = useDrawingStore((s) => s.saveDrawingAsDefault);
+  const selectedDrawingIds = useDrawingStore((s) => s.selectedDrawingIds);
+  const toggleSelectDrawingAction = useDrawingStore((s) => s.toggleSelectDrawing);
+  const drawingGroups = useDrawingStore((s) => s.drawingGroups);
+  const setDrawingGroups = useDrawingStore((s) => s.setDrawingGroups);
+  const groupSelectedDrawingsAction = useDrawingStore((s) => s.groupSelectedDrawings);
+  const toggleDrawingGroupVisibilityAction = useDrawingStore((s) => s.toggleDrawingGroupVisibility);
+  const toggleDrawingGroupLockAction = useDrawingStore((s) => s.toggleDrawingGroupLock);
+  const renameDrawingGroupAction = useDrawingStore((s) => s.renameDrawingGroup);
+  const ungroupDrawingGroupAction = useDrawingStore((s) => s.ungroupDrawingGroup);
+  const deleteDrawingGroupAction = useDrawingStore((s) => s.deleteDrawingGroup);
+  const reorderDrawingAction = useDrawingStore((s) => s.reorderDrawing);
+  const magnetMode = useDrawingStore((s) => s.magnetMode);
+  const setMagnetMode = useDrawingStore((s) => s.setMagnetMode);
   const magnetEnabled = magnetMode !== "off";
-  const setMagnetEnabled = React.useCallback((enabled: boolean) => {
-    setMagnetMode(enabled ? "weak" : "off");
-  }, []);
-  const cycleMagnetMode = React.useCallback(() => {
-    setMagnetMode((prev) => (prev === "off" ? "weak" : prev === "weak" ? "strong" : "off"));
-  }, []);
-  const [undoStack, setUndoStack] = React.useState<Drawing[][]>([]);
-  const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
-  const [selectedTool, setSelectedToolState] = React.useState<DrawingTool | null>(null);
+  const setMagnetEnabled = useDrawingStore((s) => s.setMagnetEnabled);
+  const cycleMagnetMode = useDrawingStore((s) => s.cycleMagnetMode);
+  const undoStack = useDrawingStore((s) => s.undoStack);
+  const setUndoStack = useDrawingStore((s) => s.setUndoStack);
+  const redoStack = useDrawingStore((s) => s.redoStack);
+  const setRedoStack = useDrawingStore((s) => s.setRedoStack);
+  const selectedTool = useDrawingStore((s) => s.selectedTool);
+  const setSelectedToolAction = useDrawingStore((s) => s.setSelectedTool);
   const activeScriptToolId = useCustomScriptsStore((s) => s.activeScriptToolId);
   const activeScriptPointKey = useCustomScriptsStore((s) => s.activeScriptPointKey);
   const setActiveScriptToolIdAction = useCustomScriptsStore((s) => s.setActiveScriptToolId);
   const clearActiveScriptToolAction = useCustomScriptsStore((s) => s.clearActiveScriptTool);
-  const [selectedDrawingId, setSelectedDrawingId] = React.useState<string | null>(null);
+  const selectedDrawingId = useDrawingStore((s) => s.selectedDrawingId);
+  const setSelectedDrawingId = useDrawingStore((s) => s.setSelectedDrawingId);
+  const addDrawingAction = useDrawingStore((s) => s.addDrawing);
+  const cloneDrawingAction = useDrawingStore((s) => s.cloneDrawing);
+  const updateDrawingAction = useDrawingStore((s) => s.updateDrawing);
+  const removeDrawingAction = useDrawingStore((s) => s.removeDrawing);
+  const toggleDrawingAction = useDrawingStore((s) => s.toggleDrawing);
+  const clearDrawingsAction = useDrawingStore((s) => s.clearDrawings);
+  const undoAction = useDrawingStore((s) => s.undo);
+  const redoAction = useDrawingStore((s) => s.redo);
   const drawingPropertiesModalOpen = useUIStore((s) => s.drawingPropertiesModalOpen);
   const setDrawingPropertiesModalOpen = useUIStore((s) => s.setDrawingPropertiesModalOpen);
 
@@ -2050,6 +1927,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setPaperSpreadBpsState,
     setPaperTerminalOpenState,
     setQuickTradeVisibleState,
+    setAllDrawingsLocked,
+    setDefaultDrawingStyles,
+    setDrawingGroups,
+    setDrawingTemplates,
+    setDrawings,
+    setFavoriteDrawingTools,
+    setFavoritesBarOpen,
   ]);
 
   // Persist to localStorage on change (guarded against StrictMode initial unhydrated write)
@@ -2081,7 +1965,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setSelectedDrawingId(null);
     setUndoStack([]);
     setRedoStack([]);
-  }, [symbol, timeframe]);
+  }, [symbol, timeframe, setRedoStack, setSelectedDrawingId, setUndoStack]);
 
   const initialScopeKeyRef = React.useRef(`${DEFAULT_SYMBOL}:${DEFAULT_TIMEFRAME}`);
   const firstGuestLoadSkippedRef = React.useRef(false);
@@ -2108,7 +1992,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {
       setDrawings([]);
     }
-  }, [symbol, timeframe, profile, localHydrated]);
+  }, [symbol, timeframe, profile, localHydrated, setDrawings]);
 
   React.useEffect(() => {
     if (typeof window === "undefined" || !localHydrated) return;
@@ -2548,7 +2432,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         // ignore storage errors
       }
     }
-  }, [clearAIAnalysis, setActiveIndicators, setCustomScripts]);
+  }, [clearAIAnalysis, setActiveIndicators, setCustomScripts, setDrawings]);
 
   // Restore Supabase session & load user's cloud workspace, alerts, and AI history
   React.useEffect(() => {
@@ -2930,6 +2814,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setPaperOrders,
     setPaperSlippageBpsState,
     setPaperSpreadBpsState,
+    setDrawingGroups,
+    setDrawingTemplates,
+    setFavoriteDrawingTools,
+    setFavoritesBarOpen,
   ]);
 
   // Load cloud drawings when user + symbol + timeframe changes
@@ -2953,7 +2841,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     return () => {
       active = false;
     };
-  }, [profile, symbol, timeframe]);
+  }, [profile, symbol, timeframe, setDrawings]);
 
   const forceCloudSync = React.useCallback(async () => {
     const supabase = getSupabaseClient();
@@ -3526,7 +3414,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       addCustomScriptToChart: (script) => {
         const { id, activatesTool } = addCustomScriptAction(script);
         if (activatesTool) {
-          setSelectedToolState(null);
+          setSelectedToolAction(null);
         }
         return id;
       },
@@ -3579,125 +3467,24 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       drawingsVisible,
       setDrawingsVisible,
       allDrawingsLocked,
-      toggleLockAllDrawings: () => {
-        const next = !allDrawingsLocked;
-        setAllDrawingsLocked(next);
-        setDrawings((prev) => prev.map((d) => ({ ...d, locked: next })));
-      },
+      toggleLockAllDrawings: toggleLockAllDrawingsAction,
       favoriteDrawingTools,
-      toggleFavoriteDrawingTool: (tool) => {
-        setFavoriteDrawingTools((prev) =>
-          prev.includes(tool) ? prev.filter((t) => t !== tool) : [...prev, tool]
-        );
-      },
+      toggleFavoriteDrawingTool: toggleFavoriteDrawingToolAction,
       favoritesBarOpen,
       setFavoritesBarOpen,
       drawingTemplates,
       saveDrawingTemplate: (name, d) => {
-        const clean = name.trim();
-        if (!clean) return;
-        const tpl: DrawingTemplate = {
-          id: `dtpl-${Date.now()}`,
-          name: clean,
-          tool: d.tool,
-          color: d.color,
-          lineWidth: d.lineWidth,
-          lineStyle: d.lineStyle,
-          fillColor: d.fillColor,
-          fillOpacity: d.fillOpacity,
-          fontSize: d.fontSize,
-          arrowHead: d.arrowHead,
-          degree: d.degree,
-          showPriceOnYAxis: d.showPriceOnYAxis,
-          showStats: d.showStats,
-          showMidline: d.showMidline,
-          fibReverse: d.fibReverse,
-          fibLogScale: d.fibLogScale,
-          textVAlign: d.textVAlign,
-          riskPct: d.riskPct,
-        };
-        setDrawingTemplates((prev) => [tpl, ...prev.slice(0, 19)]);
+        saveDrawingTemplateAction(name, d);
       },
-      updateDrawingTemplate: (id, patch) => {
-        setDrawingTemplates((prev) =>
-          prev.map((t) => {
-            if (t.id !== id) return t;
-            const d = patch.drawing;
-            return {
-              ...t,
-              name: patch.name?.trim() ? patch.name.trim() : t.name,
-              ...(d
-                ? {
-                    tool: d.tool,
-                    color: d.color,
-                    lineWidth: d.lineWidth,
-                    lineStyle: d.lineStyle,
-                    fillColor: d.fillColor,
-                    fillOpacity: d.fillOpacity,
-                    fontSize: d.fontSize,
-                    arrowHead: d.arrowHead,
-                    degree: d.degree,
-                    showPriceOnYAxis: d.showPriceOnYAxis,
-                    showStats: d.showStats,
-                    showMidline: d.showMidline,
-                    fibReverse: d.fibReverse,
-                    fibLogScale: d.fibLogScale,
-                    textVAlign: d.textVAlign,
-                    riskPct: d.riskPct,
-                  }
-                : {}),
-            };
-          })
-        );
-      },
-      deleteDrawingTemplate: (id) => {
-        setDrawingTemplates((prev) => prev.filter((t) => t.id !== id));
-      },
+      updateDrawingTemplate: updateDrawingTemplateAction,
+      deleteDrawingTemplate: deleteDrawingTemplateAction,
       defaultDrawingStyles,
-      saveDrawingAsDefault: (d) => {
-        setDefaultDrawingStyles((prev) => ({
-          ...prev,
-          [d.tool]: {
-            color: d.color,
-            lineWidth: d.lineWidth,
-            lineStyle: d.lineStyle,
-            fillColor: d.fillColor,
-            fillOpacity: d.fillOpacity,
-            fontSize: d.fontSize,
-            arrowHead: d.arrowHead,
-            degree: d.degree,
-            fibLevels: d.fibLevels,
-            showPriceOnYAxis: d.showPriceOnYAxis,
-            showStats: d.showStats,
-            showMidline: d.showMidline,
-            fibReverse: d.fibReverse,
-            fibLogScale: d.fibLogScale,
-            textVAlign: d.textVAlign,
-            riskPct: d.riskPct,
-          },
-        }));
-      },
+      saveDrawingAsDefault: saveDrawingAsDefaultAction,
       selectedDrawingIds,
-      toggleSelectDrawing: (id) => {
-        setSelectedDrawingIds((prev) =>
-          prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-        );
-      },
+      toggleSelectDrawing: toggleSelectDrawingAction,
       drawingGroups,
       groupSelectedDrawings: (name) => {
-        if (selectedDrawingIds.length < 2) return;
-        const grpId = `grp-${Date.now()}`;
-        setDrawingGroups((prev) => [...prev, { id: grpId, name: name.trim() || "Group", visible: true, locked: false }]);
-        const updatedRows: Drawing[] = [];
-        setDrawings((prev) =>
-          prev.map((d) => {
-            if (!selectedDrawingIds.includes(d.id)) return d;
-            const next = { ...d, groupId: grpId };
-            updatedRows.push(next);
-            return next;
-          })
-        );
-        setSelectedDrawingIds([]);
+        const updatedRows = groupSelectedDrawingsAction(name);
         const supabase = getSupabaseClient();
         if (supabase && profile && updatedRows.length > 0) {
           for (const d of updatedRows) {
@@ -3709,53 +3496,20 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           }
         }
       },
-      toggleDrawingGroupVisibility: (groupId) => {
-        setDrawingGroups((prev) =>
-          prev.map((g) => (g.id === groupId ? { ...g, visible: !g.visible } : g))
-        );
-      },
-      toggleDrawingGroupLock: (groupId) => {
-        setDrawingGroups((prev) =>
-          prev.map((g) => (g.id === groupId ? { ...g, locked: !g.locked } : g))
-        );
-      },
-      renameDrawingGroup: (groupId, name) => {
-        const trimmed = name.trim();
-        if (!trimmed) return;
-        setDrawingGroups((prev) =>
-          prev.map((g) => (g.id === groupId ? { ...g, name: trimmed } : g))
-        );
-      },
-      ungroupDrawingGroup: (groupId) => {
-        setDrawings((prev) => prev.map((d) => (d.groupId === groupId ? { ...d, groupId: undefined } : d)));
-        setDrawingGroups((prev) => prev.filter((g) => g.id !== groupId));
-      },
+      toggleDrawingGroupVisibility: toggleDrawingGroupVisibilityAction,
+      toggleDrawingGroupLock: toggleDrawingGroupLockAction,
+      renameDrawingGroup: renameDrawingGroupAction,
+      ungroupDrawingGroup: ungroupDrawingGroupAction,
       deleteDrawingGroup: (groupId) => {
-        setDrawings((prev) => {
-          const toDelete = prev.filter((d) => d.groupId === groupId).map((d) => d.id);
-          const supabase = getSupabaseClient();
-          if (supabase && profile && toDelete.length > 0) {
-            for (const did of toDelete) {
-              void supabase.from("drawings").delete().eq("id", did).eq("user_id", profile.id);
-            }
+        const toDelete = deleteDrawingGroupAction(groupId);
+        const supabase = getSupabaseClient();
+        if (supabase && profile && toDelete.length > 0) {
+          for (const did of toDelete) {
+            void supabase.from("drawings").delete().eq("id", did).eq("user_id", profile.id);
           }
-          return prev.filter((d) => d.groupId !== groupId);
-        });
-        setDrawingGroups((prev) => prev.filter((g) => g.id !== groupId));
+        }
       },
-      reorderDrawing: (id, direction) => {
-        setDrawings((prev) => {
-          const idx = prev.findIndex((d) => d.id === id);
-          if (idx < 0) return prev;
-          const next = [...prev];
-          const [item] = next.splice(idx, 1);
-          if (direction === "front") next.push(item);
-          else if (direction === "back") next.unshift(item);
-          else if (direction === "up") next.splice(Math.min(next.length, idx + 1), 0, item);
-          else next.splice(Math.max(0, idx - 1), 0, item);
-          return next;
-        });
-      },
+      reorderDrawing: reorderDrawingAction,
       magnetEnabled,
       setMagnetEnabled,
       magnetMode,
@@ -3770,12 +3524,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (tool) {
           clearActiveScriptToolAction();
         }
-        setSelectedToolState(tool);
+        setSelectedToolAction(tool);
       },
       activeScriptToolId,
       activeScriptPointKey,
       setActiveScriptToolId: (id, pointKey = null) => {
-        if (id) setSelectedToolState(null);
+        if (id) setSelectedToolAction(null);
         setActiveScriptToolIdAction(id, pointKey);
       },
       selectedDrawingId,
@@ -3783,35 +3537,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       drawingPropertiesModalOpen,
       setDrawingPropertiesModalOpen,
       addDrawing: (drawing) => {
-        const defStyle = defaultDrawingStyles[drawing.tool];
-        const baseDrawing: Drawing = {
-          ...drawing,
-          symbol: drawing.symbol ?? symbol,
-        };
-        const styledDrawing: Drawing = defStyle
-          ? {
-              ...baseDrawing,
-              color: defStyle.color ?? baseDrawing.color,
-              lineWidth: defStyle.lineWidth ?? baseDrawing.lineWidth,
-              lineStyle: defStyle.lineStyle ?? baseDrawing.lineStyle,
-              fillColor: defStyle.fillColor ?? baseDrawing.fillColor,
-              fillOpacity: defStyle.fillOpacity ?? baseDrawing.fillOpacity,
-              fontSize: defStyle.fontSize ?? baseDrawing.fontSize,
-              arrowHead: defStyle.arrowHead ?? baseDrawing.arrowHead,
-              degree: defStyle.degree ?? baseDrawing.degree,
-              fibLevels: defStyle.fibLevels ?? baseDrawing.fibLevels,
-              showPriceOnYAxis: defStyle.showPriceOnYAxis ?? baseDrawing.showPriceOnYAxis,
-              showStats: defStyle.showStats ?? baseDrawing.showStats,
-              showMidline: defStyle.showMidline ?? baseDrawing.showMidline,
-              fibReverse: defStyle.fibReverse ?? baseDrawing.fibReverse,
-              fibLogScale: defStyle.fibLogScale ?? baseDrawing.fibLogScale,
-              textVAlign: defStyle.textVAlign ?? baseDrawing.textVAlign,
-              riskPct: defStyle.riskPct ?? baseDrawing.riskPct,
-            }
-          : baseDrawing;
-        setUndoStack((prev) => [...prev, drawings]);
-        setRedoStack([]);
-        setDrawings((prev) => [...prev, styledDrawing]);
+        const styledDrawing = addDrawingAction(drawing, symbol);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("drawings").upsert({
@@ -3826,29 +3552,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       cloneDrawing: (id) => {
-        const target = drawings.find((d) => d.id === id);
-        if (!target) return null;
-        const cloneId =
-          typeof crypto !== "undefined" && crypto.randomUUID
-            ? crypto.randomUUID()
-            : `draw-${Date.now()}`;
-        const clonedPoints: Drawing["points"] = Array.isArray(target.points)
-          ? typeof target.points[0] === "number"
-            ? (target.points as number[]).map((n) => Number((n * 1.005).toPrecision(8)))
-            : (target.points as { timestamp: number; value: number; dataIndex?: number }[]).map(
-                (pt) => ({ ...pt, value: Number((pt.value * 1.005).toPrecision(8)) })
-              )
-          : [];
-        const cloned: Drawing = {
-          ...target,
-          id: cloneId,
-          points: clonedPoints,
-          locked: false,
-        };
-        setUndoStack((prev) => [...prev, drawings]);
-        setRedoStack([]);
-        setDrawings((prev) => [...prev, cloned]);
-        setSelectedDrawingId(cloneId);
+        const cloned = cloneDrawingAction(id);
+        if (!cloned) return null;
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("drawings").upsert({
@@ -3861,53 +3566,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             styles_json: serializeDrawingStyles(cloned),
           });
         }
-        return cloneId;
+        return cloned.id;
       },
       updateDrawing: (id, partial) => {
-        if (
-          partial.points !== undefined ||
-          partial.color !== undefined ||
-          partial.lineWidth !== undefined ||
-          partial.lineStyle !== undefined ||
-          partial.locked !== undefined ||
-          partial.visibilityTf !== undefined ||
-          partial.textAlign !== undefined ||
-          partial.degree !== undefined ||
-          partial.extendLeft !== undefined ||
-          partial.extendRight !== undefined ||
-          partial.fibLevels !== undefined ||
-          partial.groupId !== undefined ||
-          partial.showPriceOnYAxis !== undefined ||
-          partial.showStats !== undefined ||
-          partial.showMidline !== undefined ||
-          partial.fibReverse !== undefined ||
-          partial.fibLogScale !== undefined ||
-          partial.textVAlign !== undefined ||
-          partial.riskPct !== undefined ||
-          partial.accountSize !== undefined ||
-          partial.fillColor !== undefined ||
-          partial.fillOpacity !== undefined ||
-          partial.fontSize !== undefined ||
-          partial.arrowHead !== undefined
-        ) {
-          setUndoStack((prev) => [...prev.slice(-29), drawings]);
-          setRedoStack([]);
-        }
-        let mergedStyles: Record<string, any> | null = null;
-        setDrawings((prev) =>
-          prev.map((d) => {
-            if (d.id !== id) return d;
-            const updated = { ...d, ...partial };
-            mergedStyles = serializeDrawingStyles(updated);
-            return updated;
-          })
-        );
+        const updated = updateDrawingAction(id, partial);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const updatePayload: Record<string, any> = {};
           if (partial.points !== undefined) updatePayload.points_json = partial.points;
           if (
-            mergedStyles &&
+            updated &&
             (partial.color !== undefined ||
               partial.visible !== undefined ||
               partial.locked !== undefined ||
@@ -3933,7 +3601,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               partial.fontSize !== undefined ||
               partial.arrowHead !== undefined)
           ) {
-            updatePayload.styles_json = mergedStyles;
+            updatePayload.styles_json = serializeDrawingStyles(updated);
           }
           if (Object.keys(updatePayload).length > 0) {
             void supabase
@@ -3945,39 +3613,25 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       removeDrawing: (id) => {
-        setUndoStack((prev) => [...prev, drawings]);
-        setRedoStack([]);
-        setDrawings((prev) => prev.filter((d) => d.id !== id));
-        if (selectedDrawingId === id) setSelectedDrawingId(null);
+        removeDrawingAction(id);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("drawings").delete().eq("id", id).eq("user_id", profile.id);
         }
       },
       toggleDrawing: (id) => {
-        let nextStyles: Record<string, any> | null = null;
-        setDrawings((prev) =>
-          prev.map((d) => {
-            if (d.id !== id) return d;
-            const updated = { ...d, visible: !d.visible };
-            nextStyles = serializeDrawingStyles(updated);
-            return updated;
-          })
-        );
+        const updated = toggleDrawingAction(id);
         const supabase = getSupabaseClient();
-        if (supabase && profile && nextStyles) {
+        if (supabase && profile && updated) {
           void supabase
             .from("drawings")
-            .update({ styles_json: nextStyles })
+            .update({ styles_json: serializeDrawingStyles(updated) })
             .eq("id", id)
             .eq("user_id", profile.id);
         }
       },
       clearDrawings: () => {
-        setUndoStack((prev) => [...prev, drawings]);
-        setRedoStack([]);
-        setDrawings([]);
-        setSelectedDrawingId(null);
+        clearDrawingsAction();
         chartActionsRef.current?.clearOverlays();
         const supabase = getSupabaseClient();
         if (supabase && profile) {
@@ -3990,15 +3644,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       undo: () => {
-        if (undoStack.length === 0) return;
-        const previous = undoStack[undoStack.length - 1];
-        setRedoStack((prev) => [...prev, drawings]);
-        setUndoStack((prev) => prev.slice(0, -1));
-        setDrawings(previous);
+        const res = undoAction();
+        if (!res) return;
+        const { previous, current } = res;
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const prevIds = new Set(previous.map((d) => d.id));
-          const toDelete = drawings.filter((d) => !prevIds.has(d.id)).map((d) => d.id);
+          const toDelete = current.filter((d) => !prevIds.has(d.id)).map((d) => d.id);
           if (toDelete.length > 0) {
             void supabase.from("drawings").delete().eq("user_id", profile.id).in("id", toDelete);
           }
@@ -4018,15 +3670,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       redo: () => {
-        if (redoStack.length === 0) return;
-        const next = redoStack[redoStack.length - 1];
-        setUndoStack((prev) => [...prev, drawings]);
-        setRedoStack((prev) => prev.slice(0, -1));
-        setDrawings(next);
+        const res = redoAction();
+        if (!res) return;
+        const { next, current } = res;
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const nextIds = new Set(next.map((d) => d.id));
-          const toDelete = drawings.filter((d) => !nextIds.has(d.id)).map((d) => d.id);
+          const toDelete = current.filter((d) => !nextIds.has(d.id)).map((d) => d.id);
           if (toDelete.length > 0) {
             void supabase.from("drawings").delete().eq("user_id", profile.id).in("id", toDelete);
           }
@@ -4637,7 +4287,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 let loBound = val * 0.99;
                 let hiBound = val * 1.01;
                 if (a.drawingId) {
-                  const found = drawingsRef.current.find((d) => d.id === a.drawingId);
+                  const found = useDrawingStore
+                    .getState()
+                    .drawings.find((d) => d.id === a.drawingId);
                   const pts = found?.points?.filter(
                     (p): p is { timestamp: number; value: number } =>
                       typeof p === "object" && p !== null && Number.isFinite(p.value)
@@ -4657,7 +4309,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               if (cond === "drawingTouch") {
                 let targetPrice = val;
                 if (a.drawingId) {
-                  const found = drawingsRef.current.find((d) => d.id === a.drawingId);
+                  const found = useDrawingStore
+                    .getState()
+                    .drawings.find((d) => d.id === a.drawingId);
                   const pts = found?.points?.filter(
                     (p): p is { timestamp: number; value: number } =>
                       typeof p === "object" && p !== null && Number.isFinite(p.value)
@@ -5674,6 +5328,34 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       updateCustomScriptResultAction,
       updateCustomScriptSourceAction,
       updateIndicatorParamsAction,
+      addDrawingAction,
+      cloneDrawingAction,
+      clearDrawingsAction,
+      deleteDrawingGroupAction,
+      deleteDrawingTemplateAction,
+      groupSelectedDrawingsAction,
+      redoAction,
+      removeDrawingAction,
+      renameDrawingGroupAction,
+      reorderDrawingAction,
+      saveDrawingAsDefaultAction,
+      saveDrawingTemplateAction,
+      setDrawings,
+      setDrawingsVisible,
+      setFavoritesBarOpen,
+      setMagnetMode,
+      setSelectedDrawingId,
+      setSelectedToolAction,
+      toggleDrawingAction,
+      toggleDrawingGroupLockAction,
+      toggleDrawingGroupVisibilityAction,
+      toggleFavoriteDrawingToolAction,
+      toggleLockAllDrawingsAction,
+      toggleSelectDrawingAction,
+      undoAction,
+      ungroupDrawingGroupAction,
+      updateDrawingAction,
+      updateDrawingTemplateAction,
     ]
   );
 

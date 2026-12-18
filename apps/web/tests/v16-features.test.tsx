@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeEach } from "vitest";
 import { render, fireEvent, screen } from "@testing-library/react";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -16,6 +16,7 @@ import type { SimpleBar } from "@/lib/ai/elliott-engine";
 import { LocaleProvider } from "@/lib/locale";
 import { ToastProvider } from "@/lib/toast";
 import { ChartProvider, useChartStore } from "@/lib/store";
+import { useDrawingStore } from "@/lib/stores/drawing-store";
 
 function makeTrendBars(count: number, direction: "up" | "down" = "up", base = 100): SimpleBar[] {
   const out: SimpleBar[] = [];
@@ -207,6 +208,9 @@ function StoreHarness() {
 }
 
 describe("v1.6.0 — Store Controls: UI Density, 3-State Magnet, Paper Pro & Object Reorder", () => {
+  beforeEach(() => {
+    useDrawingStore.getState().resetDrawings();
+  });
   it("syncs UI density, cycles 3-state magnet, handles Paper Pro reverse/closeAll & object ordering", () => {
     window.localStorage.clear();
     render(

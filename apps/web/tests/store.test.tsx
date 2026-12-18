@@ -4,6 +4,7 @@ import * as React from "react";
 import { ChartProvider, useChartStore } from "@/lib/store";
 import { useCustomScriptsStore } from "@/lib/stores/custom-scripts-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
+import { useDrawingStore } from "@/lib/stores/drawing-store";
 import { INDICATOR_DEFS } from "@/lib/indicators";
 
 // Mock localStorage
@@ -205,6 +206,7 @@ describe("ChartStore", () => {
     localStorageMock.getItem.mockImplementation((_key) => null);
     useCustomScriptsStore.getState().resetCustomScripts();
     useIndicatorStore.getState().resetIndicators();
+    useDrawingStore.getState().resetDrawings();
   });
 
   it("provides default state", () => {

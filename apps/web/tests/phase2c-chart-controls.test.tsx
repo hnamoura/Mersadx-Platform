@@ -127,6 +127,7 @@ import { OrderBookTape } from "@/components/chart/OrderBookTape";
 import { usePaperStore } from "@/lib/stores/paper-store";
 import { useCustomScriptsStore } from "@/lib/stores/custom-scripts-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
+import { useDrawingStore } from "@/lib/stores/drawing-store";
 import { OnboardingChecklist } from "@/components/chart/OnboardingChecklist";
 import {
   clampContextMenuPosition,
@@ -154,6 +155,7 @@ describe("Phase 2C — Chart Controls, Grouped Chrome & Daily QoL", () => {
     usePaperStore.getState().resetPaper();
     useCustomScriptsStore.getState().resetCustomScripts();
     useIndicatorStore.getState().resetIndicators();
+    useDrawingStore.getState().resetDrawings();
     vi.clearAllMocks();
   });
 

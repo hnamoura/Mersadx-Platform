@@ -43,6 +43,7 @@ import {
 } from "@/lib/drawing-pro";
 import { ensureCustomChartRegistrations } from "@/lib/chart-indicators";
 import { ChartProvider, useChartStore } from "@/lib/store";
+import { useDrawingStore } from "@/lib/stores/drawing-store";
 import { LocaleProvider } from "@/lib/locale";
 import { ToastProvider } from "@/lib/toast";
 import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
@@ -61,6 +62,7 @@ function Wrapper({ children }: { children: React.ReactNode }) {
 describe("Phase 2A — Professional Drawing Tools", () => {
   beforeEach(() => {
     localStorage.clear();
+    useDrawingStore.getState().resetDrawings();
     vi.clearAllMocks();
   });
 

@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import * as React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { LocaleProvider } from "@/lib/locale";
 import { ToastProvider } from "@/lib/toast";
 import { ChartProvider, useChartStore, type Drawing } from "@/lib/store";
+import { useDrawingStore } from "@/lib/stores/drawing-store";
 import {
   CONSENSUS_SCHOOLS,
   runMultiSchoolConsensus,
@@ -80,6 +81,9 @@ function buildBarsFromAnchors(
 }
 
 describe("Phase 3C — Consensus Scorecard, Setup Review, Outcome Tracker & UX Polish", () => {
+  beforeEach(() => {
+    useDrawingStore.getState().resetDrawings();
+  });
   it("runs all 14 schools locally in <100ms and surfaces opposing-school conflicts", () => {
     const bars = buildBarsFromAnchors([
       { idx: 0, price: 100 },
