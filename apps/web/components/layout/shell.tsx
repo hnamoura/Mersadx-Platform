@@ -35,13 +35,14 @@ import { BrandLogo } from "@/components/ui/BrandLogo";
 import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
 import { useIsMobileViewport, useIsMobileLandscape } from "@/lib/mobile-chart-ux";
 import { Sparkline } from "@/components/markets/Sparkline";
+import { MacroGaugesStrip } from "@/components/markets/MacroGaugesStrip";
 import { useToast } from "@/lib/toast";
 import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
 import { useLiveRoomVoice, type VoiceSignalPayload } from "@/lib/live-voice";
 import { computePortfolioSummary, formatPortfolioCsv, resolvePortfolioQuote } from "@/lib/portfolio-utils";
 import {
   fetchMarketQuotes,
-  fetchMarketNews,
+  fetchMarketNewsPayload,
   fetchMarketFundamentals,
   fetchMarketCalendar,
   fetchCryptoIndicesQuotes,
@@ -2169,6 +2170,8 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const importInputRef = React.useRef<HTMLInputElement>(null);
   const [newsArticles, setNewsArticles] = React.useState<MarketNewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = React.useState(false);
+  const [newsLang, setNewsLang] = React.useState<"en" | "ar">("en");
+  const [newsTransNote, setNewsTransNote] = React.useState<string | null>(null);
   const [pfSymbol, setPfSymbol] = React.useState("");
   const [pfQty, setPfQty] = React.useState("");
   const [pfBuy, setPfBuy] = React.useState("");
@@ -2289,10 +2292,15 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     if (tab !== "news") return;
     let active = true;
     setNewsLoading(true);
+    setNewsTransNote(null);
     const cleanTopic = activeSymbol || "BTCUSDT";
-    void fetchMarketNews(cleanTopic)
-      .then((rows) => {
-        if (active) setNewsArticles(rows);
+    void fetchMarketNewsPayload(cleanTopic, newsLang)
+      .then((res) => {
+        if (!active) return;
+        setNewsArticles(res.articles);
+        if (newsLang === "ar" && res.translationUnavailable) {
+          setNewsTransNote(res.translationUnavailable);
+        }
       })
       .catch(() => {
         if (active) setNewsArticles([]);
@@ -2303,7 +2311,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     return () => {
       active = false;
     };
-  }, [tab, activeSymbol, newsRefreshTick]);
+  }, [tab, activeSymbol, newsRefreshTick, newsLang]);
 
   React.useEffect(() => {
     if (isDelayedSymbol(activeSymbol) || !activeSymbol) {
@@ -4197,22 +4205,47 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
 
       {tab === "news" && (
         <div className="flex-1 overflow-y-auto space-y-1.5 text-xs">
-          <div className="flex items-center justify-between px-1 pb-1">
-            <span className="font-semibold text-muted flex items-center gap-1">
-              <Newspaper className="w-3.5 h-3.5 text-accent" />
+          <div className="flex items-center justify-between gap-1 px-1 pb-1">
+            <span className="font-semibold text-muted flex items-center gap-1 min-w-0 truncate">
+              <Newspaper className="w-3.5 h-3.5 text-accent shrink-0" />
               {tx("أخبار السوق", "Market News")}
             </span>
-            <button
-              type="button"
-              onClick={() => setNewsRefreshTick((t) => t + 1)}
-              disabled={newsLoading}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 text-xs text-muted hover:text-text disabled:opacity-50"
-              title={tx("تحديث الأخبار", "Refresh news")}
-            >
-              <RefreshCw className={`w-3 h-3 ${newsLoading ? "animate-spin" : ""}`} />
-              <span>{tx("تحديث", "Refresh")}</span>
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="news-lang-toggle"
+                aria-pressed={newsLang === "ar"}
+                onClick={() => setNewsLang((l) => (l === "ar" ? "en" : "ar"))}
+                disabled={newsLoading}
+                className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors disabled:opacity-50 ${
+                  newsLang === "ar"
+                    ? "border-accent bg-accent/15 text-accent"
+                    : "border-border bg-surface-2 text-muted hover:text-text"
+                }`}
+                title={tx("ترجمة عربية اختيارية للأخبار", "Toggle optional Arabic translation")}
+              >
+                {newsLang === "ar" ? tx("عربي", "AR") : "EN→ع"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewsRefreshTick((t) => t + 1)}
+                disabled={newsLoading}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 text-xs text-muted hover:text-text disabled:opacity-50"
+                title={tx("تحديث الأخبار", "Refresh news")}
+              >
+                <RefreshCw className={`w-3 h-3 ${newsLoading ? "animate-spin" : ""}`} />
+                <span>{tx("تحديث", "Refresh")}</span>
+              </button>
+            </div>
           </div>
+          {newsLang === "ar" && newsTransNote && (
+            <div className="mx-1 px-2 py-1 rounded border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-400">
+              {tx(
+                "الترجمة الآلية غير متاحة حالياً — تم عرض العناوين الأصلية.",
+                "Arabic translation currently unavailable — showing original headlines."
+              )}
+            </div>
+          )}
           {newsLoading ? (
             <div className="py-8 text-center text-muted">{tx("جاري تحميل الأخبار…", "Loading news…")}</div>
           ) : newsArticles.length === 0 ? (
@@ -4222,6 +4255,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           ) : (
             newsArticles.map((art, idx) => {
               const relTime = formatNewsTimeAgo(art.seendate, tx);
+              const displayTitle = newsLang === "ar" && art.titleAr ? art.titleAr : art.title;
               return (
                 <a
                   key={`${art.url}-${idx}`}
@@ -4237,7 +4271,12 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                     </span>
                     {relTime && <span className="shrink-0 text-muted">{relTime}</span>}
                   </div>
-                  <p className="text-[13px] text-text line-clamp-3 leading-relaxed">{art.title}</p>
+                  <p
+                    dir={newsLang === "ar" && art.titleAr ? "rtl" : undefined}
+                    className="text-[13px] text-text line-clamp-3 leading-relaxed"
+                  >
+                    {displayTitle}
+                  </p>
                 </a>
               );
             })
@@ -4918,6 +4957,7 @@ export const Footer: React.FC = () => {
             ⏱ {countdown}
           </span>
         )}
+        <MacroGaugesStrip compact className="hidden xl:flex border-s border-border ps-2" />
       </div>
 
       <div className="flex items-center gap-2.5 shrink-0">

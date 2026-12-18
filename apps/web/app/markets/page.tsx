@@ -8,12 +8,13 @@ import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { Sparkline } from "@/components/markets/Sparkline";
+import { MacroGaugesStrip } from "@/components/markets/MacroGaugesStrip";
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import {
   fetchMarketQuotes,
   fetchGlobalCrypto,
-  fetchMarketNews,
+  fetchMarketNewsPayload,
   fetchMarketDerivatives,
   fetchMarketCorrelation,
   type MarketQuote,
@@ -50,6 +51,7 @@ export default function MarketsPage() {
   const [corrDays, setCorrDays] = React.useState<30 | 90>(30);
   const [category, setCategory] = React.useState<Category>("all");
   const [search, setSearch] = React.useState("");
+  const [newsLang, setNewsLang] = React.useState<"en" | "ar">("en");
   const [page, setPage] = React.useState(0);
   const PAGE_SIZE = 25;
   const [nowMs, setNowMs] = React.useState(() => Date.now());
@@ -81,8 +83,8 @@ export default function MarketsPage() {
   });
 
   const newsQuery = useQuery({
-    queryKey: ["market-news"],
-    queryFn: () => fetchMarketNews(),
+    queryKey: ["market-news", newsLang],
+    queryFn: () => fetchMarketNewsPayload(undefined, newsLang),
     refetchInterval: 180000,
     retry: 1,
   });
@@ -192,37 +194,33 @@ export default function MarketsPage() {
               </button>
             ))}
           </div>
-          {globalQuery.data && (
-            <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-muted">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-muted">
+            <MacroGaugesStrip />
+            {globalQuery.data?.usdtDominance != null && (
               <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border">
-                BTC.D <strong className="text-text">{globalQuery.data.btcDominance.toFixed(1)}%</strong>
+                USDT.D <strong className="text-text">{globalQuery.data.usdtDominance.toFixed(1)}%</strong>
               </span>
-              {globalQuery.data.usdtDominance != null && (
-                <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border">
-                  USDT.D <strong className="text-text">{globalQuery.data.usdtDominance.toFixed(1)}%</strong>
-                </span>
-              )}
-              {globalQuery.data.fearGreed && (
-                <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border">
-                  F&G{" "}
-                  <strong
-                    className={
-                      globalQuery.data.fearGreed.value >= 55
-                        ? "text-up"
-                        : globalQuery.data.fearGreed.value <= 40
-                          ? "text-down"
-                          : "text-amber-400"
-                    }
-                  >
-                    {globalQuery.data.fearGreed.value} ({locale === "ar" ? globalQuery.data.fearGreed.classificationAr || globalQuery.data.fearGreed.classification : globalQuery.data.fearGreed.classification})
-                  </strong>
-                </span>
-              )}
-              <Link href="/ai" className="px-2 py-0.5 rounded bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 font-sans">
-                {tx("إحاطة AI اليوم", "AI Briefing")} →
-              </Link>
-            </div>
-          )}
+            )}
+            {globalQuery.data?.fearGreed && (
+              <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border">
+                F&G{" "}
+                <strong
+                  className={
+                    globalQuery.data.fearGreed.value >= 55
+                      ? "text-up"
+                      : globalQuery.data.fearGreed.value <= 40
+                        ? "text-down"
+                        : "text-amber-400"
+                  }
+                >
+                  {globalQuery.data.fearGreed.value} ({locale === "ar" ? globalQuery.data.fearGreed.classificationAr || globalQuery.data.fearGreed.classification : globalQuery.data.fearGreed.classification})
+                </strong>
+              </span>
+            )}
+            <Link href="/ai" className="px-2 py-0.5 rounded bg-accent/15 text-accent border border-accent/30 hover:bg-accent/25 font-sans">
+              {tx("إحاطة AI اليوم", "AI Briefing")} →
+            </Link>
+          </div>
         </div>
         <div className="relative shrink-0">
           <Search className="w-3.5 h-3.5 text-muted absolute start-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -336,21 +334,43 @@ export default function MarketsPage() {
               </div>
             </div>
           )}
-          {newsQuery.data && newsQuery.data.length > 0 && (
+          {newsQuery.data?.articles && newsQuery.data.articles.length > 0 && (
             <div className="mt-3 p-2.5 rounded border border-border bg-surface text-xs space-y-1.5">
-              <p className="font-semibold text-muted text-xs">
-                {tx("أحدث الأخبار", "Market Headlines")}
-              </p>
+              <div className="flex items-center justify-between gap-1">
+                <p className="font-semibold text-muted text-xs">
+                  {tx("أحدث الأخبار", "Market Headlines")}
+                </p>
+                <button
+                  type="button"
+                  data-testid="markets-news-lang-toggle"
+                  aria-pressed={newsLang === "ar"}
+                  onClick={() => setNewsLang((l) => (l === "ar" ? "en" : "ar"))}
+                  className={`px-1.5 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+                    newsLang === "ar"
+                      ? "border-accent bg-accent/15 text-accent"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                  title={tx("ترجمة عربية اختيارية للأخبار", "Toggle optional Arabic translation")}
+                >
+                  {newsLang === "ar" ? tx("عربي", "AR") : "EN→ع"}
+                </button>
+              </div>
+              {newsLang === "ar" && newsQuery.data.translationUnavailable && (
+                <p className="text-[10px] text-amber-400">
+                  {tx("الترجمة غير متاحة — عرض الأصل.", "Translation unavailable — showing EN.")}
+                </p>
+              )}
               <div className="space-y-1.5">
-                {newsQuery.data.slice(0, 4).map((art, i) => (
+                {newsQuery.data.articles.slice(0, 4).map((art, i) => (
                   <a
                     key={`${art.url}-${i}`}
                     href={art.url}
                     target="_blank"
                     rel="noopener noreferrer"
+                    dir={newsLang === "ar" && art.titleAr ? "rtl" : undefined}
                     className="block text-[13px] text-text hover:text-accent line-clamp-2 leading-snug"
                   >
-                    • {art.title}
+                    • {newsLang === "ar" && art.titleAr ? art.titleAr : art.title}
                   </a>
                 ))}
               </div>

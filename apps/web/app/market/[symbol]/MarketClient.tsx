@@ -11,7 +11,14 @@ import { OrderBookTape } from "@/components/chart/OrderBookTape";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { AccountHeaderButton } from "@/components/auth/AccountHeaderButton";
 import { AssetIcon } from "@/components/ui/AssetIcon";
-import { fetchMarketQuotes, fetchMarketQuoteSingle, fetchMarketFundamentals, fetchMarketNews } from "@/lib/market-data";
+import {
+  fetchMarketQuotes,
+  fetchMarketQuoteSingle,
+  fetchMarketFundamentals,
+  fetchMarketNewsPayload,
+  fetchUnifiedKlines,
+} from "@/lib/market-data";
+import { computeSymbolAnalytics, formatFundingCountdown } from "@/lib/symbol-analytics";
 import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
 import { TechnicalGauge } from "@/components/markets/TechnicalGauge";
 import {
@@ -21,6 +28,7 @@ import {
   isDelayedSymbol,
   getCryptoSector,
   CRYPTO_ASSETS,
+  CURATED_ASSETS,
   type NonCryptoAssetClass,
 } from "@mersadx/shared";
 import { ArrowRight, BarChart3, Sun, Moon, RotateCw, Star } from "lucide-react";
@@ -52,8 +60,16 @@ export default function MarketClient({ symbol }: MarketClientProps) {
   const { locale, setLocale, tx } = useLocale();
   const [interval, setInterval] = React.useState<Timeframe>("1h");
   const [futuresInfo, setFuturesInfo] = React.useState<PerpFuturesInfo | null>(null);
+  const [nowMs, setNowMs] = React.useState(() => Date.now());
+  const [newsLang, setNewsLang] = React.useState<"en" | "ar">("en");
   const [mobileTab, setMobileTab] = React.useState<"chart" | "overview" | "book">("chart");
   const note = symbolNotes[decodedSymbol] ?? "";
+
+  React.useEffect(() => {
+    if (!futuresInfo?.nextFundingTime) return;
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [futuresInfo?.nextFundingTime]);
 
   const inWatchlist = watchlist.some((w) => w.symbol === decodedSymbol);
 
@@ -78,14 +94,17 @@ export default function MarketClient({ symbol }: MarketClientProps) {
   }, [delayed, decodedSymbol]);
 
   const relatedCoins = React.useMemo(() => {
-    if (delayed) return [];
+    if (delayed) {
+      const pool = CURATED_ASSETS[assetClass] ?? [];
+      return pool.filter((a) => a.symbol.toUpperCase() !== decodedSymbol.toUpperCase()).slice(0, 6);
+    }
     const targetSector = getCryptoSector(decodedSymbol);
     return CRYPTO_ASSETS.filter(
       (a) =>
         a.symbol !== decodedSymbol &&
         (!targetSector || getCryptoSector(a.symbol) === targetSector)
-    ).slice(0, 4);
-  }, [delayed, decodedSymbol]);
+    ).slice(0, 6);
+  }, [delayed, assetClass, decodedSymbol]);
 
   const quotesQuery = useQuery({
     queryKey: ["market-quotes", assetClass],
@@ -115,9 +134,16 @@ export default function MarketClient({ symbol }: MarketClientProps) {
   });
 
   const newsQuery = useQuery({
-    queryKey: ["market-symbol-news", decodedSymbol],
-    queryFn: () => fetchMarketNews(decodedSymbol),
+    queryKey: ["market-symbol-news", decodedSymbol, newsLang],
+    queryFn: () => fetchMarketNewsPayload(decodedSymbol, newsLang),
     staleTime: 180_000,
+    retry: 1,
+  });
+
+  const dailyBarsQuery = useQuery({
+    queryKey: ["market-symbol-daily", decodedSymbol],
+    queryFn: () => fetchUnifiedKlines(decodedSymbol, "1d", 400),
+    staleTime: 300_000,
     retry: 1,
   });
 
@@ -202,6 +228,17 @@ export default function MarketClient({ symbol }: MarketClientProps) {
 
   const up = pct >= 0;
   const volumeStr = (volume ?? 0).toLocaleString(undefined, { maximumFractionDigits: 2 });
+  const rangeHigh = high ?? price;
+  const rangeLow = low ?? price;
+  const rangePct =
+    rangeHigh > rangeLow ? Math.min(100, Math.max(0, ((price - rangeLow) / (rangeHigh - rangeLow)) * 100)) : 50;
+  const analytics = computeSymbolAnalytics(
+    dailyBarsQuery.data?.klines ?? [],
+    price,
+    !delayed,
+    nowMs
+  );
+  const fundingCountdown = formatFundingCountdown(futuresInfo?.nextFundingTime, nowMs);
 
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
@@ -347,6 +384,80 @@ export default function MarketClient({ symbol }: MarketClientProps) {
               <Stat label={tx("التغيير", "Change")} value={formatAssetPrice(change ?? 0, decodedSymbol)} />
               <Stat label={tx("الحجم", "Volume")} value={volumeStr} />
             </div>
+
+            <div className="space-y-1.5" data-testid="symbol-24h-range">
+              <div className="flex items-center justify-between text-[11px] text-muted">
+                <span>{tx("نطاق 24 ساعة", "24h Range")}</span>
+                <span dir="ltr" className="font-mono text-text">
+                  {rangePct.toFixed(0)}%
+                </span>
+              </div>
+              <div className="relative h-2 rounded-full bg-surface border border-border overflow-hidden">
+                <div
+                  className="absolute inset-y-0 start-0 bg-accent/25"
+                  style={{ width: `${rangePct}%` }}
+                />
+                <div
+                  className="absolute top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-accent border border-surface shadow"
+                  style={{ insetInlineStart: `calc(${rangePct}% - 5px)` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[10px] font-mono text-muted" dir="ltr">
+                <span>{formatAssetPrice(rangeLow, decodedSymbol)}</span>
+                <span>{formatAssetPrice(rangeHigh, decodedSymbol)}</span>
+              </div>
+            </div>
+
+            {(analytics.high52w != null || analytics.volatility30dPct != null || analytics.distFromAthPct != null) && (
+              <div className="pt-3 border-t border-border grid grid-cols-2 gap-2.5" data-testid="symbol-analytics-grid">
+                {analytics.high52w != null && (
+                  <Stat label={tx("أعلى 52 أسبوع", "52W High")} value={formatAssetPrice(analytics.high52w, decodedSymbol)} />
+                )}
+                {analytics.low52w != null && (
+                  <Stat label={tx("أدنى 52 أسبوع", "52W Low")} value={formatAssetPrice(analytics.low52w, decodedSymbol)} />
+                )}
+                {analytics.volatility30dPct != null && (
+                  <Stat label={tx("تذبذب 30 يوم", "30d Volatility")} value={`${analytics.volatility30dPct.toFixed(1)}%`} />
+                )}
+                {analytics.distFromAthPct != null && (
+                  <div className="flex flex-col">
+                    <span className="text-xs text-muted">{tx("البُعد عن القمة ATH", "From ATH")}</span>
+                    <span dir="ltr" className={`text-sm font-mono ${analytics.distFromAthPct >= -5 ? "text-up" : "text-down"}`}>
+                      {analytics.distFromAthPct.toFixed(2)}%
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {dailyBarsQuery.data && dailyBarsQuery.data.klines.length > 1 && (
+              <div className="pt-3 border-t border-border space-y-2" data-testid="symbol-performance-tiles">
+                <h3 className="text-xs font-semibold text-muted">
+                  {tx("الأداء عبر الفترات", "Multi-Period Performance")}
+                </h3>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {analytics.performance.map((p) => {
+                    const pos = p.pct !== null && p.pct >= 0;
+                    return (
+                      <div
+                        key={p.id}
+                        className="rounded border border-border bg-surface px-1.5 py-1 text-center font-mono"
+                      >
+                        <div className="text-[10px] text-muted">{p.id}</div>
+                        <div
+                          dir="ltr"
+                          className={`text-[11px] font-semibold ${
+                            p.pct === null ? "text-muted" : pos ? "text-up" : "text-down"
+                          }`}
+                        >
+                          {p.pct === null ? "—" : `${pos ? "+" : ""}${p.pct.toFixed(1)}%`}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
             <div className="pt-3 border-t border-border">
               <h3 className="text-xs font-semibold text-muted mb-2">
                 {tx("الملخص الفني", "Summary")}
@@ -379,6 +490,14 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                       {futuresInfo.fundingRate >= 0 ? "+" : ""}
                       {(futuresInfo.fundingRate * 100).toFixed(4)}%
                       {futuresInfo.annualizedFundingPct != null ? ` (${futuresInfo.annualizedFundingPct.toFixed(1)}% APR)` : ""}
+                    </span>
+                  </div>
+                )}
+                {fundingCountdown && (
+                  <div className="flex justify-between" data-testid="funding-countdown">
+                    <span>{tx("التمويل القادم خلال", "Next Funding In")}</span>
+                    <span dir="ltr" className="font-mono text-accent tabular-nums">
+                      {fundingCountdown}
                     </span>
                   </div>
                 )}
@@ -445,28 +564,32 @@ export default function MarketClient({ symbol }: MarketClientProps) {
             {relatedCoins.length > 0 && (
               <div className="pt-3 border-t border-border">
                 <h3 className="text-xs font-semibold text-muted mb-2">
-                  {tx("عملات مشابهة", "Related Coins")}
+                  {tx("نظراء القطاع", "Sector Peers")}
                 </h3>
                 <div className="grid grid-cols-2 gap-1.5">
                   {relatedCoins.map((c) => {
-                    const t = tickers.find((x) => x.symbol === c.symbol);
+                    const t = !delayed ? tickers.find((x) => x.symbol === c.symbol) : undefined;
                     return (
                       <button
                         key={c.symbol}
                         type="button"
-                        onClick={() => router.push(`/market/${c.symbol}`)}
+                        onClick={() => router.push(`/symbols/${encodeURIComponent(c.symbol)}`)}
                         className="p-2 rounded border border-border bg-surface text-start hover:border-accent transition-colors text-xs"
                       >
-                        <div className="flex items-center gap-1.5 mb-0.5">
+                        <div className="flex items-center gap-1.5 mb-0.5 min-w-0">
                           <AssetIcon symbol={c.symbol} size={18} />
-                          <span className="font-mono font-semibold text-text">
+                          <span className="font-mono font-semibold text-text truncate">
                             {c.symbol.replace(/USDT$/, "")}
                           </span>
                         </div>
-                        {t && (
+                        {t ? (
                           <div dir="ltr" className={`text-xs font-mono ${t.priceChangePercent >= 0 ? "text-up" : "text-down"}`}>
                             {t.priceChangePercent >= 0 ? "+" : ""}
                             {t.priceChangePercent.toFixed(2)}%
+                          </div>
+                        ) : (
+                          <div className="text-[10px] text-muted truncate">
+                            {locale === "ar" ? c.nameAr : c.nameEn}
                           </div>
                         )}
                       </button>
@@ -486,13 +609,33 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                 <OrderBookTape symbol={decodedSymbol} compact maxLevels={8} />
               </div>
 
-              {newsQuery.data && newsQuery.data.length > 0 && (
+              {newsQuery.data?.articles && newsQuery.data.articles.length > 0 && (
                 <div className="pt-3 border-t border-border space-y-2">
-                  <h3 className="text-xs font-semibold text-muted">
-                    {tx("أخبار الرمز", "Recent News")}
-                  </h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-muted">
+                      {tx("أخبار الرمز", "Recent News")}
+                    </h3>
+                    <button
+                      type="button"
+                      data-testid="symbol-news-lang-toggle"
+                      aria-pressed={newsLang === "ar"}
+                      onClick={() => setNewsLang((l) => (l === "ar" ? "en" : "ar"))}
+                      className={`px-1.5 py-0.5 rounded border text-[10px] font-medium transition-colors ${
+                        newsLang === "ar"
+                          ? "border-accent bg-accent/15 text-accent"
+                          : "border-border bg-surface text-muted hover:text-text"
+                      }`}
+                    >
+                      {newsLang === "ar" ? tx("عربي", "AR") : "EN→ع"}
+                    </button>
+                  </div>
+                  {newsLang === "ar" && newsQuery.data.translationUnavailable && (
+                    <p className="text-[10px] text-amber-400">
+                      {tx("الترجمة غير متاحة — عرض الأصل.", "Translation unavailable — showing EN.")}
+                    </p>
+                  )}
                   <div className="space-y-1.5">
-                    {newsQuery.data.slice(0, 5).map((art, idx) => (
+                    {newsQuery.data.articles.slice(0, 5).map((art, idx) => (
                       <a
                         key={`${art.url}-${idx}`}
                         href={art.url}
@@ -500,7 +643,12 @@ export default function MarketClient({ symbol }: MarketClientProps) {
                         rel="noopener noreferrer"
                         className="block p-2 rounded border border-border bg-surface hover:border-accent text-xs transition-colors"
                       >
-                        <div className="text-text font-medium line-clamp-2">{art.title}</div>
+                        <div
+                          dir={newsLang === "ar" && art.titleAr ? "rtl" : undefined}
+                          className="text-text font-medium line-clamp-2"
+                        >
+                          {newsLang === "ar" && art.titleAr ? art.titleAr : art.title}
+                        </div>
                         <div className="flex items-center justify-between text-xs text-muted mt-1">
                           <span>{art.source}</span>
                           {art.sentiment && art.sentiment !== "neutral" && (

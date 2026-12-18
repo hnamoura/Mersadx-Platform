@@ -256,7 +256,44 @@ export interface MarketNewsArticle {
   url: string;
   source: string;
   seendate: string;
+  summary?: string;
+  titleAr?: string;
+  summaryAr?: string;
   sentiment?: "bullish" | "bearish" | "neutral";
+}
+
+export interface MarketNewsPayload {
+  articles: MarketNewsArticle[];
+  translated?: boolean;
+  translationUnavailable?: string;
+}
+
+export type DerivativesHistoryMetric = "oi" | "funding" | "ls";
+
+export interface DerivativesHistoryPoint {
+  time: number;
+  value: number;
+}
+
+export interface DerivativesHistoryPayload {
+  symbol: string;
+  metric: DerivativesHistoryMetric;
+  period: string;
+  points: DerivativesHistoryPoint[];
+}
+
+export interface MacroGaugeEntry {
+  value: number;
+  changePct?: number | null;
+}
+
+export interface MacroGaugesPayload {
+  gauges: {
+    DXY: MacroGaugeEntry | null;
+    "BTC.D": MacroGaugeEntry | null;
+    TOTAL: MacroGaugeEntry | null;
+  };
+  updatedAt: number;
 }
 
 export async function fetchGlobalCrypto(): Promise<GlobalCryptoStats> {
@@ -273,8 +310,47 @@ export async function fetchGlobalCrypto(): Promise<GlobalCryptoStats> {
   return (await res.json()) as GlobalCryptoStats;
 }
 
-export async function fetchMarketNews(query?: string): Promise<MarketNewsArticle[]> {
-  const qs = query ? `?${new URLSearchParams({ q: query })}` : "";
+export async function fetchMarketMacro(): Promise<MacroGaugesPayload | null> {
+  try {
+    const res = await fetch(`${marketApiBase()}/api/v1/market/macro`, {
+      headers: await getAuthFetchHeaders(),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as MacroGaugesPayload;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchDerivativesHistory(
+  symbol: string,
+  metric: DerivativesHistoryMetric,
+  period = "1h",
+  limit = 160,
+  signal?: AbortSignal
+): Promise<DerivativesHistoryPayload> {
+  const qs = new URLSearchParams({
+    symbol: symbol.toUpperCase(),
+    metric,
+    period,
+    limit: String(limit),
+  });
+  const res = await fetch(`${marketApiBase()}/api/v1/market/derivatives/history?${qs}`, {
+    headers: await getAuthFetchHeaders(),
+    signal,
+  });
+  if (!res.ok) throw new Error(`Derivatives history ${res.status}`);
+  return (await res.json()) as DerivativesHistoryPayload;
+}
+
+export async function fetchMarketNewsPayload(
+  query?: string,
+  lang: "en" | "ar" = "en"
+): Promise<MarketNewsPayload> {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (lang === "ar") params.set("lang", "ar");
+  const qs = params.toString() ? `?${params.toString()}` : "";
   try {
     const bRes = await fetch(`${marketApiBase()}/api/v1/market/news${qs}`, {
       headers: await getAuthFetchHeaders(),
@@ -282,16 +358,36 @@ export async function fetchMarketNews(query?: string): Promise<MarketNewsArticle
     if (bRes.ok) {
       const bData = await bRes.json();
       if (Array.isArray(bData?.articles) && bData.articles.length > 0) {
-        return bData.articles as MarketNewsArticle[];
+        return {
+          articles: bData.articles as MarketNewsArticle[],
+          translated: Boolean(bData.translated),
+          translationUnavailable:
+            typeof bData.translationUnavailable === "string"
+              ? bData.translationUnavailable
+              : undefined,
+        };
       }
     }
   } catch {
     // fallback cleanly
   }
-  const res = await fetch(`/api/market/news${qs}`);
+  const fallbackQs = query ? `?${new URLSearchParams({ q: query })}` : "";
+  const res = await fetch(`/api/market/news${fallbackQs}`);
   if (!res.ok) throw new Error(`News proxy ${res.status}`);
   const data = await res.json();
-  return (data.articles ?? []) as MarketNewsArticle[];
+  return {
+    articles: (data.articles ?? []) as MarketNewsArticle[],
+    translated: false,
+    translationUnavailable: lang === "ar" ? "unconfigured" : undefined,
+  };
+}
+
+export async function fetchMarketNews(
+  query?: string,
+  lang: "en" | "ar" = "en"
+): Promise<MarketNewsArticle[]> {
+  const payload = await fetchMarketNewsPayload(query, lang);
+  return payload.articles;
 }
 
 export async function fetchMarketDerivatives(): Promise<{

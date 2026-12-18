@@ -46,6 +46,10 @@ const StrategyEquityDock = dynamic(
   () => import("@/components/chart/StrategyEquityDock").then((m) => m.StrategyEquityDock),
   { ssr: false }
 );
+const DerivativesSubPanes = dynamic(
+  () => import("@/components/chart/DerivativesSubPanes").then((m) => m.DerivativesSubPanes),
+  { ssr: false }
+);
 const ReplayIndicatorTester = dynamic(
   () => import("@/components/chart/ReplayIndicatorTester").then((m) => m.ReplayIndicatorTester),
   { ssr: false }
@@ -1830,6 +1834,7 @@ export default function ChartPage() {
           )}
           </div>
           {!zenMode && <StrategyEquityDock />}
+          {!zenMode && <DerivativesSubPanes symbol={symbol} timeframe={timeframe} />}
           {!zenMode && (
             <div className="relative shrink-0 z-20 hidden md:block">
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-t border-border/70 liquid-glass" />

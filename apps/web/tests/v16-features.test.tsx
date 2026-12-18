@@ -255,7 +255,7 @@ describe("v1.6.0 — Store Controls: UI Density, 3-State Magnet, Paper Pro & Obj
 describe("v1.6.0 — Security, Lookahead & Symbol-Bleed Regression Guards", () => {
   it("guards against Bar Replay AI lookahead, cross-symbol AI bleed & missing script inputs persistence", () => {
     const chartPage = fs.readFileSync(path.resolve("app/chart/page.tsx"), "utf8");
-    expect(chartPage).toContain("if (replayMode)");
+    expect(chartPage).toContain("if (replayMode && snap?.bars?.length)");
     expect(chartPage).toContain("chartActionsRef.current?.getSnapshot?.()?.bars");
 
     const adapter = fs.readFileSync(path.resolve("components/chart/KLineChartAdapter.tsx"), "utf8");
