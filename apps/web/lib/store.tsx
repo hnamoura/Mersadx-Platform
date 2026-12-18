@@ -5,6 +5,32 @@ import { INDICATOR_DEFS } from "@/lib/indicators";
 import { useUIStore } from "@/lib/stores/ui-store";
 import { useAIStore } from "@/lib/stores/ai-store";
 import { usePaperStore, type PaperTerminalTab } from "@/lib/stores/paper-store";
+import {
+  useCustomScriptsStore,
+  type CustomChartScript,
+  type ScriptInputDef,
+} from "@/lib/stores/custom-scripts-store";
+import {
+  useIndicatorStore,
+  type ActiveIndicator,
+  type IndicatorCategory,
+  type IndicatorDef,
+  type IndicatorParam,
+  type IndicatorSource,
+  type IndicatorTemplate,
+  type IndicatorView,
+} from "@/lib/stores/indicator-store";
+export type {
+  CustomChartScript,
+  ScriptInputDef,
+  ActiveIndicator,
+  IndicatorCategory,
+  IndicatorDef,
+  IndicatorParam,
+  IndicatorSource,
+  IndicatorTemplate,
+  IndicatorView,
+};
 import { getApiBaseUrl } from "@/lib/api";
 import { isDelayedSymbol, parseSymbolDescriptor, type TickerView } from "@mersadx/shared";
 import {
@@ -130,16 +156,6 @@ export const TIER_LIMITS: Record<
   premium: { indicators: 30, splitPanes: 8, alerts: 1000, scripts: Infinity },
 };
 
-export type IndicatorCategory =
-  | "trend"
-  | "momentum"
-  | "volatility"
-  | "volume"
-  | "profile"
-  | "patterns";
-
-export type IndicatorSource = "built-in" | "my-scripts" | "store";
-
 export type AlertCondition =
   | "priceAbove"
   | "priceBelow"
@@ -199,18 +215,6 @@ export interface PortfolioEntry {
   sellPrice?: number;
   closedAt?: string;
   note?: string;
-}
-
-export interface IndicatorTemplate {
-  id: string;
-  name: string;
-  items: Array<{
-    defId: string;
-    visible: boolean;
-    panel: "price" | "separate";
-    params: Record<string, number | string | boolean>;
-    color?: string;
-  }>;
 }
 
 export type RightRailTabId =
@@ -323,75 +327,6 @@ export const DEFAULT_APPEARANCE_TEMPLATES: AppearanceTemplate[] = [
     builtIn: true,
   },
 ];
-
-export type IndicatorView = "all" | "on-chart" | "favorites";
-
-export interface IndicatorDef {
-  id: string;
-  name: string;
-  nameAr?: string;
-  abbr: string;
-  category: IndicatorCategory;
-  description: string;
-  descriptionEn?: string;
-  formula?: string;
-  native?: boolean;
-  overlay?: boolean;
-  params: IndicatorParam[];
-}
-
-export interface IndicatorParam {
-  key: string;
-  label: string;
-  labelEn?: string;
-  type: "number" | "select" | "boolean" | "color";
-  default: number | string | boolean;
-  options?: { label: string; labelEn?: string; value: string | number }[];
-  min?: number;
-  max?: number;
-  step?: number;
-}
-
-export interface ActiveIndicator {
-  id: string;
-  defId: string;
-  visible: boolean;
-  panel: "price" | "separate";
-  params: Record<string, number | string | boolean>;
-  color?: string;
-}
-
-export interface ScriptInputDef {
-  key: string;
-  label: string;
-  default: number | string | boolean;
-  min?: number;
-  max?: number;
-  kind?: "number" | "bool" | "color" | "options" | "symbol" | "time" | "point";
-  options?: string[];
-  group?: string;
-  pointPrice?: number;
-}
-
-export interface CustomChartScript {
-  id: string;
-  title: string;
-  overlay: boolean;
-  visible: boolean;
-  result: EvalResult;
-  source?: string;
-  language?: "mersadscript" | "js_wasm";
-  scriptId?: string;
-  scriptKind?: "indicator" | "strategy" | "expert" | "tool";
-  isPrivateRuntime?: boolean;
-  otherNeeds?: string[];
-  deepBacktest?: boolean;
-  barMagnifier?: boolean;
-  autoForwardPaper?: boolean;
-  inputs?: Record<string, number | string | boolean>;
-  inputDefs?: ScriptInputDef[];
-  timestamps?: number[];
-}
 
 export interface DrawingTemplate {
   id: string;
@@ -1379,10 +1314,22 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const setLocaleRef = React.useRef(setLocale);
   setLocaleRef.current = setLocale;
 
-  // indicators
+  // indicators (backed by Zustand useIndicatorStore slice)
   const [indicatorDefs] = React.useState<IndicatorDef[]>(INDICATOR_DEFS);
-  const [activeIndicators, setActiveIndicators] = React.useState<ActiveIndicator[]>([]);
-  const [favoriteIndicatorIds, setFavoriteIndicatorIds] = React.useState<string[]>([]);
+  const activeIndicators = useIndicatorStore((s) => s.activeIndicators);
+  const setActiveIndicators = useIndicatorStore((s) => s.setActiveIndicators);
+  const favoriteIndicatorIds = useIndicatorStore((s) => s.favoriteIndicatorIds);
+  const setFavoriteIndicatorIds = useIndicatorStore((s) => s.setFavoriteIndicatorIds);
+  const toggleFavoriteIndicatorAction = useIndicatorStore((s) => s.toggleFavoriteIndicator);
+  const addIndicatorInstanceAction = useIndicatorStore((s) => s.addIndicatorInstance);
+  const removeIndicatorAction = useIndicatorStore((s) => s.removeIndicator);
+  const reorderIndicatorAction = useIndicatorStore((s) => s.reorderIndicator);
+  const toggleIndicatorAction = useIndicatorStore((s) => s.toggleIndicator);
+  const updateIndicatorParamsAction = useIndicatorStore((s) => s.updateIndicatorParams);
+  const setIndicatorPanelAction = useIndicatorStore((s) => s.setIndicatorPanel);
+  const setIndicatorColorAction = useIndicatorStore((s) => s.setIndicatorColor);
+  const saveIndicatorTemplateAction = useIndicatorStore((s) => s.saveIndicatorTemplate);
+  const deleteIndicatorTemplateAction = useIndicatorStore((s) => s.deleteIndicatorTemplate);
   const [legendVisible, setLegendVisible] = React.useState(true);
   const [gridVisible, setGridVisible] = React.useState(true);
   const [sessionBreaksVisible, setSessionBreaksVisible] = React.useState(false);
@@ -1436,11 +1383,23 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [zenMode, setZenMode] = React.useState(false);
   const [savedLayouts, setSavedLayouts] = React.useState<WorkspaceLayout[]>([]);
   const prevAlertPriceRef = React.useRef<Record<string, number>>({});
-  const [customScripts, setCustomScripts] = React.useState<CustomChartScript[]>([]);
-  const customScriptsRef = React.useRef<CustomChartScript[]>([]);
-  customScriptsRef.current = customScripts;
-  const [strategyMarkersVisible, setStrategyMarkersVisible] = React.useState(true);
-  const [strategyEquityDocked, setStrategyEquityDocked] = React.useState(false);
+  // custom scripts (backed by Zustand useCustomScriptsStore slice)
+  const customScripts = useCustomScriptsStore((s) => s.customScripts);
+  const setCustomScripts = useCustomScriptsStore((s) => s.setCustomScripts);
+  const strategyMarkersVisible = useCustomScriptsStore((s) => s.strategyMarkersVisible);
+  const setStrategyMarkersVisible = useCustomScriptsStore((s) => s.setStrategyMarkersVisible);
+  const strategyEquityDocked = useCustomScriptsStore((s) => s.strategyEquityDocked);
+  const setStrategyEquityDocked = useCustomScriptsStore((s) => s.setStrategyEquityDocked);
+  const addCustomScriptAction = useCustomScriptsStore((s) => s.addCustomScriptToChart);
+  const duplicateCustomScriptAction = useCustomScriptsStore((s) => s.duplicateCustomScript);
+  const removeCustomScriptAction = useCustomScriptsStore((s) => s.removeCustomScriptFromChart);
+  const toggleCustomScriptAction = useCustomScriptsStore((s) => s.toggleCustomScript);
+  const updateCustomScriptInputsAction = useCustomScriptsStore((s) => s.updateCustomScriptInputs);
+  const updateCustomScriptResultAction = useCustomScriptsStore((s) => s.updateCustomScriptResult);
+  const updateCustomScriptSourceAction = useCustomScriptsStore((s) => s.updateCustomScriptSource);
+  const reorderCustomScriptsAction = useCustomScriptsStore((s) => s.reorderCustomScripts);
+  const toggleCustomScriptOverlayAction = useCustomScriptsStore((s) => s.toggleCustomScriptOverlay);
+  const toggleScriptAutoPaperAction = useCustomScriptsStore((s) => s.toggleScriptAutoPaper);
   const [symbolFlags, setSymbolFlags] = React.useState<Record<string, string>>({});
   const [localHydrated, setLocalHydrated] = React.useState(false);
   const sessionHydratedRef = React.useRef(false);
@@ -1477,8 +1436,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [undoStack, setUndoStack] = React.useState<Drawing[][]>([]);
   const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
   const [selectedTool, setSelectedToolState] = React.useState<DrawingTool | null>(null);
-  const [activeScriptToolId, setActiveScriptToolIdState] = React.useState<string | null>(null);
-  const [activeScriptPointKey, setActiveScriptPointKeyState] = React.useState<string | null>(null);
+  const activeScriptToolId = useCustomScriptsStore((s) => s.activeScriptToolId);
+  const activeScriptPointKey = useCustomScriptsStore((s) => s.activeScriptPointKey);
+  const setActiveScriptToolIdAction = useCustomScriptsStore((s) => s.setActiveScriptToolId);
+  const clearActiveScriptToolAction = useCustomScriptsStore((s) => s.clearActiveScriptTool);
   const [selectedDrawingId, setSelectedDrawingId] = React.useState<string | null>(null);
   const drawingPropertiesModalOpen = useUIStore((s) => s.drawingPropertiesModalOpen);
   const setDrawingPropertiesModalOpen = useUIStore((s) => s.setDrawingPropertiesModalOpen);
@@ -1547,7 +1508,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [persistResetTick, setPersistResetTick] = React.useState(0);
 
   // cloud-synced templates, notes & portfolio
-  const [indicatorTemplates, setIndicatorTemplates] = React.useState<IndicatorTemplate[]>([]);
+  const indicatorTemplates = useIndicatorStore((s) => s.indicatorTemplates);
+  const setIndicatorTemplates = useIndicatorStore((s) => s.setIndicatorTemplates);
   const [symbolNotes, setSymbolNotesState] = React.useState<Record<string, string>>({});
   const [portfolioEntries, setPortfolioEntries] = React.useState<PortfolioEntry[]>([]);
   const [replayProgressMap, setReplayProgressMap] = React.useState<
@@ -1690,14 +1652,22 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const setShortcutsModalOpenState = useUIStore((s) => s.setShortcutsModalOpen);
   const scriptEditorOpen = useUIStore((s) => s.scriptEditorOpen);
   const setScriptEditorOpenState = useUIStore((s) => s.setScriptEditorOpen);
-  const [scriptToEdit, setScriptToEdit] = React.useState<Script | null>(null);
-  const [selectedCustomScriptId, setSelectedCustomScriptId] = React.useState<string | null>(null);
-  const [editingChartScriptId, setEditingChartScriptId] = React.useState<string | null>(null);
-  const [indicatorView, setIndicatorViewState] = React.useState<IndicatorView>("all");
-  const [indicatorSource, setIndicatorSourceState] = React.useState<IndicatorSource>("built-in");
-  const [indicatorCategory, setIndicatorCategoryState] = React.useState<IndicatorCategory | null>(null);
-  const [selectedIndicator, setSelectedIndicatorState] = React.useState<IndicatorDef | null>(null);
-  const [selectedIndicatorInstanceId, setSelectedIndicatorInstanceId] = React.useState<string | null>(null);
+  const scriptToEdit = useCustomScriptsStore((s) => s.scriptToEdit);
+  const setScriptToEdit = useCustomScriptsStore((s) => s.setScriptToEdit);
+  const selectedCustomScriptId = useCustomScriptsStore((s) => s.selectedCustomScriptId);
+  const setSelectedCustomScriptId = useCustomScriptsStore((s) => s.setSelectedCustomScriptId);
+  const editingChartScriptId = useCustomScriptsStore((s) => s.editingChartScriptId);
+  const setEditingChartScriptId = useCustomScriptsStore((s) => s.setEditingChartScriptId);
+  const indicatorView = useIndicatorStore((s) => s.indicatorView);
+  const setIndicatorViewState = useIndicatorStore((s) => s.setIndicatorView);
+  const indicatorSource = useIndicatorStore((s) => s.indicatorSource);
+  const setIndicatorSourceState = useIndicatorStore((s) => s.setIndicatorSource);
+  const indicatorCategory = useIndicatorStore((s) => s.indicatorCategory);
+  const setIndicatorCategoryState = useIndicatorStore((s) => s.setIndicatorCategory);
+  const selectedIndicator = useIndicatorStore((s) => s.selectedIndicator);
+  const setSelectedIndicatorState = useIndicatorStore((s) => s.setSelectedIndicator);
+  const selectedIndicatorInstanceId = useIndicatorStore((s) => s.selectedIndicatorInstanceId);
+  const setSelectedIndicatorInstanceId = useIndicatorStore((s) => s.setSelectedIndicatorInstanceId);
 
   const chartActionsRef = React.useRef<ChartControllerActions | null>(null);
 
@@ -2068,6 +2038,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setAISummaryAr,
     setAISummaryEn,
     setAIZonesState,
+    setActiveIndicators,
+    setCustomScripts,
+    setFavoriteIndicatorIds,
+    setIndicatorTemplates,
     setPaperAccount,
     setPaperCommissionPctState,
     setPaperLeverageState,
@@ -2574,7 +2548,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         // ignore storage errors
       }
     }
-  }, [clearAIAnalysis]);
+  }, [clearAIAnalysis, setActiveIndicators, setCustomScripts]);
 
   // Restore Supabase session & load user's cloud workspace, alerts, and AI history
   React.useEffect(() => {
@@ -2946,6 +2920,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   }, [
     resetAccountScopedState,
     setAIHistory,
+    setActiveIndicators,
+    setCustomScripts,
+    setFavoriteIndicatorIds,
+    setIndicatorTemplates,
     setPaperAccount,
     setPaperCommissionPctState,
     setPaperLeverageState,
@@ -3497,11 +3475,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       activeIndicators,
       favoriteIndicatorIds,
-      toggleFavoriteIndicator: (defId: string) => {
-        setFavoriteIndicatorIds((prev) =>
-          prev.includes(defId) ? prev.filter((id) => id !== defId) : [...prev, defId]
-        );
-      },
+      toggleFavoriteIndicator: toggleFavoriteIndicatorAction,
       legendVisible,
       setLegendVisible,
       addIndicator: (defId: string, initialParams, panelOverride) => {
@@ -3510,7 +3484,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const cap = profile
           ? (TIER_LIMITS[profile.plan_tier]?.indicators ?? TIER_LIMITS.free.indicators)
           : TIER_LIMITS.free.indicators;
-        if (activeIndicators.length >= cap) {
+        const current = useIndicatorStore.getState().activeIndicators;
+        if (current.length >= cap) {
           setLimitNotice(`indicators:${cap}`);
           return;
         }
@@ -3522,7 +3497,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           ...(initialParams ?? {}),
         };
         const dupPalette = ["#7c3aed", "#f59e0b", "#06b6d4", "#ec4899", "#22c55e", "#ef4444"];
-        const sameDefCount = activeIndicators.filter((i) => i.defId === defId).length;
+        const sameDefCount = current.filter((i) => i.defId === defId).length;
         const explicitColor = typeof initialParams?.color === "string" ? initialParams.color : undefined;
         const chosenColor =
           explicitColor ??
@@ -3532,185 +3507,44 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               (def.params.find((p) => p.type === "color")?.default as string | undefined) ??
               (def.category === "trend" ? "#7c3aed" : undefined));
         const instanceId = `${defId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        setActiveIndicators((prev) => [
-          ...prev,
-          {
-            id: instanceId,
-            defId,
-            visible: true,
-            panel: panelOverride ?? (def.overlay ? "price" : "separate"),
-            params: chosenColor ? { ...mergedParams, color: chosenColor } : mergedParams,
-            color: chosenColor,
-          },
-        ]);
-      },
-      removeIndicator: (instanceId: string) => {
-        setActiveIndicators((prev) => prev.filter((i) => i.id !== instanceId));
-      },
-      reorderIndicator: (fromIndex: number, toIndex: number) => {
-        setActiveIndicators((prev) => {
-          if (
-            fromIndex < 0 ||
-            toIndex < 0 ||
-            fromIndex >= prev.length ||
-            toIndex >= prev.length ||
-            fromIndex === toIndex
-          ) {
-            return prev;
-          }
-          const next = [...prev];
-          const [moved] = next.splice(fromIndex, 1);
-          if (!moved) return prev;
-          next.splice(toIndex, 0, moved);
-          return next;
+        addIndicatorInstanceAction({
+          id: instanceId,
+          defId,
+          visible: true,
+          panel: panelOverride ?? (def.overlay ? "price" : "separate"),
+          params: chosenColor ? { ...mergedParams, color: chosenColor } : mergedParams,
+          color: chosenColor,
         });
       },
-      toggleIndicator: (instanceId: string) => {
-        setActiveIndicators((prev) =>
-          prev.map((i) => (i.id === instanceId ? { ...i, visible: !i.visible } : i))
-        );
-      },
-      updateIndicatorParams: (instanceId, params) => {
-        setActiveIndicators((prev) =>
-          prev.map((i) => {
-            if (i.id !== instanceId) return i;
-            const next: Record<string, string | number | boolean> = { ...i.params };
-            for (const [key, val] of Object.entries(params)) {
-              if (val !== undefined) next[key] = val;
-            }
-            return { ...i, params: next };
-          })
-        );
-      },
-      setIndicatorPanel: (instanceId, panel) => {
-        setActiveIndicators((prev) =>
-          prev.map((i) => (i.id === instanceId ? { ...i, panel } : i))
-        );
-      },
-      setIndicatorColor: (instanceId, color) => {
-        setActiveIndicators((prev) =>
-          prev.map((i) => (i.id === instanceId ? { ...i, color } : i))
-        );
-      },
+      removeIndicator: removeIndicatorAction,
+      reorderIndicator: reorderIndicatorAction,
+      toggleIndicator: toggleIndicatorAction,
+      updateIndicatorParams: updateIndicatorParamsAction,
+      setIndicatorPanel: setIndicatorPanelAction,
+      setIndicatorColor: setIndicatorColorAction,
       customScripts,
       addCustomScriptToChart: (script) => {
-        const id = `script-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        const trimmedSrc = (script.source ?? "").trim();
-        const inferredKind =
-          script.scriptKind ??
-          (/^(?:tool|أداة|اداة)(?=\s|"|'|“|$)/im.test(trimmedSrc)
-            ? "tool"
-            : /^(?:expert|خبير|strategy|استراتيجية)(?=\s|"|'|“|$)/im.test(trimmedSrc)
-              ? "strategy"
-              : "indicator");
-        const nextOverlay = inferredKind === "tool" ? true : script.overlay;
-        setCustomScripts((prev) => [
-          ...prev,
-          { ...script, id, overlay: nextOverlay, scriptKind: inferredKind, visible: true },
-        ]);
-        const ptDefs = (script.inputDefs ?? []).filter((d) => d.kind === "point");
-        const hasUnsetPoint = ptDefs.some((d) => !script.inputs?.[d.key]);
-        if ((inferredKind === "tool" || hasUnsetPoint) && ptDefs.length > 0) {
+        const { id, activatesTool } = addCustomScriptAction(script);
+        if (activatesTool) {
           setSelectedToolState(null);
-          setActiveScriptPointKeyState(null);
-          setActiveScriptToolIdState(id);
         }
         return id;
       },
-      removeCustomScriptFromChart: (id) => {
-        setCustomScripts((prev) => prev.filter((s) => s.id !== id));
-        setSelectedCustomScriptId((cur) => (cur === id ? null : cur));
-        setEditingChartScriptId((cur) => (cur === id ? null : cur));
-        setActiveScriptToolIdState((cur) => {
-          if (cur === id) setActiveScriptPointKeyState(null);
-          return cur === id ? null : cur;
-        });
-      },
-      duplicateCustomScript: (id) => {
-        const orig = customScriptsRef.current.find((s) => s.id === id);
-        if (!orig) return null;
-        const newId = `script-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        const baseTitle = orig.title.replace(/\s+\(\d+\)$/, "");
-        const copyCount = customScriptsRef.current.filter(
-          (s) => s.title.replace(/\s+\(\d+\)$/, "") === baseTitle
-        ).length;
-        const clone: CustomChartScript = {
-          ...orig,
-          id: newId,
-          title: `${baseTitle} (${copyCount + 1})`,
-          inputs: orig.inputs ? { ...orig.inputs } : undefined,
-          inputDefs: orig.inputDefs ? orig.inputDefs.map((d) => ({ ...d })) : undefined,
-          timestamps: orig.timestamps ? [...orig.timestamps] : undefined,
-          visible: true,
-        };
-        setCustomScripts((prev) => [...prev, clone]);
-        return newId;
-      },
-      toggleCustomScript: (id) => {
-        setCustomScripts((prev) =>
-          prev.map((s) => (s.id === id ? { ...s, visible: !s.visible } : s))
-        );
-      },
-      updateCustomScriptInputs: (id, inputs) => {
-        setCustomScripts((prev) =>
-          prev.map((s) => (s.id === id ? { ...s, inputs: { ...(s.inputs ?? {}), ...inputs } } : s))
-        );
-      },
-      updateCustomScriptResult: (id, result, timestamps) => {
-        setCustomScripts((prev) =>
-          prev.map((s) => (s.id === id ? { ...s, result, ...(timestamps ? { timestamps } : {}) } : s))
-        );
-      },
-      updateCustomScriptSource: (id, patch) => {
-        setCustomScripts((prev) =>
-          prev.map((s) => {
-            if (s.id !== id) return s;
-            const nextKind = patch.scriptKind ?? s.scriptKind;
-            const nextOverlay =
-              nextKind === "tool" ? true : patch.overlay !== undefined ? patch.overlay : s.overlay;
-            return {
-              ...s,
-              ...patch,
-              scriptKind: nextKind,
-              overlay: nextOverlay,
-            };
-          })
-        );
-      },
-      reorderCustomScripts: (fromIndex, toIndex) => {
-        setCustomScripts((prev) => {
-          if (
-            fromIndex < 0 ||
-            toIndex < 0 ||
-            fromIndex >= prev.length ||
-            toIndex >= prev.length ||
-            fromIndex === toIndex
-          ) {
-            return prev;
-          }
-          const next = [...prev];
-          const [moved] = next.splice(fromIndex, 1);
-          if (!moved) return prev;
-          next.splice(toIndex, 0, moved);
-          return next;
-        });
-      },
-      toggleCustomScriptOverlay: (id) => {
-        setCustomScripts((prev) =>
-          prev.map((s) => (s.id === id ? { ...s, overlay: !s.overlay } : s))
-        );
-      },
-      toggleScriptAutoPaper: (id) => {
-        setCustomScripts((prev) =>
-          prev.map((s) => (s.id === id ? { ...s, autoForwardPaper: !s.autoForwardPaper } : s))
-        );
-      },
+      removeCustomScriptFromChart: removeCustomScriptAction,
+      duplicateCustomScript: duplicateCustomScriptAction,
+      toggleCustomScript: toggleCustomScriptAction,
+      updateCustomScriptInputs: updateCustomScriptInputsAction,
+      updateCustomScriptResult: updateCustomScriptResultAction,
+      updateCustomScriptSource: updateCustomScriptSourceAction,
+      reorderCustomScripts: reorderCustomScriptsAction,
+      toggleCustomScriptOverlay: toggleCustomScriptOverlayAction,
+      toggleScriptAutoPaper: toggleScriptAutoPaperAction,
       selectedCustomScriptId,
       setSelectedCustomScriptId,
       editingChartScriptId,
       setEditingChartScriptId,
       openCustomScriptEditor: (id) => {
-        const scr = customScriptsRef.current.find((s) => s.id === id);
+        const scr = useCustomScriptsStore.getState().customScripts.find((s) => s.id === id);
         if (!scr || scr.isPrivateRuntime || !scr.source?.trim()) return;
         const kind =
           scr.scriptKind === "strategy" || scr.scriptKind === "expert"
@@ -3934,8 +3768,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           return;
         }
         if (tool) {
-          setActiveScriptToolIdState(null);
-          setActiveScriptPointKeyState(null);
+          clearActiveScriptToolAction();
         }
         setSelectedToolState(tool);
       },
@@ -3943,8 +3776,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       activeScriptPointKey,
       setActiveScriptToolId: (id, pointKey = null) => {
         if (id) setSelectedToolState(null);
-        setActiveScriptToolIdState(id);
-        setActiveScriptPointKeyState(id ? pointKey : null);
+        setActiveScriptToolIdAction(id, pointKey);
       },
       selectedDrawingId,
       setSelectedDrawingId,
@@ -4370,24 +4202,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       // synced templates, notes & portfolio
       indicatorTemplates,
       saveIndicatorTemplate: (name) => {
-        const clean = name.trim();
-        if (!clean || activeIndicators.length === 0) return;
-        const entry: IndicatorTemplate = {
-          id: `tpl-${Date.now()}`,
-          name: clean,
-          items: activeIndicators.map((i) => ({
-            defId: i.defId,
-            visible: i.visible,
-            panel: i.panel,
-            params: i.params,
-            color: i.color,
-          })),
-        };
-        setIndicatorTemplates((prev) => [entry, ...prev.slice(0, 19)]);
+        saveIndicatorTemplateAction(name);
       },
-      deleteIndicatorTemplate: (id) => {
-        setIndicatorTemplates((prev) => prev.filter((t) => t.id !== id));
-      },
+      deleteIndicatorTemplate: deleteIndicatorTemplateAction,
       symbolNotes,
       setSymbolNote: (sym, text) => {
         const clean = sym.trim().toUpperCase();
@@ -4916,7 +4733,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 }
                 if (a.scriptId || a.indicatorConfig?.localScriptId) {
                   const targetSid = a.scriptId || String(a.indicatorConfig?.localScriptId);
-                  const found = customScriptsRef.current.find(
+                  const found = useCustomScriptsStore.getState().customScripts.find(
                     (s) => s.id === targetSid || s.scriptId === targetSid
                   );
                   return Boolean(found && (found.result.alerts?.length ?? 0) > 0);
@@ -5824,6 +5641,39 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       selectedDrawingIds,
       drawingGroups,
       lockTerminalRails,
+      addCustomScriptAction,
+      addIndicatorInstanceAction,
+      clearActiveScriptToolAction,
+      deleteIndicatorTemplateAction,
+      duplicateCustomScriptAction,
+      removeCustomScriptAction,
+      removeIndicatorAction,
+      reorderCustomScriptsAction,
+      reorderIndicatorAction,
+      saveIndicatorTemplateAction,
+      setActiveIndicators,
+      setActiveScriptToolIdAction,
+      setEditingChartScriptId,
+      setIndicatorCategoryState,
+      setIndicatorColorAction,
+      setIndicatorPanelAction,
+      setIndicatorSourceState,
+      setIndicatorViewState,
+      setScriptToEdit,
+      setSelectedCustomScriptId,
+      setSelectedIndicatorInstanceId,
+      setSelectedIndicatorState,
+      setStrategyEquityDocked,
+      setStrategyMarkersVisible,
+      toggleCustomScriptAction,
+      toggleCustomScriptOverlayAction,
+      toggleFavoriteIndicatorAction,
+      toggleIndicatorAction,
+      toggleScriptAutoPaperAction,
+      updateCustomScriptInputsAction,
+      updateCustomScriptResultAction,
+      updateCustomScriptSourceAction,
+      updateIndicatorParamsAction,
     ]
   );
 

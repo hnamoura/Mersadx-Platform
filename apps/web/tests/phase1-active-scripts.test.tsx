@@ -45,6 +45,8 @@ vi.mock("@/lib/supabase", () => ({
 }));
 
 import { ChartProvider, useChartStore } from "@/lib/store";
+import { useCustomScriptsStore } from "@/lib/stores/custom-scripts-store";
+import { useIndicatorStore } from "@/lib/stores/indicator-store";
 import { LocaleProvider } from "@/lib/locale";
 import { ToastProvider } from "@/lib/toast";
 import { FoldChip } from "@/components/chart/nav";
@@ -64,6 +66,8 @@ function Wrapper({ children }: { children: React.ReactNode }) {
 describe("Phase 1 — Active Scripts & Chart-Side Controls", () => {
   beforeEach(() => {
     localStorage.clear();
+    useCustomScriptsStore.getState().resetCustomScripts();
+    useIndicatorStore.getState().resetIndicators();
     vi.clearAllMocks();
   });
 

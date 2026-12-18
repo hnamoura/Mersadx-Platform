@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
 import { useChartStore, type Timeframe } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient } from "@/lib/supabase";
@@ -116,13 +117,29 @@ export default function AIPage() {
   const [historyQuery, setHistoryQuery] = React.useState("");
   const [historySchoolFilter, setHistorySchoolFilter] = React.useState<string>("all");
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
-  const [aiBriefing, setAiBriefing] = React.useState<{
+  const apiBaseUrl = getApiBaseUrl();
+  const { data: aiBriefing = null } = useQuery<{
     symbol: string;
     bias: string;
     brief: string;
     source: string;
     metrics?: { rsi14?: number; change_pct?: number };
-  } | null>(null);
+  } | null>({
+    queryKey: ["ai", "briefing", symbol.toUpperCase(), locale],
+    enabled: Boolean(apiBaseUrl),
+    queryFn: async ({ signal }) => {
+      const res = await fetch(
+        `${apiBaseUrl}/api/v1/ai/briefing?symbol=${encodeURIComponent(symbol)}&locale=${locale}`,
+        { signal }
+      );
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data && typeof data.brief === "string" ? data : null;
+    },
+    staleTime: 2 * 60_000,
+    gcTime: 10 * 60_000,
+    retry: 0,
+  });
 
   React.useEffect(() => {
     setSymbolInput(symbol);
@@ -243,25 +260,6 @@ export default function AIPage() {
   React.useEffect(() => {
     void loadMtfStrip(symbol);
   }, [symbol, loadMtfStrip]);
-
-  React.useEffect(() => {
-    let active = true;
-    const base = getApiBaseUrl();
-    if (!base) return;
-    void fetch(`${base}/api/v1/ai/briefing?symbol=${encodeURIComponent(symbol)}&locale=${locale}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (active && data && typeof data.brief === "string") {
-          setAiBriefing(data);
-        }
-      })
-      .catch(() => {
-        // optional briefing digest
-      });
-    return () => {
-      active = false;
-    };
-  }, [symbol, locale]);
 
   // Auto-sync Position R:R Sizer from active tradeSetup or latest candle close
   React.useEffect(() => {

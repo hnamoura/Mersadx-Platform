@@ -125,6 +125,8 @@ import { KLineChartAdapter, buildChartStyles } from "@/components/chart/KLineCha
 import { TopBar, Watchlist, Footer } from "@/components/layout/shell";
 import { OrderBookTape } from "@/components/chart/OrderBookTape";
 import { usePaperStore } from "@/lib/stores/paper-store";
+import { useCustomScriptsStore } from "@/lib/stores/custom-scripts-store";
+import { useIndicatorStore } from "@/lib/stores/indicator-store";
 import { OnboardingChecklist } from "@/components/chart/OnboardingChecklist";
 import {
   clampContextMenuPosition,
@@ -150,6 +152,8 @@ describe("Phase 2C — Chart Controls, Grouped Chrome & Daily QoL", () => {
   beforeEach(() => {
     localStorage.clear();
     usePaperStore.getState().resetPaper();
+    useCustomScriptsStore.getState().resetCustomScripts();
+    useIndicatorStore.getState().resetIndicators();
     vi.clearAllMocks();
   });
 
