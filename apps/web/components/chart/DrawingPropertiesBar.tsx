@@ -3,7 +3,32 @@
 import * as React from "react";
 import { useChartStore, ELLIOTT_DEGREES } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
-import { Eye, EyeOff, Lock, Unlock, Trash2, Copy, X, Bookmark, ArrowLeftRight, AlignLeft, AlignCenter, AlignRight, Layers, Crosshair, SlidersHorizontal, CheckCircle2 } from "lucide-react";
+import { useToast } from "@/lib/toast";
+import { computePositionSizing } from "@/lib/drawing-pro";
+import { formatAssetPrice } from "@mersadx/shared";
+import {
+  Eye,
+  EyeOff,
+  Lock,
+  Unlock,
+  Trash2,
+  Copy,
+  X,
+  Bookmark,
+  ArrowLeftRight,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  Layers,
+  Crosshair,
+  SlidersHorizontal,
+  CheckCircle2,
+  Tag,
+  BarChart2,
+  Minus,
+  Settings2,
+  Send,
+} from "lucide-react";
 
 const QUICK_COLORS = ["#7c3aed", "#3b82f6", "#22c55e", "#ef4444", "#f59e0b"];
 
@@ -24,8 +49,15 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     updateDrawingTemplate,
     deleteDrawingTemplate,
     saveDrawingAsDefault,
+    showDrawingPriceOnYAxis,
+    setDrawingPropertiesModalOpen,
+    symbol: activeSymbol,
+    paperAccount,
+    placePaperOrder,
+    chartActionsRef,
   } = useChartStore();
   const { tx } = useLocale();
+  const { add: addToast } = useToast();
   const [tplOpen, setTplOpen] = React.useState(false);
   const [showAllTplTools, setShowAllTplTools] = React.useState(false);
   const [editingTplId, setEditingTplId] = React.useState<string | null>(null);
@@ -292,7 +324,13 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         </select>
       )}
 
-      {(drawing.tool === "rectangle" || drawing.tool === "flat-channel") && (
+      {(drawing.tool === "rectangle" ||
+        drawing.tool === "flat-channel" ||
+        drawing.tool === "parallel-channel" ||
+        drawing.tool === "price-channel" ||
+        drawing.tool === "regression-channel" ||
+        drawing.tool === "fib-retracement" ||
+        drawing.tool === "fib-extension") && (
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -302,7 +340,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-border bg-surface-2 text-muted hover:text-text"
             }`}
-            title={tx("تمديد المستطيل يساراً", "Extend Left")}
+            title={tx("تمديد يساراً", "Extend Left")}
           >
             ⇤
           </button>
@@ -314,30 +352,200 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-border bg-surface-2 text-muted hover:text-text"
             }`}
-            title={tx("تمديد المستطيل يميناً", "Extend Right")}
+            title={tx("تمديد يميناً", "Extend Right")}
           >
             <ArrowLeftRight className="w-3 h-3" />
           </button>
+          {(drawing.tool === "rectangle" || drawing.tool === "flat-channel") && (
+            <button
+              type="button"
+              onClick={() => {
+                const order: Array<"start" | "center" | "end"> = ["start", "center", "end"];
+                const idx = order.indexOf(drawing.textAlign ?? "start");
+                updateDrawing(drawing.id, { textAlign: order[(idx + 1) % order.length] });
+              }}
+              className="p-1 rounded border border-border bg-surface-2 text-muted hover:text-text"
+              title={tx("محاذاة النص", "Text alignment")}
+            >
+              {drawing.textAlign === "center" ? (
+                <AlignCenter className="w-3 h-3" />
+              ) : drawing.textAlign === "end" ? (
+                <AlignRight className="w-3 h-3" />
+              ) : (
+                <AlignLeft className="w-3 h-3" />
+              )}
+            </button>
+          )}
+        </div>
+      )}
+
+      {(drawing.tool === "trendline" ||
+        drawing.tool === "extended-line" ||
+        drawing.tool === "info-line" ||
+        drawing.tool === "parallel-channel" ||
+        drawing.tool === "price-channel" ||
+        drawing.tool === "regression-channel" ||
+        drawing.tool === "rectangle" ||
+        drawing.tool === "flat-channel") && (
+        <button
+          type="button"
+          onClick={() => {
+            const cur = drawing.tool === "info-line" ? drawing.showStats !== false : Boolean(drawing.showStats);
+            updateDrawing(drawing.id, { showStats: !cur });
+          }}
+          className={`px-1.5 py-0.5 rounded border text-xs flex items-center gap-1 ${
+            (drawing.tool === "info-line" ? drawing.showStats !== false : Boolean(drawing.showStats))
+              ? "border-accent bg-accent/15 text-accent"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={tx("إظهار إحصائيات الخط (Δ / % / الزاوية)", "Toggle Stats Badge (Δ / % / Bars / Angle)")}
+          aria-label={tx("إحصائيات الخط", "Toggle stats badge")}
+        >
+          <BarChart2 className="w-3 h-3" />
+        </button>
+      )}
+
+      {(drawing.tool === "rectangle" ||
+        drawing.tool === "flat-channel" ||
+        drawing.tool === "parallel-channel" ||
+        drawing.tool === "price-channel" ||
+        drawing.tool === "regression-channel" ||
+        drawing.tool === "disjoint-channel") && (
+        <button
+          type="button"
+          onClick={() => {
+            const cur =
+              drawing.tool === "parallel-channel" ||
+              drawing.tool === "price-channel" ||
+              drawing.tool === "regression-channel"
+                ? drawing.showMidline !== false
+                : Boolean(drawing.showMidline);
+            updateDrawing(drawing.id, { showMidline: !cur });
+          }}
+          className={`px-1.5 py-0.5 rounded border text-xs flex items-center gap-1 ${
+            (drawing.tool === "parallel-channel" ||
+            drawing.tool === "price-channel" ||
+            drawing.tool === "regression-channel"
+              ? drawing.showMidline !== false
+              : Boolean(drawing.showMidline))
+              ? "border-accent bg-accent/15 text-accent"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={tx("خط المنتصف", "Toggle Midline")}
+          aria-label={tx("خط المنتصف", "Toggle midline")}
+        >
+          <Minus className="w-3 h-3" />
+        </button>
+      )}
+
+      {(drawing.tool === "fib-retracement" || drawing.tool === "fib-extension") && (
+        <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => {
-              const order: Array<"start" | "center" | "end"> = ["start", "center", "end"];
-              const idx = order.indexOf(drawing.textAlign ?? "start");
-              updateDrawing(drawing.id, { textAlign: order[(idx + 1) % order.length] });
-            }}
-            className="p-1 rounded border border-border bg-surface-2 text-muted hover:text-text"
-            title={tx("محاذاة النص", "Text alignment")}
+            onClick={() => updateDrawing(drawing.id, { fibReverse: !drawing.fibReverse })}
+            className={`px-1.5 py-0.5 rounded border text-xs font-mono ${
+              drawing.fibReverse
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            title={tx("عكس فيبوناتشي", "Reverse Fib levels")}
           >
-            {drawing.textAlign === "center" ? (
-              <AlignCenter className="w-3 h-3" />
-            ) : drawing.textAlign === "end" ? (
-              <AlignRight className="w-3 h-3" />
-            ) : (
-              <AlignLeft className="w-3 h-3" />
-            )}
+            ⇅
+          </button>
+          <button
+            type="button"
+            onClick={() => updateDrawing(drawing.id, { fibLogScale: !drawing.fibLogScale })}
+            className={`px-1.5 py-0.5 rounded border text-xs font-mono ${
+              drawing.fibLogScale
+                ? "border-accent bg-accent/15 text-accent"
+                : "border-border bg-surface-2 text-muted hover:text-text"
+            }`}
+            title={tx("مستويات لوغاريتمية", "Log-scale Fib")}
+          >
+            Log
           </button>
         </div>
       )}
+
+      {drawing.tool === "long-short" &&
+        Array.isArray(drawing.points) &&
+        drawing.points.length >= 2 &&
+        typeof drawing.points[0] === "object" &&
+        (() => {
+          const pts = drawing.points as Array<{ timestamp: number; value: number }>;
+          const entry = Number(pts[0]?.value ?? 0);
+          const tp = Number(pts[1]?.value ?? 0);
+          const isLong = tp >= entry;
+          const sl =
+            pts[2] && Number.isFinite(Number(pts[2].value))
+              ? Number(pts[2].value)
+              : isLong
+                ? entry - Math.abs(tp - entry) * 0.5
+                : entry + Math.abs(tp - entry) * 0.5;
+          const sizing = computePositionSizing({
+            entry,
+            tp,
+            sl,
+            accountBalance: drawing.accountSize ?? paperAccount.balance,
+            riskPct: drawing.riskPct ?? 1,
+            side: isLong ? "long" : "short",
+          });
+          const drawSym = drawing.symbol || activeSymbol;
+          const qty = Number(sizing.qty.toFixed(entry >= 100 ? 4 : 2));
+          return (
+            <div className="flex items-center gap-1 border-s border-border ps-1.5">
+              <span className="font-mono text-xs text-muted">R%</span>
+              <input
+                type="number"
+                step="0.25"
+                min={0.1}
+                max={50}
+                value={drawing.riskPct ?? 1}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  if (Number.isFinite(v) && v > 0) updateDrawing(drawing.id, { riskPct: v });
+                }}
+                className="w-12 rounded border border-border bg-surface-2 px-1 py-0.5 font-mono text-text outline-none"
+                aria-label={tx("نسبة المخاطرة %", "Account Risk %")}
+                title={tx("نسبة المخاطرة من الحساب %", "Account Risk %")}
+              />
+              <span className="font-mono text-xs text-accent">
+                1:{sizing.rr.toFixed(2)} · {qty}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const snapBars = chartActionsRef.current?.getSnapshot?.()?.bars;
+                  const lastPrice = snapBars?.[snapBars.length - 1]?.close ?? entry;
+                  const nearMarket = lastPrice > 0 && Math.abs(entry - lastPrice) / lastPrice < 0.0015;
+                  if (qty <= 0) return;
+                  placePaperOrder({
+                    symbol: drawSym,
+                    side: isLong ? "buy" : "sell",
+                    orderType: nearMarket ? "market" : "limit",
+                    qty,
+                    marketPrice: lastPrice,
+                    limitPrice: nearMarket ? undefined : entry,
+                    sl,
+                    tp,
+                    note: drawing.label?.trim() || `${isLong ? "Long" : "Short"} Drawing 1:${sizing.rr.toFixed(2)}`,
+                  });
+                  addToast({
+                    title: tx("تم إرسال الصفقة للتداول التجريبي", "Sent to Paper Trade"),
+                    description: `${isLong ? "LONG" : "SHORT"} ${drawSym} · ${qty} @ ${formatAssetPrice(entry, drawSym)}`,
+                    type: "success",
+                    duration: 3000,
+                  });
+                }}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-up text-white font-semibold hover:opacity-90 transition-opacity"
+                title={tx("إرسال إلى التداول التجريبي بنقرة واحدة", "Send to Paper Trade (1-Click)")}
+              >
+                <Send className="w-3 h-3" />
+                <span>{tx("تداول ورقي", "Paper Trade")}</span>
+              </button>
+            </div>
+          );
+        })()}
 
       <button
         type="button"
@@ -725,6 +933,33 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         <option value="above">{tx("الأطر الأعلى >=", ">= TF")}</option>
         <option value="below">{tx("الأطر الأدنى <=", "<= TF")}</option>
       </select>
+
+      <button
+        type="button"
+        onClick={() => {
+          const effective = drawing.showPriceOnYAxis ?? showDrawingPriceOnYAxis;
+          updateDrawing(drawing.id, { showPriceOnYAxis: !effective });
+        }}
+        className={`p-1 rounded border ${
+          (drawing.showPriceOnYAxis ?? showDrawingPriceOnYAxis)
+            ? "border-accent bg-accent/15 text-accent"
+            : "border-border bg-surface-2 text-muted hover:text-text"
+        }`}
+        title={tx("إظهار السعر على محور Y", "Show Price on Y-Axis")}
+        aria-label={tx("إظهار السعر على محور Y", "Show Price on Y-Axis")}
+      >
+        <Tag className="w-3.5 h-3.5" />
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setDrawingPropertiesModalOpen(true)}
+        className="p-1 rounded border border-border bg-surface-2 text-muted hover:text-accent"
+        title={tx("خصائص الرسم المتقدمة", "Drawing Properties Modal")}
+        aria-label={tx("خصائص الرسم", "Drawing Properties")}
+      >
+        <Settings2 className="w-3.5 h-3.5" />
+      </button>
 
       <button
         type="button"

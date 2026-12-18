@@ -41,6 +41,8 @@ export const AlertsModal: React.FC = () => {
     setPrefillSymbol,
     prefillAlertPrice,
     setPrefillAlertPrice,
+    prefillDrawingId,
+    setPrefillDrawingId,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
@@ -138,11 +140,30 @@ export const AlertsModal: React.FC = () => {
   React.useEffect(() => {
     if (prefillAlertPrice !== null && Number.isFinite(prefillAlertPrice)) {
       setValue(String(prefillAlertPrice));
-      setCondition(livePrice && prefillAlertPrice < livePrice ? "priceBelow" : "priceAbove");
+      if (!prefillDrawingId) {
+        setCondition(livePrice && prefillAlertPrice < livePrice ? "priceBelow" : "priceAbove");
+      }
       setPrefillAlertPrice(null);
       setAlertsModalOpen(true);
     }
-  }, [prefillAlertPrice, livePrice, setPrefillAlertPrice, setAlertsModalOpen]);
+  }, [prefillAlertPrice, prefillDrawingId, livePrice, setPrefillAlertPrice, setAlertsModalOpen]);
+
+  React.useEffect(() => {
+    if (prefillDrawingId) {
+      setSelectedDrawingId(prefillDrawingId);
+      setCondition("drawingTouch");
+      const found = drawings.find((d) => d.id === prefillDrawingId);
+      const pt =
+        found && Array.isArray(found.points) && typeof found.points[0] === "object"
+          ? found.points[0]
+          : null;
+      if (pt && Number.isFinite(pt.value)) {
+        setValue(String(pt.value));
+      }
+      setPrefillDrawingId(null);
+      setAlertsModalOpen(true);
+    }
+  }, [prefillDrawingId, drawings, setPrefillDrawingId, setAlertsModalOpen]);
 
   React.useEffect(() => {
     if (alertsModalOpen && !editingId && !prefillSymbol) {

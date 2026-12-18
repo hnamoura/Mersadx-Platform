@@ -276,6 +276,13 @@ export interface DrawingTemplate {
   fontSize?: number;
   arrowHead?: "none" | "end" | "both";
   degree?: string;
+  showPriceOnYAxis?: boolean;
+  showStats?: boolean;
+  showMidline?: boolean;
+  fibReverse?: boolean;
+  fibLogScale?: boolean;
+  textVAlign?: "top" | "middle" | "bottom";
+  riskPct?: number;
 }
 
 export interface DrawingGroup {
@@ -329,10 +336,36 @@ export interface Drawing {
   vwapSource?: "hlc3" | "close" | "hl2" | "ohlc4";
   vwapBands?: number;
   ghostSeed?: number;
+  showPriceOnYAxis?: boolean;
+  showStats?: boolean;
+  showMidline?: boolean;
+  fibReverse?: boolean;
+  fibLogScale?: boolean;
+  textVAlign?: "top" | "middle" | "bottom";
+  riskPct?: number;
+  accountSize?: number;
 }
 
 export type DrawingDefaultStyle = Partial<
-  Pick<Drawing, "color" | "lineWidth" | "lineStyle" | "fillColor" | "fillOpacity" | "fontSize" | "arrowHead" | "degree" | "fibLevels">
+  Pick<
+    Drawing,
+    | "color"
+    | "lineWidth"
+    | "lineStyle"
+    | "fillColor"
+    | "fillOpacity"
+    | "fontSize"
+    | "arrowHead"
+    | "degree"
+    | "fibLevels"
+    | "showPriceOnYAxis"
+    | "showStats"
+    | "showMidline"
+    | "fibReverse"
+    | "fibLogScale"
+    | "textVAlign"
+    | "riskPct"
+  >
 >;
 
 export type DrawingTool =
@@ -531,6 +564,8 @@ export interface ChartState {
   setDrawingRailCollapsed: (collapsed: boolean) => void;
   stayInDrawingMode: boolean;
   setStayInDrawingMode: (stay: boolean) => void;
+  showDrawingPriceOnYAxis: boolean;
+  setShowDrawingPriceOnYAxis: (show: boolean) => void;
   zenMode: boolean;
   setZenMode: (zen: boolean) => void;
   savedLayouts: WorkspaceLayout[];
@@ -617,6 +652,8 @@ export interface ChartState {
   setActiveScriptToolId: (id: string | null, pointKey?: string | null) => void;
   selectedDrawingId: string | null;
   setSelectedDrawingId: (id: string | null) => void;
+  drawingPropertiesModalOpen: boolean;
+  setDrawingPropertiesModalOpen: (open: boolean) => void;
   addDrawing: (drawing: Drawing) => void;
   cloneDrawing: (id: string) => string | null;
   updateDrawing: (id: string, partial: Partial<Drawing>) => void;
@@ -699,6 +736,8 @@ export interface ChartState {
   setPrefillSymbol: (symbol: string | null) => void;
   prefillAlertPrice: number | null;
   setPrefillAlertPrice: (price: number | null) => void;
+  prefillDrawingId: string | null;
+  setPrefillDrawingId: (id: string | null) => void;
 
   // auth & profile
   profile: Profile | null;
@@ -862,6 +901,14 @@ function serializeDrawingStyles(d: Drawing): Record<string, any> {
     vwapSource: d.vwapSource,
     vwapBands: d.vwapBands,
     ghostSeed: d.ghostSeed,
+    showPriceOnYAxis: d.showPriceOnYAxis,
+    showStats: d.showStats,
+    showMidline: d.showMidline,
+    fibReverse: d.fibReverse,
+    fibLogScale: d.fibLogScale,
+    textVAlign: d.textVAlign,
+    riskPct: d.riskPct,
+    accountSize: d.accountSize,
   };
 }
 
@@ -908,6 +955,17 @@ function hydrateDrawingRow(d: any): Drawing {
         : undefined,
     vwapBands: typeof s.vwapBands === "number" ? s.vwapBands : undefined,
     ghostSeed: typeof s.ghostSeed === "number" ? s.ghostSeed : undefined,
+    showPriceOnYAxis: typeof s.showPriceOnYAxis === "boolean" ? s.showPriceOnYAxis : undefined,
+    showStats: typeof s.showStats === "boolean" ? s.showStats : undefined,
+    showMidline: typeof s.showMidline === "boolean" ? s.showMidline : undefined,
+    fibReverse: typeof s.fibReverse === "boolean" ? s.fibReverse : undefined,
+    fibLogScale: typeof s.fibLogScale === "boolean" ? s.fibLogScale : undefined,
+    textVAlign:
+      s.textVAlign === "top" || s.textVAlign === "middle" || s.textVAlign === "bottom"
+        ? s.textVAlign
+        : undefined,
+    riskPct: typeof s.riskPct === "number" ? s.riskPct : undefined,
+    accountSize: typeof s.accountSize === "number" ? s.accountSize : undefined,
   };
 }
 
@@ -1113,6 +1171,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [pinnedTimeframes, setPinnedTimeframes] = React.useState<Timeframe[]>(["15m", "1h", "4h"]);
   const [drawingRailCollapsed, setDrawingRailCollapsed] = React.useState(false);
   const [stayInDrawingMode, setStayInDrawingMode] = React.useState(false);
+  const [showDrawingPriceOnYAxis, setShowDrawingPriceOnYAxis] = React.useState(true);
   const [zenMode, setZenMode] = React.useState(false);
   const [savedLayouts, setSavedLayouts] = React.useState<WorkspaceLayout[]>([]);
   const prevAlertPriceRef = React.useRef<Record<string, number>>({});
@@ -1158,6 +1217,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [activeScriptToolId, setActiveScriptToolIdState] = React.useState<string | null>(null);
   const [activeScriptPointKey, setActiveScriptPointKeyState] = React.useState<string | null>(null);
   const [selectedDrawingId, setSelectedDrawingId] = React.useState<string | null>(null);
+  const [drawingPropertiesModalOpen, setDrawingPropertiesModalOpen] = React.useState(false);
 
   // replay mode
   const [replayMode, setReplayMode] = React.useState(false);
@@ -1207,6 +1267,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [alertsModalOpen, setAlertsModalOpenState] = React.useState(false);
   const [prefillSymbol, setPrefillSymbolState] = React.useState<string | null>(null);
   const [prefillAlertPrice, setPrefillAlertPrice] = React.useState<number | null>(null);
+  const [prefillDrawingId, setPrefillDrawingId] = React.useState<string | null>(null);
 
   // auth & cloud workspace
   const [profile, setProfileState] = React.useState<Profile | null>(null);
@@ -1451,6 +1512,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
         if (typeof p.drawingRailCollapsed === "boolean") setDrawingRailCollapsed(p.drawingRailCollapsed);
         if (typeof p.stayInDrawingMode === "boolean") setStayInDrawingMode(p.stayInDrawingMode);
+        if (typeof p.showDrawingPriceOnYAxis === "boolean") setShowDrawingPriceOnYAxis(p.showDrawingPriceOnYAxis);
         if (typeof p.timeZone === "string") setTimeZoneState(p.timeZone as TimeZoneOption);
         if (typeof p.quickTradeVisible === "boolean") setQuickTradeVisibleState(p.quickTradeVisible);
         if (typeof p.paperTerminalOpen === "boolean") setPaperTerminalOpenState(p.paperTerminalOpen);
@@ -1773,6 +1835,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           pinnedTimeframes,
           drawingRailCollapsed,
           stayInDrawingMode,
+          showDrawingPriceOnYAxis,
           timeZone,
           quickTradeVisible,
           paperTerminalOpen,
@@ -1820,6 +1883,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     pinnedTimeframes,
     drawingRailCollapsed,
     stayInDrawingMode,
+    showDrawingPriceOnYAxis,
     timeZone,
     quickTradeVisible,
     paperTerminalOpen,
@@ -2240,6 +2304,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (typeof cs.simpleChartMode === "boolean") setSimpleChartMode(cs.simpleChartMode);
           if (Array.isArray(cs.pinnedTimeframes)) setPinnedTimeframes(cs.pinnedTimeframes.slice(0, 3));
           if (typeof cs.stayInDrawingMode === "boolean") setStayInDrawingMode(cs.stayInDrawingMode);
+          if (typeof cs.showDrawingPriceOnYAxis === "boolean") setShowDrawingPriceOnYAxis(cs.showDrawingPriceOnYAxis);
           if (typeof cs.drawingRailCollapsed === "boolean") setDrawingRailCollapsed(cs.drawingRailCollapsed);
           if (Array.isArray(cs.favoriteIndicatorIds)) setFavoriteIndicatorIds(cs.favoriteIndicatorIds);
           if (Array.isArray(cs.savedLayouts)) setSavedLayouts(cs.savedLayouts.slice(0, 20));
@@ -2552,6 +2617,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           simpleChartMode,
           pinnedTimeframes,
           stayInDrawingMode,
+          showDrawingPriceOnYAxis,
           drawingRailCollapsed,
           favoriteIndicatorIds,
           savedLayouts,
@@ -2615,6 +2681,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     simpleChartMode,
     pinnedTimeframes,
     stayInDrawingMode,
+    showDrawingPriceOnYAxis,
     drawingRailCollapsed,
     favoriteIndicatorIds,
     savedLayouts,
@@ -2785,6 +2852,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setDrawingRailCollapsed,
       stayInDrawingMode,
       setStayInDrawingMode,
+      showDrawingPriceOnYAxis,
+      setShowDrawingPriceOnYAxis,
       zenMode,
       setZenMode,
       savedLayouts,
@@ -2845,6 +2914,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setBidAskVisible(false);
         setVolumeOverlay(true);
         setLockTerminalRails(true);
+        setShowDrawingPriceOnYAxis(true);
       },
       applyIndicatorTemplate: (items) => {
         const cap = profile
@@ -3115,6 +3185,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           fontSize: d.fontSize,
           arrowHead: d.arrowHead,
           degree: d.degree,
+          showPriceOnYAxis: d.showPriceOnYAxis,
+          showStats: d.showStats,
+          showMidline: d.showMidline,
+          fibReverse: d.fibReverse,
+          fibLogScale: d.fibLogScale,
+          textVAlign: d.textVAlign,
+          riskPct: d.riskPct,
         };
         setDrawingTemplates((prev) => [tpl, ...prev.slice(0, 19)]);
       },
@@ -3137,6 +3214,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                     fontSize: d.fontSize,
                     arrowHead: d.arrowHead,
                     degree: d.degree,
+                    showPriceOnYAxis: d.showPriceOnYAxis,
+                    showStats: d.showStats,
+                    showMidline: d.showMidline,
+                    fibReverse: d.fibReverse,
+                    fibLogScale: d.fibLogScale,
+                    textVAlign: d.textVAlign,
+                    riskPct: d.riskPct,
                   }
                 : {}),
             };
@@ -3160,6 +3244,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             arrowHead: d.arrowHead,
             degree: d.degree,
             fibLevels: d.fibLevels,
+            showPriceOnYAxis: d.showPriceOnYAxis,
+            showStats: d.showStats,
+            showMidline: d.showMidline,
+            fibReverse: d.fibReverse,
+            fibLogScale: d.fibLogScale,
+            textVAlign: d.textVAlign,
+            riskPct: d.riskPct,
           },
         }));
       },
@@ -3268,6 +3359,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       selectedDrawingId,
       setSelectedDrawingId,
+      drawingPropertiesModalOpen,
+      setDrawingPropertiesModalOpen,
       addDrawing: (drawing) => {
         const defStyle = defaultDrawingStyles[drawing.tool];
         const baseDrawing: Drawing = {
@@ -3286,6 +3379,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               arrowHead: defStyle.arrowHead ?? baseDrawing.arrowHead,
               degree: defStyle.degree ?? baseDrawing.degree,
               fibLevels: defStyle.fibLevels ?? baseDrawing.fibLevels,
+              showPriceOnYAxis: defStyle.showPriceOnYAxis ?? baseDrawing.showPriceOnYAxis,
+              showStats: defStyle.showStats ?? baseDrawing.showStats,
+              showMidline: defStyle.showMidline ?? baseDrawing.showMidline,
+              fibReverse: defStyle.fibReverse ?? baseDrawing.fibReverse,
+              fibLogScale: defStyle.fibLogScale ?? baseDrawing.fibLogScale,
+              textVAlign: defStyle.textVAlign ?? baseDrawing.textVAlign,
+              riskPct: defStyle.riskPct ?? baseDrawing.riskPct,
             }
           : baseDrawing;
         setUndoStack((prev) => [...prev, drawings]);
@@ -3355,7 +3455,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           partial.extendLeft !== undefined ||
           partial.extendRight !== undefined ||
           partial.fibLevels !== undefined ||
-          partial.groupId !== undefined
+          partial.groupId !== undefined ||
+          partial.showPriceOnYAxis !== undefined ||
+          partial.showStats !== undefined ||
+          partial.showMidline !== undefined ||
+          partial.fibReverse !== undefined ||
+          partial.fibLogScale !== undefined ||
+          partial.textVAlign !== undefined ||
+          partial.riskPct !== undefined ||
+          partial.accountSize !== undefined ||
+          partial.fillColor !== undefined ||
+          partial.fillOpacity !== undefined ||
+          partial.fontSize !== undefined ||
+          partial.arrowHead !== undefined
         ) {
           setUndoStack((prev) => [...prev.slice(-29), drawings]);
           setRedoStack([]);
@@ -3386,7 +3498,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               partial.degree !== undefined ||
               partial.extendLeft !== undefined ||
               partial.extendRight !== undefined ||
-              partial.groupId !== undefined)
+              partial.groupId !== undefined ||
+              partial.showPriceOnYAxis !== undefined ||
+              partial.showStats !== undefined ||
+              partial.showMidline !== undefined ||
+              partial.fibReverse !== undefined ||
+              partial.fibLogScale !== undefined ||
+              partial.textVAlign !== undefined ||
+              partial.riskPct !== undefined ||
+              partial.accountSize !== undefined ||
+              partial.fillColor !== undefined ||
+              partial.fillOpacity !== undefined ||
+              partial.fontSize !== undefined ||
+              partial.arrowHead !== undefined)
           ) {
             updatePayload.styles_json = mergedStyles;
           }
@@ -3640,6 +3764,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setPrefillSymbol: setPrefillSymbolState,
       prefillAlertPrice,
       setPrefillAlertPrice,
+      prefillDrawingId,
+      setPrefillDrawingId,
 
       // auth & profile
       profile,
@@ -4952,6 +5078,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       pinnedTimeframes,
       drawingRailCollapsed,
       stayInDrawingMode,
+      showDrawingPriceOnYAxis,
       zenMode,
       savedLayouts,
       customScripts,
@@ -4965,6 +5092,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       activeScriptToolId,
       activeScriptPointKey,
       selectedDrawingId,
+      drawingPropertiesModalOpen,
       replayMode,
       replayVisibleCount,
       replayPlaying,
@@ -5049,6 +5177,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setPaperCommissionPct,
       prefillAlertPrice,
       setPrefillAlertPrice,
+      prefillDrawingId,
+      setPrefillDrawingId,
       allDrawingsLocked,
       favoriteDrawingTools,
       favoritesBarOpen,

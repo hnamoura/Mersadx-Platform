@@ -30,6 +30,7 @@ import {
   resolveCalcParams,
   createIndicatorTooltipFeatures,
 } from "@/lib/chart-indicators";
+import { findNearestMagnetTarget, snapAngle45Px } from "@/lib/drawing-pro";
 import { isDrawingVisibleForTimeframe, type OhlcBarInput } from "@/lib/quant-indicators";
 import { scriptEngine } from "@/lib/scripting/engine";
 import { loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
@@ -110,15 +111,15 @@ function hexToRgbaAlpha(hex: string, alpha: number): string {
 
 const TOOL_TO_OVERLAY: Partial<Record<DrawingTool, string>> = {
   trendline: "mxArrowSegment",
-  "horizontal-line": "horizontalStraightLine",
-  "vertical-line": "verticalStraightLine",
-  "horizontal-ray": "horizontalRayLine",
-  "vertical-ray": "verticalRayLine",
+  "horizontal-line": "mxHorizontalLine",
+  "vertical-line": "mxVerticalLine",
+  "horizontal-ray": "mxRayArrow1pt",
+  "vertical-ray": "mxRayArrow1pt",
   "cross-line": "mxCrossLine",
-  "extended-line": "straightLine",
+  "extended-line": "mxRayArrow2pt",
   "info-line": "mxInfoLine",
-  "parallel-channel": "parallelStraightLine",
-  "price-channel": "parallelStraightLine",
+  "parallel-channel": "mxParallelChannel",
+  "price-channel": "mxParallelChannel",
   "regression-channel": "mxRegressionChannel",
   "flat-channel": "rectZone",
   "disjoint-channel": "mxDisjointChannel",
@@ -127,7 +128,7 @@ const TOOL_TO_OVERLAY: Partial<Record<DrawingTool, string>> = {
   ellipse: "mxEllipse",
   triangle: "mxTriangle",
   arc: "mxArc",
-  "fib-retracement": "fibonacciLine",
+  "fib-retracement": "mxCustomFib",
   "fib-extension": "mxFibExtension",
   "fib-time": "mxFibTime",
   pitchfork: "mxPitchfork",
@@ -160,6 +161,27 @@ const TOOL_TO_OVERLAY: Partial<Record<DrawingTool, string>> = {
 };
 
 let kcLocaleRegistered = false;
+
+const TWO_STEP_DRAG_TOOLS = new Set<DrawingTool>([
+  "trendline",
+  "extended-line",
+  "info-line",
+  "rectangle",
+  "flat-channel",
+  "circle",
+  "ellipse",
+  "fib-retracement",
+  "price-range",
+  "date-range",
+  "date-price-range",
+  "regression-channel",
+  "bars-pattern",
+  "ghost-feed",
+  "gann-box",
+  "gann-star",
+  "fib-time",
+  "fixed-vp",
+]);
 
 function roundAssetValue(val: number, sym: string): number {
   const formatted = formatAssetPrice(val, sym).replace(/,/g, "");
@@ -643,16 +665,20 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     updateAlert,
     setPrefillSymbol,
     setPrefillAlertPrice,
+    setPrefillDrawingId,
     setAlertsModalOpen,
     drawings,
     drawingsVisible,
     allDrawingsLocked,
     drawingGroups,
     setDrawingsVisible,
+    showDrawingPriceOnYAxis,
     selectedTool,
     setSelectedTool,
     selectedDrawingId,
+    selectedDrawingIds,
     setSelectedDrawingId,
+    setDrawingPropertiesModalOpen,
     addDrawing,
     cloneDrawing,
     updateDrawing,
@@ -682,11 +708,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     x: number;
     y: number;
     price?: number;
+    drawingId?: string;
   } | null>(null);
   const [drawCycle, setDrawCycle] = React.useState(0);
   const [liveLastPrice, setLiveLastPrice] = React.useState<number | null>(null);
   const [barCountdownText, setBarCountdownText] = React.useState("");
   const [hoverAxis, setHoverAxis] = React.useState<{ y: number; price: number } | null>(null);
+  const [magnetSnapDot, setMagnetSnapDot] = React.useState<{
+    x: number;
+    y: number;
+    value: number;
+    source: string;
+  } | null>(null);
   const [spotlightPos, setSpotlightPos] = React.useState<{ x: number; y: number } | null>(null);
   const [shiftMeasure, setShiftMeasure] = React.useState<{
     x1: number;
@@ -706,6 +739,17 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const isFocusedPaneRef = React.useRef(isFocusedPane);
   isFocusedPaneRef.current = isFocusedPane;
   const shiftKeyRef = React.useRef(false);
+  const ctrlKeyRef = React.useRef(false);
+  const ctrlCloneRef = React.useRef<{ drawing: any; initialPoints: any[] } | null>(null);
+  const lastRightClickDrawingRef = React.useRef<{ drawingId: string; ts: number } | null>(null);
+  const drawDragRef = React.useRef<{
+    x: number;
+    y: number;
+    pt: { timestamp: number; value: number; dataIndex?: number };
+    tool: DrawingTool;
+    moved: boolean;
+    wasScrollEnabled: boolean;
+  } | null>(null);
   const lastHoveredSnapRef = React.useRef<{ ts: number; close: number } | null>(null);
   const selectedToolRef = React.useRef<DrawingTool | null>(selectedTool);
   selectedToolRef.current = selectedTool;
@@ -727,6 +771,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       shiftKeyRef.current = e.shiftKey;
+      ctrlKeyRef.current = e.ctrlKey || e.metaKey;
       if (e.key === "Escape") {
         setShiftMeasure(null);
         if (activeScriptToolId) {
@@ -3000,6 +3045,73 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     chartReadyTick,
   ]);
 
+  const applyProDrawingSnaps = React.useCallback(
+    (
+      rawPts: Array<{ timestamp: number; value: number; dataIndex?: number }>,
+      toolName: DrawingTool | null | undefined,
+      opts?: { updatePreviewDot?: boolean; commitAngle?: boolean }
+    ) => {
+      const chart = chartRef.current;
+      if (!chart || rawPts.length === 0) return rawPts;
+      let pts = rawPts.map((p) => ({ ...p }));
+      let lastDot: { x: number; y: number; value: number; source: string } | null = null;
+      if (magnetMode !== "off") {
+        const kcInds = chart.getIndicators?.() ?? [];
+        const barList = allKlinesRef.current;
+        pts = pts.map((pt) => {
+          if (typeof pt.dataIndex !== "number") return pt;
+          const target = findNearestMagnetTarget({
+            rawValue: pt.value,
+            dataIndex: pt.dataIndex,
+            bars: barList,
+            indicators: kcInds,
+            mode: magnetMode,
+          });
+          if (!target) return pt;
+          if (opts?.updatePreviewDot) {
+            try {
+              const px = chart.convertToPixel?.([{ dataIndex: pt.dataIndex, value: target.value }], { paneId: "candle_pane" });
+              const c = Array.isArray(px) ? px[0] : px;
+              if (typeof c?.x === "number" && typeof c?.y === "number") {
+                lastDot = { x: c.x, y: c.y, value: target.value, source: target.source };
+              }
+            } catch {
+              // ignore
+            }
+          }
+          return { ...pt, value: target.value };
+        });
+      }
+      if (opts?.updatePreviewDot) {
+        setMagnetSnapDot(lastDot);
+      }
+      if (
+        opts?.commitAngle !== false &&
+        shiftKeyRef.current &&
+        pts.length >= 2 &&
+        toolName &&
+        ["trendline", "extended-line", "info-line", "horizontal-ray", "rotated-rect"].includes(toolName)
+      ) {
+        const px = chart.convertToPixel?.(pts.slice(0, 2), { paneId: "candle_pane" });
+        if (Array.isArray(px) && px.length >= 2) {
+          const snappedPx = snapAngle45Px(px[0], px[1]);
+          const back = chart.convertFromPixel?.([snappedPx], { paneId: "candle_pane" });
+          const pt1 = Array.isArray(back) ? back[0] : back;
+          if (typeof pt1?.value === "number" && Number.isFinite(pt1.value)) {
+            pts[1] = {
+              ...pts[1],
+              value: pt1.value,
+              ...(typeof pt1.timestamp === "number" ? { timestamp: pt1.timestamp } : {}),
+              ...(typeof pt1.dataIndex === "number" ? { dataIndex: pt1.dataIndex } : {}),
+            };
+          }
+        }
+      }
+      return pts;
+    },
+    [magnetMode]
+  );
+
   // Sync persisted Drawings (scoped to symbol or split-synced across panes)
   React.useEffect(() => {
     const chart = chartRef.current;
@@ -3016,52 +3128,54 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       if (!syncSplitDrawings && drawSym !== symbol) continue;
       if (d.groupId && hiddenGroups.has(d.groupId)) continue;
       if (!isDrawingVisibleForTimeframe(d.visibilityTf, d.timeframe, interval)) continue;
-      const overlayName =
-        d.tool === "fib-retracement" && d.fibLevels?.length
-          ? "mxCustomFib"
-          : d.tool === "extended-line" && d.arrowHead && d.arrowHead !== "none"
-            ? "mxRayArrow2pt"
-            : (d.tool === "horizontal-ray" || d.tool === "vertical-ray") && d.arrowHead && d.arrowHead !== "none"
-              ? "mxRayArrow1pt"
-              : TOOL_TO_OVERLAY[d.tool];
+      const overlayName = TOOL_TO_OVERLAY[d.tool];
       if (!overlayName || !Array.isArray(d.points) || d.points.length === 0) continue;
       if (typeof d.points[0] === "number") continue;
+      const effectiveShowYAxis = d.showPriceOnYAxis ?? showDrawingPriceOnYAxis;
+      const isSelected = selectedDrawingId === d.id || selectedDrawingIds.includes(d.id);
+      const baseExt: Record<string, any> = {
+        label: d.label,
+        symbol: drawSym,
+        showPriceOnYAxis: effectiveShowYAxis,
+        showStats: d.showStats,
+        showMidline: d.showMidline,
+        fibReverse: d.fibReverse,
+        fibLogScale: d.fibLogScale,
+        textAlign: d.textAlign,
+        textVAlign: d.textVAlign,
+        fontSize: d.fontSize,
+        extendLeft: d.extendLeft,
+        extendRight: d.extendRight,
+        arrowHead: d.arrowHead,
+        degree: d.degree,
+        fibLevels: d.fibLevels,
+        vwapSource: d.vwapSource,
+        vwapBands: d.vwapBands,
+        ghostSeed: d.ghostSeed,
+        riskPct: d.riskPct,
+        accountBalance: d.accountSize ?? paperAccount.balance,
+        isSelected,
+        isHovered: false,
+      };
+      if (d.tool === "horizontal-ray" || d.tool === "vertical-ray") {
+        baseExt.axis = d.tool === "vertical-ray" ? "vertical" : "horizontal";
+      } else if (d.tool === "regression-channel") {
+        baseExt.bars = allKlinesRef.current.slice(-600).map((k) => ({ time: k.openTime, close: k.close }));
+      } else if (d.tool === "bars-pattern") {
+        baseExt.bars = allKlinesRef.current.slice(-500);
+      }
+      const extendDataVal =
+        typeof d.label === "string" &&
+        ["text", "callout", "pin", "emoji", "table-note", "image-overlay"].includes(d.tool)
+          ? d.label
+          : baseExt;
       chart.createOverlay({
         id: d.id,
         name: overlayName,
         groupId: "user-drawings",
         lock: Boolean(allDrawingsLocked || d.locked || (d.groupId && lockedGroups.has(d.groupId))),
         points: d.points as Array<{ timestamp: number; value: number }>,
-        extendData: d.tool.startsWith("elliott")
-          ? { label: d.label, degree: d.degree }
-          : d.tool === "rectangle" || d.tool === "flat-channel"
-          ? {
-              label: d.label,
-              extendLeft: d.extendLeft,
-              extendRight: d.extendRight,
-              textAlign: d.textAlign,
-            }
-          : d.tool === "fib-retracement" || d.tool === "fib-extension"
-          ? { fibLevels: d.fibLevels }
-          : d.tool === "regression-channel"
-          ? {
-              label: d.label,
-              bars: allKlinesRef.current.slice(-600).map((k) => ({
-                time: k.openTime,
-                close: k.close,
-              })),
-            }
-          : d.tool === "bars-pattern"
-          ? { label: d.label, bars: allKlinesRef.current.slice(-500) }
-          : d.tool === "ghost-feed"
-          ? { label: d.label, ghostSeed: d.ghostSeed }
-          : d.tool === "anchored-vwap"
-          ? { label: d.label, vwapSource: d.vwapSource, vwapBands: d.vwapBands }
-          : d.tool === "trendline" || d.tool === "info-line" || d.tool === "extended-line"
-          ? { label: d.label, arrowHead: d.arrowHead }
-          : d.tool === "horizontal-ray" || d.tool === "vertical-ray"
-          ? { label: d.label, arrowHead: d.arrowHead, axis: d.tool === "vertical-ray" ? "vertical" : "horizontal" }
-          : d.label,
+        extendData: extendDataVal,
         styles: {
           line: {
             color: d.color || "#7c3aed",
@@ -3095,12 +3209,109 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             setSelectedDrawingId(d.id);
           }
         },
-        onPressedMoveEnd: (event: any) => {
-          const pts = (event?.overlay?.points ?? []).map((p: any) => ({
+        onDoubleClick: () => {
+          setSelectedDrawingId(d.id);
+          setDrawingPropertiesModalOpen(true);
+        },
+        onRightClick: (ev: any) => {
+          ev?.preventDefault?.();
+          setSelectedDrawingId(d.id);
+          const rect = containerRef.current?.getBoundingClientRect();
+          const relX =
+            rect && typeof ev?.pageX === "number"
+              ? ev.pageX - (rect.left + (typeof window !== "undefined" ? window.scrollX : 0))
+              : typeof ev?.x === "number"
+                ? ev.x
+                : 120;
+          const relY =
+            rect && typeof ev?.pageY === "number"
+              ? ev.pageY - (rect.top + (typeof window !== "undefined" ? window.scrollY : 0))
+              : typeof ev?.y === "number"
+                ? ev.y
+                : 120;
+          let linePrice: number | undefined;
+          if (Array.isArray(d.points) && d.points[0] && typeof d.points[0] === "object") {
+            linePrice = Number(d.points[0].value);
+          }
+          try {
+            const conv = chart.convertFromPixel?.([{ x: typeof ev?.x === "number" ? ev.x : relX, y: typeof ev?.y === "number" ? ev.y : relY }], {
+              paneId: "candle_pane",
+            });
+            const pt = Array.isArray(conv) ? conv[0] : conv;
+            if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+              linePrice = roundAssetValue(pt.value, symbol);
+            }
+          } catch {
+            // ignore
+          }
+          const maxW = rect ? rect.width - 220 : 400;
+          const maxH = rect ? rect.height - 280 : 300;
+          lastRightClickDrawingRef.current = { drawingId: d.id, ts: Date.now() };
+          setContextMenu({
+            x: Math.min(maxW, Math.max(8, relX)),
+            y: Math.min(maxH, Math.max(8, relY)),
+            price: linePrice,
+            drawingId: d.id,
+          });
+        },
+        onMouseEnter: () => {
+          if (typeof extendDataVal === "object" && extendDataVal !== null) {
+            chart.overrideOverlay({ id: d.id, extendData: { ...extendDataVal, isHovered: true } });
+          }
+        },
+        onMouseLeave: () => {
+          if (typeof extendDataVal === "object" && extendDataVal !== null) {
+            chart.overrideOverlay({ id: d.id, extendData: { ...extendDataVal, isHovered: false } });
+          }
+        },
+        onPressedMoveStart: () => {
+          if (ctrlKeyRef.current) {
+            ctrlCloneRef.current = {
+              drawing: d,
+              initialPoints: JSON.parse(JSON.stringify(d.points)),
+            };
+          } else {
+            ctrlCloneRef.current = null;
+          }
+        },
+        onPressedMoving: (event: any) => {
+          const rawPts = (event?.overlay?.points ?? []).map((p: any) => ({
             timestamp: Number(p.timestamp),
             value: Number(p.value),
             dataIndex: p.dataIndex,
           }));
+          const snapped = applyProDrawingSnaps(rawPts, d.tool, { updatePreviewDot: true });
+          if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current)) {
+            chart.overrideOverlay({ id: d.id, points: snapped });
+          }
+        },
+        onPressedMoveEnd: (event: any) => {
+          setMagnetSnapDot(null);
+          const rawPts = (event?.overlay?.points ?? []).map((p: any) => ({
+            timestamp: Number(p.timestamp),
+            value: Number(p.value),
+            dataIndex: p.dataIndex,
+          }));
+          const pts = applyProDrawingSnaps(rawPts, d.tool, { updatePreviewDot: false });
+          if (ctrlCloneRef.current?.drawing?.id === d.id && pts.length > 0) {
+            const orig = ctrlCloneRef.current.drawing;
+            const initPts = ctrlCloneRef.current.initialPoints;
+            ctrlCloneRef.current = null;
+            chart.overrideOverlay({ id: orig.id, points: initPts });
+            const cloneId =
+              typeof crypto !== "undefined" && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `draw-${Date.now()}`;
+            addDrawing({
+              ...orig,
+              id: cloneId,
+              points: pts,
+              locked: false,
+            });
+            setSelectedDrawingId(cloneId);
+            return;
+          }
+          ctrlCloneRef.current = null;
           if (pts.length > 0) {
             updateDrawing(d.id, { points: pts });
           }
@@ -3109,7 +3320,24 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       if (
         d.label &&
         d.label.trim() &&
-        !["text", "callout", "rectangle", "flat-channel", "elliott-wave", "price-range", "long-short"].includes(d.tool)
+        ![
+          "text",
+          "callout",
+          "rectangle",
+          "flat-channel",
+          "elliott-wave",
+          "price-range",
+          "long-short",
+          "horizontal-line",
+          "vertical-line",
+          "horizontal-ray",
+          "vertical-ray",
+          "cross-line",
+          "pin",
+          "emoji",
+          "table-note",
+          "image-overlay",
+        ].includes(d.tool)
       ) {
         chart.createOverlay({
           id: `${d.id}-lbl`,
@@ -3122,7 +3350,31 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         });
       }
     }
-  }, [drawings, drawingGroups, allDrawingsLocked, drawingsVisible, interval, symbol, storeSymbol, isMatchingPrimary, isFocusedPane, syncSplitDrawings, chartReadyTick, setSelectedDrawingId, toggleSelectDrawing, removeDrawing, updateDrawing]);
+  }, [
+    drawings,
+    drawingGroups,
+    allDrawingsLocked,
+    drawingsVisible,
+    showDrawingPriceOnYAxis,
+    selectedDrawingId,
+    selectedDrawingIds,
+    paperAccount.balance,
+    interval,
+    symbol,
+    storeSymbol,
+    isMatchingPrimary,
+    isFocusedPane,
+    syncSplitDrawings,
+    chartReadyTick,
+    magnetMode,
+    applyProDrawingSnaps,
+    setSelectedDrawingId,
+    setDrawingPropertiesModalOpen,
+    toggleSelectDrawing,
+    removeDrawing,
+    updateDrawing,
+    addDrawing,
+  ]);
 
   // Interactive drawing
   React.useEffect(() => {
@@ -3135,6 +3387,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     }
 
     if (!selectedTool || selectedTool === "crosshair" || selectedTool === "magnet" || selectedTool === "eraser" || selectedTool === "spotlight") {
+      setMagnetSnapDot(null);
       return;
     }
 
@@ -3142,77 +3395,43 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     if (!overlayName) return;
 
     const draftId = `draft-${Date.now()}`;
+    const draftExt: Record<string, any> = {
+      symbol,
+      showPriceOnYAxis: showDrawingPriceOnYAxis,
+      showStats: selectedTool === "info-line",
+      showMidline: true,
+      riskPct: 1,
+      accountBalance: paperAccount.balance,
+      ...(selectedTool === "horizontal-ray" || selectedTool === "vertical-ray"
+        ? { axis: selectedTool === "vertical-ray" ? "vertical" : "horizontal" }
+        : {}),
+    };
     const created = chart.createOverlay({
       name: overlayName,
       id: draftId,
       groupId: "draft-drawing",
       mode: magnetMode === "strong" ? "strong_magnet" : magnetMode === "weak" ? "weak_magnet" : "normal",
-      onDrawEnd: (event: any) => {
-        activeDrawIdRef.current = null;
-        let pts = (event?.overlay?.points ?? []).map((p: any) => ({
+      extendData: draftExt,
+      onDrawing: (event: any) => {
+        const rawPts = (event?.overlay?.points ?? []).map((p: any) => ({
           timestamp: Number(p.timestamp),
           value: Number(p.value),
           dataIndex: p.dataIndex,
         }));
-        // Strong / Weak OHLC & indicator-line magnet snap
-        if (magnetMode !== "off" && pts.length > 0) {
-          const kcInds = chart.getIndicators?.() ?? [];
-          const barList = allKlinesRef.current;
-          pts = pts.map((pt: { timestamp: number; value: number; dataIndex?: number }) => {
-            if (typeof pt.dataIndex !== "number") return pt;
-            let bestVal = pt.value;
-            let bestDiff = magnetMode === "strong" ? Number.POSITIVE_INFINITY : Math.abs(pt.value) * 0.008;
-            const bar = barList[Math.round(pt.dataIndex)];
-            if (bar) {
-              for (const v of [bar.open, bar.high, bar.low, bar.close]) {
-                const diff = Math.abs(v - pt.value);
-                if (diff < bestDiff) {
-                  bestDiff = diff;
-                  bestVal = v;
-                }
-              }
-            }
-            for (const ind of kcInds) {
-              const row = ind.result?.[pt.dataIndex];
-              if (!row || typeof row !== "object") continue;
-              for (const val of Object.values(row)) {
-                if (typeof val === "number" && Number.isFinite(val)) {
-                  const diff = Math.abs(val - pt.value);
-                  if (diff < bestDiff) {
-                    bestDiff = diff;
-                    bestVal = val;
-                  }
-                }
-              }
-            }
-            return { ...pt, value: bestVal };
-          });
+        const snapped = applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: true });
+        if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current)) {
+          chart.overrideOverlay({ id: draftId, points: snapped });
         }
-        // Shift constrain (horizontal/vertical/45deg screen snap) for 2-point lines
-        if (
-          shiftKeyRef.current &&
-          pts.length >= 2 &&
-          ["trendline", "extended-line", "info-line", "horizontal-ray", "rotated-rect"].includes(selectedTool)
-        ) {
-          const px = chart.convertToPixel?.(pts.slice(0, 2), { paneId: "candle_pane" });
-          if (Array.isArray(px) && px.length >= 2) {
-            const dx = px[1].x - px[0].x;
-            const dy = px[1].y - px[0].y;
-            const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
-            const dist = Math.hypot(dx, dy);
-            const snappedPx = { x: px[0].x + Math.cos(angle) * dist, y: px[0].y + Math.sin(angle) * dist };
-            const back = chart.convertFromPixel?.([snappedPx], { paneId: "candle_pane" });
-            const pt1 = Array.isArray(back) ? back[0] : back;
-            if (typeof pt1?.value === "number" && Number.isFinite(pt1.value)) {
-              pts[1] = {
-                ...pts[1],
-                value: pt1.value,
-                ...(typeof pt1.timestamp === "number" ? { timestamp: pt1.timestamp } : {}),
-                ...(typeof pt1.dataIndex === "number" ? { dataIndex: pt1.dataIndex } : {}),
-              };
-            }
-          }
-        }
+      },
+      onDrawEnd: (event: any) => {
+        activeDrawIdRef.current = null;
+        setMagnetSnapDot(null);
+        const rawPts = (event?.overlay?.points ?? []).map((p: any) => ({
+          timestamp: Number(p.timestamp),
+          value: Number(p.value),
+          dataIndex: p.dataIndex,
+        }));
+        const pts = applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: false });
         chart.removeOverlay({ id: draftId });
         if (pts.length > 0) {
           const newId =
@@ -3243,7 +3462,21 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     if (typeof created === "string") {
       activeDrawIdRef.current = created;
     }
-  }, [selectedTool, magnetEnabled, magnetMode, isFocusedPane, drawCycle, interval, symbol, addDrawing, setSelectedTool, setSelectedDrawingId]);
+  }, [
+    selectedTool,
+    magnetEnabled,
+    magnetMode,
+    showDrawingPriceOnYAxis,
+    paperAccount.balance,
+    isFocusedPane,
+    drawCycle,
+    interval,
+    symbol,
+    applyProDrawingSnaps,
+    addDrawing,
+    setSelectedTool,
+    setSelectedDrawingId,
+  ]);
 
   return (
     <div
@@ -3267,10 +3500,49 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }`}
       onMouseDown={(e) => {
         if (!isFocusedPane || !chartRef.current) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const relX = e.clientX - rect.left;
+        const relY = e.clientY - rect.top;
+        if (
+          e.button === 0 &&
+          selectedTool &&
+          selectedTool !== "crosshair" &&
+          selectedTool !== "magnet" &&
+          selectedTool !== "eraser" &&
+          selectedTool !== "spotlight" &&
+          selectedTool !== "brush" &&
+          TWO_STEP_DRAG_TOOLS.has(selectedTool) &&
+          activeDrawIdRef.current
+        ) {
+          try {
+            const converted = chartRef.current.convertFromPixel?.(
+              [{ x: relX, y: relY }],
+              { paneId: "candle_pane" }
+            );
+            const pt = Array.isArray(converted) ? converted[0] : converted;
+            if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+              const snapped = applyProDrawingSnaps(
+                [{ timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex }],
+                selectedTool,
+                { updatePreviewDot: true, commitAngle: false }
+              )[0];
+              const wasScroll = chartRef.current.isScrollEnabled?.() ?? true;
+              chartRef.current.setScrollEnabled?.(false);
+              drawDragRef.current = {
+                x: relX,
+                y: relY,
+                pt: snapped,
+                tool: selectedTool,
+                moved: false,
+                wasScrollEnabled: wasScroll,
+              };
+            }
+          } catch {
+            // ignore
+          }
+          return;
+        }
         if (e.shiftKey && !selectedTool && e.button === 0) {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const relX = e.clientX - rect.left;
-          const relY = e.clientY - rect.top;
           try {
             const converted = chartRef.current.convertFromPixel?.(
               [{ x: relX, y: relY }],
@@ -3291,14 +3563,114 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           }
         }
       }}
-      onMouseUp={() => {
+      onMouseUp={(e) => {
         shiftDragStartRef.current = null;
+        if (drawDragRef.current && chartRef.current) {
+          const drag = drawDragRef.current;
+          drawDragRef.current = null;
+          chartRef.current.setScrollEnabled?.(drag.wasScrollEnabled);
+          if (drag.moved && activeDrawIdRef.current) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = e.clientX - rect.left;
+            const relY = e.clientY - rect.top;
+            try {
+              const converted = chartRef.current.convertFromPixel?.(
+                [{ x: relX, y: relY }],
+                { paneId: "candle_pane" }
+              );
+              const pt = Array.isArray(converted) ? converted[0] : converted;
+              if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+                const rawPts = [
+                  drag.pt,
+                  { timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex },
+                ];
+                const finalPts = applyProDrawingSnaps(rawPts, drag.tool, { updatePreviewDot: false });
+                const draftId = activeDrawIdRef.current;
+                activeDrawIdRef.current = null;
+                chartRef.current.removeOverlay({ id: draftId });
+                setMagnetSnapDot(null);
+                const newId =
+                  typeof crypto !== "undefined" && crypto.randomUUID
+                    ? crypto.randomUUID()
+                    : `draw-${Date.now()}`;
+                addDrawing({
+                  id: newId,
+                  tool: drag.tool,
+                  symbol,
+                  points: finalPts,
+                  color: "#7c3aed",
+                  visible: true,
+                  timeframe: interval,
+                });
+                setSelectedDrawingId(newId);
+                if (stayInDrawingModeRef.current) {
+                  setDrawCycle((c) => c + 1);
+                } else {
+                  setSelectedTool(null);
+                }
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
       }}
       onMouseMove={(e) => {
         if (!isFocusedPane || !chartRef.current) return;
         const rect = e.currentTarget.getBoundingClientRect();
         const relY = e.clientY - rect.top;
         const relX = e.clientX - rect.left;
+        if (drawDragRef.current && e.buttons === 1 && activeDrawIdRef.current) {
+          const dist = Math.hypot(relX - drawDragRef.current.x, relY - drawDragRef.current.y);
+          if (dist >= 8) {
+            drawDragRef.current.moved = true;
+            try {
+              const converted = chartRef.current.convertFromPixel?.(
+                [{ x: relX, y: relY }],
+                { paneId: "candle_pane" }
+              );
+              const pt = Array.isArray(converted) ? converted[0] : converted;
+              if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+                const previewPts = applyProDrawingSnaps(
+                  [
+                    drawDragRef.current.pt,
+                    { timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex },
+                  ],
+                  drawDragRef.current.tool,
+                  { updatePreviewDot: true }
+                );
+                chartRef.current.overrideOverlay({ id: activeDrawIdRef.current, points: previewPts });
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
+        if (
+          magnetMode !== "off" &&
+          selectedTool &&
+          selectedTool !== "crosshair" &&
+          selectedTool !== "magnet" &&
+          selectedTool !== "eraser" &&
+          selectedTool !== "spotlight" &&
+          !drawDragRef.current
+        ) {
+          try {
+            const conv = chartRef.current.convertFromPixel?.([{ x: relX, y: relY }], { paneId: "candle_pane" });
+            const pt = Array.isArray(conv) ? conv[0] : conv;
+            if (typeof pt?.value === "number" && typeof pt?.dataIndex === "number") {
+              applyProDrawingSnaps(
+                [{ timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex }],
+                selectedTool,
+                { updatePreviewDot: true, commitAngle: false }
+              );
+            }
+          } catch {
+            // ignore
+          }
+        } else if (magnetMode === "off" && magnetSnapDot) {
+          setMagnetSnapDot(null);
+        }
         if (shiftDragStartRef.current && e.buttons === 1) {
           try {
             const converted = chartRef.current.convertFromPixel?.(
@@ -3360,6 +3732,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }}
       onMouseLeave={() => {
         shiftDragStartRef.current = null;
+        if (drawDragRef.current && chartRef.current) {
+          chartRef.current.setScrollEnabled?.(drawDragRef.current.wasScrollEnabled);
+          drawDragRef.current = null;
+        }
+        setMagnetSnapDot(null);
         if (!hoverMenuOpen) setHoverAxis(null);
       }}
       onClick={(e) => {
@@ -3472,10 +3849,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         } catch {
           // ignore coordinate conversion failure
         }
+        const recentDrawing =
+          lastRightClickDrawingRef.current && Date.now() - lastRightClickDrawingRef.current.ts < 150
+            ? lastRightClickDrawingRef.current.drawingId
+            : undefined;
         setContextMenu({
           x: Math.min(rect.width - 205, Math.max(8, relX)),
-          y: Math.min(rect.height - 230, Math.max(8, relY)),
+          y: Math.min(rect.height - 280, Math.max(8, relY)),
           price: cursorPrice,
+          ...(recentDrawing ? { drawingId: recentDrawing } : {}),
         });
       }}
     >
@@ -3558,6 +3940,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           }}
           aria-hidden="true"
         />
+      )}
+      {magnetSnapDot && isFocusedPane && magnetMode !== "off" && (
+        <div
+          className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
+          style={{ left: magnetSnapDot.x, top: magnetSnapDot.y }}
+          aria-hidden="true"
+        >
+          <span className="block w-3.5 h-3.5 rounded-full border-2 border-accent bg-accent/35 shadow-[0_0_8px_rgba(124,58,237,0.8)]" />
+          <span className="absolute left-3 -top-5 whitespace-nowrap rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow">
+            {magnetSnapDot.source} · {formatAssetPrice(magnetSnapDot.value, symbol)}
+          </span>
+        </div>
       )}
       {isPrimary && activeToolScript && activeToolPoints.length > 0 && (
         <div className="pointer-events-auto absolute top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-amber-500/60 bg-surface/95 backdrop-blur px-3 py-1 text-xs shadow-xl">
@@ -4032,17 +4426,61 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           style={{ left: contextMenu.x, top: contextMenu.y }}
           onClick={(e) => e.stopPropagation()}
         >
-          {selectedDrawingId && drawings.some((d) => d.id === selectedDrawingId) && (
-            <button
-              className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-accent font-medium"
-              onClick={() => {
-                cloneDrawing(selectedDrawingId);
-                setContextMenu(null);
-              }}
-            >
-              {tx("نسخ الرسم المحدد", "Clone Drawing")}
-            </button>
-          )}
+          {(contextMenu.drawingId || (selectedDrawingId && drawings.some((d) => d.id === selectedDrawingId))) && (() => {
+            const targetDrawingId = contextMenu.drawingId || selectedDrawingId!;
+            const targetDrawing = drawings.find((d) => d.id === targetDrawingId);
+            if (!targetDrawing) return null;
+            return (
+              <div className="border-b border-border pb-1 mb-1">
+                <button
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-accent font-semibold"
+                  onClick={() => {
+                    setPrefillSymbol(targetDrawing.symbol || symbol);
+                    setPrefillDrawingId(targetDrawing.id);
+                    const p0 =
+                      Array.isArray(targetDrawing.points) && typeof targetDrawing.points[0] === "object"
+                        ? targetDrawing.points[0].value
+                        : contextMenu.price;
+                    if (typeof p0 === "number" && Number.isFinite(p0)) {
+                      setPrefillAlertPrice(p0);
+                    }
+                    setAlertsModalOpen(true);
+                    setContextMenu(null);
+                  }}
+                >
+                  {tx("إضافة تنبيه على الخط", "Add Alert on Line")}
+                </button>
+                <button
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text font-medium"
+                  onClick={() => {
+                    setSelectedDrawingId(targetDrawing.id);
+                    setDrawingPropertiesModalOpen(true);
+                    setContextMenu(null);
+                  }}
+                >
+                  {tx("خصائص الرسم…", "Drawing Properties…")}
+                </button>
+                <button
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+                  onClick={() => {
+                    cloneDrawing(targetDrawing.id);
+                    setContextMenu(null);
+                  }}
+                >
+                  {tx("نسخ الرسم المحدد", "Clone Drawing")}
+                </button>
+                <button
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-down"
+                  onClick={() => {
+                    removeDrawing(targetDrawing.id);
+                    setContextMenu(null);
+                  }}
+                >
+                  {tx("حذف الرسم", "Delete Drawing")}
+                </button>
+              </div>
+            );
+          })()}
           {contextMenu.price !== undefined && (
             <>
               <button

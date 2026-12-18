@@ -28,6 +28,7 @@ import {
   PanelLeftClose,
   Repeat,
   Star,
+  Tag,
 } from "lucide-react";
 
 const CATEGORY_ICONS: Record<string, React.ElementType> = {
@@ -57,6 +58,8 @@ export const DrawingRail: React.FC = () => {
     clearDrawings,
     stayInDrawingMode,
     setStayInDrawingMode,
+    showDrawingPriceOnYAxis,
+    setShowDrawingPriceOnYAxis,
     drawingRailCollapsed,
     setDrawingRailCollapsed,
     simpleChartMode,
@@ -499,6 +502,20 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           onClick={() => setStayInDrawingMode(!stayInDrawingMode)}
         >
           <Repeat className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+            showDrawingPriceOnYAxis
+              ? "border-accent bg-accent/15 text-accent"
+              : "border-border bg-surface-2 text-muted hover:text-text"
+          }`}
+          title={tx("إظهار أسعار الرسومات على محور Y", "Show drawing prices on Y-axis")}
+          aria-label={tx("إظهار أسعار الرسومات على محور Y", "Show drawing prices on Y-axis")}
+          onClick={() => setShowDrawingPriceOnYAxis(!showDrawingPriceOnYAxis)}
+        >
+          <Tag className="w-4 h-4" />
         </button>
 
         <button

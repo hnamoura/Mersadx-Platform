@@ -1,6 +1,17 @@
 import type { KLineData, TooltipFeatureStyle } from "klinecharts";
 import { detectCandlePatterns } from "@/lib/candle-patterns";
 import { formatAIPricePlain, solvePixelYCollisions } from "@/lib/ai/format";
+import {
+  buildXAxisDateBadge,
+  buildYAxisPriceBadge,
+  computeFibLevelPrices,
+  computePositionSizing,
+  computeTrendlineStats,
+  formatDrawingPrice,
+  getContrastTextColor,
+  isChartLogScale,
+  isYAxisBadgeEnabled,
+} from "@/lib/drawing-pro";
 import type {
   LevelResult,
   PaintBarResult,
@@ -3844,12 +3855,205 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
   }
 
   kc.registerOverlay({
-    name: "mxArrowSegment",
-    totalStep: 3,
+    name: "mxHorizontalLine",
+    totalStep: 2,
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: false,
     needDefaultYAxisFigure: false,
-    createPointFigures: ({ coordinates, overlay }) => {
+    createPointFigures: ({ chart, coordinates, bounding, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const y = coordinates[0].y;
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string; dashedValue?: number[] } } | undefined)?.line;
+      const color = ls?.color || "#7c3aed";
+      const size = ls?.size || 1.5;
+      const style = ls?.style === "dashed" ? "dashed" : "solid";
+      const dashedValue = ls?.dashedValue ?? [6, 4];
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
+        label?: string;
+        symbol?: string;
+        textAlign?: "start" | "center" | "end";
+        textVAlign?: "top" | "middle" | "bottom";
+        fontSize?: number;
+      };
+      const val = Number(overlay.points?.[0]?.value ?? 0);
+      const label = (ext.label || (typeof overlay.extendData === "string" ? overlay.extendData : "")).trim();
+      const figs: any[] = [
+        {
+          type: "line",
+          attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] },
+          styles: { color, size, style, dashedValue },
+        },
+      ];
+      if (label) {
+        const align = ext.textAlign === "center" ? "center" : ext.textAlign === "end" ? "right" : "left";
+        const xPos = align === "center" ? bounding.width / 2 : align === "right" ? Math.max(12, bounding.width - 12) : 12;
+        const yOff = ext.textVAlign === "middle" ? 0 : ext.textVAlign === "bottom" ? 13 : -12;
+        const priceSuffix = Number.isFinite(val) ? ` (${formatDrawingPrice(val, ext.symbol, chart?.getSymbol?.()?.pricePrecision)})` : "";
+        figs.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: xPos,
+            y: y + yOff,
+            text: `${label}${priceSuffix}`,
+            align,
+            baseline: "middle",
+          },
+          styles: {
+            style: "fill",
+            color: getContrastTextColor(color),
+            size: ext.fontSize ?? 11,
+            weight: "bold",
+            backgroundColor: color,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        });
+      }
+      return figs;
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (!coordinates.length || !isYAxisBadgeEnabled(overlay)) return [];
+      const val = Number(overlay.points?.[0]?.value);
+      if (!Number.isFinite(val)) return [];
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as { symbol?: string };
+      const badge = buildYAxisPriceBadge({
+        y: coordinates[0].y,
+        price: val,
+        color,
+        symbol: ext.symbol,
+        chart,
+        bounding,
+        yAxis,
+      });
+      return badge ? [badge] : [];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "mxVerticalLine",
+    totalStep: 2,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ coordinates, bounding, overlay }) => {
+      if (coordinates.length < 1) return [];
+      const x = coordinates[0].x;
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string; dashedValue?: number[] } } | undefined)?.line;
+      const color = ls?.color || "#7c3aed";
+      const size = ls?.size || 1.5;
+      const style = ls?.style === "dashed" ? "dashed" : "solid";
+      const dashedValue = ls?.dashedValue ?? [6, 4];
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
+        label?: string;
+        textVAlign?: "top" | "middle" | "bottom";
+        fontSize?: number;
+      };
+      const label = (ext.label || (typeof overlay.extendData === "string" ? overlay.extendData : "")).trim();
+      const figs: any[] = [
+        {
+          type: "line",
+          attrs: { coordinates: [{ x, y: 0 }, { x, y: bounding.height }] },
+          styles: { color, size, style, dashedValue },
+        },
+      ];
+      if (label) {
+        const yPos = ext.textVAlign === "middle" ? bounding.height / 2 : ext.textVAlign === "bottom" ? Math.max(20, bounding.height - 22) : 22;
+        figs.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: x + 6, y: yPos, text: label, align: "left", baseline: "middle" },
+          styles: {
+            style: "fill",
+            color: getContrastTextColor(color),
+            size: ext.fontSize ?? 11,
+            weight: "bold",
+            backgroundColor: color,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        });
+      }
+      return figs;
+    },
+    createXAxisFigures: ({ chart, coordinates, bounding, overlay }) => {
+      if (!coordinates.length) return [];
+      const ts = Number(overlay.points?.[0]?.timestamp);
+      if (!Number.isFinite(ts) || ts <= 0) return [];
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const badge = buildXAxisDateBadge({ x: coordinates[0].x, timestamp: ts, color, chart, bounding });
+      return badge ? [badge] : [];
+    },
+  });
+
+  function buildLineMidHandle(p1: { x: number; y: number }, p2: { x: number; y: number }, color: string, active: boolean) {
+    return {
+      type: "circle",
+      attrs: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2, r: active ? 5 : 3.8 },
+      styles: {
+        style: "stroke_fill",
+        color: active ? "#ffffff" : `${color}cc`,
+        borderColor: color,
+        borderSize: active ? 2 : 1.4,
+      },
+    };
+  }
+
+  function buildLiveLineAxisYFigures(params: { chart: any; coordinates: any[]; bounding: any; overlay: any; yAxis: any }) {
+    const { chart, coordinates, bounding, overlay, yAxis } = params;
+    const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
+      symbol?: string;
+      isHovered?: boolean;
+      isSelected?: boolean;
+    };
+    const isDrawing = typeof overlay.currentStep === "number" && typeof overlay.totalStep === "number" && overlay.currentStep < overlay.totalStep;
+    if (!isDrawing && !ext.isHovered) return [];
+    if (!isYAxisBadgeEnabled(overlay)) return [];
+    const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+    const figs: any[] = [];
+    coordinates.forEach((c, idx) => {
+      const val = Number(overlay.points?.[idx]?.value);
+      if (Number.isFinite(val)) {
+        const b = buildYAxisPriceBadge({ y: c.y, price: val, color, symbol: ext.symbol, chart, bounding, yAxis });
+        if (b) figs.push(b);
+      }
+    });
+    return figs;
+  }
+
+  function buildLiveLineAxisXFigures(params: { chart: any; coordinates: any[]; bounding: any; overlay: any }) {
+    const { chart, coordinates, bounding, overlay } = params;
+    const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
+      isHovered?: boolean;
+    };
+    const isDrawing = typeof overlay.currentStep === "number" && typeof overlay.totalStep === "number" && overlay.currentStep < overlay.totalStep;
+    if (!isDrawing && !ext.isHovered) return [];
+    const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+    const figs: any[] = [];
+    coordinates.forEach((c, idx) => {
+      const ts = Number(overlay.points?.[idx]?.timestamp);
+      if (Number.isFinite(ts) && ts > 0) {
+        const b = buildXAxisDateBadge({ x: c.x, timestamp: ts, color, chart, bounding });
+        if (b) figs.push(b);
+      }
+    });
+    return figs;
+  }
+
+  kc.registerOverlay({
+    name: "mxArrowSegment",
+    totalStep: 3,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ chart, coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
       const [p1, p2] = coordinates;
       const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string; dashedValue?: number[] } } | undefined)?.line;
@@ -3859,41 +4063,127 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const dashedValue = ls?.dashedValue ?? [6, 4];
       const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
         arrowHead?: "none" | "end" | "both";
+        showStats?: boolean;
+        symbol?: string;
+        isSelected?: boolean;
+        isHovered?: boolean;
       };
-      return [
+      const figs: any[] = [
         { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size, style, dashedValue } },
         ...buildArrowHeadFigures(p1, p2, ext.arrowHead, color, size),
+        buildLineMidHandle(p1, p2, color, Boolean(ext.isSelected || ext.isHovered)),
       ];
+      if (ext.showStats) {
+        const stats = computeTrendlineStats({
+          p1Px: p1,
+          p2Px: p2,
+          v1: Number(overlay.points?.[0]?.value ?? 0),
+          v2: Number(overlay.points?.[1]?.value ?? 0),
+          ts1: Number(overlay.points?.[0]?.timestamp ?? 0),
+          ts2: Number(overlay.points?.[1]?.timestamp ?? 0),
+          dataIndex1: overlay.points?.[0]?.dataIndex,
+          dataIndex2: overlay.points?.[1]?.dataIndex,
+          chart,
+          symbol: ext.symbol,
+        });
+        figs.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: (p1.x + p2.x) / 2,
+            y: (p1.y + p2.y) / 2 - 14,
+            text: stats.badgeText,
+            align: "center",
+          },
+          styles: {
+            style: "fill",
+            color: getContrastTextColor(color),
+            size: 10,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: color,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        });
+      }
+      return figs;
     },
+    createYAxisFigures: buildLiveLineAxisYFigures,
+    createXAxisFigures: buildLiveLineAxisXFigures,
   });
 
   kc.registerOverlay({
     name: "mxRayArrow2pt",
     totalStep: 3,
     needDefaultPointFigure: true,
-    needDefaultXAxisFigure: false,
-    needDefaultYAxisFigure: false,
-    createPointFigures: ({ coordinates, bounding, overlay }) => {
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ chart, coordinates, bounding, overlay }) => {
       if (coordinates.length < 2) return [];
       const [p1, p2] = coordinates;
       const dx = p2.x - p1.x;
       const dy = p2.y - p1.y;
-      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string; dashedValue?: number[] } } | undefined)?.line;
       const color = ls?.color || "#7c3aed";
       const size = ls?.size || 1.5;
       const style = ls?.style === "dashed" ? "dashed" : "solid";
+      const dashedValue = ls?.dashedValue ?? [6, 4];
       const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
         arrowHead?: "none" | "end" | "both";
+        showStats?: boolean;
+        symbol?: string;
+        isSelected?: boolean;
+        isHovered?: boolean;
       };
       const len = Math.max(1e-6, Math.hypot(dx, dy));
       const scale = Math.max(bounding.width, bounding.height) * 2;
       const leftPt = { x: p1.x - (dx / len) * scale, y: p1.y - (dy / len) * scale };
       const rightPt = { x: p2.x + (dx / len) * scale, y: p2.y + (dy / len) * scale };
-      return [
-        { type: "line", attrs: { coordinates: [leftPt, rightPt] }, styles: { color, size, style } },
+      const figs: any[] = [
+        { type: "line", attrs: { coordinates: [leftPt, rightPt] }, styles: { color, size, style, dashedValue } },
         ...buildArrowHeadFigures(p1, p2, ext.arrowHead, color, size),
+        buildLineMidHandle(p1, p2, color, Boolean(ext.isSelected || ext.isHovered)),
       ];
+      if (ext.showStats) {
+        const stats = computeTrendlineStats({
+          p1Px: p1,
+          p2Px: p2,
+          v1: Number(overlay.points?.[0]?.value ?? 0),
+          v2: Number(overlay.points?.[1]?.value ?? 0),
+          ts1: Number(overlay.points?.[0]?.timestamp ?? 0),
+          ts2: Number(overlay.points?.[1]?.timestamp ?? 0),
+          dataIndex1: overlay.points?.[0]?.dataIndex,
+          dataIndex2: overlay.points?.[1]?.dataIndex,
+          chart,
+          symbol: ext.symbol,
+        });
+        figs.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 - 14, text: stats.badgeText, align: "center" },
+          styles: {
+            style: "fill",
+            color: getContrastTextColor(color),
+            size: 10,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: color,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        });
+      }
+      return figs;
     },
+    createYAxisFigures: buildLiveLineAxisYFigures,
+    createXAxisFigures: buildLiveLineAxisXFigures,
   });
 
   kc.registerOverlay({
@@ -3902,23 +4192,100 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: false,
     needDefaultYAxisFigure: false,
-    createPointFigures: ({ coordinates, bounding, overlay }) => {
+    createPointFigures: ({ chart, coordinates, bounding, overlay }) => {
       if (coordinates.length < 1) return [];
       const [p1] = coordinates;
-      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string; dashedValue?: number[] } } | undefined)?.line;
       const color = ls?.color || "#7c3aed";
       const size = ls?.size || 1.5;
       const style = ls?.style === "dashed" ? "dashed" : "solid";
+      const dashedValue = ls?.dashedValue ?? [6, 4];
       const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
         axis?: "horizontal" | "vertical";
         arrowHead?: "none" | "end" | "both";
+        label?: string;
+        symbol?: string;
+        textAlign?: "start" | "center" | "end";
+        textVAlign?: "top" | "middle" | "bottom";
+        fontSize?: number;
       };
       const isVert = ext.axis === "vertical";
       const endPt = isVert ? { x: p1.x, y: 0 } : { x: bounding.width, y: p1.y };
-      return [
-        { type: "line", attrs: { coordinates: [p1, endPt] }, styles: { color, size, style } },
+      const figs: any[] = [
+        { type: "line", attrs: { coordinates: [p1, endPt] }, styles: { color, size, style, dashedValue } },
         ...buildArrowHeadFigures(p1, endPt, ext.arrowHead, color, size),
       ];
+      const label = (ext.label || "").trim();
+      if (label) {
+        if (isVert) {
+          const yPos = ext.textVAlign === "middle" ? p1.y / 2 : ext.textVAlign === "bottom" ? Math.max(20, p1.y - 16) : 22;
+          figs.push({
+            type: "text",
+            ignoreEvent: true,
+            attrs: { x: p1.x + 6, y: yPos, text: label, align: "left", baseline: "middle" },
+            styles: {
+              style: "fill",
+              color: getContrastTextColor(color),
+              size: ext.fontSize ?? 11,
+              weight: "bold",
+              backgroundColor: color,
+              paddingLeft: 5,
+              paddingRight: 5,
+              paddingTop: 2,
+              paddingBottom: 2,
+              borderRadius: 4,
+            },
+          });
+        } else {
+          const align = ext.textAlign === "center" ? "center" : ext.textAlign === "end" ? "right" : "left";
+          const spanW = Math.max(24, bounding.width - p1.x);
+          const xPos = align === "center" ? p1.x + spanW / 2 : align === "right" ? Math.max(p1.x + 8, bounding.width - 12) : p1.x + 8;
+          const yOff = ext.textVAlign === "middle" ? 0 : ext.textVAlign === "bottom" ? 13 : -12;
+          const val = Number(overlay.points?.[0]?.value ?? 0);
+          const priceSuffix = Number.isFinite(val) ? ` (${formatDrawingPrice(val, ext.symbol, chart?.getSymbol?.()?.pricePrecision)})` : "";
+          figs.push({
+            type: "text",
+            ignoreEvent: true,
+            attrs: { x: xPos, y: p1.y + yOff, text: `${label}${priceSuffix}`, align, baseline: "middle" },
+            styles: {
+              style: "fill",
+              color: getContrastTextColor(color),
+              size: ext.fontSize ?? 11,
+              weight: "bold",
+              backgroundColor: color,
+              paddingLeft: 6,
+              paddingRight: 6,
+              paddingTop: 2,
+              paddingBottom: 2,
+              borderRadius: 4,
+            },
+          });
+        }
+      }
+      return figs;
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
+        axis?: "horizontal" | "vertical";
+        symbol?: string;
+      };
+      if (ext.axis === "vertical" || !coordinates.length || !isYAxisBadgeEnabled(overlay)) return [];
+      const val = Number(overlay.points?.[0]?.value);
+      if (!Number.isFinite(val)) return [];
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const badge = buildYAxisPriceBadge({ y: coordinates[0].y, price: val, color, symbol: ext.symbol, chart, bounding, yAxis });
+      return badge ? [badge] : [];
+    },
+    createXAxisFigures: ({ chart, coordinates, bounding, overlay }) => {
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
+        axis?: "horizontal" | "vertical";
+      };
+      if (ext.axis !== "vertical" || !coordinates.length) return [];
+      const ts = Number(overlay.points?.[0]?.timestamp);
+      if (!Number.isFinite(ts) || ts <= 0) return [];
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const badge = buildXAxisDateBadge({ x: coordinates[0].x, timestamp: ts, color, chart, bounding });
+      return badge ? [badge] : [];
     },
   });
 
@@ -3926,8 +4293,8 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "priceRange",
     totalStep: 3,
     needDefaultPointFigure: true,
-    needDefaultXAxisFigure: true,
-    needDefaultYAxisFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
     createPointFigures: ({ chart, coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
       const [p1, p2] = coordinates;
@@ -3947,16 +4314,14 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ? "#22c55e"
           : "#ef4444";
       const borderSize = lineStyle?.size || 1;
-      const customLabel =
-        typeof overlay.extendData === "string" && overlay.extendData.trim()
-          ? overlay.extendData.trim()
-          : "";
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData ? (overlay.extendData as { label?: string; symbol?: string }) : {};
+      const customLabel = (typeof overlay.extendData === "string" ? overlay.extendData : extObj.label || "").trim();
       const { bars, vol, dur } = summarizeRangeFromChart(
         chart,
         Number(overlay.points[0]?.timestamp ?? 0),
         Number(overlay.points[1]?.timestamp ?? 0)
       );
-      const diffStr = `${diff >= 0 ? "+" : "-"}${formatAIPricePlain(Math.abs(diff))}`;
+      const diffStr = `${diff >= 0 ? "+" : "-"}${formatDrawingPrice(Math.abs(diff), extObj.symbol, chart?.getSymbol?.()?.pricePrecision)}`;
       const summary = `${diffStr} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%)${bars > 0 ? ` · ${bars} bars (${dur}) · Vol ${formatCompactVol(vol)}` : ""}`;
       const isLight =
         typeof document !== "undefined" &&
@@ -3989,41 +4354,77 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         },
       ];
     },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (coordinates.length < 2 || !isYAxisBadgeEnabled(overlay)) return [];
+      const v1 = Number(overlay.points?.[0]?.value ?? 0);
+      const v2 = Number(overlay.points?.[1]?.value ?? 0);
+      const lineCol = (overlay.styles as any)?.line?.color;
+      const color = lineCol && lineCol !== "#7c3aed" ? lineCol : v2 >= v1 ? "#22c55e" : "#ef4444";
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData ? (overlay.extendData as { symbol?: string }) : {};
+      const out: any[] = [];
+      const b1 = buildYAxisPriceBadge({ y: coordinates[0].y, price: v1, color, symbol: extObj.symbol, chart, bounding, yAxis });
+      const b2 = buildYAxisPriceBadge({ y: coordinates[1].y, price: v2, color, symbol: extObj.symbol, chart, bounding, yAxis });
+      if (b1) out.push(b1);
+      if (b2) out.push(b2);
+      return out;
+    },
+    createXAxisFigures: ({ chart, coordinates, bounding, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const out: any[] = [];
+      coordinates.slice(0, 2).forEach((c, idx) => {
+        const ts = Number(overlay.points?.[idx]?.timestamp ?? 0);
+        const b = buildXAxisDateBadge({ x: c.x, timestamp: ts, color, chart, bounding });
+        if (b) out.push(b);
+      });
+      return out;
+    },
   });
 
   kc.registerOverlay({
     name: "longShortPosition",
     totalStep: 4,
     needDefaultPointFigure: true,
-    needDefaultXAxisFigure: true,
-    needDefaultYAxisFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
     createPointFigures: ({ coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
       const [p1, p2, p3] = coordinates;
       const x = Math.min(p1.x, p2.x);
-      const width = Math.max(40, Math.abs(p2.x - p1.x));
-      const isLong = (overlay.points[1]?.value ?? 0) >= (overlay.points[0]?.value ?? 0);
+      const width = Math.max(48, Math.abs(p2.x - p1.x));
+      const entryPrice = Number(overlay.points?.[0]?.value ?? 0);
+      const targetPrice = Number(overlay.points?.[1]?.value ?? 0);
+      const isLong = targetPrice >= entryPrice;
       const entryY = p1.y;
       const targetY = p2.y;
       const riskHeight = Math.max(16, Math.abs(targetY - entryY) * 0.5);
       const stopY = p3 ? p3.y : isLong ? entryY + riskHeight : entryY - riskHeight;
+      const stopPrice =
+        overlay.points?.[2]?.value !== undefined && Number.isFinite(Number(overlay.points[2].value))
+          ? Number(overlay.points[2].value)
+          : isLong
+            ? entryPrice - Math.abs(targetPrice - entryPrice) * 0.5
+            : entryPrice + Math.abs(targetPrice - entryPrice) * 0.5;
       const lineStyle = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
       const borderSize = lineStyle?.size || 1;
       const borderStyle = lineStyle?.style === "dashed" ? "dashed" : "solid";
-      const rewardPx = Math.abs(targetY - entryY);
-      const riskPx = Math.max(1, Math.abs(stopY - entryY));
-      const rr = (rewardPx / riskPx).toFixed(2);
-      const customLabel =
-        typeof overlay.extendData === "string" && overlay.extendData.trim()
-          ? overlay.extendData.trim()
-          : typeof overlay.extendData === "object" && overlay.extendData !== null && typeof (overlay.extendData as { label?: string }).label === "string"
-          ? ((overlay.extendData as { label?: string }).label || "").trim()
-          : "";
-      const tagText = `${isLong ? "LONG" : "SHORT"} ${rr}:1`;
-      const isLight =
-        typeof document !== "undefined" &&
-        document.documentElement.getAttribute("data-theme") === "light";
-      const labelColor = isLight ? "#111113" : "#eaeaea";
+      const extObj =
+        typeof overlay.extendData === "object" && overlay.extendData !== null
+          ? (overlay.extendData as { label?: string; riskPct?: number; accountBalance?: number; symbol?: string })
+          : { label: typeof overlay.extendData === "string" ? overlay.extendData : "" };
+      const sizing = computePositionSizing({
+        entry: entryPrice,
+        tp: targetPrice,
+        sl: stopPrice,
+        accountBalance: extObj.accountBalance ?? 10000,
+        riskPct: extObj.riskPct ?? 1,
+        side: isLong ? "long" : "short",
+      });
+      const customLabel = (extObj.label || "").trim();
+      const qtyStr = sizing.qty > 0 ? ` · Qty ${sizing.qty >= 100 ? sizing.qty.toFixed(1) : sizing.qty.toFixed(4)}` : "";
+      const tagText = `${isLong ? "LONG" : "SHORT"} 1:${sizing.rr.toFixed(2)} (${extObj.riskPct ?? 1}%)${qtyStr}`;
+      const tpBadge = `TP +${sizing.tpPct.toFixed(2)}%`;
+      const slBadge = `SL -${sizing.slPct.toFixed(2)}%`;
       return [
         {
           type: "rect",
@@ -4031,11 +4432,11 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             x,
             y: Math.min(entryY, targetY),
             width,
-            height: Math.abs(targetY - entryY),
+            height: Math.max(4, Math.abs(targetY - entryY)),
           },
           styles: {
             style: "stroke_fill",
-            color: "rgba(34, 197, 94, 0.18)",
+            color: "rgba(34, 197, 94, 0.16)",
             borderColor: "#22c55e",
             borderSize,
             borderStyle,
@@ -4047,26 +4448,106 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             x,
             y: Math.min(entryY, stopY),
             width,
-            height: Math.abs(stopY - entryY),
+            height: Math.max(4, Math.abs(stopY - entryY)),
           },
           styles: {
             style: "stroke_fill",
-            color: "rgba(239, 68, 68, 0.18)",
+            color: "rgba(239, 68, 68, 0.16)",
             borderColor: "#ef4444",
             borderSize,
             borderStyle,
           },
         },
         {
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x, y: entryY }, { x: x + width, y: entryY }] },
+          styles: { color: "#0891b2", size: Math.max(1.5, borderSize) },
+        },
+        {
           type: "text",
+          ignoreEvent: true,
           attrs: {
             x: x + 6,
-            y: entryY - 6,
+            y: entryY - 11,
             text: customLabel ? `${customLabel} · ${tagText}` : tagText,
+            baseline: "middle",
           },
-          styles: { style: "fill", color: labelColor, size: 11, backgroundColor: "transparent" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 11,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: "#0891b2",
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: x + width - 6, y: isLong ? targetY + 11 : targetY - 11, text: tpBadge, align: "right", baseline: "middle" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: "#16a34a",
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 1,
+            paddingBottom: 1,
+            borderRadius: 3,
+          },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: x + width - 6, y: isLong ? stopY - 11 : stopY + 11, text: slBadge, align: "right", baseline: "middle" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: "#dc2626",
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 1,
+            paddingBottom: 1,
+            borderRadius: 3,
+          },
         },
       ];
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (coordinates.length < 2 || !isYAxisBadgeEnabled(overlay)) return [];
+      const [p1, p2, p3] = coordinates;
+      const entry = Number(overlay.points?.[0]?.value);
+      const tp = Number(overlay.points?.[1]?.value);
+      const isLong = tp >= entry;
+      const riskHeight = Math.max(16, Math.abs(p2.y - p1.y) * 0.5);
+      const stopY = p3 ? p3.y : isLong ? p1.y + riskHeight : p1.y - riskHeight;
+      const sl =
+        overlay.points?.[2]?.value !== undefined && Number.isFinite(Number(overlay.points[2].value))
+          ? Number(overlay.points[2].value)
+          : isLong
+            ? entry - Math.abs(tp - entry) * 0.5
+            : entry + Math.abs(tp - entry) * 0.5;
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData ? (overlay.extendData as { symbol?: string }) : {};
+      const out: any[] = [];
+      const bTp = buildYAxisPriceBadge({ y: p2.y, price: tp, color: "#16a34a", symbol: extObj.symbol, chart, bounding, yAxis, prefix: "TP" });
+      const bEnt = buildYAxisPriceBadge({ y: p1.y, price: entry, color: "#0891b2", symbol: extObj.symbol, chart, bounding, yAxis, prefix: "ENTRY" });
+      const bSl = buildYAxisPriceBadge({ y: stopY, price: sl, color: "#dc2626", symbol: extObj.symbol, chart, bounding, yAxis, prefix: "SL" });
+      if (bTp) out.push(bTp);
+      if (bEnt) out.push(bEnt);
+      if (bSl) out.push(bSl);
+      return out;
     },
   });
 
@@ -4074,17 +4555,31 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "rectZone",
     totalStep: 3,
     needDefaultPointFigure: true,
-    needDefaultXAxisFigure: true,
-    needDefaultYAxisFigure: true,
-    createPointFigures: ({ coordinates, bounding, overlay }) => {
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, coordinates, bounding, overlay }) => {
       if (coordinates.length < 2) return [];
       const [p1, p2] = coordinates;
-      const lineStyle = (overlay.styles as { line?: { color?: string; size?: number } } | undefined)?.line;
+      const lineStyle = (overlay.styles as { line?: { color?: string; size?: number; style?: string; dashedValue?: number[] }; rect?: { color?: string } } | undefined)?.line;
+      const rectStyle = (overlay.styles as { rect?: { color?: string } } | undefined)?.rect;
       const color = lineStyle?.color || "#7c3aed";
       const borderSize = lineStyle?.size || 1;
+      const borderStyle = lsToBorder(lineStyle?.style);
       const extObj =
         typeof overlay.extendData === "object" && overlay.extendData !== null
-          ? (overlay.extendData as { label?: string; extendLeft?: boolean; extendRight?: boolean; textAlign?: "start" | "center" | "end" })
+          ? (overlay.extendData as {
+              label?: string;
+              extendLeft?: boolean;
+              extendRight?: boolean;
+              textAlign?: "start" | "center" | "end";
+              textVAlign?: "top" | "middle" | "bottom";
+              fontSize?: number;
+              showMidline?: boolean;
+              showStats?: boolean;
+              symbol?: string;
+              isSelected?: boolean;
+              isHovered?: boolean;
+            })
           : { label: typeof overlay.extendData === "string" ? overlay.extendData : "" };
       const rawX1 = Math.min(p1.x, p2.x);
       const rawX2 = Math.max(p1.x, p2.x);
@@ -4092,47 +4587,67 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const rightEdge = extObj.extendRight ? bounding.width : rawX2;
       const width = Math.max(2, rightEdge - x);
       const y = Math.min(p1.y, p2.y);
+      const height = Math.max(2, Math.abs(p2.y - p1.y));
       const figures: any[] = [
         {
           type: "rect",
-          attrs: {
-            x,
-            y,
-            width,
-            height: Math.max(2, Math.abs(p2.y - p1.y)),
-          },
+          attrs: { x, y, width, height },
           styles: {
             style: "stroke_fill",
-            color: `${color}24`,
+            color: rectStyle?.color || `${color}24`,
             borderColor: color,
             borderSize,
+            borderStyle,
           },
         },
       ];
+      if (extObj.showMidline) {
+        const midY = y + height / 2;
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x, y: midY }, { x: x + width, y: midY }] },
+          styles: { color, size: 1, style: "dashed", dashedValue: [5, 4] },
+        });
+      }
+      const v0 = Number(overlay.points?.[0]?.value ?? 0);
+      const v1 = Number(overlay.points?.[1]?.value ?? 0);
+      const showRangeTag = Boolean(extObj.showStats || extObj.isSelected || extObj.isHovered);
       const customLabel = (extObj.label || "").trim();
-      if (customLabel) {
+      const rangeStr = showRangeTag && v0 > 0 && v1 > 0
+        ? `Δ ${formatDrawingPrice(Math.abs(v1 - v0), extObj.symbol, chart?.getSymbol?.()?.pricePrecision)} (${(((Math.abs(v1 - v0)) / Math.min(v0, v1)) * 100).toFixed(2)}%)`
+        : "";
+      const textOut = customLabel && rangeStr ? `${customLabel} · ${rangeStr}` : customLabel || rangeStr;
+      if (textOut) {
         const labelX =
           extObj.textAlign === "center"
             ? x + width / 2
             : extObj.textAlign === "end"
             ? x + width - 6
             : x + 6;
+        const labelY =
+          extObj.textVAlign === "middle"
+            ? y + height / 2
+            : extObj.textVAlign === "bottom"
+            ? y + height - 10
+            : y + 10;
         figures.push({
           type: "text",
           ignoreEvent: true,
           attrs: {
             x: labelX,
-            y: y + 6,
-            text: customLabel,
+            y: labelY,
+            text: textOut,
             align: extObj.textAlign === "center" ? "center" : extObj.textAlign === "end" ? "right" : "left",
+            baseline: "middle",
           },
           styles: {
             style: "fill",
-            color: "#ffffff",
-            size: 11,
+            color: getContrastTextColor(color),
+            size: extObj.fontSize ?? 11,
             backgroundColor: color,
-            paddingLeft: 4,
-            paddingRight: 4,
+            paddingLeft: 5,
+            paddingRight: 5,
             paddingTop: 2,
             paddingBottom: 2,
             borderRadius: 3,
@@ -4141,7 +4656,38 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       }
       return figures;
     },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (coordinates.length < 2 || !isYAxisBadgeEnabled(overlay)) return [];
+      const v0 = Number(overlay.points?.[0]?.value);
+      const v1 = Number(overlay.points?.[1]?.value);
+      if (!Number.isFinite(v0) || !Number.isFinite(v1)) return [];
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData ? (overlay.extendData as { symbol?: string }) : {};
+      const out: any[] = [];
+      const b0 = buildYAxisPriceBadge({ y: coordinates[0].y, price: v0, color, symbol: extObj.symbol, chart, bounding, yAxis });
+      const b1 = buildYAxisPriceBadge({ y: coordinates[1].y, price: v1, color, symbol: extObj.symbol, chart, bounding, yAxis });
+      if (b0) out.push(b0);
+      if (b1 && Math.abs(coordinates[1].y - coordinates[0].y) > 4) out.push(b1);
+      return out;
+    },
+    createXAxisFigures: ({ chart, coordinates, bounding, overlay }) => {
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData ? (overlay.extendData as { isSelected?: boolean; isHovered?: boolean }) : {};
+      const isDrawing = typeof overlay.currentStep === "number" && typeof overlay.totalStep === "number" && overlay.currentStep < overlay.totalStep;
+      if (coordinates.length < 2 || (!isDrawing && !extObj.isSelected && !extObj.isHovered)) return [];
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const out: any[] = [];
+      coordinates.slice(0, 2).forEach((c, idx) => {
+        const ts = Number(overlay.points?.[idx]?.timestamp ?? 0);
+        const b = buildXAxisDateBadge({ x: c.x, timestamp: ts, color, chart, bounding });
+        if (b) out.push(b);
+      });
+      return out;
+    },
   });
+
+  function lsToBorder(s?: string): "dashed" | "solid" {
+    return s === "dashed" ? "dashed" : "solid";
+  }
 
   kc.registerOverlay({
     name: "elliottWave",
@@ -4377,16 +4923,65 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "mxCrossLine",
     totalStep: 2,
     needDefaultPointFigure: true,
-    needDefaultXAxisFigure: true,
-    needDefaultYAxisFigure: true,
-    createPointFigures: ({ coordinates, bounding, overlay }) => {
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, coordinates, bounding, overlay }) => {
       if (coordinates.length < 1) return [];
       const p = coordinates[0];
-      const color = (overlay.styles as any)?.line?.color || "#94a3b8";
-      return [
-        { type: "line", attrs: { coordinates: [{ x: 0, y: p.y }, { x: bounding.width, y: p.y }] }, styles: { color, size: 1, style: "dashed" } },
-        { type: "line", attrs: { coordinates: [{ x: p.x, y: 0 }, { x: p.x, y: bounding.height }] }, styles: { color, size: 1, style: "dashed" } },
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string; dashedValue?: number[] } } | undefined)?.line;
+      const color = ls?.color || "#94a3b8";
+      const size = ls?.size || 1.2;
+      const style = ls?.style === "solid" ? "solid" : "dashed";
+      const dashedValue = ls?.dashedValue ?? [5, 4];
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
+        label?: string;
+        symbol?: string;
+        fontSize?: number;
+      };
+      const figs: any[] = [
+        { type: "line", attrs: { coordinates: [{ x: 0, y: p.y }, { x: bounding.width, y: p.y }] }, styles: { color, size, style, dashedValue } },
+        { type: "line", attrs: { coordinates: [{ x: p.x, y: 0 }, { x: p.x, y: bounding.height }] }, styles: { color, size, style, dashedValue } },
       ];
+      const label = (ext.label || (typeof overlay.extendData === "string" ? overlay.extendData : "")).trim();
+      if (label) {
+        const val = Number(overlay.points?.[0]?.value ?? 0);
+        const priceSuffix = Number.isFinite(val) ? ` (${formatDrawingPrice(val, ext.symbol, chart?.getSymbol?.()?.pricePrecision)})` : "";
+        figs.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: p.x + 8, y: p.y - 12, text: `${label}${priceSuffix}`, align: "left", baseline: "middle" },
+          styles: {
+            style: "fill",
+            color: getContrastTextColor(color),
+            size: ext.fontSize ?? 11,
+            weight: "bold",
+            backgroundColor: color,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        });
+      }
+      return figs;
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (!coordinates.length || !isYAxisBadgeEnabled(overlay)) return [];
+      const val = Number(overlay.points?.[0]?.value);
+      if (!Number.isFinite(val)) return [];
+      const color = (overlay.styles as any)?.line?.color || "#94a3b8";
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as { symbol?: string };
+      const badge = buildYAxisPriceBadge({ y: coordinates[0].y, price: val, color, symbol: ext.symbol, chart, bounding, yAxis });
+      return badge ? [badge] : [];
+    },
+    createXAxisFigures: ({ chart, coordinates, bounding, overlay }) => {
+      if (!coordinates.length) return [];
+      const ts = Number(overlay.points?.[0]?.timestamp);
+      if (!Number.isFinite(ts) || ts <= 0) return [];
+      const color = (overlay.styles as any)?.line?.color || "#94a3b8";
+      const badge = buildXAxisDateBadge({ x: coordinates[0].x, timestamp: ts, color, chart, bounding });
+      return badge ? [badge] : [];
     },
   });
 
@@ -4447,16 +5042,20 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     totalStep: 4,
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: false,
-    needDefaultYAxisFigure: true,
-    createPointFigures: ({ coordinates, bounding, overlay }) => {
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
       if (coordinates.length < 2) return [];
       if (coordinates.length < 3) return [{ type: "line", attrs: { coordinates }, styles: { color: "#f59e0b", size: 1.5, style: "dashed" } }];
       const [p0, p1, p2] = coordinates;
       const ext = (overlay.extendData ?? {}) as {
         fibLevels?: Array<{ level: number; color?: string; dashed?: boolean; side?: "left" | "right" }>;
+        fibReverse?: boolean;
+        fibLogScale?: boolean;
+        extendLeft?: boolean;
+        extendRight?: boolean;
+        symbol?: string;
       };
       const baseColor = (overlay.styles as any)?.line?.color || "#f59e0b";
-      const dy = p1.y - p0.y;
       const levels =
         Array.isArray(ext.fibLevels) && ext.fibLevels.length > 0
           ? ext.fibLevels
@@ -4466,35 +5065,111 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
               dashed: false,
               side: "left" as const,
             }));
+      const v0 = Number(overlay.points?.[0]?.value ?? 0);
+      const v1 = Number(overlay.points?.[1]?.value ?? 0);
+      const v2 = Number(overlay.points?.[2]?.value ?? 0);
+      const logScale = isChartLogScale(chart, yAxis, overlay);
+      const levelPrices = computeFibLevelPrices(
+        v0,
+        v1,
+        levels.map((l) => l.level),
+        { reverse: ext.fibReverse, logScale, isExtension: true, p2Value: v2 }
+      );
+      const minX = ext.extendLeft ? 0 : p2.x;
+      const maxX = bounding.width;
       const figs: any[] = [
         { type: "line", attrs: { coordinates: [p0, p1, p2] }, styles: { color: baseColor, size: 1, style: "dashed" } },
       ];
-      levels.forEach((lv) => {
-        const y = p2.y + dy * lv.level;
-        const c = lv.color || baseColor;
-        const textRight = lv.side === "right";
+      const yRows = levelPrices.map((lp, idx) => {
+        const y = yAxis && Number.isFinite(lp.price) ? yAxis.convertToPixel(lp.price) : p2.y + (p1.y - p0.y) * lp.ratio;
+        return { y, price: lp.price, cfg: levels[idx] };
+      });
+      // Shaded bands between consecutive levels
+      for (let i = 0; i < yRows.length - 1; i++) {
+        const a = yRows[i];
+        const b = yRows[i + 1];
+        const bandCol = b.cfg.color || baseColor;
+        figs.push({
+          type: "rect",
+          ignoreEvent: true,
+          attrs: { x: minX, y: Math.min(a.y, b.y), width: Math.max(4, maxX - minX), height: Math.max(1, Math.abs(b.y - a.y)) },
+          styles: { style: "fill", color: `${bandCol}${i % 2 === 0 ? "12" : "08"}` },
+        });
+      }
+      const precision = chart?.getSymbol?.()?.pricePrecision;
+      yRows.forEach(({ y, price, cfg }) => {
+        const c = cfg.color || baseColor;
+        const textRight = cfg.side === "right";
+        const priceTxt = formatDrawingPrice(price, ext.symbol, precision);
         figs.push({
           type: "line",
-          attrs: { coordinates: [{ x: p2.x, y }, { x: bounding.width, y }] },
+          attrs: { coordinates: [{ x: minX, y }, { x: maxX, y }] },
           styles: {
             color: c,
             size: 1,
-            style: lv.dashed ? "dashed" : "solid",
+            style: cfg.dashed ? "dashed" : "solid",
             dashedValue: [5, 3],
           },
         });
         figs.push({
           type: "text",
+          ignoreEvent: true,
           attrs: {
-            x: textRight ? Math.max(p2.x + 8, bounding.width - 12) : p2.x + 6,
+            x: textRight ? Math.max(minX + 8, maxX - 12) : minX + 6,
             y: y - 4,
-            text: lv.level.toFixed(3),
+            text: `${cfg.level.toFixed(3)} (${priceTxt})`,
             align: textRight ? "right" : "left",
           },
-          styles: { style: "fill", color: c, size: 10, backgroundColor: "transparent" },
+          styles: {
+            style: "fill",
+            color: c,
+            size: 10,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: "transparent",
+          },
         });
       });
       return figs;
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (coordinates.length < 3 || !isYAxisBadgeEnabled(overlay) || !yAxis) return [];
+      const ext = (overlay.extendData ?? {}) as {
+        fibLevels?: Array<{ level: number; color?: string }>;
+        fibReverse?: boolean;
+        symbol?: string;
+      };
+      const baseColor = (overlay.styles as any)?.line?.color || "#f59e0b";
+      const levels = Array.isArray(ext.fibLevels) && ext.fibLevels.length > 0
+        ? ext.fibLevels
+        : [0, 0.618, 1.0, 1.618].map((level) => ({ level, color: baseColor }));
+      const v0 = Number(overlay.points?.[0]?.value ?? 0);
+      const v1 = Number(overlay.points?.[1]?.value ?? 0);
+      const v2 = Number(overlay.points?.[2]?.value ?? 0);
+      const levelPrices = computeFibLevelPrices(v0, v1, levels.map((l) => l.level), {
+        reverse: ext.fibReverse,
+        logScale: isChartLogScale(chart, yAxis, overlay),
+        isExtension: true,
+        p2Value: v2,
+      });
+      const out: any[] = [];
+      let lastY = -999;
+      levelPrices.forEach((lp, idx) => {
+        const y = yAxis.convertToPixel(lp.price);
+        if (Math.abs(y - lastY) < 16) return;
+        lastY = y;
+        const b = buildYAxisPriceBadge({
+          y,
+          price: lp.price,
+          color: levels[idx]?.color || baseColor,
+          symbol: ext.symbol,
+          chart,
+          bounding,
+          yAxis,
+        });
+        if (b) out.push(b);
+      });
+      return out;
     },
   });
 
@@ -4503,12 +5178,17 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     totalStep: 3,
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: false,
-    needDefaultYAxisFigure: true,
-    createPointFigures: ({ coordinates, bounding, overlay }) => {
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
       if (coordinates.length < 2) return [];
       const [p0, p1] = coordinates;
       const ext = (overlay.extendData ?? {}) as {
         fibLevels?: Array<{ level: number; color?: string; dashed?: boolean; side?: "left" | "right" }>;
+        fibReverse?: boolean;
+        fibLogScale?: boolean;
+        extendLeft?: boolean;
+        extendRight?: boolean;
+        symbol?: string;
       };
       const baseColor = (overlay.styles as any)?.line?.color || "#7c3aed";
       const levels =
@@ -4520,38 +5200,106 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
               dashed: false,
               side: "left" as const,
             }));
-      const minX = Math.min(p0.x, p1.x);
-      const maxX = Math.max(minX + 40, Math.min(bounding.width, Math.max(p0.x, p1.x)));
-      const dy = p0.y - p1.y;
+      const minX = ext.extendLeft ? 0 : Math.min(p0.x, p1.x);
+      const maxX = ext.extendRight ? bounding.width : Math.max(minX + 64, Math.min(bounding.width, Math.max(p0.x, p1.x)));
+      const v0 = Number(overlay.points?.[0]?.value ?? 0);
+      const v1 = Number(overlay.points?.[1]?.value ?? 0);
+      const logScale = isChartLogScale(chart, yAxis, overlay);
+      const levelPrices = computeFibLevelPrices(
+        v0,
+        v1,
+        levels.map((l) => l.level),
+        { reverse: ext.fibReverse, logScale }
+      );
       const figs: any[] = [
         { type: "line", attrs: { coordinates: [p0, p1] }, styles: { color: baseColor, size: 1, style: "dashed" } },
       ];
-      levels.forEach((lv) => {
-        const y = p1.y + dy * lv.level;
-        const c = lv.color || baseColor;
-        const textRight = lv.side === "right";
+      const yRows = levelPrices.map((lp, idx) => {
+        const y = yAxis && Number.isFinite(lp.price) ? yAxis.convertToPixel(lp.price) : p1.y + (p0.y - p1.y) * lp.ratio;
+        return { y, price: lp.price, cfg: levels[idx] };
+      });
+      for (let i = 0; i < yRows.length - 1; i++) {
+        const a = yRows[i];
+        const b = yRows[i + 1];
+        const bandCol = b.cfg.color || baseColor;
+        figs.push({
+          type: "rect",
+          ignoreEvent: true,
+          attrs: { x: minX, y: Math.min(a.y, b.y), width: Math.max(4, maxX - minX), height: Math.max(1, Math.abs(b.y - a.y)) },
+          styles: { style: "fill", color: `${bandCol}${i % 2 === 0 ? "12" : "08"}` },
+        });
+      }
+      const precision = chart?.getSymbol?.()?.pricePrecision;
+      yRows.forEach(({ y, price, cfg }) => {
+        const c = cfg.color || baseColor;
+        const textRight = cfg.side === "right";
+        const priceTxt = formatDrawingPrice(price, ext.symbol, precision);
         figs.push({
           type: "line",
           attrs: { coordinates: [{ x: minX, y }, { x: maxX, y }] },
           styles: {
             color: c,
             size: 1,
-            style: lv.dashed ? "dashed" : "solid",
+            style: cfg.dashed ? "dashed" : "solid",
             dashedValue: [4, 4],
           },
         });
         figs.push({
           type: "text",
+          ignoreEvent: true,
           attrs: {
             x: textRight ? maxX - 6 : minX + 6,
             y: y - 4,
-            text: `${(lv.level * 100).toFixed(1)}%`,
+            text: `${cfg.level} (${priceTxt})`,
             align: textRight ? "right" : "left",
           },
-          styles: { style: "fill", color: c, size: 10, backgroundColor: "transparent" },
+          styles: {
+            style: "fill",
+            color: c,
+            size: 10,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: "transparent",
+          },
         });
       });
       return figs;
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (coordinates.length < 2 || !isYAxisBadgeEnabled(overlay) || !yAxis) return [];
+      const ext = (overlay.extendData ?? {}) as {
+        fibLevels?: Array<{ level: number; color?: string }>;
+        fibReverse?: boolean;
+        symbol?: string;
+      };
+      const baseColor = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const levels = Array.isArray(ext.fibLevels) && ext.fibLevels.length > 0
+        ? ext.fibLevels
+        : [0, 0.382, 0.5, 0.618, 0.786, 1.0].map((level) => ({ level, color: baseColor }));
+      const v0 = Number(overlay.points?.[0]?.value ?? 0);
+      const v1 = Number(overlay.points?.[1]?.value ?? 0);
+      const levelPrices = computeFibLevelPrices(v0, v1, levels.map((l) => l.level), {
+        reverse: ext.fibReverse,
+        logScale: isChartLogScale(chart, yAxis, overlay),
+      });
+      const out: any[] = [];
+      let lastY = -999;
+      levelPrices.forEach((lp, idx) => {
+        const y = yAxis.convertToPixel(lp.price);
+        if (Math.abs(y - lastY) < 16) return;
+        lastY = y;
+        const b = buildYAxisPriceBadge({
+          y,
+          price: lp.price,
+          color: levels[idx]?.color || baseColor,
+          symbol: ext.symbol,
+          chart,
+          bounding,
+          yAxis,
+        });
+        if (b) out.push(b);
+      });
+      return out;
     },
   });
 
@@ -4583,7 +5331,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "mxDateRange",
     totalStep: 3,
     needDefaultPointFigure: true,
-    needDefaultXAxisFigure: true,
+    needDefaultXAxisFigure: false,
     needDefaultYAxisFigure: false,
     createPointFigures: ({ chart, coordinates, bounding, overlay }) => {
       if (coordinates.length < 2) return [];
@@ -4597,8 +5345,19 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const label = bars > 0 ? `${bars} bars · ${dur} · Vol ${formatCompactVol(vol)}` : dur;
       return [
         { type: "rect", attrs: { x, y: 0, width: w, height: bounding.height }, styles: { style: "stroke_fill", color: `${color}18`, borderColor: color, borderSize: 1 } },
-        { type: "text", attrs: { x: x + w / 2, y: 24, text: label, align: "center" }, styles: { style: "fill", color: "#fff", size: 11, backgroundColor: color, paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2, borderRadius: 4 } },
+        { type: "text", attrs: { x: x + w / 2, y: 24, text: label, align: "center" }, styles: { style: "fill", color: getContrastTextColor(color), size: 11, backgroundColor: color, paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2, borderRadius: 4 } },
       ];
+    },
+    createXAxisFigures: ({ chart, coordinates, bounding, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const color = (overlay.styles as any)?.line?.color || "#3b82f6";
+      const out: any[] = [];
+      coordinates.slice(0, 2).forEach((c, idx) => {
+        const ts = Number(overlay.points?.[idx]?.timestamp ?? 0);
+        const b = buildXAxisDateBadge({ x: c.x, timestamp: ts, color, chart, bounding });
+        if (b) out.push(b);
+      });
+      return out;
     },
   });
 
@@ -4606,8 +5365,8 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "mxDatePriceRange",
     totalStep: 3,
     needDefaultPointFigure: true,
-    needDefaultXAxisFigure: true,
-    needDefaultYAxisFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
     createPointFigures: ({ chart, coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
       const [p1, p2] = coordinates;
@@ -4621,6 +5380,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const pct = v1 !== 0 ? (diff / Math.abs(v1)) * 100 : 0;
       const customColor = (overlay.styles as any)?.line?.color;
       const color = customColor && customColor !== "#7c3aed" ? customColor : diff >= 0 ? "#22c55e" : "#ef4444";
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData ? (overlay.extendData as { symbol?: string }) : {};
       const { bars, vol, dur } = summarizeRangeFromChart(
         chart,
         Number(overlay.points[0]?.timestamp ?? 0),
@@ -4628,13 +5388,41 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       );
       const midX = x + w / 2;
       const labelY = diff >= 0 ? y - 14 : y + h + 18;
-      const tag = `${diff >= 0 ? "+" : "-"}${formatAIPricePlain(Math.abs(diff))} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%) | ${bars}b · ${dur} · Vol ${formatCompactVol(vol)}`;
+      const tag = `${diff >= 0 ? "+" : "-"}${formatDrawingPrice(Math.abs(diff), extObj.symbol, chart?.getSymbol?.()?.pricePrecision)} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%) | ${bars}b · ${dur} · Vol ${formatCompactVol(vol)}`;
       return [
         { type: "rect", attrs: { x, y, width: w, height: h }, styles: { style: "stroke_fill", color: `${color}1f`, borderColor: color, borderSize: 1 } },
         { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size: 1.3, style: "dashed" } },
         ...buildArrowHeadFigures(p1, p2, "end", color, 1.3),
-        { type: "text", attrs: { x: midX, y: labelY, text: tag, align: "center" }, styles: { style: "fill", color: "#fff", size: 11, backgroundColor: color, paddingLeft: 6, paddingRight: 6, paddingTop: 3, paddingBottom: 3, borderRadius: 4 } },
+        { type: "text", attrs: { x: midX, y: labelY, text: tag, align: "center" }, styles: { style: "fill", color: getContrastTextColor(color), size: 11, backgroundColor: color, paddingLeft: 6, paddingRight: 6, paddingTop: 3, paddingBottom: 3, borderRadius: 4 } },
       ];
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (coordinates.length < 2 || !isYAxisBadgeEnabled(overlay)) return [];
+      const v1 = Number(overlay.points?.[0]?.value ?? 0);
+      const v2 = Number(overlay.points?.[1]?.value ?? 0);
+      const customColor = (overlay.styles as any)?.line?.color;
+      const color = customColor && customColor !== "#7c3aed" ? customColor : v2 >= v1 ? "#22c55e" : "#ef4444";
+      const extObj = typeof overlay.extendData === "object" && overlay.extendData ? (overlay.extendData as { symbol?: string }) : {};
+      const out: any[] = [];
+      const b1 = buildYAxisPriceBadge({ y: coordinates[0].y, price: v1, color, symbol: extObj.symbol, chart, bounding, yAxis });
+      const b2 = buildYAxisPriceBadge({ y: coordinates[1].y, price: v2, color, symbol: extObj.symbol, chart, bounding, yAxis });
+      if (b1) out.push(b1);
+      if (b2) out.push(b2);
+      return out;
+    },
+    createXAxisFigures: ({ chart, coordinates, bounding, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const v1 = Number(overlay.points?.[0]?.value ?? 0);
+      const v2 = Number(overlay.points?.[1]?.value ?? 0);
+      const customColor = (overlay.styles as any)?.line?.color;
+      const color = customColor && customColor !== "#7c3aed" ? customColor : v2 >= v1 ? "#22c55e" : "#ef4444";
+      const out: any[] = [];
+      coordinates.slice(0, 2).forEach((c, idx) => {
+        const ts = Number(overlay.points?.[idx]?.timestamp ?? 0);
+        const b = buildXAxisDateBadge({ x: c.x, timestamp: ts, color, chart, bounding });
+        if (b) out.push(b);
+      });
+      return out;
     },
   });
 
@@ -4794,37 +5582,168 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "mxInfoLine",
     totalStep: 3,
     needDefaultPointFigure: true,
-    needDefaultXAxisFigure: false,
-    needDefaultYAxisFigure: false,
-    createPointFigures: ({ coordinates, overlay }) => {
+    needDefaultXAxisFigure: true,
+    needDefaultYAxisFigure: true,
+    createPointFigures: ({ chart, coordinates, overlay }) => {
       if (coordinates.length < 2) return [];
       const [p1, p2] = coordinates;
-      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string } } | undefined)?.line;
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string; dashedValue?: number[] } } | undefined)?.line;
       const color = ls?.color || "#3b82f6";
       const size = ls?.size || 1.5;
       const style = ls?.style === "dashed" ? "dashed" : "solid";
+      const dashedValue = ls?.dashedValue ?? [6, 4];
       const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
         arrowHead?: "none" | "end" | "both";
+        showStats?: boolean;
+        symbol?: string;
+        isSelected?: boolean;
+        isHovered?: boolean;
       };
-      const v1 = overlay.points[0]?.value ?? 0;
-      const v2 = overlay.points[1]?.value ?? 0;
-      const diff = v2 - v1;
-      const pct = v1 !== 0 ? (diff / Math.abs(v1)) * 100 : 0;
-      const angle = ((Math.atan2(-(p2.y - p1.y), p2.x - p1.x) * 180) / Math.PI).toFixed(1);
-      const midX = (p1.x + p2.x) / 2;
-      const midY = (p1.y + p2.y) / 2;
-      const tag = `${diff >= 0 ? "+" : "-"}${formatAIPricePlain(Math.abs(diff))} (${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%) · ${angle}°`;
-      return [
-        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size, style } },
+      const figs: any[] = [
+        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size, style, dashedValue } },
         ...buildArrowHeadFigures(p1, p2, ext.arrowHead, color, size),
-        {
+        buildLineMidHandle(p1, p2, color, Boolean(ext.isSelected || ext.isHovered)),
+      ];
+      if (ext.showStats !== false) {
+        const stats = computeTrendlineStats({
+          p1Px: p1,
+          p2Px: p2,
+          v1: Number(overlay.points?.[0]?.value ?? 0),
+          v2: Number(overlay.points?.[1]?.value ?? 0),
+          ts1: Number(overlay.points?.[0]?.timestamp ?? 0),
+          ts2: Number(overlay.points?.[1]?.timestamp ?? 0),
+          dataIndex1: overlay.points?.[0]?.dataIndex,
+          dataIndex2: overlay.points?.[1]?.dataIndex,
+          chart,
+          symbol: ext.symbol,
+        });
+        const fullText = `${stats.startPriceText} → ${stats.endPriceText} · ${stats.badgeText}`;
+        figs.push({
           type: "text",
           ignoreEvent: true,
-          attrs: { x: midX, y: midY - 10, text: tag, align: "center" },
+          attrs: { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 - 14, text: fullText, align: "center" },
           styles: {
             style: "fill",
-            color: "#ffffff",
+            color: getContrastTextColor(color),
             size: 10,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
+            backgroundColor: color,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        });
+      }
+      return figs;
+    },
+    createYAxisFigures: buildLiveLineAxisYFigures,
+    createXAxisFigures: buildLiveLineAxisXFigures,
+  });
+
+  kc.registerOverlay({
+    name: "mxParallelChannel",
+    totalStep: 4,
+    needDefaultPointFigure: true,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, coordinates, bounding, overlay }) => {
+      if (coordinates.length < 2) return [];
+      const ls = (overlay.styles as { line?: { color?: string; size?: number; style?: string; dashedValue?: number[] }; polygon?: { color?: string } } | undefined)?.line;
+      const polyStyle = (overlay.styles as { polygon?: { color?: string } } | undefined)?.polygon;
+      const color = ls?.color || "#7c3aed";
+      const size = ls?.size || 1.5;
+      const style = ls?.style === "dashed" ? "dashed" : "solid";
+      const dashedValue = ls?.dashedValue ?? [6, 4];
+      if (coordinates.length === 2) {
+        return [{ type: "line", attrs: { coordinates }, styles: { color, size, style, dashedValue } }];
+      }
+      const [p0, p1, p2] = coordinates;
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
+        showMidline?: boolean;
+        showStats?: boolean;
+        extendLeft?: boolean;
+        extendRight?: boolean;
+        symbol?: string;
+        isSelected?: boolean;
+        isHovered?: boolean;
+      };
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const slope = Math.abs(dx) > 1e-6 ? dy / dx : 0;
+      const offsetY = p2.y - (p0.y + slope * (p2.x - p0.x));
+      let sx0 = p0.x;
+      let sy0 = p0.y;
+      let sx1 = p1.x;
+      let sy1 = p1.y;
+      if (ext.extendLeft && Math.abs(dx) > 1e-6) {
+        const leftX = p0.x <= p1.x ? 0 : bounding.width;
+        if (p0.x <= p1.x) {
+          sy0 = p0.y + slope * (leftX - p0.x);
+          sx0 = leftX;
+        } else {
+          sy1 = p1.y + slope * (leftX - p1.x);
+          sx1 = leftX;
+        }
+      }
+      if (ext.extendRight && Math.abs(dx) > 1e-6) {
+        const rightX = p0.x <= p1.x ? bounding.width : 0;
+        if (p0.x <= p1.x) {
+          sy1 = p1.y + slope * (rightX - p1.x);
+          sx1 = rightX;
+        } else {
+          sy0 = p0.y + slope * (rightX - p0.x);
+          sx0 = rightX;
+        }
+      }
+      const topA = { x: sx0, y: sy0 };
+      const topB = { x: sx1, y: sy1 };
+      const botA = { x: sx0, y: sy0 + offsetY };
+      const botB = { x: sx1, y: sy1 + offsetY };
+      const midA = { x: sx0, y: sy0 + offsetY / 2 };
+      const midB = { x: sx1, y: sy1 + offsetY / 2 };
+      const figs: any[] = [
+        {
+          type: "polygon",
+          attrs: { coordinates: [topA, topB, botB, botA] },
+          styles: { style: "fill", color: polyStyle?.color || `${color}1f` },
+        },
+        { type: "line", attrs: { coordinates: [topA, topB] }, styles: { color, size, style, dashedValue } },
+        { type: "line", attrs: { coordinates: [botA, botB] }, styles: { color, size, style, dashedValue } },
+      ];
+      if (ext.showMidline !== false) {
+        figs.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [midA, midB] },
+          styles: { color, size: 1, style: "dashed", dashedValue: [5, 4] },
+        });
+      }
+      figs.push(buildLineMidHandle(p0, p1, color, Boolean(ext.isSelected || ext.isHovered)));
+      if ((ext.showStats || ext.isSelected || ext.isHovered) && overlay.points?.length >= 3) {
+        const v0 = Number(overlay.points[0]?.value ?? 0);
+        const v1 = Number(overlay.points[1]?.value ?? 0);
+        const v2 = Number(overlay.points[2]?.value ?? 0);
+        const t0 = Number(overlay.points[0]?.timestamp ?? 0);
+        const t1 = Number(overlay.points[1]?.timestamp ?? 0);
+        const t2 = Number(overlay.points[2]?.timestamp ?? 0);
+        const valSlope = t1 !== t0 ? (v1 - v0) / (t1 - t0) : 0;
+        const projAtT2 = v0 + valSlope * (t2 - t0);
+        const widthDiff = Math.abs(v2 - projAtT2);
+        const widthPct = projAtT2 !== 0 ? (widthDiff / Math.abs(projAtT2)) * 100 : 0;
+        const badgeTxt = `Width ${formatDrawingPrice(widthDiff, ext.symbol, chart?.getSymbol?.()?.pricePrecision)} (${widthPct.toFixed(2)}%)`;
+        figs.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: (midA.x + midB.x) / 2, y: (midA.y + midB.y) / 2 - 12, text: badgeTxt, align: "center" },
+          styles: {
+            style: "fill",
+            color: getContrastTextColor(color),
+            size: 10,
+            weight: "bold",
+            family: '"JetBrains Mono", ui-monospace, monospace',
             backgroundColor: color,
             paddingLeft: 5,
             paddingRight: 5,
@@ -4832,8 +5751,36 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             paddingBottom: 2,
             borderRadius: 3,
           },
-        },
-      ];
+        });
+      }
+      return figs;
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (coordinates.length < 3 || !isYAxisBadgeEnabled(overlay) || !yAxis) return [];
+      const [p0, p1, p2] = coordinates;
+      const dx = p1.x - p0.x;
+      const slope = Math.abs(dx) > 1e-6 ? (p1.y - p0.y) / dx : 0;
+      const offsetY = p2.y - (p0.y + slope * (p2.x - p0.x));
+      const v0 = Number(overlay.points?.[0]?.value ?? 0);
+      const v1 = Number(overlay.points?.[1]?.value ?? 0);
+      const v2 = Number(overlay.points?.[2]?.value ?? 0);
+      const t0 = Number(overlay.points?.[0]?.timestamp ?? 0);
+      const t1 = Number(overlay.points?.[1]?.timestamp ?? 0);
+      const t2 = Number(overlay.points?.[2]?.timestamp ?? 0);
+      const valSlope = t1 !== t0 ? (v1 - v0) / (t1 - t0) : 0;
+      const valOffset = v2 - (v0 + valSlope * (t2 - t0));
+      const endYTop = p1.y;
+      const endYBot = p1.y + offsetY;
+      const endValTop = v1;
+      const endValBot = v1 + valOffset;
+      const color = (overlay.styles as any)?.line?.color || "#7c3aed";
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as { symbol?: string };
+      const out: any[] = [];
+      const b1 = buildYAxisPriceBadge({ y: endYTop, price: endValTop, color, symbol: ext.symbol, chart, bounding, yAxis });
+      const b2 = buildYAxisPriceBadge({ y: endYBot, price: endValBot, color, symbol: ext.symbol, chart, bounding, yAxis });
+      if (b1) out.push(b1);
+      if (b2 && Math.abs(endYBot - endYTop) > 8) out.push(b2);
+      return out;
     },
   });
 
@@ -4843,19 +5790,29 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     needDefaultPointFigure: true,
     needDefaultXAxisFigure: false,
     needDefaultYAxisFigure: false,
-    createPointFigures: ({ coordinates, overlay }) => {
+    createPointFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
       if (coordinates.length < 2) return [];
       const [p1, p2] = coordinates;
-      const color = (overlay.styles as any)?.line?.color || "#06b6d4";
+      const ls = (overlay.styles as { line?: { color?: string; size?: number } } | undefined)?.line;
+      const color = ls?.color || "#06b6d4";
       const pts = overlay.points ?? [];
-      const extBars: Array<{ time: number; close: number }> =
-        (overlay.extendData && typeof overlay.extendData === "object" && Array.isArray((overlay.extendData as any).bars))
-          ? (overlay.extendData as any).bars
-          : [];
+      const ext = (overlay.extendData && typeof overlay.extendData === "object" ? overlay.extendData : {}) as {
+        bars?: Array<{ time: number; close: number }>;
+        showMidline?: boolean;
+        showStats?: boolean;
+        extendLeft?: boolean;
+        extendRight?: boolean;
+        symbol?: string;
+        isSelected?: boolean;
+        isHovered?: boolean;
+      };
+      const extBars = Array.isArray(ext.bars) ? ext.bars : [];
 
       let midStartY = p1.y;
       let midEndY = p2.y;
       let bandPx = Math.max(16, Math.abs(p2.y - p1.y) * 0.35);
+      let widthVal = 0;
+      let midEndPrice = Number(pts[1]?.value ?? 0);
 
       if (extBars.length >= 3 && pts.length >= 2) {
         const tA = Number(pts[0].timestamp ?? 0);
@@ -4893,32 +5850,82 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             const isLeftFirst = p1.x <= p2.x;
             const startPrice = isLeftFirst ? leftPrice : rightPrice;
             const endPrice = isLeftFirst ? rightPrice : leftPrice;
-            const pxPerUnit = (p2.y - p1.y) / (v1 - v0);
-            const toY = (price: number) => p1.y + (price - v0) * pxPerUnit;
+            midEndPrice = endPrice;
+            widthVal = 4 * sigma;
+            const toY = (price: number) =>
+              yAxis ? yAxis.convertToPixel(price) : p1.y + ((price - v0) * (p2.y - p1.y)) / (v1 - v0);
             midStartY = toY(startPrice);
             midEndY = toY(endPrice);
-            bandPx = Math.max(6, Math.abs(2.0 * sigma * pxPerUnit));
+            bandPx = Math.max(6, Math.abs(toY(endPrice + 2 * sigma) - midEndY));
           }
         }
       }
 
-      return [
+      const dx = p2.x - p1.x;
+      const midSlope = Math.abs(dx) > 1e-6 ? (midEndY - midStartY) / dx : 0;
+      let sx1 = p1.x;
+      let sy1 = midStartY;
+      let sx2 = p2.x;
+      let sy2 = midEndY;
+      if (ext.extendLeft && Math.abs(dx) > 1e-6) {
+        const lx = p1.x <= p2.x ? 0 : bounding.width;
+        if (p1.x <= p2.x) { sy1 = midStartY + midSlope * (lx - p1.x); sx1 = lx; }
+        else { sy2 = midEndY + midSlope * (lx - p2.x); sx2 = lx; }
+      }
+      if (ext.extendRight && Math.abs(dx) > 1e-6) {
+        const rx = p1.x <= p2.x ? bounding.width : 0;
+        if (p1.x <= p2.x) { sy2 = midEndY + midSlope * (rx - p2.x); sx2 = rx; }
+        else { sy1 = midStartY + midSlope * (rx - p1.x); sx1 = rx; }
+      }
+
+      const figs: any[] = [
         {
           type: "polygon",
           attrs: {
             coordinates: [
-              { x: p1.x, y: midStartY - bandPx },
-              { x: p2.x, y: midEndY - bandPx },
-              { x: p2.x, y: midEndY + bandPx },
-              { x: p1.x, y: midStartY + bandPx },
+              { x: sx1, y: sy1 - bandPx },
+              { x: sx2, y: sy2 - bandPx },
+              { x: sx2, y: sy2 + bandPx },
+              { x: sx1, y: sy1 + bandPx },
             ],
           },
           styles: { style: "fill", color: `${color}1f` },
         },
-        { type: "line", attrs: { coordinates: [{ x: p1.x, y: midStartY - bandPx }, { x: p2.x, y: midEndY - bandPx }] }, styles: { color, size: 1 } },
-        { type: "line", attrs: { coordinates: [{ x: p1.x, y: midStartY }, { x: p2.x, y: midEndY }] }, styles: { color, size: 1.5, style: "dashed" } },
-        { type: "line", attrs: { coordinates: [{ x: p1.x, y: midStartY + bandPx }, { x: p2.x, y: midEndY + bandPx }] }, styles: { color, size: 1 } },
+        { type: "line", attrs: { coordinates: [{ x: sx1, y: sy1 - bandPx }, { x: sx2, y: sy2 - bandPx }] }, styles: { color, size: 1 } },
+        { type: "line", attrs: { coordinates: [{ x: sx1, y: sy1 + bandPx }, { x: sx2, y: sy2 + bandPx }] }, styles: { color, size: 1 } },
       ];
+      if (ext.showMidline !== false) {
+        figs.push({
+          type: "line",
+          attrs: { coordinates: [{ x: sx1, y: sy1 }, { x: sx2, y: sy2 }] },
+          styles: { color, size: 1.5, style: "dashed" },
+        });
+      }
+      figs.push(buildLineMidHandle(p1, p2, color, Boolean(ext.isSelected || ext.isHovered)));
+      if ((ext.showStats || ext.isSelected || ext.isHovered) && widthVal > 0 && midEndPrice > 0) {
+        const pct = (widthVal / midEndPrice) * 100;
+        figs.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: (p1.x + p2.x) / 2, y: (midStartY + midEndY) / 2 - 12, text: `±2σ ${formatDrawingPrice(widthVal, ext.symbol, chart?.getSymbol?.()?.pricePrecision)} (${pct.toFixed(2)}%)`, align: "center" },
+          styles: { style: "fill", color: getContrastTextColor(color), size: 10, weight: "bold", backgroundColor: color, paddingLeft: 5, paddingRight: 5, paddingTop: 2, paddingBottom: 2, borderRadius: 3 },
+        });
+      }
+      return figs;
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (coordinates.length < 2 || !isYAxisBadgeEnabled(overlay)) return [];
+      const [p1, p2] = coordinates;
+      const v0 = Number(overlay.points?.[0]?.value ?? 0);
+      const v1 = Number(overlay.points?.[1]?.value ?? 0);
+      const color = (overlay.styles as any)?.line?.color || "#06b6d4";
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as { symbol?: string };
+      const out: any[] = [];
+      const b1 = buildYAxisPriceBadge({ y: p1.y, price: v0, color, symbol: ext.symbol, chart, bounding, yAxis });
+      const b2 = buildYAxisPriceBadge({ y: p2.y, price: v1, color, symbol: ext.symbol, chart, bounding, yAxis });
+      if (b1) out.push(b1);
+      if (b2 && Math.abs(p2.y - p1.y) > 8) out.push(b2);
+      return out;
     },
   });
 
@@ -4937,7 +5944,12 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const [p0, p1, p2] = coordinates;
       const dx = p1.x - p0.x;
       const p3 = coordinates[3] ?? { x: p2.x + dx, y: p2.y + (p1.y - p0.y) * 0.6 };
-      return [
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as {
+        showMidline?: boolean;
+        isSelected?: boolean;
+        isHovered?: boolean;
+      };
+      const figs: any[] = [
         {
           type: "polygon",
           attrs: { coordinates: [p0, p1, p3, p2] },
@@ -4946,6 +5958,39 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         { type: "line", attrs: { coordinates: [p0, p1] }, styles: { color, size: 1.5 } },
         { type: "line", attrs: { coordinates: [p2, p3] }, styles: { color, size: 1.5 } },
       ];
+      if (ext.showMidline) {
+        figs.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: {
+            coordinates: [
+              { x: (p0.x + p2.x) / 2, y: (p0.y + p2.y) / 2 },
+              { x: (p1.x + p3.x) / 2, y: (p1.y + p3.y) / 2 },
+            ],
+          },
+          styles: { color, size: 1, style: "dashed", dashedValue: [5, 4] },
+        });
+      }
+      figs.push(buildLineMidHandle(p0, p1, color, Boolean(ext.isSelected || ext.isHovered)));
+      return figs;
+    },
+    createYAxisFigures: ({ chart, coordinates, bounding, overlay, yAxis }) => {
+      if (coordinates.length < 3 || !isYAxisBadgeEnabled(overlay)) return [];
+      const v1 = Number(overlay.points?.[1]?.value);
+      const v3 = Number(overlay.points?.[3]?.value ?? overlay.points?.[2]?.value);
+      const color = (overlay.styles as any)?.line?.color || "#a855f7";
+      const ext = (typeof overlay.extendData === "object" && overlay.extendData ? overlay.extendData : {}) as { symbol?: string };
+      const out: any[] = [];
+      if (Number.isFinite(v1)) {
+        const b1 = buildYAxisPriceBadge({ y: coordinates[1].y, price: v1, color, symbol: ext.symbol, chart, bounding, yAxis });
+        if (b1) out.push(b1);
+      }
+      const pEnd = coordinates[3] ?? coordinates[2];
+      if (pEnd && Number.isFinite(v3)) {
+        const b2 = buildYAxisPriceBadge({ y: pEnd.y, price: v3, color, symbol: ext.symbol, chart, bounding, yAxis });
+        if (b2 && Math.abs(pEnd.y - coordinates[1].y) > 8) out.push(b2);
+      }
+      return out;
     },
   });
 

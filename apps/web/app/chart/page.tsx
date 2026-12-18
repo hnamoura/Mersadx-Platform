@@ -17,6 +17,7 @@ import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar, ScaleC
 import { SnapshotModal } from "@/components/chart/SnapshotModal";
 import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
 import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
+import { DrawingPropertiesModal } from "@/components/chart/DrawingPropertiesModal";
 import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
 import { PaperTradingPanel } from "@/components/chart/PaperTradingPanel";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
@@ -1401,6 +1402,7 @@ export default function ChartPage() {
               <DrawingPropertiesBar inline />
             </div>
           </div>
+          <DrawingPropertiesModal />
           {justTypeTf && (
             <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent bg-surface/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg flex items-center gap-2">
               <span className="text-muted">{tx("الإطار الزمني:", "Timeframe:")}</span>

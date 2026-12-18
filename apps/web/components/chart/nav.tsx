@@ -790,6 +790,8 @@ export const ChartSettingsGear: React.FC = () => {
     setWatermarkOpacity,
     countdownVisible,
     setCountdownVisible,
+    showDrawingPriceOnYAxis,
+    setShowDrawingPriceOnYAxis,
     prevCloseVisible,
     setPrevCloseVisible,
     extendedHoursVisible,
@@ -1049,6 +1051,16 @@ export const ChartSettingsGear: React.FC = () => {
             <span>{tx("شريط القيم", "OHLC Legend")}</span>
             <span className={legendVisible ? "text-accent font-mono" : "text-muted font-mono"}>
               {legendVisible ? tx("ظاهر", "On") : tx("مخفي", "Off")}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowDrawingPriceOnYAxis(!showDrawingPriceOnYAxis)}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded hover:bg-surface-2 text-text"
+          >
+            <span>{tx("أسعار الرسومات على المحور Y", "Show Drawing Prices on Y-Axis")}</span>
+            <span className={showDrawingPriceOnYAxis ? "text-accent font-mono" : "text-muted font-mono"}>
+              {showDrawingPriceOnYAxis ? tx("مفعّل", "On") : tx("مخفي", "Off")}
             </span>
           </button>
           <div className="flex items-center justify-between px-2 py-1 text-text gap-1">
