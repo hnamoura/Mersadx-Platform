@@ -139,6 +139,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const [consoleLogs, setConsoleLogs] = React.useState<string[]>([]);
   const [consoleFilter, setConsoleFilter] = React.useState<"all" | "log" | "alert" | "error">("all");
   const [consoleViewMode, setConsoleViewMode] = React.useState<"logs" | "vars">("logs");
+  const [inputsPanelOpen, setInputsPanelOpen] = React.useState<boolean | null>(null);
   const [candles, setCandles] = React.useState<Candle[]>([]);
   const [inputOverrides, setInputOverrides] = React.useState<Record<string, number | string | boolean>>({});
   const [descOpen, setDescOpen] = React.useState(false);
@@ -1413,7 +1414,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
             )}
 
             <div
-              className="relative flex-1 overflow-auto bg-surface"
+              className="relative flex-1 min-h-[180px] overflow-auto bg-surface"
               onKeyDown={(e) => {
                 if (e.ctrlKey && e.key === "Enter") {
                   e.preventDefault();
@@ -1463,27 +1464,51 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
               <div ref={editorContainerRef} className="h-full w-full text-sm" dir="ltr" />
             </div>
 
-            {parsedInputDefs.length > 0 && (
-              <div className="px-3 py-2 border-t border-border bg-surface-2/80 flex flex-wrap items-center gap-3 text-xs">
-                <span className="text-xs font-semibold text-muted">
-                  {tx("المدخلات:", "Inputs:")}
-                </span>
-                <ScriptInputsForm
-                  defs={parsedInputDefs}
-                  values={resolvedInputs}
-                  onChange={(patch) => setInputOverrides((prev) => ({ ...prev, ...patch }))}
-                  onPickSinglePoint={(pointKey) => {
-                    add({
-                      title: tx("أضف للشارت أولاً لاختيار النقطة", "Add to chart first to pick anchor points"),
-                      description: pointKey,
-                      type: "info",
-                      duration: 2500,
-                    });
-                  }}
-                  compact
-                />
-              </div>
-            )}
+            {parsedInputDefs.length > 0 && (() => {
+              const showInputs = inputsPanelOpen ?? parsedInputDefs.length <= 6;
+              return (
+                <div
+                  data-testid="script-inputs-panel"
+                  className="shrink-0 border-t border-border bg-surface-2/80 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setInputsPanelOpen(!showInputs)}
+                    className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-xs font-semibold text-muted hover:text-text transition-colors"
+                    aria-expanded={showInputs}
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <span>{tx("المدخلات", "Inputs")}</span>
+                      <span className="px-1.5 py-0.2 rounded bg-surface border border-border font-mono text-[10px] text-text">
+                        {parsedInputDefs.length}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-1 text-[11px] font-normal">
+                      <span>{showInputs ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}</span>
+                      {showInputs ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+                    </span>
+                  </button>
+                  {showInputs && (
+                    <div className="px-3 pb-2.5 pt-1 max-h-40 overflow-y-auto border-t border-border/50">
+                      <ScriptInputsForm
+                        defs={parsedInputDefs}
+                        values={resolvedInputs}
+                        onChange={(patch) => setInputOverrides((prev) => ({ ...prev, ...patch }))}
+                        onPickSinglePoint={(pointKey) => {
+                          add({
+                            title: tx("أضف للشارت أولاً لاختيار النقطة", "Add to chart first to pick anchor points"),
+                            description: pointKey,
+                            type: "info",
+                            duration: 2500,
+                          });
+                        }}
+                        compact
+                      />
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {error && (
               <div className="p-3 bg-down/10 border-t border-down/30">

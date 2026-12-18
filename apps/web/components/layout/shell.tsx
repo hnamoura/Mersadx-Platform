@@ -2170,7 +2170,13 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const importInputRef = React.useRef<HTMLInputElement>(null);
   const [newsArticles, setNewsArticles] = React.useState<MarketNewsArticle[]>([]);
   const [newsLoading, setNewsLoading] = React.useState(false);
-  const [newsLang, setNewsLang] = React.useState<"en" | "ar">("en");
+  const [newsLang, setNewsLang] = React.useState<"en" | "ar">(() => (locale === "ar" ? "ar" : "en"));
+  const [newsLangTouched, setNewsLangTouched] = React.useState(false);
+  React.useEffect(() => {
+    if (!newsLangTouched) {
+      setNewsLang(locale === "ar" ? "ar" : "en");
+    }
+  }, [locale, newsLangTouched]);
   const [newsTransNote, setNewsTransNote] = React.useState<string | null>(null);
   const [pfSymbol, setPfSymbol] = React.useState("");
   const [pfQty, setPfQty] = React.useState("");
@@ -2298,8 +2304,15 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
       .then((res) => {
         if (!active) return;
         setNewsArticles(res.articles);
-        if (newsLang === "ar" && res.translationUnavailable) {
-          setNewsTransNote(res.translationUnavailable);
+        if (newsLang === "ar") {
+          const hasUntranslated = res.articles.some(
+            (a) => !a.titleAr && !/[\u0600-\u06FF]/.test(a.title || "")
+          );
+          if (res.translationUnavailable) {
+            setNewsTransNote(res.translationUnavailable);
+          } else if (res.articles.length > 0 && !res.translated && hasUntranslated) {
+            setNewsTransNote("unavailable");
+          }
         }
       })
       .catch(() => {
@@ -4151,7 +4164,10 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                 type="button"
                 data-testid="news-lang-toggle"
                 aria-pressed={newsLang === "ar"}
-                onClick={() => setNewsLang((l) => (l === "ar" ? "en" : "ar"))}
+                onClick={() => {
+                  setNewsLangTouched(true);
+                  setNewsLang((l) => (l === "ar" ? "en" : "ar"));
+                }}
                 disabled={newsLoading}
                 className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors disabled:opacity-50 ${
                   newsLang === "ar"

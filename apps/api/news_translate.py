@@ -118,4 +118,8 @@ async def translate_articles_ar(
             art["summaryAr"] = s_ar
         _cache_put(str(art.get("title") or "") + "\n" + str(art.get("summary") or ""), {"title": t_ar, "summary": s_ar})
 
-    return {"articles": out, "translated": any("titleAr" in a for a in out)}
+    translated = any("titleAr" in a for a in out)
+    result: Dict[str, Any] = {"articles": out, "translated": translated}
+    if not translated and batch:
+        result["reason"] = "parse_failed"
+    return result

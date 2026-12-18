@@ -125,6 +125,7 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
           />
           <input
             type="text"
+            dir="ltr"
             value={String(curVal)}
             onChange={(e) => onChange({ [inp.key]: e.target.value })}
             className={`${compact ? "w-20 py-0.5 px-1.5 text-xs" : "flex-1 py-1 px-2 text-xs"} font-mono rounded border border-border bg-surface text-text outline-none focus:border-accent`}
@@ -138,6 +139,7 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
       return (
         <input
           type="datetime-local"
+          dir="ltr"
           value={isoVal}
           onChange={(e) => {
             const raw = e.target.value;
@@ -196,6 +198,7 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
       return (
         <input
           type="text"
+          dir="ltr"
           value={String(curVal)}
           onChange={(e) => onChange({ [inp.key]: e.target.value.toUpperCase() })}
           placeholder="BTCUSDT"
@@ -208,6 +211,7 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
       return (
         <input
           type="number"
+          dir="ltr"
           min={inp.min}
           max={inp.max}
           step="any"
@@ -243,12 +247,15 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
           return (
             <React.Fragment key={inp.key}>
               {showGroup && (
-                <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent text-xs font-semibold">
+                <span
+                  dir="auto"
+                  className="px-1.5 py-0.5 rounded bg-accent/15 text-accent text-xs font-semibold"
+                >
                   {inp.group}
                 </span>
               )}
               <div className="flex items-center gap-1.5 text-text">
-                <span className="text-muted text-xs">{inp.label}</span>
+                <span dir="auto" className="text-muted text-xs">{inp.label}</span>
                 {renderControl(inp)}
               </div>
             </React.Fragment>

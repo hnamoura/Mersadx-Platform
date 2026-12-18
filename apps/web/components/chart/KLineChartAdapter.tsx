@@ -5061,10 +5061,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         dir="ltr"
       />
 
-      {/* Floating One-Click Market Buy / Sell Buttons */}
+      {/* Floating One-Click Market Buy / Sell Buttons (top-right clear of VOL/indicator legend and Y-axis) */}
       {isPrimary && quickTradeVisible && liveLastPrice !== null && liveLastPrice > 0 && (
         <div
-          className="pointer-events-auto absolute top-2 start-2 z-20 hidden sm:flex items-center rounded-full liquid-pill overflow-hidden text-xs font-mono shadow-md"
+          data-testid="quick-trade-pill"
+          className="pointer-events-auto absolute top-2 z-20 hidden sm:flex items-center rounded-full liquid-pill overflow-hidden text-xs font-mono shadow-md"
+          style={{
+            right: priceAxisPosition === "right" ? canvasPalette.yAxisWidth + 8 : 8,
+          }}
           dir="ltr"
         >
           <button
@@ -5262,9 +5266,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             type="button"
             data-testid="mobile-legend-pill"
             onClick={() => setMobileLegendOpen(true)}
-            className={`md:hidden pointer-events-auto absolute z-20 flex items-center gap-1.5 max-w-[calc(100%-5rem)] px-2.5 py-1 rounded-full border border-border/80 bg-surface/90 backdrop-blur text-[11px] font-mono text-text shadow-sm ${
-              isPrimary && quickTradeVisible ? "top-14 start-2" : "top-2 start-2"
-            }`}
+            className="md:hidden pointer-events-auto absolute top-7 start-2 z-20 flex items-center gap-1.5 max-w-[calc(100%-5rem)] px-2.5 py-1 rounded-full border border-border/80 bg-surface/90 backdrop-blur text-[11px] font-mono text-text shadow-sm"
             aria-label={tx("عرض دليل المؤشرات", "Open indicators legend")}
           >
             <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
@@ -5611,9 +5613,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
         <div
           data-testid="chart-legend-rows"
-          className={`pointer-events-auto absolute z-20 hidden md:flex flex-col gap-1 max-w-xs ${
-            isPrimary && quickTradeVisible ? "top-14 start-2" : "top-2 start-2"
-          }`}
+          className="pointer-events-auto absolute top-7 start-2 z-20 hidden md:flex flex-col gap-1 max-w-xs"
         >
           <div className="flex items-center gap-1">
             <button
@@ -5653,7 +5653,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     {inst.color && (
                       <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: inst.color }} />
                     )}
-                    <span className="font-mono truncate max-w-[130px]">{def?.abbr ?? label}</span>
+                    <span className={`font-mono truncate max-w-[130px] ${inst.visible ? "" : "line-through"}`}>{def?.abbr ?? label}</span>
                     <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ms-1">
                       <button
                         type="button"
@@ -5719,7 +5719,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                         : "border-border/40 bg-surface/50 text-muted opacity-60"
                     }`}
                   >
-                    <span className="font-mono truncate max-w-[130px] text-accent">{scr.title}</span>
+                    <span className={`font-mono truncate max-w-[130px] ${scr.visible ? "text-accent" : "text-muted line-through"}`}>{scr.title}</span>
                     <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ms-1">
                       <button
                         type="button"
@@ -6248,10 +6248,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           brush: Brush,
           "elliott-wave": Activity,
         };
-        const safePos =
-          isPrimary && quickTradeVisible && favBarPos.x < 220 && favBarPos.y < 54
-            ? { ...favBarPos, y: 58 }
-            : favBarPos;
+        const safePos = favBarPos;
         const startFavDrag = (e: React.MouseEvent) => {
           e.preventDefault();
           e.stopPropagation();
@@ -6288,7 +6285,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 pad: 10,
                 rightInset: priceAxisPosition === "right" ? canvasPalette.yAxisWidth + 8 : 8,
                 bottomInset: 34,
-                avoidTopLeftBox: isPrimary && quickTradeVisible ? { width: 220, height: 52 } : null,
+                avoidTopLeftBox: null,
               }
             );
             setFavBarPos(snapped);

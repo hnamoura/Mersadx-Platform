@@ -409,7 +409,10 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
         <button
           type="button"
           onClick={() => toggleCustomScript(scr.id)}
-          className={`${btnSize} flex items-center justify-center text-accent hover:text-text`}
+          className={`${btnSize} flex items-center justify-center ${
+            scr.visible ? "text-accent hover:text-text" : "text-amber-500 hover:text-accent"
+          }`}
+          title={scr.visible ? tx("إخفاء السكربت", "Hide script") : tx("مخفي — اضغط للإظهار", "Hidden — click to show")}
           aria-label={tx("تبديل ظهور السكربت", "Toggle script visibility")}
         >
           {scr.visible ? <Eye className={iconSize} /> : <EyeOff className={iconSize} />}
@@ -417,8 +420,10 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
         <button
           type="button"
           onClick={() => handleToggleScriptPopover(scr)}
-          className="text-text font-mono truncate max-w-24 hover:text-accent px-0.5"
-          title={tx("مدخلات السكربت", "Script inputs")}
+          className={`font-mono truncate max-w-24 hover:text-accent px-0.5 ${
+            scr.visible ? "text-text" : "text-muted line-through"
+          }`}
+          title={scr.visible ? tx("مدخلات السكربت", "Script inputs") : tx("مخفي — اضغط أيقونة العين للإظهار", "Hidden — click eye icon to show")}
         >
           {scr.title}
         </button>
