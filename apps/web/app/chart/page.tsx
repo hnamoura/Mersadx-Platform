@@ -20,15 +20,20 @@ import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
 import { DrawingPropertiesModal } from "@/components/chart/DrawingPropertiesModal";
 import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
 import { PaperTradingPanel } from "@/components/chart/PaperTradingPanel";
+import { OnboardingChecklist } from "@/components/chart/OnboardingChecklist";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { fetchUnifiedKlines } from "@/lib/market-data";
+import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { useToast } from "@/lib/toast";
 import {
   CRYPTO_ASSETS,
   CRYPTO_INDEX_ASSETS,
+  formatAssetPrice,
+  formatSignedPercent,
   parseSymbolDescriptor,
+  stripSymbolWorkspaceTag,
 } from "@mersadx/shared";
 import { Play, Pause, SkipForward, SkipBack, X, Shuffle, Minimize2, Scissors, Link2, Unlink } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
@@ -137,11 +142,16 @@ export default function ChartPage() {
     closePaperOrder,
     setPaperTerminalOpen,
     addCustomScriptToChart,
+    pipSymbols,
+    addPipSymbol,
+    removePipSymbol,
     chartActionsRef,
     profile,
   } = useChartStore();
+  const { allTickers } = useBinanceTickers();
   const { locale, dir, tx } = useLocale();
   const { add } = useToast();
+  const [pipDraftSym, setPipDraftSym] = React.useState("");
   const [mobileWatchlistOpen, setMobileWatchlistOpen] = React.useState(false);
   const [isMobileViewport, setIsMobileViewport] = React.useState(false);
   const [colWeights, setColWeights] = React.useState<number[]>([1]);
@@ -356,6 +366,11 @@ export default function ChartPage() {
           e.preventDefault();
           const normalized = justTypeTf.toLowerCase();
           const map: Record<string, Timeframe> = {
+            "1s": "1s",
+            "5s": "5s",
+            "10s": "10s",
+            "15s": "15s",
+            "30s": "30s",
             "1": "1m",
             "3": "3m",
             "5": "5m",
@@ -376,15 +391,17 @@ export default function ChartPage() {
             "8h": "8h",
             "12h": "12h",
             "1d": "1d",
+            "2d": "3d",
             "3d": "3d",
             "1w": "1w",
+            "1y": "1Y",
           };
-          const matched = justTypeTf === "1M" ? "1M" : map[normalized];
+          const matched = justTypeTf === "1M" ? "1M" : justTypeTf === "1Y" ? "1Y" : map[normalized];
           if (matched) setTimeframe(matched);
           setJustTypeTf("");
           return;
         }
-        if (/^[0-9]$/.test(e.key) || (justTypeTf && /^[mhdwMHDW]$/.test(e.key))) {
+        if (/^[0-9]$/.test(e.key) || (justTypeTf && /^[smhdwySMHDWY]$/.test(e.key))) {
           e.preventDefault();
           setJustTypeTf((prev) => `${prev}${e.key}`.slice(0, 4));
           return;
@@ -560,10 +577,21 @@ export default function ChartPage() {
         setLiveFloatPrice(px);
         const pip = pipWinRef.current;
         if (pip && !pip.closed) {
-          const valEl = pip.document.getElementById("pip-price");
-          const symEl = pip.document.getElementById("pip-sym");
-          if (symEl) symEl.textContent = `${symbol} · ${timeframe}`;
-          if (valEl) valEl.textContent = String(px);
+          const listEl = pip.document.getElementById("pip-list");
+          if (listEl) {
+            listEl.innerHTML = pipSymbols
+              .slice(0, 5)
+              .map((ps) => {
+                const clean = stripSymbolWorkspaceTag(ps).toUpperCase();
+                const t = allTickers.find((x) => x.symbol === ps || x.symbol === clean);
+                const val = ps === symbol ? px : t?.lastPrice;
+                const pct = t?.priceChangePercent;
+                const pctStr = typeof pct === "number" ? `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%` : "";
+                const pctCol = typeof pct === "number" && pct < 0 ? "#ef4444" : "#22c55e";
+                return `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.15);"><span style="font-size:11px;color:#cbd5e1;font-weight:600;">${clean}</span><span style="font-family:ui-monospace,monospace;font-size:12px;font-weight:700;">${val ? formatAssetPrice(val, ps) : "--"} <span style="font-size:10px;color:${pctCol};">${pctStr}</span></span></div>`;
+              })
+              .join("");
+          }
         } else if (pip?.closed) {
           pipWinRef.current = null;
         }
@@ -572,7 +600,7 @@ export default function ChartPage() {
     syncPrice();
     const timer = setInterval(syncPrice, 750);
     return () => clearInterval(timer);
-  }, [symbol, timeframe, replayMode, floatingCardOpen, replayVisibleCount, chartActionsRef]);
+  }, [symbol, timeframe, replayMode, floatingCardOpen, replayVisibleCount, chartActionsRef, pipSymbols, allTickers]);
 
   React.useEffect(() => {
     const checkViewport = () => setIsMobileViewport(window.innerWidth < 768);
@@ -820,16 +848,14 @@ export default function ChartPage() {
     }).documentPictureInPicture;
     if (pipApi) {
       try {
-        const pipWin = await pipApi.requestWindow({ width: 260, height: 110 });
-        const snap = chartActionsRef.current?.getSnapshot?.();
-        const last = snap?.bars?.[snap.bars.length - 1];
+        const pipWin = await pipApi.requestWindow({ width: 290, height: 190 });
         pipWinRef.current = pipWin;
         pipWin.addEventListener("pagehide", () => {
           if (pipWinRef.current === pipWin) pipWinRef.current = null;
         });
         pipWin.document.body.style.cssText =
-          "margin:0;padding:12px;font-family:system-ui,sans-serif;background:#0f1117;color:#eaeaea;display:flex;flex-direction:column;justify-content:center;";
-        pipWin.document.body.innerHTML = `<div id="pip-sym" style="font-size:12px;color:#94a3b8;">${symbol} · ${timeframe}</div><div id="pip-price" style="font-size:22px;font-weight:700;font-family:ui-monospace,monospace;margin-top:4px;">${last ? last.close : "--"}</div>`;
+          "margin:0;padding:10px 12px;font-family:system-ui,sans-serif;background:#0f1117;color:#eaeaea;";
+        pipWin.document.body.innerHTML = `<div style="font-size:10px;color:#94a3b8;margin-bottom:4px;letter-spacing:0.05em;">MERSADX LIVE WATCH (MAX 5)</div><div id="pip-list"></div>`;
         return;
       } catch {
         // fallback to in-app floating badge
@@ -1464,23 +1490,87 @@ export default function ChartPage() {
           )}
 
           {floatingCardOpen && (
-            <div className="fixed bottom-12 end-6 z-50 rounded-xl border border-accent/60 bg-surface/95 backdrop-blur px-4 py-2.5 shadow-2xl flex items-center gap-3">
-              <div>
-                <div className="text-xs text-muted font-mono">
-                  {symbol} · {timeframe}
-                </div>
-                <div className="text-sm font-bold font-mono text-text">
-                  {liveFloatPrice ?? chartActionsRef.current?.getSnapshot?.()?.bars?.slice(-1)[0]?.close ?? "--"}
-                </div>
+            <div
+              data-testid="floating-pip-card"
+              className="fixed bottom-12 end-6 z-50 w-64 rounded-xl border border-accent/60 bg-surface/95 backdrop-blur p-3 shadow-2xl space-y-2 text-xs"
+            >
+              <div className="flex items-center justify-between border-b border-border/70 pb-1">
+                <span className="font-semibold text-text">
+                  {tx("نافذة الأسعار العائمة", "Floating Price PiP")} ({pipSymbols.length}/5)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFloatingCardOpen(false)}
+                  className="text-muted hover:text-down"
+                  aria-label={tx("إغلاق", "Close")}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setFloatingCardOpen(false)}
-                className="text-muted hover:text-down"
-                aria-label={tx("إغلاق", "Close")}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+              <div className="space-y-1">
+                {pipSymbols.slice(0, 5).map((ps) => {
+                  const clean = stripSymbolWorkspaceTag(ps).toUpperCase();
+                  const ticker = allTickers.find((x) => x.symbol === ps || x.symbol === clean);
+                  const px = ps === symbol ? liveFloatPrice ?? ticker?.lastPrice : ticker?.lastPrice;
+                  const pct = ticker?.priceChangePercent;
+                  return (
+                    <div
+                      key={ps}
+                      className="flex items-center justify-between gap-2 px-1.5 py-1 rounded bg-surface-2/60 hover:bg-surface-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSymbol(ps)}
+                        className="font-mono font-semibold text-text hover:text-accent truncate"
+                      >
+                        {clean}
+                      </button>
+                      <div dir="ltr" className="flex items-center gap-1.5 font-mono tabular-nums shrink-0">
+                        <span className="text-text font-semibold">
+                          {typeof px === "number" ? formatAssetPrice(px, ps) : "--"}
+                        </span>
+                        {typeof pct === "number" && (
+                          <span className={pct >= 0 ? "text-up" : "text-down"}>
+                            {formatSignedPercent(pct)}
+                          </span>
+                        )}
+                        {pipSymbols.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => removePipSymbol(ps)}
+                            className="text-muted hover:text-down"
+                            aria-label={`Remove ${clean} from PiP`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {pipSymbols.length < 5 && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!pipDraftSym.trim()) return;
+                    addPipSymbol(pipDraftSym.trim().toUpperCase());
+                    setPipDraftSym("");
+                  }}
+                  className="flex items-center gap-1 pt-1"
+                >
+                  <input
+                    type="text"
+                    value={pipDraftSym}
+                    onChange={(e) => setPipDraftSym(e.target.value.toUpperCase())}
+                    placeholder={tx("إضافة رمز (حتى 5)…", "Add symbol (up to 5)…")}
+                    className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-xs font-mono text-text outline-none focus:border-accent"
+                  />
+                  <button type="submit" className="px-2 py-1 rounded bg-accent text-white text-xs">
+                    +
+                  </button>
+                </form>
+              )}
             </div>
           )}
 
@@ -1586,6 +1676,14 @@ export default function ChartPage() {
               </form>
             </div>
           )}
+          {!zenMode && (
+            <div className="pointer-events-none absolute inset-0 z-20">
+              <ChartNav floating onOpenGoToDate={() => setGoToDateOpen(true)} />
+              <div className="pointer-events-auto absolute bottom-9 end-[76px]">
+                <ChartSettingsGear />
+              </div>
+            </div>
+          )}
           </div>
           <AIAnalysisBanner
             docked
@@ -1600,15 +1698,12 @@ export default function ChartPage() {
             <div className="relative shrink-0 z-20">
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-t border-border/70 liquid-glass" />
               <div className="relative flex items-center justify-between gap-2 px-2 py-1">
-                <ChartSettingsGear />
-                <div className="flex items-center gap-1.5">
-                  <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
-                  <ScaleControlsStrip />
-                </div>
-                <ChartNav onOpenGoToDate={() => setGoToDateOpen(true)} />
+                <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
+                <ScaleControlsStrip />
               </div>
             </div>
           )}
+          {!zenMode && <OnboardingChecklist onAIAnalysis={() => void runAIAnalysis()} />}
           {!zenMode && <PaperTradingPanel livePriceHint={replayPrice} />}
           <SnapshotModal
             open={snapshotOpen}

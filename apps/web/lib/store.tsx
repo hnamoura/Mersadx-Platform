@@ -3,7 +3,7 @@
 import * as React from "react";
 import { INDICATOR_DEFS } from "@/lib/indicators";
 import { getApiBaseUrl } from "@/lib/api";
-import { isDelayedSymbol, type TickerView } from "@mersadx/shared";
+import { isDelayedSymbol, parseSymbolDescriptor, type TickerView } from "@mersadx/shared";
 import {
   getSupabaseClient,
   isSupabaseConfigured,
@@ -196,6 +196,117 @@ export interface IndicatorTemplate {
     color?: string;
   }>;
 }
+
+export type RightRailTabId =
+  | "watchlist"
+  | "dom"
+  | "screener"
+  | "qa"
+  | "alerts"
+  | "ai"
+  | "objects"
+  | "data"
+  | "portfolio"
+  | "news"
+  | "calendar";
+
+export const DEFAULT_PINNED_RIGHT_RAIL_TABS: RightRailTabId[] = [
+  "watchlist",
+  "dom",
+  "qa",
+  "objects",
+  "alerts",
+];
+
+export interface AppearanceTemplate {
+  id: string;
+  name: string;
+  theme: Theme;
+  surfaceStyle: SurfaceStyle;
+  chartThemePreset: ChartThemePreset;
+  candleUpColor: string | null;
+  candleDownColor: string | null;
+  glassCandles: boolean;
+  gridVisible: boolean;
+  gridStyle: "solid" | "dashed";
+  gridOpacity: number;
+  watermarkVisible: boolean;
+  watermarkText: string;
+  watermarkOpacity: number;
+  watermarkLogo?: string;
+  builtIn?: boolean;
+}
+
+export const DEFAULT_APPEARANCE_TEMPLATES: AppearanceTemplate[] = [
+  {
+    id: "tpl-mersadx-glass",
+    name: "MersadX Glass",
+    theme: "dark",
+    surfaceStyle: "glass",
+    chartThemePreset: "default",
+    candleUpColor: "#22c55e",
+    candleDownColor: "#ef4444",
+    glassCandles: true,
+    gridVisible: true,
+    gridStyle: "solid",
+    gridOpacity: 0.5,
+    watermarkVisible: true,
+    watermarkText: "",
+    watermarkOpacity: 0.04,
+    builtIn: true,
+  },
+  {
+    id: "tpl-classic-flat",
+    name: "Classic Flat",
+    theme: "dark",
+    surfaceStyle: "solid",
+    chartThemePreset: "default",
+    candleUpColor: "#22c55e",
+    candleDownColor: "#ef4444",
+    glassCandles: false,
+    gridVisible: true,
+    gridStyle: "solid",
+    gridOpacity: 1,
+    watermarkVisible: true,
+    watermarkText: "",
+    watermarkOpacity: 0.04,
+    builtIn: true,
+  },
+  {
+    id: "tpl-oled-pro",
+    name: "OLED Pro",
+    theme: "dark",
+    surfaceStyle: "oled",
+    chartThemePreset: "oled",
+    candleUpColor: "#10b981",
+    candleDownColor: "#f43f5e",
+    glassCandles: false,
+    gridVisible: true,
+    gridStyle: "dashed",
+    gridOpacity: 0.5,
+    watermarkVisible: true,
+    watermarkText: "",
+    watermarkOpacity: 0.05,
+    builtIn: true,
+  },
+  {
+    id: "tpl-paper-desk",
+    name: "Paper Desk",
+    theme: "light",
+    surfaceStyle: "solid",
+    chartThemePreset: "paper",
+    candleUpColor: "#15803d",
+    candleDownColor: "#b91c1c",
+    glassCandles: false,
+    gridVisible: true,
+    gridStyle: "solid",
+    gridOpacity: 0.5,
+    watermarkVisible: true,
+    watermarkText: "",
+    watermarkOpacity: 0.05,
+    builtIn: true,
+  },
+];
 
 export type IndicatorView = "all" | "on-chart" | "favorites";
 
@@ -487,6 +598,7 @@ export interface ChartControllerActions {
   jumpToReplayDate?: (timestampMs: number) => void;
   jumpToExtremeReplay?: (kind: "ath" | "crash") => void;
   getSnapshot?: () => ChartSnapshot | null;
+  refreshChartData?: () => void;
 }
 
 export interface ChartState {
@@ -521,6 +633,8 @@ export interface ChartState {
   candleDownColor: string | null;
   setCandleColors: (up: string | null, down: string | null) => void;
   resetCandleColors: () => void;
+  glassCandles: boolean;
+  setGlassCandles: (glass: boolean) => void;
   gridStyle: "solid" | "dashed";
   setGridStyle: (style: "solid" | "dashed") => void;
   gridOpacity: number;
@@ -533,12 +647,33 @@ export interface ChartState {
   setWatermarkText: (text: string) => void;
   watermarkOpacity: number;
   setWatermarkOpacity: (opacity: number) => void;
+  watermarkLogo: string;
+  setWatermarkLogo: (logo: string) => void;
   countdownVisible: boolean;
   setCountdownVisible: (visible: boolean) => void;
   prevCloseVisible: boolean;
   setPrevCloseVisible: (visible: boolean) => void;
   extendedHoursVisible: boolean;
   setExtendedHoursVisible: (visible: boolean) => void;
+  macroEventsVisible: boolean;
+  setMacroEventsVisible: (visible: boolean) => void;
+  alertLinesVisible: boolean;
+  setAlertLinesVisible: (visible: boolean) => void;
+  alertSoundEnabled: boolean;
+  setAlertSoundEnabled: (enabled: boolean) => void;
+  appearanceTemplates: AppearanceTemplate[];
+  saveAppearanceTemplate: (name: string) => void;
+  applyAppearanceTemplate: (id: string) => void;
+  deleteAppearanceTemplate: (id: string) => void;
+  pinnedRightRailTabs: RightRailTabId[];
+  togglePinnedRightRailTab: (tab: RightRailTabId) => void;
+  pipSymbols: string[];
+  addPipSymbol: (sym: string) => void;
+  removePipSymbol: (sym: string) => void;
+  onboardingDismissed: boolean;
+  setOnboardingDismissed: (dismissed: boolean) => void;
+  onboardingStepsDone: string[];
+  markOnboardingStep: (stepId: string) => void;
   priceInverted: boolean;
   setPriceInverted: (inverted: boolean) => void;
   priceToBarLocked: boolean;
@@ -1152,15 +1287,25 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [priceScaleMode, setPriceScaleMode] = React.useState<PriceScaleMode>("normal");
   const [candleUpColor, setCandleUpColor] = React.useState<string | null>(null);
   const [candleDownColor, setCandleDownColor] = React.useState<string | null>(null);
+  const [glassCandles, setGlassCandles] = React.useState(false);
   const [gridStyle, setGridStyle] = React.useState<"solid" | "dashed">("solid");
   const [gridOpacity, setGridOpacity] = React.useState<number>(1);
   const [crosshairVisible, setCrosshairVisible] = React.useState(true);
   const [watermarkVisible, setWatermarkVisible] = React.useState(true);
   const [watermarkText, setWatermarkText] = React.useState("");
   const [watermarkOpacity, setWatermarkOpacity] = React.useState<number>(0.04);
+  const [watermarkLogo, setWatermarkLogo] = React.useState("");
   const [countdownVisible, setCountdownVisible] = React.useState(true);
   const [prevCloseVisible, setPrevCloseVisible] = React.useState(true);
   const [extendedHoursVisible, setExtendedHoursVisible] = React.useState(false);
+  const [macroEventsVisible, setMacroEventsVisible] = React.useState(true);
+  const [alertLinesVisible, setAlertLinesVisible] = React.useState(true);
+  const [alertSoundEnabled, setAlertSoundEnabled] = React.useState(true);
+  const [appearanceTemplates, setAppearanceTemplates] = React.useState<AppearanceTemplate[]>(DEFAULT_APPEARANCE_TEMPLATES);
+  const [pinnedRightRailTabs, setPinnedRightRailTabs] = React.useState<RightRailTabId[]>(DEFAULT_PINNED_RIGHT_RAIL_TABS);
+  const [pipSymbols, setPipSymbols] = React.useState<string[]>([DEFAULT_SYMBOL]);
+  const [onboardingDismissed, setOnboardingDismissed] = React.useState(false);
+  const [onboardingStepsDone, setOnboardingStepsDone] = React.useState<string[]>([]);
   const [priceInverted, setPriceInverted] = React.useState(false);
   const [priceToBarLocked, setPriceToBarLocked] = React.useState(false);
   const [priceAxisPosition, setPriceAxisPosition] = React.useState<"left" | "right">("right");
@@ -1492,6 +1637,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
         if (typeof p.candleUpColor === "string") setCandleUpColor(p.candleUpColor);
         if (typeof p.candleDownColor === "string") setCandleDownColor(p.candleDownColor);
+        if (typeof p.glassCandles === "boolean") setGlassCandles(p.glassCandles);
         if (p.gridStyle === "solid" || p.gridStyle === "dashed") setGridStyle(p.gridStyle);
         if (typeof p.gridOpacity === "number" && p.gridOpacity >= 0.1 && p.gridOpacity <= 1) {
           setGridOpacity(p.gridOpacity);
@@ -1502,9 +1648,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof p.watermarkOpacity === "number" && p.watermarkOpacity >= 0.01 && p.watermarkOpacity <= 0.25) {
           setWatermarkOpacity(p.watermarkOpacity);
         }
+        if (typeof p.watermarkLogo === "string") setWatermarkLogo(p.watermarkLogo);
         if (typeof p.countdownVisible === "boolean") setCountdownVisible(p.countdownVisible);
         if (typeof p.prevCloseVisible === "boolean") setPrevCloseVisible(p.prevCloseVisible);
         if (typeof p.extendedHoursVisible === "boolean") setExtendedHoursVisible(p.extendedHoursVisible);
+        if (typeof p.macroEventsVisible === "boolean") setMacroEventsVisible(p.macroEventsVisible);
+        if (typeof p.alertLinesVisible === "boolean") setAlertLinesVisible(p.alertLinesVisible);
+        if (typeof p.alertSoundEnabled === "boolean") setAlertSoundEnabled(p.alertSoundEnabled);
+        if (Array.isArray(p.pinnedRightRailTabs) && p.pinnedRightRailTabs.length > 0) {
+          setPinnedRightRailTabs(p.pinnedRightRailTabs.slice(0, 8));
+        }
+        if (Array.isArray(p.pipSymbols) && p.pipSymbols.length > 0) {
+          setPipSymbols(p.pipSymbols.slice(0, 5));
+        }
         if (typeof p.priceInverted === "boolean") setPriceInverted(p.priceInverted);
         if (typeof p.priceToBarLocked === "boolean") setPriceToBarLocked(p.priceToBarLocked);
         if (p.priceAxisPosition === "left" || p.priceAxisPosition === "right") setPriceAxisPosition(p.priceAxisPosition);
@@ -1721,6 +1877,20 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const parsed = JSON.parse(raw);
         if (Array.isArray(parsed)) setSavedLayouts(parsed.slice(0, 20));
       }
+      const rawAppTpl = localStorage.getItem("mersadx:appearance-templates");
+      if (rawAppTpl) {
+        const parsedTpl = JSON.parse(rawAppTpl);
+        if (Array.isArray(parsedTpl)) {
+          const customOnly = parsedTpl.filter((t: AppearanceTemplate) => t && !t.builtIn);
+          setAppearanceTemplates([...DEFAULT_APPEARANCE_TEMPLATES, ...customOnly]);
+        }
+      }
+      const rawOnb = localStorage.getItem("mersadx:onboarding");
+      if (rawOnb) {
+        const parsedOnb = JSON.parse(rawOnb);
+        if (typeof parsedOnb?.dismissed === "boolean") setOnboardingDismissed(parsedOnb.dismissed);
+        if (Array.isArray(parsedOnb?.stepsDone)) setOnboardingStepsDone(parsedOnb.stepsDone);
+      }
     } catch {
       // ignore
     } finally {
@@ -1829,15 +1999,22 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           replaySpeed,
           candleUpColor,
           candleDownColor,
+          glassCandles,
           gridStyle,
           gridOpacity,
           crosshairVisible,
           watermarkVisible,
           watermarkText,
           watermarkOpacity,
+          watermarkLogo,
           countdownVisible,
           prevCloseVisible,
           extendedHoursVisible,
+          macroEventsVisible,
+          alertLinesVisible,
+          alertSoundEnabled,
+          pinnedRightRailTabs,
+          pipSymbols,
           priceInverted,
           priceToBarLocked,
           priceAxisPosition,
@@ -1861,6 +2038,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           drawingGroups,
         })
       );
+      localStorage.setItem(
+        "mersadx:appearance-templates",
+        JSON.stringify(appearanceTemplates.filter((t) => !t.builtIn))
+      );
+      localStorage.setItem(
+        "mersadx:onboarding",
+        JSON.stringify({ dismissed: onboardingDismissed, stepsDone: onboardingStepsDone })
+      );
     } catch {
       // ignore
     }
@@ -1878,15 +2063,25 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     replaySpeed,
     candleUpColor,
     candleDownColor,
+    glassCandles,
     gridStyle,
     gridOpacity,
     crosshairVisible,
     watermarkVisible,
     watermarkText,
     watermarkOpacity,
+    watermarkLogo,
     countdownVisible,
     prevCloseVisible,
     extendedHoursVisible,
+    macroEventsVisible,
+    alertLinesVisible,
+    alertSoundEnabled,
+    pinnedRightRailTabs,
+    pipSymbols,
+    appearanceTemplates,
+    onboardingDismissed,
+    onboardingStepsDone,
     priceInverted,
     priceToBarLocked,
     priceAxisPosition,
@@ -2839,6 +3034,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setCandleUpColor(null);
         setCandleDownColor(null);
       },
+      glassCandles,
+      setGlassCandles,
       gridStyle,
       setGridStyle,
       gridOpacity,
@@ -2851,12 +3048,111 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setWatermarkText,
       watermarkOpacity,
       setWatermarkOpacity,
+      watermarkLogo,
+      setWatermarkLogo,
       countdownVisible,
       setCountdownVisible,
       prevCloseVisible,
       setPrevCloseVisible,
       extendedHoursVisible,
       setExtendedHoursVisible,
+      macroEventsVisible,
+      setMacroEventsVisible,
+      alertLinesVisible,
+      setAlertLinesVisible,
+      alertSoundEnabled,
+      setAlertSoundEnabled,
+      appearanceTemplates,
+      saveAppearanceTemplate: (name) => {
+        const clean = name.trim();
+        if (!clean) return;
+        const tpl: AppearanceTemplate = {
+          id: `tpl-${Date.now()}`,
+          name: clean,
+          theme,
+          surfaceStyle,
+          chartThemePreset,
+          candleUpColor,
+          candleDownColor,
+          glassCandles,
+          gridVisible,
+          gridStyle,
+          gridOpacity,
+          watermarkVisible,
+          watermarkText,
+          watermarkOpacity,
+          watermarkLogo,
+        };
+        setAppearanceTemplates((prev) => [
+          ...prev.filter((t) => t.builtIn),
+          tpl,
+          ...prev.filter((t) => !t.builtIn && t.name !== clean).slice(0, 14),
+        ]);
+      },
+      applyAppearanceTemplate: (id) => {
+        const tpl = appearanceTemplates.find((t) => t.id === id);
+        if (!tpl) return;
+        setThemeState(tpl.theme);
+        setSurfaceStyleState(tpl.surfaceStyle);
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute("data-surface-style", tpl.surfaceStyle);
+        }
+        try {
+          if (typeof window !== "undefined") {
+            localStorage.setItem("mersadx:theme", tpl.theme);
+            localStorage.setItem("mersadx:surface-style", tpl.surfaceStyle);
+          }
+        } catch {
+          // ignore
+        }
+        setChartThemePreset(tpl.chartThemePreset);
+        setCandleUpColor(tpl.candleUpColor);
+        setCandleDownColor(tpl.candleDownColor);
+        setGlassCandles(tpl.glassCandles);
+        setGridVisible(tpl.gridVisible);
+        setGridStyle(tpl.gridStyle);
+        setGridOpacity(tpl.gridOpacity);
+        setWatermarkVisible(tpl.watermarkVisible);
+        setWatermarkText(tpl.watermarkText);
+        setWatermarkOpacity(tpl.watermarkOpacity);
+        if (typeof tpl.watermarkLogo === "string") setWatermarkLogo(tpl.watermarkLogo);
+      },
+      deleteAppearanceTemplate: (id) => {
+        setAppearanceTemplates((prev) => prev.filter((t) => t.builtIn || t.id !== id));
+      },
+      pinnedRightRailTabs,
+      togglePinnedRightRailTab: (tabId) => {
+        setPinnedRightRailTabs((prev) => {
+          if (prev.includes(tabId)) {
+            if (prev.length <= 3) return prev;
+            return prev.filter((t) => t !== tabId);
+          }
+          if (prev.length >= 8) return [...prev.slice(1), tabId];
+          return [...prev, tabId];
+        });
+      },
+      pipSymbols,
+      addPipSymbol: (sym) => {
+        const clean = parseSymbolDescriptor(sym).canonical;
+        if (!clean) return;
+        setPipSymbols((prev) => {
+          if (prev.includes(clean)) return prev;
+          if (prev.length >= 5) return [...prev.slice(0, 4), clean];
+          return [...prev, clean];
+        });
+      },
+      removePipSymbol: (sym) => {
+        setPipSymbols((prev) => {
+          const next = prev.filter((s) => s !== sym);
+          return next.length > 0 ? next : [symbol];
+        });
+      },
+      onboardingDismissed,
+      setOnboardingDismissed,
+      onboardingStepsDone,
+      markOnboardingStep: (stepId) => {
+        setOnboardingStepsDone((prev) => (prev.includes(stepId) ? prev : [...prev, stepId]));
+      },
       priceInverted,
       setPriceInverted,
       priceToBarLocked,
@@ -2933,15 +3229,21 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       resetChartSettings: () => {
         setCandleUpColor(null);
         setCandleDownColor(null);
+        setGlassCandles(false);
         setGridVisible(true);
         setGridStyle("solid");
         setGridOpacity(1);
         setCrosshairVisible(true);
         setWatermarkVisible(true);
+        setWatermarkText("");
         setWatermarkOpacity(0.04);
+        setWatermarkLogo("");
         setCountdownVisible(true);
         setPrevCloseVisible(true);
         setExtendedHoursVisible(false);
+        setMacroEventsVisible(true);
+        setAlertLinesVisible(true);
+        setAlertSoundEnabled(true);
         setLegendVisible(true);
         setPriceScaleMode("normal");
         setPriceInverted(false);
@@ -5105,15 +5407,25 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       legendVisible,
       candleUpColor,
       candleDownColor,
+      glassCandles,
       gridStyle,
       gridOpacity,
       crosshairVisible,
       watermarkVisible,
       watermarkText,
       watermarkOpacity,
+      watermarkLogo,
       countdownVisible,
       prevCloseVisible,
       extendedHoursVisible,
+      macroEventsVisible,
+      alertLinesVisible,
+      alertSoundEnabled,
+      appearanceTemplates,
+      pinnedRightRailTabs,
+      pipSymbols,
+      onboardingDismissed,
+      onboardingStepsDone,
       priceInverted,
       priceToBarLocked,
       priceAxisPosition,

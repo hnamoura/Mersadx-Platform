@@ -27,6 +27,10 @@ export const SnapshotModal: React.FC<SnapshotModalProps> = ({ open, rawDataUrl, 
     theme,
     surfaceStyle,
     chartThemePreset,
+    watermarkVisible,
+    watermarkText,
+    watermarkOpacity,
+    watermarkLogo,
   } = useChartStore();
   const { tx } = useLocale();
   const { add: addToast } = useToast();
@@ -126,28 +130,79 @@ export const SnapshotModal: React.FC<SnapshotModalProps> = ({ open, rawDataUrl, 
 
       ctx.drawImage(img, 0, headerH, w, imgH);
 
-      const indStr = activeIndicators
-        .filter((i) => i.visible)
-        .slice(0, 5)
-        .map((i) => i.defId.toUpperCase())
-        .join(" · ");
-      ctx.fillStyle = mutedHex;
-      ctx.font = "11px monospace";
-      ctx.fillText(
-        `mersadx.com${indStr ? ` · ${indStr}` : ""}`,
-        16,
-        headerH + imgH + footerH / 2
-      );
-      const stamp = new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
-      ctx.fillText(stamp, w - 165, headerH + imgH + footerH / 2);
+      const finishCompose = () => {
+        if (watermarkVisible && watermarkText?.trim()) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0.03, Math.min(0.35, watermarkOpacity || 0.08));
+          ctx.fillStyle = fgHex;
+          ctx.font = "bold 28px monospace";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(watermarkText.trim(), w / 2, headerH + imgH / 2 + (watermarkLogo ? 52 : 0));
+          ctx.restore();
+        }
 
-      setComposedUrl(canvas.toDataURL("image/png"));
+        const indStr = activeIndicators
+          .filter((i) => i.visible)
+          .slice(0, 5)
+          .map((i) => i.defId.toUpperCase())
+          .join(" · ");
+        ctx.fillStyle = mutedHex;
+        ctx.font = "11px monospace";
+        ctx.fillText(
+          `mersadx.com${indStr ? ` · ${indStr}` : ""}`,
+          16,
+          headerH + imgH + footerH / 2
+        );
+        const stamp = new Date().toISOString().replace("T", " ").slice(0, 19) + " UTC";
+        ctx.fillText(stamp, w - 165, headerH + imgH + footerH / 2);
+
+        setComposedUrl(canvas.toDataURL("image/png"));
+      };
+
+      if (watermarkVisible && watermarkLogo) {
+        const logoImg = new Image();
+        logoImg.onload = () => {
+          if (cancelled) return;
+          const maxLogoW = Math.min(180, w * 0.2);
+          const ratio = logoImg.naturalWidth > 0 ? logoImg.naturalHeight / logoImg.naturalWidth : 1;
+          const logoW = maxLogoW;
+          const logoH = Math.max(24, Math.min(140, Math.round(logoW * ratio)));
+          ctx.save();
+          ctx.globalAlpha = Math.max(0.04, Math.min(0.4, watermarkOpacity || 0.12));
+          ctx.drawImage(logoImg, (w - logoW) / 2, headerH + (imgH - logoH) / 2, logoW, logoH);
+          ctx.restore();
+          finishCompose();
+        };
+        logoImg.onerror = () => {
+          if (!cancelled) finishCompose();
+        };
+        logoImg.src = watermarkLogo;
+      } else {
+        finishCompose();
+      }
     };
     img.src = rawDataUrl;
     return () => {
       cancelled = true;
     };
-  }, [open, rawDataUrl, symbol, timeframe, chartType, activeIndicators, hoveredCandle, caption, theme, surfaceStyle, chartThemePreset]);
+  }, [
+    open,
+    rawDataUrl,
+    symbol,
+    timeframe,
+    chartType,
+    activeIndicators,
+    hoveredCandle,
+    caption,
+    theme,
+    surfaceStyle,
+    chartThemePreset,
+    watermarkVisible,
+    watermarkText,
+    watermarkOpacity,
+    watermarkLogo,
+  ]);
 
   if (!open) return null;
 

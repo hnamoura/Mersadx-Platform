@@ -240,3 +240,131 @@ export function formatCompactVolume(vol: number): string {
   if (vol >= 1e3) return `${(vol / 1e3).toFixed(1)}K`;
   return vol >= 100 ? vol.toFixed(0) : vol.toFixed(2);
 }
+
+export function hexToRgbaString(hex: string, alpha: number): string {
+  const clean = hex.replace("#", "").trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    if ([r, g, b].every(Number.isFinite)) return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if ([r, g, b].every(Number.isFinite)) return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  }
+  return hex;
+}
+
+export function clampFloatingPosition(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  boundsWidth: number,
+  boundsHeight: number,
+  pad = 8
+): { x: number; y: number } {
+  const maxX = Math.max(pad, boundsWidth - width - pad);
+  const maxY = Math.max(pad, boundsHeight - height - pad);
+  return {
+    x: Math.round(Math.min(maxX, Math.max(pad, x))),
+    y: Math.round(Math.min(maxY, Math.max(pad, y))),
+  };
+}
+
+/**
+ * Snaps a floating toolbar to the closest viewport/container edge while ensuring
+ * it never collides with an optional top-left exclusion zone (e.g. 1-Click Buy/Sell).
+ */
+export function snapToNearestEdge(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  boundsWidth: number,
+  boundsHeight: number,
+  options?: {
+    pad?: number;
+    rightInset?: number;
+    bottomInset?: number;
+    avoidTopLeftBox?: { width: number; height: number } | null;
+  }
+): { x: number; y: number; edge: "top" | "bottom" | "left" | "right" } {
+  const pad = options?.pad ?? 10;
+  const rightInset = options?.rightInset ?? 0;
+  const bottomInset = options?.bottomInset ?? 0;
+  const usableW = Math.max(width + pad * 2, boundsWidth - rightInset);
+  const usableH = Math.max(height + pad * 2, boundsHeight - bottomInset);
+
+  const clamped = clampFloatingPosition(x, y, width, height, usableW, usableH, pad);
+  const distLeft = clamped.x - pad;
+  const distRight = Math.max(0, usableW - width - pad - clamped.x);
+  const distTop = clamped.y - pad;
+  const distBottom = Math.max(0, usableH - height - pad - clamped.y);
+
+  const minDist = Math.min(distLeft, distRight, distTop, distBottom);
+  let nextX = clamped.x;
+  let nextY = clamped.y;
+  let edge: "top" | "bottom" | "left" | "right" = "top";
+
+  if (minDist === distTop) {
+    edge = "top";
+    nextY = pad;
+  } else if (minDist === distBottom) {
+    edge = "bottom";
+    nextY = Math.max(pad, usableH - height - pad);
+  } else if (minDist === distLeft) {
+    edge = "left";
+    nextX = pad;
+  } else {
+    edge = "right";
+    nextX = Math.max(pad, usableW - width - pad);
+  }
+
+  const avoid = options?.avoidTopLeftBox;
+  if (avoid && nextX < avoid.width + pad && nextY < avoid.height + pad) {
+    // Push below the 1-Click Buy/Sell pill (or right of it if there's plenty of room)
+    if (avoid.height + pad + height <= usableH - pad) {
+      nextY = avoid.height + pad;
+      edge = "left";
+    } else {
+      nextX = Math.min(usableW - width - pad, avoid.width + pad);
+      edge = "top";
+    }
+  }
+
+  return { x: Math.round(nextX), y: Math.round(nextY), edge };
+}
+
+/**
+ * Clamps a context menu relative to its container while also guaranteeing it stays
+ * inside the browser viewport bounds.
+ */
+export function clampContextMenuPosition(
+  relX: number,
+  relY: number,
+  containerRect: { left: number; top: number; width: number; height: number },
+  menuWidth = 220,
+  menuHeight = 360,
+  viewportWidth = 1280,
+  viewportHeight = 800,
+  pad = 8
+): { x: number; y: number } {
+  const maxRelX = Math.min(
+    containerRect.width - menuWidth - pad,
+    viewportWidth - containerRect.left - menuWidth - pad
+  );
+  const maxRelY = Math.min(
+    containerRect.height - menuHeight - pad,
+    viewportHeight - containerRect.top - menuHeight - pad
+  );
+  const minRelX = Math.max(pad, pad - containerRect.left);
+  const minRelY = Math.max(pad, pad - containerRect.top);
+  return {
+    x: Math.round(Math.max(minRelX, Math.min(Math.max(minRelX, maxRelX), relX))),
+    y: Math.round(Math.max(minRelY, Math.min(Math.max(minRelY, maxRelY), relY))),
+  };
+}

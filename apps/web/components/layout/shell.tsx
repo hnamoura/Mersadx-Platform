@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useChartStore, TIMEZONE_OPTIONS, type AlertCondition, type AISchool, type ChartSnapshot, type TimeZoneOption } from "@/lib/store";
+import { useChartStore, TIMEZONE_OPTIONS, type AlertCondition, type AISchool, type ChartSnapshot, type RightRailTabId, type TimeZoneOption } from "@/lib/store";
 import { getSupabaseClient } from "@/lib/supabase";
 import { findSimilarMoments, type SimilarMomentMatch } from "@/lib/similar-moments";
 import { useLocale } from "@/lib/locale";
@@ -32,6 +32,7 @@ const ShortcutsModal = dynamic(
 );
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import { BrandLogo } from "@/components/ui/BrandLogo";
+import { Sparkline } from "@/components/markets/Sparkline";
 import { useToast } from "@/lib/toast";
 import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
 import { computePortfolioSummary, formatPortfolioCsv, resolvePortfolioQuote } from "@/lib/portfolio-utils";
@@ -101,6 +102,7 @@ import {
   Activity,
   Settings,
   Code2,
+  Pin,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
@@ -229,6 +231,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     editingChartScriptId,
     setEditingChartScriptId,
     aiSchool,
+    setAISchool,
     aiZones,
     aiSummaryAr,
     aiSummaryEn,
@@ -237,6 +240,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     setShortcutsModalOpen,
     replayMode,
     setReplayMode,
+    replaySpeed,
+    setReplaySpeed,
     scriptEditorOpen,
     setScriptEditorOpen,
     setScriptToEdit,
@@ -282,11 +287,24 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [layoutsPos, setLayoutsPos] = React.useState<{ top: number; left: number }>({ top: 48, left: 16 });
   const [moreTopOpen, setMoreTopOpen] = React.useState(false);
   const [morePos, setMorePos] = React.useState<{ top: number; left: number }>({ top: 48, left: 16 });
+  const [liveMenuOpen, setLiveMenuOpen] = React.useState(false);
+  const [liveMenuPos, setLiveMenuPos] = React.useState<{ top: number; left: number }>({ top: 48, left: 16 });
+  const [aiMenuOpen, setAiMenuOpen] = React.useState(false);
+  const [aiMenuPos, setAiMenuPos] = React.useState<{ top: number; left: number }>({ top: 48, left: 16 });
+  const [replayMenuOpen, setReplayMenuOpen] = React.useState(false);
+  const [replayMenuPos, setReplayMenuPos] = React.useState<{ top: number; left: number }>({ top: 48, left: 16 });
+  const [joinRoomInput, setJoinRoomInput] = React.useState("");
   const [layoutName, setLayoutName] = React.useState("");
   const layoutsRef = React.useRef<HTMLDivElement>(null);
   const layoutsMenuRef = React.useRef<HTMLDivElement>(null);
   const moreTopRef = React.useRef<HTMLDivElement>(null);
   const moreMenuRef = React.useRef<HTMLDivElement>(null);
+  const liveMenuTriggerRef = React.useRef<HTMLDivElement>(null);
+  const liveMenuRef = React.useRef<HTMLDivElement>(null);
+  const aiMenuTriggerRef = React.useRef<HTMLDivElement>(null);
+  const aiMenuRef = React.useRef<HTMLDivElement>(null);
+  const replayMenuTriggerRef = React.useRef<HTMLDivElement>(null);
+  const replayMenuRef = React.useRef<HTMLDivElement>(null);
   const headerScrollRef = React.useRef<HTMLDivElement>(null);
   const [hasOverflow, setHasOverflow] = React.useState(false);
   const [similarOpen, setSimilarOpen] = React.useState(false);
@@ -486,12 +504,19 @@ export const TopBar: React.FC<TopBarProps> = ({
     };
   }, [locale, symbol, profile, replayMode, aiZones.length]);
 
+  const closeAllTopPopovers = React.useCallback(() => {
+    setLayoutsOpen(false);
+    setMoreTopOpen(false);
+    setLiveMenuOpen(false);
+    setAiMenuOpen(false);
+    setReplayMenuOpen(false);
+  }, []);
+
   React.useEffect(() => {
-    if (!layoutsOpen && !moreTopOpen) return;
+    if (!layoutsOpen && !moreTopOpen && !liveMenuOpen && !aiMenuOpen && !replayMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setLayoutsOpen(false);
-        setMoreTopOpen(false);
+        closeAllTopPopovers();
       }
     };
     const onMouseDown = (e: MouseEvent) => {
@@ -510,23 +535,40 @@ export const TopBar: React.FC<TopBarProps> = ({
       ) {
         setMoreTopOpen(false);
       }
-    };
-    const closeAll = () => {
-      setLayoutsOpen(false);
-      setMoreTopOpen(false);
+      if (
+        liveMenuTriggerRef.current &&
+        !liveMenuTriggerRef.current.contains(target) &&
+        !liveMenuRef.current?.contains(target)
+      ) {
+        setLiveMenuOpen(false);
+      }
+      if (
+        aiMenuTriggerRef.current &&
+        !aiMenuTriggerRef.current.contains(target) &&
+        !aiMenuRef.current?.contains(target)
+      ) {
+        setAiMenuOpen(false);
+      }
+      if (
+        replayMenuTriggerRef.current &&
+        !replayMenuTriggerRef.current.contains(target) &&
+        !replayMenuRef.current?.contains(target)
+      ) {
+        setReplayMenuOpen(false);
+      }
     };
     const scrollEl = headerScrollRef.current;
     window.addEventListener("keydown", onKey);
-    window.addEventListener("resize", closeAll);
-    scrollEl?.addEventListener("scroll", closeAll, { passive: true });
+    window.addEventListener("resize", closeAllTopPopovers);
+    scrollEl?.addEventListener("scroll", closeAllTopPopovers, { passive: true });
     document.addEventListener("mousedown", onMouseDown);
     return () => {
       window.removeEventListener("keydown", onKey);
-      window.removeEventListener("resize", closeAll);
-      scrollEl?.removeEventListener("scroll", closeAll);
+      window.removeEventListener("resize", closeAllTopPopovers);
+      scrollEl?.removeEventListener("scroll", closeAllTopPopovers);
       document.removeEventListener("mousedown", onMouseDown);
     };
-  }, [layoutsOpen, moreTopOpen]);
+  }, [layoutsOpen, moreTopOpen, liveMenuOpen, aiMenuOpen, replayMenuOpen, closeAllTopPopovers]);
 
   const topBarTickerMatch = React.useMemo(() => {
     const base = stripSymbolWorkspaceTag(symbol).toUpperCase();
@@ -893,6 +935,22 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {(layoutsOpen || moreTopOpen || liveMenuOpen || aiMenuOpen || replayMenuOpen) &&
+            typeof document !== "undefined" &&
+            createPortal(
+              <div
+                data-popover-backdrop="true"
+                className="fixed inset-0 z-[85] bg-transparent"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  closeAllTopPopovers();
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+              />,
+              document.body
+            )}
+
           <button
             type="button"
             onClick={() => setSimpleChartMode(!simpleChartMode)}
@@ -906,31 +964,303 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span>{simpleChartMode ? tx("بسيط", "Simple") : tx("متقدم", "Pro")}</span>
           </button>
 
-          <button
-            onClick={() => onAIAnalysis?.()}
-            className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2 h-7 text-xs font-medium text-accent hover:bg-accent/20 transition-colors"
-            aria-label={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
-            title={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
-          >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">AI</span>
-            <span className="hidden lg:inline font-mono text-xs uppercase opacity-80">· {aiSchool}</span>
-            <span className="hidden xl:inline text-xs font-mono tabular-nums text-muted">
-              {quotaUsed}/{quotaLimit}
-            </span>
-          </button>
-
-          {!aiBannerVisible && (aiZones.length > 0 || aiSummaryAr || aiSummaryEn) && (
-            <button
-              onClick={() => setAIBannerVisible(true)}
-              className="hidden md:flex items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 px-2 h-7 text-xs text-accent hover:bg-accent/20 transition-colors"
-              aria-label={tx("اقرأ آخر تحليل", "Read last analysis")}
-              title={tx("اقرأ آخر تحليل", "Read last analysis")}
-            >
-              <BookOpen className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">{tx("آخر تحليل", "Last AI")}</span>
-            </button>
+          {/* Grouped Dropdown 1: Live & Followers */}
+          {!simpleChartMode && (
+            <div ref={liveMenuTriggerRef} className="relative hidden md:block">
+              <button
+                type="button"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const left = Math.min(window.innerWidth - 256, Math.max(8, rect.left));
+                  setLiveMenuPos({ top: rect.bottom + 6, left });
+                  const next = !liveMenuOpen;
+                  closeAllTopPopovers();
+                  setLiveMenuOpen(next);
+                }}
+                aria-expanded={liveMenuOpen}
+                aria-label={tx("البث والمتابعون", "Live & Followers")}
+                className={`flex items-center gap-1 rounded-lg border px-2 h-7 text-xs font-medium transition-colors ${
+                  liveRoomId || liveMenuOpen
+                    ? "border-accent bg-accent/15 text-accent"
+                    : "border-border bg-surface-2 text-muted hover:text-text"
+                }`}
+              >
+                <Radio className={`w-3.5 h-3.5 ${liveRoomId ? "text-down animate-pulse" : ""}`} />
+                <span>{tx("بث", "Live")}</span>
+                <ChevronDown className={`w-3 h-3 transition-transform ${liveMenuOpen ? "rotate-180" : ""}`} />
+              </button>
+              {liveMenuOpen &&
+                typeof document !== "undefined" &&
+                createPortal(
+                  <div
+                    ref={liveMenuRef}
+                    dir={dir}
+                    style={{ top: liveMenuPos.top, left: liveMenuPos.left }}
+                    className="fixed z-[90] w-60 rounded-xl border border-border liquid-panel p-2 space-y-1.5 text-xs shadow-2xl"
+                  >
+                    <div className="font-semibold text-text px-1.5 pb-1 border-b border-border/60">
+                      {tx("البث المباشر والمتابعون", "Live & Followers")}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLiveMenuOpen(false);
+                        handleToggleBroadcast();
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                    >
+                      <Radio className={`w-3.5 h-3.5 ${liveRoomId ? "text-down animate-pulse" : "text-accent"}`} />
+                      <span>{liveRoomId ? `${tx("إيقاف البث", "Stop Live")} (${liveRoomId})` : tx("بدء بث مباشر", "Go Live Broadcast")}</span>
+                    </button>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        const code = joinRoomInput.trim().toUpperCase();
+                        if (!code) return;
+                        setLiveMenuOpen(false);
+                        setJoinRoomInput("");
+                        router.push(`/chart?live=${encodeURIComponent(code)}`);
+                      }}
+                      className="flex items-center gap-1 px-1"
+                    >
+                      <input
+                        type="text"
+                        value={joinRoomInput}
+                        onChange={(e) => setJoinRoomInput(e.target.value)}
+                        placeholder={tx("رمز غرفة البث…", "Join room code…")}
+                        className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-xs font-mono text-text outline-none focus:border-accent"
+                      />
+                      <button type="submit" className="px-2 py-1 rounded bg-accent text-white text-xs">
+                        {tx("انضمام", "Join")}
+                      </button>
+                    </form>
+                    <Link
+                      href="/live"
+                      onClick={() => setLiveMenuOpen(false)}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-muted hover:text-text"
+                    >
+                      <Activity className="w-3.5 h-3.5" />
+                      <span>{tx("غرف البث المباشر", "Browse Live Rooms")}</span>
+                    </Link>
+                    <Link
+                      href="/ideas"
+                      onClick={() => setLiveMenuOpen(false)}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-muted hover:text-text"
+                    >
+                      <BookOpen className="w-3.5 h-3.5" />
+                      <span>{tx("أفكار المتداولين", "Community Ideas")}</span>
+                    </Link>
+                  </div>,
+                  document.body
+                )}
+            </div>
           )}
+
+          {/* Grouped Dropdown 2: AI & Analysis */}
+          <div ref={aiMenuTriggerRef} className="relative">
+            <div className="flex items-center">
+              <button
+                type="button"
+                onClick={() => onAIAnalysis?.()}
+                className="flex items-center gap-1.5 rounded-s-lg border border-accent/40 bg-accent/10 px-2 h-7 text-xs font-medium text-accent hover:bg-accent/20 transition-colors"
+                aria-label={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
+                title={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">AI</span>
+                <span className="hidden lg:inline font-mono text-xs uppercase opacity-80">· {aiSchool}</span>
+                <span className="hidden xl:inline text-xs font-mono tabular-nums text-muted">
+                  {quotaUsed}/{quotaLimit}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const left = Math.min(window.innerWidth - 256, Math.max(8, rect.left - 160));
+                  setAiMenuPos({ top: rect.bottom + 6, left });
+                  const next = !aiMenuOpen;
+                  closeAllTopPopovers();
+                  setAiMenuOpen(next);
+                }}
+                aria-expanded={aiMenuOpen}
+                aria-label={tx("قائمة الذكاء والتحليل", "AI & Analysis menu")}
+                className="flex items-center justify-center rounded-e-lg border border-s-0 border-accent/40 bg-accent/10 px-1.5 h-7 text-accent hover:bg-accent/20 transition-colors"
+              >
+                <ChevronDown className={`w-3 h-3 transition-transform ${aiMenuOpen ? "rotate-180" : ""}`} />
+              </button>
+            </div>
+            {aiMenuOpen &&
+              typeof document !== "undefined" &&
+              createPortal(
+                <div
+                  ref={aiMenuRef}
+                  dir={dir}
+                  style={{ top: aiMenuPos.top, left: aiMenuPos.left }}
+                  className="fixed z-[90] w-60 rounded-xl border border-border liquid-panel p-2 space-y-1.5 text-xs shadow-2xl"
+                >
+                  <div className="font-semibold text-text px-1.5 pb-1 border-b border-border/60">
+                    {tx("الذكاء الاصطناعي والتحليل", "AI & Analysis")}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiMenuOpen(false);
+                      onAIAnalysis?.();
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg bg-accent/10 hover:bg-accent/20 text-accent font-medium"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{tx("تشغيل التحليل الآن", "Run Chart AI Scan")}</span>
+                  </button>
+                  <div className="px-1.5 py-1 space-y-1">
+                    <div className="text-[11px] text-muted">{tx("المدرسة التحليلية", "Analysis School")}</div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(["confluence", "elliott", "smc", "wyckoff", "pa"] as AISchool[]).map((sc) => (
+                        <button
+                          key={sc}
+                          type="button"
+                          onClick={() => setAISchool(sc)}
+                          className={`px-1.5 py-0.5 rounded border text-[11px] font-mono uppercase ${
+                            aiSchool === sc
+                              ? "border-accent bg-accent text-white"
+                              : "border-border bg-surface-2 text-muted hover:text-text"
+                          }`}
+                        >
+                          {sc}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAiMenuOpen(false);
+                      handleFindSimilarMoments();
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                  >
+                    <History className="w-3.5 h-3.5 text-accent" />
+                    <span>{tx("لحظات تاريخية مشابهة", "Similar Moments")}</span>
+                  </button>
+                  {(aiZones.length > 0 || aiSummaryAr || aiSummaryEn) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiMenuOpen(false);
+                        setAIBannerVisible(!aiBannerVisible);
+                      }}
+                      className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                    >
+                      <BookOpen className="w-3.5 h-3.5 text-accent" />
+                      <span>{aiBannerVisible ? tx("إخفاء لوحة AI", "Hide AI Inspector") : tx("عرض آخر تحليل AI", "Show Last AI")}</span>
+                    </button>
+                  )}
+                  <Link
+                    href="/ai"
+                    onClick={() => setAiMenuOpen(false)}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-muted hover:text-text"
+                  >
+                    <Cpu className="w-3.5 h-3.5" />
+                    <span>{tx("مركز التحليل الشامل", "Open AI Hub")}</span>
+                  </Link>
+                </div>,
+                document.body
+              )}
+          </div>
+
+          {/* Grouped Dropdown 3: Replay & Backtest */}
+          <div ref={replayMenuTriggerRef} className="relative hidden sm:block">
+            <button
+              type="button"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const left = Math.min(window.innerWidth - 256, Math.max(8, rect.left - 110));
+                setReplayMenuPos({ top: rect.bottom + 6, left });
+                const next = !replayMenuOpen;
+                closeAllTopPopovers();
+                setReplayMenuOpen(next);
+              }}
+              aria-expanded={replayMenuOpen}
+              aria-label={tx("الإعادة والاختبار الخلفي", "Replay & Backtest")}
+              className={`flex items-center gap-1 rounded-lg border px-2 h-7 text-xs font-medium transition-colors ${
+                replayMode || replayMenuOpen
+                  ? "border-accent bg-accent/15 text-accent"
+                  : "border-border bg-surface-2 text-muted hover:text-text"
+              }`}
+            >
+              {replayMode ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+              <span className="hidden lg:inline">{tx("إعادة", "Replay")}</span>
+              <ChevronDown className={`w-3 h-3 transition-transform ${replayMenuOpen ? "rotate-180" : ""}`} />
+            </button>
+            {replayMenuOpen &&
+              typeof document !== "undefined" &&
+              createPortal(
+                <div
+                  ref={replayMenuRef}
+                  dir={dir}
+                  style={{ top: replayMenuPos.top, left: replayMenuPos.left }}
+                  className="fixed z-[90] w-60 rounded-xl border border-border liquid-panel p-2 space-y-1.5 text-xs shadow-2xl"
+                >
+                  <div className="font-semibold text-text px-1.5 pb-1 border-b border-border/60">
+                    {tx("الإعادة والاختبار الخلفي", "Replay & Backtest")}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReplayMode(!replayMode);
+                      setReplayMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                  >
+                    <span className="flex items-center gap-2">
+                      {replayMode ? <Square className="w-3.5 h-3.5 text-down" /> : <Play className="w-3.5 h-3.5 text-accent" />}
+                      <span>{replayMode ? tx("إيقاف الإعادة", "Exit Replay Mode") : tx("تشغيل وضع الإعادة", "Start Bar Replay")}</span>
+                    </span>
+                  </button>
+                  <div className="flex items-center justify-between px-2 py-1">
+                    <span className="text-muted">{tx("السرعة", "Speed")}</span>
+                    <div className="flex items-center gap-1">
+                      {([1, 5, 10, 25] as const).map((sp) => (
+                        <button
+                          key={sp}
+                          type="button"
+                          onClick={() => setReplaySpeed(sp)}
+                          className={`px-1.5 py-0.5 rounded font-mono text-[11px] ${
+                            replaySpeed === sp ? "bg-accent text-white" : "bg-surface-2 text-muted hover:text-text"
+                          }`}
+                        >
+                          {sp}x
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPaperTerminalOpen(!paperTerminalOpen);
+                      setReplayMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                  >
+                    <Wallet className="w-3.5 h-3.5 text-accent" />
+                    <span>{paperTerminalOpen ? tx("إخفاء منصة التداول الورقي", "Hide Paper Terminal") : tx("فتح منصة التداول الورقي", "Open Paper Terminal")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScriptEditorOpen(true);
+                      setReplayMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                  >
+                    <Code2 className="w-3.5 h-3.5 text-accent" />
+                    <span>{tx("مختبر الاستراتيجيات والسكربت", "Strategy Tester & Scripts")}</span>
+                  </button>
+                </div>,
+                document.body
+              )}
+          </div>
 
           <div ref={moreTopRef} className="relative hidden md:block">
             <button
@@ -939,14 +1269,16 @@ export const TopBar: React.FC<TopBarProps> = ({
                 const rect = e.currentTarget.getBoundingClientRect();
                 const left = Math.min(window.innerWidth - 240, Math.max(8, rect.left));
                 setMorePos({ top: rect.bottom + 6, left });
-                setMoreTopOpen((p) => !p);
-                setLayoutsOpen(false);
+                const next = !moreTopOpen;
+                closeAllTopPopovers();
+                setMoreTopOpen(next);
               }}
-              className="h-7 w-7 rounded-lg border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center text-xs transition-colors"
+              className="h-7 px-1.5 rounded-lg border border-border bg-surface-2 text-muted hover:text-text flex items-center gap-0.5 text-xs transition-colors"
               title={tx("أدوات إضافية", "More Workspace Tools")}
               aria-label={tx("أدوات إضافية", "More Workspace Tools")}
             >
               <MoreHorizontal className="w-4 h-4" />
+              <ChevronDown className={`w-3 h-3 transition-transform ${moreTopOpen ? "rotate-180" : ""}`} />
             </button>
             {moreTopOpen &&
               typeof document !== "undefined" &&
@@ -1464,12 +1796,14 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     portfolioEntries: portfolio,
     addPortfolioEntry,
     removePortfolioEntry,
+    pinnedRightRailTabs,
+    togglePinnedRightRailTab,
   } = useChartStore();
   const { locale, dir, tx } = useLocale();
   const { allTickers } = useBinanceTickers();
-  const [tab, setTab] = React.useState<
-    "watchlist" | "dom" | "screener" | "qa" | "alerts" | "ai" | "objects" | "data" | "portfolio" | "news" | "calendar"
-  >("watchlist");
+  const [tab, setTab] = React.useState<RightRailTabId>("watchlist");
+  const [railMoreOpen, setRailMoreOpen] = React.useState(false);
+  const railMoreRef = React.useRef<HTMLDivElement>(null);
   const [drawerOpen, setDrawerOpen] = React.useState(true);
   const [alertsFilter, setAlertsFilter] = React.useState<"all" | "active" | "triggered" | "paused">("all");
   const [editingGroupId, setEditingGroupId] = React.useState<string | null>(null);
@@ -2341,6 +2675,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                       </div>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
+                      <Sparkline symbol={item.symbol} compact trendHint={t?.priceChangePercent} />
                       {t ? (
                         <div className="flex flex-col items-end font-mono tabular-nums" dir="ltr">
                           <span className="text-text tabular-nums">
@@ -3897,12 +4232,12 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </aside>
       )}
 
-      {/* Right Vertical 10-Icon Edge Rail (44px-48px) */}
+      {/* Right Vertical Pinned Edge Rail (44px-48px) + "+" Overflow Customization */}
       <nav
-        className="w-11 md:w-12 border-s border-border liquid-glass shrink-0 flex flex-col items-center py-1.5 gap-1 no-select overflow-y-auto overflow-x-hidden no-scrollbar"
+        className="relative w-11 md:w-12 border-s border-border liquid-glass shrink-0 flex flex-col items-center py-1.5 gap-1 no-select overflow-y-auto overflow-x-hidden no-scrollbar"
         aria-label={tx("شريط الأدوات الجانبي", "Right Icon Rail")}
       >
-        {RAIL_BUTTONS.map((btn) => {
+        {RAIL_BUTTONS.filter((btn) => pinnedRightRailTabs.includes(btn.id)).map((btn) => {
           const Icon = btn.icon;
           const active = drawerOpen && tab === btn.id;
           return (
@@ -3910,6 +4245,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               key={btn.id}
               type="button"
               onClick={() => {
+                setRailMoreOpen(false);
                 if (tab === btn.id) {
                   setDrawerOpen((o) => !o);
                 } else {
@@ -3917,7 +4253,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                   setDrawerOpen(true);
                 }
               }}
-              className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
+              className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors shrink-0 ${
                 active
                   ? "bg-accent/15 text-accent border border-accent/40"
                   : "text-muted hover:text-text hover:bg-surface-2"
@@ -3934,6 +4270,127 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             </button>
           );
         })}
+
+        {!pinnedRightRailTabs.includes(tab) && (() => {
+          const activeExtra = RAIL_BUTTONS.find((b) => b.id === tab);
+          if (!activeExtra) return null;
+          const Icon = activeExtra.icon;
+          return (
+            <button
+              key={activeExtra.id}
+              type="button"
+              onClick={() => setDrawerOpen((o) => !o)}
+              className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors shrink-0 ${
+                drawerOpen
+                  ? "bg-accent/15 text-accent border border-accent/40"
+                  : "text-muted hover:text-text hover:bg-surface-2"
+              }`}
+              title={tx(activeExtra.ar, activeExtra.en)}
+              aria-label={tx(activeExtra.ar, activeExtra.en)}
+            >
+              <Icon className="w-4 h-4" />
+            </button>
+          );
+        })()}
+
+        <div ref={railMoreRef} className="mt-1 pt-1 border-t border-border/60">
+          <button
+            type="button"
+            onClick={() => setRailMoreOpen((p) => !p)}
+            aria-expanded={railMoreOpen}
+            aria-label={tx("المزيد وتخصيص الشريط", "More rail tabs & customize")}
+            title={tx("المزيد وتخصيص الشريط", "More rail tabs & customize")}
+            className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
+              railMoreOpen
+                ? "bg-accent text-white"
+                : "text-muted hover:text-text hover:bg-surface-2"
+            }`}
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </div>
+
+        {railMoreOpen &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <>
+              <div
+                data-popover-backdrop="true"
+                className="fixed inset-0 z-[88] bg-transparent"
+                onMouseDown={(e) => {
+                  e.stopPropagation();
+                  setRailMoreOpen(false);
+                }}
+                onClick={(e) => e.stopPropagation()}
+              />
+              <div
+                dir={dir}
+                data-testid="rail-overflow-popover"
+                className="fixed end-14 top-14 z-[90] w-64 max-h-[75vh] overflow-y-auto rounded-xl border border-border liquid-panel p-2 space-y-1 text-xs shadow-2xl"
+                onMouseDown={(e) => e.stopPropagation()}
+              >
+                <div className="flex items-center justify-between px-1.5 pb-1 border-b border-border/60">
+                  <span className="font-semibold text-text">{tx("تخصيص الأدوات الجانبية", "Right Rail & Overflow")}</span>
+                  <button
+                    type="button"
+                    onClick={() => setRailMoreOpen(false)}
+                    className="text-muted hover:text-text"
+                    aria-label={tx("إغلاق", "Close")}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                {RAIL_BUTTONS.map((btn) => {
+                  const Icon = btn.icon;
+                  const isPinned = pinnedRightRailTabs.includes(btn.id);
+                  const isCurrent = drawerOpen && tab === btn.id;
+                  return (
+                    <div
+                      key={`more-${btn.id}`}
+                      className={`flex items-center justify-between gap-1 rounded-lg px-1.5 py-1 ${
+                        isCurrent ? "bg-accent/10 text-accent" : "hover:bg-surface-2 text-text"
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTab(btn.id);
+                          setDrawerOpen(true);
+                          setRailMoreOpen(false);
+                        }}
+                        className="flex-1 flex items-center gap-2 text-start min-w-0"
+                      >
+                        <Icon className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">{tx(btn.ar, btn.en)}</span>
+                        {typeof btn.badge === "number" && btn.badge > 0 && (
+                          <span className="px-1 rounded-full bg-accent/20 text-accent font-mono text-[10px]">
+                            {btn.badge}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => togglePinnedRightRailTab(btn.id)}
+                        aria-pressed={isPinned}
+                        aria-label={
+                          isPinned
+                            ? tx(`إلغاء تثبيت ${btn.ar}`, `Unpin ${btn.en}`)
+                            : tx(`تثبيت ${btn.ar}`, `Pin ${btn.en}`)
+                        }
+                        title={isPinned ? tx("مثبت في الأعلى", "Pinned") : tx("تثبيت في الأعلى", "Pin to top")}
+                        className={`w-6 h-6 rounded flex items-center justify-center shrink-0 transition-colors ${
+                          isPinned ? "text-accent bg-accent/15" : "text-muted hover:text-text"
+                        }`}
+                      >
+                        <Pin className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </>,
+            document.body
+          )}
       </nav>
     </div>
   );
@@ -3956,6 +4413,7 @@ export const Footer: React.FC = () => {
   const [sessions, setSessions] = React.useState<Array<{ key: string; open: boolean }>>([]);
   const [sessionStatusText, setSessionStatusText] = React.useState("");
   const [clockText, setClockText] = React.useState("");
+  const [utcClockText, setUtcClockText] = React.useState("");
   const [editingWs, setEditingWs] = React.useState(false);
 
   const delayed = isDelayedSymbol(symbol);
@@ -4025,8 +4483,11 @@ export const Footer: React.FC = () => {
           hour12: false,
         });
         setClockText(formatted);
+        setUtcClockText(now.toISOString().slice(11, 19));
       } catch {
-        setClockText(now.toISOString().slice(11, 19));
+        const isoTime = now.toISOString().slice(11, 19);
+        setClockText(isoTime);
+        setUtcClockText(isoTime);
       }
     };
     const tick = () => {
@@ -4125,7 +4586,12 @@ export const Footer: React.FC = () => {
               </option>
             ))}
           </select>
-          <span dir="ltr" className="text-muted tabular-nums">{clockText}</span>
+          <span dir="ltr" className="text-text tabular-nums" data-testid="footer-local-clock">
+            {clockText}
+          </span>
+          <span dir="ltr" className="text-muted tabular-nums border-s border-border ps-1.5" data-testid="footer-utc-clock">
+            UTC {utcClockText}
+          </span>
         </div>
       </div>
     </footer>

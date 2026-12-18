@@ -1,9 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { parseSymbolDescriptor } from "@mersadx/shared";
+import { parseSymbolDescriptor, formatAssetPrice } from "@mersadx/shared";
 import { useLocale } from "@/lib/locale";
 import { formatAIPrice } from "@/lib/ai/format";
+import { useChartStore } from "@/lib/store";
+import { useToast } from "@/lib/toast";
 import { Activity, BookOpen, RefreshCw } from "lucide-react";
 
 interface BookLevel {
@@ -39,7 +41,10 @@ function resolveBinanceSpotPair(rawSymbol: string): string | null {
 
 export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: OrderBookTapeProps) {
   const { tx } = useLocale();
+  const { placePaperOrder } = useChartStore();
+  const { add: addToast } = useToast();
   const [subTab, setSubTab] = React.useState<"book" | "tape" | "both">(compact ? "book" : "both");
+  const [domNotionalUsd, setDomNotionalUsd] = React.useState<number>(500);
   const [asks, setAsks] = React.useState<BookLevel[]>([]);
   const [bids, setBids] = React.useState<BookLevel[]>([]);
   const [trades, setTrades] = React.useState<TradePrint[]>([]);
@@ -186,10 +191,31 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
 
   const bestAsk = asks.length > 0 ? asks[asks.length - 1].price : 0;
   const bestBid = bids.length > 0 ? bids[0].price : 0;
+  const midPrice = bestAsk > 0 && bestBid > 0 ? (bestAsk + bestBid) / 2 : bestAsk || bestBid;
   const spread = bestAsk > 0 && bestBid > 0 ? Math.max(0, bestAsk - bestBid) : 0;
   const spreadPct = bestAsk > 0 ? (spread / bestAsk) * 100 : 0;
   const maxAskTot = Math.max(1e-9, ...asks.map((a) => a.total));
   const maxBidTot = Math.max(1e-9, ...bids.map((b) => b.total));
+
+  const handleDomClickOrder = (side: "buy" | "sell", price: number) => {
+    if (!Number.isFinite(price) || price <= 0) return;
+    const qty = Number((domNotionalUsd / price).toFixed(price >= 100 ? 4 : 2));
+    placePaperOrder({
+      symbol,
+      side,
+      orderType: "limit",
+      qty: Math.max(0.0001, qty),
+      marketPrice: midPrice > 0 ? midPrice : price,
+      limitPrice: price,
+      note: "DOM Click Limit",
+    });
+    addToast({
+      title: side === "buy" ? tx("أمر شراء معلق (DOM)", "DOM Limit Buy") : tx("أمر بيع معلق (DOM)", "DOM Limit Sell"),
+      description: `${symbol} @ ${formatAssetPrice(price, symbol)} ($${domNotionalUsd})`,
+      type: side === "buy" ? "success" : "info",
+      duration: 2400,
+    });
+  };
 
   if (status === "unsupported") {
     return (
@@ -245,6 +271,25 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
       <div className={`flex-1 min-h-0 overflow-y-auto ${!compact ? "grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x rtl:md:divide-x-reverse divide-border" : ""}`}>
         {(subTab === "book" || subTab === "both") && (
           <div className="p-2 space-y-1 font-mono">
+            <div className="flex items-center justify-between gap-1 pb-1 font-sans">
+              <span className="text-[11px] text-muted">{tx("انقر على السعر لأمر معلق", "Click level for Limit Order")}</span>
+              <div className="flex items-center gap-0.5">
+                {[250, 500, 1000].map((amt) => (
+                  <button
+                    key={amt}
+                    type="button"
+                    onClick={() => setDomNotionalUsd(amt)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
+                      domNotionalUsd === amt
+                        ? "border-accent bg-accent text-white"
+                        : "border-border bg-surface-2 text-muted hover:text-text"
+                    }`}
+                  >
+                    ${amt === 1000 ? "1k" : amt}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid grid-cols-3 text-muted text-xs pb-1 border-b border-border/50 font-sans">
               <span>{tx("السعر", "Price")}</span>
               <span className="text-end">{tx("الكمية", "Size")}</span>
@@ -260,15 +305,22 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
               {asks.map((lvl, idx) => {
                 const wPct = Math.min(100, (lvl.total / maxAskTot) * 100);
                 return (
-                  <div key={`a-${idx}`} dir="ltr" className="relative grid grid-cols-3 items-center px-1 py-0.5 rounded overflow-hidden">
+                  <button
+                    key={`a-${idx}`}
+                    type="button"
+                    dir="ltr"
+                    onClick={() => handleDomClickOrder("sell", lvl.price)}
+                    title={tx(`أمر بيع معلق @ ${lvl.price}`, `Place Limit Sell @ ${lvl.price}`)}
+                    className="w-full text-start relative grid grid-cols-3 items-center px-1 py-0.5 rounded overflow-hidden hover:bg-down/15 transition-colors cursor-pointer group"
+                  >
                     <div
                       className="absolute inset-y-0 end-0 bg-down/15 pointer-events-none"
                       style={{ width: `${wPct.toFixed(1)}%` }}
                     />
-                    <span className="relative text-down">{formatAIPrice(lvl.price, symbol)}</span>
+                    <span className="relative text-down group-hover:underline">{formatAIPrice(lvl.price, symbol)}</span>
                     <span className="relative text-end text-text">{lvl.qty.toFixed(lvl.qty >= 10 ? 2 : 4)}</span>
                     <span className="relative text-end text-muted">{lvl.total.toFixed(lvl.total >= 10 ? 2 : 3)}</span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -286,15 +338,22 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
               {bids.map((lvl, idx) => {
                 const wPct = Math.min(100, (lvl.total / maxBidTot) * 100);
                 return (
-                  <div key={`b-${idx}`} dir="ltr" className="relative grid grid-cols-3 items-center px-1 py-0.5 rounded overflow-hidden">
+                  <button
+                    key={`b-${idx}`}
+                    type="button"
+                    dir="ltr"
+                    onClick={() => handleDomClickOrder("buy", lvl.price)}
+                    title={tx(`أمر شراء معلق @ ${lvl.price}`, `Place Limit Buy @ ${lvl.price}`)}
+                    className="w-full text-start relative grid grid-cols-3 items-center px-1 py-0.5 rounded overflow-hidden hover:bg-up/15 transition-colors cursor-pointer group"
+                  >
                     <div
                       className="absolute inset-y-0 end-0 bg-up/15 pointer-events-none"
                       style={{ width: `${wPct.toFixed(1)}%` }}
                     />
-                    <span className="relative text-up">{formatAIPrice(lvl.price, symbol)}</span>
+                    <span className="relative text-up group-hover:underline">{formatAIPrice(lvl.price, symbol)}</span>
                     <span className="relative text-end text-text">{lvl.qty.toFixed(lvl.qty >= 10 ? 2 : 4)}</span>
                     <span className="relative text-end text-muted">{lvl.total.toFixed(lvl.total >= 10 ? 2 : 3)}</span>
-                  </div>
+                  </button>
                 );
               })}
             </div>
