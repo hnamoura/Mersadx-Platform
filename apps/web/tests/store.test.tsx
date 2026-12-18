@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { render, fireEvent } from "@testing-library/react";
 import * as React from "react";
 import { ChartProvider, useChartStore } from "@/lib/store";
+import { useMarketStore } from "@/lib/stores/market-store";
 import { useCustomScriptsStore } from "@/lib/stores/custom-scripts-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
 import { useDrawingStore } from "@/lib/stores/drawing-store";
@@ -204,6 +205,7 @@ describe("ChartStore", () => {
   beforeEach(() => {
     localStorageMock.clear();
     localStorageMock.getItem.mockImplementation((_key) => null);
+    useMarketStore.getState().resetMarket();
     useCustomScriptsStore.getState().resetCustomScripts();
     useIndicatorStore.getState().resetIndicators();
     useDrawingStore.getState().resetDrawings();

@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, TrendingUp, TrendingDown, PlusCircle, LineChart, Award } from "lucide-react";
 import { formatAssetPrice, stripSymbolWorkspaceTag } from "@mersadx/shared";
 import { useChartStore, type Timeframe } from "@/lib/store";
@@ -29,9 +30,25 @@ export default function TradeIdeasPage() {
   const { tx } = useLocale();
   const { profile, symbol: activeSymbol, timeframe: activeTf, setSymbol, setTimeframe } = useChartStore();
   const { add: addToast } = useToast();
+  const queryClient = useQueryClient();
 
-  const [ideas, setIdeas] = React.useState<AnalystPrediction[]>([]);
-  const [loading, setLoading] = React.useState(true);
+  const ideasQuery = useQuery<AnalystPrediction[]>({
+    queryKey: ["analyst-predictions"],
+    queryFn: async () => {
+      const sb = getSupabaseClient();
+      if (!sb) return [];
+      const { data, error } = await sb
+        .from("analyst_predictions")
+        .select("id,user_id,author_name,symbol,timeframe,direction,entry_price,stop_price,target_price,status,pnl_pct,notes,created_at")
+        .order("created_at", { ascending: false })
+        .limit(80);
+      if (error) throw new Error(error.message);
+      return Array.isArray(data) ? (data as AnalystPrediction[]) : [];
+    },
+    staleTime: 60_000,
+  });
+  const ideas = React.useMemo(() => ideasQuery.data ?? [], [ideasQuery.data]);
+  const loading = ideasQuery.isLoading;
   const [verifyingId, setVerifyingId] = React.useState<string | null>(null);
 
   const [filterDir, setFilterDir] = React.useState<"all" | "long" | "short">("all");
@@ -47,27 +64,6 @@ export default function TradeIdeasPage() {
   const [thesisInput, setThesisInput] = React.useState("");
   const [attachChart, setAttachChart] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
-
-  React.useEffect(() => {
-    const sb = getSupabaseClient();
-    if (!sb) {
-      setLoading(false);
-      return;
-    }
-    let active = true;
-    void sb
-      .from("analyst_predictions")
-      .select("id,user_id,author_name,symbol,timeframe,direction,entry_price,stop_price,target_price,status,pnl_pct,notes,created_at")
-      .order("created_at", { ascending: false })
-      .limit(80)
-      .then(({ data }) => {
-        if (active && Array.isArray(data)) setIdeas(data as AnalystPrediction[]);
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const pullActiveChartSetup = async () => {
     const clean = stripSymbolWorkspaceTag(activeSymbol).toUpperCase();
@@ -142,7 +138,7 @@ export default function TradeIdeasPage() {
         });
         if (error) throw new Error(error.message);
       }
-      setIdeas((prev) => [row, ...prev]);
+      queryClient.setQueryData<AnalystPrediction[]>(["analyst-predictions"], (prev = []) => [row, ...prev]);
       setThesisInput("");
       addToast({ title: tx("تم نشر الفكرة بنجاح", "Trade idea published"), type: "success" });
     } catch (err: any) {
@@ -169,7 +165,9 @@ export default function TradeIdeasPage() {
       const json = await resp.json().catch(() => ({}));
       if (!resp.ok) throw new Error(json.detail || `Error ${resp.status}`);
       if (json.resolved && json.prediction) {
-        setIdeas((prev) => prev.map((row) => (row.id === id ? { ...row, ...json.prediction } : row)));
+        queryClient.setQueryData<AnalystPrediction[]>(["analyst-predictions"], (prev = []) =>
+          prev.map((row) => (row.id === id ? { ...row, ...json.prediction } : row))
+        );
         addToast({
           title: tx("تم التحقق الموثق من الخادم", "Server Verification Complete"),
           description: `${json.prediction.status} (${json.prediction.pnl_pct}%)`,

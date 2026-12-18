@@ -45,6 +45,7 @@ vi.mock("@/lib/supabase", () => ({
 }));
 
 import { ChartProvider, useChartStore } from "@/lib/store";
+import { useMarketStore } from "@/lib/stores/market-store";
 import { useCustomScriptsStore } from "@/lib/stores/custom-scripts-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
 import { useDrawingStore } from "@/lib/stores/drawing-store";
@@ -67,6 +68,7 @@ function Wrapper({ children }: { children: React.ReactNode }) {
 describe("Phase 1 — Active Scripts & Chart-Side Controls", () => {
   beforeEach(() => {
     localStorage.clear();
+    useMarketStore.getState().resetMarket();
     useCustomScriptsStore.getState().resetCustomScripts();
     useIndicatorStore.getState().resetIndicators();
     useDrawingStore.getState().resetDrawings();

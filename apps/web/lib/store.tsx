@@ -2,6 +2,18 @@
 
 import * as React from "react";
 import { INDICATOR_DEFS } from "@/lib/indicators";
+import {
+  useMarketStore,
+  DEFAULT_SYMBOL,
+  DEFAULT_TIMEFRAME,
+  type ChartType,
+  type Timeframe,
+  type SplitLayout,
+  type SplitView,
+  type ConnectionStatus,
+  type WatchlistItem,
+  type NamedWatchlist,
+} from "@/lib/stores/market-store";
 import { useUIStore } from "@/lib/stores/ui-store";
 import { useAIStore } from "@/lib/stores/ai-store";
 import { usePaperStore, type PaperTerminalTab } from "@/lib/stores/paper-store";
@@ -47,6 +59,13 @@ export type {
   DrawingTemplate,
   DrawingTool,
   MagnetMode,
+  ChartType,
+  Timeframe,
+  SplitLayout,
+  SplitView,
+  ConnectionStatus,
+  WatchlistItem,
+  NamedWatchlist,
 };
 import { getApiBaseUrl } from "@/lib/api";
 import { isDelayedSymbol, parseSymbolDescriptor, type TickerView } from "@mersadx/shared";
@@ -115,54 +134,7 @@ export const TIMEZONE_OPTIONS: Array<{ id: TimeZoneOption; ar: string; en: strin
 export type SyncStatus = "idle" | "syncing" | "saved" | "offline" | "error";
 export type { PaperTerminalTab };
 export type ChartThemePreset = "default" | "oled" | "midnight" | "paper";
-export type ChartType =
-  | "candles"
-  | "hollow-candles"
-  | "hollow-up"
-  | "hollow-down"
-  | "ohlc"
-  | "area"
-  | "line"
-  | "line-markers"
-  | "hlc-area"
-  | "columns"
-  | "heikin-ashi"
-  | "hollow-heikin"
-  | "baseline"
-  | "step-line"
-  | "smooth-line"
-  | "histogram-bar"
-  | "range-bar"
-  | "kagi-style"
-  | "renko-style"
-  | "line-break"
-  | "volume-candles"
-  | "point-figure";
-export type Timeframe =
-  | "1s"
-  | "5s"
-  | "10s"
-  | "15s"
-  | "30s"
-  | "1m"
-  | "3m"
-  | "5m"
-  | "15m"
-  | "30m"
-  | "1h"
-  | "2h"
-  | "4h"
-  | "6h"
-  | "8h"
-  | "12h"
-  | "1d"
-  | "3d"
-  | "1w"
-  | "1M"
-  | "1Y";
-export type SplitLayout = "1x1" | "1x2" | "2x1" | "2x2" | "1x3" | "2x3" | "3x2" | "4x2";
 export type PriceScaleMode = "normal" | "percentage" | "logarithm";
-export type ConnectionStatus = "live" | "delayed" | "reconnecting";
 
 export const TIER_LIMITS: Record<
   string,
@@ -353,19 +325,6 @@ export interface HoveredCandleSnapshot {
   close: number;
   volume: number;
   changePct: number;
-}
-
-export type SplitView = SplitLayout;
-
-export interface WatchlistItem {
-  symbol: string;
-  order: number;
-}
-
-export interface NamedWatchlist {
-  id: string;
-  name: string;
-  symbols: WatchlistItem[];
 }
 
 export interface WorkspaceLayout {
@@ -845,9 +804,6 @@ export interface ChartState {
   chartActionsRef: React.MutableRefObject<ChartControllerActions | null>;
 }
 
-const DEFAULT_TIMEFRAME: Timeframe = "1h";
-const DEFAULT_SYMBOL = "BTCUSDT";
-
 const ChartContext = React.createContext<ChartState | null>(null);
 
 function serializeDrawingStyles(d: Drawing): Record<string, any> {
@@ -1148,10 +1104,14 @@ function computeMaLastTwo(closes: number[], kind: "SMA" | "EMA", period = 20): [
 export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const localeCtx = React.useContext(LocaleContext);
 
-  const [symbol, setSymbolState] = React.useState(DEFAULT_SYMBOL);
-  const [timeframe, setTimeframeState] = React.useState<Timeframe>(DEFAULT_TIMEFRAME);
-  const [chartType, setChartTypeState] = React.useState<ChartType>("candles");
-  const [splitLayout, setSplitLayoutState] = React.useState<SplitLayout>("1x1");
+  const symbol = useMarketStore((s) => s.symbol);
+  const setSymbolState = useMarketStore((s) => s.setSymbol);
+  const timeframe = useMarketStore((s) => s.timeframe);
+  const setTimeframeState = useMarketStore((s) => s.setTimeframe);
+  const chartType = useMarketStore((s) => s.chartType);
+  const setChartTypeState = useMarketStore((s) => s.setChartType);
+  const splitLayout = useMarketStore((s) => s.splitLayout);
+  const setSplitLayoutState = useMarketStore((s) => s.setSplitLayoutState);
   const [theme, setThemeState] = React.useState<Theme>("dark");
   const [surfaceStyle, setSurfaceStyleState] = React.useState<SurfaceStyle>("glass");
   const [uiDensity, setUiDensityState] = React.useState<UiDensity>("comfortable");
@@ -1257,7 +1217,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const reorderCustomScriptsAction = useCustomScriptsStore((s) => s.reorderCustomScripts);
   const toggleCustomScriptOverlayAction = useCustomScriptsStore((s) => s.toggleCustomScriptOverlay);
   const toggleScriptAutoPaperAction = useCustomScriptsStore((s) => s.toggleScriptAutoPaper);
-  const [symbolFlags, setSymbolFlags] = React.useState<Record<string, string>>({});
+  const symbolFlags = useMarketStore((s) => s.symbolFlags);
+  const setSymbolFlags = useMarketStore((s) => s.setSymbolFlags);
+  const toggleSymbolFlag = useMarketStore((s) => s.toggleSymbolFlag);
   const [localHydrated, setLocalHydrated] = React.useState(false);
   const sessionHydratedRef = React.useRef(false);
 
@@ -1329,39 +1291,31 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [replayCutoffTs, setReplayCutoffTs] = React.useState<number | null>(null);
   const [replayPickingBar, setReplayPickingBar] = React.useState(false);
 
-  // watchlist
-  const DEFAULT_WATCHLIST_ITEMS: WatchlistItem[] = [
-    { symbol: "BTCUSDT", order: 0 },
-    { symbol: "ETHUSDT", order: 1 },
-    { symbol: "SOLUSDT", order: 2 },
-    { symbol: "BNBUSDT", order: 3 },
-  ];
-  const [watchlists, setWatchlists] = React.useState<NamedWatchlist[]>([
-    { id: "default", name: "Main", symbols: DEFAULT_WATCHLIST_ITEMS },
-  ]);
-  const [activeWatchlistId, setActiveWatchlistId] = React.useState("default");
+  // watchlist (backed by Zustand useMarketStore slice)
+  const watchlists = useMarketStore((s) => s.watchlists);
+  const setWatchlists = useMarketStore((s) => s.setWatchlists);
+  const activeWatchlistId = useMarketStore((s) => s.activeWatchlistId);
+  const setActiveWatchlistIdState = useMarketStore((s) => s.setActiveWatchlistIdState);
+  const setActiveWatchlistId = useMarketStore((s) => s.setActiveWatchlistId);
+  const createWatchlist = useMarketStore((s) => s.createWatchlist);
+  const renameWatchlist = useMarketStore((s) => s.renameWatchlist);
+  const deleteWatchlist = useMarketStore((s) => s.deleteWatchlist);
+  const importWatchlistSymbols = useMarketStore((s) => s.importWatchlistSymbols);
+  const addToWatchlist = useMarketStore((s) => s.addToWatchlist);
+  const removeFromWatchlist = useMarketStore((s) => s.removeFromWatchlist);
+  const reorderWatchlist = useMarketStore((s) => s.reorderWatchlist);
+  const resetWatchlists = useMarketStore((s) => s.resetWatchlists);
   const watchlist = React.useMemo(
     () => watchlists.find((w) => w.id === activeWatchlistId)?.symbols ?? watchlists[0]?.symbols ?? [],
     [watchlists, activeWatchlistId]
   );
-  const setWatchlist = React.useCallback(
-    (updater: WatchlistItem[] | ((prev: WatchlistItem[]) => WatchlistItem[])) => {
-      setWatchlists((prevLists) => {
-        const targetId = prevLists.some((l) => l.id === activeWatchlistId)
-          ? activeWatchlistId
-          : prevLists[0]?.id ?? "default";
-        return prevLists.map((l) => {
-          if (l.id !== targetId) return l;
-          const nextSyms = typeof updater === "function" ? updater(l.symbols) : updater;
-          return { ...l, symbols: nextSyms };
-        });
-      });
-    },
-    [activeWatchlistId]
-  );
 
-  // compare symbols
-  const [compareSymbols, setCompareSymbolsState] = React.useState<string[]>([]);
+  // compare symbols (backed by Zustand useMarketStore slice)
+  const compareSymbols = useMarketStore((s) => s.compareSymbols);
+  const setCompareSymbolsState = useMarketStore((s) => s.setCompareSymbolsState);
+  const addCompareSymbol = useMarketStore((s) => s.addCompareSymbol);
+  const removeCompareSymbol = useMarketStore((s) => s.removeCompareSymbol);
+  const setCompareSymbols = useMarketStore((s) => s.setCompareSymbols);
 
   // alerts
   const [alerts, setAlerts] = React.useState<Alert[]>([]);
@@ -1427,44 +1381,26 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const applyAIAnalysisPayload = useAIStore((s) => s.applyAIAnalysisPayload);
   const applyAIAnalysis = useAIStore((s) => s.applyAIAnalysis);
   const clearAIAnalysis = useAIStore((s) => s.clearAIAnalysis);
-  const [connectionStatus, setConnectionStatus] = React.useState<ConnectionStatus>("live");
+  const connectionStatus = useMarketStore((s) => s.connectionStatus);
+  const setConnectionStatus = useMarketStore((s) => s.setConnectionStatus);
   const [timeZone, setTimeZoneState] = React.useState<TimeZoneOption>("UTC");
-  const [activePaneIndex, setActivePaneIndex] = React.useState(0);
-  const [syncSplitCrosshair, setSyncSplitCrosshair] = React.useState(true);
-  const [syncSplitRange, setSyncSplitRange] = React.useState(true);
-  const [syncSplitDrawings, setSyncSplitDrawings] = React.useState(false);
-  const [syncSplitSymbol, setSyncSplitSymbol] = React.useState(false);
+  const activePaneIndex = useMarketStore((s) => s.activePaneIndex);
+  const setActivePaneIndex = useMarketStore((s) => s.setActivePaneIndex);
+  const syncSplitCrosshair = useMarketStore((s) => s.syncSplitCrosshair);
+  const setSyncSplitCrosshair = useMarketStore((s) => s.setSyncSplitCrosshair);
+  const syncSplitRange = useMarketStore((s) => s.syncSplitRange);
+  const setSyncSplitRange = useMarketStore((s) => s.setSyncSplitRange);
+  const syncSplitDrawings = useMarketStore((s) => s.syncSplitDrawings);
+  const setSyncSplitDrawings = useMarketStore((s) => s.setSyncSplitDrawings);
+  const syncSplitSymbol = useMarketStore((s) => s.syncSplitSymbol);
+  const setSyncSplitSymbol = useMarketStore((s) => s.setSyncSplitSymbol);
   const [workspaceName, setWorkspaceNameState] = React.useState("تحليلي الرئيسي");
-  const [paneSymbols, setPaneSymbols] = React.useState<string[]>([
-    "BTCUSDT",
-    "ETHUSDT",
-    "SOLUSDT",
-    "BNBUSDT",
-    "XRPUSDT",
-    "ADAUSDT",
-    "DOGEUSDT",
-    "AVAXUSDT",
-  ]);
-  const [paneTimeframes, setPaneTimeframes] = React.useState<Timeframe[]>([
-    "1h",
-    "1h",
-    "1h",
-    "1h",
-    "1h",
-    "1h",
-    "1h",
-    "1h",
-  ]);
-  const [paneChartTypes, setPaneChartTypes] = React.useState<ChartType[]>([
-    "candles",
-    "candles",
-    "candles",
-    "candles",
-    "candles",
-    "candles",
-    "candles",
-    "candles",
-  ]);
+  const paneSymbols = useMarketStore((s) => s.paneSymbols);
+  const setPaneSymbols = useMarketStore((s) => s.setPaneSymbols);
+  const paneTimeframes = useMarketStore((s) => s.paneTimeframes);
+  const setPaneTimeframes = useMarketStore((s) => s.setPaneTimeframes);
+  const paneChartTypes = useMarketStore((s) => s.paneChartTypes);
+  const setPaneChartTypes = useMarketStore((s) => s.setPaneChartTypes);
   const [paneIndicators, setPaneIndicators] = React.useState<ActiveIndicator[][]>([
     [],
     [],
@@ -1547,9 +1483,6 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const setSelectedIndicatorInstanceId = useIndicatorStore((s) => s.setSelectedIndicatorInstanceId);
 
   const chartActionsRef = React.useRef<ChartControllerActions | null>(null);
-
-  const setWatchlistRef = React.useRef(setWatchlist);
-  setWatchlistRef.current = setWatchlist;
 
   // Hydrate local settings from localStorage (client only)
   React.useEffect(() => {
@@ -1861,7 +1794,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const parsed = JSON.parse(rawLists);
         if (Array.isArray(parsed?.lists) && parsed.lists.length > 0) {
           setWatchlists(parsed.lists);
-          if (typeof parsed.activeId === "string") setActiveWatchlistId(parsed.activeId);
+          if (typeof parsed.activeId === "string") setActiveWatchlistIdState(parsed.activeId);
         }
       } else {
         const raw = localStorage.getItem("mersadx:watchlist");
@@ -1915,6 +1848,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setAISummaryAr,
     setAISummaryEn,
     setAIZonesState,
+    setActiveWatchlistIdState,
+    setChartTypeState,
+    setCompareSymbolsState,
+    setPaneChartTypes,
+    setPaneSymbols,
+    setPaneTimeframes,
+    setSplitLayoutState,
+    setSymbolFlags,
+    setSymbolState,
+    setTimeframeState,
+    setWatchlists,
     setActiveIndicators,
     setCustomScripts,
     setFavoriteIndicatorIds,
@@ -2398,13 +2342,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setActiveIndicators([]);
     setSavedLayouts([]);
     setReplayProgressMap({});
-    setWatchlists([{ id: "default", name: "Main", symbols: [
-      { symbol: "BTCUSDT", order: 0 },
-      { symbol: "ETHUSDT", order: 1 },
-      { symbol: "SOLUSDT", order: 2 },
-      { symbol: "BNBUSDT", order: 3 },
-    ] }]);
-    setActiveWatchlistId("default");
+    resetWatchlists();
     if (clearStorage && typeof window !== "undefined") {
       suppressAccountPersistRef.current = true;
       setPersistResetTick((n) => n + 1);
@@ -2432,7 +2370,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         // ignore storage errors
       }
     }
-  }, [clearAIAnalysis, setActiveIndicators, setCustomScripts, setDrawings]);
+  }, [clearAIAnalysis, resetWatchlists, setActiveIndicators, setCustomScripts, setDrawings]);
 
   // Restore Supabase session & load user's cloud workspace, alerts, and AI history
   React.useEffect(() => {
@@ -2473,7 +2411,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         workspaceIdRef.current = ws.id;
         if (ws.name) setWorkspaceNameState(ws.name);
         if (Array.isArray(ws.watchlist_json) && ws.watchlist_json.length > 0) {
-          setWatchlistRef.current(ws.watchlist_json.map((s, order) => ({ symbol: s, order })));
+          useMarketStore.getState().setWatchlist(ws.watchlist_json.map((s, order) => ({ symbol: s, order })));
         }
         if (ws.layout_mode && ["1x1", "1x2", "2x1", "2x2", "1x3", "2x3", "3x2", "4x2"].includes(ws.layout_mode)) {
           setSplitLayoutState(ws.layout_mode as SplitLayout);
@@ -2805,12 +2743,21 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     resetAccountScopedState,
     setAIHistory,
     setActiveIndicators,
+    setChartTypeState,
     setCustomScripts,
     setFavoriteIndicatorIds,
     setIndicatorTemplates,
+    setPaneChartTypes,
+    setPaneSymbols,
+    setPaneTimeframes,
     setPaperAccount,
     setPaperCommissionPctState,
     setPaperLeverageState,
+    setSplitLayoutState,
+    setSymbolFlags,
+    setSymbolState,
+    setTimeframeState,
+    setWatchlists,
     setPaperOrders,
     setPaperSlippageBpsState,
     setPaperSpreadBpsState,
@@ -3721,110 +3668,22 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       watchlist,
       watchlists,
       activeWatchlistId,
-      setActiveWatchlistId: (id) => {
-        if (watchlists.some((w) => w.id === id)) setActiveWatchlistId(id);
-      },
-      createWatchlist: (name) => {
-        const clean = name.trim();
-        if (!clean) return;
-        const id = `wl-${Date.now()}`;
-        setWatchlists((prev) => [
-          ...prev,
-          { id, name: clean, symbols: [{ symbol, order: 0 }] },
-        ]);
-        setActiveWatchlistId(id);
-      },
-      renameWatchlist: (id, name) => {
-        const clean = name.trim();
-        if (!clean) return;
-        setWatchlists((prev) => prev.map((w) => (w.id === id ? { ...w, name: clean } : w)));
-      },
-      deleteWatchlist: (id) => {
-        if (watchlists.length <= 1) return;
-        const remaining = watchlists.filter((w) => w.id !== id);
-        setWatchlists(remaining);
-        if (activeWatchlistId === id && remaining[0]) {
-          setActiveWatchlistId(remaining[0].id);
-        }
-      },
-      importWatchlistSymbols: (symbols) => {
-        const cleaned = Array.from(
-          new Set(
-            symbols
-              .map((s) => s.trim())
-              .filter((s) => s.length > 0 && s.length <= 48)
-              .map((s) => (s.startsWith("---") || s.startsWith("===") ? s : s.toUpperCase()))
-          )
-        );
-        if (cleaned.length === 0) return;
-        setWatchlist((prev) => {
-          const existing = new Set(prev.map((w) => w.symbol));
-          const merged = [...prev];
-          for (const s of cleaned) {
-            if (!existing.has(s)) merged.push({ symbol: s, order: merged.length });
-          }
-          return merged;
-        });
-      },
-      addToWatchlist: (sym) => {
-        const clean = sym.trim();
-        if (!clean || clean.length > 48) return;
-        const normalized = clean.startsWith("---") || clean.startsWith("===")
-          ? clean
-          : clean.startsWith("CG:") || clean.startsWith("GT:") || clean.startsWith("cg:") || clean.startsWith("gt:")
-            ? `${clean.slice(0, clean.indexOf(":") + 1).toUpperCase()}${clean.slice(clean.indexOf(":") + 1)}`
-            : clean.toUpperCase();
-        if (watchlist.some((w) => w.symbol === normalized)) return;
-        setWatchlist((prev) => [...prev, { symbol: normalized, order: prev.length }]);
-      },
-      removeFromWatchlist: (sym) => {
-        setWatchlist((prev) =>
-          prev.filter((w) => w.symbol !== sym).map((w, order) => ({ ...w, order }))
-        );
-      },
-      reorderWatchlist: (symbols) => {
-        setWatchlist(symbols.map((sym, order) => ({ symbol: sym, order })));
-      },
+      setActiveWatchlistId,
+      createWatchlist,
+      renameWatchlist,
+      deleteWatchlist,
+      importWatchlistSymbols,
+      addToWatchlist,
+      removeFromWatchlist,
+      reorderWatchlist,
       symbolFlags,
-      toggleSymbolFlag: (sym, explicitColor) => {
-        const PALETTE = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#06b6d4", "#3b82f6", "#a855f7"];
-        const clean = sym.trim().toUpperCase();
-        if (!clean) return;
-        setSymbolFlags((prev) => {
-          const next = { ...prev };
-          if (explicitColor === null) {
-            delete next[clean];
-            return next;
-          }
-          if (typeof explicitColor === "string") {
-            next[clean] = explicitColor;
-            return next;
-          }
-          const cur = prev[clean];
-          const idx = cur ? PALETTE.indexOf(cur) : -1;
-          if (idx === PALETTE.length - 1) {
-            delete next[clean];
-          } else {
-            next[clean] = PALETTE[idx + 1];
-          }
-          return next;
-        });
-      },
+      toggleSymbolFlag,
 
       // compare symbols
       compareSymbols,
-      addCompareSymbol: (sym) => {
-        const clean = sym.trim().toUpperCase();
-        if (!clean || compareSymbols.includes(clean)) return;
-        if (compareSymbols.length >= 3) return;
-        setCompareSymbolsState((prev) => [...prev, clean]);
-      },
-      removeCompareSymbol: (sym) => {
-        setCompareSymbolsState((prev) => prev.filter((s) => s !== sym));
-      },
-      setCompareSymbols: (symbols) => {
-        setCompareSymbolsState(symbols.slice(0, 3));
-      },
+      addCompareSymbol,
+      removeCompareSymbol,
+      setCompareSymbols,
 
       // alerts
       alerts,
@@ -5098,9 +4957,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }),
     [
       symbol,
+      setSymbolState,
       timeframe,
+      setTimeframeState,
       chartType,
+      setChartTypeState,
       splitLayout,
+      setSplitLayoutState,
       theme,
       surfaceStyle,
       uiDensity,
@@ -5180,11 +5043,23 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       replayCutoffTs,
       replayPickingBar,
       watchlist,
-      setWatchlist,
       watchlists,
       activeWatchlistId,
+      setActiveWatchlistId,
+      createWatchlist,
+      renameWatchlist,
+      deleteWatchlist,
+      importWatchlistSymbols,
+      addToWatchlist,
+      removeFromWatchlist,
+      reorderWatchlist,
       symbolFlags,
+      toggleSymbolFlag,
       compareSymbols,
+      setCompareSymbolsState,
+      addCompareSymbol,
+      removeCompareSymbol,
+      setCompareSymbols,
       indicatorsModalOpen,
       setIndicatorsModalOpenState,
       indicatorView,
@@ -5251,17 +5126,26 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       undoStack,
       redoStack,
       connectionStatus,
+      setConnectionStatus,
       timeZone,
       workspaceName,
       paneSymbols,
+      setPaneSymbols,
       paneTimeframes,
+      setPaneTimeframes,
       paneChartTypes,
+      setPaneChartTypes,
       paneIndicators,
       activePaneIndex,
+      setActivePaneIndex,
       syncSplitCrosshair,
+      setSyncSplitCrosshair,
       syncSplitRange,
+      setSyncSplitRange,
       syncSplitDrawings,
+      setSyncSplitDrawings,
       syncSplitSymbol,
+      setSyncSplitSymbol,
       syncStatus,
       lastSyncedAt,
       forceCloudSync,
