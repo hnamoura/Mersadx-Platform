@@ -12,11 +12,31 @@ import { parseScriptInputDefs, resolveScriptInputValues, extractScriptInfo } fro
 import { extractOtherSymbolRefs } from "@/lib/scripting/other-loader";
 import { ScriptInfoBadges } from "@/components/scripting/ScriptInfoBadges";
 import { CURATED_STORE_ITEMS, type StoreListing } from "@/lib/store-catalog";
+import {
+  CURATED_STORE_BUNDLES,
+  resolveBundleItems,
+  loadScriptThumbnails,
+  type StoreBundle,
+} from "@/lib/store-bundles";
+import { SellerDashboardModal } from "@/components/store/SellerDashboardModal";
 import { fetchIntroPreview } from "@/lib/market-data";
 import { parse } from "@/lib/scripting/mersadscript/parser";
 import { evaluate, type Candle, type StrategyReport } from "@/lib/scripting/mersadscript/evaluator";
 import { useToast } from "@/lib/toast";
-import { Store as StoreIcon, CheckCircle2, Star, ArrowUpRight, User, Lock, ShieldCheck, Search, MessageSquare } from "lucide-react";
+import {
+  Store as StoreIcon,
+  CheckCircle2,
+  Star,
+  ArrowUpRight,
+  User,
+  Lock,
+  ShieldCheck,
+  Search,
+  MessageSquare,
+  Package,
+  LayoutDashboard,
+  Sparkles,
+} from "lucide-react";
 
 const SAMPLE_PREVIEW_BARS: Candle[] = Array.from({ length: 48 }, (_, i) => {
   const base = 100 + Math.sin(i * 0.35) * 6 + i * 0.45;
@@ -170,6 +190,11 @@ export default function StorePage() {
   const [reviewStars, setReviewStars] = React.useState(5);
   const [reviewText, setReviewText] = React.useState("");
   const [reviewSaving, setReviewSaving] = React.useState(false);
+  const [sellerModalOpen, setSellerModalOpen] = React.useState(false);
+  const [expandedBundleId, setExpandedBundleId] = React.useState<string | null>(null);
+  const [scriptThumbnails, setScriptThumbnails] = React.useState<Record<string, string>>(() =>
+    loadScriptThumbnails()
+  );
 
   React.useEffect(() => {
     let active = true;
@@ -413,7 +438,7 @@ export default function StorePage() {
     }
   };
 
-  const handleClaim = (item: StoreListing) => {
+  const handleClaim = (item: StoreListing, opts?: { silent?: boolean }) => {
     const next = Array.from(new Set([...claimedSlugs, item.slug]));
     setClaimedSlugs(next);
     try {
@@ -451,11 +476,41 @@ export default function StorePage() {
       inputDefs,
       result: { series: [], markers: [], alerts: [] },
     });
+    if (!opts?.silent) {
+      addToast({
+        title: tx("تمت الإضافة لمنتجاتك", "Added to Your Chart"),
+        description: tx(item.titleAr, item.titleEn),
+        type: "success",
+        duration: 2500,
+      });
+    }
+  };
+
+  const handlePreviewBundle = (bundle: StoreBundle) => {
+    const items = resolveBundleItems(bundle, allItems);
+    if (items.length === 0) return;
+    let added = 0;
+    for (const item of items) {
+      const alreadyOnChart = customScripts.some(
+        (cs) =>
+          (item.scriptId && cs.scriptId === item.scriptId) ||
+          cs.title === item.titleEn ||
+          cs.title === item.titleAr ||
+          (!item.isPrivateRuntime && item.source && (cs.source ?? "").trim() === item.source.trim())
+      );
+      if (!alreadyOnChart) {
+        handleClaim(item, { silent: true });
+        added += 1;
+      }
+    }
     addToast({
-      title: tx("تمت الإضافة لمنتجاتك", "Added to Your Chart"),
-      description: tx(item.titleAr, item.titleEn),
+      title:
+        added > 0
+          ? tx(`تمت إضافة ${added} سكربتات من الحزمة للشارت`, `Added ${added} bundle scripts to chart`)
+          : tx("جميع سكربتات الحزمة مضافة بالفعل على الشارت", "All bundle scripts are already on your chart"),
+      description: tx(bundle.titleAr, bundle.titleEn),
       type: "success",
-      duration: 2500,
+      duration: 3000,
     });
   };
 
@@ -502,6 +557,14 @@ export default function StorePage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setSellerModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-accent/40 bg-accent/10 text-accent font-semibold hover:bg-accent/20 transition-colors me-1"
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              <span>{tx("لوحة البائع", "Seller Dashboard")}</span>
+            </button>
             {(
               [
                 { id: "all", ar: "الكل", en: "All" },
@@ -523,6 +586,150 @@ export default function StorePage() {
             ))}
           </div>
         </div>
+
+        {/* Product Bundles */}
+        <section className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-bold text-text flex items-center gap-2">
+                <Package className="w-5 h-5 text-accent" />
+                <span>{tx("حزم المؤشرات المجمعة", "Product Bundles")}</span>
+              </h2>
+              <p className="text-xs text-muted">
+                {tx(
+                  "فعّل مجموعة متكاملة من مؤشرات واستراتيجيات MersadScript بخصومات الحزم ومعاينة فورية بضغطة واحدة.",
+                  "Bundle complementary MersadScript indicators and experts with bundle discounts and 1-click chart preview."
+                )}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-up/15 border border-up/30 text-up text-xs font-semibold">
+              <Sparkles className="w-3 h-3" />
+              {tx("مجاني خلال الإطلاق", "Free During Launch")}
+            </span>
+          </div>
+
+          <div className="grid md:grid-cols-3 gap-4">
+            {CURATED_STORE_BUNDLES.map((bundle) => {
+              const items = resolveBundleItems(bundle, allItems);
+              const isExpanded = expandedBundleId === bundle.id;
+              const allOnChart =
+                items.length > 0 &&
+                items.every((item) =>
+                  customScripts.some(
+                    (cs) =>
+                      (item.scriptId && cs.scriptId === item.scriptId) ||
+                      cs.title === item.titleEn ||
+                      cs.title === item.titleAr ||
+                      (!item.isPrivateRuntime && item.source && (cs.source ?? "").trim() === item.source.trim())
+                  )
+                );
+              return (
+                <div
+                  key={bundle.id}
+                  className={`rounded-2xl liquid-card bg-gradient-to-br ${bundle.accentClass} p-4 flex flex-col justify-between gap-3`}
+                >
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="px-2 py-0.5 rounded bg-surface/80 border border-border/60 text-text font-medium">
+                        {tx(bundle.badgeAr, bundle.badgeEn)}
+                      </span>
+                      <span
+                        dir="ltr"
+                        className="px-2 py-0.5 rounded bg-up/15 text-up border border-up/30 font-mono font-bold"
+                      >
+                        -{bundle.discountPercent}%
+                      </span>
+                    </div>
+                    <h3 className="text-sm font-bold text-text leading-snug">
+                      {tx(bundle.titleAr, bundle.titleEn)}
+                    </h3>
+                    <p className="text-xs text-muted leading-relaxed">
+                      {tx(bundle.descAr, bundle.descEn)}
+                    </p>
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {items.map((it) => (
+                        <span
+                          key={it.slug}
+                          className="px-2 py-0.5 rounded-md bg-surface/80 border border-border/60 text-[11px] text-text/90"
+                        >
+                          {tx(it.titleAr, it.titleEn).split(" ")[0]}{" "}
+                          {it.kind === "strategy" ? tx("(خبير)", "(Expert)") : ""}
+                        </span>
+                      ))}
+                    </div>
+                    {isExpanded && (
+                      <ul className="mt-1 p-2.5 rounded-xl bg-surface/80 border border-border/60 space-y-1 text-[11px] text-text/90">
+                        {items.map((it) => (
+                          <li key={it.slug} className="flex items-center justify-between gap-2">
+                            <span className="truncate">{tx(it.titleAr, it.titleEn)}</span>
+                            <span className="text-muted shrink-0 uppercase font-mono text-[10px]">
+                              {it.kind}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5 pt-2 border-t border-border/60">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <div className="flex items-baseline gap-2">
+                        <span dir="ltr" className="font-mono text-base font-bold text-up">
+                          ${bundle.bundlePriceUsd}
+                        </span>
+                        <span dir="ltr" className="font-mono text-xs text-muted line-through">
+                          ${bundle.originalPriceUsd}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedBundleId((prev) => (prev === bundle.id ? null : bundle.id))
+                        }
+                        className="text-[11px] text-accent hover:underline font-medium"
+                      >
+                        {isExpanded
+                          ? tx("إخفاء المحتويات", "Hide Scripts")
+                          : tx(`عرض ${items.length} سكربتات`, `Inspect ${items.length} Scripts`)}
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handlePreviewBundle(bundle)}
+                        className={`flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                          allOnChart
+                            ? "bg-up/15 border border-up/40 text-up"
+                            : "bg-accent text-white hover:bg-accent-hover"
+                        }`}
+                      >
+                        {allOnChart ? (
+                          <>
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{tx("مضافة للشارت", "Loaded on Chart")}</span>
+                          </>
+                        ) : (
+                          <>
+                            <span>{tx("معاينة الحزمة على الشارت", "1-Click Preview")}</span>
+                            <ArrowUpRight className="w-3.5 h-3.5" />
+                          </>
+                        )}
+                      </button>
+                      {allOnChart && (
+                        <Link
+                          href="/chart"
+                          className="px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs text-text hover:border-accent font-medium"
+                        >
+                          {tx("الشارت", "Open")}
+                        </Link>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
 
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="relative w-full sm:w-64">
@@ -609,7 +816,18 @@ export default function StorePage() {
                       </>
                     );
                   })()}
-                  <ScriptPreviewMini item={item} bars={previewBars} />
+                  {item.scriptId && scriptThumbnails[item.scriptId] ? (
+                    <div className="h-24 rounded-lg border border-border bg-surface overflow-hidden">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={scriptThumbnails[item.scriptId]}
+                        alt={tx(item.titleAr, item.titleEn)}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <ScriptPreviewMini item={item} bars={previewBars} />
+                  )}
                 </div>
 
                 <div className="space-y-3 pt-2 border-t border-border/60 text-xs">
@@ -825,6 +1043,24 @@ export default function StorePage() {
           </Link>
         </section>
       </main>
+      <SellerDashboardModal
+        open={sellerModalOpen}
+        onClose={() => setSellerModalOpen(false)}
+        onThumbnailsChanged={setScriptThumbnails}
+        onScriptUpdated={(updated) => {
+          setCommunityItems((prev) =>
+            prev.map((c) =>
+              c.scriptId === updated.id
+                ? {
+                    ...c,
+                    isPrivateRuntime: Boolean(updated.is_private_runtime),
+                    source: updated.is_private_runtime ? "" : updated.source_code,
+                  }
+                : c
+            )
+          );
+        }}
+      />
       <MarketingFooter />
       <MobileNav />
     </div>

@@ -10,6 +10,39 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient } from "@/lib/supabase";
 import { useToast } from "@/lib/toast";
+import { buildReferralInviteUrl, summarizeReferralStats } from "@/lib/store-bundles";
+import { Check, Copy, Gift, Link2, Minus, Users } from "lucide-react";
+
+type MatrixRow = {
+  id: string;
+  labelAr: string;
+  labelEn: string;
+  free: string | boolean;
+  pro: string | boolean;
+  premium: string | boolean;
+};
+
+const COMPARISON_MATRIX: MatrixRow[] = [
+  { id: "ind", labelAr: "المؤشرات لكل رسم بياني", labelEn: "Indicators per chart", free: "5", pro: "15", premium: "30" },
+  { id: "split", labelAr: "تخطيط الشاشات المتعددة", labelEn: "Multi-chart split layouts", free: "1×1", pro: "1×2 / 2×1", premium: "4×2 (8)" },
+  { id: "ai", labelAr: "طلبات الذكاء الاصطناعي اليومية", labelEn: "Daily AI analysis requests", free: "10", pro: "50", premium: "∞" },
+  { id: "scripts", labelAr: "السكربتات المحفوظة", labelEn: "Saved custom scripts", free: "2", pro: "10", premium: "∞" },
+  { id: "alerts", labelAr: "التنبيهات النشطة (سعر / سكربت)", labelEn: "Active price & script alerts", free: "20", pro: "200", premium: "1,000" },
+  { id: "screener", labelAr: "ماسح MersadScript وحزم المتجر", labelEn: "MersadScript Screener & Bundles", free: true, pro: true, premium: true },
+  { id: "replay", labelAr: "مختبر المؤشرات داخل Replay", labelEn: "Replay Indicator Tester", free: true, pro: true, premium: true },
+  { id: "voice", labelAr: "صوت الغرف المباشرة (WebRTC P2P)", labelEn: "Live Rooms WebRTC Voice", free: true, pro: true, premium: true },
+  { id: "private_rt", labelAr: "تشغيل خاص للسكربتات (Private Runtime)", labelEn: "Private server-side script runtime", free: false, pro: true, premium: true },
+  { id: "seller", labelAr: "لوحة البائع والتقاط صور الشارت", labelEn: "Seller Dashboard & Canvas Thumbnails", free: true, pro: true, premium: true },
+  { id: "verified", labelAr: "أولوية توثيق المطورين", labelEn: "Verified creator review priority", free: false, pro: false, premium: true },
+  { id: "support", labelAr: "قناة الدعم", labelEn: "Support level", free: "Community", pro: "Priority", premium: "Dedicated" },
+];
+
+type InviteCodeRow = {
+  code: string;
+  max_uses: number;
+  used_count: number;
+  created_at: string;
+};
 
 const TIERS = [
   {
@@ -91,11 +124,96 @@ const TIERS = [
 
 export default function PlansPage() {
   const router = useRouter();
-  const { profile, setAuthModalOpen } = useChartStore();
+  const { profile, setProfile, setAuthModalOpen } = useChartStore();
   const { locale, tx } = useLocale();
   const { add } = useToast();
   const [requestedTier, setRequestedTier] = React.useState<string | null>(null);
   const [requestBusy, setRequestBusy] = React.useState<string | null>(null);
+  const [invites, setInvites] = React.useState<InviteCodeRow[]>([]);
+  const [inviteLoading, setInviteLoading] = React.useState(false);
+  const [generatingInvite, setGeneratingInvite] = React.useState(false);
+  const [copiedCode, setCopiedCode] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    const sb = getSupabaseClient();
+    if (!sb || !profile) {
+      setInvites([]);
+      return;
+    }
+    let active = true;
+    setInviteLoading(true);
+    void sb
+      .from("invite_codes")
+      .select("code, max_uses, used_count, created_at")
+      .eq("creator_id", profile.id)
+      .order("created_at", { ascending: false })
+      .limit(12)
+      .then(({ data }) => {
+        if (!active) return;
+        if (Array.isArray(data)) setInvites(data as InviteCodeRow[]);
+        setInviteLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [profile]);
+
+  const referralStats = React.useMemo(() => summarizeReferralStats(invites), [invites]);
+
+  const handleGenerateInvite = async () => {
+    if (!profile) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const sb = getSupabaseClient();
+    if (!sb) return;
+    setGeneratingInvite(true);
+    try {
+      const { data, error } = await sb.rpc("create_user_invite_code", { p_max_uses: 5 });
+      if (error) throw error;
+      const code = String(data);
+      setInvites((prev) => [
+        { code, max_uses: 5, used_count: 0, created_at: new Date().toISOString() },
+        ...prev,
+      ]);
+      setProfile({ ...profile, invite_quota: Math.max(0, (profile.invite_quota ?? 1) - 1) });
+      add({
+        title: tx("تم إنشاء رابط الدعوة", "Referral Invite Created"),
+        description: code,
+        type: "success",
+      });
+    } catch (err: any) {
+      add({
+        title: tx("تعذر إنشاء رابط دعوة", "Could Not Generate Invite Link"),
+        description: err?.message,
+        type: "error",
+      });
+    } finally {
+      setGeneratingInvite(false);
+    }
+  };
+
+  const handleCopyInvite = async (code: string) => {
+    const url = buildReferralInviteUrl(code);
+    if (!url) return;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedCode(code);
+      window.setTimeout(() => setCopiedCode((cur) => (cur === code ? null : cur)), 2000);
+      add({
+        title: tx("تم نسخ رابط الدعوة", "Invite Link Copied"),
+        description: url,
+        type: "success",
+        duration: 2200,
+      });
+    } catch {
+      add({
+        title: tx("انسخ الرابط يدوياً", "Copy link manually"),
+        description: url,
+        type: "warning",
+      });
+    }
+  };
 
   const handleSelectPlan = async (tierId: string) => {
     if (!profile) {
@@ -219,6 +337,219 @@ export default function PlansPage() {
             );
           })}
         </div>
+
+        {/* Detailed Tier Comparison Matrix */}
+        <section className="mt-12 rounded-2xl liquid-card overflow-hidden">
+          <div className="px-6 py-4 border-b border-border/70">
+            <h2 className="text-lg font-bold text-text">
+              {tx("مقارنة تفصيلية بين الباقات", "Detailed Plan Comparison")}
+            </h2>
+            <p className="text-xs text-muted mt-0.5">
+              {tx(
+                "كل المزايا الأساسية متاحة مجاناً ($0/شهر) — الترقية لزيادة السعات والحدود فقط.",
+                "Core charting, MersadScript, Replay Tester, and Screener stay free — upgrade only when you need higher limits."
+              )}
+            </p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs sm:text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-border/70 bg-surface/60 text-muted">
+                  <th className="text-start py-3 px-5 font-semibold">
+                    {tx("الميزة", "Feature")}
+                  </th>
+                  <th className="text-center py-3 px-4 font-bold text-text">
+                    {tx("مجاني", "Free")}
+                  </th>
+                  <th className="text-center py-3 px-4 font-bold text-accent bg-accent/5">
+                    {tx("محترف", "Pro")}
+                  </th>
+                  <th className="text-center py-3 px-4 font-bold text-text">
+                    {tx("مميز", "Premium")}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {COMPARISON_MATRIX.map((row) => {
+                  const renderCell = (val: string | boolean) => {
+                    if (val === true) {
+                      return (
+                        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-up/15 text-up">
+                          <Check className="w-3.5 h-3.5" />
+                        </span>
+                      );
+                    }
+                    if (val === false) {
+                      return (
+                        <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-surface-2 text-muted/60">
+                          <Minus className="w-3.5 h-3.5" />
+                        </span>
+                      );
+                    }
+                    return (
+                      <span dir="ltr" className="font-mono text-text font-medium">
+                        {val}
+                      </span>
+                    );
+                  };
+                  return (
+                    <tr
+                      key={row.id}
+                      className="border-b last:border-b-0 border-border/50 hover:bg-surface/40 transition-colors"
+                    >
+                      <td className="py-3 px-5 text-text">{tx(row.labelAr, row.labelEn)}</td>
+                      <td className="py-3 px-4 text-center">{renderCell(row.free)}</td>
+                      <td className="py-3 px-4 text-center bg-accent/5">{renderCell(row.pro)}</td>
+                      <td className="py-3 px-4 text-center">{renderCell(row.premium)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* Referral Invite Links & Tracking */}
+        <section className="mt-10 rounded-2xl liquid-card p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <h2 className="text-lg font-bold text-text flex items-center gap-2">
+                <Gift className="w-5 h-5 text-accent" />
+                <span>{tx("روابط الدعوة والإحالة", "Referral Invite Links")}</span>
+              </h2>
+              <p className="text-xs text-muted">
+                {tx(
+                  "شارك رابط دعوتك المباشر مع المتداولين وتابع عدد التسجيلات من كل كود.",
+                  "Share your direct invite link (?invite=CODE) and track how many traders joined with each code."
+                )}
+              </p>
+            </div>
+            {profile ? (
+              <button
+                type="button"
+                disabled={generatingInvite || (profile.invite_quota ?? 1) <= 0}
+                onClick={() => void handleGenerateInvite()}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:bg-accent-hover disabled:opacity-50 shrink-0"
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>
+                  {generatingInvite
+                    ? tx("جاري الإنشاء…", "Creating…")
+                    : tx("إنشاء رابط دعوة جديد", "Generate Invite Link")}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl border border-accent/40 bg-accent/10 text-accent text-xs font-semibold hover:bg-accent/20 shrink-0"
+              >
+                <span>{tx("سجّل للحصول على رابطك", "Sign In for Invite Link")}</span>
+              </button>
+            )}
+          </div>
+
+          {profile && (
+            <>
+              <div className="grid grid-cols-3 gap-3 text-xs">
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <div className="text-muted mb-1 flex items-center gap-1">
+                    <Link2 className="w-3 h-3" />
+                    <span>{tx("الروابط المنشأة", "Codes Created")}</span>
+                  </div>
+                  <div dir="ltr" className="font-mono text-lg font-bold text-text">
+                    {referralStats.totalCodes}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <div className="text-muted mb-1 flex items-center gap-1">
+                    <Users className="w-3 h-3" />
+                    <span>{tx("إجمالي الإحالات", "Referred Signups")}</span>
+                  </div>
+                  <div dir="ltr" className="font-mono text-lg font-bold text-up">
+                    {referralStats.totalUses}
+                    <span className="text-xs font-normal text-muted ms-1">
+                      / {referralStats.totalCapacity}
+                    </span>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-border bg-surface p-3">
+                  <div className="text-muted mb-1">{tx("رصيد الدعوات المتبقي", "Remaining Quota")}</div>
+                  <div dir="ltr" className="font-mono text-lg font-bold text-accent">
+                    {Math.max(0, profile.invite_quota ?? 1)}
+                  </div>
+                </div>
+              </div>
+
+              {inviteLoading ? (
+                <div className="text-xs text-muted py-3 text-center">
+                  {tx("جاري تحميل روابط الدعوة…", "Loading invite codes…")}
+                </div>
+              ) : invites.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border bg-surface/60 p-5 text-center text-xs text-muted">
+                  {tx(
+                    "لم تنشئ أي رابط دعوة بعد. اضغط على «إنشاء رابط دعوة جديد» للبدء.",
+                    "No invite links yet. Click \"Generate Invite Link\" to share MersadX with fellow traders."
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {invites.map((inv) => {
+                    const url = buildReferralInviteUrl(inv.code);
+                    const pct =
+                      inv.max_uses > 0
+                        ? Math.min(100, Math.round((inv.used_count / inv.max_uses) * 100))
+                        : 0;
+                    const isCopied = copiedCode === inv.code;
+                    return (
+                      <div
+                        key={inv.code}
+                        className="rounded-xl border border-border bg-surface p-3 flex flex-col sm:flex-row sm:items-center gap-3 text-xs"
+                      >
+                        <div className="flex-1 min-w-0 space-y-1.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              dir="ltr"
+                              className="px-2 py-0.5 rounded bg-accent/15 text-accent font-mono font-bold"
+                            >
+                              {inv.code}
+                            </span>
+                            <span dir="ltr" className="font-mono text-muted truncate max-w-xs sm:max-w-md">
+                              {url}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <div className="flex-1 max-w-48 h-1.5 rounded-full bg-surface-2 overflow-hidden">
+                              <div
+                                className="h-full bg-up transition-all"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <span dir="ltr" className="font-mono text-muted">
+                              {inv.used_count} / {inv.max_uses} {tx("استخدام", "uses")}
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyInvite(inv.code)}
+                          className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border font-medium transition-colors shrink-0 ${
+                            isCopied
+                              ? "border-up/40 bg-up/10 text-up"
+                              : "border-border bg-surface-2 text-text hover:border-accent/50"
+                          }`}
+                        >
+                          {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{isCopied ? tx("تم النسخ", "Copied") : tx("نسخ الرابط", "Copy Link")}</span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          )}
+        </section>
 
         <div className="mt-10 rounded-2xl liquid-panel p-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">
           <div className="space-y-1 text-center sm:text-start">

@@ -21,6 +21,7 @@ import {
   Download,
   SlidersHorizontal,
   Sparkles,
+  LayoutDashboard,
 } from "lucide-react";
 import { useToast } from "@/lib/toast";
 import { getSupabaseClient, isSupabaseConfigured, type Script } from "@/lib/supabase";
@@ -29,6 +30,8 @@ import { useChartStore, type ScriptInputDef } from "@/lib/store";
 import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
 import { StrategyTesterView } from "@/components/scripting/StrategyTesterView";
 import { NewScriptWizard } from "@/components/scripting/NewScriptWizard";
+import { SellerDashboardModal } from "@/components/store/SellerDashboardModal";
+import { getEditWindowStatus } from "@/lib/store-bundles";
 import { mersadScriptExtensions } from "@/lib/scripting/codemirror-mersadscript";
 import { useLocale } from "@/lib/locale";
 import { isDelayedSymbol } from "@mersadx/shared";
@@ -143,6 +146,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const [exportMenuOpen, setExportMenuOpen] = React.useState(false);
   const [examplesDrawerOpen, setExamplesDrawerOpen] = React.useState(false);
   const [wizardOpen, setWizardOpen] = React.useState(false);
+  const [sellerDashboardOpen, setSellerDashboardOpen] = React.useState(false);
   const optionsMenuRef = React.useRef<HTMLDivElement>(null);
   const exportMenuRef = React.useRef<HTMLDivElement>(null);
   const [catalogLoaded, setCatalogLoaded] = React.useState(false);
@@ -1003,6 +1007,35 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                           onChange={(e) => setIsPrivateRuntime(e.target.checked)}
                         />
                       </label>
+                      {editingScriptId && (() => {
+                        const cur = myScripts.find((s) => s.id === editingScriptId);
+                        if (!cur?.is_public) return null;
+                        const win = getEditWindowStatus(cur.created_at || cur.updated_at);
+                        return (
+                          <div
+                            className={`px-2 py-1 rounded border text-[11px] font-mono ${
+                              win.isOpen
+                                ? "border-up/40 bg-up/10 text-up"
+                                : "border-amber-500/40 bg-amber-500/10 text-amber-400"
+                            }`}
+                          >
+                            {win.isOpen
+                              ? tx(`نافذة التعديل: ${win.remainingLabel}`, `1h Edit Window: ${win.remainingLabel}`)
+                              : tx("انتهت نافذة الساعة", "1h Edit Window Closed")}
+                          </div>
+                        );
+                      })()}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOptionsMenuOpen(false);
+                          setSellerDashboardOpen(true);
+                        }}
+                        className="w-full pt-1.5 border-t border-border/60 flex items-center justify-center gap-1.5 text-accent hover:underline font-medium"
+                      >
+                        <LayoutDashboard className="w-3 h-3" />
+                        <span>{tx("لوحة البائع والتقاط الشارت", "Seller Dashboard & Capture")}</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -1721,6 +1754,17 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
         initialLanguage={language}
         onClose={() => setWizardOpen(false)}
         onCreate={handleWizardCreate}
+      />
+      <SellerDashboardModal
+        open={sellerDashboardOpen}
+        onClose={() => setSellerDashboardOpen(false)}
+        onScriptUpdated={(updated) => {
+          setMyScripts((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+          if (editingScriptId === updated.id) {
+            setIsPublic(Boolean(updated.is_public));
+            setIsPrivateRuntime(Boolean(updated.is_private_runtime));
+          }
+        }}
       />
     </div>
   );

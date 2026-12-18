@@ -246,6 +246,19 @@ export function ChartAIInspector({
     return aiZones;
   }, [activeSchool, aiZones]);
 
+  const activeBarsForEngines = React.useMemo(() => {
+    if (bars.length > 0) return bars;
+    const snap = chartActionsRef.current?.getSnapshot?.()?.bars ?? [];
+    return snap.map((b) => ({
+      timestamp: b.time,
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+      volume: b.volume,
+    }));
+  }, [bars, chartActionsRef]);
+
   const hasContent = Boolean(
     aiAnalysis || aiZones.length > 0 || aiSummaryAr || aiSummaryEn
   );
@@ -342,19 +355,6 @@ export function ChartAIInspector({
       duration: 2500,
     });
   };
-
-  const activeBarsForEngines = React.useMemo(() => {
-    if (bars.length > 0) return bars;
-    const snap = chartActionsRef.current?.getSnapshot?.()?.bars ?? [];
-    return snap.map((b) => ({
-      timestamp: b.time,
-      open: b.open,
-      high: b.high,
-      low: b.low,
-      close: b.close,
-      volume: b.volume,
-    }));
-  }, [bars, chartActionsRef]);
 
   const calendarEvents = externalCalendarEvents ?? fetchedCalendarEvents;
 
