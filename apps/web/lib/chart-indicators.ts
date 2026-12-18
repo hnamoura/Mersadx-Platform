@@ -3478,6 +3478,330 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
   });
 
   kc.registerOverlay({
+    name: "aiHarmonicPattern",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, coordinates, overlay, xAxis, yAxis }) => {
+      if (!chart || !xAxis || !yAxis) return [];
+      const dataList = chart.getDataList?.() ?? [];
+      if (!dataList.length) return [];
+      const ext = (overlay.extendData || {}) as {
+        pattern?: string;
+        direction?: "bullish" | "bearish";
+        status?: "completed" | "forming";
+        accuracyScore?: number;
+        points?: Array<{ label: string; price: number; timestamp: number; kind: "high" | "low"; projected?: boolean }>;
+        ratios?: Array<{ leg: string; actual: number; passed: boolean }>;
+        prz?: { low: number; high: number; center: number };
+        invalidationPrice?: number;
+        tp1?: number;
+        tp2?: number;
+        formingDTarget?: { low: number; high: number; projectedPrice: number; projectedTime: number } | null;
+        isAlternate?: boolean;
+        selected?: boolean;
+        showInvalidation?: boolean;
+        hideInvalidationLabel?: boolean;
+        symbol?: string;
+        theme?: "dark" | "light";
+      };
+      const pts = ext.points ?? [];
+      if (pts.length < 4) return [];
+
+      const isLight = ext.theme === "light";
+      const isBull = ext.direction !== "bearish";
+      const isForming = ext.status === "forming";
+      const isAlt = Boolean(ext.isAlternate);
+
+      const n = dataList.length;
+      const xLast = xAxis.convertToPixel(n - 1);
+      const xPrev = xAxis.convertToPixel(Math.max(0, n - 2));
+      const barPx = Math.max(4, Math.abs(xLast - xPrev));
+      const stepMs = n > 1 ? Math.max(60_000, dataList[n - 1].timestamp - dataList[Math.max(0, n - 2)].timestamp) : 3_600_000;
+      const lastTs = dataList[n - 1].timestamp;
+
+      const toPixelPt = (p: { timestamp: number; price: number }) => {
+        if (p.timestamp <= lastTs) {
+          let idx = 0;
+          for (let i = 0; i < n; i++) {
+            if (dataList[i].timestamp >= p.timestamp) {
+              idx = i;
+              break;
+            }
+          }
+          return { x: xAxis.convertToPixel(idx), y: yAxis.convertToPixel(p.price) };
+        }
+        const barsAhead = (p.timestamp - lastTs) / stepMs;
+        return { x: xLast + barsAhead * barPx, y: yAxis.convertToPixel(p.price) };
+      };
+
+      const baseColor = isAlt
+        ? (isLight ? "#d97706" : "#f59e0b")
+        : isBull
+          ? (isLight ? "#059669" : "#10b981")
+          : (isLight ? "#e11d48" : "#f43f5e");
+      const fillAlpha = isAlt ? "14" : ext.selected ? "30" : "22";
+      const coords = pts.map(toPixelPt);
+      const figures: any[] = [];
+
+      // 1. Shaded triangles (X-A-B & B-C-D for 5pt; A-B-C & B-C-D for 4pt; 0-1-A, A-2-B, 2-B-3 for 6pt)
+      if (coords.length === 5) {
+        figures.push(
+          { type: "polygon", ignoreEvent: true, attrs: { coordinates: [coords[0], coords[1], coords[2]] }, styles: { style: "fill", color: `${baseColor}${fillAlpha}` } },
+          { type: "polygon", ignoreEvent: true, attrs: { coordinates: [coords[2], coords[3], coords[4]] }, styles: { style: "fill", color: `${baseColor}${fillAlpha}` } }
+        );
+      } else if (coords.length === 4) {
+        figures.push(
+          { type: "polygon", ignoreEvent: true, attrs: { coordinates: [coords[0], coords[1], coords[2]] }, styles: { style: "fill", color: `${baseColor}${fillAlpha}` } },
+          { type: "polygon", ignoreEvent: true, attrs: { coordinates: [coords[1], coords[2], coords[3]] }, styles: { style: "fill", color: `${baseColor}${fillAlpha}` } }
+        );
+      } else if (coords.length >= 6) {
+        figures.push(
+          { type: "polygon", ignoreEvent: true, attrs: { coordinates: [coords[0], coords[1], coords[2]] }, styles: { style: "fill", color: `${baseColor}${fillAlpha}` } },
+          { type: "polygon", ignoreEvent: true, attrs: { coordinates: [coords[2], coords[3], coords[4]] }, styles: { style: "fill", color: `${baseColor}${fillAlpha}` } },
+          { type: "polygon", ignoreEvent: true, attrs: { coordinates: [coords[3], coords[4], coords[5]] }, styles: { style: "fill", color: `${baseColor}${fillAlpha}` } }
+        );
+      }
+
+      // 2. Internal structural dashed diagonals (X-B, A-C, B-D / X-D)
+      const internalPairs: Array<[number, number]> =
+        coords.length >= 5
+          ? [[0, 2], [1, 3], [2, 4], [0, 4]]
+          : [[0, 2], [1, 3]];
+      for (const [iA, iB] of internalPairs) {
+        if (coords[iA] && coords[iB]) {
+          figures.push({
+            type: "line",
+            ignoreEvent: true,
+            attrs: { coordinates: [coords[iA], coords[iB]] },
+            styles: { color: `${baseColor}77`, size: 1, style: "dashed", dashedValue: [4, 4] },
+          });
+        }
+      }
+
+      // 3. Main pattern legs (solid confirmed legs, dashed forming final leg)
+      const lastPtProjected = Boolean(pts[pts.length - 1]?.projected);
+      const confirmedCoords = lastPtProjected ? coords.slice(0, -1) : coords;
+      if (confirmedCoords.length >= 2) {
+        figures.push({
+          type: "line",
+          attrs: { coordinates: confirmedCoords },
+          styles: {
+            color: baseColor,
+            size: ext.selected ? 2.6 : isAlt ? 1.6 : 2.1,
+            style: isAlt ? "dashed" : "solid",
+            dashedValue: [5, 4],
+          },
+        });
+      }
+      if (lastPtProjected && coords.length >= 2) {
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [coords[coords.length - 2], coords[coords.length - 1]] },
+          styles: { color: baseColor, size: 1.8, style: "dashed", dashedValue: [5, 4] },
+        });
+      }
+
+      // 4. Leg Fibonacci ratio labels
+      const getLegEndpoints = (leg: string): [number, number] | null => {
+        if (coords.length === 5) {
+          if (leg === "AB/XA") return [1, 2];
+          if (leg === "BC/AB") return [2, 3];
+          if (leg === "CD/BC" || leg === "CD/XC") return [3, 4];
+          if (leg === "AD/XA") return [0, 4];
+          if (leg === "XC/XA") return [0, 3];
+        } else if (coords.length === 4) {
+          if (leg === "BC/AB") return [1, 2];
+          if (leg === "CD/BC") return [2, 3];
+          if (leg === "CD/AB") return [0, 3];
+        } else if (coords.length >= 6) {
+          if (leg === "R1") return [1, 2];
+          if (leg === "D2") return [2, 3];
+          if (leg === "R2") return [3, 4];
+          if (leg === "D3") return [4, 5];
+        }
+        return null;
+      };
+
+      if (!isAlt && ext.ratios?.length) {
+        ext.ratios.forEach((r) => {
+          const pair = getLegEndpoints(r.leg);
+          if (!pair) return;
+          const pA = coords[pair[0]];
+          const pB = coords[pair[1]];
+          if (!pA || !pB) return;
+          figures.push({
+            type: "text",
+            ignoreEvent: true,
+            attrs: {
+              x: (pA.x + pB.x) / 2,
+              y: (pA.y + pB.y) / 2 - 8,
+              text: `${r.leg} ${r.actual.toFixed(3)}`,
+              align: "center",
+              baseline: "middle",
+            },
+            styles: {
+              style: "fill",
+              color: isLight ? "#0f172a" : "#eef2f7",
+              size: 10,
+              weight: "bold",
+              family: '"IBM Plex Mono", ui-monospace, monospace',
+              backgroundColor: isLight ? "rgba(248, 250, 252, 0.92)" : "rgba(15, 17, 23, 0.88)",
+              borderColor: baseColor,
+              borderSize: 1,
+              paddingLeft: 4,
+              paddingRight: 4,
+              paddingTop: 1,
+              paddingBottom: 1,
+              borderRadius: 3,
+            },
+          });
+        });
+      }
+
+      // 5. Vertex dots & X-A-B-C-D badges
+      pts.forEach((pt, idx) => {
+        const c = coords[idx];
+        const isHigh = pt.kind === "high";
+        const isProj = Boolean(pt.projected);
+        figures.push({
+          type: "circle",
+          attrs: { x: c.x, y: c.y, r: isProj ? 5 : 4.2 },
+          styles: { style: isProj ? "stroke" : "fill", color: baseColor, borderSize: 1.8 },
+        });
+        const badgeText =
+          idx === pts.length - 1 && ext.pattern
+            ? `${pt.label}${isProj ? "*" : ""} · ${ext.pattern} ${ext.accuracyScore ?? ""}%`
+            : pt.label;
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: c.x,
+            y: isHigh ? c.y - 18 : c.y + 12,
+            text: badgeText.trim(),
+            align: "center",
+          },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 11,
+            weight: "bold",
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            backgroundColor: isProj ? (isLight ? "#d97706" : "#f59e0b") : baseColor,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        });
+      });
+
+      // 6. PRZ cluster box / Forming D-zone target + TP1 / TP2 + Invalidation line
+      if (!isAlt && ext.prz) {
+        const dCoord = coords[coords.length - 1];
+        const cCoord = coords[coords.length - 2];
+        const boxStartX = isForming ? Math.min(dCoord.x - barPx * 3, cCoord.x + barPx * 2) : dCoord.x - barPx * 2;
+        const boxEndX = Math.max(dCoord.x + barPx * 10, boxStartX + 110);
+        const yPrzHigh = yAxis.convertToPixel(ext.prz.high);
+        const yPrzLow = yAxis.convertToPixel(ext.prz.low);
+        const przColor = isForming ? "#f59e0b" : baseColor;
+
+        figures.push(
+          {
+            type: "rect",
+            ignoreEvent: true,
+            attrs: {
+              x: boxStartX,
+              y: Math.min(yPrzHigh, yPrzLow),
+              width: Math.max(40, boxEndX - boxStartX),
+              height: Math.max(8, Math.abs(yPrzLow - yPrzHigh)),
+            },
+            styles: {
+              style: "stroke_fill",
+              color: `${przColor}24`,
+              borderColor: przColor,
+              borderSize: 1.2,
+              borderStyle: isForming ? "dashed" : "solid",
+              borderDashedValue: [4, 3],
+            },
+          },
+          {
+            type: "text",
+            ignoreEvent: true,
+            attrs: {
+              x: boxEndX - 4,
+              y: Math.min(yPrzHigh, yPrzLow) - 10,
+              text: isForming
+                ? `D-TARGET ${formatAIPricePlain(ext.prz.low, ext.symbol)}–${formatAIPricePlain(ext.prz.high, ext.symbol)}`
+                : `PRZ ${formatAIPricePlain(ext.prz.low, ext.symbol)}–${formatAIPricePlain(ext.prz.high, ext.symbol)}`,
+              align: "right",
+            },
+            styles: {
+              style: "fill",
+              color: isForming ? "#0f172a" : "#ffffff",
+              size: 10,
+              weight: "bold",
+              family: '"IBM Plex Mono", ui-monospace, monospace',
+              backgroundColor: przColor,
+              paddingLeft: 5,
+              paddingRight: 5,
+              paddingTop: 2,
+              paddingBottom: 2,
+              borderRadius: 4,
+            },
+          }
+        );
+
+        const targetStartX = dCoord.x;
+        const targetEndX = Math.max(boxEndX + 24, dCoord.x + 125);
+        const drawTarget = (price: number | undefined, label: string, color: string, bg: string) => {
+          if (!price || !Number.isFinite(price) || price <= 0) return;
+          const yT = yAxis.convertToPixel(price);
+          figures.push(
+            {
+              type: "line",
+              ignoreEvent: true,
+              attrs: { coordinates: [{ x: targetStartX, y: yT }, { x: targetEndX, y: yT }] },
+              styles: { color, size: 1.2, style: "dashed", dashedValue: [4, 3] },
+            },
+            {
+              type: "text",
+              ignoreEvent: true,
+              attrs: { x: targetEndX - 4, y: yT, text: `${label} ${formatAIPricePlain(price, ext.symbol)}`, align: "right", baseline: "middle" },
+              styles: {
+                style: "fill",
+                color: "#ffffff",
+                size: 10,
+                weight: "bold",
+                family: '"IBM Plex Mono", ui-monospace, monospace',
+                backgroundColor: bg,
+                paddingLeft: 5,
+                paddingRight: 5,
+                paddingTop: 1,
+                paddingBottom: 1,
+                borderRadius: 3,
+              },
+            }
+          );
+        };
+
+        drawTarget(ext.tp1, "TP1 0.382 AD", "rgba(34, 197, 94, 0.85)", isLight ? "rgba(21, 128, 61, 0.92)" : "rgba(22, 163, 74, 0.9)");
+        drawTarget(ext.tp2, "TP2 0.618 AD", "rgba(16, 185, 129, 0.9)", isLight ? "rgba(4, 120, 87, 0.94)" : "rgba(5, 150, 105, 0.92)");
+
+        if (ext.showInvalidation !== false && !ext.hideInvalidationLabel && ext.invalidationPrice && ext.invalidationPrice > 0) {
+          drawTarget(ext.invalidationPrice, "INV", "rgba(239, 68, 68, 0.85)", isLight ? "rgba(185, 28, 28, 0.94)" : "rgba(220, 38, 38, 0.92)");
+        }
+      }
+
+      return figures.length > 0 ? figures : (coordinates.length ? [] : []);
+    },
+  });
+
+  kc.registerOverlay({
     name: "aiInvalidationLine",
     totalStep: 2,
     needDefaultPointFigure: false,

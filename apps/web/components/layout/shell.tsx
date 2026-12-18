@@ -1412,7 +1412,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <div className="px-1.5 py-1 space-y-1">
                     <div className="text-[11px] text-muted">{tx("المدرسة التحليلية", "Analysis School")}</div>
                     <div className="grid grid-cols-3 gap-1">
-                      {(["confluence", "elliott", "smc", "wyckoff", "pa"] as AISchool[]).map((sc) => (
+                      {(["confluence", "elliott", "harmonic", "smc", "ict", "fibonacci", "sr"] as AISchool[]).map((sc) => (
                         <button
                           key={sc}
                           type="button"
@@ -3331,6 +3331,9 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                       zones: zonesList,
                       primaryWave: rawMeta.primaryWave ?? null,
                       alternateWave: rawMeta.alternateWave ?? null,
+                      primaryHarmonic: rawMeta.primaryHarmonic ?? null,
+                      alternateHarmonic: rawMeta.alternateHarmonic ?? null,
+                      harmonicPatterns: Array.isArray(rawMeta.harmonicPatterns) ? rawMeta.harmonicPatterns : undefined,
                       structureBreaks: Array.isArray(rawMeta.structureBreaks) ? rawMeta.structureBreaks : [],
                       fibLevels: Array.isArray(rawMeta.fibLevels) ? rawMeta.fibLevels : [],
                       tradeSetup: rawMeta.tradeSetup ?? null,

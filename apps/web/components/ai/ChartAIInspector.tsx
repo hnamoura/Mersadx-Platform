@@ -33,6 +33,7 @@ import {
 } from "@/lib/ai/structural-engine";
 import type {
   AIElliottCount,
+  AIHarmonicPattern,
   AILayerVisibility,
   AISchool,
   AITradeSetup,
@@ -40,11 +41,13 @@ import type {
   MtfTimeframeSignal,
 } from "@/lib/ai/types";
 import { ElliottWaveCard } from "./ElliottWaveCard";
+import { HarmonicPatternCard } from "./HarmonicPatternCard";
 import { TradeSetupCard } from "./TradeSetupCard";
 
 const SCHOOL_OPTIONS: Array<{ id: AISchool; labelEn: string; labelAr: string }> = [
   { id: "confluence", labelEn: "All", labelAr: "الشامل" },
   { id: "elliott", labelEn: "Elliott", labelAr: "إليوت" },
+  { id: "harmonic", labelEn: "Harmonic", labelAr: "هارمونيك" },
   { id: "smc", labelEn: "SMC", labelAr: "SMC" },
   { id: "ict", labelEn: "ICT", labelAr: "ICT" },
   { id: "fibonacci", labelEn: "Fib", labelAr: "فيبوناتشي" },
@@ -53,6 +56,7 @@ const SCHOOL_OPTIONS: Array<{ id: AISchool; labelEn: string; labelAr: string }> 
 
 const LAYER_META: Array<{ key: keyof AILayerVisibility; en: string; ar: string }> = [
   { key: "waves", en: "Waves", ar: "الموجات" },
+  { key: "harmonics", en: "Harmonic", ar: "هارمونيك" },
   { key: "zones", en: "Zones", ar: "المناطق" },
   { key: "fib", en: "Fibs", ar: "فيبوناتشي" },
   { key: "structure", en: "BOS/CHoCH", ar: "الهيكل" },
@@ -100,6 +104,8 @@ export function ChartAIInspector({
     setSelectedAIOverlayId,
     aiShowAlternateWave,
     setAIShowAlternateWave,
+    aiShowAlternateHarmonic,
+    setAIShowAlternateHarmonic,
     toggleAIZoneVisibility,
     setAIAnalysisPayload,
     addDrawing,
@@ -154,9 +160,10 @@ export function ChartAIInspector({
   const targetTimeframe = aiAnalysis?.timeframe || timeframe;
 
   const allowWaves = activeSchool === "elliott" || activeSchool === "confluence" || activeSchool === "general";
+  const allowHarmonics = activeSchool === "harmonic" || activeSchool === "confluence" || activeSchool === "general";
   const allowBreaks = activeSchool === "ict" || activeSchool === "smc" || activeSchool === "confluence" || activeSchool === "general";
   const scopedZones = React.useMemo(() => {
-    if (activeSchool === "elliott") return [];
+    if (activeSchool === "elliott" || activeSchool === "harmonic") return [];
     if (activeSchool === "ict") return aiZones.filter((z) => ["FVG", "OTE", "OB", "LIQ"].includes(z.type));
     if (activeSchool === "smc") return aiZones.filter((z) => ["OB", "SUPPLY", "DEMAND"].includes(z.type));
     if (activeSchool === "sr") return aiZones.filter((z) => z.type === "SR");
@@ -232,6 +239,30 @@ export function ChartAIInspector({
     addToast({
       title: tx("تم نسخ العد الموجي للرسم", "Wave Count Promoted to Drawing"),
       description: wave.activeWave,
+      type: "success",
+      duration: 2500,
+    });
+  };
+
+  const promoteHarmonicToDrawing = (pat: AIHarmonicPattern) => {
+    const id = `draw-harm-${Date.now()}`;
+    const isAbcd = pat.pattern === "AB=CD";
+    addDrawing({
+      id,
+      tool: isAbcd ? "abcd" : "xabcd",
+      points: pat.points.slice(0, isAbcd ? 4 : 5).map((pt) => ({
+        timestamp: pt.timestamp,
+        value: pt.price,
+      })),
+      color: pat.direction === "bullish" ? "#10b981" : "#f43f5e",
+      visible: true,
+      label: `${pat.direction === "bullish" ? "Bull" : "Bear"} ${pat.pattern} (${pat.accuracyScore}%)`,
+      timeframe: targetTimeframe,
+    });
+    setSelectedDrawingId(id);
+    addToast({
+      title: tx("تم نسخ نموذج الهارمونيك للرسم", "Harmonic Pattern Promoted"),
+      description: `${pat.pattern} (${pat.accuracyScore}%)`,
       type: "success",
       duration: 2500,
     });
@@ -468,6 +499,7 @@ export function ChartAIInspector({
   const visibleLayerMeta = LAYER_META.filter((l) => {
     if (activeSchool === "confluence" || activeSchool === "general") return true;
     if (activeSchool === "elliott") return l.key === "waves" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "harmonic") return l.key === "harmonics" || l.key === "setup" || l.key === "invalidation";
     if (activeSchool === "ict") return l.key === "zones" || l.key === "fib" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
     if (activeSchool === "smc") return l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
     if (activeSchool === "fibonacci") return l.key === "fib" || (scopedZones.length > 0 && l.key === "zones") || l.key === "setup" || l.key === "invalidation";
@@ -483,7 +515,14 @@ export function ChartAIInspector({
           tx("السيناريو البديل؟", "Alternate count?"),
           tx("أفضل دخول R:R؟", "Best R:R setup?"),
         ]
-      : activeSchool === "ict"
+      : activeSchool === "harmonic"
+        ? [
+            tx("ما منطقة الانعكاس PRZ؟", "Where is the PRZ?"),
+            tx("أهداف TP1 وTP2؟", "Harmonic targets?"),
+            tx("أين الإلغاء؟", "Where is invalidation?"),
+            tx("أفضل دخول R:R؟", "Best R:R setup?"),
+          ]
+        : activeSchool === "ict"
         ? [
             tx("مناطق FVG وOTE؟", "Active FVG & OTE?"),
             tx("أحدث BOS/CHoCH؟", "Latest BOS / CHoCH?"),
@@ -748,6 +787,22 @@ export function ChartAIInspector({
               onFocusWave={focusTimestamp}
               onPromoteWave={promoteWaveToDrawing}
               onAlertInvalidation={(px) => triggerAlert(px, "Elliott Invalidation")}
+              symbol={targetSymbol}
+              tx={tx}
+              locale={locale}
+            />
+          )}
+
+          {/* Harmonic Pattern Card */}
+          {allowHarmonics && aiAnalysis?.primaryHarmonic && (
+            <HarmonicPatternCard
+              primary={aiAnalysis.primaryHarmonic}
+              alternate={aiAnalysis.alternateHarmonic ?? null}
+              showAlternate={aiShowAlternateHarmonic}
+              onToggleAlternate={setAIShowAlternateHarmonic}
+              onFocusPattern={focusTimestamp}
+              onPromotePattern={promoteHarmonicToDrawing}
+              onAlertPrice={(px, lbl) => triggerAlert(px, lbl)}
               symbol={targetSymbol}
               tx={tx}
               locale={locale}

@@ -729,6 +729,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     selectedAIOverlayId,
     setSelectedAIOverlayId,
     aiShowAlternateWave,
+    aiShowAlternateHarmonic,
     alerts,
     addAlert,
     updateAlert,
@@ -3109,7 +3110,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    for (const grp of ["ai-zones", "ai-waves", "ai-invalidation", "ai-structure", "ai-fib", "ai-setup"]) {
+    for (const grp of ["ai-zones", "ai-waves", "ai-harmonics", "ai-invalidation", "ai-structure", "ai-fib", "ai-setup"]) {
       chart.removeOverlay({ groupId: grp });
     }
     if (!isMatchingPrimary) return;
@@ -3136,6 +3137,65 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     };
 
     const collisionItems: Array<{ id: string; y: number }> = [];
+    if (aiLayerVisibility.harmonics && aiAnalysis?.primaryHarmonic && aiAnalysis.primaryHarmonic.points.length >= 4) {
+      const ph = aiAnalysis.primaryHarmonic;
+      chart.createOverlay({
+        id: `ai-harmonic-${ph.id}`,
+        name: "aiHarmonicPattern",
+        groupId: "ai-harmonics",
+        lock: true,
+        points: [
+          { timestamp: ph.points[0].timestamp, value: ph.points[0].price },
+          {
+            timestamp: ph.points[ph.points.length - 1].timestamp,
+            value: ph.points[ph.points.length - 1].price,
+          },
+        ],
+        extendData: {
+          ...ph,
+          isAlternate: false,
+          showInvalidation: aiLayerVisibility.invalidation,
+          hideInvalidationLabel: Boolean(aiLayerVisibility.invalidation && aiAnalysis.invalidationPrice && aiAnalysis.invalidationPrice > 0),
+          symbol,
+          theme,
+          selected: selectedAIOverlayId === ph.id,
+        },
+        onClick: () => {
+          setSelectedAIOverlayId(selectedAIOverlayId === ph.id ? null : ph.id);
+          return true;
+        },
+      });
+
+      if (aiShowAlternateHarmonic && aiAnalysis.alternateHarmonic && aiAnalysis.alternateHarmonic.points.length >= 4) {
+        const ah = aiAnalysis.alternateHarmonic;
+        chart.createOverlay({
+          id: `ai-harmonic-${ah.id}`,
+          name: "aiHarmonicPattern",
+          groupId: "ai-harmonics",
+          lock: true,
+          points: [
+            { timestamp: ah.points[0].timestamp, value: ah.points[0].price },
+            {
+              timestamp: ah.points[ah.points.length - 1].timestamp,
+              value: ah.points[ah.points.length - 1].price,
+            },
+          ],
+          extendData: {
+            ...ah,
+            isAlternate: true,
+            showInvalidation: false,
+            symbol,
+            theme,
+            selected: selectedAIOverlayId === ah.id,
+          },
+          onClick: () => {
+            setSelectedAIOverlayId(selectedAIOverlayId === ah.id ? null : ah.id);
+            return true;
+          },
+        });
+      }
+    }
+
     if (aiLayerVisibility.invalidation && aiAnalysis?.invalidationPrice && aiAnalysis.invalidationPrice > 0) {
       collisionItems.push({ id: "inv", y: toPixelY(aiAnalysis.invalidationPrice) });
     }
@@ -3244,6 +3304,65 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }
     }
 
+    if (aiLayerVisibility.harmonics && aiAnalysis?.primaryHarmonic && aiAnalysis.primaryHarmonic.points.length >= 4) {
+      const ph = aiAnalysis.primaryHarmonic;
+      chart.createOverlay({
+        id: `ai-harmonic-${ph.id}`,
+        name: "aiHarmonicPattern",
+        groupId: "ai-harmonics",
+        lock: true,
+        points: [
+          { timestamp: ph.points[0].timestamp, value: ph.points[0].price },
+          {
+            timestamp: ph.points[ph.points.length - 1].timestamp,
+            value: ph.points[ph.points.length - 1].price,
+          },
+        ],
+        extendData: {
+          ...ph,
+          isAlternate: false,
+          showInvalidation: aiLayerVisibility.invalidation,
+          hideInvalidationLabel: Boolean(aiLayerVisibility.invalidation && aiAnalysis.invalidationPrice && aiAnalysis.invalidationPrice > 0),
+          symbol,
+          theme,
+          selected: selectedAIOverlayId === ph.id,
+        },
+        onClick: () => {
+          setSelectedAIOverlayId(selectedAIOverlayId === ph.id ? null : ph.id);
+          return true;
+        },
+      });
+
+      if (aiShowAlternateHarmonic && aiAnalysis.alternateHarmonic && aiAnalysis.alternateHarmonic.points.length >= 4) {
+        const ah = aiAnalysis.alternateHarmonic;
+        chart.createOverlay({
+          id: `ai-harmonic-${ah.id}`,
+          name: "aiHarmonicPattern",
+          groupId: "ai-harmonics",
+          lock: true,
+          points: [
+            { timestamp: ah.points[0].timestamp, value: ah.points[0].price },
+            {
+              timestamp: ah.points[ah.points.length - 1].timestamp,
+              value: ah.points[ah.points.length - 1].price,
+            },
+          ],
+          extendData: {
+            ...ah,
+            isAlternate: true,
+            showInvalidation: false,
+            symbol,
+            theme,
+            selected: selectedAIOverlayId === ah.id,
+          },
+          onClick: () => {
+            setSelectedAIOverlayId(selectedAIOverlayId === ah.id ? null : ah.id);
+            return true;
+          },
+        });
+      }
+    }
+
     if (aiLayerVisibility.invalidation && aiAnalysis?.invalidationPrice && aiAnalysis.invalidationPrice > 0) {
       chart.createOverlay({
         id: "ai-invalidation-line",
@@ -3327,6 +3446,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     aiLayerVisibility,
     selectedAIOverlayId,
     aiShowAlternateWave,
+    aiShowAlternateHarmonic,
     setSelectedAIOverlayId,
     isMatchingPrimary,
     symbol,

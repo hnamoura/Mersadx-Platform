@@ -28,6 +28,7 @@ import { isDrawingVisibleForTimeframe, type FibLevelConfig } from "@/lib/quant-i
 import {
   getDefaultLayersForSchool,
   type AIAnalysisPayload,
+  type AIHarmonicPattern,
   type AILayerVisibility,
   type AISchool,
   type AIZone,
@@ -38,7 +39,7 @@ import {
   resolveDefaultMobileMode,
   MOBILE_BREAKPOINT_PX,
 } from "@/lib/mobile-chart-ux";
-export type { AISchool, AIZone, AIAnalysisPayload, AILayerVisibility };
+export type { AISchool, AIZone, AIHarmonicPattern, AIAnalysisPayload, AILayerVisibility };
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
@@ -939,6 +940,8 @@ export interface ChartState {
   setSelectedAIOverlayId: (id: string | null) => void;
   aiShowAlternateWave: boolean;
   setAIShowAlternateWave: (show: boolean) => void;
+  aiShowAlternateHarmonic: boolean;
+  setAIShowAlternateHarmonic: (show: boolean) => void;
   toggleAIZoneVisibility: (zoneId: string) => void;
 
   addAlert: (alert: Omit<Alert, "id" | "createdAt" | "triggered">) => void;
@@ -1475,6 +1478,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [aiLayerVisibility, setAILayerVisibilityState] = React.useState<AILayerVisibility>(() => getDefaultLayersForSchool("confluence"));
   const [selectedAIOverlayId, setSelectedAIOverlayId] = React.useState<string | null>(null);
   const [aiShowAlternateWave, setAIShowAlternateWave] = React.useState(false);
+  const [aiShowAlternateHarmonic, setAIShowAlternateHarmonic] = React.useState(false);
   const [connectionStatus, setConnectionStatus] = React.useState<ConnectionStatus>("live");
   const [timeZone, setTimeZoneState] = React.useState<TimeZoneOption>("UTC");
   const [activePaneIndex, setActivePaneIndex] = React.useState(0);
@@ -4370,6 +4374,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setSelectedAIOverlayId,
       aiShowAlternateWave,
       setAIShowAlternateWave,
+      aiShowAlternateHarmonic,
+      setAIShowAlternateHarmonic,
       toggleAIZoneVisibility: (zoneId) => {
         setAIZonesState((prev) =>
           prev.map((z, idx) => ((z.id || `z-${idx}`) === zoneId ? { ...z, visible: z.visible === false } : z))
@@ -4389,6 +4395,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setAIAnalysisState(payload);
         setSelectedAIOverlayId(null);
         setAIShowAlternateWave(false);
+        setAIShowAlternateHarmonic(false);
         if (!payload) {
           setAIZonesState([]);
           setAIBiasState("neutral");
@@ -5561,6 +5568,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       aiLayerVisibility,
       selectedAIOverlayId,
       aiShowAlternateWave,
+      aiShowAlternateHarmonic,
       aiHistory,
       refreshAIHistory,
       deleteAIHistoryItem,

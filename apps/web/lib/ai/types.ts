@@ -1,5 +1,6 @@
 export type AISchool =
   | "elliott"
+  | "harmonic"
   | "smc"
   | "ict"
   | "fibonacci"
@@ -93,8 +94,75 @@ export interface AITradeSetup {
   rationaleAr: string;
 }
 
+export type HarmonicPatternName =
+  | "Gartley"
+  | "Bat"
+  | "Alt Bat"
+  | "Butterfly"
+  | "Crab"
+  | "Deep Crab"
+  | "Cypher"
+  | "Shark"
+  | "5-0"
+  | "AB=CD"
+  | "3-Drives";
+
+export interface AIHarmonicPoint {
+  label: "X" | "A" | "B" | "C" | "D" | "0" | "1" | "2" | "3" | string;
+  price: number;
+  timestamp: number;
+  barIndex: number;
+  kind: "high" | "low";
+  projected?: boolean;
+}
+
+export interface AIHarmonicRatio {
+  leg: string;
+  actual: number;
+  ideal: number;
+  min: number;
+  max: number;
+  passed: boolean;
+  accuracy: number;
+}
+
+export interface AIHarmonicConfirmation {
+  rsiDivergence: boolean;
+  macdDivergence: boolean;
+  reversalCandle: string | null;
+  reversalCandleAr?: string | null;
+  summaryEn: string;
+  summaryAr: string;
+}
+
+export interface AIHarmonicPattern {
+  id: string;
+  pattern: HarmonicPatternName;
+  patternAr: string;
+  direction: "bullish" | "bearish";
+  status: "completed" | "forming";
+  sensitivity: number;
+  accuracyScore: number;
+  points: AIHarmonicPoint[];
+  ratios: AIHarmonicRatio[];
+  prz: { low: number; high: number; center: number; label: string };
+  invalidationPrice: number;
+  tp1: number;
+  tp2: number;
+  formingDTarget?: {
+    low: number;
+    high: number;
+    projectedPrice: number;
+    projectedTime: number;
+  } | null;
+  confirmation: AIHarmonicConfirmation;
+  summaryEn: string;
+  summaryAr: string;
+}
+
 export interface AILayerVisibility {
   waves: boolean;
+  harmonics: boolean;
   zones: boolean;
   fib: boolean;
   structure: boolean;
@@ -105,19 +173,21 @@ export interface AILayerVisibility {
 export function getDefaultLayersForSchool(school: AISchool): AILayerVisibility {
   switch (school) {
     case "elliott":
-      return { waves: true, zones: false, fib: false, structure: false, setup: false, invalidation: true };
+      return { waves: true, harmonics: false, zones: false, fib: false, structure: false, setup: false, invalidation: true };
+    case "harmonic":
+      return { waves: false, harmonics: true, zones: false, fib: false, structure: false, setup: false, invalidation: true };
     case "ict":
-      return { waves: false, zones: true, fib: false, structure: true, setup: false, invalidation: true };
+      return { waves: false, harmonics: false, zones: true, fib: false, structure: true, setup: false, invalidation: true };
     case "smc":
-      return { waves: false, zones: true, fib: false, structure: true, setup: false, invalidation: true };
+      return { waves: false, harmonics: false, zones: true, fib: false, structure: true, setup: false, invalidation: true };
     case "fibonacci":
-      return { waves: false, zones: false, fib: true, structure: false, setup: false, invalidation: true };
+      return { waves: false, harmonics: false, zones: false, fib: true, structure: false, setup: false, invalidation: true };
     case "sr":
-      return { waves: false, zones: true, fib: false, structure: false, setup: false, invalidation: true };
+      return { waves: false, harmonics: false, zones: true, fib: false, structure: false, setup: false, invalidation: true };
     case "confluence":
     case "general":
     default:
-      return { waves: true, zones: true, fib: false, structure: true, setup: false, invalidation: true };
+      return { waves: true, harmonics: true, zones: true, fib: false, structure: true, setup: false, invalidation: true };
   }
 }
 
@@ -177,6 +247,9 @@ export interface AIAnalysisPayload {
   zones: AIZone[];
   primaryWave: AIElliottCount | null;
   alternateWave: AIElliottCount | null;
+  primaryHarmonic?: AIHarmonicPattern | null;
+  alternateHarmonic?: AIHarmonicPattern | null;
+  harmonicPatterns?: AIHarmonicPattern[];
   structureBreaks: AIStructureBreak[];
   fibLevels: AIFibLevel[];
   tradeSetup: AITradeSetup | null;

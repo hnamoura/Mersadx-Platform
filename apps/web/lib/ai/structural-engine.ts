@@ -7,6 +7,7 @@ import {
   type SimpleBar,
 } from "./elliott-engine";
 export type { SimpleBar };
+import { detectHarmonicPatterns } from "./harmonic-engine";
 import { formatAIPricePlain } from "./format";
 import { detectCandlePatterns } from "@/lib/candle-patterns";
 import type {
@@ -14,6 +15,7 @@ import type {
   AICandleConfirmation,
   AIChartPattern,
   AIFibLevel,
+  AIHarmonicPattern,
   AIScenarioCase,
   AISchool,
   AIStructureBreak,
@@ -568,9 +570,40 @@ function buildTradeSetup(
   };
 }
 
+function buildHarmonicTradeSetup(
+  bars: SimpleBar[],
+  harmonic: AIHarmonicPattern,
+  symbol: string
+): AITradeSetup | null {
+  if (bars.length === 0) return null;
+  const lastBar = bars[bars.length - 1];
+  const stepMs = medianBarStepMs(bars);
+  const bull = harmonic.direction === "bullish";
+  const entry = harmonic.status === "completed" ? lastBar.close : harmonic.prz.center;
+  const sl = harmonic.invalidationPrice;
+  const risk = Math.max(1e-6, bull ? entry - sl : sl - entry);
+  if (!Number.isFinite(risk) || risk <= 0) return null;
+  const tp1 = bull ? Math.max(harmonic.tp1, entry + risk * 1.1) : Math.min(harmonic.tp1, Math.max(1e-9, entry - risk * 1.1));
+  const tp2 = bull ? Math.max(harmonic.tp2, tp1 + risk * 0.8) : Math.min(harmonic.tp2, Math.max(1e-9, tp1 - risk * 0.8));
+  const reward = bull ? tp1 - entry : entry - tp1;
+  return {
+    id: `setup-harm-${harmonic.id}`,
+    direction: bull ? "long" : "short",
+    entry,
+    stopLoss: sl,
+    tp1,
+    tp2,
+    riskReward: Number(Math.max(0.5, reward / risk).toFixed(2)),
+    timeStart: lastBar.timestamp,
+    timeEnd: lastBar.timestamp + stepMs * 10,
+    rationaleEn: `${harmonic.pattern} ${harmonic.status} ${harmonic.direction} setup targeting TP1 ${formatAIPricePlain(tp1, symbol)} (0.382 AD) and TP2 ${formatAIPricePlain(tp2, symbol)} (0.618 AD) with invalidation at ${formatAIPricePlain(sl, symbol)}.`,
+    rationaleAr: `صفقة ${harmonic.patternAr} (${harmonic.direction === "bullish" ? "شراء" : "بيع"}) تستهدف TP1 عند ${formatAIPricePlain(tp1, symbol)} (0.382 AD) وTP2 عند ${formatAIPricePlain(tp2, symbol)} (0.618 AD) مع وقف خسارة عند ${formatAIPricePlain(sl, symbol)}.`,
+  };
+}
+
 /**
- * Full zero-cost client structural + Elliott Wave analyzer.
- * Strictly isolates each school (`elliott`, `ict`, `smc`, `fibonacci`, `sr`)
+ * Full zero-cost client structural + Elliott Wave + Harmonic analyzer.
+ * Strictly isolates each school (`elliott`, `harmonic`, `ict`, `smc`, `fibonacci`, `sr`)
  * while reserving unified multi-methodology synthesis for `confluence`.
  */
 export function analyzeChartLocally(
@@ -582,6 +615,7 @@ export function analyzeChartLocally(
   const windowBars = bars.slice(-220);
   const isConfluence = school === "confluence" || school === "general";
   const includeElliott = school === "elliott" || isConfluence;
+  const includeHarmonic = school === "harmonic" || isConfluence;
   const includeStructure = school === "ict" || school === "smc" || school === "sr" || isConfluence;
   const includeFib = school === "fibonacci" || school === "ict" || isConfluence;
 
@@ -590,6 +624,13 @@ export function analyzeChartLocally(
     : { primary: null, alternate: null };
   const primaryWave = includeElliott ? rawPrimaryWave : null;
   const alternateWave = includeElliott ? rawAlternateWave : null;
+
+  const { primary: rawPrimaryHarmonic, alternate: rawAlternateHarmonic, patterns: rawHarmonicPatterns } = includeHarmonic
+    ? detectHarmonicPatterns(windowBars, symbol)
+    : { primary: null, alternate: null, patterns: [] };
+  const primaryHarmonic = includeHarmonic ? rawPrimaryHarmonic : null;
+  const alternateHarmonic = includeHarmonic ? rawAlternateHarmonic : null;
+  const harmonicPatterns = includeHarmonic ? rawHarmonicPatterns : [];
 
   const { zones: baseZones, breaks: rawBreaks, trend } = includeStructure
     ? detectStructureAndZones(windowBars)
@@ -601,7 +642,7 @@ export function analyzeChartLocally(
 
   // Filter zones strictly to the active school so methods never mix unexpectedly
   let filteredZones: AIZone[] = [];
-  if (school === "elliott") {
+  if (school === "elliott" || school === "harmonic") {
     filteredZones = [];
   } else if (school === "ict") {
     filteredZones = [
@@ -624,24 +665,34 @@ export function analyzeChartLocally(
   const fibLevels = school === "fibonacci" || school === "ict" || isConfluence ? rawFibLevels : [];
 
   const waveBias = primaryWave ? (primaryWave.actionableBias ?? primaryWave.direction) : null;
+  const harmonicBias = primaryHarmonic ? primaryHarmonic.direction : null;
   const bias: "bullish" | "bearish" | "neutral" =
     school === "elliott" && waveBias
       ? waveBias
-      : school === "fibonacci"
-        ? fibTrend
-        : isConfluence && primaryWave && primaryWave.confidence >= 74 && waveBias
-          ? waveBias
-          : trend;
+      : school === "harmonic" && harmonicBias
+        ? harmonicBias
+        : school === "fibonacci"
+          ? fibTrend
+          : isConfluence && primaryWave && primaryWave.confidence >= 74 && waveBias
+            ? waveBias
+            : isConfluence && primaryHarmonic && primaryHarmonic.accuracyScore >= 76 && harmonicBias
+              ? harmonicBias
+              : trend;
 
   const lastClose = windowBars[windowBars.length - 1]?.close ?? 0;
   const waveInv =
     waveBias === bias && primaryWave?.invalidationPrice != null
       ? primaryWave.invalidationPrice
       : null;
+  const harmonicInv =
+    school === "harmonic" && primaryHarmonic?.invalidationPrice != null
+      ? primaryHarmonic.invalidationPrice
+      : null;
   const opposingZone = filteredZones.find((z) =>
     bias === "bullish" ? z.price_low < lastClose : z.price_high > lastClose
   );
   const rawInv =
+    harmonicInv ??
     waveInv ??
     (opposingZone
       ? bias === "bullish"
@@ -651,11 +702,13 @@ export function analyzeChartLocally(
         ? (windowBars[windowBars.length - 1]?.low ?? lastClose) * 0.985
         : (windowBars[windowBars.length - 1]?.high ?? lastClose) * 1.015);
   const invalidationPrice =
-    bias === "bullish" && rawInv >= lastClose && lastClose > 0
-      ? lastClose * 0.982
-      : bias === "bearish" && rawInv <= lastClose && lastClose > 0
-        ? lastClose * 1.018
-        : rawInv;
+    harmonicInv != null
+      ? harmonicInv
+      : bias === "bullish" && rawInv >= lastClose && lastClose > 0
+        ? lastClose * 0.982
+        : bias === "bearish" && rawInv <= lastClose && lastClose > 0
+          ? lastClose * 1.018
+          : rawInv;
 
   const syncedPrimaryWave =
     primaryWave && waveBias === bias && Math.abs(invalidationPrice - primaryWave.invalidationPrice) > 1e-9
@@ -672,18 +725,29 @@ export function analyzeChartLocally(
       : primaryWave;
 
   const targetHint = syncedPrimaryWave && waveBias === bias ? syncedPrimaryWave.targetZone : null;
-  const tradeSetup = buildTradeSetup(windowBars, bias, filteredZones, invalidationPrice, targetHint, symbol);
+  const harmonicSetup =
+    school === "harmonic" && primaryHarmonic
+      ? buildHarmonicTradeSetup(windowBars, primaryHarmonic, symbol)
+      : null;
+  const tradeSetup =
+    harmonicSetup ?? buildTradeSetup(windowBars, bias, filteredZones, invalidationPrice, targetHint, symbol);
 
   const confidence = Math.round(
-    school === "elliott" && syncedPrimaryWave
-      ? syncedPrimaryWave.confidence
-      : syncedPrimaryWave
-        ? syncedPrimaryWave.confidence * 0.55 + (structureBreaks.length > 0 ? 32 : 20)
-        : structureBreaks.length > 0
-          ? 74
-          : filteredZones.length > 0 || fibLevels.length > 0
-            ? 68
-            : 58
+    school === "harmonic" && primaryHarmonic
+      ? primaryHarmonic.accuracyScore
+      : school === "harmonic"
+        ? 52
+        : school === "elliott" && syncedPrimaryWave
+          ? syncedPrimaryWave.confidence
+          : syncedPrimaryWave
+            ? syncedPrimaryWave.confidence * 0.55 + (structureBreaks.length > 0 ? 32 : 20)
+            : primaryHarmonic
+              ? primaryHarmonic.accuracyScore * 0.6 + (structureBreaks.length > 0 ? 28 : 18)
+              : structureBreaks.length > 0
+                ? 74
+                : filteredZones.length > 0 || fibLevels.length > 0
+                  ? 68
+                  : 58
   );
 
   const freshCount = filteredZones.filter((z) => z.status === "fresh").length;
@@ -701,6 +765,13 @@ export function analyzeChartLocally(
     summaryAr = syncedPrimaryWave
       ? `تحليل موجات إليوت لـ ${symbol} (${timeframe}) (ثقة ${confidence}%): ${syncedPrimaryWave.summaryAr}`
       : `فحص موجات إليوت لـ ${symbol} (${timeframe}): لم يكتمل عدّ موجي مؤهل حتى الآن (ميل ${biasAr}).`;
+  } else if (school === "harmonic") {
+    summaryEn = primaryHarmonic
+      ? `${symbol} (${timeframe}) Harmonic (${confidence}%): ${primaryHarmonic.summaryEn}`
+      : `${symbol} (${timeframe}) Harmonic scan found no qualified XABCD, AB=CD, or 3-Drives pattern yet (${bias.toUpperCase()} swing tilt).`;
+    summaryAr = primaryHarmonic
+      ? `تحليل الهارمونيك لـ ${symbol} (${timeframe}) (دقة ${confidence}%): ${primaryHarmonic.summaryAr}`
+      : `فحص الهارمونيك لـ ${symbol} (${timeframe}): لم يكتمل نموذج توافقي مؤهل حتى الآن (ميل ${biasAr}).`;
   } else if (school === "ict") {
     summaryEn = `${symbol} (${timeframe}) ICT Liquidity & FVG (${confidence}%): ${bias.toUpperCase()} bias with ${freshCount} active FVG/OTE zones, ${bosCount} BOS and ${chochCount} CHoCH displacement shifts.`;
     summaryAr = `تحليل ICT للسيولة وفجوات السعر لـ ${symbol} (${timeframe}) (ثقة ${confidence}%): اتجاه ${biasAr} مع ${freshCount} فجوات FVG/OTE نشطة، ${bosCount} كسر هيكل BOS و${chochCount} تحول CHoCH.`;
@@ -813,6 +884,9 @@ export function analyzeChartLocally(
     zones: filteredZones,
     primaryWave: syncedPrimaryWave,
     alternateWave,
+    primaryHarmonic,
+    alternateHarmonic,
+    harmonicPatterns,
     structureBreaks,
     fibLevels,
     tradeSetup,
@@ -906,9 +980,46 @@ export function answerLocalQuestion(
     return tx(`منطقة الجيب الذهبي (Golden Pocket): ${txt}`, `Golden Pocket levels: ${txt}`);
   }
 
+  if (
+    q.includes("harmonic") ||
+    q.includes("prz") ||
+    q.includes("gartley") ||
+    q.includes("bat") ||
+    q.includes("butterfly") ||
+    q.includes("crab") ||
+    q.includes("cypher") ||
+    q.includes("shark") ||
+    q.includes("5-0") ||
+    q.includes("abcd") ||
+    q.includes("drives") ||
+    q.includes("هارمونيك") ||
+    q.includes("توافق") ||
+    q.includes("منطقة الانعكاس")
+  ) {
+    const h = analysis.primaryHarmonic;
+    if (!h) {
+      return tx(
+        "لا يوجد نموذج هارمونيك مؤهل في هذا التحليل حالياً.",
+        "No qualified harmonic pattern is active in this scan."
+      );
+    }
+    const ratiosStr = h.ratios.map((r) => `${r.leg} ${r.actual.toFixed(3)}`).join(" | ");
+    return tx(
+      `${h.patternAr} (${h.status === "forming" ? "قيد التكوّن" : "مكتمل"}، دقة ${h.accuracyScore}%): ${ratiosStr}. منطقة PRZ عند ${formatAIPricePlain(h.prz.low, analysis.symbol)}–${formatAIPricePlain(h.prz.high, analysis.symbol)}، TP1 ${formatAIPricePlain(h.tp1, analysis.symbol)}، TP2 ${formatAIPricePlain(h.tp2, analysis.symbol)}. التأكيد: ${h.confirmation.summaryAr}.`,
+      `${h.direction.toUpperCase()} ${h.pattern} (${h.status}, ${h.accuracyScore}%): ${ratiosStr}. PRZ ${formatAIPricePlain(h.prz.low, analysis.symbol)}–${formatAIPricePlain(h.prz.high, analysis.symbol)}, TP1 ${formatAIPricePlain(h.tp1, analysis.symbol)} (0.382 AD), TP2 ${formatAIPricePlain(h.tp2, analysis.symbol)} (0.618 AD). Confirmation: ${h.confirmation.summaryEn}.`
+    );
+  }
+
   if (q.includes("wave") || q.includes("target") || q.includes("موج") || q.includes("هدف")) {
     const w = analysis.primaryWave;
     if (!w) {
+      const h = analysis.primaryHarmonic;
+      if (h) {
+        return tx(
+          `أهداف نموذج ${h.patternAr}: TP1 عند ${formatAIPricePlain(h.tp1, analysis.symbol)} (0.382 AD) وTP2 عند ${formatAIPricePlain(h.tp2, analysis.symbol)} (0.618 AD) مع منطقة PRZ عند ${formatAIPricePlain(h.prz.low, analysis.symbol)}–${formatAIPricePlain(h.prz.high, analysis.symbol)}.`,
+          `${h.pattern} harmonic targets: TP1 at ${formatAIPricePlain(h.tp1, analysis.symbol)} (0.382 AD) and TP2 at ${formatAIPricePlain(h.tp2, analysis.symbol)} (0.618 AD), PRZ ${formatAIPricePlain(h.prz.low, analysis.symbol)}–${formatAIPricePlain(h.prz.high, analysis.symbol)}.`
+        );
+      }
       const setup = analysis.tradeSetup;
       return setup
         ? tx(`الأهداف الهيكلية عند ${formatAIPricePlain(setup.tp1, analysis.symbol)} و${formatAIPricePlain(setup.tp2, analysis.symbol)}.`, `Structural targets sit at ${formatAIPricePlain(setup.tp1, analysis.symbol)} and ${formatAIPricePlain(setup.tp2, analysis.symbol)}.`)

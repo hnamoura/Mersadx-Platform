@@ -47,6 +47,7 @@ const QUICK_SYMBOLS = ["BTCUSDT", "ETHUSDT", "SOLUSDT", "GC=F", "EURUSD=X", "NVD
 const SCHOOL_OPTIONS: Array<{ id: AISchool; labelEn: string; labelAr: string }> = [
   { id: "confluence", labelEn: "Confluence", labelAr: "الشامل" },
   { id: "elliott", labelEn: "Elliott Wave", labelAr: "موجات إليوت" },
+  { id: "harmonic", labelEn: "Harmonic", labelAr: "الهارمونيك" },
   { id: "smc", labelEn: "SMC", labelAr: "الأموال الذكية" },
   { id: "ict", labelEn: "ICT", labelAr: "ICT السيولة" },
   { id: "fibonacci", labelEn: "Fibonacci", labelAr: "فيبوناتشي" },
@@ -366,6 +367,9 @@ export default function AIPage() {
       zones: zonesList,
       primaryWave: isWrapped ? (rawMeta.primaryWave ?? null) : null,
       alternateWave: isWrapped ? (rawMeta.alternateWave ?? null) : null,
+      primaryHarmonic: isWrapped ? (rawMeta.primaryHarmonic ?? null) : null,
+      alternateHarmonic: isWrapped ? (rawMeta.alternateHarmonic ?? null) : null,
+      harmonicPatterns: isWrapped && Array.isArray(rawMeta.harmonicPatterns) ? rawMeta.harmonicPatterns : undefined,
       structureBreaks: isWrapped && Array.isArray(rawMeta.structureBreaks) ? rawMeta.structureBreaks : [],
       fibLevels: isWrapped && Array.isArray(rawMeta.fibLevels) ? rawMeta.fibLevels : [],
       tradeSetup: isWrapped ? (rawMeta.tradeSetup ?? null) : null,

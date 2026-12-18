@@ -729,6 +729,8 @@ export default function ChartPage() {
             invalidationPrice: localPayload.invalidationPrice,
             ...(localPayload.primaryWave ? { primaryWave: localPayload.primaryWave } : {}),
             ...(localPayload.alternateWave ? { alternateWave: localPayload.alternateWave } : {}),
+            ...(localPayload.primaryHarmonic ? { primaryHarmonic: localPayload.primaryHarmonic } : {}),
+            ...(localPayload.alternateHarmonic ? { alternateHarmonic: localPayload.alternateHarmonic } : {}),
             ...(localPayload.tradeSetup ? { tradeSetup: localPayload.tradeSetup } : {}),
             ...(localPayload.structureBreaks.length ? { structureBreaks: localPayload.structureBreaks } : {}),
             ...(localPayload.fibLevels.length ? { fibLevels: localPayload.fibLevels } : {}),
