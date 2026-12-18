@@ -65,6 +65,24 @@ export interface AICardinalCheck {
   detail: string;
 }
 
+export interface AIElliottSubWave {
+  parentLeg: string;
+  label: string;
+  price: number;
+  timestamp: number;
+  barIndex: number;
+  kind: "high" | "low";
+  degree: "Minor" | "Minute" | "Minuette";
+}
+
+export interface AIElliottChannel {
+  baseStart: { timestamp: number; price: number };
+  baseEnd: { timestamp: number; price: number };
+  parallelStart: { timestamp: number; price: number };
+  parallelEnd: { timestamp: number; price: number };
+  label: string;
+}
+
 export interface AIElliottCount {
   id: string;
   pattern: "impulse" | "zigzag" | "flat" | "forming_impulse";
@@ -77,6 +95,8 @@ export interface AIElliottCount {
   targetZone: { low: number; high: number; label: string };
   points: AIWavePoint[];
   projectedPoints: AIWavePoint[];
+  subWaves?: AIElliottSubWave[];
+  channel?: AIElliottChannel | null;
   cardinalRules: AICardinalCheck[];
   guidelines: string[];
   summaryEn: string;
@@ -564,6 +584,128 @@ export interface AIGannCyclesAnalysis {
   summaryAr: string;
 }
 
+export interface AIConsensusSchoolVote {
+  school: AISchool;
+  labelEn: string;
+  labelAr: string;
+  bias: "bullish" | "bearish" | "neutral";
+  confidence: number;
+  signalEn: string;
+  signalAr: string;
+}
+
+export interface AIConsensusConflict {
+  id: string;
+  bullishSchool: AISchool;
+  bearishSchool: AISchool;
+  titleEn: string;
+  titleAr: string;
+  severity: "high" | "medium";
+}
+
+export interface AIConsensusReport {
+  symbol: string;
+  timeframe: string;
+  overallBias: "bullish" | "bearish" | "neutral";
+  agreementPct: number;
+  bullishCount: number;
+  bearishCount: number;
+  neutralCount: number;
+  bullishWeightPct: number;
+  bearishWeightPct: number;
+  neutralWeightPct: number;
+  votes: AIConsensusSchoolVote[];
+  conflicts: AIConsensusConflict[];
+  elapsedMs: number;
+}
+
+export type AISetupReviewGrade = "A" | "B" | "C" | "D" | "F";
+
+export interface AISetupCandidate {
+  id: string;
+  source: "drawing-long-short" | "drawing-zone" | "drawing-line" | "paper-order" | "ai-setup";
+  label: string;
+  direction: "long" | "short";
+  entry: number;
+  stopLoss: number;
+  tp1: number;
+  tp2?: number;
+}
+
+export interface AISetupReviewCheck {
+  id: string;
+  category: "htf_trend" | "rr_sl_safety" | "entry_confluence" | "obstacles" | "calendar_risk";
+  status: "pass" | "warn" | "fail" | "skipped";
+  score: number;
+  maxScore: number;
+  titleEn: string;
+  titleAr: string;
+  detailEn: string;
+  detailAr: string;
+}
+
+export interface AISetupReviewResult {
+  candidate: AISetupCandidate;
+  grade: AISetupReviewGrade;
+  score: number;
+  riskReward: number;
+  atr14: number;
+  slAtrMultiple: number;
+  checks: AISetupReviewCheck[];
+  checklistEn: string[];
+  checklistAr: string[];
+  summaryEn: string;
+  summaryAr: string;
+}
+
+export type AIOutcomeStatus = "Hit TP2" | "Hit TP1" | "Invalidated" | "Pending";
+
+export interface AIHistoryOutcome {
+  id: string;
+  symbol: string;
+  timeframe: string;
+  school: string;
+  bias: "bullish" | "bearish" | "neutral";
+  status: AIOutcomeStatus;
+  entryPrice: number | null;
+  stopLoss: number | null;
+  tp1: number | null;
+  tp2: number | null;
+  plannedRR: number | null;
+  realizedRR: number | null;
+  barsEvaluated: number;
+  createdAt: string;
+}
+
+export interface AISchoolAccuracyStat {
+  school: string;
+  timeframe?: string;
+  total: number;
+  resolved: number;
+  hitTp1: number;
+  hitTp2: number;
+  invalidated: number;
+  pending: number;
+  hitRatePct: number;
+  avgRR: number;
+}
+
+export interface AIOutcomeSummary {
+  outcomes: AIHistoryOutcome[];
+  bySchool: AISchoolAccuracyStat[];
+  bySchoolTimeframe: AISchoolAccuracyStat[];
+  overallHitRatePct: number;
+  overallAvgRR: number;
+  resolvedCount: number;
+}
+
+export interface AIAnalysisRangeMeta {
+  mode: "bars" | "visible" | "custom";
+  startTime?: number;
+  endTime?: number;
+  barCount: number;
+}
+
 export interface AIAnalysisPayload {
   id: string;
   symbol: string;
@@ -587,6 +729,8 @@ export interface AIAnalysisPayload {
   regime?: AIRegimeAnalysis | null;
   gannCycles?: AIGannCyclesAnalysis | null;
   mtfSignals?: MtfTimeframeSignal[];
+  consensus?: AIConsensusReport | null;
+  analysisRange?: AIAnalysisRangeMeta;
   structureBreaks: AIStructureBreak[];
   fibLevels: AIFibLevel[];
   tradeSetup: AITradeSetup | null;

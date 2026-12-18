@@ -1,4 +1,10 @@
-import type { AICardinalCheck, AIElliottCount, AIWavePoint } from "./types";
+import type {
+  AICardinalCheck,
+  AIElliottChannel,
+  AIElliottCount,
+  AIElliottSubWave,
+  AIWavePoint,
+} from "./types";
 import { formatAIPricePlain } from "./format";
 
 export interface SimpleBar {
@@ -295,6 +301,92 @@ export function validateImpulseRules(
   return { valid: true, checks, score: Math.min(96, score), guidelines };
 }
 
+function buildElliottSubWaves(
+  pts: ZigZagPivot[],
+  degree: "Primary" | "Intermediate" | "Minor",
+  bars: SimpleBar[],
+  isAbc = false
+): AIElliottSubWave[] {
+  const subDegree: AIElliottSubWave["degree"] =
+    degree === "Primary" ? "Minor" : degree === "Intermediate" ? "Minute" : "Minuette";
+  const out: AIElliottSubWave[] = [];
+  for (let legIdx = 0; legIdx < pts.length - 1; legIdx++) {
+    const a = pts[legIdx];
+    const b = pts[legIdx + 1];
+    const span = b.barIndex - a.barIndex;
+    if (span < 6) continue;
+    const subBars = bars.slice(a.barIndex, b.barIndex + 1);
+    const finePivots = extractZigZagPivots(subBars, 0.65);
+    const inner = finePivots.filter((p) => p.barIndex > 0 && p.barIndex < subBars.length - 1);
+    if (inner.length < 2) continue;
+    const isMotive = isAbc ? legIdx === 0 || legIdx === 2 : legIdx % 2 === 0;
+    const labels = isMotive ? ["i", "ii", "iii", "iv", "v"] : ["a", "b", "c"];
+    const picked = inner.slice(0, labels.length);
+    const parentLeg = isAbc
+      ? `${legIdx === 0 ? "0" : legIdx === 1 ? "A" : "B"}→${legIdx === 0 ? "A" : legIdx === 1 ? "B" : "C"}`
+      : `${legIdx}→${legIdx + 1}`;
+    picked.forEach((p, idx) => {
+      out.push({
+        parentLeg,
+        label: `(${labels[idx]})`,
+        price: p.price,
+        timestamp: p.timestamp,
+        barIndex: a.barIndex + p.barIndex,
+        kind: p.kind,
+        degree: subDegree,
+      });
+    });
+  }
+  return out;
+}
+
+function buildElliottChannel(
+  pts: ZigZagPivot[],
+  stepMs: number,
+  bars: SimpleBar[],
+  isAbc = false
+): AIElliottChannel | null {
+  if (pts.length < 4 || bars.length === 0) return null;
+  const lastTime = bars[bars.length - 1].timestamp;
+  const endTs = Math.max(lastTime + stepMs * 8, pts[pts.length - 1].timestamp);
+  let b0: ZigZagPivot;
+  let b1: ZigZagPivot;
+  let anchor: ZigZagPivot;
+  let label: string;
+  if (isAbc) {
+    b0 = pts[0];
+    b1 = pts[2];
+    anchor = pts[1];
+    label = "ABC Corrective Channel";
+  } else if (pts.length >= 5) {
+    b0 = pts[2];
+    b1 = pts[4];
+    anchor = pts[3];
+    label = "Elliott 2-4 / 3 Channel";
+  } else {
+    b0 = pts[0];
+    b1 = pts[2];
+    anchor = pts[1];
+    label = "Elliott 0-2 / 1 Channel";
+  }
+  const dt = Math.max(1, b1.timestamp - b0.timestamp);
+  const slope = (b1.price - b0.price) / dt;
+  const startTs = b0.timestamp;
+  return {
+    baseStart: { timestamp: startTs, price: b0.price },
+    baseEnd: { timestamp: endTs, price: b0.price + slope * (endTs - startTs) },
+    parallelStart: {
+      timestamp: startTs,
+      price: anchor.price - slope * (anchor.timestamp - startTs),
+    },
+    parallelEnd: {
+      timestamp: endTs,
+      price: anchor.price + slope * (endTs - anchor.timestamp),
+    },
+    label,
+  };
+}
+
 function scoreImpulseCandidate(
   pts: ZigZagPivot[],
   direction: "bullish" | "bearish",
@@ -456,6 +548,9 @@ function scoreImpulseCandidate(
     ? `اكتملت موجة دافعة (${degree}) ${bull ? "صاعدة" : "هابطة"} من 5 موجات عند ${formatAIPricePlain(pts[5].price, symbol)}؛ المتوقع تصحيح ABC ${actionBull ? "صاعد" : "هابط"} نحو ${formatAIPricePlain(targetLow, symbol)}–${formatAIPricePlain(targetHigh, symbol)} (الإلغاء ${formatAIPricePlain(invalidationPrice, symbol)}).`
     : `نموذج موجي دافع (${degree}) في اتجاه ${bull ? "صاعد" : "هابط"} (${activeWave}). الإلغاء عند ${formatAIPricePlain(invalidationPrice, symbol)} والهدف ${formatAIPricePlain(targetLow, symbol)}–${formatAIPricePlain(targetHigh, symbol)}.`;
 
+  const subWaves = buildElliottSubWaves(pts, degree, bars, false);
+  const channel = buildElliottChannel(pts, stepMs, bars, false);
+
   return {
     id: `ew-imp-${degree}-${lastPt.barIndex}-${direction}`,
     pattern: isCompleted5 ? "impulse" : "forming_impulse",
@@ -468,6 +563,8 @@ function scoreImpulseCandidate(
     targetZone: { low: targetLow, high: targetHigh, label: targetLabel },
     points: wavePoints,
     projectedPoints,
+    subWaves,
+    channel,
     cardinalRules: res.checks,
     guidelines,
     summaryEn,
@@ -507,6 +604,9 @@ function detectABCWave(
     Math.min(88, Math.round(58 + (retraceB >= 0.382 && retraceB <= 0.786 ? 15 : 8) + (extC >= 0.9 && extC <= 1.618 ? 10 : 4) - (abcBreached ? 28 : 0)))
   );
 
+  const abcSubWaves = buildElliottSubWaves(pts, degree, bars, true);
+  const abcChannel = buildElliottChannel(pts, stepMs, bars, true);
+
   return {
     id: `ew-abc-${degree}-${wC.barIndex}-${direction}`,
     pattern: isFlat ? "flat" : "zigzag",
@@ -538,6 +638,8 @@ function detectABCWave(
         fibRatioLabel: isFlat ? "1.0× A" : "1.272× A",
       },
     ],
+    subWaves: abcSubWaves,
+    channel: abcChannel,
     cardinalRules: [
       {
         id: "abc-b",

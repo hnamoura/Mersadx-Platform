@@ -14,6 +14,7 @@ import {
   computeMtfConfluence,
   type SimpleBar,
 } from "@/lib/ai/structural-engine";
+import { evaluateAIHistoryOutcomes } from "@/lib/ai/outcome-tracker";
 import type {
   AIAnalysisPayload,
   AISchool,
@@ -93,7 +94,13 @@ export default function AIPage() {
 
   const [symbolInput, setSymbolInput] = React.useState(symbol);
   const [barsLimit, setBarsLimit] = React.useState<30 | 60 | 120 | 200>(120);
+  const [aiRegionMode, setAiRegionMode] = React.useState<"bars" | "visible" | "custom">("bars");
+  const [customBarRange, setCustomBarRange] = React.useState<{ startIdx: number; endIdx: number }>({
+    startIdx: 0,
+    endIdx: 120,
+  });
   const [candles, setCandles] = React.useState<Kline[]>([]);
+  const [historyBarsBySymbol, setHistoryBarsBySymbol] = React.useState<Record<string, SimpleBar[]>>({});
   const [mtfSignals, setMtfSignals] = React.useState<MtfTimeframeSignal[]>([]);
   const [mtfLoading, setMtfLoading] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
@@ -122,16 +129,23 @@ export default function AIPage() {
   }, [symbol]);
 
   const toSimpleBars = React.useCallback(
-    (rows: Kline[], limit: number): SimpleBar[] =>
-      rows.slice(-limit).map((k) => ({
+    (rows: Kline[], limit: number, mode: "bars" | "visible" | "custom" = "bars"): SimpleBar[] => {
+      const mapped = rows.map((k) => ({
         timestamp: k.openTime,
         open: k.open,
         high: k.high,
         low: k.low,
         close: k.close,
         volume: k.volume,
-      })),
-    []
+      }));
+      if (mode === "custom") {
+        const s = Math.max(0, Math.min(customBarRange.startIdx, Math.max(0, mapped.length - 20)));
+        const e = Math.min(mapped.length, Math.max(s + 20, customBarRange.endIdx));
+        return mapped.slice(s, e);
+      }
+      return mapped.slice(-limit);
+    },
+    [customBarRange.endIdx, customBarRange.startIdx]
   );
 
   // Fetch workstation candles & seed local structural scan automatically
@@ -142,7 +156,19 @@ export default function AIPage() {
       .then(({ klines: rows }) => {
         if (!active || rows.length === 0) return;
         setCandles(rows);
-        const simple = toSimpleBars(rows, barsLimit);
+        const mappedAll: SimpleBar[] = rows.map((k) => ({
+          timestamp: k.openTime,
+          open: k.open,
+          high: k.high,
+          low: k.low,
+          close: k.close,
+          volume: k.volume,
+        }));
+        setHistoryBarsBySymbol((prev) => ({
+          ...prev,
+          [symbol.split("#")[0].trim().toUpperCase()]: mappedAll,
+        }));
+        const simple = toSimpleBars(rows, barsLimit, aiRegionMode);
         const localPayload = analyzeChartLocally(simple, school, symbol, timeframe);
         setAIAnalysisPayload(localPayload);
       })
@@ -152,7 +178,44 @@ export default function AIPage() {
     return () => {
       active = false;
     };
-  }, [symbol, timeframe, barsLimit, school, toSimpleBars, setAIAnalysisPayload, tx]);
+  }, [symbol, timeframe, barsLimit, aiRegionMode, school, toSimpleBars, setAIAnalysisPayload, tx]);
+
+  // Fetch subsequent price bars for saved history symbols to evaluate past AI outcomes
+  React.useEffect(() => {
+    if (aiHistory.length === 0) return;
+    let active = true;
+    const seen = new Set<string>();
+    const targets: Array<{ sym: string; tf: string }> = [];
+    for (const item of aiHistory.slice(0, 12)) {
+      const sym = item.symbol.split("#")[0].trim().toUpperCase();
+      if (!sym || seen.has(sym) || historyBarsBySymbol[sym]?.length) continue;
+      seen.add(sym);
+      targets.push({ sym, tf: item.timeframe || "1h" });
+    }
+    if (targets.length === 0) return;
+    void (async () => {
+      for (const t of targets.slice(0, 5)) {
+        try {
+          const { klines: rows } = await fetchUnifiedKlines(t.sym, t.tf, 220);
+          if (!active || rows.length === 0) continue;
+          const mapped: SimpleBar[] = rows.map((k) => ({
+            timestamp: k.openTime,
+            open: k.open,
+            high: k.high,
+            low: k.low,
+            close: k.close,
+            volume: k.volume,
+          }));
+          setHistoryBarsBySymbol((prev) => ({ ...prev, [t.sym]: mapped }));
+        } catch {
+          // ignore offline symbol fetch
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [aiHistory, historyBarsBySymbol]);
 
   // Compute live MTF confluence strip on symbol change
   const loadMtfStrip = React.useCallback(async (sym: string) => {
@@ -219,14 +282,15 @@ export default function AIPage() {
   }, [aiAnalysis?.id, aiAnalysis?.symbol, aiAnalysis?.tradeSetup, symbol, candles]);
 
   const simpleBars = React.useMemo(
-    () => toSimpleBars(candles, barsLimit),
-    [candles, barsLimit, toSimpleBars]
+    () => toSimpleBars(candles, barsLimit, aiRegionMode),
+    [candles, barsLimit, aiRegionMode, toSimpleBars]
   );
 
   const runLocalScan = React.useCallback(
     async (schoolOverride?: AISchool, limitOverride?: 30 | 60 | 120 | 200) => {
       const activeSch = schoolOverride ?? school;
       const activeLim = limitOverride ?? barsLimit;
+      const effMode = limitOverride ? "bars" : aiRegionMode;
       let sourceRows = candles;
       if (sourceRows.length < 20) {
         const fetched = await fetchUnifiedKlines(symbol, timeframe, 220);
@@ -237,15 +301,17 @@ export default function AIPage() {
         setErrorMsg(tx("الشموع غير كافية للتحليل (الحد الأدنى 20).", "At least 20 candles are required to analyze."));
         return;
       }
-      const payload = analyzeChartLocally(
-        toSimpleBars(sourceRows, activeLim),
-        activeSch,
-        symbol,
-        timeframe
-      );
+      const sliced = toSimpleBars(sourceRows, activeLim, effMode);
+      const payload = analyzeChartLocally(sliced, activeSch, symbol, timeframe);
+      payload.analysisRange = {
+        mode: effMode,
+        startTime: sliced[0]?.timestamp,
+        endTime: sliced[sliced.length - 1]?.timestamp,
+        barCount: sliced.length,
+      };
       setAIAnalysisPayload(payload);
     },
-    [candles, school, barsLimit, symbol, timeframe, toSimpleBars, setAIAnalysisPayload, tx]
+    [candles, school, barsLimit, aiRegionMode, symbol, timeframe, toSimpleBars, setAIAnalysisPayload, tx]
   );
 
   const runCloudEnhance = React.useCallback(async () => {
@@ -340,6 +406,17 @@ export default function AIPage() {
     if (!nextSym) return;
     setStoreSymbol(nextSym);
   };
+
+  const outcomeSummary = React.useMemo(
+    () => evaluateAIHistoryOutcomes(aiHistory, historyBarsBySymbol),
+    [aiHistory, historyBarsBySymbol]
+  );
+
+  const outcomeById = React.useMemo(() => {
+    const map = new Map<string, (typeof outcomeSummary.outcomes)[number]>();
+    for (const o of outcomeSummary.outcomes) map.set(o.id, o);
+    return map;
+  }, [outcomeSummary]);
 
   const filteredHistory = React.useMemo(() => {
     const q = historyQuery.trim().toLowerCase();
@@ -667,6 +744,11 @@ export default function AIPage() {
               onEnhanceCloud={() => void runCloudEnhance()}
               aiBarsLimit={barsLimit}
               onChangeBarsLimit={setBarsLimit}
+              aiRegionMode={aiRegionMode}
+              onChangeRegionMode={setAiRegionMode}
+              customBarRange={customBarRange}
+              onChangeCustomBarRange={setCustomBarRange}
+              totalAvailableBars={Math.max(20, candles.length)}
               mtfSignals={mtfSignals}
             />
 
@@ -813,6 +895,46 @@ export default function AIPage() {
             </div>
           </div>
 
+          {aiHistory.length > 0 && (
+            <div
+              className="rounded-xl border border-border/80 bg-surface-2/50 p-3 space-y-2 text-xs"
+              data-testid="ai-accuracy-summary"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-text">
+                  {tx("أداء ودقة التحليلات السابقة", "Past AI Accuracy & Outcome Review")}
+                </span>
+                <div className="flex items-center gap-3 font-mono">
+                  <span className="text-up font-bold">
+                    {tx("نسبة الإصابة:", "Hit Rate:")} {outcomeSummary.overallHitRatePct}%
+                  </span>
+                  <span className="text-accent font-semibold">
+                    {tx("متوسط العائد:", "Avg R:R:")} 1:{outcomeSummary.overallAvgRR}
+                  </span>
+                  <span className="text-muted">
+                    {tx("المقيّمة:", "Resolved:")} {outcomeSummary.resolvedCount}/{aiHistory.length}
+                  </span>
+                </div>
+              </div>
+              {outcomeSummary.bySchoolTimeframe.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {outcomeSummary.bySchoolTimeframe.slice(0, 6).map((stat) => (
+                    <span
+                      key={`${stat.school}-${stat.timeframe ?? ""}`}
+                      className="px-2 py-0.5 rounded-md border border-border/70 bg-surface font-mono text-[11px] text-text/90"
+                    >
+                      <strong className="uppercase text-accent">{stat.school}</strong>{" "}
+                      {stat.timeframe ? `${stat.timeframe}: ` : ""}
+                      {stat.resolved > 0
+                        ? `${stat.hitRatePct}% hit TP1, avg R:R ${stat.avgRR}`
+                        : `${stat.pending} ${tx("قيد الانتظار", "Pending")}`}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {filteredHistory.length === 0 ? (
             <div className="py-8 text-center text-xs text-muted">
               {profile
@@ -823,6 +945,13 @@ export default function AIPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
               {filteredHistory.map((item) => {
                 const textSummary = locale === "ar" ? item.summary_ar || item.summary_en : item.summary_en || item.summary_ar;
+                const outcome = outcomeById.get(item.id);
+                const outcomeBadgeCls =
+                  outcome?.status === "Hit TP2" || outcome?.status === "Hit TP1"
+                    ? "border-up/40 bg-up/15 text-up"
+                    : outcome?.status === "Invalidated"
+                      ? "border-down/40 bg-down/15 text-down"
+                      : "border-border bg-surface text-muted";
                 return (
                   <div
                     key={item.id}
@@ -838,12 +967,18 @@ export default function AIPage() {
                     className="rounded-xl border border-border bg-surface-2/60 hover:border-accent/60 p-3 space-y-1.5 text-start cursor-pointer transition-colors"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                         <span className="font-mono font-bold text-xs text-text">{item.symbol}</span>
                         <span className="font-mono text-xs text-accent px-1.5 py-0.5 rounded bg-accent/10">
                           {item.timeframe}
                         </span>
                         <span className="text-xs text-muted uppercase">{item.school}</span>
+                        {outcome && (
+                          <span className={`px-1.5 py-0.5 rounded border font-mono text-[10px] font-semibold ${outcomeBadgeCls}`}>
+                            {outcome.status}
+                            {outcome.realizedRR !== null ? ` (${outcome.realizedRR > 0 ? "+" : ""}${outcome.realizedRR}R)` : ""}
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"

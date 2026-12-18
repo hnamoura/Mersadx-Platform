@@ -582,6 +582,7 @@ export interface ChartSnapshot {
   symbol: string;
   timeframe: string;
   bars: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }>;
+  visibleTimeRange?: { startTime: number; endTime: number; barCount: number } | null;
   indicators: Array<{
     id: string;
     name: string;

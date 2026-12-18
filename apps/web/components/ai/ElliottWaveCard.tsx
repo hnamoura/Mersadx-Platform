@@ -13,6 +13,7 @@ interface ElliottWaveCardProps {
   onToggleAlternate: (v: boolean) => void;
   onFocusWave: (timestamp: number) => void;
   onPromoteWave: (wave: AIElliottCount) => void;
+  onPromoteChannel?: (wave: AIElliottCount) => void;
   onAlertInvalidation: (price: number) => void;
   tx: (ar: string, en: string) => string;
   locale: "ar" | "en";
@@ -26,6 +27,7 @@ export function ElliottWaveCard({
   onToggleAlternate,
   onFocusWave,
   onPromoteWave,
+  onPromoteChannel,
   onAlertInvalidation,
   tx,
   locale,
@@ -141,6 +143,31 @@ export function ElliottWaveCard({
               <span className="font-mono text-muted shrink-0">{rule.detail}</span>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* Multi-Degree Sub-waves & Channel Info */}
+      {((active.subWaves?.length ?? 0) > 0 || active.channel) && (
+        <div className="flex flex-wrap items-center justify-between gap-1.5 rounded-md border border-border/60 bg-bg/40 px-2 py-1 text-[11px]">
+          <span className="text-muted">
+            {(active.subWaves?.length ?? 0) > 0
+              ? tx(
+                  `موجات فرعية: ${active.subWaves!.length} (${active.subWaves![0].degree})`,
+                  `Sub-waves: ${active.subWaves!.length} (${active.subWaves![0].degree})`
+                )
+              : ""}
+            {(active.subWaves?.length ?? 0) > 0 && active.channel ? " · " : ""}
+            {active.channel ? active.channel.label : ""}
+          </span>
+          {active.channel && onPromoteChannel && (
+            <button
+              type="button"
+              onClick={() => onPromoteChannel(active)}
+              className="text-accent hover:underline font-medium"
+            >
+              {tx("ترقية القناة", "Promote Channel")}
+            </button>
+          )}
         </div>
       )}
 

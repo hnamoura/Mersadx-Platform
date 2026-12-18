@@ -3307,6 +3307,13 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const ext = (overlay.extendData || {}) as {
         points?: Array<{ label: string; price: number; timestamp: number; kind: "high" | "low"; fibRatioLabel?: string }>;
         projectedPoints?: Array<{ label: string; price: number; timestamp: number; kind: "high" | "low"; fibRatioLabel?: string }>;
+        subWaves?: Array<{ label: string; price: number; timestamp: number; kind: "high" | "low" }>;
+        channel?: {
+          baseStart: { timestamp: number; price: number };
+          baseEnd: { timestamp: number; price: number };
+          parallelStart: { timestamp: number; price: number };
+          parallelEnd: { timestamp: number; price: number };
+        } | null;
         direction?: "bullish" | "bearish";
         degree?: string;
         isAlternate?: boolean;
@@ -3347,18 +3354,71 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           : (isLight ? "#6d28d9" : "#8b5cf6");
       const lineSize = ext.selected ? 2.8 : ext.isAlternate ? 1.6 : 2.2;
       const waveCoords = pts.map(toPixelPt);
-      const figures: any[] = [
-        {
-          type: "line",
-          attrs: { coordinates: waveCoords },
-          styles: {
-            color: baseColor,
-            size: lineSize,
-            style: ext.isAlternate ? "dashed" : "solid",
-            dashedValue: [5, 4],
+      const figures: any[] = [];
+
+      // Multi-degree Elliott parallel trend channel (0-2/1 or 2-4/3)
+      if (ext.channel && !ext.isAlternate) {
+        const chB0 = toPixelPt(ext.channel.baseStart);
+        const chB1 = toPixelPt(ext.channel.baseEnd);
+        const chP0 = toPixelPt(ext.channel.parallelStart);
+        const chP1 = toPixelPt(ext.channel.parallelEnd);
+        figures.push({
+          type: "polygon",
+          ignoreEvent: true,
+          attrs: { coordinates: [chB0, chB1, chP1, chP0] },
+          styles: { style: "fill", color: `${baseColor}12` },
+        });
+        figures.push(
+          {
+            type: "line",
+            ignoreEvent: true,
+            attrs: { coordinates: [chB0, chB1] },
+            styles: { color: `${baseColor}88`, size: 1.1, style: "dashed", dashedValue: [4, 4] },
           },
+          {
+            type: "line",
+            ignoreEvent: true,
+            attrs: { coordinates: [chP0, chP1] },
+            styles: { color: `${baseColor}88`, size: 1.1, style: "dashed", dashedValue: [4, 4] },
+          }
+        );
+      }
+
+      figures.push({
+        type: "line",
+        attrs: { coordinates: waveCoords },
+        styles: {
+          color: baseColor,
+          size: lineSize,
+          style: ext.isAlternate ? "dashed" : "solid",
+          dashedValue: [5, 4],
         },
-      ];
+      });
+
+      // Sub-wave multi-degree tags ((i)-(v) / (a)-(c))
+      if (!ext.isAlternate && Array.isArray(ext.subWaves)) {
+        ext.subWaves.slice(0, 14).forEach((sw) => {
+          const sc = toPixelPt(sw);
+          figures.push({
+            type: "text",
+            ignoreEvent: true,
+            attrs: {
+              x: sc.x,
+              y: sw.kind === "high" ? sc.y - 10 : sc.y + 8,
+              text: sw.label,
+              align: "center",
+            },
+            styles: {
+              style: "fill",
+              color: isLight ? "#475569" : "#cbd5e1",
+              size: 10,
+              weight: "600",
+              family: '"IBM Plex Mono", ui-monospace, monospace',
+              backgroundColor: "transparent",
+            },
+          });
+        });
+      }
 
       // Projected dashed continuation leg(s)
       const proj = ext.projectedPoints ?? [];

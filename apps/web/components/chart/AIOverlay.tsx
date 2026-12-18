@@ -15,6 +15,11 @@ interface AIAnalysisBannerProps {
   onEnhanceCloud?: () => void;
   aiBarsLimit?: 30 | 60 | 120 | 200;
   onChangeBarsLimit?: (n: 30 | 60 | 120 | 200) => void;
+  aiRegionMode?: "bars" | "visible" | "custom";
+  onChangeRegionMode?: (mode: "bars" | "visible" | "custom") => void;
+  customBarRange?: { startIdx: number; endIdx: number };
+  onChangeCustomBarRange?: (range: { startIdx: number; endIdx: number }) => void;
+  totalAvailableBars?: number;
   docked?: boolean;
 }
 
@@ -24,6 +29,11 @@ export function AIAnalysisBanner({
   onEnhanceCloud,
   aiBarsLimit,
   onChangeBarsLimit,
+  aiRegionMode,
+  onChangeRegionMode,
+  customBarRange,
+  onChangeCustomBarRange,
+  totalAvailableBars,
   docked = false,
 }: AIAnalysisBannerProps) {
   return (
@@ -33,6 +43,11 @@ export function AIAnalysisBanner({
       onEnhanceCloud={onEnhanceCloud}
       aiBarsLimit={aiBarsLimit}
       onChangeBarsLimit={onChangeBarsLimit}
+      aiRegionMode={aiRegionMode}
+      onChangeRegionMode={onChangeRegionMode}
+      customBarRange={customBarRange}
+      onChangeCustomBarRange={onChangeCustomBarRange}
+      totalAvailableBars={totalAvailableBars}
       docked={docked}
     />
   );

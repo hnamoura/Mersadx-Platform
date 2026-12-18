@@ -192,6 +192,12 @@ export default function ChartPage() {
   );
   const splitContainerRef = React.useRef<HTMLDivElement>(null);
   const [aiBarsLimit, setAiBarsLimit] = React.useState<30 | 60 | 120 | 200>(120);
+  const [aiRegionMode, setAiRegionMode] = React.useState<"bars" | "visible" | "custom">("bars");
+  const [customBarRange, setCustomBarRange] = React.useState<{ startIdx: number; endIdx: number }>({
+    startIdx: 0,
+    endIdx: 120,
+  });
+  const [totalAvailableBars, setTotalAvailableBars] = React.useState<number>(220);
   const [goToDateOpen, setGoToDateOpen] = React.useState(false);
   const [goToDateVal, setGoToDateVal] = React.useState(() =>
     new Date().toISOString().slice(0, 10)
@@ -644,9 +650,11 @@ export default function ChartPage() {
 
   const loadAICandles = async (limitOverride?: 30 | 60 | 120 | 200): Promise<SimpleBar[]> => {
     const effLimit = limitOverride ?? aiBarsLimit;
-    if (replayMode) {
-      const visibleSnap = chartActionsRef.current?.getSnapshot?.()?.bars ?? [];
-      const bars = visibleSnap.slice(-effLimit).map((b) => ({
+    const effMode = limitOverride ? "bars" : aiRegionMode;
+    const snap = chartActionsRef.current?.getSnapshot?.();
+    let pool: SimpleBar[] = [];
+    if (replayMode && snap?.bars?.length) {
+      pool = snap.bars.map((b) => ({
         timestamp: b.time,
         open: b.open,
         high: b.high,
@@ -654,20 +662,43 @@ export default function ChartPage() {
         close: b.close,
         volume: b.volume,
       }));
-      setAICandles(bars);
-      return bars;
+    } else if (effMode === "visible" && snap?.bars?.length) {
+      pool = snap.bars.map((b) => ({
+        timestamp: b.time,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume,
+      }));
+    } else {
+      const fetchLimit = effMode === "custom" ? 220 : effLimit;
+      const { klines } = await fetchUnifiedKlines(symbol, timeframe, fetchLimit);
+      pool = klines.map((k) => ({
+        timestamp: k.openTime,
+        open: k.open,
+        high: k.high,
+        low: k.low,
+        close: k.close,
+        volume: k.volume,
+      }));
     }
-    const { klines } = await fetchUnifiedKlines(symbol, timeframe, effLimit);
-    const bars = klines.slice(-effLimit).map((k) => ({
-      timestamp: k.openTime,
-      open: k.open,
-      high: k.high,
-      low: k.low,
-      close: k.close,
-      volume: k.volume,
-    }));
-    setAICandles(bars);
-    return bars;
+    setTotalAvailableBars(Math.max(20, pool.length));
+
+    let sliced = pool;
+    if (effMode === "visible" && snap?.visibleTimeRange) {
+      const { startTime, endTime } = snap.visibleTimeRange;
+      const inRange = pool.filter((b) => b.timestamp >= startTime && b.timestamp <= endTime);
+      sliced = inRange.length >= 20 ? inRange : pool.slice(-effLimit);
+    } else if (effMode === "custom") {
+      const s = Math.max(0, Math.min(customBarRange.startIdx, Math.max(0, pool.length - 20)));
+      const e = Math.min(pool.length, Math.max(s + 20, customBarRange.endIdx));
+      sliced = pool.slice(s, e);
+    } else {
+      sliced = pool.slice(-effLimit);
+    }
+    setAICandles(sliced);
+    return sliced;
   };
 
   const runLocalAIScan = async (schoolOverride?: AISchool, limitOverride?: 30 | 60 | 120 | 200) => {
@@ -678,6 +709,12 @@ export default function ChartPage() {
         throw new Error(tx("لا توجد بيانات شموع متاحة للتحليل.", "No candle data available for analysis."));
       }
       const localPayload = analyzeChartLocally(candles, targetSchool, symbol, timeframe);
+      localPayload.analysisRange = {
+        mode: limitOverride ? "bars" : aiRegionMode,
+        startTime: candles[0]?.timestamp,
+        endTime: candles[candles.length - 1]?.timestamp,
+        barCount: candles.length,
+      };
       setAIAnalysisPayload(localPayload);
       return { candles, localPayload };
     } catch (err: any) {
@@ -1725,6 +1762,11 @@ export default function ChartPage() {
               bars={aiCandles}
               aiBarsLimit={aiBarsLimit}
               onChangeBarsLimit={setAiBarsLimit}
+              aiRegionMode={aiRegionMode}
+              onChangeRegionMode={setAiRegionMode}
+              customBarRange={customBarRange}
+              onChangeCustomBarRange={setCustomBarRange}
+              totalAvailableBars={totalAvailableBars}
               onRunLocalScan={(s, l) => void runLocalAIScan(s, l)}
               onEnhanceCloud={() => void runCloudEnhancement()}
             />

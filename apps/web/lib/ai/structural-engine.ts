@@ -38,7 +38,7 @@ import type {
   MtfTimeframeSignal,
 } from "./types";
 
-function computeFibLadder(bars: SimpleBar[]): {
+export function computeFibLadder(bars: SimpleBar[]): {
   levels: AIFibLevel[];
   oteZone: AIZone | null;
   trend: "bullish" | "bearish";
@@ -91,7 +91,7 @@ function computeFibLadder(bars: SimpleBar[]): {
   return { levels, oteZone, trend: bullish ? "bullish" : "bearish" };
 }
 
-function detectStructureAndZones(bars: SimpleBar[]): {
+export function detectStructureAndZones(bars: SimpleBar[]): {
   zones: AIZone[];
   breaks: AIStructureBreak[];
   trend: "bullish" | "bearish" | "neutral";

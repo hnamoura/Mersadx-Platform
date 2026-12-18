@@ -1170,7 +1170,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             setReplayVisibleCount(Math.max(10, targetIdx - 5));
           },
           getSnapshot: () => {
-            const bars = allKlinesRef.current.slice(-200).map((k) => ({
+            const bars = allKlinesRef.current.slice(-500).map((k) => ({
               time: k.openTime,
               open: k.open,
               high: k.high,
@@ -1178,6 +1178,22 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               close: k.close,
               volume: k.volume,
             }));
+            const vr = chart?.getVisibleRange?.();
+            const kcBars = chart?.getDataList?.() ?? [];
+            let visibleTimeRange: { startTime: number; endTime: number; barCount: number } | null = null;
+            if (vr && kcBars.length > 0) {
+              const fromIdx = Math.max(0, Math.floor(vr.from));
+              const toIdx = Math.min(kcBars.length - 1, Math.ceil(vr.to));
+              const startTime = kcBars[fromIdx]?.timestamp;
+              const endTime = kcBars[toIdx]?.timestamp;
+              if (typeof startTime === "number" && typeof endTime === "number" && endTime >= startTime) {
+                visibleTimeRange = {
+                  startTime,
+                  endTime,
+                  barCount: Math.max(1, toIdx - fromIdx + 1),
+                };
+              }
+            }
             const kcInds = chart?.getIndicators?.() ?? [];
             const indicators = kcInds.map((ind: any) => {
               const res = ind.result ?? [];
@@ -1200,7 +1216,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 history,
               };
             });
-            return { symbol, timeframe: interval, bars, indicators };
+            return { symbol, timeframe: interval, bars, visibleTimeRange, indicators };
           },
           getChartPictureUrl: () => {
             try {
@@ -3275,6 +3291,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         extendData: {
           points: pw.points,
           projectedPoints: pw.projectedPoints,
+          subWaves: pw.subWaves,
+          channel: pw.channel,
           direction: pw.direction,
           degree: pw.degree,
           isAlternate: false,
@@ -3304,6 +3322,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           extendData: {
             points: aw.points,
             projectedPoints: aw.projectedPoints,
+            subWaves: aw.subWaves,
+            channel: aw.channel,
             direction: aw.direction,
             degree: aw.degree,
             isAlternate: true,

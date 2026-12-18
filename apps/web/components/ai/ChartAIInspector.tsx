@@ -24,7 +24,7 @@ import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
 import { getApiBaseUrl } from "@/lib/api";
 import { getSupabaseClient } from "@/lib/supabase";
-import { fetchUnifiedKlines } from "@/lib/market-data";
+import { fetchMarketCalendar, fetchUnifiedKlines, type LiveMacroEvent } from "@/lib/market-data";
 import { formatAIPrice, roundAIPrice } from "@/lib/ai/format";
 import {
   answerLocalQuestion,
@@ -32,17 +32,27 @@ import {
   type SimpleBar,
 } from "@/lib/ai/structural-engine";
 import type {
+  AIChartPattern,
+  AIDivergenceSignal,
   AIElliottCount,
+  AIFibLevel,
+  AIGannCyclesAnalysis,
   AIHarmonicPattern,
   AILayerVisibility,
+  AILiquidityAnalysis,
   AISchool,
+  AIStructureBreak,
   AITradeSetup,
+  AIVolumeProfileAnalysis,
+  AIWyckoffAnalysis,
   AIZone,
   MtfTimeframeSignal,
 } from "@/lib/ai/types";
 import { ElliottWaveCard } from "./ElliottWaveCard";
 import { HarmonicPatternCard } from "./HarmonicPatternCard";
 import { TradeSetupCard } from "./TradeSetupCard";
+import { ConsensusScorecardCard } from "./ConsensusScorecardCard";
+import { SetupReviewCard } from "./SetupReviewCard";
 
 const SCHOOL_OPTIONS: Array<{ id: AISchool; labelEn: string; labelAr: string }> = [
   { id: "confluence", labelEn: "All", labelAr: "الشامل" },
@@ -85,7 +95,13 @@ interface ChartAIInspectorProps {
   onEnhanceCloud?: () => void;
   aiBarsLimit?: 30 | 60 | 120 | 200;
   onChangeBarsLimit?: (limit: 30 | 60 | 120 | 200) => void;
+  aiRegionMode?: "bars" | "visible" | "custom";
+  onChangeRegionMode?: (mode: "bars" | "visible" | "custom") => void;
+  customBarRange?: { startIdx: number; endIdx: number };
+  onChangeCustomBarRange?: (range: { startIdx: number; endIdx: number }) => void;
+  totalAvailableBars?: number;
   mtfSignals?: MtfTimeframeSignal[];
+  calendarEvents?: LiveMacroEvent[];
   embedded?: boolean;
   docked?: boolean;
 }
@@ -96,7 +112,13 @@ export function ChartAIInspector({
   onEnhanceCloud,
   aiBarsLimit,
   onChangeBarsLimit,
+  aiRegionMode = "bars",
+  onChangeRegionMode,
+  customBarRange,
+  onChangeCustomBarRange,
+  totalAvailableBars = 220,
   mtfSignals: externalMtfSignals,
+  calendarEvents: externalCalendarEvents,
   embedded = false,
   docked = false,
 }: ChartAIInspectorProps) {
@@ -123,12 +145,14 @@ export function ChartAIInspector({
     setAIShowAlternateHarmonic,
     toggleAIZoneVisibility,
     setAIAnalysisPayload,
+    drawings,
     addDrawing,
     setSelectedDrawingId,
     addAlert,
     placePaperOrder,
     setPaperTerminalOpen,
     paperAccount,
+    paperOrders,
     chartActionsRef,
   } = useChartStore();
   const { locale, tx } = useLocale();
@@ -141,6 +165,22 @@ export function ChartAIInspector({
   const [qaLoading, setQaLoading] = React.useState(false);
   const [localMtf, setLocalMtf] = React.useState<MtfTimeframeSignal[]>([]);
   const [mtfLoading, setMtfLoading] = React.useState(false);
+  const [fetchedCalendarEvents, setFetchedCalendarEvents] = React.useState<LiveMacroEvent[]>([]);
+
+  React.useEffect(() => {
+    if (externalCalendarEvents) return;
+    let active = true;
+    void fetchMarketCalendar()
+      .then((evs) => {
+        if (active && Array.isArray(evs)) setFetchedCalendarEvents(evs);
+      })
+      .catch(() => {
+        // gracefully skip macro calendar when offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [externalCalendarEvents]);
   const [dockWidth, setDockWidth] = React.useState<number>(() => {
     if (typeof window === "undefined") return 368;
     const saved = Number(window.localStorage.getItem("mersadx:ai-inspector-width"));
@@ -303,6 +343,21 @@ export function ChartAIInspector({
     });
   };
 
+  const activeBarsForEngines = React.useMemo(() => {
+    if (bars.length > 0) return bars;
+    const snap = chartActionsRef.current?.getSnapshot?.()?.bars ?? [];
+    return snap.map((b) => ({
+      timestamp: b.time,
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+      volume: b.volume,
+    }));
+  }, [bars, chartActionsRef]);
+
+  const calendarEvents = externalCalendarEvents ?? fetchedCalendarEvents;
+
   const promoteSetupToDrawing = (setup: AITradeSetup) => {
     const id = `draw-setup-${Date.now()}`;
     addDrawing({
@@ -310,8 +365,8 @@ export function ChartAIInspector({
       tool: "long-short",
       points: [
         { timestamp: setup.timeStart, value: setup.entry },
-        { timestamp: setup.timeEnd, value: setup.stopLoss },
         { timestamp: setup.timeEnd, value: setup.tp1 },
+        { timestamp: setup.timeEnd, value: setup.stopLoss },
       ],
       color: setup.direction === "long" ? "#22c55e" : "#ef4444",
       visible: true,
@@ -324,6 +379,345 @@ export function ChartAIInspector({
       type: "success",
       duration: 2500,
     });
+  };
+
+  const promoteWaveChannelToDrawing = (wave: AIElliottCount) => {
+    if (!wave.channel) return;
+    const ch = wave.channel;
+    const id = `draw-ew-ch-${Date.now()}`;
+    addDrawing({
+      id,
+      tool: "parallel-channel",
+      points: [
+        { timestamp: ch.baseStart.timestamp, value: ch.baseStart.price },
+        { timestamp: ch.baseEnd.timestamp, value: ch.baseEnd.price },
+        { timestamp: ch.parallelStart.timestamp, value: ch.parallelStart.price },
+      ],
+      color: wave.direction === "bullish" ? "#8b5cf6" : "#f43f5e",
+      lineStyle: "dashed",
+      visible: true,
+      label: ch.label,
+      timeframe: targetTimeframe,
+    });
+    setSelectedDrawingId(id);
+    addToast({
+      title: tx("تمت ترقية قناة إليوت للرسم", "Elliott Channel Promoted"),
+      description: ch.label,
+      type: "success",
+      duration: 2400,
+    });
+  };
+
+  const promoteFibToDrawing = (levels: AIFibLevel[]) => {
+    if (!levels.length) return;
+    const sorted = [...levels].sort((a, b) => a.ratio - b.ratio);
+    const p0 = sorted[0];
+    const p1 = sorted[sorted.length - 1];
+    const id = `draw-fib-${Date.now()}`;
+    addDrawing({
+      id,
+      tool: "fib-retracement",
+      points: [
+        { timestamp: p0.fromTime, value: p0.price },
+        { timestamp: p1.toTime, value: p1.price },
+      ],
+      color: "#f59e0b",
+      visible: true,
+      label: "AI Fib Retracement",
+      timeframe: targetTimeframe,
+    });
+    setSelectedDrawingId(id);
+    addToast({
+      title: tx("تمت ترقية مستويات فيبوناتشي", "Fibonacci Promoted to Drawing"),
+      type: "success",
+      duration: 2400,
+    });
+  };
+
+  const promotePatternToDrawing = (pat: AIChartPattern) => {
+    const id = `draw-pat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const isHS =
+      (pat.name === "Head & Shoulders" || pat.name === "Inverse Head & Shoulders") &&
+      (pat.points?.length ?? 0) >= 5;
+    if (isHS && pat.points) {
+      addDrawing({
+        id,
+        tool: "head-shoulders",
+        points: pat.points.slice(0, 7).map((pt) => ({ timestamp: pt.timestamp, value: pt.price })),
+        color: pat.bias === "bearish" ? "#ef4444" : "#22c55e",
+        visible: true,
+        label: pat.name,
+        timeframe: targetTimeframe,
+      });
+    } else if (pat.points && pat.points.length >= 2) {
+      addDrawing({
+        id,
+        tool: "polyline",
+        points: pat.points.map((pt) => ({ timestamp: pt.timestamp, value: pt.price })),
+        color: pat.bias === "bearish" ? "#ef4444" : pat.bias === "bullish" ? "#22c55e" : "#f59e0b",
+        visible: true,
+        label: pat.name,
+        timeframe: targetTimeframe,
+      });
+    } else if (pat.upperTrendline || pat.necklineLine) {
+      const seg = pat.upperTrendline ?? pat.necklineLine!;
+      addDrawing({
+        id,
+        tool: "trendline",
+        points: [
+          { timestamp: seg[0].timestamp, value: seg[0].price },
+          { timestamp: seg[1].timestamp, value: seg[1].price },
+        ],
+        color: pat.bias === "bearish" ? "#ef4444" : "#22c55e",
+        visible: true,
+        label: pat.name,
+        timeframe: targetTimeframe,
+      });
+    } else {
+      return;
+    }
+    setSelectedDrawingId(id);
+    addToast({
+      title: tx("تمت ترقية النموذج للرسم", "Pattern Promoted to Drawing"),
+      description: locale === "ar" ? pat.nameAr : pat.name,
+      type: "success",
+      duration: 2400,
+    });
+  };
+
+  const promoteWyckoffToDrawing = (wy: AIWyckoffAnalysis) => {
+    const id = `draw-wy-${Date.now()}`;
+    addDrawing({
+      id,
+      tool: "rectangle",
+      points: [
+        { timestamp: wy.timeStart, value: wy.rangeHigh },
+        { timestamp: wy.timeEnd, value: wy.rangeLow },
+      ],
+      color: wy.direction === "bullish" ? "#10b981" : "#f43f5e",
+      visible: true,
+      label: `Wyckoff ${wy.schematic} (Phase ${wy.phase})`,
+      timeframe: targetTimeframe,
+    });
+    addDrawing({
+      id: `${id}-creek`,
+      tool: "horizontal-line",
+      points: [{ timestamp: wy.timeStart, value: wy.creekOrIce }],
+      color: "#f59e0b",
+      lineStyle: "dashed",
+      visible: true,
+      label: wy.direction === "bullish" ? "Creek" : "Ice",
+      timeframe: targetTimeframe,
+    });
+    setSelectedDrawingId(id);
+    addToast({
+      title: tx("تمت ترقية نطاق وايكوف", "Wyckoff Range Promoted"),
+      type: "success",
+      duration: 2400,
+    });
+  };
+
+  const promoteLiquidityToDrawing = (liq: AILiquidityAnalysis) => {
+    let firstId = "";
+    liq.equalLevels.slice(0, 4).forEach((eq, idx) => {
+      const id = `draw-liq-${Date.now()}-${idx}`;
+      if (!firstId) firstId = id;
+      addDrawing({
+        id,
+        tool: "horizontal-line",
+        points: [{ timestamp: eq.timeStart, value: eq.price }],
+        color: "#f59e0b",
+        lineStyle: "dashed",
+        visible: true,
+        label: `${eq.kind} ${fmt(eq.price)}`,
+        timeframe: targetTimeframe,
+      });
+    });
+    const eqId = `draw-liq-eq50-${Date.now()}`;
+    if (!firstId) firstId = eqId;
+    addDrawing({
+      id: eqId,
+      tool: "horizontal-line",
+      points: [{ timestamp: liq.equilibrium.timeStart, value: liq.equilibrium.eq50 }],
+      color: "#06b6d4",
+      lineStyle: "dotted",
+      visible: true,
+      label: "EQ 50%",
+      timeframe: targetTimeframe,
+    });
+    setSelectedDrawingId(firstId);
+    addToast({
+      title: tx("تمت ترقية مستويات السيولة", "Liquidity Levels Promoted"),
+      type: "success",
+      duration: 2400,
+    });
+  };
+
+  const promoteDivergenceToDrawing = (div: AIDivergenceSignal) => {
+    const id = `draw-div-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    addDrawing({
+      id,
+      tool: "trendline",
+      points: [
+        { timestamp: div.p1.timestamp, value: div.p1.price },
+        { timestamp: div.p2.timestamp, value: div.p2.price },
+      ],
+      color: div.direction === "bullish" ? "#22c55e" : "#ef4444",
+      lineStyle: div.kind === "hidden" ? "dashed" : "solid",
+      visible: true,
+      label: `${div.kind === "hidden" ? "HID" : "REG"} ${div.indicator} Div`,
+      timeframe: targetTimeframe,
+    });
+    setSelectedDrawingId(id);
+    addToast({
+      title: tx("تمت ترقية خط الدايفرجنس", "Divergence Line Promoted"),
+      type: "success",
+      duration: 2400,
+    });
+  };
+
+  const promoteVolumeProfileToDrawing = (vp: AIVolumeProfileAnalysis) => {
+    const levels: Array<{ price: number; label: string; color: string }> = [
+      { price: vp.poc, label: "POC", color: "#ec4899" },
+      { price: vp.vah, label: "VAH", color: "#3b82f6" },
+      { price: vp.val, label: "VAL", color: "#3b82f6" },
+    ];
+    let firstId = "";
+    levels.forEach((lv, idx) => {
+      const id = `draw-vp-${Date.now()}-${idx}`;
+      if (!firstId) firstId = id;
+      addDrawing({
+        id,
+        tool: "horizontal-line",
+        points: [{ timestamp: vp.timeStart, value: lv.price }],
+        color: lv.color,
+        lineStyle: lv.label === "POC" ? "solid" : "dashed",
+        visible: true,
+        label: `${lv.label} ${fmt(lv.price)}`,
+        timeframe: targetTimeframe,
+      });
+    });
+    setSelectedDrawingId(firstId);
+    addToast({
+      title: tx("تمت ترقية مستويات بروفايل الحجم", "Volume Profile Levels Promoted"),
+      type: "success",
+      duration: 2400,
+    });
+  };
+
+  const promoteGannToDrawing = (gc: AIGannCyclesAnalysis) => {
+    const id = `draw-gann-${Date.now()}`;
+    addDrawing({
+      id,
+      tool: "fib-time",
+      points: [
+        { timestamp: gc.anchorTime, value: gc.anchorPrice },
+        { timestamp: gc.nextCycleTurnTime, value: gc.anchorPrice },
+      ],
+      color: "#a855f7",
+      visible: true,
+      label: `Cycle ${gc.dominantCycleBars}b`,
+      timeframe: targetTimeframe,
+    });
+    gc.squareOf9Levels.slice(0, 2).forEach((sq, idx) => {
+      addDrawing({
+        id: `${id}-sq-${idx}`,
+        tool: "horizontal-line",
+        points: [{ timestamp: gc.anchorTime, value: sq.price }],
+        color: sq.kind === "support" ? "#22c55e" : "#ef4444",
+        lineStyle: "dotted",
+        visible: true,
+        label: `Sq9 ${sq.label}`,
+        timeframe: targetTimeframe,
+      });
+    });
+    setSelectedDrawingId(id);
+    addToast({
+      title: tx("تمت ترقية دورات جان للرسم", "Gann Cycles Promoted"),
+      type: "success",
+      duration: 2400,
+    });
+  };
+
+  const promoteBreakToDrawing = (brk: AIStructureBreak) => {
+    const id = `draw-brk-${Date.now()}`;
+    addDrawing({
+      id,
+      tool: "trendline",
+      points: [
+        { timestamp: brk.fromTime, value: brk.price },
+        { timestamp: brk.toTime, value: brk.price },
+      ],
+      color: brk.direction === "bullish" ? "#22c55e" : "#ef4444",
+      lineStyle: brk.kind === "CHoCH" ? "dashed" : "solid",
+      visible: true,
+      label: `${brk.kind} ${fmt(brk.price)}`,
+      timeframe: targetTimeframe,
+    });
+    setSelectedDrawingId(id);
+    addToast({
+      title: tx("تمت ترقية كسر الهيكل للرسم", "Structure Break Promoted"),
+      description: brk.kind,
+      type: "success",
+      duration: 2200,
+    });
+  };
+
+  const promoteAllActiveOverlays = () => {
+    if (!aiAnalysis) return;
+    let count = 0;
+    if (aiLayerVisibility.waves && aiAnalysis.primaryWave) {
+      promoteWaveToDrawing(aiAnalysis.primaryWave);
+      if (aiAnalysis.primaryWave.channel) promoteWaveChannelToDrawing(aiAnalysis.primaryWave);
+      count++;
+    }
+    if (aiLayerVisibility.harmonics && aiAnalysis.primaryHarmonic) {
+      promoteHarmonicToDrawing(aiAnalysis.primaryHarmonic);
+      count++;
+    }
+    if (aiLayerVisibility.zones && scopedZones.length > 0) {
+      scopedZones.forEach((z, idx) => promoteZoneToDrawing(z, idx));
+      count += scopedZones.length;
+    }
+    if (aiLayerVisibility.fib && aiAnalysis.fibLevels.length > 0) {
+      promoteFibToDrawing(aiAnalysis.fibLevels);
+      count++;
+    }
+    if (aiLayerVisibility.patterns && aiAnalysis.chartPatterns?.length) {
+      aiAnalysis.chartPatterns.slice(0, 3).forEach(promotePatternToDrawing);
+      count += Math.min(3, aiAnalysis.chartPatterns.length);
+    }
+    if (aiLayerVisibility.wyckoff && aiAnalysis.wyckoff) {
+      promoteWyckoffToDrawing(aiAnalysis.wyckoff);
+      count++;
+    }
+    if (aiLayerVisibility.liquidity && aiAnalysis.liquidity) {
+      promoteLiquidityToDrawing(aiAnalysis.liquidity);
+      count++;
+    }
+    if (aiLayerVisibility.divergences && aiAnalysis.divergences?.length) {
+      aiAnalysis.divergences.slice(0, 2).forEach(promoteDivergenceToDrawing);
+      count += Math.min(2, aiAnalysis.divergences.length);
+    }
+    if (aiLayerVisibility.volumeProfile && aiAnalysis.volumeProfile) {
+      promoteVolumeProfileToDrawing(aiAnalysis.volumeProfile);
+      count++;
+    }
+    if (aiLayerVisibility.cycles && aiAnalysis.gannCycles) {
+      promoteGannToDrawing(aiAnalysis.gannCycles);
+      count++;
+    }
+    if (aiLayerVisibility.setup && aiAnalysis.tradeSetup) {
+      promoteSetupToDrawing(aiAnalysis.tradeSetup);
+      count++;
+    }
+    if (count > 0) {
+      addToast({
+        title: tx(`تم تحويل ${count} طبقة لرسومات قابلة للتعديل`, `Promoted ${count} AI overlays to editable drawings`),
+        type: "success",
+        duration: 2800,
+      });
+    }
   };
 
   const handlePaperTrade = (setup: AITradeSetup) => {
@@ -762,27 +1156,99 @@ export function ChartAIInspector({
             </div>
 
             {onChangeBarsLimit && (
-              <div className="flex items-center justify-between gap-1.5 text-xs">
-                <span className="text-muted shrink-0">{tx("نطاق الشموع", "AI Region")}:</span>
-                <div className="flex items-center gap-1" role="group" aria-label={tx("نطاق الشموع", "AI Region")}>
-                  {([30, 60, 120, 200] as const).map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      onClick={() => {
-                        onChangeBarsLimit(n);
-                        onRunLocalScan?.(undefined, n);
-                      }}
-                      className={`px-2 py-0.5 rounded border font-mono text-xs transition-colors ${
-                        aiBarsLimit === n
-                          ? "border-accent bg-accent/15 text-accent font-semibold"
-                          : "border-border/60 bg-surface-2/50 text-muted hover:text-text"
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ))}
+              <div className="space-y-1.5 text-xs">
+                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                  <span className="text-muted shrink-0">{tx("نطاق الشموع", "AI Region")}:</span>
+                  <div className="flex flex-wrap items-center gap-1" role="group" aria-label={tx("نطاق الشموع", "AI Region")}>
+                    {([30, 60, 120, 200] as const).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => {
+                          onChangeRegionMode?.("bars");
+                          onChangeBarsLimit(n);
+                          onRunLocalScan?.(undefined, n);
+                        }}
+                        className={`px-2 py-0.5 rounded border font-mono text-xs transition-colors ${
+                          aiRegionMode === "bars" && aiBarsLimit === n
+                            ? "border-accent bg-accent/15 text-accent font-semibold"
+                            : "border-border/60 bg-surface-2/50 text-muted hover:text-text"
+                        }`}
+                      >
+                        {n}
+                      </button>
+                    ))}
+                    {onChangeRegionMode && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onChangeRegionMode("visible");
+                            onRunLocalScan?.();
+                          }}
+                          className={`px-2 py-0.5 rounded border text-xs transition-colors ${
+                            aiRegionMode === "visible"
+                              ? "border-accent bg-accent/15 text-accent font-semibold"
+                              : "border-border/60 bg-surface-2/50 text-muted hover:text-text"
+                          }`}
+                        >
+                          {tx("المرئي", "Visible")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onChangeRegionMode("custom")}
+                          className={`px-2 py-0.5 rounded border text-xs transition-colors ${
+                            aiRegionMode === "custom"
+                              ? "border-accent bg-accent/15 text-accent font-semibold"
+                              : "border-border/60 bg-surface-2/50 text-muted hover:text-text"
+                          }`}
+                        >
+                          {tx("مخصص", "Range")}
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
+                {aiRegionMode === "custom" && customBarRange && onChangeCustomBarRange && (
+                  <div className="flex items-center gap-1.5 rounded-lg border border-border/70 bg-surface-2/40 px-2 py-1 text-[11px]">
+                    <span className="text-muted shrink-0">{tx("من", "Start")}:</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={Math.max(0, totalAvailableBars - 20)}
+                      value={customBarRange.startIdx}
+                      onChange={(e) => {
+                        const nextStart = Math.max(0, Math.min(Number(e.target.value) || 0, customBarRange.endIdx - 20));
+                        onChangeCustomBarRange({ startIdx: nextStart, endIdx: customBarRange.endIdx });
+                      }}
+                      aria-label={tx("بداية نطاق الشموع", "Start bar index")}
+                      className="w-14 h-6 px-1.5 rounded border border-border bg-surface font-mono text-text"
+                    />
+                    <span className="text-muted shrink-0">{tx("إلى", "End")}:</span>
+                    <input
+                      type="number"
+                      min={20}
+                      max={Math.max(20, totalAvailableBars)}
+                      value={customBarRange.endIdx}
+                      onChange={(e) => {
+                        const nextEnd = Math.min(
+                          Math.max(20, totalAvailableBars),
+                          Math.max(customBarRange.startIdx + 20, Number(e.target.value) || totalAvailableBars)
+                        );
+                        onChangeCustomBarRange({ startIdx: customBarRange.startIdx, endIdx: nextEnd });
+                      }}
+                      aria-label={tx("نهاية نطاق الشموع", "End bar index")}
+                      className="w-14 h-6 px-1.5 rounded border border-border bg-surface font-mono text-text"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => onRunLocalScan?.()}
+                      className="ms-auto px-2 py-0.5 rounded bg-accent text-white font-semibold"
+                    >
+                      {tx("تحليل", "Apply")}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -810,6 +1276,17 @@ export function ChartAIInspector({
                       ? tx("جاري التحليل...", "Enhancing...")
                       : tx("تعميق سحابي AI", "Cloud AI Thesis")}
                   </span>
+                </button>
+              )}
+              {aiAnalysis && (
+                <button
+                  type="button"
+                  onClick={promoteAllActiveOverlays}
+                  className="px-2 py-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 text-xs font-medium text-text flex items-center gap-1"
+                  title={tx("تحويل جميع طبقات AI إلى رسومات قابلة للتعديل", "Promote all active AI overlays to editable drawings")}
+                >
+                  <PencilRuler className="w-3 h-3 text-accent" />
+                  <span className="hidden sm:inline">{tx("ترقية الكل", "Promote All")}</span>
                 </button>
               )}
             </div>
@@ -875,6 +1352,34 @@ export function ChartAIInspector({
             </div>
           )}
 
+          {/* Phase 3C: Multi-School Consensus Scorecard */}
+          <ConsensusScorecardCard
+            bars={activeBarsForEngines}
+            symbol={targetSymbol}
+            timeframe={targetTimeframe}
+            activeSchool={activeSchool}
+            onSelectSchool={(sc) => {
+              setAISchool(sc);
+              onRunLocalScan?.(sc);
+            }}
+            locale={locale}
+            tx={tx}
+          />
+
+          {/* Phase 3C: Review My Setup (A-F Trade Critique) */}
+          <SetupReviewCard
+            bars={activeBarsForEngines}
+            symbol={targetSymbol}
+            timeframe={targetTimeframe}
+            drawings={drawings}
+            paperOrders={paperOrders}
+            aiSetup={aiAnalysis?.tradeSetup ?? null}
+            mtfSignals={activeMtf}
+            calendarEvents={calendarEvents}
+            locale={locale}
+            tx={tx}
+          />
+
           {/* Elliott Wave Card */}
           {allowWaves && aiAnalysis?.primaryWave && (
             <ElliottWaveCard
@@ -884,6 +1389,7 @@ export function ChartAIInspector({
               onToggleAlternate={setAIShowAlternateWave}
               onFocusWave={focusTimestamp}
               onPromoteWave={promoteWaveToDrawing}
+              onPromoteChannel={promoteWaveChannelToDrawing}
               onAlertInvalidation={(px) => triggerAlert(px, "Elliott Invalidation")}
               symbol={targetSymbol}
               tx={tx}
@@ -930,9 +1436,20 @@ export function ChartAIInspector({
                 <span className="font-semibold text-text/90 uppercase">
                   Wyckoff · {aiAnalysis.wyckoff.schematic} (Phase {aiAnalysis.wyckoff.phase})
                 </span>
-                <span className="font-mono text-accent font-semibold">
-                  E/R {aiAnalysis.wyckoff.effortVsResultScore}%
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-accent font-semibold">
+                    E/R {aiAnalysis.wyckoff.effortVsResultScore}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => promoteWyckoffToDrawing(aiAnalysis.wyckoff!)}
+                    className="p-0.5 text-muted hover:text-accent"
+                    title={tx("ترقية للرسم", "Promote to drawing")}
+                    aria-label={tx("ترقية نطاق وايكوف", "Promote Wyckoff to drawing")}
+                  >
+                    <PencilRuler className="w-3 h-3" />
+                  </button>
+                </div>
               </div>
               <div className="flex flex-wrap gap-1">
                 {aiAnalysis.wyckoff.events.map((ev) => (
@@ -1002,9 +1519,20 @@ export function ChartAIInspector({
                 <span className="font-semibold text-text/90">
                   {tx("السيولة وتدفق الأوامر", "Liquidity & Order Flow")}
                 </span>
-                <span className="font-mono uppercase px-1.5 py-0.5 rounded bg-surface-2 text-accent">
-                  {aiAnalysis.liquidity.equilibrium.zone} · 50% {fmt(aiAnalysis.liquidity.equilibrium.eq50)}
-                </span>
+                <div className="flex items-center gap-1">
+                  <span className="font-mono uppercase px-1.5 py-0.5 rounded bg-surface-2 text-accent">
+                    {aiAnalysis.liquidity.equilibrium.zone} · 50% {fmt(aiAnalysis.liquidity.equilibrium.eq50)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => promoteLiquidityToDrawing(aiAnalysis.liquidity!)}
+                    className="p-0.5 text-muted hover:text-accent"
+                    title={tx("ترقية للرسم", "Promote to drawing")}
+                    aria-label={tx("ترقية مستويات السيولة", "Promote liquidity to drawing")}
+                  >
+                    <PencilRuler className="w-3 h-3" />
+                  </button>
+                </div>
               </div>
               <div className="flex flex-wrap gap-1">
                 {aiAnalysis.liquidity.equalLevels.map((eq) => (
@@ -1038,18 +1566,27 @@ export function ChartAIInspector({
               </div>
               <div className="flex flex-wrap gap-1">
                 {aiAnalysis.divergences.map((d) => (
-                  <button
-                    key={d.id}
-                    type="button"
-                    onClick={() => focusTimestamp(d.p2.timestamp)}
-                    className={`px-2 py-0.5 rounded border font-mono text-[11px] ${
-                      d.direction === "bullish"
-                        ? "border-up/40 bg-up/10 text-up"
-                        : "border-down/40 bg-down/10 text-down"
-                    }`}
-                  >
-                    {d.kind === "hidden" ? "HID" : "REG"} {d.direction.toUpperCase()} {d.indicator}
-                  </button>
+                  <div key={d.id} className="inline-flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => focusTimestamp(d.p2.timestamp)}
+                      className={`px-2 py-0.5 rounded-s border font-mono text-[11px] ${
+                        d.direction === "bullish"
+                          ? "border-up/40 bg-up/10 text-up"
+                          : "border-down/40 bg-down/10 text-down"
+                      }`}
+                    >
+                      {d.kind === "hidden" ? "HID" : "REG"} {d.direction.toUpperCase()} {d.indicator}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => promoteDivergenceToDrawing(d)}
+                      className="px-1 py-0.5 rounded-e border border-s-0 border-border bg-surface-2 text-muted hover:text-accent"
+                      title={tx("ترقية للرسم", "Promote divergence to drawing")}
+                    >
+                      <PencilRuler className="w-3 h-3" />
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>
@@ -1058,8 +1595,19 @@ export function ChartAIInspector({
           {/* Phase 3B: Volume Profile / AMT Card */}
           {aiAnalysis?.volumeProfile && (
             <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
-              <div className="font-semibold text-text/90">
-                {tx("بروفايل الحجم / AMT", "Volume Profile & VWAP Bands")}
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text/90">
+                  {tx("بروفايل الحجم / AMT", "Volume Profile & VWAP Bands")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => promoteVolumeProfileToDrawing(aiAnalysis.volumeProfile!)}
+                  className="p-0.5 text-muted hover:text-accent"
+                  title={tx("ترقية للرسم", "Promote POC/VAH/VAL to drawing")}
+                  aria-label={tx("ترقية بروفايل الحجم", "Promote Volume Profile to drawing")}
+                >
+                  <PencilRuler className="w-3 h-3" />
+                </button>
               </div>
               <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
                 <div className="rounded bg-surface-2/60 px-2 py-1">POC: {fmt(aiAnalysis.volumeProfile.poc)}</div>
@@ -1115,9 +1663,20 @@ export function ChartAIInspector({
                 <span className="font-semibold text-text/90">
                   {tx("جان والدورات الزمنية", "Gann & Time Cycles")}
                 </span>
-                <span className="font-mono text-accent">
-                  {aiAnalysis.gannCycles.dominantCycleBars}b ({Math.round(aiAnalysis.gannCycles.cycleStrength * 100)}%)
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono text-accent">
+                    {aiAnalysis.gannCycles.dominantCycleBars}b ({Math.round(aiAnalysis.gannCycles.cycleStrength * 100)}%)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => promoteGannToDrawing(aiAnalysis.gannCycles!)}
+                    className="p-0.5 text-muted hover:text-accent"
+                    title={tx("ترقية للرسم", "Promote Gann cycles to drawing")}
+                    aria-label={tx("ترقية دورات جان", "Promote Gann to drawing")}
+                  >
+                    <PencilRuler className="w-3 h-3" />
+                  </button>
+                </div>
               </div>
               <div className="flex flex-wrap gap-1 font-mono text-[11px]">
                 {aiAnalysis.gannCycles.squareOf9Levels.slice(0, 4).map((sq) => (
@@ -1142,18 +1701,27 @@ export function ChartAIInspector({
               <div className="font-semibold text-text/85">{tx("النماذج والشموع التأكيدية", "Patterns & Candle Confirmations")}</div>
               <div className="flex flex-wrap gap-1.5">
                 {aiAnalysis?.chartPatterns?.map((pat) => (
-                  <span
-                    key={pat.id}
-                    className={`px-2 py-0.5 rounded border font-medium ${
-                      pat.bias === "bullish"
-                        ? "border-up/40 bg-up/10 text-up"
-                        : pat.bias === "bearish"
-                          ? "border-down/40 bg-down/10 text-down"
-                          : "border-border bg-surface-2 text-muted"
-                    }`}
-                  >
-                    {locale === "ar" ? pat.nameAr : pat.name} · {pat.confidence}%
-                  </span>
+                  <div key={pat.id} className="inline-flex items-center">
+                    <span
+                      className={`px-2 py-0.5 rounded-s border font-medium ${
+                        pat.bias === "bullish"
+                          ? "border-up/40 bg-up/10 text-up"
+                          : pat.bias === "bearish"
+                            ? "border-down/40 bg-down/10 text-down"
+                            : "border-border bg-surface-2 text-muted"
+                      }`}
+                    >
+                      {locale === "ar" ? pat.nameAr : pat.name} · {pat.confidence}%
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => promotePatternToDrawing(pat)}
+                      className="px-1 py-0.5 rounded-e border border-s-0 border-border bg-surface-2 text-muted hover:text-accent"
+                      title={tx("ترقية النموذج للرسم", "Promote pattern to drawing")}
+                    >
+                      <PencilRuler className="w-3 h-3" />
+                    </button>
+                  </div>
                 ))}
                 {aiAnalysis?.candleConfirmations?.map((c) => (
                   <span
@@ -1293,6 +1861,23 @@ export function ChartAIInspector({
             </div>
           )}
 
+          {/* Fibonacci Ladder Promote Strip */}
+          {aiAnalysis && aiAnalysis.fibLevels.length > 0 && aiLayerVisibility.fib && (
+            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-text/90">
+                {tx("مستويات فيبوناتشي", "Fibonacci Retracement")} ({aiAnalysis.fibLevels.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => promoteFibToDrawing(aiAnalysis.fibLevels)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border bg-surface-2 text-muted hover:text-accent"
+              >
+                <PencilRuler className="w-3 h-3" />
+                <span>{tx("ترقية للرسم", "Promote Fib")}</span>
+              </button>
+            </div>
+          )}
+
           {/* Structure Breaks (BOS / CHoCH) */}
           {allowBreaks && aiAnalysis && aiAnalysis.structureBreaks.length > 0 && (
             <div className="space-y-1">
@@ -1301,23 +1886,32 @@ export function ChartAIInspector({
               </div>
               <div className="flex flex-wrap gap-1">
                 {aiAnalysis.structureBreaks.map((brk) => (
-                  <button
-                    key={brk.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedAIOverlayId(brk.id);
-                      focusTimestamp(brk.toTime);
-                    }}
-                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-xs font-mono transition-colors ${
-                      brk.direction === "bullish"
-                        ? "border-up/30 bg-up/10 text-up"
-                        : "border-down/30 bg-down/10 text-down"
-                    }`}
-                  >
-                    <Crosshair className="w-2.5 h-2.5" />
-                    <span>{brk.kind}</span>
-                    <span>{fmt(brk.price)}</span>
-                  </button>
+                  <div key={brk.id} className="inline-flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedAIOverlayId(brk.id);
+                        focusTimestamp(brk.toTime);
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-s border text-xs font-mono transition-colors ${
+                        brk.direction === "bullish"
+                          ? "border-up/30 bg-up/10 text-up"
+                          : "border-down/30 bg-down/10 text-down"
+                      }`}
+                    >
+                      <Crosshair className="w-2.5 h-2.5" />
+                      <span>{brk.kind}</span>
+                      <span>{fmt(brk.price)}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => promoteBreakToDrawing(brk)}
+                      className="px-1 py-0.5 rounded-e border border-s-0 border-border bg-surface-2 text-muted hover:text-accent"
+                      title={tx("ترقية للرسم", "Promote break to drawing")}
+                    >
+                      <PencilRuler className="w-3 h-3" />
+                    </button>
+                  </div>
                 ))}
               </div>
             </div>
