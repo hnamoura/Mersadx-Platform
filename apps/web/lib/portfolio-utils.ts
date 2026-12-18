@@ -88,6 +88,7 @@ const CLASS_LABELS: Record<string, string> = {
   metals: "Commodities",
   indices: "Indices",
   egx: "EGX",
+  tadawul: "Tadawul",
 };
 
 export function computePortfolioSummary(

@@ -9,6 +9,8 @@ import { fetchMarketQuotes } from "@/lib/market-data";
 import { detectAssetClass, formatAssetPrice, isDelayedSymbol, type NonCryptoAssetClass } from "@mersadx/shared";
 import {
   calcOrderSizing,
+  calcOpenMarginUsed,
+  calcPaperMarginRequired,
   calcUnrealizedPnl,
   calcPaperStats,
   runMonteCarlo,
@@ -50,6 +52,10 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     setPaperLeverage,
     paperCommissionPct,
     setPaperCommissionPct,
+    paperSpreadBps,
+    setPaperSpreadBps,
+    paperSlippageBps,
+    setPaperSlippageBps,
     placePaperOrder,
     updatePaperOrder,
     closePaperOrder,
@@ -114,6 +120,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
   const [historyOutcomeFilter, setHistoryOutcomeFilter] = React.useState<"all" | "wins" | "losses">("all");
   const [eqHoverIdx, setEqHoverIdx] = React.useState<number | null>(null);
   const [showMcGrid, setShowMcGrid] = React.useState(false);
+  const [orderError, setOrderError] = React.useState<string | null>(null);
   const [delayedMap, setDelayedMap] = React.useState<Record<string, number>>({});
 
   React.useEffect(() => {
@@ -263,12 +270,25 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
 
   const handleSubmitOrder = (e: React.FormEvent) => {
     e.preventDefault();
+    setOrderError(null);
     if (entryRef <= 0 || sizing.qty <= 0) return;
+    const qtyRounded = Number(sizing.qty.toFixed(entryRef > 100 ? 4 : 2));
+    const reqMargin = calcPaperMarginRequired(entryRef, qtyRounded, paperLeverage);
+    const freeMargin = Math.max(0, paperAccount.balance - calcOpenMarginUsed(paperOrders));
+    if (orderType === "market" && reqMargin > freeMargin + 1e-6) {
+      setOrderError(
+        tx(
+          `الهامش غير كافٍ: المطلوب $${reqMargin.toFixed(2)} والمتاح $${freeMargin.toFixed(2)}`,
+          `Insufficient margin: need $${reqMargin.toFixed(2)}, free $${freeMargin.toFixed(2)}`
+        )
+      );
+      return;
+    }
     const id = placePaperOrder({
       symbol,
       side,
       orderType,
-      qty: Number(sizing.qty.toFixed(entryRef > 100 ? 4 : 2)),
+      qty: qtyRounded,
       marketPrice: activeLivePrice || entryRef,
       limitPrice: orderType === "market" ? undefined : entryRef,
       sl: parsedSl,
@@ -279,12 +299,16 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
       mistakeTag: mistakeTag || undefined,
       leverage: paperLeverage,
       commissionPct: paperCommissionPct,
+      spreadBps: paperSpreadBps,
+      slippageBps: paperSlippageBps,
     });
     if (id) {
       setNote("");
       setSetupTag("");
       setMistakeTag("");
       setPaperTerminalTab(orderType === "market" ? "open" : "pending");
+    } else {
+      setOrderError(tx("تعذر تنفيذ الأمر. تحقق من الهامش والكمية.", "Order rejected. Check margin and quantity."));
     }
   };
 
@@ -506,6 +530,50 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                         }`}
                       >
                         {fee}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="border-t border-border pt-2 space-y-1">
+                  <div className="flex items-center justify-between text-xs text-muted">
+                    <span>{tx("السبريد (نقاط أساس)", "Spread (bps)")}</span>
+                    <span dir="ltr" className="font-mono text-text font-semibold">{paperSpreadBps} bps</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {[0, 2, 5, 10, 25].map((bps) => (
+                      <button
+                        key={bps}
+                        type="button"
+                        onClick={() => setPaperSpreadBps(bps)}
+                        className={`py-1 rounded border font-mono text-xs ${
+                          paperSpreadBps === bps
+                            ? "border-accent bg-accent/15 text-accent font-semibold"
+                            : "border-border bg-surface-2 text-muted hover:text-text"
+                        }`}
+                      >
+                        {bps}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="border-t border-border pt-2 space-y-1">
+                  <div className="flex items-center justify-between text-xs text-muted">
+                    <span>{tx("الانزلاق (نقاط أساس)", "Slippage (bps)")}</span>
+                    <span dir="ltr" className="font-mono text-text font-semibold">{paperSlippageBps} bps</span>
+                  </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {[0, 2, 5, 10, 25].map((bps) => (
+                      <button
+                        key={bps}
+                        type="button"
+                        onClick={() => setPaperSlippageBps(bps)}
+                        className={`py-1 rounded border font-mono text-xs ${
+                          paperSlippageBps === bps
+                            ? "border-accent bg-accent/15 text-accent font-semibold"
+                            : "border-border bg-surface-2 text-muted hover:text-text"
+                        }`}
+                      >
+                        {bps}
                       </button>
                     ))}
                   </div>
@@ -758,6 +826,12 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                     </span>
                   </div>
                   <div className="flex justify-between">
+                    <span className="text-muted font-sans">{tx("الهامش المتاح", "Free Margin")}</span>
+                    <span dir="ltr" className="text-muted">
+                      ${Math.max(0, paperAccount.balance - calcOpenMarginUsed(paperOrders)).toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-muted font-sans">{tx("المخاطرة", "Risk")}</span>
                     <span dir="ltr" className="text-down">
                       ${sizing.riskDollars.toFixed(2)} ({sizing.riskPct.toFixed(2)}%)
@@ -782,6 +856,11 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                 </div>
 
                 <div className="space-y-1.5">
+                  {orderError && (
+                    <div className="rounded border border-down/50 bg-down/10 px-2 py-1 text-xs text-down">
+                      {orderError}
+                    </div>
+                  )}
                   <button
                     type="submit"
                     disabled={entryRef <= 0 || sizing.qty <= 0}
@@ -832,6 +911,11 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                             {o.symbol}
                             {o.leverage && o.leverage > 1 && (
                               <span className="ms-1 text-xs text-accent">{o.leverage}×</span>
+                            )}
+                            {o.liquidationPrice && (
+                              <div dir="ltr" className="text-[10px] font-normal text-down/80">
+                                Liq {formatAssetPrice(o.liquidationPrice, o.symbol)}
+                              </div>
                             )}
                           </td>
                           <td className={`py-1.5 font-semibold ${o.side === "buy" ? "text-up" : "text-down"}`}>

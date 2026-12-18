@@ -17,6 +17,7 @@ import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav, CHART_TYPE_LABELS } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar, ScaleControlsStrip } from "@/components/chart/nav";
 import type { LiveChatMessage } from "@/components/chart/LiveRoomPanel";
+import { useLiveRoomVoice, type VoiceSignalPayload } from "@/lib/live-voice";
 const SnapshotModal = dynamic(
   () => import("@/components/chart/SnapshotModal").then((m) => m.SnapshotModal),
   { ssr: false }
@@ -43,6 +44,10 @@ const PaperTradingPanel = dynamic(
 );
 const StrategyEquityDock = dynamic(
   () => import("@/components/chart/StrategyEquityDock").then((m) => m.StrategyEquityDock),
+  { ssr: false }
+);
+const ReplayIndicatorTester = dynamic(
+  () => import("@/components/chart/ReplayIndicatorTester").then((m) => m.ReplayIndicatorTester),
   { ssr: false }
 );
 const OnboardingChecklist = dynamic(
@@ -213,6 +218,7 @@ export default function ChartPage() {
   const [paneSymbolTargetIdx, setPaneSymbolTargetIdx] = React.useState<number | null>(null);
   const [paneSymbolDraft, setPaneSymbolDraft] = React.useState("");
   const [paperOpen, setPaperOpen] = React.useState(false);
+  const [replayTesterOpen, setReplayTesterOpen] = React.useState(false);
   const [liveViewerRoom, setLiveViewerRoom] = React.useState<string | null>(null);
   const [liveLatencyMs, setLiveLatencyMs] = React.useState<number | null>(null);
   const [liveHostTitle, setLiveHostTitle] = React.useState<string | undefined>(undefined);
@@ -220,6 +226,14 @@ export default function ChartPage() {
   const [liveStale, setLiveStale] = React.useState(false);
   const [liveViewerMessages, setLiveViewerMessages] = React.useState<LiveChatMessage[]>([]);
   const liveViewerChRef = React.useRef<any>(null);
+  const [liveViewerChannelObj, setLiveViewerChannelObj] = React.useState<any>(null);
+  const viewerVoice = useLiveRoomVoice({
+    roomId: liveViewerRoom,
+    isHost: false,
+    channel: liveViewerChannelObj,
+  });
+  const viewerVoiceRef = React.useRef(viewerVoice);
+  viewerVoiceRef.current = viewerVoice;
   const [aiCandles, setAICandles] = React.useState<SimpleBar[]>([]);
   const [snapshotOpen, setSnapshotOpen] = React.useState(false);
   const [snapshotRawUrl, setSnapshotRawUrl] = React.useState<string | null>(null);
@@ -330,6 +344,7 @@ export default function ChartPage() {
     if (!sb) return;
     const ch = sb.channel(`mersadx-live-${liveViewerRoom}`);
     liveViewerChRef.current = ch;
+    setLiveViewerChannelObj(ch);
     setLiveViewerMessages([]);
     liveLastPingRef.current = Date.now();
     setLiveStale(false);
@@ -358,6 +373,9 @@ export default function ChartPage() {
         );
       }
     });
+    ch.on("broadcast", { event: "voice-signal" }, ({ payload }: any) => {
+      if (payload) viewerVoiceRef.current.handleSignal(payload as VoiceSignalPayload);
+    });
     ch.subscribe((st) => {
       if (st === "SUBSCRIBED") {
         void ch.track({ viewer: true, joinedAt: Date.now() });
@@ -372,7 +390,9 @@ export default function ChartPage() {
     }, 5_000);
     return () => {
       clearInterval(staleTimer);
+      viewerVoiceRef.current.leaveVoice();
       liveViewerChRef.current = null;
+      setLiveViewerChannelObj(null);
       void sb.removeChannel(ch);
     };
   }, [liveViewerRoom, setSymbol, setTimeframe, setChartType, applyLiveChartSnapshot]);
@@ -1349,7 +1369,11 @@ export default function ChartPage() {
                   setLiveViewerMessages((prev) => [...prev.slice(-49), msg]);
                   void liveViewerChRef.current?.send({ type: "broadcast", event: "chat", payload: msg });
                 }}
-                onCloseOrStop={() => setLiveViewerRoom(null)}
+                onCloseOrStop={() => {
+                  viewerVoice.leaveVoice();
+                  setLiveViewerRoom(null);
+                }}
+                voice={viewerVoice}
               />
             )}
             {aiAnalysisLoading && (
@@ -1492,13 +1516,42 @@ export default function ChartPage() {
                   {tx("ورقي", "Paper")}
                 </button>
                 <button
-                  onClick={() => setReplayMode(false)}
+                  type="button"
+                  onClick={() => setReplayTesterOpen((v) => !v)}
+                  className={`px-2 py-0.5 rounded border text-xs font-medium transition-colors ${
+                    replayTesterOpen
+                      ? "border-accent bg-accent/15 text-accent"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                  title={tx("اختبار مؤشر أو استراتيجية على الشموع المغلقة", "Test Indicator / Strategy in Replay")}
+                >
+                  {tx("اختبار مؤشر", "Test Indicator")}
+                </button>
+                <button
+                  onClick={() => {
+                    setReplayTesterOpen(false);
+                    setReplayMode(false);
+                  }}
                   className="p-1 rounded hover:bg-surface-2 text-muted hover:text-down"
                   title={tx("إغلاق الإعادة", "Exit replay")}
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
+            )}
+
+            {replayMode && replayTesterOpen && (
+              <ReplayIndicatorTester
+                open={replayTesterOpen}
+                onClose={() => setReplayTesterOpen(false)}
+                candles={chartActionsRef.current?.getReplayBars?.() ?? []}
+                symbol={symbol}
+                speed={replaySpeed}
+                onSyncChartBarCount={(countInAll) => {
+                  setReplayPlaying(false);
+                  setReplayVisibleCount(countInAll);
+                }}
+              />
             )}
 
             {replayMode && paperOpen && (

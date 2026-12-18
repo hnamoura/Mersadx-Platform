@@ -275,6 +275,32 @@ CURATED: Dict[str, List[Tuple[str, str, str]]] = {
         ("HELI.CA", "Heliopolis Housing", "مصر الجديدة للإسكان"),
         ("AMOC.CA", "Alexandria Mineral Oils", "أموك للزيوت المعدنية"),
     ],
+    "tadawul": [
+        ("2222.SR", "Saudi Aramco", "أرامكو السعودية"),
+        ("1120.SR", "Al Rajhi Bank", "مصرف الراجحي"),
+        ("1180.SR", "Saudi National Bank (SNB)", "البنك الأهلي السعودي"),
+        ("2010.SR", "SABIC", "سابك"),
+        ("7010.SR", "stc (Saudi Telecom)", "إس تي سي"),
+        ("1211.SR", "Ma'aden", "معادن"),
+        ("2082.SR", "ACWA Power", "أكوا باور"),
+        ("1010.SR", "Riyad Bank", "بنك الرياض"),
+        ("1150.SR", "Alinma Bank", "مصرف الإنماء"),
+        ("1050.SR", "Banque Saudi Fransi", "البنك السعودي الفرنسي"),
+        ("1080.SR", "Arab National Bank", "البنك العربي الوطني"),
+        ("1140.SR", "Bank Albilad", "بنك البلاد"),
+        ("5110.SR", "Saudi Electricity", "كهرباء السعودية"),
+        ("7203.SR", "Elm Company", "شركة علم"),
+        ("2020.SR", "SABIC Agri-Nutrients", "سابك للمغذيات الزراعية"),
+        ("2280.SR", "Almarai", "المراعي"),
+        ("4190.SR", "Jarir Marketing", "مكتبة جرير"),
+        ("4013.SR", "Dr. Sulaiman Al Habib", "سليمان الحبيب"),
+        ("7020.SR", "Mobily", "موبايلي"),
+        ("7030.SR", "Zain KSA", "زين السعودية"),
+        ("4300.SR", "Dar Al Arkan", "دار الأركان"),
+        ("1111.SR", "Saudi Tadawul Group", "مجموعة تداول السعودية"),
+        ("4030.SR", "Bahri", "البحري"),
+        ("2290.SR", "Yansab", "ينساب"),
+    ],
 }
 
 VALID_ASSET_CLASSES = set(CURATED.keys()) | {"crypto"}
@@ -1030,13 +1056,13 @@ async def market_crypto_indices_quotes():
 async def market_ohlcv(
     symbol: str = Query(..., description="Symbol, e.g. AAPL, EURUSD=X, BTC.D, MEXC:KASUSDT, BYBIT:HYPEUSDT"),
     interval: str = Query("1h", description="1m|3m|5m|15m|30m|1h|2h|4h|6h|8h|12h|1d|3d|1w|1M|1Y"),
-    asset_class: str = Query(..., description="crypto|forex|us|metals|indices|egx"),
+    asset_class: str = Query(..., description="crypto|forex|us|metals|indices|egx|tadawul"),
     end_time: Optional[int] = Query(None, gt=0),
 ):
     if asset_class not in VALID_ASSET_CLASSES:
         raise HTTPException(
             status_code=400,
-            detail="asset_class must be one of crypto|forex|us|metals|indices|egx",
+            detail="asset_class must be one of crypto|forex|us|metals|indices|egx|tadawul",
         )
     if interval not in TARGET_SECONDS and not (
         asset_class == "crypto" and interval in ("5s", "10s", "15s", "30s")
@@ -1139,6 +1165,7 @@ async def market_search(
                     continue
                 cls = (
                     "egx" if sym.endswith(".CA")
+                    else "tadawul" if sym.endswith(".SR")
                     else "indices" if sym.startswith("^")
                     else "forex" if sym.endswith("=X")
                     else "metals" if sym.endswith("=F")
@@ -1201,12 +1228,12 @@ async def market_search(
 
 @router.get("/quotes", dependencies=[Depends(_require_market_access)])
 async def market_quotes(
-    asset_class: str = Query(..., description="forex|us|metals|indices|egx"),
+    asset_class: str = Query(..., description="forex|us|metals|indices|egx|tadawul"),
 ):
     if asset_class not in CURATED:
         raise HTTPException(
             status_code=400,
-            detail="asset_class must be one of forex|us|metals|indices|egx",
+            detail="asset_class must be one of forex|us|metals|indices|egx|tadawul",
         )
     return await fetch_quotes(asset_class)
 

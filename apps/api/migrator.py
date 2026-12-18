@@ -58,6 +58,11 @@ _LEGACY_MARKERS: Dict[str, str] = {
         "where table_schema='public' and table_name='user_preferences' "
         "and column_name='custom_scripts_json') as ok;"
     ),
+    "20261218000012_paper_trading_server_fields.sql": (
+        "select exists(select 1 from information_schema.columns "
+        "where table_schema='public' and table_name='paper_orders' "
+        "and column_name='liquidation_price') as ok;"
+    ),
 }
 
 

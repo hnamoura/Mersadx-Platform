@@ -3840,6 +3840,257 @@ draw btc / idx name "Ratio"
     assert extract_other_needs(src, {"bench": "NDX"}) == ["BTCUSDT", "GOLD", "NDX"]
 
 
+@pytest.mark.asyncio
+async def test_tadawul_asset_class_quotes_and_ohlcv(monkeypatch):
+    import market
+
+    assert "tadawul" in market.CURATED
+    assert "tadawul" in market.VALID_ASSET_CLASSES
+    assert any(sym == "2222.SR" for sym, _, _ in market.CURATED["tadawul"])
+    assert any(sym == "1120.SR" for sym, _, _ in market.CURATED["tadawul"])
+
+    market._cache.clear()
+
+    async def _fake_yahoo_get(client, path, params=None):
+        if "/v8/finance/chart/" in path:
+            return {
+                "chart": {
+                    "result": [
+                        {
+                            "meta": {
+                                "regularMarketPrice": 28.45,
+                                "chartPreviousClose": 28.00,
+                                "regularMarketVolume": 12500000,
+                            },
+                            "timestamp": [1760000000, 1760003600],
+                            "indicators": {
+                                "quote": [
+                                    {
+                                        "open": [28.0, 28.2],
+                                        "high": [28.3, 28.6],
+                                        "low": [27.9, 28.1],
+                                        "close": [28.2, 28.45],
+                                        "volume": [6000000, 6500000],
+                                    }
+                                ]
+                            },
+                        }
+                    ]
+                }
+            }
+        if "/v1/finance/search" in path:
+            return {
+                "quotes": [
+                    {"symbol": "4001.SR", "shortname": "Abdullah Al Othaim", "quoteType": "EQUITY", "exchDisp": "SAU"}
+                ]
+            }
+        return {}
+
+    monkeypatch.setattr(market, "_yahoo_get", _fake_yahoo_get)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        q_res = await client.get("/api/v1/market/quotes", params={"asset_class": "tadawul"})
+        assert q_res.status_code == 200
+        q_data = q_res.json()
+        assert q_data["asset_class"] == "tadawul"
+        assert len(q_data["quotes"]) == len(market.CURATED["tadawul"])
+        assert q_data["quotes"][0]["symbol"] == "2222.SR"
+        assert q_data["quotes"][0]["delayed"] is True
+
+        ohlcv_res = await client.get(
+            "/api/v1/market/ohlcv",
+            params={"symbol": "2222.SR", "interval": "1h", "asset_class": "tadawul"},
+        )
+        assert ohlcv_res.status_code == 200
+        o_data = ohlcv_res.json()
+        assert o_data["symbol"] == "2222.SR"
+        assert o_data["asset_class"] == "tadawul"
+        assert len(o_data["candles"]) == 2
+
+        search_res = await client.get("/api/v1/market/search", params={"q": "4001", "kind": "traditional"})
+        assert search_res.status_code == 200
+        hits = search_res.json()["results"]
+        assert any(h["symbol"] == "4001.SR" and h["assetClass"] == "tadawul" for h in hits)
+
+
+@pytest.mark.asyncio
+async def test_server_side_paper_trading_spread_slippage_margin_liquidation_and_offline_cycle(monkeypatch):
+    import alerts_worker
+
+    # 1) Stop buy fill with spread (10 bps -> 5 bps half) + slippage (5 bps) = 10 bps => 100.1
+    pending_stop = {
+        "id": "po-stop-1",
+        "symbol": "BTCUSDT",
+        "side": "buy",
+        "order_type": "stop",
+        "qty": 10.0,
+        "entry_price": 100.0,
+        "limit_price": 100.0,
+        "leverage": 5,
+        "status": "pending",
+    }
+    res_fill = alerts_worker.evaluate_paper_order_against_bar(
+        pending_stop,
+        {"open": 99.0, "high": 102.0, "low": 98.5, "close": 101.0},
+        {"balance": 5000.0, "spread_bps": 10.0, "slippage_bps": 5.0, "commission_pct": 0.1},
+        open_margin_used=0.0,
+    )
+    assert res_fill["event"] == "filled"
+    assert res_fill["order_patch"]["status"] == "open"
+    assert abs(res_fill["order_patch"]["entry_price"] - 100.1) < 1e-4
+    # 5x leverage buy liq price = 100.1 * (1 - 0.9/5) = 100.1 * 0.82 = 82.082
+    assert abs(res_fill["order_patch"]["liquidation_price"] - 82.082) < 1e-3
+    assert res_fill["balance_delta"] < 0  # open commission deducted
+
+    # 2) Margin check cancels pending order if insufficient free margin
+    too_large_limit = {
+        "id": "po-margin-fail",
+        "symbol": "BTCUSDT",
+        "side": "buy",
+        "order_type": "limit",
+        "qty": 100.0,
+        "entry_price": 100.0,
+        "limit_price": 100.0,
+        "leverage": 2,
+        "status": "pending",
+    }
+    res_margin = alerts_worker.evaluate_paper_order_against_bar(
+        too_large_limit,
+        {"open": 101.0, "high": 102.0, "low": 99.0, "close": 100.5},
+        {"balance": 1000.0},
+        open_margin_used=0.0,
+    )
+    assert res_margin["event"] == "cancelled_margin"
+    assert res_margin["order_patch"]["status"] == "cancelled"
+    assert res_margin["order_patch"]["close_reason"] == "insufficient_margin"
+
+    # 3) Leveraged open order liquidates when bar breaches liquidation_price
+    open_lev = {
+        "id": "po-liq-1",
+        "symbol": "ETHUSDT",
+        "side": "buy",
+        "order_type": "market",
+        "qty": 10.0,
+        "entry_price": 100.0,
+        "leverage": 10,
+        "liquidation_price": 91.0,
+        "sl": 89.0,
+        "status": "open",
+    }
+    res_liq = alerts_worker.evaluate_paper_order_against_bar(
+        open_lev,
+        {"open": 95.0, "high": 96.0, "low": 90.0, "close": 90.5},
+        {"balance": 1000.0, "commission_pct": 0.0},
+        open_margin_used=100.0,
+    )
+    assert res_liq["event"] == "liquidated"
+    assert res_liq["order_patch"]["close_reason"] == "liquidation"
+    assert res_liq["order_patch"]["exit_price"] == 91.0
+    assert abs(res_liq["balance_delta"] - (-90.0)) < 1e-6
+
+    # 4) End-to-end offline cycle in run_due_alerts_cycle with 0 alerts and pending/open paper orders
+    order_patches = []
+    acct_patches = []
+
+    class _MockResp:
+        def __init__(self, status_code, payload):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _PaperClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def get(self, url, headers=None, params=None):
+            if url.endswith("/alerts"):
+                return _MockResp(200, [])
+            if url.endswith("/alert_logs"):
+                return _MockResp(200, [])
+            if url.endswith("/paper_orders"):
+                return _MockResp(
+                    200,
+                    [
+                        {
+                            "id": "po-off-1",
+                            "user_id": "u-paper-1",
+                            "symbol": "BTCUSDT",
+                            "side": "buy",
+                            "order_type": "limit",
+                            "qty": 2.0,
+                            "entry_price": 100.0,
+                            "limit_price": 100.0,
+                            "leverage": 2,
+                            "status": "pending",
+                        },
+                        {
+                            "id": "po-off-2",
+                            "user_id": "u-paper-1",
+                            "symbol": "BTCUSDT",
+                            "side": "buy",
+                            "order_type": "market",
+                            "qty": 1.0,
+                            "entry_price": 100.0,
+                            "tp": 108.0,
+                            "leverage": 2,
+                            "status": "open",
+                        },
+                    ],
+                )
+            if url.endswith("/paper_accounts"):
+                return _MockResp(
+                    200,
+                    [
+                        {
+                            "user_id": "u-paper-1",
+                            "balance": 10000.0,
+                            "initial_balance": 10000.0,
+                            "spread_bps": 0.0,
+                            "slippage_bps": 0.0,
+                            "commission_pct": 0.0,
+                            "leverage": 2,
+                        }
+                    ],
+                )
+            return _MockResp(200, [])
+
+        async def patch(self, url, headers=None, params=None, json=None):
+            if url.endswith("/paper_orders"):
+                order_patches.append((params, json))
+            elif url.endswith("/paper_accounts"):
+                acct_patches.append((params, json))
+            return _MockResp(204, None)
+
+        async def post(self, url, headers=None, json=None):
+            return _MockResp(201, [])
+
+    async def _fake_fetch_candles(sym, tf, limit=50):
+        return [{"open": 101.0, "high": 109.0, "low": 99.0, "close": 107.0, "volume": 1000.0}]
+
+    monkeypatch.setattr(alerts_worker, "fetch_symbol_candles", _fake_fetch_candles)
+    monkeypatch.setattr(alerts_worker.httpx, "AsyncClient", lambda *a, **kw: _PaperClient())
+
+    summary = await alerts_worker.run_due_alerts_cycle(
+        "https://mock.supabase.co", "srv-key", AsyncMock(return_value={"ok": True, "status": 200})
+    )
+    assert summary["ok"] is True
+    assert summary["paper_trading"]["evaluated"] == 2
+    assert summary["paper_trading"]["filled"] == 1
+    assert summary["paper_trading"]["closed"] == 1
+    assert len(order_patches) == 2
+    assert order_patches[0][1]["status"] == "open"
+    assert order_patches[1][1]["status"] == "closed"
+    assert order_patches[1][1]["close_reason"] == "tp"
+    assert len(acct_patches) == 1
+    assert abs(acct_patches[0][1]["balance"] - 10008.0) < 1e-6
+
+
+
 
 
 

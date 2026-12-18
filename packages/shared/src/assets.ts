@@ -2,7 +2,7 @@
 // Crypto routes directly to Binance Vision (live). Every other asset class is
 // proxied through the Render FastAPI backend (Yahoo Finance, delayed data).
 
-export type AssetClass = "crypto" | "forex" | "us" | "metals" | "indices" | "egx";
+export type AssetClass = "crypto" | "forex" | "us" | "metals" | "indices" | "egx" | "tadawul";
 
 export type NonCryptoAssetClass = Exclude<AssetClass, "crypto">;
 
@@ -29,6 +29,7 @@ export const ASSET_CLASSES: AssetClassDef[] = [
   { value: "metals", labelEn: "Metals", labelAr: "المعادن والطاقة", delayed: true },
   { value: "indices", labelEn: "Indices", labelAr: "المؤشرات", delayed: true },
   { value: "egx", labelEn: "EGX", labelAr: "البورصة المصرية", delayed: true },
+  { value: "tadawul", labelEn: "Tadawul", labelAr: "تداول السعودية", delayed: true },
 ];
 
 export const CRYPTO_ASSETS: AssetEntry[] = [
@@ -166,6 +167,33 @@ export const EGX_ASSETS: AssetEntry[] = [
   { symbol: "AMOC.CA", nameEn: "Alexandria Mineral Oils", nameAr: "أموك للزيوت المعدنية", aliases: ["amoc"], domain: "amoceg.com" },
 ];
 
+export const TADAWUL_ASSETS: AssetEntry[] = [
+  { symbol: "2222.SR", nameEn: "Saudi Aramco", nameAr: "أرامكو السعودية", aliases: ["aramco", "2222", "أرامكو"], domain: "aramco.com" },
+  { symbol: "1120.SR", nameEn: "Al Rajhi Bank", nameAr: "مصرف الراجحي", aliases: ["alrajhi", "rajhi", "1120", "الراجحي"], domain: "alrajhibank.com.sa" },
+  { symbol: "1180.SR", nameEn: "Saudi National Bank (SNB)", nameAr: "البنك الأهلي السعودي", aliases: ["snb", "ahli", "1180", "الأهلي"], domain: "alahli.com" },
+  { symbol: "2010.SR", nameEn: "SABIC", nameAr: "سابك", aliases: ["sabic", "2010", "سابك"], domain: "sabic.com" },
+  { symbol: "7010.SR", nameEn: "stc (Saudi Telecom)", nameAr: "إس تي سي", aliases: ["stc", "7010", "الاتصالات السعودية"], domain: "stc.com.sa" },
+  { symbol: "1211.SR", nameEn: "Ma'aden", nameAr: "معادن", aliases: ["maaden", "1211", "معادن"], domain: "maaden.com.sa" },
+  { symbol: "2082.SR", nameEn: "ACWA Power", nameAr: "أكوا باور", aliases: ["acwa", "2082", "أكوا باور"], domain: "acwapower.com" },
+  { symbol: "1010.SR", nameEn: "Riyad Bank", nameAr: "بنك الرياض", aliases: ["riyad", "1010", "بنك الرياض"], domain: "riyadbank.com" },
+  { symbol: "1150.SR", nameEn: "Alinma Bank", nameAr: "مصرف الإنماء", aliases: ["alinma", "1150", "الإنماء"], domain: "alinma.com" },
+  { symbol: "1050.SR", nameEn: "Banque Saudi Fransi", nameAr: "البنك السعودي الفرنسي", aliases: ["bsf", "1050", "السعودي الفرنسي"], domain: "bsf.sa" },
+  { symbol: "1080.SR", nameEn: "Arab National Bank", nameAr: "البنك العربي الوطني", aliases: ["anb", "1080", "العربي الوطني"], domain: "anb.com.sa" },
+  { symbol: "1140.SR", nameEn: "Bank Albilad", nameAr: "بنك البلاد", aliases: ["albilad", "1140", "بنك البلاد"], domain: "bankalbilad.com" },
+  { symbol: "5110.SR", nameEn: "Saudi Electricity", nameAr: "كهرباء السعودية", aliases: ["sec", "5110", "كهرباء السعودية"], domain: "se.com.sa" },
+  { symbol: "7203.SR", nameEn: "Elm Company", nameAr: "شركة علم", aliases: ["elm", "7203", "علم"], domain: "elm.sa" },
+  { symbol: "2020.SR", nameEn: "SABIC Agri-Nutrients", nameAr: "سابك للمغذيات الزراعية", aliases: ["safco", "2020"], domain: "sabic-agri.com" },
+  { symbol: "2280.SR", nameEn: "Almarai", nameAr: "المراعي", aliases: ["almarai", "2280", "المراعي"], domain: "almarai.com" },
+  { symbol: "4190.SR", nameEn: "Jarir Marketing", nameAr: "مكتبة جرير", aliases: ["jarir", "4190", "جرير"], domain: "jarir.com" },
+  { symbol: "4013.SR", nameEn: "Dr. Sulaiman Al Habib", nameAr: "سليمان الحبيب", aliases: ["alhabib", "4013", "الحبيب"], domain: "hmg.com" },
+  { symbol: "7020.SR", nameEn: "Mobily", nameAr: "موبايلي", aliases: ["mobily", "7020", "موبايلي"], domain: "mobily.com.sa" },
+  { symbol: "7030.SR", nameEn: "Zain KSA", nameAr: "زين السعودية", aliases: ["zain", "7030", "زين"], domain: "sa.zain.com" },
+  { symbol: "4300.SR", nameEn: "Dar Al Arkan", nameAr: "دار الأركان", aliases: ["dar al arkan", "4300", "دار الأركان"], domain: "alarkan.com" },
+  { symbol: "1111.SR", nameEn: "Saudi Tadawul Group", nameAr: "مجموعة تداول السعودية", aliases: ["tadawul", "1111", "مجموعة تداول"], domain: "tadawulgroup.sa" },
+  { symbol: "4030.SR", nameEn: "Bahri", nameAr: "البحري", aliases: ["bahri", "4030", "البحري"], domain: "bahri.sa" },
+  { symbol: "2290.SR", nameEn: "Yansab", nameAr: "ينساب", aliases: ["yansab", "2290", "ينساب"], domain: "yansab.com.sa" },
+];
+
 export const CURATED_ASSETS: Record<AssetClass, AssetEntry[]> = {
   crypto: CRYPTO_ASSETS,
   forex: FOREX_ASSETS,
@@ -173,6 +201,7 @@ export const CURATED_ASSETS: Record<AssetClass, AssetEntry[]> = {
   metals: METALS_ASSETS,
   indices: INDICES_ASSETS,
   egx: EGX_ASSETS,
+  tadawul: TADAWUL_ASSETS,
 };
 
 export function getCuratedAssets(assetClass: AssetClass): AssetEntry[] {
@@ -255,6 +284,7 @@ const CURATED_NON_CRYPTO_SET = new Set<string>([
   ...METALS_ASSETS.map((a) => a.symbol),
   ...TRADITIONAL_INDICES_ASSETS.map((a) => a.symbol),
   ...EGX_ASSETS.map((a) => a.symbol),
+  ...TADAWUL_ASSETS.map((a) => a.symbol),
 ]);
 
 export type SymbolSourceKind = "binance_spot" | "crypto_index" | "crypto_proxy" | "delayed_proxy";
@@ -399,7 +429,7 @@ export function isCryptoSymbol(symbol: string): boolean {
     if (CRYPTO_EXCHANGE_PREFIXES.has(mapped)) return true;
   }
   if (CRYPTO_ASSETS.some((a) => a.symbol === upper)) return true;
-  if (upper.endsWith(".CA") || upper.startsWith("^") || upper.endsWith("=F") || upper.endsWith("=X")) {
+  if (upper.endsWith(".CA") || upper.endsWith(".SR") || upper.startsWith("^") || upper.endsWith("=F") || upper.endsWith("=X")) {
     return false;
   }
   if (/^[A-Z0-9]{1,14}[-_/](USDT|USDC|FDUSD|BTC|ETH|USD)$/.test(upper)) return true;
@@ -414,7 +444,7 @@ export function isCryptoSymbol(symbol: string): boolean {
 
 // Resolve the asset class for a symbol. Curated lists and crypto indexes win;
 // otherwise exchange prefixes and suffix heuristics route Binance/multi-exchange
-// crypto, Yahoo Finance, and EGX symbols reliably.
+// crypto, Yahoo Finance, EGX, and Tadawul symbols reliably.
 export function detectAssetClass(symbol: string): AssetClass {
   const s = stripSymbolWorkspaceTag(symbol).toUpperCase();
   if (!s) return "us";
@@ -423,6 +453,7 @@ export function detectAssetClass(symbol: string): AssetClass {
     if (CURATED_ASSETS[def.value].some((a) => a.symbol === s)) return def.value;
   }
   if (s.endsWith(".CA")) return "egx";
+  if (s.endsWith(".SR")) return "tadawul";
   if (s.startsWith("^")) return "indices";
   if (s.endsWith("=F")) return "metals";
   if (s.endsWith("=X")) return "forex";
@@ -715,8 +746,8 @@ export function getAssetIconSpec(symbol: string, overrideLogoUrl?: string | null
     };
   }
 
-  if (desc.assetClass === "us" || desc.assetClass === "egx" || cleanUpper.endsWith(".SR") || cleanUpper.endsWith(".CA")) {
-    const curated = [...US_ASSETS, ...EGX_ASSETS].find((a) => a.symbol === cleanUpper);
+  if (desc.assetClass === "us" || desc.assetClass === "egx" || desc.assetClass === "tadawul" || cleanUpper.endsWith(".SR") || cleanUpper.endsWith(".CA")) {
+    const curated = [...US_ASSETS, ...EGX_ASSETS, ...TADAWUL_ASSETS].find((a) => a.symbol === cleanUpper);
     const urls: string[] = [];
     if (overrideLogoUrl) urls.push(overrideLogoUrl);
     if (curated?.logoUrl) urls.push(curated.logoUrl);

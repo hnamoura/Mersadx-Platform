@@ -866,6 +866,359 @@ async def _retry_failed_alert_logs(
     return stats
 
 
+def _apply_paper_spread_slippage(
+    price: float,
+    side: str,
+    is_entry: bool,
+    spread_bps: float = 0.0,
+    slippage_bps: float = 0.0,
+) -> float:
+    """Apply half-spread + slippage basis points against the trader on order fill."""
+    if not math.isfinite(price) or price <= 0:
+        return price
+    half_spread = max(0.0, float(spread_bps or 0.0)) / 20_000.0
+    slip = max(0.0, float(slippage_bps or 0.0)) / 10_000.0
+    impact = half_spread + slip
+    if impact <= 0.0:
+        return price
+    s = str(side or "buy").lower()
+    pays_ask = (s == "buy" and is_entry) or (s == "sell" and not is_entry)
+    return price * (1.0 + impact) if pays_ask else max(1e-9, price * (1.0 - impact))
+
+
+def _compute_paper_liquidation_price(
+    entry_price: float,
+    side: str,
+    leverage: int = 1,
+    maintenance_ratio: float = 0.9,
+) -> Optional[float]:
+    """Compute liquidation price for leveraged positions (90% initial margin loss)."""
+    if not math.isfinite(entry_price) or entry_price <= 0:
+        return None
+    lev = max(1, min(20, int(leverage or 1)))
+    if lev <= 1:
+        return None
+    move_frac = (1.0 / lev) * maintenance_ratio
+    if str(side or "buy").lower() == "buy":
+        return max(1e-9, entry_price * (1.0 - move_frac))
+    return entry_price * (1.0 + move_frac)
+
+
+def _compute_paper_margin_used(orders: List[Dict[str, Any]], default_leverage: int = 1) -> float:
+    """Compute initial margin locked by currently open paper orders."""
+    total = 0.0
+    for o in orders:
+        if str(o.get("status") or "") != "open":
+            continue
+        entry = float(o.get("entry_price") or 0.0)
+        qty = float(o.get("qty") or 0.0)
+        lev = max(1, min(20, int(o.get("leverage") or default_leverage or 1)))
+        if entry > 0 and qty > 0:
+            total += (entry * qty) / lev
+    return total
+
+
+def evaluate_paper_order_against_bar(
+    order: Dict[str, Any],
+    bar: Dict[str, Any],
+    account: Dict[str, Any],
+    open_margin_used: float = 0.0,
+    now_iso: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Evaluate one pending or open paper order against the latest OHLC bar.
+
+    Supports limit/stop entry fills, margin check via stored leverage, configurable
+    spread/slippage, trailing stop updates, liquidation, SL, and TP.
+    """
+    status = str(order.get("status") or "")
+    if status not in ("pending", "open"):
+        return {"mutated": False, "order_patch": {}, "balance_delta": 0.0, "margin_delta": 0.0, "event": "none"}
+
+    last_price = float(bar.get("close") or 0.0)
+    if not math.isfinite(last_price) or last_price <= 0:
+        return {"mutated": False, "order_patch": {}, "balance_delta": 0.0, "margin_delta": 0.0, "event": "none"}
+    hi = float(bar.get("high") or last_price)
+    lo = float(bar.get("low") or last_price)
+    hi = max(hi, last_price)
+    lo = min(lo, last_price)
+
+    side = str(order.get("side") or "buy").lower()
+    order_type = str(order.get("order_type") or "market").lower()
+    qty = float(order.get("qty") or 0.0)
+    if qty <= 0:
+        return {"mutated": False, "order_patch": {}, "balance_delta": 0.0, "margin_delta": 0.0, "event": "none"}
+
+    lev = max(1, min(20, int(order.get("leverage") or account.get("leverage") or 1)))
+    spread_bps = max(0.0, float(order.get("spread_bps") if order.get("spread_bps") is not None else (account.get("spread_bps") or 0.0)))
+    slippage_bps = max(0.0, float(order.get("slippage_bps") if order.get("slippage_bps") is not None else (account.get("slippage_bps") or 0.0)))
+    comm_pct = max(0.0, min(0.5, float(account.get("commission_pct") if account.get("commission_pct") is not None else 0.0)))
+    balance = float(account.get("balance") if account.get("balance") is not None else 10000.0)
+    ts_iso = now_iso or datetime.now(timezone.utc).isoformat()
+
+    if status == "pending":
+        trigger = float(order.get("limit_price") or order.get("entry_price") or 0.0)
+        if trigger <= 0:
+            return {"mutated": False, "order_patch": {}, "balance_delta": 0.0, "margin_delta": 0.0, "event": "none"}
+        if order_type == "limit":
+            fill_hit = (lo <= trigger) if side == "buy" else (hi >= trigger)
+        else:
+            fill_hit = (hi >= trigger) if side == "buy" else (lo <= trigger)
+        if not fill_hit:
+            return {"mutated": False, "order_patch": {}, "balance_delta": 0.0, "margin_delta": 0.0, "event": "none"}
+
+        fill_price = (
+            _apply_paper_spread_slippage(trigger, side, True, spread_bps, slippage_bps)
+            if order_type == "stop"
+            else trigger
+        )
+        req_margin = (fill_price * qty) / lev
+        free_margin = max(0.0, balance - max(0.0, open_margin_used))
+        if req_margin > free_margin + 1e-6:
+            return {
+                "mutated": True,
+                "order_patch": {"status": "cancelled", "close_reason": "insufficient_margin", "closed_at": ts_iso},
+                "balance_delta": 0.0,
+                "margin_delta": 0.0,
+                "event": "cancelled_margin",
+            }
+        open_fee = fill_price * qty * (comm_pct / 100.0)
+        prev_comm = float(order.get("commission_paid") or 0.0)
+        liq_price = _compute_paper_liquidation_price(fill_price, side, lev)
+        patch: Dict[str, Any] = {
+            "status": "open",
+            "entry_price": fill_price,
+            "leverage": lev,
+            "spread_bps": spread_bps,
+            "slippage_bps": slippage_bps,
+            "liquidation_price": liq_price,
+            "commission_paid": round(prev_comm + open_fee, 4),
+        }
+        return {
+            "mutated": True,
+            "order_patch": patch,
+            "balance_delta": -open_fee,
+            "margin_delta": req_margin,
+            "event": "filled",
+        }
+
+    # Open order: update trailing stop, then check Liquidation -> SL -> TP
+    entry_price = float(order.get("entry_price") or 0.0)
+    if entry_price <= 0:
+        return {"mutated": False, "order_patch": {}, "balance_delta": 0.0, "margin_delta": 0.0, "event": "none"}
+
+    cur_sl = float(order["sl"]) if order.get("sl") is not None and float(order["sl"]) > 0 else None
+    next_sl = cur_sl
+    sl_moved = False
+    trailing_stop = bool(order.get("trailing_stop"))
+    trailing_dist = float(order.get("trailing_distance") or 0.0)
+    if trailing_stop and trailing_dist > 0:
+        if side == "buy":
+            cand = last_price - trailing_dist
+            if next_sl is None or cand > next_sl:
+                next_sl = cand
+                sl_moved = True
+        else:
+            cand = last_price + trailing_dist
+            if next_sl is None or cand < next_sl:
+                next_sl = cand
+                sl_moved = True
+
+    tp = float(order["tp"]) if order.get("tp") is not None and float(order["tp"]) > 0 else None
+    liq_raw = order.get("liquidation_price")
+    liq_price = float(liq_raw) if liq_raw is not None and float(liq_raw) > 0 else _compute_paper_liquidation_price(entry_price, side, lev)
+
+    liq_hit = liq_price is not None and ((lo <= liq_price) if side == "buy" else (hi >= liq_price))
+    sl_hit = next_sl is not None and ((lo <= next_sl) if side == "buy" else (hi >= next_sl))
+    tp_hit = tp is not None and ((hi >= tp) if side == "buy" else (lo <= tp))
+
+    if liq_hit or sl_hit or tp_hit:
+        if liq_hit:
+            reason = "liquidation"
+            exit_price = float(liq_price)
+        elif sl_hit:
+            reason = "sl"
+            exit_price = _apply_paper_spread_slippage(float(next_sl), side, False, spread_bps, slippage_bps)
+        else:
+            reason = "tp"
+            exit_price = _apply_paper_spread_slippage(float(tp), side, False, spread_bps, slippage_bps)
+
+        raw_pnl = ((exit_price - entry_price) if side == "buy" else (entry_price - exit_price)) * qty
+        exit_fee = exit_price * qty * (comm_pct / 100.0)
+        realized_pnl = raw_pnl - exit_fee
+        prev_comm = float(order.get("commission_paid") or 0.0)
+        total_comm = round(prev_comm + exit_fee, 4)
+
+        sl_dist = abs(entry_price - float(cur_sl)) if cur_sl else trailing_dist
+        r_mult = None
+        if sl_dist > 0:
+            r_val = ((exit_price - entry_price) if side == "buy" else (entry_price - exit_price)) / sl_dist
+            r_mult = round(r_val, 2)
+
+        patch = {
+            "sl": next_sl,
+            "status": "closed",
+            "exit_price": exit_price,
+            "realized_pnl": realized_pnl,
+            "commission_paid": total_comm,
+            "r_multiple": r_mult,
+            "close_reason": reason,
+            "closed_at": ts_iso,
+        }
+        margin_released = -((entry_price * qty) / lev)
+        return {
+            "mutated": True,
+            "order_patch": patch,
+            "balance_delta": realized_pnl,
+            "margin_delta": margin_released,
+            "event": "liquidated" if reason == "liquidation" else "closed",
+        }
+
+    if sl_moved and next_sl is not None:
+        return {
+            "mutated": True,
+            "order_patch": {"sl": next_sl},
+            "balance_delta": 0.0,
+            "margin_delta": 0.0,
+            "event": "trailing_sl",
+        }
+    return {"mutated": False, "order_patch": {}, "balance_delta": 0.0, "margin_delta": 0.0, "event": "none"}
+
+
+async def evaluate_due_paper_orders(
+    client: httpx.AsyncClient,
+    base_rest: str,
+    headers: Dict[str, str],
+    candle_cache: Dict[Tuple[str, str], List[Dict[str, Any]]],
+    now_dt: datetime,
+) -> Dict[str, int]:
+    """Evaluate all pending/open paper orders server-side while users are offline."""
+    stats = {"evaluated": 0, "filled": 0, "closed": 0, "liquidated": 0, "cancelled_margin": 0}
+    try:
+        orders_res = await client.get(
+            f"{base_rest}/paper_orders",
+            headers=headers,
+            params={"status": "in.(pending,open)", "order": "created_at.asc", "limit": "500"},
+        )
+    except Exception:
+        return stats
+    if orders_res.status_code != 200:
+        return stats
+    orders = orders_res.json() or []
+    if not isinstance(orders, list) or not orders:
+        return stats
+
+    user_ids = sorted({str(o.get("user_id") or "") for o in orders if o.get("user_id")})
+    accounts_map: Dict[str, Dict[str, Any]] = {}
+    if user_ids:
+        try:
+            acc_res = await client.get(
+                f"{base_rest}/paper_accounts",
+                headers=headers,
+                params={"user_id": f"in.({','.join(user_ids)})"},
+            )
+            if acc_res.status_code == 200:
+                for row in acc_res.json() or []:
+                    accounts_map[str(row.get("user_id") or "")] = row
+        except Exception:
+            pass
+
+    needed_syms = sorted(
+        {
+            _normalize_alert_symbol(str(o.get("symbol") or ""))
+            for o in orders
+            if _normalize_alert_symbol(str(o.get("symbol") or ""))
+        }
+    )
+    missing_syms = [
+        s
+        for s in needed_syms
+        if (s, "5m") not in candle_cache and (s, "1m") not in candle_cache and (s, "1h") not in candle_cache
+    ]
+    if missing_syms:
+        sem = asyncio.Semaphore(8)
+
+        async def _load_paper_candles(sym: str) -> None:
+            async with sem:
+                candle_cache[(sym, "5m")] = await fetch_symbol_candles(sym, "5m", limit=50)
+
+        await asyncio.gather(*(_load_paper_candles(s) for s in missing_syms))
+
+    now_iso = now_dt.isoformat()
+    orders_by_user: Dict[str, List[Dict[str, Any]]] = {}
+    for o in orders:
+        orders_by_user.setdefault(str(o.get("user_id") or ""), []).append(o)
+
+    for uid, user_orders in orders_by_user.items():
+        acct = dict(accounts_map.get(uid) or {"user_id": uid, "balance": 10000.0, "initial_balance": 10000.0})
+        running_balance = float(acct.get("balance") if acct.get("balance") is not None else 10000.0)
+        default_lev = max(1, min(20, int(acct.get("leverage") or 1)))
+        used_margin = _compute_paper_margin_used(user_orders, default_lev)
+        acct_mutated = False
+
+        for o in user_orders:
+            sym = _normalize_alert_symbol(str(o.get("symbol") or ""))
+            if not sym:
+                continue
+            bars = candle_cache.get((sym, "1m")) or candle_cache.get((sym, "5m")) or candle_cache.get((sym, "1h")) or []
+            if not bars:
+                continue
+            stats["evaluated"] += 1
+            acct["balance"] = running_balance
+            res = evaluate_paper_order_against_bar(o, bars[-1], acct, used_margin, now_iso=now_iso)
+            if not res["mutated"]:
+                continue
+
+            ev = res["event"]
+            if ev == "filled":
+                stats["filled"] += 1
+            elif ev == "closed":
+                stats["closed"] += 1
+            elif ev == "liquidated":
+                stats["liquidated"] += 1
+            elif ev == "cancelled_margin":
+                stats["cancelled_margin"] += 1
+
+            bal_delta = float(res["balance_delta"] or 0.0)
+            if bal_delta != 0.0:
+                running_balance = max(0.0, running_balance + bal_delta)
+                acct_mutated = True
+            used_margin = max(0.0, used_margin + float(res["margin_delta"] or 0.0))
+
+            patch_body = dict(res["order_patch"])
+            try:
+                p_res = await client.patch(
+                    f"{base_rest}/paper_orders",
+                    headers=headers,
+                    params={"id": f"eq.{o.get('id')}"},
+                    json=patch_body,
+                )
+                if p_res.status_code >= 400:
+                    # Pre-Migration 12 compatibility fallback
+                    for ext_col in ("leverage", "commission_paid", "spread_bps", "slippage_bps", "liquidation_price", "close_reason"):
+                        patch_body.pop(ext_col, None)
+                    await client.patch(
+                        f"{base_rest}/paper_orders",
+                        headers=headers,
+                        params={"id": f"eq.{o.get('id')}"},
+                        json=patch_body,
+                    )
+            except Exception:
+                pass
+
+        if acct_mutated and uid:
+            try:
+                await client.patch(
+                    f"{base_rest}/paper_accounts",
+                    headers=headers,
+                    params={"user_id": f"eq.{uid}"},
+                    json={"balance": running_balance, "updated_at": now_iso},
+                )
+            except Exception:
+                pass
+
+    return stats
+
+
 async def _run_due_alerts_cycle_locked(
     supabase_url: str,
     service_key: str,
@@ -931,7 +1284,16 @@ async def _run_due_alerts_cycle_locked(
             dl_stats = await _retry_failed_alert_logs(
                 client, base_rest, headers, safe_webhook_fn, profiles_map, now_dt
             )
-            return {"ok": True, "evaluated": 0, "triggered": 0, "dead_letter": dl_stats}
+            paper_stats = await evaluate_due_paper_orders(
+                client, base_rest, headers, candle_cache, now_dt
+            )
+            return {
+                "ok": True,
+                "evaluated": 0,
+                "triggered": 0,
+                "dead_letter": dl_stats,
+                "paper_trading": paper_stats,
+            }
 
         script_ids = {str(a["script_id"]) for a in alerts if a.get("script_id")}
         drawing_ids = {str(a["drawing_id"]) for a in alerts if a.get("drawing_id")}
@@ -1327,6 +1689,9 @@ async def _run_due_alerts_cycle_locked(
         dl_stats = await _retry_failed_alert_logs(
             client, base_rest, headers, safe_webhook_fn, profiles_map, now_dt
         )
+        paper_stats = await evaluate_due_paper_orders(
+            client, base_rest, headers, candle_cache, now_dt
+        )
 
         duration_ms = int((time.monotonic() - t0) * 1000)
         try:
@@ -1343,6 +1708,7 @@ async def _run_due_alerts_cycle_locked(
                         "duration_ms": duration_ms,
                         "channels": channel_stats,
                         "dead_letter": dl_stats,
+                        "paper_trading": paper_stats,
                     },
                 },
             )
@@ -1355,5 +1721,6 @@ async def _run_due_alerts_cycle_locked(
         "errors": errors_count,
         "duration_ms": duration_ms,
         "dead_letter": dl_stats,
+        "paper_trading": paper_stats,
         "timestamp": now_iso,
     }

@@ -1141,6 +1141,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             const bar = idx >= 0 ? raw[idx] : undefined;
             return { totalBars, currentPrice: bar?.close, currentTimestamp: bar?.openTime };
           },
+          getReplayBars: () =>
+            allKlinesRef.current.map((k) => ({
+              time: k.openTime,
+              open: k.open,
+              high: k.high,
+              low: k.low,
+              close: k.close,
+              volume: k.volume,
+            })),
           jumpToReplayDate: (timestampMs: number) => {
             const raw = allKlinesRef.current;
             if (!raw.length) return;

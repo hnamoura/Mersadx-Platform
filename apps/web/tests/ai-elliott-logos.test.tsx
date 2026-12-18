@@ -135,6 +135,11 @@ describe("Phase 2 & 3 — Elliott Wave Engine, Real Asset Logos & Interactive Ch
     const egx = getAssetIconSpec("COMI.CA");
     expect(egx.urls.some((u) => u.includes("domain=cibeg.com"))).toBe(true);
 
+    const tadawul = getAssetIconSpec("2222.SR");
+    expect(tadawul.kind).toBe("stock");
+    expect(tadawul.countryIso2).toBe("sa");
+    expect(tadawul.urls.some((u) => u.includes("domain=aramco.com"))).toBe(true);
+
     const fx = getAssetIconSpec("EURUSD=X");
     expect(fx.kind).toBe("forex");
     expect(fx.urls).toEqual([

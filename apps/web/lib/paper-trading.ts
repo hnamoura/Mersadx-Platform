@@ -3,6 +3,8 @@ export type PaperOrderType = "market" | "limit" | "stop";
 export type PaperOrderStatus = "pending" | "open" | "closed" | "cancelled";
 export type SizingMode = "risk_pct" | "fixed_qty";
 
+export type PaperCloseReason = "sl" | "tp" | "liquidation" | "manual" | "reverse" | "cancel" | "insufficient_margin";
+
 export interface PaperOrder {
   id: string;
   symbol: string;
@@ -21,6 +23,10 @@ export interface PaperOrder {
   mistakeTag?: string;
   leverage?: number;
   commissionPaid?: number;
+  spreadBps?: number;
+  slippageBps?: number;
+  liquidationPrice?: number;
+  closeReason?: PaperCloseReason;
   status: PaperOrderStatus;
   exitPrice?: number;
   realizedPnl?: number;
@@ -32,6 +38,60 @@ export interface PaperOrder {
 export interface PaperAccount {
   balance: number;
   initialBalance: number;
+  spreadBps?: number;
+  slippageBps?: number;
+  commissionPct?: number;
+  leverage?: number;
+}
+
+/** Apply half-spread + slippage bps against the trader on fill (buy higher, sell lower). */
+export function applyPaperSpreadSlippage(
+  price: number,
+  side: PaperOrderSide,
+  isEntry: boolean,
+  spreadBps = 0,
+  slippageBps = 0
+): number {
+  if (!Number.isFinite(price) || price <= 0) return price;
+  const halfSpread = Math.max(0, spreadBps) / 20_000;
+  const slip = Math.max(0, slippageBps) / 10_000;
+  const totalImpact = halfSpread + slip;
+  if (totalImpact <= 0) return price;
+  const paysAsk = (side === "buy" && isEntry) || (side === "sell" && !isEntry);
+  return paysAsk ? price * (1 + totalImpact) : Math.max(1e-9, price * (1 - totalImpact));
+}
+
+/** Compute required initial margin for a position under given leverage (1..20x). */
+export function calcPaperMarginRequired(price: number, qty: number, leverage = 1): number {
+  if (!Number.isFinite(price) || !Number.isFinite(qty) || price <= 0 || qty <= 0) return 0;
+  const lev = Math.max(1, Math.min(20, Math.round(leverage)));
+  return (price * qty) / lev;
+}
+
+/** Compute total initial margin locked by currently open paper orders. */
+export function calcOpenMarginUsed(orders: PaperOrder[]): number {
+  let sum = 0;
+  for (const o of orders) {
+    if (o.status !== "open") continue;
+    sum += calcPaperMarginRequired(o.entryPrice, o.qty, o.leverage ?? 1);
+  }
+  return sum;
+}
+
+/** Compute estimated liquidation price for leveraged positions (90% initial margin loss threshold). */
+export function calcPaperLiquidationPrice(
+  entryPrice: number,
+  side: PaperOrderSide,
+  leverage = 1,
+  maintenanceRatio = 0.9
+): number | undefined {
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0) return undefined;
+  const lev = Math.max(1, Math.min(20, Math.round(leverage)));
+  if (lev <= 1) return undefined;
+  const moveFraction = (1 / lev) * maintenanceRatio;
+  return side === "buy"
+    ? Math.max(1e-9, entryPrice * (1 - moveFraction))
+    : entryPrice * (1 + moveFraction);
 }
 
 export interface OrderSizingPreview {

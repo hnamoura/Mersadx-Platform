@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { MessageSquare, Radio, Send, X } from "lucide-react";
+import { Headphones, MessageSquare, Mic, MicOff, Radio, Send, Volume2, VolumeX, X } from "lucide-react";
 import { useLocale } from "@/lib/locale";
+import type { LiveVoiceState } from "@/lib/live-voice";
 
 export interface LiveChatMessage {
   id: string;
@@ -24,6 +25,7 @@ export function LiveRoomPanel({
   messages,
   onSendMessage,
   onCloseOrStop,
+  voice,
 }: {
   roomId: string;
   isHost: boolean;
@@ -34,6 +36,7 @@ export function LiveRoomPanel({
   messages: LiveChatMessage[];
   onSendMessage: (text: string) => void;
   onCloseOrStop: () => void;
+  voice?: LiveVoiceState;
 }) {
   const { tx } = useLocale();
   const [chatOpen, setChatOpen] = React.useState(false);
@@ -95,6 +98,102 @@ export function LiveRoomPanel({
           roomTitle && <span className="font-sans text-muted truncate max-w-[140px]">{roomTitle}</span>
         )}
 
+        {voice && isHost && (
+          <div className="flex items-center gap-1">
+            {!voice.voiceActive ? (
+              <button
+                type="button"
+                onClick={() => void voice.startVoice()}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-border text-muted hover:text-accent hover:border-accent"
+                title={tx("تشغيل البث الصوتي P2P", "Start free P2P analyst voice")}
+              >
+                <Mic className="w-3 h-3" />
+                <span>{tx("صوت", "Voice")}</span>
+              </button>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={voice.toggleMicMute}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                    voice.micMuted
+                      ? "border-amber-500/60 bg-amber-500/15 text-amber-400"
+                      : "border-up/60 bg-up/15 text-up"
+                  }`}
+                  title={voice.micMuted ? tx("إلغاء كتم المايك", "Unmute mic") : tx("كتم المايك", "Mute mic")}
+                >
+                  {voice.micMuted ? <MicOff className="w-3 h-3" /> : <Mic className="w-3 h-3" />}
+                  <span>{voice.micMuted ? tx("مكتوم", "Muted") : tx("مباشر", "On Air")}</span>
+                  {voice.listenerCount > 0 && (
+                    <span className="text-[10px] opacity-80">({voice.listenerCount})</span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={voice.stopVoice}
+                  className="px-1.5 py-0.5 rounded border border-border text-[11px] text-muted hover:text-down"
+                  title={tx("إيقاف الصوت", "Stop voice")}
+                >
+                  {tx("إيقاف", "End")}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {voice && !isHost && (
+          <div className="flex items-center gap-1">
+            <audio ref={voice.remoteAudioRef} autoPlay playsInline className="hidden" />
+            {voice.hostVoiceAvailable ? (
+              !voice.listenerJoined ? (
+                <button
+                  type="button"
+                  onClick={voice.joinVoice}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-up/60 bg-up/15 text-up hover:bg-up/25"
+                  title={tx("الاستماع لصوت المحلل", "Join analyst voice")}
+                >
+                  <Headphones className="w-3 h-3" />
+                  <span>{tx("استماع", "Join Voice")}</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={voice.toggleSpeakerMute}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                      voice.speakerMuted
+                        ? "border-amber-500/60 bg-amber-500/15 text-amber-400"
+                        : "border-accent bg-accent/15 text-accent"
+                    }`}
+                    title={voice.speakerMuted ? tx("تشغيل السماعة", "Unmute speaker") : tx("كتم السماعة", "Mute speaker")}
+                  >
+                    {voice.speakerMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                    <span>
+                      {voice.hostMicMuted
+                        ? tx("المحلل مكتوم", "Host muted")
+                        : voice.speakerMuted
+                        ? tx("مكتوم", "Muted")
+                        : tx("متصل", "Listening")}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={voice.leaveVoice}
+                    className="px-1.5 py-0.5 rounded border border-border text-[11px] text-muted hover:text-down"
+                    title={tx("مغادرة الصوت", "Leave voice")}
+                  >
+                    {tx("خروج", "Leave")}
+                  </button>
+                </>
+              )
+            ) : (
+              <span className="px-1.5 py-0.5 rounded bg-surface-2 text-[11px] text-muted">
+                {tx("بدون صوت", "No audio")}
+              </span>
+            )}
+          </div>
+        )}
+
         <button
           type="button"
           onClick={() => setChatOpen((v) => !v)}
@@ -115,6 +214,12 @@ export function LiveRoomPanel({
           <X className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {voice?.voiceError && (
+        <div className="px-2.5 py-1 rounded border border-down/50 bg-surface/95 text-[11px] text-down shadow">
+          {voice.voiceError}
+        </div>
+      )}
 
       {chatOpen && (
         <div className="w-72 sm:w-80 rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl space-y-2 text-xs">

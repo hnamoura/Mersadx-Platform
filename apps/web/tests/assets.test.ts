@@ -24,10 +24,11 @@ import {
 } from "@mersadx/shared";
 
 describe("asset directory", () => {
-  it("exposes six asset classes with a single delayed flag split", () => {
-    expect(ASSET_CLASSES).toHaveLength(6);
+  it("exposes seven asset classes with a single delayed flag split", () => {
+    expect(ASSET_CLASSES).toHaveLength(7);
     expect(ASSET_CLASSES.find((c) => c.value === "crypto")?.delayed).toBe(false);
-    expect(ASSET_CLASSES.filter((c) => c.delayed)).toHaveLength(5);
+    expect(ASSET_CLASSES.filter((c) => c.delayed)).toHaveLength(6);
+    expect(ASSET_CLASSES.some((c) => c.value === "tadawul" && c.delayed)).toBe(true);
   });
 
   it("detects asset class from curated symbols", () => {
@@ -37,6 +38,8 @@ describe("asset directory", () => {
     expect(detectAssetClass("GC=F")).toBe("metals");
     expect(detectAssetClass("^GSPC")).toBe("indices");
     expect(detectAssetClass("COMI.CA")).toBe("egx");
+    expect(detectAssetClass("2222.SR")).toBe("tadawul");
+    expect(detectAssetClass("1120.SR")).toBe("tadawul");
   });
 
   it("falls back to suffix heuristics for unknown symbols", () => {
@@ -45,6 +48,7 @@ describe("asset directory", () => {
     expect(detectAssetClass("SI=F")).toBe("metals");
     expect(detectAssetClass("^VIX")).toBe("indices");
     expect(detectAssetClass("XYZ.CA")).toBe("egx");
+    expect(detectAssetClass("9999.SR")).toBe("tadawul");
   });
 
   it("marks only non-crypto symbols as delayed", () => {
@@ -52,6 +56,8 @@ describe("asset directory", () => {
     expect(isCryptoSymbol("ETHUSDT")).toBe(true);
     expect(isDelayedSymbol("NVDA")).toBe(true);
     expect(isDelayedSymbol("TMGH.CA")).toBe(true);
+    expect(isDelayedSymbol("2222.SR")).toBe(true);
+    expect(isCryptoSymbol("2222.SR")).toBe(false);
   });
 
   it("provides curated lists for every class", () => {

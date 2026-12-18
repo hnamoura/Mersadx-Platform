@@ -37,6 +37,7 @@ import { useIsMobileViewport, useIsMobileLandscape } from "@/lib/mobile-chart-ux
 import { Sparkline } from "@/components/markets/Sparkline";
 import { useToast } from "@/lib/toast";
 import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
+import { useLiveRoomVoice, type VoiceSignalPayload } from "@/lib/live-voice";
 import { computePortfolioSummary, formatPortfolioCsv, resolvePortfolioQuote } from "@/lib/portfolio-utils";
 import {
   fetchMarketQuotes,
@@ -321,6 +322,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [liveRoomTitle, setLiveRoomTitle] = React.useState<string>("");
   const [liveChatMessages, setLiveChatMessages] = React.useState<LiveChatMessage[]>([]);
   const liveChannelRef = React.useRef<any>(null);
+  const [liveChannelObj, setLiveChannelObj] = React.useState<any>(null);
+  const liveVoice = useLiveRoomVoice({
+    roomId: liveRoomId,
+    isHost: true,
+    channel: liveChannelObj,
+  });
+  const liveVoiceRef = React.useRef(liveVoice);
+  liveVoiceRef.current = liveVoice;
   const router = useRouter();
   const isMobileLandscape = useIsMobileLandscape();
   const [mobileTfOpen, setMobileTfOpen] = React.useState(false);
@@ -376,8 +385,10 @@ export const TopBar: React.FC<TopBarProps> = ({
     return () => {
       const sb = getSupabaseClient();
       if (sb && liveChannelRef.current) {
+        liveVoiceRef.current.stopVoice();
         void sb.removeChannel(liveChannelRef.current);
         liveChannelRef.current = null;
+        setLiveChannelObj(null);
       }
     };
   }, []);
@@ -412,8 +423,10 @@ export const TopBar: React.FC<TopBarProps> = ({
     const sb = getSupabaseClient();
     if (liveRoomId) {
       if (sb && liveChannelRef.current) {
+        liveVoiceRef.current.stopVoice();
         void sb.removeChannel(liveChannelRef.current);
         liveChannelRef.current = null;
+        setLiveChannelObj(null);
       }
       if (sb && profile) {
         void sb
@@ -452,6 +465,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       if (sb) {
         const ch = sb.channel(`mersadx-live-${id}`);
         liveChannelRef.current = ch;
+        setLiveChannelObj(ch);
         const sendCurrentSnapshot = () => {
           void ch.send({
             type: "broadcast",
@@ -470,6 +484,10 @@ export const TopBar: React.FC<TopBarProps> = ({
         };
         ch.on("broadcast", { event: "sync-request" }, () => {
           sendCurrentSnapshot();
+          liveVoiceRef.current.announceStatus();
+        });
+        ch.on("broadcast", { event: "voice-signal" }, ({ payload }: any) => {
+          if (payload) liveVoiceRef.current.handleSignal(payload as VoiceSignalPayload);
         });
         ch.on("broadcast", { event: "chat" }, ({ payload }: any) => {
           if (payload?.text && payload?.id) {
@@ -655,6 +673,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             messages={liveChatMessages}
             onSendMessage={sendLiveChatMessage}
             onCloseOrStop={handleToggleBroadcast}
+            voice={liveVoice}
           />
         </div>
       )}
@@ -2190,7 +2209,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     if (tab !== "screener") return;
     let active = true;
     void (async () => {
-      const classes = ["forex", "us", "metals", "indices", "egx"] as const;
+      const classes = ["forex", "us", "metals", "indices", "egx", "tadawul"] as const;
       const merged: Array<{ symbol: string; lastPrice: number; priceChangePercent: number; quoteVolume: number; delayed: boolean }> = [];
       for (const cls of classes) {
         try {
