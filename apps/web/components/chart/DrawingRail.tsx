@@ -161,7 +161,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       <button
         type="button"
         onClick={() => setDrawingRailCollapsed(false)}
-        className="absolute start-1.5 top-1/2 -translate-y-1/2 z-30 w-7 h-12 rounded-md border border-border bg-surface/95 backdrop-blur flex items-center justify-center text-muted hover:text-text shadow-md transition-colors"
+        className="hidden md:flex absolute start-1.5 top-1/2 -translate-y-1/2 z-30 w-7 h-12 rounded-md border border-border bg-surface/95 backdrop-blur items-center justify-center text-muted hover:text-text shadow-md transition-colors"
         title={tx("إظهار أدوات الرسم", "Show drawing tools")}
         aria-label={tx("إظهار أدوات الرسم", "Show drawing tools")}
       >
@@ -173,7 +173,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
   const openCat = DRAWING_CATEGORIES.find((c) => c.id === openCategoryId) ?? null;
 
   return (
-    <div ref={railRef} className="relative flex shrink-0 z-30">
+    <div ref={railRef} className="hidden md:flex relative shrink-0 z-30">
     <aside
       className="relative w-11 md:w-12 border-e border-border liquid-glass shrink-0 flex flex-col items-center justify-between py-1.5 px-1 no-select overflow-x-hidden"
       aria-label="Drawing tools"

@@ -32,6 +32,7 @@ const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://mersadx.app").rep
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: dark)", color: "#0a0a0b" },
     { media: "(prefers-color-scheme: light)", color: "#ffffff" },

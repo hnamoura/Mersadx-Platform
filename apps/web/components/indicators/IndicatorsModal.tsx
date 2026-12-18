@@ -21,6 +21,8 @@ import { loadOtherCandlesForScript, loadCandlesForScript } from "@/lib/scripting
 import { fetchUnifiedKlineChartPoints } from "@/lib/market-data";
 import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
 import { useToast } from "@/lib/toast";
+import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
+import { useIsMobileViewport } from "@/lib/mobile-chart-ux";
 import {
   Search,
   Eye,
@@ -105,7 +107,8 @@ export const IndicatorsModal: React.FC = () => {
     saveIndicatorTemplate,
     deleteIndicatorTemplate,
   } = useChartStore();
-  const { locale, tx } = useLocale();
+  const { locale, dir, tx } = useLocale();
+  const isMobileViewport = useIsMobileViewport();
   const { add } = useToast();
   const [tplName, setTplName] = React.useState("");
 
@@ -575,25 +578,14 @@ export const IndicatorsModal: React.FC = () => {
   const sidebarDir = "border-e";
   const detailDir = "border-s";
 
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Indicators Modal"
-    >
-      <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-        onClick={closeModal}
-      />
-
-      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto liquid-panel rounded-2xl overflow-hidden text-text">
-        <header className="h-14 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-3">
-          <div className="flex items-center gap-3 flex-1 min-w-0">
+  const modalBody = (
+    <>
+        <header className={`${isMobileViewport ? "h-12 px-3" : "h-14 px-4"} border-b border-border bg-surface flex items-center justify-between shrink-0 gap-2`}>
+          <div className="flex items-center gap-2 flex-1 min-w-0">
             <div className="relative flex-1 min-w-0">
               <Search className="absolute start-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
               <input
-                className="w-full ps-9 pe-3 py-2 rounded border border-border bg-surface-2 text-sm text-text placeholder:text-muted outline-none focus:border-accent"
+                className="w-full min-h-10 sm:min-h-0 ps-9 pe-3 py-1.5 rounded-lg border border-border bg-surface-2 text-sm text-text placeholder:text-muted outline-none focus:border-accent"
                 placeholder={tx("بحث عن مؤشر (/, RSI, EMA…)", "Search indicator (/, RSI, EMA…)")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
@@ -655,20 +647,60 @@ export const IndicatorsModal: React.FC = () => {
                 +{activeCount - 4}
               </span>
             )}
-            <button
-              className="ms-2 w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-              onClick={closeModal}
-              title={tx("إغلاق", "Close")}
-              aria-label="Close indicators modal"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            {!isMobileViewport && (
+              <button
+                className="ms-2 w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+                onClick={closeModal}
+                title={tx("إغلاق", "Close")}
+                aria-label="Close indicators modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </header>
 
-        <div className="flex-1 flex overflow-hidden">
+        {/* Mobile Source & View Filter Strip */}
+        {isMobileViewport && !(selectedIndicator || selectedCustomScript) && (
+          <div className="px-3 py-2 border-b border-border bg-surface-2/60 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+            {SOURCE_OPTIONS.map(([id, labelAr, labelEn]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setIndicatorSource(id)}
+                className={`min-h-9 px-3 rounded-full border text-xs font-medium whitespace-nowrap shrink-0 ${
+                  indicatorSource === id
+                    ? "bg-accent text-white border-accent"
+                    : "bg-surface text-muted border-border"
+                }`}
+              >
+                {tx(labelAr, labelEn)}
+              </button>
+            ))}
+            {VIEW_OPTIONS.map((v) => (
+              <button
+                key={`mob-v-${v}`}
+                type="button"
+                onClick={() => setIndicatorView(v)}
+                className={`min-h-9 px-2.5 rounded-full border text-xs whitespace-nowrap shrink-0 ${
+                  indicatorView === v
+                    ? "bg-accent/15 text-accent border-accent"
+                    : "bg-surface text-muted border-border"
+                }`}
+              >
+                {v === "all"
+                  ? tx("الكل", "All")
+                  : v === "on-chart"
+                    ? tx("على الشارت", "On Chart")
+                    : tx("المفضلة", "Favorites")}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 flex overflow-hidden">
           <aside
-            className={`w-48 sm:w-60 ${sidebarDir} border-border shrink-0 flex flex-col bg-surface`}
+            className={`hidden md:flex w-48 sm:w-60 ${sidebarDir} border-border shrink-0 flex-col bg-surface`}
             aria-label="Indicators filters"
           >
             <div className="p-3 border-b border-border bg-surface-2">
@@ -1696,6 +1728,46 @@ export const IndicatorsModal: React.FC = () => {
             )}
           </div>
         </div>
+    </>
+  );
+
+  if (isMobileViewport) {
+    return (
+      <MobileBottomSheet
+        open={indicatorsModalOpen}
+        onClose={closeModal}
+        title={tx("المؤشرات والسكربتات", "Indicators & Scripts")}
+        fullHeight
+        testId="mobile-indicators-sheet"
+        ariaLabel="Indicators Modal"
+        dir={dir}
+        headerRight={
+          activeCount > 0 ? (
+            <span className="px-2 py-0.5 rounded-full bg-accent/15 text-accent text-xs font-mono">
+              {activeCount}
+            </span>
+          ) : undefined
+        }
+      >
+        <div className="flex flex-col h-full">{modalBody}</div>
+      </MobileBottomSheet>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Indicators Modal"
+    >
+      <div
+        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        onClick={closeModal}
+      />
+
+      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto liquid-panel rounded-2xl overflow-hidden text-text">
+        {modalBody}
       </div>
     </div>
   );

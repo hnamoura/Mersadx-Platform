@@ -428,3 +428,16 @@ html[lang="ar"][data-ui-density="large"] {
     animation: none !important;
   }
 }
+
+/* Mobile PWA & Landscape Polish */
+@supports (height: 100dvh) {
+  .h-dvh {
+    height: 100dvh;
+  }
+}
+
+@media (max-height: 500px) and (orientation: landscape) {
+  .mobile-landscape-hide {
+    display: none !important;
+  }
+}

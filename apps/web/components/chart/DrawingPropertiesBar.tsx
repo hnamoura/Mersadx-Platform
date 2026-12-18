@@ -6,6 +6,8 @@ import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
 import { computePositionSizing } from "@/lib/drawing-pro";
 import { formatAssetPrice } from "@mersadx/shared";
+import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
+import { useIsMobileViewport } from "@/lib/mobile-chart-ux";
 import {
   Eye,
   EyeOff,
@@ -56,7 +58,9 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     placePaperOrder,
     chartActionsRef,
   } = useChartStore();
-  const { tx } = useLocale();
+  const { tx, dir } = useLocale();
+  const isMobileViewport = useIsMobileViewport();
+  const [mobileSheetOpen, setMobileSheetOpen] = React.useState(false);
   const { add: addToast } = useToast();
   const [tplOpen, setTplOpen] = React.useState(false);
   const [showAllTplTools, setShowAllTplTools] = React.useState(false);
@@ -78,13 +82,8 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     cloneDrawing(drawing.id);
   };
 
-  return (
-    <div
-      className={`${
-        inline ? "relative" : "absolute top-12 left-1/2 -translate-x-1/2 z-30"
-      } flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] px-2.5 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-xl text-xs`}
-      aria-label="Drawing properties"
-    >
+  const propertiesContent = (
+    <>
       <span className="font-mono text-xs text-accent px-1.5 py-0.5 rounded bg-accent/10">
         {drawing.tool}
       </span>
@@ -1007,12 +1006,87 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
 
       <button
         type="button"
-        onClick={() => setSelectedDrawingId(null)}
+        onClick={() => {
+          setMobileSheetOpen(false);
+          setSelectedDrawingId(null);
+        }}
         className="p-1 rounded text-muted hover:text-text"
         aria-label={tx("إغلاق", "Close")}
       >
         <X className="w-3.5 h-3.5" />
       </button>
+    </>
+  );
+
+  if (isMobileViewport) {
+    return (
+      <>
+        <div
+          data-testid="mobile-drawing-props-pill"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-border bg-surface/95 backdrop-blur shadow-xl text-xs"
+          aria-label="Drawing properties"
+        >
+          <span
+            className="w-3.5 h-3.5 rounded-full border border-border shrink-0"
+            style={{ backgroundColor: drawing.color || "#7c3aed" }}
+          />
+          <span className="font-mono text-accent font-medium truncate max-w-[90px]">{drawing.tool}</span>
+          <button
+            type="button"
+            onClick={() => setMobileSheetOpen(true)}
+            className="min-h-9 px-2.5 rounded-full bg-accent/15 text-accent font-semibold"
+          >
+            {tx("خصائص", "Style")}
+          </button>
+          <button
+            type="button"
+            onClick={() => updateDrawing(drawing.id, { locked: !drawing.locked })}
+            className={`min-w-9 min-h-9 rounded-full flex items-center justify-center ${
+              drawing.locked ? "text-accent bg-accent/15" : "text-muted"
+            }`}
+            aria-label={drawing.locked ? tx("فتح القفل", "Unlock") : tx("قفل", "Lock")}
+          >
+            {drawing.locked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => removeDrawing(drawing.id)}
+            className="min-w-9 min-h-9 rounded-full flex items-center justify-center text-down"
+            aria-label={tx("حذف الرسم", "Delete drawing")}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedDrawingId(null)}
+            className="min-w-9 min-h-9 rounded-full flex items-center justify-center text-muted"
+            aria-label={tx("إغلاق", "Close")}
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <MobileBottomSheet
+          open={mobileSheetOpen}
+          onClose={() => setMobileSheetOpen(false)}
+          title={`${tx("خصائص الرسم", "Drawing Style")} · ${drawing.tool}`}
+          testId="mobile-drawing-properties-sheet"
+          dir={dir}
+        >
+          <div className="p-4 flex flex-wrap items-center gap-2.5 text-xs">{propertiesContent}</div>
+        </MobileBottomSheet>
+      </>
+    );
+  }
+
+  return (
+    <div
+      className={`${
+        inline ? "relative" : "absolute top-12 left-1/2 -translate-x-1/2 z-30"
+      } flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] px-2.5 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-xl text-xs`}
+      aria-label="Drawing properties"
+    >
+      {propertiesContent}
     </div>
   );
 };

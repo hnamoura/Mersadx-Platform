@@ -32,6 +32,8 @@ const ShortcutsModal = dynamic(
 );
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import { BrandLogo } from "@/components/ui/BrandLogo";
+import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
+import { useIsMobileViewport, useIsMobileLandscape } from "@/lib/mobile-chart-ux";
 import { Sparkline } from "@/components/markets/Sparkline";
 import { useToast } from "@/lib/toast";
 import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
@@ -217,7 +219,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     setSplitLayout,
     activeIndicators,
     drawings,
+    indicatorsModalOpen,
     setIndicatorsModalOpen,
+    alertsModalOpen,
     setAlertsModalOpen,
     alerts,
     profile,
@@ -237,6 +241,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     aiSummaryEn,
     aiBannerVisible,
     setAIBannerVisible,
+    shortcutsModalOpen,
     setShortcutsModalOpen,
     replayMode,
     setReplayMode,
@@ -257,6 +262,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     deleteWorkspaceLayout,
     simpleChartMode,
     setSimpleChartMode,
+    mobileSimpleMode,
+    setMobileSimpleMode,
+    setMobileDateRangeOpen,
     syncStatus,
     lastSyncedAt,
     forceCloudSync,
@@ -314,6 +322,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   const [liveChatMessages, setLiveChatMessages] = React.useState<LiveChatMessage[]>([]);
   const liveChannelRef = React.useRef<any>(null);
   const router = useRouter();
+  const isMobileLandscape = useIsMobileLandscape();
+  const [mobileTfOpen, setMobileTfOpen] = React.useState(false);
+  const [mobileOverflowOpen, setMobileOverflowOpen] = React.useState(false);
+  const [landscapeChromeRevealed, setLandscapeChromeRevealed] = React.useState(false);
 
   const handleFindSimilarMoments = () => {
     const snap = chartActionsRef.current?.getSnapshot?.();
@@ -612,25 +624,27 @@ export const TopBar: React.FC<TopBarProps> = ({
 
   return (
     <>
-      <IndicatorsModal />
-      <AlertsModal />
-      <ScriptEditor
-        open={scriptEditorOpen}
-        onClose={() => {
-          setScriptEditorOpen(false);
-          setScriptToEdit(null);
-          setEditingChartScriptId(null);
-        }}
-        onAddToChart={(payload) => {
-          if (editingChartScriptId) {
-            updateCustomScriptSource(editingChartScriptId, payload);
+      {indicatorsModalOpen && <IndicatorsModal />}
+      {alertsModalOpen && <AlertsModal />}
+      {scriptEditorOpen && (
+        <ScriptEditor
+          open={scriptEditorOpen}
+          onClose={() => {
+            setScriptEditorOpen(false);
+            setScriptToEdit(null);
             setEditingChartScriptId(null);
-          } else {
-            addCustomScriptToChart(payload);
-          }
-        }}
-      />
-      <ShortcutsModal />
+          }}
+          onAddToChart={(payload) => {
+            if (editingChartScriptId) {
+              updateCustomScriptSource(editingChartScriptId, payload);
+              setEditingChartScriptId(null);
+            } else {
+              addCustomScriptToChart(payload);
+            }
+          }}
+        />
+      )}
+      {shortcutsModalOpen && <ShortcutsModal />}
       {liveRoomId && (
         <div className="fixed top-14 left-1/2 -translate-x-1/2 z-40 pointer-events-none">
           <LiveRoomPanel
@@ -645,7 +659,289 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       )}
 
-      <div className="relative h-10 border-b border-border liquid-glass flex items-center shrink-0 no-select z-30">
+      {/* Compact 1-Row Mobile Header (< md) with landscape auto-hide */}
+      {isMobileLandscape && !landscapeChromeRevealed ? (
+        <button
+          type="button"
+          data-testid="mobile-landscape-reveal"
+          onClick={() => setLandscapeChromeRevealed(true)}
+          className="md:hidden fixed top-2 end-2 z-40 min-h-9 px-2.5 rounded-full border border-border bg-surface/90 backdrop-blur text-xs font-mono text-text shadow-md"
+          aria-label={tx("إظهار الشريط العلوي", "Show chart controls")}
+        >
+          {stripSymbolWorkspaceTag(symbol)} · {timeframe} ▾
+        </button>
+      ) : (
+        <div
+          data-testid="mobile-topbar"
+          className="flex md:hidden min-h-11 pt-[env(safe-area-inset-top)] border-b border-border liquid-glass items-center justify-between gap-1.5 px-2 shrink-0 no-select z-30"
+        >
+          <button
+            type="button"
+            data-testid="mobile-symbol-pill"
+            onClick={() => setSymbolSearchOpen(true)}
+            className="min-h-9 max-w-[46%] flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 text-xs text-text hover:border-accent transition-colors min-w-0"
+            aria-label={tx("بحث عن رمز", "Symbol search")}
+          >
+            <AssetIcon symbol={symbol} size={16} />
+            <span className="font-mono font-semibold truncate">{stripSymbolWorkspaceTag(symbol)}</span>
+            {headerQuote && (
+              <span
+                dir="ltr"
+                className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                  headerQuote.pct >= 0 ? "text-up" : "text-down"
+                }`}
+              >
+                {formatSignedPercent(headerQuote.pct)}
+              </span>
+            )}
+          </button>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              data-testid="mobile-tf-chip"
+              onClick={() => setMobileTfOpen(true)}
+              className="min-h-9 min-w-11 px-2.5 rounded-lg border border-border bg-surface-2 font-mono text-xs font-semibold text-text hover:border-accent transition-colors"
+              aria-label={tx("الإطار الزمني", "Timeframe")}
+            >
+              {timeframe}
+            </button>
+
+            <button
+              type="button"
+              data-testid="mobile-ai-btn"
+              onClick={() => onAIAnalysis?.()}
+              className="min-h-9 px-2.5 rounded-lg border border-accent/40 bg-accent/10 text-accent flex items-center gap-1 text-xs font-semibold hover:bg-accent/20 transition-colors"
+              aria-label={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>AI</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="mobile-overflow-btn"
+              onClick={() => setMobileOverflowOpen(true)}
+              className="min-h-9 min-w-9 rounded-lg border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center transition-colors"
+              aria-label={tx("خيارات الشارت", "More chart actions")}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Timeframe Picker Bottom Sheet */}
+      <MobileBottomSheet
+        open={mobileTfOpen}
+        onClose={() => setMobileTfOpen(false)}
+        title={tx("الإطار الزمني", "Timeframe")}
+        testId="mobile-timeframe-sheet"
+        dir={dir}
+      >
+        <div className="p-4 grid grid-cols-4 gap-2 text-xs">
+          {(mobileSimpleMode
+            ? BINANCE_INTERVALS.filter((iv) => !iv.value.endsWith("s"))
+            : BINANCE_INTERVALS
+          ).map((iv) => (
+            <button
+              key={iv.value}
+              type="button"
+              onClick={() => {
+                setTimeframe(iv.value as any);
+                setMobileTfOpen(false);
+              }}
+              className={`min-h-11 rounded-xl border font-mono font-semibold transition-colors ${
+                timeframe === iv.value
+                  ? "border-accent bg-accent text-white"
+                  : "border-border bg-surface-2 text-text hover:border-accent"
+              }`}
+            >
+              {iv.label}
+            </button>
+          ))}
+        </div>
+      </MobileBottomSheet>
+
+      {/* Mobile Overflow Menu (⋯) Bottom Sheet */}
+      <MobileBottomSheet
+        open={mobileOverflowOpen}
+        onClose={() => setMobileOverflowOpen(false)}
+        title={tx("أدوات الشارت", "Chart Menu")}
+        testId="mobile-overflow-sheet"
+        dir={dir}
+        headerRight={
+          isMobileLandscape ? (
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOverflowOpen(false);
+                setLandscapeChromeRevealed(false);
+              }}
+              className="min-h-9 px-2.5 rounded-lg border border-border bg-surface-2 text-xs text-muted"
+            >
+              {tx("إخفاء الشريط", "Hide bar")}
+            </button>
+          ) : undefined
+        }
+      >
+        <div className="p-4 space-y-3 text-xs">
+          {/* 1-Tap Simple vs Advanced Mode */}
+          <div className="flex items-center justify-between gap-2 p-3 rounded-xl border border-border bg-surface-2/70">
+            <div>
+              <div className="font-semibold text-text">
+                {mobileSimpleMode ? tx("الوضع البسيط", "Simple Mobile Mode") : tx("الوضع المتقدم", "Advanced Mobile Mode")}
+              </div>
+              <div className="text-[11px] text-muted">
+                {mobileSimpleMode
+                  ? tx("واجهة سريعة وهادئة", "Calm, fast chart experience")
+                  : tx("كامل أدوات التحليل والسكربت", "Full analytics & tools")}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setMobileSimpleMode(!mobileSimpleMode)}
+              className={`min-h-10 px-3 rounded-lg border font-semibold ${
+                mobileSimpleMode ? "border-border bg-surface text-text" : "border-accent bg-accent text-white"
+              }`}
+            >
+              {mobileSimpleMode ? tx("متقدم", "Advanced") : tx("بسيط", "Simple")}
+            </button>
+          </div>
+
+          {/* Chart Type */}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-muted font-medium">{tx("نوع الشموع", "Chart Type")}</span>
+            <select
+              value={chartType}
+              onChange={(e) => setChartType(e.target.value as any)}
+              className="min-h-10 rounded-lg border border-border bg-surface-2 px-2.5 text-xs text-text outline-none"
+              aria-label="Mobile chart type"
+            >
+              {Object.entries(CHART_TYPE_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label[locale]}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOverflowOpen(false);
+                setMobileDateRangeOpen(true);
+              }}
+              className="min-h-11 px-3 rounded-xl border border-border bg-surface text-text flex items-center gap-2"
+            >
+              <Calendar className="w-4 h-4 text-accent" />
+              <span>{tx("نطاق التاريخ", "Date Range")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOverflowOpen(false);
+                setReplayMode(!replayMode);
+              }}
+              className={`min-h-11 px-3 rounded-xl border flex items-center gap-2 ${
+                replayMode ? "border-accent bg-accent/15 text-accent" : "border-border bg-surface text-text"
+              }`}
+            >
+              <Play className="w-4 h-4" />
+              <span>{replayMode ? tx("إيقاف الإعادة", "Exit Replay") : tx("وضع الإعادة", "Bar Replay")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOverflowOpen(false);
+                setAlertsModalOpen(true);
+              }}
+              className="min-h-11 px-3 rounded-xl border border-border bg-surface text-text flex items-center gap-2"
+            >
+              <Bell className="w-4 h-4 text-accent" />
+              <span>{tx("التنبيهات", "Alerts")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOverflowOpen(false);
+                setScriptEditorOpen(true);
+              }}
+              className="min-h-11 px-3 rounded-xl border border-border bg-surface text-text flex items-center gap-2"
+            >
+              <Cpu className="w-4 h-4 text-accent" />
+              <span>{tx("محرر السكربت", "MersadScript")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOverflowOpen(false);
+                if (onExportImage) onExportImage();
+                else chartActionsRef.current?.exportImage();
+              }}
+              className="min-h-11 px-3 rounded-xl border border-border bg-surface text-text flex items-center gap-2"
+            >
+              <Camera className="w-4 h-4 text-muted" />
+              <span>{tx("لقطة الشارت", "Snapshot")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOverflowOpen(false);
+                setZenMode(!zenMode);
+              }}
+              className="min-h-11 px-3 rounded-xl border border-border bg-surface text-text flex items-center gap-2"
+            >
+              {zenMode ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+              <span>{tx("ملء الشاشة", "Fullscreen")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              className="min-h-11 px-3 rounded-xl border border-border bg-surface text-text flex items-center gap-2"
+            >
+              {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              <span>{theme === "dark" ? tx("وضع فاتح", "Light") : tx("وضع داكن", "Dark")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
+              className="min-h-11 px-3 rounded-xl border border-border bg-surface text-text flex items-center gap-2 font-mono"
+            >
+              <span>{locale === "ar" ? "English (EN)" : "العربية (AR)"}</span>
+            </button>
+          </div>
+
+          {!mobileSimpleMode && (
+            <div className="grid grid-cols-2 gap-2 pt-1 border-t border-border/70">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOverflowOpen(false);
+                  setPaperTerminalOpen(!paperTerminalOpen);
+                }}
+                className="min-h-11 px-3 rounded-xl border border-border bg-surface text-text flex items-center gap-2"
+              >
+                <Wallet className="w-4 h-4 text-accent" />
+                <span>{tx("التداول الورقي", "Paper Trade")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void forceCloudSync();
+                }}
+                className="min-h-11 px-3 rounded-xl border border-border bg-surface text-text flex items-center gap-2"
+              >
+                <Cloud className="w-4 h-4 text-accent" />
+                <span>{tx("مزامنة السحابة", "Cloud Sync")}</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </MobileBottomSheet>
+
+      <div className="hidden md:flex relative h-10 border-b border-border liquid-glass items-center shrink-0 no-select z-30">
         {hasOverflow && (
           <button
             type="button"
@@ -1800,6 +2096,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     togglePinnedRightRailTab,
   } = useChartStore();
   const { locale, dir, tx } = useLocale();
+  const isMobileViewport = useIsMobileViewport();
   const { allTickers } = useBinanceTickers();
   const [tab, setTab] = React.useState<RightRailTabId>("watchlist");
   const [railMoreOpen, setRailMoreOpen] = React.useState(false);
@@ -2212,23 +2509,19 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     }
   };
 
-  return (
-    <div
-      className={`${
-        mobileOpen
-          ? "fixed inset-y-10 end-0 z-40 flex shadow-2xl md:static md:inset-auto md:shadow-none"
-          : "hidden md:flex"
-      } shrink-0 h-full bg-surface`}
-    >
-      {(drawerOpen || mobileOpen) && (
+  const asideElement = (drawerOpen || mobileOpen) ? (
         <aside
           dir={dir}
-          className="w-[260px] lg:w-[276px] border-s border-border liquid-glass shrink-0 flex flex-col p-2 overflow-hidden"
+          className={
+            isMobileViewport && mobileOpen
+              ? "w-full flex-1 flex flex-col p-3 overflow-hidden"
+              : "w-[260px] lg:w-[276px] border-s border-border liquid-glass shrink-0 flex flex-col p-2 overflow-hidden"
+          }
           aria-label="Watchlist"
           tabIndex={0}
           onKeyDown={handleKeyDown}
         >
-          <div className="flex items-center justify-between gap-2 mb-2 border-b border-border pb-1.5 text-xs">
+          <div className={isMobileViewport && mobileOpen ? "hidden" : "flex items-center justify-between gap-2 mb-2 border-b border-border pb-1.5 text-xs"}>
             <span className="font-semibold text-text">
               {tx(
                 RAIL_BUTTONS.find((b) => b.id === tab)?.ar ?? "",
@@ -4230,7 +4523,29 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </div>
       )}
         </aside>
-      )}
+  ) : null;
+
+  if (isMobileViewport && mobileOpen) {
+    return (
+      <MobileBottomSheet
+        open={mobileOpen}
+        onClose={() => onCloseMobile?.()}
+        title={tx(
+          RAIL_BUTTONS.find((b) => b.id === tab)?.ar ?? "قائمة المراقبة",
+          RAIL_BUTTONS.find((b) => b.id === tab)?.en ?? "Watchlist"
+        )}
+        fullHeight
+        testId="mobile-watchlist-sheet"
+        dir={dir}
+      >
+        {asideElement}
+      </MobileBottomSheet>
+    );
+  }
+
+  return (
+    <div className="hidden md:flex shrink-0 h-full bg-surface">
+      {asideElement}
 
       {/* Right Vertical Pinned Edge Rail (44px-48px) + "+" Overflow Customization */}
       <nav
@@ -4506,7 +4821,7 @@ export const Footer: React.FC = () => {
   }, [timeframe, timeZone, delayed, tx]);
 
   return (
-    <footer className="h-8 border-t border-border liquid-glass shrink-0 flex items-center justify-between px-3 text-xs text-muted overflow-x-auto no-scrollbar">
+    <footer className="hidden md:flex h-8 border-t border-border liquid-glass shrink-0 items-center justify-between px-3 text-xs text-muted overflow-x-auto no-scrollbar">
       <div className="flex items-center gap-2.5 shrink-0">
         <span id="mersadx-connection" className={`font-medium ${connClass}`}>
           {connLabel}

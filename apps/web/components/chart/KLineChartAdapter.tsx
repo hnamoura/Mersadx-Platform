@@ -55,10 +55,23 @@ import {
   TrendingUp,
   Triangle,
   Type,
+  Undo2,
+  Check,
+  Compass,
   X,
 } from "lucide-react";
 import { solvePixelYCollisions } from "@/lib/ai/format";
 import { getDrawingToolMeta } from "@/lib/drawing-catalog";
+import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
+import {
+  useIsMobileViewport,
+  computeCandleInspectionMetrics,
+  computeTapInspectCardPosition,
+  computeInitialOffsetCrosshair,
+  computeOffsetCrosshairPoint,
+  computeMagnifierLoupePosition,
+  type CandleInspectionMetrics,
+} from "@/lib/mobile-chart-ux";
 import type { MacroChartEvent } from "@/lib/paper-trading";
 import { useLocale } from "@/lib/locale";
 import {
@@ -754,10 +767,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     syncSplitDrawings,
     connectionStatus,
     setConnectionStatus,
+    undo,
+    mobileAngleLock,
+    setMobileAngleLock,
     chartActionsRef,
   } = useChartStore();
   const isMatchingPrimary = isPrimary || symbol === storeSymbol;
-  const { locale, tx } = useLocale();
+  const { locale, dir, tx } = useLocale();
+  const isMobileViewport = useIsMobileViewport();
   const localeRef = React.useRef(locale);
   localeRef.current = locale;
   const { add: addToast } = useToast();
@@ -774,7 +791,41 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const [lastPricePixelY, setLastPricePixelY] = React.useState<number | null>(null);
   const [candlePaneHeight, setCandlePaneHeight] = React.useState<number>(380);
   const [legendCollapsed, setLegendCollapsed] = React.useState(false);
+  const [mobileLegendOpen, setMobileLegendOpen] = React.useState(false);
   const [legendDragIdx, setLegendDragIdx] = React.useState<number | null>(null);
+  const [tapInspectCard, setTapInspectCard] = React.useState<{
+    metrics: CandleInspectionMetrics;
+    left: number;
+    top: number;
+  } | null>(null);
+  const [offsetCrosshair, setOffsetCrosshair] = React.useState<{
+    crossX: number;
+    crossY: number;
+    price: number | null;
+    metrics: CandleInspectionMetrics | null;
+    cardLeft: number;
+    cardTop: number;
+  } | null>(null);
+  const [loupeTouch, setLoupeTouch] = React.useState<{
+    x: number;
+    y: number;
+    containerW: number;
+    containerH: number;
+  } | null>(null);
+  const loupeCanvasRef = React.useRef<HTMLCanvasElement>(null);
+  const longPressTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchGestureRef = React.useRef<{
+    startX: number;
+    startY: number;
+    startTime: number;
+    moved: boolean;
+    wasScrollEnabled: boolean;
+    offsetActive: boolean;
+    startCrossX: number;
+    startCrossY: number;
+    containerW: number;
+    containerH: number;
+  } | null>(null);
   const [collapsedPanes, setCollapsedPanes] = React.useState<Record<string, boolean>>({});
   const [maximizedPaneId, setMaximizedPaneId] = React.useState<string | null>(null);
   const [subPaneOffsets, setSubPaneOffsets] = React.useState<Record<string, number>>({});
@@ -835,6 +886,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const isFocusedPaneRef = React.useRef(isFocusedPane);
   isFocusedPaneRef.current = isFocusedPane;
   const shiftKeyRef = React.useRef(false);
+  const angleLockRef = React.useRef(mobileAngleLock);
+  angleLockRef.current = mobileAngleLock;
   const ctrlKeyRef = React.useRef(false);
   const ctrlCloneRef = React.useRef<{ drawing: any; initialPoints: any[] } | null>(null);
   const lastRightClickDrawingRef = React.useRef<{ drawingId: string; ts: number } | null>(null);
@@ -3323,7 +3376,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }
       if (
         opts?.commitAngle !== false &&
-        shiftKeyRef.current &&
+        (shiftKeyRef.current || angleLockRef.current) &&
         pts.length >= 2 &&
         toolName &&
         ["trendline", "extended-line", "info-line", "horizontal-ray", "rotated-rect"].includes(toolName)
@@ -3517,7 +3570,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             dataIndex: p.dataIndex,
           }));
           const snapped = applyProDrawingSnaps(rawPts, d.tool, { updatePreviewDot: true });
-          if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current)) {
+          if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current || angleLockRef.current)) {
             chart.overrideOverlay({ id: d.id, points: snapped });
           }
         },
@@ -3655,7 +3708,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           dataIndex: p.dataIndex,
         }));
         const snapped = applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: true });
-        if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current)) {
+        if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current || angleLockRef.current)) {
           chart.overrideOverlay({ id: draftId, points: snapped });
         }
       },
@@ -3722,6 +3775,91 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     candleUpColor,
     candleDownColor,
   });
+
+  const resolveBarAtPixel = React.useCallback((relX: number, relY: number) => {
+    const chart = chartRef.current;
+    const bars = allKlinesRef.current;
+    if (!chart || !bars.length) return null;
+    try {
+      const conv = chart.convertFromPixel?.([{ x: relX, y: relY }], { paneId: "candle_pane" });
+      const pt = Array.isArray(conv) ? conv[0] : conv;
+      let bar: Kline | undefined;
+      if (typeof pt?.dataIndex === "number" && Number.isFinite(pt.dataIndex)) {
+        const idx = Math.max(0, Math.min(bars.length - 1, Math.round(pt.dataIndex)));
+        bar = bars[idx];
+      } else if (typeof pt?.timestamp === "number" && Number.isFinite(pt.timestamp)) {
+        let best = bars[0];
+        let bestDiff = Math.abs(bars[0].openTime - pt.timestamp);
+        for (let i = 1; i < bars.length; i++) {
+          const diff = Math.abs(bars[i].openTime - pt.timestamp);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = bars[i];
+          }
+        }
+        bar = best;
+      }
+      if (!bar) return null;
+      return {
+        bar: {
+          timestamp: bar.openTime,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+          volume: bar.volume,
+        },
+        price: typeof pt?.value === "number" && Number.isFinite(pt.value) ? pt.value : bar.close,
+      };
+    } catch {
+      return null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    const canvas = loupeCanvasRef.current;
+    const stage = stageRef.current;
+    if (!canvas || !stage || !loupeTouch) return;
+    let ctx: CanvasRenderingContext2D | null = null;
+    try {
+      ctx = canvas.getContext("2d");
+    } catch {
+      ctx = null;
+    }
+    if (!ctx) return;
+    const size = 96;
+    const zoom = 2;
+    const srcSize = size / zoom;
+    ctx.clearRect(0, 0, size, size);
+    ctx.fillStyle = canvasPalette.bgSurface;
+    ctx.fillRect(0, 0, size, size);
+    const stageRect = stage.getBoundingClientRect();
+    stage.querySelectorAll("canvas").forEach((src) => {
+      if (src === canvas) return;
+      try {
+        const r = src.getBoundingClientRect();
+        const dprX = src.width / Math.max(1, r.width);
+        const dprY = src.height / Math.max(1, r.height);
+        const localX = loupeTouch.x - (r.left - stageRect.left);
+        const localY = loupeTouch.y - (r.top - stageRect.top);
+        const sx = (localX - srcSize / 2) * dprX;
+        const sy = (localY - srcSize / 2) * dprY;
+        const sw = srcSize * dprX;
+        const sh = srcSize * dprY;
+        if (sw > 0 && sh > 0) {
+          ctx!.drawImage(src, sx, sy, sw, sh, 0, 0, size, size);
+        }
+      } catch {
+        // ignore canvas security/empty errors
+      }
+    });
+  }, [loupeTouch, canvasPalette.bgSurface]);
+
+  React.useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    };
+  }, []);
   const activeOhlcBar = paneHoveredBar ?? latestBarSnap;
   const marketStatusMeta = getMarketStatusMeta(symbol, connectionStatus);
   const clusteredMacroPins = React.useMemo(
@@ -4215,6 +4353,200 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           ...(recentDrawing ? { drawingId: recentDrawing } : {}),
         });
       }}
+      onTouchStart={(e) => {
+        if (!isFocusedPane || e.touches.length !== 1) {
+          if (longPressTimerRef.current) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+          }
+          setLoupeTouch(null);
+          return;
+        }
+        const rect = e.currentTarget.getBoundingClientRect();
+        const t = e.touches[0];
+        const relX = t.clientX - rect.left;
+        const relY = t.clientY - rect.top;
+        const isDrawingActive =
+          Boolean(
+            selectedTool &&
+              selectedTool !== "crosshair" &&
+              selectedTool !== "magnet" &&
+              selectedTool !== "eraser" &&
+              selectedTool !== "spotlight"
+          ) || Boolean(activeToolScript && activeToolPoints.length > 0);
+        if (isDrawingActive) {
+          setLoupeTouch({ x: relX, y: relY, containerW: rect.width, containerH: rect.height });
+          return;
+        }
+        const wasScroll = chartRef.current?.isScrollEnabled?.() ?? true;
+        touchGestureRef.current = {
+          startX: relX,
+          startY: relY,
+          startTime: Date.now(),
+          moved: false,
+          wasScrollEnabled: wasScroll,
+          offsetActive: false,
+          startCrossX: relX,
+          startCrossY: relY,
+          containerW: rect.width,
+          containerH: rect.height,
+        };
+        if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = setTimeout(() => {
+          const g = touchGestureRef.current;
+          if (!g || g.moved) return;
+          const init = computeInitialOffsetCrosshair(g.startX, g.startY, g.containerW, g.containerH, 48);
+          g.offsetActive = true;
+          g.startCrossX = init.x;
+          g.startCrossY = init.y;
+          chartRef.current?.setScrollEnabled?.(false);
+          const resolved = resolveBarAtPixel(init.x, init.y);
+          const metrics = resolved ? computeCandleInspectionMetrics(resolved.bar) : null;
+          const cardPos = computeTapInspectCardPosition(g.startX, g.startY, g.containerW, g.containerH);
+          setTapInspectCard(null);
+          setOffsetCrosshair({
+            crossX: init.x,
+            crossY: init.y,
+            price: resolved?.price ?? null,
+            metrics,
+            cardLeft: cardPos.left,
+            cardTop: cardPos.top,
+          });
+          if (metrics && isPrimary) {
+            setHoveredCandle({
+              timestamp: metrics.timestamp,
+              open: metrics.open,
+              high: metrics.high,
+              low: metrics.low,
+              close: metrics.close,
+              volume: metrics.volume,
+              changePct: metrics.deltaPct,
+            });
+          }
+          try {
+            navigator.vibrate?.(10);
+          } catch {
+            // ignore
+          }
+        }, 380);
+      }}
+      onTouchMove={(e) => {
+        if (!isFocusedPane || e.touches.length !== 1) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const t = e.touches[0];
+        const relX = t.clientX - rect.left;
+        const relY = t.clientY - rect.top;
+        const isDrawingActive =
+          Boolean(
+            selectedTool &&
+              selectedTool !== "crosshair" &&
+              selectedTool !== "magnet" &&
+              selectedTool !== "eraser" &&
+              selectedTool !== "spotlight"
+          ) || Boolean(activeToolScript && activeToolPoints.length > 0);
+        if (isDrawingActive) {
+          setLoupeTouch({ x: relX, y: relY, containerW: rect.width, containerH: rect.height });
+          return;
+        }
+        const g = touchGestureRef.current;
+        if (!g) return;
+        if (!g.offsetActive) {
+          if (Math.hypot(relX - g.startX, relY - g.startY) >= 10) {
+            g.moved = true;
+            if (longPressTimerRef.current) {
+              clearTimeout(longPressTimerRef.current);
+              longPressTimerRef.current = null;
+            }
+          }
+          return;
+        }
+        e.preventDefault();
+        const next = computeOffsetCrosshairPoint(
+          g.startX,
+          g.startY,
+          relX,
+          relY,
+          g.startCrossX,
+          g.startCrossY,
+          g.containerW,
+          g.containerH
+        );
+        const resolved = resolveBarAtPixel(next.x, next.y);
+        const metrics = resolved ? computeCandleInspectionMetrics(resolved.bar) : null;
+        const cardPos = computeTapInspectCardPosition(relX, relY, g.containerW, g.containerH);
+        setOffsetCrosshair({
+          crossX: next.x,
+          crossY: next.y,
+          price: resolved?.price ?? null,
+          metrics,
+          cardLeft: cardPos.left,
+          cardTop: cardPos.top,
+        });
+        if (metrics && isPrimary) {
+          setHoveredCandle({
+            timestamp: metrics.timestamp,
+            open: metrics.open,
+            high: metrics.high,
+            low: metrics.low,
+            close: metrics.close,
+            volume: metrics.volume,
+            changePct: metrics.deltaPct,
+          });
+        }
+      }}
+      onTouchEnd={(e) => {
+        if (longPressTimerRef.current) {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        setLoupeTouch(null);
+        const g = touchGestureRef.current;
+        touchGestureRef.current = null;
+        if (!g) return;
+        if (g.offsetActive) {
+          chartRef.current?.setScrollEnabled?.(g.wasScrollEnabled);
+          setOffsetCrosshair((prev) => {
+            if (prev?.metrics) {
+              setTapInspectCard({
+                metrics: prev.metrics,
+                left: prev.cardLeft,
+                top: prev.cardTop,
+              });
+            }
+            return null;
+          });
+          return;
+        }
+        const elapsed = Date.now() - g.startTime;
+        const touch = e.changedTouches[0];
+        const rect = e.currentTarget.getBoundingClientRect();
+        const endX = touch ? touch.clientX - rect.left : g.startX;
+        const endY = touch ? touch.clientY - rect.top : g.startY;
+        const drift = Math.hypot(endX - g.startX, endY - g.startY);
+        if (!g.moved && drift < 10 && elapsed < 320 && !selectedTool) {
+          const resolved = resolveBarAtPixel(endX, endY);
+          if (resolved) {
+            const metrics = computeCandleInspectionMetrics(resolved.bar);
+            const pos = computeTapInspectCardPosition(endX, endY, rect.width, rect.height);
+            setTapInspectCard({ metrics, left: pos.left, top: pos.top });
+          } else {
+            setTapInspectCard(null);
+          }
+        }
+      }}
+      onTouchCancel={() => {
+        if (longPressTimerRef.current) {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        setLoupeTouch(null);
+        const g = touchGestureRef.current;
+        touchGestureRef.current = null;
+        if (g?.offsetActive) {
+          chartRef.current?.setScrollEnabled?.(g.wasScrollEnabled);
+        }
+        setOffsetCrosshair(null);
+      }}
     >
       {watermarkVisible && (isFocusedPane || isPrimary) && (
         <div
@@ -4705,11 +5037,363 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         </div>
       )}
 
+      {/* Subtle Mobile Legend Pill (< md) -> opens clean bottom sheet */}
+      {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
+        <>
+          <button
+            type="button"
+            data-testid="mobile-legend-pill"
+            onClick={() => setMobileLegendOpen(true)}
+            className={`md:hidden pointer-events-auto absolute z-20 flex items-center gap-1.5 max-w-[calc(100%-5rem)] px-2.5 py-1 rounded-full border border-border/80 bg-surface/90 backdrop-blur text-[11px] font-mono text-text shadow-sm ${
+              isPrimary && quickTradeVisible ? "top-14 start-2" : "top-2 start-2"
+            }`}
+            aria-label={tx("عرض دليل المؤشرات", "Open indicators legend")}
+          >
+            <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+            <span className="truncate">
+              {activeIndicators
+                .slice(0, 2)
+                .map((i) => indicatorDefs.find((d) => d.id === i.defId)?.abbr ?? i.defId)
+                .concat(customScripts.slice(0, 1).map((s) => s.title))
+                .join(" · ")}
+            </span>
+            <span className="text-muted shrink-0">({activeIndicators.length + customScripts.length})</span>
+            <ChevronDown className="w-3 h-3 text-muted shrink-0" />
+          </button>
+
+          <MobileBottomSheet
+            open={mobileLegendOpen}
+            onClose={() => setMobileLegendOpen(false)}
+            title={`${tx("المؤشرات والسكربتات النشطة", "Active Indicators & Scripts")} (${activeIndicators.length + customScripts.length})`}
+            testId="mobile-legend-sheet"
+            dir={dir}
+          >
+            <div className="p-4 space-y-2 text-xs">
+              {activeIndicators.map((inst, idx) => {
+                const def = indicatorDefs.find((d) => d.id === inst.defId);
+                const label = def ? getIndicatorName(def, locale) : inst.defId;
+                return (
+                  <div
+                    key={`mob-leg-ind-${inst.id}`}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
+                      inst.visible
+                        ? "border-border bg-surface-2 text-text"
+                        : "border-border/50 bg-surface text-muted opacity-65"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {inst.color && (
+                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: inst.color }} />
+                      )}
+                      <span className="font-mono font-semibold truncate">{def?.abbr ?? label}</span>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleIndicator(inst.id)}
+                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+                        aria-label={tx("إخفاء/إظهار", "Toggle visibility")}
+                      >
+                        {inst.visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (def) {
+                            setSelectedCustomScriptId(null);
+                            setSelectedIndicator(def);
+                            setSelectedIndicatorInstanceId(inst.id);
+                            setMobileLegendOpen(false);
+                            setIndicatorsModalOpen(true);
+                          }
+                        }}
+                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted hover:text-accent"
+                        aria-label={tx("إعدادات", "Settings")}
+                      >
+                        <Settings className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={idx === 0}
+                        onClick={() => reorderIndicator(idx, idx - 1)}
+                        className="min-w-9 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted disabled:opacity-30"
+                        aria-label={tx("تحريك للأعلى", "Move Up")}
+                      >
+                        <ChevronUp className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeIndicator(inst.id)}
+                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-down"
+                        aria-label={tx("إزالة", "Remove")}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+              {customScripts.map((scr) => {
+                const canEdit = !scr.isPrivateRuntime && Boolean(scr.source?.trim());
+                return (
+                  <div
+                    key={`mob-leg-scr-${scr.id}`}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
+                      scr.visible
+                        ? "border-accent/40 bg-surface-2 text-text"
+                        : "border-border/50 bg-surface text-muted opacity-65"
+                    }`}
+                  >
+                    <span className="font-mono font-semibold text-accent truncate">{scr.title}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => toggleCustomScript(scr.id)}
+                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted"
+                        aria-label={tx("إخفاء/إظهار السكربت", "Toggle script visibility")}
+                      >
+                        {scr.visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedIndicator(null);
+                          setSelectedCustomScriptId(scr.id);
+                          setMobileLegendOpen(false);
+                          setIndicatorsModalOpen(true);
+                        }}
+                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted"
+                        aria-label={tx("إعدادات السكربت", "Script settings")}
+                      >
+                        <Settings className="w-4 h-4" />
+                      </button>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileLegendOpen(false);
+                            openCustomScriptEditor(scr.id);
+                          }}
+                          className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted"
+                          aria-label={tx("تعديل الكود", "Edit source")}
+                        >
+                          <Code2 className="w-4 h-4" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => removeCustomScriptFromChart(scr.id)}
+                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-down"
+                        aria-label={tx("إزالة السكربت", "Remove script")}
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </MobileBottomSheet>
+        </>
+      )}
+
+      {/* Offset Long-Press Crosshair Overlay */}
+      {offsetCrosshair && (
+        <div
+          data-testid="mobile-offset-crosshair"
+          className="pointer-events-none absolute inset-0 z-30"
+          aria-hidden="true"
+        >
+          <div
+            className="absolute top-0 bottom-0 border-s border-dashed border-accent/85"
+            style={{ left: offsetCrosshair.crossX }}
+          />
+          <div
+            className="absolute start-0 end-0 border-t border-dashed border-accent/85"
+            style={{ top: offsetCrosshair.crossY }}
+          />
+          <div
+            className="absolute -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-accent bg-accent/25"
+            style={{ left: offsetCrosshair.crossX, top: offsetCrosshair.crossY }}
+          />
+          {offsetCrosshair.price !== null && (
+            <div
+              className={`absolute -translate-y-1/2 px-1.5 py-0.5 rounded bg-accent text-white font-mono text-[10px] font-bold shadow ${
+                priceAxisPosition === "left" ? "left-1" : "right-1"
+              }`}
+              style={{ top: offsetCrosshair.crossY }}
+            >
+              {formatAssetPrice(offsetCrosshair.price, symbol)}
+            </div>
+          )}
+          {offsetCrosshair.metrics && (
+            <div
+              dir="ltr"
+              style={{ left: offsetCrosshair.cardLeft, top: offsetCrosshair.cardTop, width: 214 }}
+              className="absolute rounded-xl border border-accent/50 bg-surface/95 backdrop-blur p-2.5 shadow-xl text-[11px] font-mono space-y-1"
+            >
+              <div className="flex items-center justify-between text-[10px] text-muted">
+                <span>{new Date(offsetCrosshair.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}</span>
+                <span className={offsetCrosshair.metrics.isUp ? "text-up font-bold" : "text-down font-bold"}>
+                  {offsetCrosshair.metrics.deltaPct >= 0 ? "+" : ""}
+                  {offsetCrosshair.metrics.deltaPct.toFixed(2)}%
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
+                <span><span className="text-muted">O </span>{formatAssetPrice(offsetCrosshair.metrics.open, symbol)}</span>
+                <span><span className="text-muted">H </span>{formatAssetPrice(offsetCrosshair.metrics.high, symbol)}</span>
+                <span><span className="text-muted">L </span>{formatAssetPrice(offsetCrosshair.metrics.low, symbol)}</span>
+                <span><span className="text-muted">C </span>{formatAssetPrice(offsetCrosshair.metrics.close, symbol)}</span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Tap-to-Inspect Candle Card (positioned away from finger) */}
+      {tapInspectCard && !offsetCrosshair && (
+        <div
+          data-testid="mobile-candle-inspect-card"
+          dir="ltr"
+          style={{ left: tapInspectCard.left, top: tapInspectCard.top, width: 214 }}
+          className="pointer-events-auto absolute z-30 rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl text-[11px] font-mono space-y-1"
+        >
+          <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1">
+            <span className="text-[10px] text-muted truncate">
+              {new Date(tapInspectCard.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}
+            </span>
+            <button
+              type="button"
+              onClick={() => setTapInspectCard(null)}
+              className="w-6 h-6 rounded flex items-center justify-center text-muted hover:text-text"
+              aria-label={tx("إغلاق بطاقة الشمعة", "Close candle card")}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
+            <span><span className="text-muted">O </span>{formatAssetPrice(tapInspectCard.metrics.open, symbol)}</span>
+            <span><span className="text-muted">H </span>{formatAssetPrice(tapInspectCard.metrics.high, symbol)}</span>
+            <span><span className="text-muted">L </span>{formatAssetPrice(tapInspectCard.metrics.low, symbol)}</span>
+            <span><span className="text-muted">C </span>{formatAssetPrice(tapInspectCard.metrics.close, symbol)}</span>
+          </div>
+          <div className="flex items-center justify-between text-[10px] pt-0.5 border-t border-border/60">
+            <span className={tapInspectCard.metrics.isUp ? "text-up font-semibold" : "text-down font-semibold"}>
+              Δ {tapInspectCard.metrics.delta >= 0 ? "+" : "-"}
+              {formatAssetPrice(Math.abs(tapInspectCard.metrics.delta), symbol)} (
+              {tapInspectCard.metrics.deltaPct >= 0 ? "+" : ""}
+              {tapInspectCard.metrics.deltaPct.toFixed(2)}%)
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[10px] text-muted">
+            <span>R: {formatAssetPrice(tapInspectCard.metrics.range, symbol)}</span>
+            <span>V: {formatCompactVolume(tapInspectCard.metrics.volume)}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Circular Canvas Magnifier Loupe while placing drawing points */}
+      {loupeTouch && (() => {
+        const lp = computeMagnifierLoupePosition(
+          loupeTouch.x,
+          loupeTouch.y,
+          loupeTouch.containerW,
+          loupeTouch.containerH,
+          96
+        );
+        return (
+          <div
+            data-testid="mobile-magnifier-loupe"
+            style={{ left: lp.left, top: lp.top, width: 96, height: 96 }}
+            className="pointer-events-none absolute z-40 rounded-full border-2 border-accent bg-surface shadow-2xl overflow-hidden"
+            aria-hidden="true"
+          >
+            <canvas ref={loupeCanvasRef} width={96} height={96} className="w-full h-full block" />
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+              <div className="w-5 h-px bg-accent/90" />
+              <div className="absolute h-5 w-px bg-accent/90" />
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Mobile Sticky Drawing Pill: Angle-Lock + Undo · Cancel · Done */}
+      {isFocusedPane &&
+        (isMobileViewport || loupeTouch) &&
+        ((selectedTool &&
+          selectedTool !== "crosshair" &&
+          selectedTool !== "magnet" &&
+          selectedTool !== "eraser" &&
+          selectedTool !== "spotlight") ||
+          (activeToolScript && activeToolPoints.length > 0)) && (
+          <div
+            data-testid="mobile-drawing-pill"
+            className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1 rounded-full border border-accent/50 bg-surface/95 backdrop-blur shadow-2xl text-xs"
+          >
+            <button
+              type="button"
+              onClick={() => setMobileAngleLock(!mobileAngleLock)}
+              aria-pressed={mobileAngleLock}
+              className={`min-h-10 px-2.5 rounded-full border flex items-center gap-1 font-mono font-semibold transition-colors ${
+                mobileAngleLock
+                  ? "border-accent bg-accent text-white"
+                  : "border-border bg-surface-2 text-muted"
+              }`}
+              title={tx("قفل الزاوية 45°", "Angle Lock 45°")}
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span>45°</span>
+            </button>
+            <button
+              type="button"
+              onClick={undo}
+              className="min-h-10 px-2.5 rounded-full border border-border bg-surface-2 text-text flex items-center gap-1"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>{tx("تراجع", "Undo")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (activeDrawIdRef.current && chartRef.current) {
+                  chartRef.current.removeOverlay({ id: activeDrawIdRef.current });
+                  activeDrawIdRef.current = null;
+                }
+                setMagnetSnapDot(null);
+                setMobileAngleLock(false);
+                setSelectedTool(null);
+                setActiveScriptToolId(null, null);
+              }}
+              className="min-h-10 px-2.5 rounded-full border border-border bg-surface-2 text-down flex items-center gap-1"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>{tx("إلغاء", "Cancel")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (activeDrawIdRef.current && chartRef.current) {
+                  chartRef.current.removeOverlay({ id: activeDrawIdRef.current });
+                  activeDrawIdRef.current = null;
+                }
+                setMagnetSnapDot(null);
+                setMobileAngleLock(false);
+                setSelectedTool(null);
+                setActiveScriptToolId(null, null);
+              }}
+              className="min-h-10 px-3 rounded-full bg-accent text-white font-semibold flex items-center gap-1"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>{tx("تم", "Done")}</span>
+            </button>
+          </div>
+        )}
+
       {/* Inline Hover Controls on Indicator/Script Legend Rows */}
       {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
         <div
           data-testid="chart-legend-rows"
-          className={`pointer-events-auto absolute z-20 hidden sm:flex flex-col gap-1 max-w-xs ${
+          className={`pointer-events-auto absolute z-20 hidden md:flex flex-col gap-1 max-w-xs ${
             isPrimary && quickTradeVisible ? "top-14 start-2" : "top-2 start-2"
           }`}
         >

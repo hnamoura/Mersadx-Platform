@@ -32,6 +32,12 @@ import {
   type AISchool,
   type AIZone,
 } from "@/lib/ai/types";
+import {
+  readStoredMobileMode,
+  writeStoredMobileMode,
+  resolveDefaultMobileMode,
+  MOBILE_BREAKPOINT_PX,
+} from "@/lib/mobile-chart-ux";
 export type { AISchool, AIZone, AIAnalysisPayload, AILayerVisibility };
 
 export type Locale = "ar" | "en";
@@ -696,6 +702,16 @@ export interface ChartState {
   setLockTerminalRails: (locked: boolean) => void;
   simpleChartMode: boolean;
   setSimpleChartMode: (simple: boolean) => void;
+  mobileSimpleMode: boolean;
+  setMobileSimpleMode: (simple: boolean) => void;
+  mobileWatchlistOpen: boolean;
+  setMobileWatchlistOpen: (open: boolean) => void;
+  mobileDrawSheetOpen: boolean;
+  setMobileDrawSheetOpen: (open: boolean) => void;
+  mobileDateRangeOpen: boolean;
+  setMobileDateRangeOpen: (open: boolean) => void;
+  mobileAngleLock: boolean;
+  setMobileAngleLock: (locked: boolean) => void;
   pinnedTimeframes: Timeframe[];
   togglePinnedTimeframe: (tf: Timeframe) => void;
   drawingRailCollapsed: boolean;
@@ -1317,6 +1333,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [linkPaneTimeframe, setLinkPaneTimeframe] = React.useState(true);
   const [lockTerminalRails, setLockTerminalRails] = React.useState(true);
   const [simpleChartMode, setSimpleChartMode] = React.useState(false);
+  const [mobileSimpleMode, setMobileSimpleModeState] = React.useState(true);
+  const [mobileWatchlistOpen, setMobileWatchlistOpen] = React.useState(false);
+  const [mobileDrawSheetOpen, setMobileDrawSheetOpen] = React.useState(false);
+  const [mobileDateRangeOpen, setMobileDateRangeOpen] = React.useState(false);
+  const [mobileAngleLock, setMobileAngleLock] = React.useState(false);
   const [pinnedTimeframes, setPinnedTimeframes] = React.useState<Timeframe[]>(["15m", "1h", "4h"]);
   const [drawingRailCollapsed, setDrawingRailCollapsed] = React.useState(false);
   const [stayInDrawingMode, setStayInDrawingMode] = React.useState(false);
@@ -1682,7 +1703,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof p.pinnedTimeframes !== "undefined" && Array.isArray(p.pinnedTimeframes)) {
           setPinnedTimeframes(p.pinnedTimeframes.slice(0, 3));
         }
-        if (typeof p.drawingRailCollapsed === "boolean") setDrawingRailCollapsed(p.drawingRailCollapsed);
+        if (typeof p.drawingRailCollapsed === "boolean") {
+          setDrawingRailCollapsed(p.drawingRailCollapsed);
+        } else if (typeof window !== "undefined" && window.innerWidth < MOBILE_BREAKPOINT_PX) {
+          setDrawingRailCollapsed(true);
+        }
         if (typeof p.stayInDrawingMode === "boolean") setStayInDrawingMode(p.stayInDrawingMode);
         if (typeof p.showDrawingPriceOnYAxis === "boolean") setShowDrawingPriceOnYAxis(p.showDrawingPriceOnYAxis);
         if (typeof p.timeZone === "string") setTimeZoneState(p.timeZone as TimeZoneOption);
@@ -1691,6 +1716,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof p.favoritesBarOpen === "boolean") setFavoritesBarOpen(p.favoritesBarOpen);
         if (typeof p.allDrawingsLocked === "boolean") setAllDrawingsLocked(p.allDrawingsLocked);
         if (Array.isArray(p.drawingGroups)) setDrawingGroups(p.drawingGroups);
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+      const storedMobileMode = readStoredMobileMode();
+      const resolvedMobile = resolveDefaultMobileMode(vw, storedMobileMode);
+      setMobileSimpleModeState(resolvedMobile === "simple");
+      if (vw < MOBILE_BREAKPOINT_PX && !localStorage.getItem("mersadx:preferences")) {
+        setDrawingRailCollapsed(true);
       }
     } catch {
       // ignore
@@ -3175,6 +3211,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setLockTerminalRails,
       simpleChartMode,
       setSimpleChartMode,
+      mobileSimpleMode,
+      setMobileSimpleMode: (simple: boolean) => {
+        setMobileSimpleModeState(simple);
+        writeStoredMobileMode(simple ? "simple" : "advanced");
+      },
+      mobileWatchlistOpen,
+      setMobileWatchlistOpen,
+      mobileDrawSheetOpen,
+      setMobileDrawSheetOpen,
+      mobileDateRangeOpen,
+      setMobileDateRangeOpen,
+      mobileAngleLock,
+      setMobileAngleLock,
       pinnedTimeframes,
       togglePinnedTimeframe: (tf) => {
         setPinnedTimeframes((prev) => {
@@ -5436,6 +5485,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       volumeOverlay,
       linkPaneTimeframe,
       simpleChartMode,
+      mobileSimpleMode,
+      mobileWatchlistOpen,
+      mobileDrawSheetOpen,
+      mobileDateRangeOpen,
+      mobileAngleLock,
       pinnedTimeframes,
       drawingRailCollapsed,
       stayInDrawingMode,

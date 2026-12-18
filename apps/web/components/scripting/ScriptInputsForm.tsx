@@ -102,7 +102,7 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
           onChange={(e) =>
             onChange({ [inp.key]: isIndexed ? Number(e.target.value) : e.target.value })
           }
-          className={`${compact ? "w-28 py-0.5 px-1.5 text-xs" : "w-full py-1.5 px-2 text-sm"} rounded border border-border bg-surface text-text outline-none focus:border-accent`}
+          className={`${compact ? "w-28 py-0.5 px-1.5 text-xs" : "w-full min-h-10 sm:min-h-0 py-1.5 px-2 text-sm"} rounded border border-border bg-surface text-text outline-none focus:border-accent`}
         >
           {opts.map((opt, idx) => (
             <option key={`${opt}-${idx}`} value={isIndexed ? String(idx) : opt}>
@@ -199,7 +199,7 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
           value={String(curVal)}
           onChange={(e) => onChange({ [inp.key]: e.target.value.toUpperCase() })}
           placeholder="BTCUSDT"
-          className={`${compact ? "w-28 py-0.5 px-1.5 text-xs" : "w-full py-1.5 px-2 text-sm"} font-mono uppercase rounded border border-border bg-surface text-text outline-none focus:border-accent`}
+          className={`${compact ? "w-28 py-0.5 px-1.5 text-xs" : "w-full min-h-10 sm:min-h-0 py-1.5 px-2 text-sm"} font-mono uppercase rounded border border-border bg-surface text-text outline-none focus:border-accent`}
         />
       );
     }
@@ -218,7 +218,7 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
               onChange({ [inp.key]: n });
             }
           }}
-          className={`${compact ? "w-16 py-0.5 px-1.5 text-xs" : "w-full py-1.5 px-2 text-sm"} font-mono rounded border border-border bg-surface text-text outline-none focus:border-accent`}
+          className={`${compact ? "w-16 py-0.5 px-1.5 text-xs" : "w-full min-h-10 sm:min-h-0 py-1.5 px-2 text-sm"} font-mono rounded border border-border bg-surface text-text outline-none focus:border-accent`}
         />
       );
     }
@@ -228,7 +228,7 @@ export const ScriptInputsForm: React.FC<ScriptInputsFormProps> = ({
         type="text"
         value={String(curVal)}
         onChange={(e) => onChange({ [inp.key]: e.target.value })}
-        className={`${compact ? "w-24 py-0.5 px-1.5 text-xs" : "w-full py-1.5 px-2 text-sm"} rounded border border-border bg-surface text-text outline-none focus:border-accent`}
+        className={`${compact ? "w-24 py-0.5 px-1.5 text-xs" : "w-full min-h-10 sm:min-h-0 py-1.5 px-2 text-sm"} rounded border border-border bg-surface text-text outline-none focus:border-accent`}
       />
     );
   };

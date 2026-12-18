@@ -8,6 +8,8 @@ import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { fetchMarketSearch, type MarketSearchResult } from "@/lib/market-data";
 import { AssetIcon } from "@/components/ui/AssetIcon";
+import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
+import { useIsMobileViewport } from "@/lib/mobile-chart-ux";
 import {
   ASSET_CLASSES,
   CRYPTO_INDEX_ASSETS,
@@ -71,7 +73,8 @@ export const SymbolSearchModal: React.FC = () => {
     setIndicatorsModalOpen,
     setScriptEditorOpen,
   } = useChartStore();
-  const { locale, tx } = useLocale();
+  const { locale, dir, tx } = useLocale();
+  const isMobileViewport = useIsMobileViewport();
   const router = useRouter();
   const pathname = usePathname();
   const onChartRoute = (pathname ?? "").startsWith("/chart");
@@ -408,18 +411,8 @@ export const SymbolSearchModal: React.FC = () => {
     return tx("مباشر", "Live");
   };
 
-  return (
-    <div
-      className="fixed inset-0 z-[100] flex items-start justify-center bg-black/60 backdrop-blur-sm p-4 pt-[10vh]"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Symbol Search Modal"
-      onClick={() => setSymbolSearchOpen(false)}
-    >
-      <div
-        className="w-full max-w-lg rounded-2xl border border-border liquid-panel text-text shadow-2xl overflow-hidden"
-        onClick={(e) => e.stopPropagation()}
-      >
+  const searchInner = (
+    <>
         <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-surface-2/50">
           {isCommandMode ? (
             <Terminal className="w-4 h-4 text-accent shrink-0" />
@@ -428,7 +421,7 @@ export const SymbolSearchModal: React.FC = () => {
           )}
           <input
             autoFocus
-            className="flex-1 bg-transparent text-sm text-text outline-none placeholder:text-muted"
+            className="flex-1 bg-transparent text-sm text-text outline-none placeholder:text-muted min-h-9"
             placeholder={tx(
               "ابحث عن رمز (BTC.D, TOTAL, MEXC:KASUSDT) أو > للأوامر…",
               "Search symbol (BTC.D, TOTAL, KAS, MEXC:KASUSDT) or > for commands…"
@@ -476,7 +469,7 @@ export const SymbolSearchModal: React.FC = () => {
           <button
             type="button"
             onClick={() => setQuery(isCommandMode ? "" : "> ")}
-            className={`min-w-7 min-h-7 px-2 py-0.5 rounded border text-xs font-mono transition-colors ${
+            className={`min-w-9 min-h-9 px-2 py-0.5 rounded border text-xs font-mono transition-colors ${
               isCommandMode
                 ? "border-accent bg-accent text-white"
                 : "border-border bg-surface text-muted hover:text-text"
@@ -485,19 +478,21 @@ export const SymbolSearchModal: React.FC = () => {
           >
             &gt;_
           </button>
-          <button
-            className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
-            onClick={() => setSymbolSearchOpen(false)}
-            aria-label={tx("إغلاق", "Close")}
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          {!isMobileViewport && (
+            <button
+              className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
+              onClick={() => setSymbolSearchOpen(false)}
+              aria-label={tx("إغلاق", "Close")}
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
-        <div className="flex gap-1 px-3 py-2 overflow-x-auto no-scrollbar border-b border-border bg-surface">
+        <div className="flex gap-1.5 px-3 py-2 overflow-x-auto no-scrollbar border-b border-border bg-surface shrink-0">
           <button
             onClick={() => setActiveTab("all")}
-            className={`whitespace-nowrap px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+            className={`whitespace-nowrap min-h-9 px-3 py-1 rounded-full text-xs font-medium transition-colors ${
               activeTab === "all"
                 ? "bg-accent/15 text-accent border border-accent"
                 : "bg-surface-2 text-muted border border-transparent hover:text-text"
@@ -511,7 +506,7 @@ export const SymbolSearchModal: React.FC = () => {
               <button
                 key={c.value}
                 onClick={() => setActiveTab(c.value)}
-                className={`whitespace-nowrap px-2.5 py-1 rounded text-xs font-medium transition-colors ${
+                className={`whitespace-nowrap min-h-9 px-3 py-1 rounded-full text-xs font-medium transition-colors ${
                   active
                     ? "bg-accent/15 text-accent border border-accent"
                     : "bg-surface-2 text-muted border border-transparent hover:text-text"
@@ -524,7 +519,7 @@ export const SymbolSearchModal: React.FC = () => {
           })}
         </div>
 
-        <div ref={resultsContainerRef} className="max-h-[50vh] overflow-y-auto p-2 space-y-0.5">
+        <div ref={resultsContainerRef} className={`${isMobileViewport ? "flex-1 min-h-0" : "max-h-[50vh]"} overflow-y-auto p-2 space-y-0.5`}>
           {filteredCommands.length > 0 && (
             <div className="mb-2 pb-2 border-b border-border/60 space-y-0.5">
               <div className="px-2 py-1 text-xs font-semibold text-accent flex items-center gap-1">
@@ -662,6 +657,38 @@ export const SymbolSearchModal: React.FC = () => {
             </div>
           )}
         </div>
+    </>
+  );
+
+  if (isMobileViewport) {
+    return (
+      <MobileBottomSheet
+        open={symbolSearchOpen}
+        onClose={() => setSymbolSearchOpen(false)}
+        title={tx("بحث عن رمز أو أمر", "Symbol Search")}
+        fullHeight
+        testId="mobile-symbol-search-sheet"
+        ariaLabel="Symbol Search Modal"
+        dir={dir}
+      >
+        <div className="flex flex-col h-full">{searchInner}</div>
+      </MobileBottomSheet>
+    );
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex items-start justify-center bg-black/60 backdrop-blur-sm p-4 pt-[10vh]"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Symbol Search Modal"
+      onClick={() => setSymbolSearchOpen(false)}
+    >
+      <div
+        className="w-full max-w-lg rounded-2xl border border-border liquid-panel text-text shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {searchInner}
       </div>
     </div>
   );

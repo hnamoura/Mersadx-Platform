@@ -75,6 +75,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
     setProfileModalOpen,
     signOut,
     refreshProfile,
+    symbolSearchOpen,
     setSymbolSearchOpen,
   } = useChartStore();
 
@@ -169,17 +170,21 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 
   const renderModals = () => (
     <>
-      <AuthModal
-        open={authModalOpen}
-        initialMode={authModalMode}
-        onClose={() => setAuthModalOpen(false)}
-        onAuthenticated={(p) => {
-          setProfile(p);
-          setAuthModalOpen(false);
-        }}
-      />
-      <ProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
-      <SymbolSearchModal />
+      {authModalOpen && (
+        <AuthModal
+          open={authModalOpen}
+          initialMode={authModalMode}
+          onClose={() => setAuthModalOpen(false)}
+          onAuthenticated={(p) => {
+            setProfile(p);
+            setAuthModalOpen(false);
+          }}
+        />
+      )}
+      {profileModalOpen && (
+        <ProfileModal open={profileModalOpen} onClose={() => setProfileModalOpen(false)} />
+      )}
+      {symbolSearchOpen && <SymbolSearchModal />}
     </>
   );
 

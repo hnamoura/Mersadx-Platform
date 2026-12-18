@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import dynamic from "next/dynamic";
 import {
   useChartStore,
   type ChartType,
@@ -11,16 +12,39 @@ import {
 import { analyzeChartLocally } from "@/lib/ai/structural-engine";
 import type { SimpleBar } from "@/lib/ai/elliott-engine";
 import { useLocale } from "@/lib/locale";
+import { useIsMobileViewport, useIsMobileLandscape } from "@/lib/mobile-chart-ux";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav, CHART_TYPE_LABELS } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar, ScaleControlsStrip } from "@/components/chart/nav";
-import { SnapshotModal } from "@/components/chart/SnapshotModal";
-import { AIAnalysisBanner } from "@/components/chart/AIOverlay";
-import { DrawingPropertiesBar } from "@/components/chart/DrawingPropertiesBar";
-import { DrawingPropertiesModal } from "@/components/chart/DrawingPropertiesModal";
-import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
-import { PaperTradingPanel } from "@/components/chart/PaperTradingPanel";
-import { OnboardingChecklist } from "@/components/chart/OnboardingChecklist";
+import type { LiveChatMessage } from "@/components/chart/LiveRoomPanel";
+const SnapshotModal = dynamic(
+  () => import("@/components/chart/SnapshotModal").then((m) => m.SnapshotModal),
+  { ssr: false }
+);
+const AIAnalysisBanner = dynamic(
+  () => import("@/components/chart/AIOverlay").then((m) => m.AIAnalysisBanner),
+  { ssr: false }
+);
+const DrawingPropertiesBar = dynamic(
+  () => import("@/components/chart/DrawingPropertiesBar").then((m) => m.DrawingPropertiesBar),
+  { ssr: false }
+);
+const DrawingPropertiesModal = dynamic(
+  () => import("@/components/chart/DrawingPropertiesModal").then((m) => m.DrawingPropertiesModal),
+  { ssr: false }
+);
+const LiveRoomPanel = dynamic(
+  () => import("@/components/chart/LiveRoomPanel").then((m) => m.LiveRoomPanel),
+  { ssr: false }
+);
+const PaperTradingPanel = dynamic(
+  () => import("@/components/chart/PaperTradingPanel").then((m) => m.PaperTradingPanel),
+  { ssr: false }
+);
+const OnboardingChecklist = dynamic(
+  () => import("@/components/chart/OnboardingChecklist").then((m) => m.OnboardingChecklist),
+  { ssr: false }
+);
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { fetchUnifiedKlines } from "@/lib/market-data";
@@ -136,8 +160,15 @@ export default function ChartPage() {
     activeIndicators,
     applyLiveChartSnapshot,
     simpleChartMode,
+    mobileSimpleMode,
+    mobileWatchlistOpen,
+    setMobileWatchlistOpen,
+    setMobileDrawSheetOpen,
+    drawingPropertiesModalOpen,
+    onboardingDismissed,
     paperAccount,
     paperOrders,
+    paperTerminalOpen,
     placePaperOrder,
     closePaperOrder,
     setPaperTerminalOpen,
@@ -152,8 +183,8 @@ export default function ChartPage() {
   const { locale, dir, tx } = useLocale();
   const { add } = useToast();
   const [pipDraftSym, setPipDraftSym] = React.useState("");
-  const [mobileWatchlistOpen, setMobileWatchlistOpen] = React.useState(false);
-  const [isMobileViewport, setIsMobileViewport] = React.useState(false);
+  const isMobileViewport = useIsMobileViewport();
+  const isMobileLandscape = useIsMobileLandscape();
   const [colWeights, setColWeights] = React.useState<number[]>([1]);
   const [rowWeights, setRowWeights] = React.useState<number[]>([1]);
   const [replayDateInput, setReplayDateInput] = React.useState(() =>
@@ -245,6 +276,12 @@ export default function ChartPage() {
     if (qLive && qLive.trim()) {
       setLiveViewerRoom(qLive.trim().toUpperCase());
     }
+    const qOpen = sp.get("open");
+    const qPanel = sp.get("panel");
+    if (qPanel === "watchlist") setMobileWatchlistOpen(true);
+    if (qOpen === "indicators") setIndicatorsModalOpen(true);
+    else if (qOpen === "draw") setMobileDrawSheetOpen(true);
+    else if (qOpen === "alerts") setAlertsModalOpen(true);
     const qLib = sp.get("addLibrary");
     if (qLib) {
       try {
@@ -602,13 +639,6 @@ export default function ChartPage() {
     return () => clearInterval(timer);
   }, [symbol, timeframe, replayMode, floatingCardOpen, replayVisibleCount, chartActionsRef, pipSymbols, allTickers]);
 
-  React.useEffect(() => {
-    const checkViewport = () => setIsMobileViewport(window.innerWidth < 768);
-    checkViewport();
-    window.addEventListener("resize", checkViewport);
-    return () => window.removeEventListener("resize", checkViewport);
-  }, []);
-
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
 
@@ -774,8 +804,8 @@ export default function ChartPage() {
   const rawCount = paneCount(splitLayout);
   const rawSpan = SPAN_MAP[splitLayout] ?? SPAN_MAP["1x1"];
   const cols = isMobileViewport ? 1 : rawSpan.cols;
-  const rows = isMobileViewport ? Math.min(2, rawCount) : rawSpan.rows;
-  const count = isMobileViewport ? Math.min(2, rawCount) : rawCount;
+  const rows = isMobileViewport ? (mobileSimpleMode ? 1 : Math.min(2, rawCount)) : rawSpan.rows;
+  const count = isMobileViewport ? (mobileSimpleMode ? 1 : Math.min(2, rawCount)) : rawCount;
 
   React.useEffect(() => {
     setColWeights(Array.from({ length: cols }, () => 1));
@@ -901,14 +931,14 @@ export default function ChartPage() {
   };
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
+    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text ps-[env(safe-area-inset-left)] pe-[env(safe-area-inset-right)]">
       {!zenMode && (
         <TopBar
           onAIAnalysis={() => void runAIAnalysis()}
           onExportImage={handleExportImage}
           onFloatingPrice={() => void handleOpenFloatingPrice()}
           watchlistMobileOpen={mobileWatchlistOpen}
-          onToggleMobileWatchlist={() => setMobileWatchlistOpen((p) => !p)}
+          onToggleMobileWatchlist={() => setMobileWatchlistOpen(!mobileWatchlistOpen)}
         />
       )}
       <div className="flex-1 flex overflow-hidden relative" dir={lockTerminalRails ? "ltr" : dir}>
@@ -1476,11 +1506,13 @@ export default function ChartPage() {
               </div>
             )}
 
-            <div className="pointer-events-auto">
-              <DrawingPropertiesBar inline />
-            </div>
+            {selectedDrawingId && (
+              <div className="pointer-events-auto">
+                <DrawingPropertiesBar inline />
+              </div>
+            )}
           </div>
-          <DrawingPropertiesModal />
+          {drawingPropertiesModalOpen && <DrawingPropertiesModal />}
           {justTypeTf && (
             <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent bg-surface/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg flex items-center gap-2">
               <span className="text-muted">{tx("الإطار الزمني:", "Timeframe:")}</span>
@@ -1676,26 +1708,28 @@ export default function ChartPage() {
               </form>
             </div>
           )}
-          {!zenMode && (
+          {!zenMode && !(isMobileViewport && isMobileLandscape) && (
             <div className="pointer-events-none absolute inset-0 z-20">
               <ChartNav floating onOpenGoToDate={() => setGoToDateOpen(true)} />
-              <div className="pointer-events-auto absolute bottom-9 end-[76px]">
+              <div className="pointer-events-auto absolute bottom-3 md:bottom-9 end-2 md:end-[76px]">
                 <ChartSettingsGear />
               </div>
             </div>
           )}
           </div>
-          <AIAnalysisBanner
-            docked
-            bars={aiCandles}
-            aiBarsLimit={aiBarsLimit}
-            onChangeBarsLimit={setAiBarsLimit}
-            onRunLocalScan={(s, l) => void runLocalAIScan(s, l)}
-            onEnhanceCloud={() => void runCloudEnhancement()}
-          />
+          {(aiBannerVisible || aiAnalysis || aiZones.length > 0) && (
+            <AIAnalysisBanner
+              docked
+              bars={aiCandles}
+              aiBarsLimit={aiBarsLimit}
+              onChangeBarsLimit={setAiBarsLimit}
+              onRunLocalScan={(s, l) => void runLocalAIScan(s, l)}
+              onEnhanceCloud={() => void runCloudEnhancement()}
+            />
+          )}
           </div>
           {!zenMode && (
-            <div className="relative shrink-0 z-20">
+            <div className="relative shrink-0 z-20 hidden md:block">
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-t border-border/70 liquid-glass" />
               <div className="relative flex items-center justify-between gap-2 px-2 py-1">
                 <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
@@ -1703,13 +1737,22 @@ export default function ChartPage() {
               </div>
             </div>
           )}
-          {!zenMode && <OnboardingChecklist onAIAnalysis={() => void runAIAnalysis()} />}
-          {!zenMode && <PaperTradingPanel livePriceHint={replayPrice} />}
-          <SnapshotModal
-            open={snapshotOpen}
-            rawDataUrl={snapshotRawUrl}
-            onClose={() => setSnapshotOpen(false)}
-          />
+          {!zenMode && isMobileViewport && (
+            <div className="hidden">
+              <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
+            </div>
+          )}
+          {!zenMode && !onboardingDismissed && !(isMobileViewport && mobileSimpleMode) && (
+            <OnboardingChecklist onAIAnalysis={() => void runAIAnalysis()} />
+          )}
+          {!zenMode && paperTerminalOpen && <PaperTradingPanel livePriceHint={replayPrice} />}
+          {snapshotOpen && (
+            <SnapshotModal
+              open={snapshotOpen}
+              rawDataUrl={snapshotRawUrl}
+              onClose={() => setSnapshotOpen(false)}
+            />
+          )}
         </main>
         {!zenMode && (
           <Watchlist
