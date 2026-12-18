@@ -4,7 +4,12 @@ node_modules
 **/node_modules
 **/.next
 apps/web
-packages
+packages/*
+!packages/shared
+packages/shared/*
+!packages/shared/src
+packages/shared/src/*
+!packages/shared/src/curated-assets.json
 docs
 via
 infra/supabase/functions

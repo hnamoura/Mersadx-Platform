@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
@@ -155,32 +156,32 @@ draw lo4 name "4H Low" as steps color mint width 1`,
 export default function LibraryPage() {
   const router = useRouter();
   const { tx } = useLocale();
-  const [studies, setStudies] = React.useState<CatalogStudy[]>(FALLBACK_STUDIES);
-  const [loadingCatalog, setLoadingCatalog] = React.useState(true);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
   const [expandedCodeIds, setExpandedCodeIds] = React.useState<Record<string, boolean>>({});
   const [filterCat, setFilterCat] = React.useState("all");
   const [filterKind, setFilterKind] = React.useState<"all" | "indicator" | "strategy" | "tool">("all");
   const [search, setSearch] = React.useState("");
 
-  React.useEffect(() => {
-    let active = true;
-    fetch("/catalog/studies.json")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data || !Array.isArray(data.studies) || data.studies.length === 0) return;
-        setStudies(data.studies as CatalogStudy[]);
-      })
-      .catch(() => {
+  const { data: studies = FALLBACK_STUDIES, isLoading: loadingCatalog } = useQuery<CatalogStudy[]>({
+    queryKey: ["catalog", "studies"],
+    queryFn: async () => {
+      try {
+        const res = await fetch("/catalog/studies.json");
+        if (!res.ok) return FALLBACK_STUDIES;
+        const data = await res.json();
+        if (!data || !Array.isArray(data.studies) || data.studies.length === 0) {
+          return FALLBACK_STUDIES;
+        }
+        return data.studies as CatalogStudy[];
+      } catch {
         // Fallback inline studies remain available offline
-      })
-      .finally(() => {
-        if (active) setLoadingCatalog(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+        return FALLBACK_STUDIES;
+      }
+    },
+    staleTime: Infinity,
+    gcTime: 30 * 60_000,
+    retry: 1,
+  });
 
   const categories = React.useMemo(() => {
     const uniq = Array.from(new Set(studies.map((s) => s.category).filter(Boolean)));

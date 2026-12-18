@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
@@ -51,29 +52,21 @@ const KEYWORDS_TABLE = [
 
 export default function DocsPage() {
   const { tx } = useLocale();
-  const [catalog, setCatalog] = React.useState<DocsCatalog | null>(null);
-  const [catalogLoading, setCatalogLoading] = React.useState(true);
   const [activeTab, setActiveTab] = React.useState<"functions" | "series" | "aliases">("functions");
   const [fnCat, setFnCat] = React.useState("all");
   const [query, setQuery] = React.useState("");
 
-  React.useEffect(() => {
-    let active = true;
-    fetch("/catalog/docs.json")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (active && data) setCatalog(data as DocsCatalog);
-      })
-      .catch(() => {
-        // Ignore fetch failure; static overview remains interactive
-      })
-      .finally(() => {
-        if (active) setCatalogLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const { data: catalog = null, isLoading: catalogLoading } = useQuery<DocsCatalog | null>({
+    queryKey: ["catalog", "docs"],
+    queryFn: async () => {
+      const res = await fetch("/catalog/docs.json");
+      if (!res.ok) return null;
+      return (await res.json()) as DocsCatalog;
+    },
+    staleTime: Infinity,
+    gcTime: 30 * 60_000,
+    retry: 1,
+  });
 
   const fnCategories = React.useMemo(() => {
     if (!catalog?.functions) return ["all"];

@@ -4,6 +4,7 @@ import * as React from "react";
 import { INDICATOR_DEFS } from "@/lib/indicators";
 import { useUIStore } from "@/lib/stores/ui-store";
 import { useAIStore } from "@/lib/stores/ai-store";
+import { usePaperStore, type PaperTerminalTab } from "@/lib/stores/paper-store";
 import { getApiBaseUrl } from "@/lib/api";
 import { isDelayedSymbol, parseSymbolDescriptor, type TickerView } from "@mersadx/shared";
 import {
@@ -69,7 +70,7 @@ export const TIMEZONE_OPTIONS: Array<{ id: TimeZoneOption; ar: string; en: strin
   { id: "local", ar: "توقيت الجهاز", en: "Local" },
 ];
 export type SyncStatus = "idle" | "syncing" | "saved" | "offline" | "error";
-export type PaperTerminalTab = "order" | "open" | "pending" | "history" | "stats" | "strategy";
+export type { PaperTerminalTab };
 export type ChartThemePreset = "default" | "oled" | "midnight" | "paper";
 export type ChartType =
   | "candles"
@@ -1638,67 +1639,41 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [syncStatus, setSyncStatus] = React.useState<SyncStatus>("idle");
   const [lastSyncedAt, setLastSyncedAt] = React.useState<number | null>(null);
 
-  // paper trading
-  const [paperTerminalOpen, setPaperTerminalOpenState] = React.useState(false);
-  const [paperTerminalTab, setPaperTerminalTab] = React.useState<PaperTerminalTab>("order");
-  const [quickTradeVisible, setQuickTradeVisibleState] = React.useState(false);
-  const [paperAccount, setPaperAccount] = React.useState<PaperAccount>({
-    balance: 10000,
-    initialBalance: 10000,
-  });
-  const [paperOrders, setPaperOrders] = React.useState<PaperOrder[]>([]);
-  const [paperLeverage, setPaperLeverageState] = React.useState<number>(1);
-  const [paperCommissionPct, setPaperCommissionPctState] = React.useState<number>(0);
-  const [paperSpreadBps, setPaperSpreadBpsState] = React.useState<number>(0);
-  const [paperSlippageBps, setPaperSlippageBpsState] = React.useState<number>(0);
-  const paperLeverageRef = React.useRef<number>(1);
-  const paperCommissionPctRef = React.useRef<number>(0);
-  const paperSpreadBpsRef = React.useRef<number>(0);
-  const paperSlippageBpsRef = React.useRef<number>(0);
+  // paper trading (backed by Zustand usePaperStore slice)
+  const paperTerminalOpen = usePaperStore((s) => s.paperTerminalOpen);
+  const setPaperTerminalOpenState = usePaperStore((s) => s.setPaperTerminalOpen);
+  const paperTerminalTab = usePaperStore((s) => s.paperTerminalTab);
+  const setPaperTerminalTab = usePaperStore((s) => s.setPaperTerminalTab);
+  const quickTradeVisible = usePaperStore((s) => s.quickTradeVisible);
+  const setQuickTradeVisibleState = usePaperStore((s) => s.setQuickTradeVisible);
+  const paperAccount = usePaperStore((s) => s.paperAccount);
+  const setPaperAccount = usePaperStore((s) => s.setPaperAccount);
+  const paperOrders = usePaperStore((s) => s.paperOrders);
+  const setPaperOrders = usePaperStore((s) => s.setPaperOrders);
+  const paperLeverage = usePaperStore((s) => s.paperLeverage);
+  const setPaperLeverageState = usePaperStore((s) => s.setPaperLeverageState);
+  const paperCommissionPct = usePaperStore((s) => s.paperCommissionPct);
+  const setPaperCommissionPctState = usePaperStore((s) => s.setPaperCommissionPctState);
+  const paperSpreadBps = usePaperStore((s) => s.paperSpreadBps);
+  const setPaperSpreadBpsState = usePaperStore((s) => s.setPaperSpreadBpsState);
+  const paperSlippageBps = usePaperStore((s) => s.paperSlippageBps);
+  const setPaperSlippageBpsState = usePaperStore((s) => s.setPaperSlippageBpsState);
   const setPaperLeverage = React.useCallback((lev: number) => {
-    const clean = Math.max(1, Math.min(20, Math.round(lev)));
-    paperLeverageRef.current = clean;
-    setPaperLeverageState(clean);
-    const nextAcct = { ...paperAccountRef.current, leverage: clean };
-    paperAccountRef.current = nextAcct;
-    setPaperAccount(nextAcct);
+    const nextAcct = usePaperStore.getState().setPaperLeverage(lev);
     syncPaperAccountToSupabase(getSupabaseClient(), profile?.id, nextAcct);
   }, [profile?.id]);
   const setPaperCommissionPct = React.useCallback((pct: number) => {
-    const clean = Math.max(0, Math.min(0.5, Number(pct)));
-    paperCommissionPctRef.current = Number.isFinite(clean) ? clean : 0;
-    setPaperCommissionPctState(paperCommissionPctRef.current);
-    const nextAcct = { ...paperAccountRef.current, commissionPct: paperCommissionPctRef.current };
-    paperAccountRef.current = nextAcct;
-    setPaperAccount(nextAcct);
+    const nextAcct = usePaperStore.getState().setPaperCommissionPct(pct);
     syncPaperAccountToSupabase(getSupabaseClient(), profile?.id, nextAcct);
   }, [profile?.id]);
   const setPaperSpreadBps = React.useCallback((bps: number) => {
-    const clean = Math.max(0, Math.min(100, Number(bps)));
-    paperSpreadBpsRef.current = Number.isFinite(clean) ? clean : 0;
-    setPaperSpreadBpsState(paperSpreadBpsRef.current);
-    const nextAcct = { ...paperAccountRef.current, spreadBps: paperSpreadBpsRef.current };
-    paperAccountRef.current = nextAcct;
-    setPaperAccount(nextAcct);
+    const nextAcct = usePaperStore.getState().setPaperSpreadBps(bps);
     syncPaperAccountToSupabase(getSupabaseClient(), profile?.id, nextAcct);
   }, [profile?.id]);
   const setPaperSlippageBps = React.useCallback((bps: number) => {
-    const clean = Math.max(0, Math.min(100, Number(bps)));
-    paperSlippageBpsRef.current = Number.isFinite(clean) ? clean : 0;
-    setPaperSlippageBpsState(paperSlippageBpsRef.current);
-    const nextAcct = { ...paperAccountRef.current, slippageBps: paperSlippageBpsRef.current };
-    paperAccountRef.current = nextAcct;
-    setPaperAccount(nextAcct);
+    const nextAcct = usePaperStore.getState().setPaperSlippageBps(bps);
     syncPaperAccountToSupabase(getSupabaseClient(), profile?.id, nextAcct);
   }, [profile?.id]);
-  const paperAccountRef = React.useRef<PaperAccount>(paperAccount);
-  paperAccountRef.current = paperAccount;
-  const paperOrdersRef = React.useRef<PaperOrder[]>(paperOrders);
-  paperOrdersRef.current = paperOrders;
-  paperLeverageRef.current = paperLeverage;
-  paperCommissionPctRef.current = paperCommissionPct;
-  paperSpreadBpsRef.current = paperSpreadBps;
-  paperSlippageBpsRef.current = paperSlippageBps;
   const paperHydratedRef = React.useRef(false);
 
   // modals (backed by Zustand useUIStore slice)
@@ -2093,6 +2068,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setAISummaryAr,
     setAISummaryEn,
     setAIZonesState,
+    setPaperAccount,
+    setPaperCommissionPctState,
+    setPaperLeverageState,
+    setPaperOrders,
+    setPaperSlippageBpsState,
+    setPaperSpreadBpsState,
+    setPaperTerminalOpenState,
+    setQuickTradeVisibleState,
   ]);
 
   // Persist to localStorage on change (guarded against StrictMode initial unhydrated write)
@@ -2551,10 +2534,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setAlertLogs([]);
     setCustomScripts([]);
     setPortfolioEntries([]);
-    paperOrdersRef.current = [];
-    setPaperOrders([]);
-    setPaperAccount({ balance: 10000, initialBalance: 10000 });
-    paperAccountRef.current = { balance: 10000, initialBalance: 10000 };
+    usePaperStore.getState().resetPaperAccount(10000);
     setDrawings([]);
     setSymbolNotesState({});
     setActiveIndicators([]);
@@ -2963,7 +2943,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       active = false;
       sub.subscription.unsubscribe();
     };
-  }, [resetAccountScopedState, setAIHistory]);
+  }, [
+    resetAccountScopedState,
+    setAIHistory,
+    setPaperAccount,
+    setPaperCommissionPctState,
+    setPaperLeverageState,
+    setPaperOrders,
+    setPaperSlippageBpsState,
+    setPaperSpreadBpsState,
+  ]);
 
   // Load cloud drawings when user + symbol + timeframe changes
   React.useEffect(() => {
@@ -5139,18 +5128,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (!Number.isFinite(qty) || qty <= 0) return null;
         const cleanSym = sym.trim().toUpperCase();
         const isImmediate = orderType === "market";
-        const effLev = Math.max(1, Math.min(20, Math.round(leverage ?? paperLeverageRef.current)));
-        const effCommPct = Math.max(0, Math.min(0.5, commissionPct ?? paperCommissionPctRef.current));
-        const effSpreadBps = Math.max(0, Math.min(100, spreadBps ?? paperSpreadBpsRef.current));
-        const effSlippageBps = Math.max(0, Math.min(100, slippageBps ?? paperSlippageBpsRef.current));
+        const paperState = usePaperStore.getState();
+        const effLev = Math.max(1, Math.min(20, Math.round(leverage ?? paperState.paperLeverage)));
+        const effCommPct = Math.max(0, Math.min(0.5, commissionPct ?? paperState.paperCommissionPct));
+        const effSpreadBps = Math.max(0, Math.min(100, spreadBps ?? paperState.paperSpreadBps));
+        const effSlippageBps = Math.max(0, Math.min(100, slippageBps ?? paperState.paperSlippageBps));
         const rawPrice = isImmediate ? marketPrice : Number(limitPrice || marketPrice);
         if (!Number.isFinite(rawPrice) || rawPrice <= 0) return null;
         const execPrice = isImmediate
           ? applyPaperSpreadSlippage(rawPrice, side, true, effSpreadBps, effSlippageBps)
           : rawPrice;
         const reqMargin = calcPaperMarginRequired(execPrice, qty, effLev);
-        const usedMargin = calcOpenMarginUsed(paperOrdersRef.current);
-        const freeMargin = Math.max(0, paperAccountRef.current.balance - usedMargin);
+        const usedMargin = calcOpenMarginUsed(paperState.paperOrders);
+        const freeMargin = Math.max(0, paperState.paperAccount.balance - usedMargin);
         if (isImmediate && reqMargin > freeMargin + 1e-6) {
           return null;
         }
@@ -5188,14 +5178,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           status: isImmediate ? "open" : "pending",
           createdAt: Date.now(),
         };
-        const nextOrders = [nextOrder, ...paperOrdersRef.current];
-        paperOrdersRef.current = nextOrders;
+        const nextOrders = [nextOrder, ...usePaperStore.getState().paperOrders];
         setPaperOrders(nextOrders);
         const supabase = getSupabaseClient();
         if (openFee > 0) {
-          const nextBal = Math.max(0, paperAccountRef.current.balance - openFee);
-          const nextAcct = { ...paperAccountRef.current, balance: nextBal };
-          paperAccountRef.current = nextAcct;
+          const curAcct = usePaperStore.getState().paperAccount;
+          const nextBal = Math.max(0, curAcct.balance - openFee);
+          const nextAcct = { ...curAcct, balance: nextBal };
           setPaperAccount(nextAcct);
           syncPaperAccountToSupabase(supabase, profile?.id, nextAcct);
         }
@@ -5205,7 +5194,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         return id;
       },
       updatePaperOrder: (id, patch) => {
-        const nextOrders = paperOrdersRef.current.map((o) => {
+        const nextOrders = usePaperStore.getState().paperOrders.map((o) => {
           if (o.id !== id) return o;
           const nextSl = patch.sl !== undefined ? (patch.sl > 0 ? patch.sl : undefined) : o.sl;
           const nextTp = patch.tp !== undefined ? (patch.tp > 0 ? patch.tp : undefined) : o.tp;
@@ -5219,10 +5208,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               o.trailingStop && nextSl ? Math.abs((patch.entryPrice ?? o.entryPrice) - nextSl) : o.trailingDistance,
           };
         });
-        paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
         const supabase = getSupabaseClient();
-        const targetOrder = paperOrdersRef.current.find((o) => o.id === id);
+        const targetOrder = nextOrders.find((o) => o.id === id);
         if (supabase && profile) {
           const dbPatch: Record<string, any> = {};
           if (patch.sl !== undefined) dbPatch.sl = patch.sl > 0 ? patch.sl : null;
@@ -5241,26 +5229,26 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       closePaperOrder: (id, exitPrice) => {
         if (!Number.isFinite(exitPrice) || exitPrice <= 0) return;
-        const target = paperOrdersRef.current.find((o) => o.id === id && o.status === "open");
+        const paperState = usePaperStore.getState();
+        const target = paperState.paperOrders.find((o) => o.id === id && o.status === "open");
         if (!target) return;
         const rawPnl = (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) * target.qty;
-        const exitFee = exitPrice * target.qty * (paperCommissionPctRef.current / 100);
+        const exitFee = exitPrice * target.qty * (paperState.paperCommissionPct / 100);
         const totalComm = Number(((target.commissionPaid ?? 0) + exitFee).toFixed(4));
         const pnl = rawPnl - exitFee;
         const closedAt = Date.now();
         const rRounded = computePaperRMultiple(target, exitPrice);
 
-        const nextOrders = paperOrdersRef.current.map((o) =>
+        const nextOrders = paperState.paperOrders.map((o) =>
           o.id === id && o.status === "open"
             ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt }
             : o
         );
-        paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
 
-        const nextBal = Math.max(0, paperAccountRef.current.balance + pnl);
-        const nextAcct = { ...paperAccountRef.current, balance: nextBal };
-        paperAccountRef.current = nextAcct;
+        const curAcct = usePaperStore.getState().paperAccount;
+        const nextBal = Math.max(0, curAcct.balance + pnl);
+        const nextAcct = { ...curAcct, balance: nextBal };
         setPaperAccount(nextAcct);
 
         const supabase = getSupabaseClient();
@@ -5281,10 +5269,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       reversePaperOrder: (id, exitPrice) => {
         if (!Number.isFinite(exitPrice) || exitPrice <= 0) return;
-        const target = paperOrdersRef.current.find((o) => o.id === id && o.status === "open");
+        const paperState = usePaperStore.getState();
+        const target = paperState.paperOrders.find((o) => o.id === id && o.status === "open");
         if (!target) return;
         const rawPnl = (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) * target.qty;
-        const exitFee = exitPrice * target.qty * (paperCommissionPctRef.current / 100);
+        const exitFee = exitPrice * target.qty * (paperState.paperCommissionPct / 100);
         const totalComm = Number(((target.commissionPaid ?? 0) + exitFee).toFixed(4));
         const pnl = rawPnl - exitFee;
         const closedAt = Date.now();
@@ -5301,8 +5290,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           sl: target.tp,
           initialSl: target.tp,
           tp: target.sl,
-          leverage: target.leverage ?? paperLeverageRef.current,
-          commissionPaid: Number((exitPrice * target.qty * (paperCommissionPctRef.current / 100)).toFixed(4)),
+          leverage: target.leverage ?? paperState.paperLeverage,
+          commissionPaid: Number((exitPrice * target.qty * (paperState.paperCommissionPct / 100)).toFixed(4)),
           note: target.note ? `${target.note} [Reversed]` : "Reversed position",
           setupTag: target.setupTag,
           status: "open",
@@ -5310,18 +5299,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         };
         const nextOrders = [
           reversedOrder,
-          ...paperOrdersRef.current.map((o) =>
+          ...paperState.paperOrders.map((o) =>
             o.id === id && o.status === "open"
               ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt }
               : o
           ),
         ];
-        paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
         const revOpenFee = reversedOrder.commissionPaid ?? 0;
-        const nextBal = Math.max(0, paperAccountRef.current.balance + pnl - revOpenFee);
-        const nextAcct = { ...paperAccountRef.current, balance: nextBal };
-        paperAccountRef.current = nextAcct;
+        const curAcct = usePaperStore.getState().paperAccount;
+        const nextBal = Math.max(0, curAcct.balance + pnl - revOpenFee);
+        const nextAcct = { ...curAcct, balance: nextBal };
         setPaperAccount(nextAcct);
 
         const supabase = getSupabaseClient();
@@ -5357,16 +5345,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       closeAllPaperOrders: (pricesBySymbol) => {
-        const openList = paperOrdersRef.current.filter((o) => o.status === "open");
+        const paperState = usePaperStore.getState();
+        const openList = paperState.paperOrders.filter((o) => o.status === "open");
         if (openList.length === 0) return;
         const closedAt = Date.now();
         let balDelta = 0;
         const supabase = getSupabaseClient();
-        const nextOrders = paperOrdersRef.current.map((o) => {
+        const nextOrders = paperState.paperOrders.map((o) => {
           if (o.status !== "open") return o;
           const exitPrice = pricesBySymbol[o.symbol] || o.entryPrice;
           const rawPnl = (o.side === "buy" ? exitPrice - o.entryPrice : o.entryPrice - exitPrice) * o.qty;
-          const exitFee = exitPrice * o.qty * (paperCommissionPctRef.current / 100);
+          const exitFee = exitPrice * o.qty * (paperState.paperCommissionPct / 100);
           const totalComm = Number(((o.commissionPaid ?? 0) + exitFee).toFixed(4));
           const pnl = rawPnl - exitFee;
           balDelta += pnl;
@@ -5386,17 +5375,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           }
           return { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt };
         });
-        paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
-        const nextBal = Math.max(0, paperAccountRef.current.balance + balDelta);
-        const nextAcct = { ...paperAccountRef.current, balance: nextBal };
-        paperAccountRef.current = nextAcct;
+        const curAcct = usePaperStore.getState().paperAccount;
+        const nextBal = Math.max(0, curAcct.balance + balDelta);
+        const nextAcct = { ...curAcct, balance: nextBal };
         setPaperAccount(nextAcct);
         syncPaperAccountToSupabase(supabase, profile?.id, nextAcct);
       },
       partialClosePaperOrder: (id, fraction, exitPrice) => {
         if (!Number.isFinite(exitPrice) || exitPrice <= 0 || fraction <= 0 || fraction >= 1) return;
-        const target = paperOrdersRef.current.find((o) => o.id === id && o.status === "open");
+        const paperState = usePaperStore.getState();
+        const target = paperState.paperOrders.find((o) => o.id === id && o.status === "open");
         if (!target) return;
         const closeQty = Number((target.qty * fraction).toFixed(8));
         const remQty = Number((target.qty - closeQty).toFixed(8));
@@ -5423,14 +5412,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
 
         const nextOrders = [
           closedPiece,
-          ...paperOrdersRef.current.map((o) => (o.id === id ? { ...o, qty: remQty } : o)),
+          ...paperState.paperOrders.map((o) => (o.id === id ? { ...o, qty: remQty } : o)),
         ];
-        paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
 
-        const nextBal = Math.max(0, paperAccountRef.current.balance + pnl);
-        const nextAcct = { ...paperAccountRef.current, balance: nextBal };
-        paperAccountRef.current = nextAcct;
+        const curAcct = usePaperStore.getState().paperAccount;
+        const nextBal = Math.max(0, curAcct.balance + pnl);
+        const nextAcct = { ...curAcct, balance: nextBal };
         setPaperAccount(nextAcct);
 
         const supabase = getSupabaseClient();
@@ -5462,10 +5450,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       cancelPaperOrder: (id) => {
-        const nextOrders = paperOrdersRef.current.map((o) =>
+        const nextOrders = usePaperStore.getState().paperOrders.map((o) =>
           o.id === id && o.status === "pending" ? { ...o, status: "cancelled" as const } : o
         );
-        paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
@@ -5473,12 +5460,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       resetPaperAccount: (initialBalance = 10000) => {
-        const cap = Math.max(100, initialBalance);
-        const nextAcct = { balance: cap, initialBalance: cap };
-        paperAccountRef.current = nextAcct;
-        paperOrdersRef.current = [];
-        setPaperAccount(nextAcct);
-        setPaperOrders([]);
+        const nextAcct = usePaperStore.getState().resetPaperAccount(initialBalance);
+        const cap = nextAcct.initialBalance;
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("paper_accounts").upsert({ user_id: profile.id, balance: cap, initial_balance: cap, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
@@ -5488,17 +5471,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       evaluatePaperTick: (sym, lastPrice, high, low) => {
         const clean = sym.trim().toUpperCase();
         if (!Number.isFinite(lastPrice) || lastPrice <= 0) return;
+        const paperState = usePaperStore.getState();
         const hi = high && Number.isFinite(high) ? Math.max(high, lastPrice) : lastPrice;
         const lo = low && Number.isFinite(low) ? Math.min(low, lastPrice) : lastPrice;
         let balanceDelta = 0;
         let mutated = false;
-        let runningUsedMargin = calcOpenMarginUsed(paperOrdersRef.current);
+        let runningUsedMargin = calcOpenMarginUsed(paperState.paperOrders);
         const dbOrderPatches: Array<{ id: string; patch: Record<string, any> }> = [];
-        const nextOrders = paperOrdersRef.current.map((o) => {
+        const nextOrders = paperState.paperOrders.map((o) => {
           if (o.symbol !== clean) return o;
-          const lev = Math.max(1, Math.min(20, Math.round(o.leverage ?? paperLeverageRef.current)));
-          const spreadBps = o.spreadBps ?? paperSpreadBpsRef.current;
-          const slippageBps = o.slippageBps ?? paperSlippageBpsRef.current;
+          const lev = Math.max(1, Math.min(20, Math.round(o.leverage ?? paperState.paperLeverage)));
+          const spreadBps = o.spreadBps ?? paperState.paperSpreadBps;
+          const slippageBps = o.slippageBps ?? paperState.paperSlippageBps;
           if (o.status === "pending") {
             const trigger = o.limitPrice ?? o.entryPrice;
             const fillHit =
@@ -5511,14 +5495,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   ? applyPaperSpreadSlippage(trigger, o.side, true, spreadBps, slippageBps)
                   : trigger;
               const reqMargin = calcPaperMarginRequired(fillPrice, o.qty, lev);
-              const freeMargin = Math.max(0, paperAccountRef.current.balance + balanceDelta - runningUsedMargin);
+              const freeMargin = Math.max(0, paperState.paperAccount.balance + balanceDelta - runningUsedMargin);
               if (reqMargin > freeMargin + 1e-6) {
                 mutated = true;
                 dbOrderPatches.push({ id: o.id, patch: { status: "cancelled", close_reason: "insufficient_margin" } });
                 return { ...o, status: "cancelled" as const, closeReason: "insufficient_margin" as const };
               }
               runningUsedMargin += reqMargin;
-              const openFee = fillPrice * o.qty * (paperCommissionPctRef.current / 100);
+              const openFee = fillPrice * o.qty * (paperState.paperCommissionPct / 100);
               if (openFee > 0) balanceDelta -= openFee;
               const liqPrice = calcPaperLiquidationPrice(fillPrice, o.side, lev);
               mutated = true;
@@ -5571,7 +5555,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                 ? baseExit
                 : applyPaperSpreadSlippage(baseExit, o.side, false, spreadBps, slippageBps);
               const rawPnl = (o.side === "buy" ? exitP - o.entryPrice : o.entryPrice - exitP) * o.qty;
-              const exitFee = exitP * o.qty * (paperCommissionPctRef.current / 100);
+              const exitFee = exitP * o.qty * (paperState.paperCommissionPct / 100);
               const pnl = rawPnl - exitFee;
               const totalComm = Number(((o.commissionPaid ?? 0) + exitFee).toFixed(4));
               const slRef = o.initialSl ?? o.sl;
@@ -5616,13 +5600,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         });
 
         if (!mutated) return;
-        paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
 
         if (balanceDelta !== 0) {
-          const nextBal = Math.max(0, paperAccountRef.current.balance + balanceDelta);
-          const nextAcct = { ...paperAccountRef.current, balance: nextBal };
-          paperAccountRef.current = nextAcct;
+          const curAcct = usePaperStore.getState().paperAccount;
+          const nextBal = Math.max(0, curAcct.balance + balanceDelta);
+          const nextAcct = { ...curAcct, balance: nextBal };
           setPaperAccount(nextAcct);
           syncPaperAccountToSupabase(getSupabaseClient(), profile?.id, nextAcct);
         }
@@ -5824,6 +5807,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setPaperCommissionPct,
       setPaperSpreadBps,
       setPaperSlippageBps,
+      setPaperAccount,
+      setPaperOrders,
+      setPaperTerminalOpenState,
+      setPaperTerminalTab,
+      setQuickTradeVisibleState,
       prefillAlertPrice,
       setPrefillAlertPrice,
       prefillDrawingId,

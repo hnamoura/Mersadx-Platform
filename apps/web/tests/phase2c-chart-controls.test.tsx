@@ -124,6 +124,7 @@ import { ChartSettingsGear, ChartNav } from "@/components/chart/nav";
 import { KLineChartAdapter, buildChartStyles } from "@/components/chart/KLineChartAdapter";
 import { TopBar, Watchlist, Footer } from "@/components/layout/shell";
 import { OrderBookTape } from "@/components/chart/OrderBookTape";
+import { usePaperStore } from "@/lib/stores/paper-store";
 import { OnboardingChecklist } from "@/components/chart/OnboardingChecklist";
 import {
   clampContextMenuPosition,
@@ -148,6 +149,7 @@ function Wrapper({ children }: { children: React.ReactNode }) {
 describe("Phase 2C — Chart Controls, Grouped Chrome & Daily QoL", () => {
   beforeEach(() => {
     localStorage.clear();
+    usePaperStore.getState().resetPaper();
     vi.clearAllMocks();
   });
 
