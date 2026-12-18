@@ -139,6 +139,7 @@ export interface Drawing {
   textVAlign?: "top" | "middle" | "bottom";
   riskPct?: number;
   accountSize?: number;
+  updatedAt?: number;
 }
 
 export type DrawingDefaultStyle = Partial<
@@ -548,6 +549,7 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
     const baseDrawing: Drawing = {
       ...drawing,
       symbol: drawing.symbol ?? defaultSymbol,
+      updatedAt: drawing.updatedAt ?? Date.now(),
     };
     const styledDrawing: Drawing = defStyle
       ? {
@@ -597,6 +599,7 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
       id: cloneId,
       points: clonedPoints,
       locked: false,
+      updatedAt: Date.now(),
     };
     set({
       undoStack: [...state.undoStack, state.drawings],
@@ -611,7 +614,7 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
     let updatedDrawing: Drawing | null = null;
     const nextDrawings = state.drawings.map((d) => {
       if (d.id !== id) return d;
-      updatedDrawing = { ...d, ...partial };
+      updatedDrawing = { ...d, ...partial, updatedAt: partial.updatedAt ?? Date.now() };
       return updatedDrawing;
     });
     const pushUndo = shouldPushUndoForUpdate(partial);
@@ -639,7 +642,7 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
     let updatedDrawing: Drawing | null = null;
     const nextDrawings = state.drawings.map((d) => {
       if (d.id !== id) return d;
-      updatedDrawing = { ...d, visible: !d.visible };
+      updatedDrawing = { ...d, visible: !d.visible, updatedAt: Date.now() };
       return updatedDrawing;
     });
     set({ drawings: nextDrawings });

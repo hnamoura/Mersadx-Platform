@@ -93,7 +93,6 @@ import {
 } from "@/lib/paper-trading";
 import { LocaleContext } from "@/lib/locale";
 import type { EvalResult } from "@/lib/scripting/mersadscript/evaluator";
-import { isDrawingVisibleForTimeframe } from "@/lib/quant-indicators";
 import {
   getDefaultLayersForSchool,
   type AIAnalysisPayload,
@@ -837,7 +836,130 @@ function serializeDrawingStyles(d: Drawing): Record<string, any> {
     textVAlign: d.textVAlign,
     riskPct: d.riskPct,
     accountSize: d.accountSize,
+    updatedAt: d.updatedAt,
   };
+}
+
+const VALID_DRAWING_TIMEFRAMES = new Set<string>([
+  "1s",
+  "5s",
+  "10s",
+  "15s",
+  "30s",
+  "1m",
+  "3m",
+  "5m",
+  "15m",
+  "30m",
+  "1h",
+  "2h",
+  "4h",
+  "6h",
+  "8h",
+  "12h",
+  "1d",
+  "3d",
+  "1w",
+  "1M",
+  "1Y",
+]);
+
+function readLocalDrawingsForScope(sym: string, tf: string): Drawing[] {
+  if (typeof window === "undefined") return [];
+  const scopedKey = `mersadx:drawings:${sym}:${tf}`;
+  const sharedKey = `mersadx:drawings:${sym}:all`;
+  const rawScoped =
+    localStorage.getItem(scopedKey) ??
+    (sym === DEFAULT_SYMBOL && tf === DEFAULT_TIMEFRAME
+      ? localStorage.getItem("mersadx:drawings")
+      : null);
+  const rawShared = localStorage.getItem(sharedKey);
+  const listScoped: Drawing[] = rawScoped ? JSON.parse(rawScoped) : [];
+  const listShared: Drawing[] = rawShared ? JSON.parse(rawShared) : [];
+  const byId = new Map<string, Drawing>();
+  for (const d of [...listShared, ...listScoped]) {
+    if (d?.id) byId.set(d.id, d);
+  }
+  return Array.from(byId.values());
+}
+
+function getPendingDrawingsKey(userId: string): string {
+  return `mersadx:drawings:pending:${userId}`;
+}
+
+function readPendingDrawingIds(userId: string): Set<string> {
+  if (typeof window === "undefined") return new Set();
+  try {
+    const raw = localStorage.getItem(getPendingDrawingsKey(userId));
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === "string")) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function persistPendingDrawingIds(userId: string, ids: Set<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    const key = getPendingDrawingsKey(userId);
+    if (ids.size > 0) {
+      localStorage.setItem(key, JSON.stringify(Array.from(ids)));
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function resolveDrawingScopeForLoad(
+  d: Drawing,
+  targetTimeframe: string
+): boolean {
+  if (d.visibilityTf === "current") {
+    return !d.timeframe || d.timeframe === targetTimeframe;
+  }
+  // Keep "all" | "above" | "below" | undefined in state so TF switches never drop them from storage;
+  // KLineChartAdapter filters rendered overlays with isDrawingVisibleForTimeframe.
+  return true;
+}
+
+function mergeCloudAndLocalDrawings(
+  cloudDrawings: Drawing[],
+  localDrawings: Drawing[],
+  pendingIds: Set<string>,
+  targetTimeframe: string
+): { merged: Drawing[]; toRetry: Drawing[] } {
+  const byId = new Map<string, Drawing>();
+  const retryMap = new Map<string, Drawing>();
+
+  for (const cd of cloudDrawings) {
+    if (cd?.id) byId.set(cd.id, cd);
+  }
+
+  for (const ld of localDrawings) {
+    if (!ld?.id) continue;
+    const cloud = byId.get(ld.id);
+    if (!cloud) {
+      if (pendingIds.has(ld.id)) {
+        byId.set(ld.id, ld);
+        retryMap.set(ld.id, ld);
+      }
+      continue;
+    }
+    const localUpdated = ld.updatedAt ?? 0;
+    const cloudUpdated = cloud.updatedAt ?? 0;
+    if (pendingIds.has(ld.id) || localUpdated > cloudUpdated) {
+      byId.set(ld.id, ld);
+      retryMap.set(ld.id, ld);
+    }
+  }
+
+  const merged = Array.from(byId.values()).filter((d) =>
+    resolveDrawingScopeForLoad(d, targetTimeframe)
+  );
+  return { merged, toRetry: Array.from(retryMap.values()) };
 }
 
 function hydrateDrawingRow(d: any): Drawing {
@@ -866,9 +988,9 @@ function hydrateDrawingRow(d: any): Drawing {
     timeframe: typeof d.timeframe === "string" ? d.timeframe : undefined,
     visibilityTf:
       s.visibilityTf === "current" ||
-      s.visibilityTf === "all" ||
-      s.visibilityTf === "above" ||
-      s.visibilityTf === "below"
+        s.visibilityTf === "all" ||
+        s.visibilityTf === "above" ||
+        s.visibilityTf === "below"
         ? s.visibilityTf
         : undefined,
     textAlign: s.textAlign === "start" || s.textAlign === "center" || s.textAlign === "end" ? s.textAlign : undefined,
@@ -894,15 +1016,23 @@ function hydrateDrawingRow(d: any): Drawing {
         : undefined,
     riskPct: typeof s.riskPct === "number" ? s.riskPct : undefined,
     accountSize: typeof s.accountSize === "number" ? s.accountSize : undefined,
+    updatedAt:
+      typeof s.updatedAt === "number" && Number.isFinite(s.updatedAt)
+        ? s.updatedAt
+        : typeof d?.updated_at === "string" && Number.isFinite(Date.parse(d.updated_at))
+          ? Date.parse(d.updated_at)
+          : typeof d?.created_at === "string" && Number.isFinite(Date.parse(d.created_at))
+            ? Date.parse(d.created_at)
+            : undefined,
   };
 }
 
 function hydrateCustomScript(scr: any): CustomChartScript {
   const kind =
     scr?.scriptKind === "indicator" ||
-    scr?.scriptKind === "strategy" ||
-    scr?.scriptKind === "expert" ||
-    scr?.scriptKind === "tool"
+      scr?.scriptKind === "strategy" ||
+      scr?.scriptKind === "expert" ||
+      scr?.scriptKind === "tool"
       ? scr.scriptKind
       : undefined;
   return {
@@ -971,7 +1101,7 @@ function syncPaperAccountToSupabase(
         );
       }
     })
-    .catch(() => {});
+    .catch(() => { });
 }
 
 function insertPaperOrderToSupabase(
@@ -1012,7 +1142,7 @@ function insertPaperOrderToSupabase(
         return supabase.from("paper_orders").insert(baseRow);
       }
     })
-    .catch(() => {});
+    .catch(() => { });
 }
 
 function conditionToDb(
@@ -1483,6 +1613,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const setSelectedIndicatorInstanceId = useIndicatorStore((s) => s.setSelectedIndicatorInstanceId);
 
   const chartActionsRef = React.useRef<ChartControllerActions | null>(null);
+  const initialScopeKeyRef = React.useRef(`${DEFAULT_SYMBOL}:${DEFAULT_TIMEFRAME}`);
+  const loadedScopeKeyRef = React.useRef<string | null>(null);
+  const [loadedDrawingScope, setLoadedDrawingScope] = React.useState<string | null>(null);
+  const pendingDrawingSyncIdsRef = React.useRef<Set<string>>(new Set());
+  const firstGuestLoadSkippedRef = React.useRef(false);
 
   // Hydrate local settings from localStorage (client only)
   React.useEffect(() => {
@@ -1500,15 +1635,42 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       // ignore
     }
     try {
-      const rawScoped = localStorage.getItem("mersadx:drawings:BTCUSDT:1h") ?? localStorage.getItem("mersadx:drawings");
-      const rawShared = localStorage.getItem("mersadx:drawings:BTCUSDT:all");
-      const listScoped: Drawing[] = rawScoped ? JSON.parse(rawScoped) : [];
-      const listShared: Drawing[] = rawShared ? JSON.parse(rawShared) : [];
-      const byId = new Map<string, Drawing>();
-      for (const d of [...listShared, ...listScoped]) {
-        if (d?.id) byId.set(d.id, d);
+      const sp = new URLSearchParams(window.location.search);
+      const qSym = sp.get("symbol")?.trim();
+      const qInt = sp.get("interval")?.trim();
+      let sessionSym: string | undefined;
+      let sessionTf: string | undefined;
+      try {
+        const rawSession = localStorage.getItem("mersadx:session");
+        if (rawSession) {
+          const s = JSON.parse(rawSession);
+          if (typeof s?.symbol === "string" && s.symbol.trim()) sessionSym = s.symbol.trim();
+          if (typeof s?.timeframe === "string" && VALID_DRAWING_TIMEFRAMES.has(s.timeframe)) {
+            sessionTf = s.timeframe;
+          }
+        }
+      } catch {
+        // ignore corrupt session storage
       }
-      if (byId.size > 0) setDrawings(Array.from(byId.values()));
+      const activeSym = qSym || sessionSym || useMarketStore.getState().symbol || DEFAULT_SYMBOL;
+      const activeTf = (
+        (qInt && VALID_DRAWING_TIMEFRAMES.has(qInt) ? qInt : undefined) ||
+        sessionTf ||
+        useMarketStore.getState().timeframe ||
+        DEFAULT_TIMEFRAME
+      ) as Timeframe;
+      if (qSym && qSym !== useMarketStore.getState().symbol) {
+        setSymbolState(qSym);
+      }
+      if (qInt && VALID_DRAWING_TIMEFRAMES.has(qInt) && qInt !== useMarketStore.getState().timeframe) {
+        setTimeframeState(qInt as Timeframe);
+      }
+      const initialScope = `${activeSym}:${activeTf}`;
+      initialScopeKeyRef.current = initialScope;
+      loadedScopeKeyRef.current = initialScope;
+      setLoadedDrawingScope(initialScope);
+      const initialDrawings = readLocalDrawingsForScope(activeSym, activeTf);
+      if (initialDrawings.length > 0) setDrawings(initialDrawings);
     } catch {
       // ignore
     }
@@ -1911,35 +2073,82 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setRedoStack([]);
   }, [symbol, timeframe, setRedoStack, setSelectedDrawingId, setUndoStack]);
 
-  const initialScopeKeyRef = React.useRef(`${DEFAULT_SYMBOL}:${DEFAULT_TIMEFRAME}`);
-  const firstGuestLoadSkippedRef = React.useRef(false);
+  const reportDrawingSyncError = React.useCallback((op: string, error: unknown) => {
+    if (!error) return;
+    console.warn(`[MersadX] Drawing ${op} failed:`, error);
+    setSyncStatus("error");
+  }, []);
+
+  const upsertCloudDrawings = React.useCallback(
+    async (
+      rows: Drawing[],
+      fallbackSymbol: string,
+      fallbackTimeframe: string,
+      userId: string
+    ) => {
+      const supabase = getSupabaseClient();
+      if (!supabase || rows.length === 0) return;
+      const pending = pendingDrawingSyncIdsRef.current;
+      const filePending = readPendingDrawingIds(userId);
+      for (const id of filePending) pending.add(id);
+      for (const d of rows) {
+        if (d?.id) pending.add(d.id);
+      }
+      persistPendingDrawingIds(userId, pending);
+      try {
+        const { error } = await supabase.from("drawings").upsert(
+          rows.map((d) => ({
+            id: d.id,
+            user_id: userId,
+            symbol: d.symbol ?? fallbackSymbol,
+            timeframe: d.timeframe ?? fallbackTimeframe,
+            overlay_type: d.tool,
+            points_json: d.points,
+            styles_json: serializeDrawingStyles(d),
+          }))
+        );
+        if (error) {
+          reportDrawingSyncError("upsert", error);
+          return;
+        }
+        for (const d of rows) {
+          if (d?.id) pending.delete(d.id);
+        }
+        persistPendingDrawingIds(userId, pending);
+        setSyncStatus("saved");
+      } catch (err) {
+        reportDrawingSyncError("upsert", err);
+      }
+    },
+    [reportDrawingSyncError]
+  );
+
   React.useEffect(() => {
     if (typeof window === "undefined" || !localHydrated || profile) return;
     const scopeKey = `${symbol}:${timeframe}`;
     if (!firstGuestLoadSkippedRef.current && scopeKey === initialScopeKeyRef.current) {
       firstGuestLoadSkippedRef.current = true;
+      loadedScopeKeyRef.current = scopeKey;
+      setLoadedDrawingScope(scopeKey);
       return;
     }
     firstGuestLoadSkippedRef.current = true;
     try {
-      const scopedKey = `mersadx:drawings:${symbol}:${timeframe}`;
-      const sharedKey = `mersadx:drawings:${symbol}:all`;
-      const rawScoped = localStorage.getItem(scopedKey);
-      const rawShared = localStorage.getItem(sharedKey);
-      const listScoped: Drawing[] = rawScoped ? JSON.parse(rawScoped) : [];
-      const listShared: Drawing[] = rawShared ? JSON.parse(rawShared) : [];
-      const byId = new Map<string, Drawing>();
-      for (const d of [...listShared, ...listScoped]) {
-        if (d?.id) byId.set(d.id, d);
-      }
-      setDrawings(Array.from(byId.values()));
+      const loaded = readLocalDrawingsForScope(symbol, timeframe);
+      setDrawings(loaded);
     } catch {
       setDrawings([]);
     }
+    loadedScopeKeyRef.current = scopeKey;
+    setLoadedDrawingScope(scopeKey);
   }, [symbol, timeframe, profile, localHydrated, setDrawings]);
 
   React.useEffect(() => {
     if (typeof window === "undefined" || !localHydrated) return;
+    const scopeKey = `${symbol}:${timeframe}`;
+    // Never write stale drawings from a previous scope into the new localStorage key
+    // before the new scope has finished loading.
+    if (loadedDrawingScope !== scopeKey || loadedScopeKeyRef.current !== scopeKey) return;
     try {
       const scopedKey = `mersadx:drawings:${symbol}:${timeframe}`;
       const sharedKey = `mersadx:drawings:${symbol}:all`;
@@ -1961,7 +2170,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     } catch {
       // ignore
     }
-  }, [drawings, symbol, timeframe, localHydrated]);
+  }, [drawings, symbol, timeframe, localHydrated, loadedDrawingScope]);
 
   React.useEffect(() => {
     if (typeof window === "undefined" || !localHydrated) return;
@@ -2574,9 +2783,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
                   : undefined,
               deliveryStatus:
                 l.delivery_status === "delivered" ||
-                l.delivery_status === "pending" ||
-                l.delivery_status === "failed" ||
-                l.delivery_status === "skipped"
+                  l.delivery_status === "pending" ||
+                  l.delivery_status === "failed" ||
+                  l.delivery_status === "skipped"
                   ? l.delivery_status
                   : undefined,
               deliveryError: typeof l.delivery_error === "string" ? l.delivery_error : null,
@@ -2669,14 +2878,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             rulesJson:
               row.rules_json && typeof row.rules_json === "object" && Array.isArray(row.rules_json.rules)
                 ? {
-                    mode: row.rules_json.mode === "any" ? "any" : "all",
-                    rules: row.rules_json.rules.slice(0, 4).map((r: any) => ({
-                      condition:
-                        r.condition ??
-                        conditionFromDb(String(r.condition_type || "price_above"), undefined),
-                      value: Number(r.value ?? r.target_value ?? 0),
-                    })),
-                  }
+                  mode: row.rules_json.mode === "any" ? "any" : "all",
+                  rules: row.rules_json.rules.slice(0, 4).map((r: any) => ({
+                    condition:
+                      r.condition ??
+                      conditionFromDb(String(r.condition_type || "price_above"), undefined),
+                    value: Number(r.value ?? r.target_value ?? 0),
+                  })),
+                }
                 : undefined,
             watchlistWide: Boolean(row.watchlist_wide),
             expiresAt:
@@ -2767,28 +2976,77 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setFavoritesBarOpen,
   ]);
 
-  // Load cloud drawings when user + symbol + timeframe changes
+  // Load cloud drawings when user + symbol + timeframe changes, merging unsynced local drawings
   React.useEffect(() => {
     const supabase = getSupabaseClient();
     if (!supabase || !profile) return;
+    const scopeKey = `${symbol}:${timeframe}`;
     let active = true;
     (async () => {
-      const { data, error } = await supabase
-        .from("drawings")
-        .select("*")
-        .eq("user_id", profile.id)
-        .eq("symbol", symbol)
-        .order("created_at", { ascending: true });
-      if (!active || error || !data) return;
-      const filtered = data
-        .map((d: any) => hydrateDrawingRow(d))
-        .filter((d) => isDrawingVisibleForTimeframe(d.visibilityTf, d.timeframe, timeframe));
-      setDrawings(filtered);
+      try {
+        const { data, error } = await supabase
+          .from("drawings")
+          .select("*")
+          .eq("user_id", profile.id)
+          .eq("symbol", symbol)
+          .order("created_at", { ascending: true });
+        if (!active) return;
+
+        const pendingIds = readPendingDrawingIds(profile.id);
+        for (const id of pendingDrawingSyncIdsRef.current) pendingIds.add(id);
+
+        let localCandidates: Drawing[] = [];
+        try {
+          localCandidates = readLocalDrawingsForScope(symbol, timeframe);
+        } catch {
+          localCandidates = [];
+        }
+        const inMemPending = useDrawingStore
+          .getState()
+          .drawings.filter(
+            (d) => (d.symbol ?? symbol) === symbol && pendingIds.has(d.id)
+          );
+        const localById = new Map<string, Drawing>();
+        for (const d of [...localCandidates, ...inMemPending]) {
+          if (d?.id) localById.set(d.id, d);
+        }
+
+        if (error || !data) {
+          reportDrawingSyncError("load", error ?? new Error("Missing cloud drawings payload"));
+          setDrawings(
+            Array.from(localById.values()).filter((d) =>
+              resolveDrawingScopeForLoad(d, timeframe)
+            )
+          );
+          loadedScopeKeyRef.current = scopeKey;
+          setLoadedDrawingScope(scopeKey);
+          return;
+        }
+
+        const cloudDrawings = data.map((d: any) => hydrateDrawingRow(d));
+        const { merged, toRetry } = mergeCloudAndLocalDrawings(
+          cloudDrawings,
+          Array.from(localById.values()),
+          pendingIds,
+          timeframe
+        );
+        setDrawings(merged);
+        loadedScopeKeyRef.current = scopeKey;
+        setLoadedDrawingScope(scopeKey);
+        if (toRetry.length > 0) {
+          void upsertCloudDrawings(toRetry, symbol, timeframe, profile.id);
+        }
+      } catch (err) {
+        if (!active) return;
+        reportDrawingSyncError("load", err);
+        loadedScopeKeyRef.current = scopeKey;
+        setLoadedDrawingScope(scopeKey);
+      }
     })();
     return () => {
       active = false;
     };
-  }, [profile, symbol, timeframe, setDrawings]);
+  }, [profile, symbol, timeframe, setDrawings, reportDrawingSyncError, upsertCloudDrawings]);
 
   const forceCloudSync = React.useCallback(async () => {
     const supabase = getSupabaseClient();
@@ -3339,8 +3597,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           (sameDefCount > 0
             ? dupPalette[sameDefCount % dupPalette.length]
             : (typeof mergedParams.color === "string" ? mergedParams.color : undefined) ??
-              (def.params.find((p) => p.type === "color")?.default as string | undefined) ??
-              (def.category === "trend" ? "#7c3aed" : undefined));
+            (def.params.find((p) => p.type === "color")?.default as string | undefined) ??
+            (def.category === "trend" ? "#7c3aed" : undefined));
         const instanceId = `${defId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         addIndicatorInstanceAction({
           id: instanceId,
@@ -3434,13 +3692,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const updatedRows = groupSelectedDrawingsAction(name);
         const supabase = getSupabaseClient();
         if (supabase && profile && updatedRows.length > 0) {
-          for (const d of updatedRows) {
-            void supabase
-              .from("drawings")
-              .update({ styles_json: serializeDrawingStyles(d) })
-              .eq("id", d.id)
-              .eq("user_id", profile.id);
-          }
+          void (async () => {
+            for (const d of updatedRows) {
+              const { error } = await supabase
+                .from("drawings")
+                .update({ styles_json: serializeDrawingStyles(d) })
+                .eq("id", d.id)
+                .eq("user_id", profile.id);
+              if (error) reportDrawingSyncError("group update", error);
+            }
+          })();
         }
       },
       toggleDrawingGroupVisibility: toggleDrawingGroupVisibilityAction,
@@ -3451,9 +3712,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const toDelete = deleteDrawingGroupAction(groupId);
         const supabase = getSupabaseClient();
         if (supabase && profile && toDelete.length > 0) {
-          for (const did of toDelete) {
-            void supabase.from("drawings").delete().eq("id", did).eq("user_id", profile.id);
-          }
+          void (async () => {
+            for (const did of toDelete) {
+              const { error } = await supabase.from("drawings").delete().eq("id", did).eq("user_id", profile.id);
+              if (error) reportDrawingSyncError("group delete", error);
+            }
+          })();
         }
       },
       reorderDrawing: reorderDrawingAction,
@@ -3484,34 +3748,32 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       drawingPropertiesModalOpen,
       setDrawingPropertiesModalOpen,
       addDrawing: (drawing) => {
-        const styledDrawing = addDrawingAction(drawing, symbol);
-        const supabase = getSupabaseClient();
-        if (supabase && profile) {
-          void supabase.from("drawings").upsert({
-            id: styledDrawing.id,
-            user_id: profile.id,
-            symbol: styledDrawing.symbol ?? symbol,
-            timeframe,
-            overlay_type: styledDrawing.tool,
-            points_json: styledDrawing.points,
-            styles_json: serializeDrawingStyles(styledDrawing),
-          });
+        const styledDrawing = addDrawingAction(
+          {
+            ...drawing,
+            timeframe: drawing.timeframe ?? timeframe,
+          },
+          symbol
+        );
+        if (profile) {
+          void upsertCloudDrawings(
+            [styledDrawing],
+            styledDrawing.symbol ?? symbol,
+            styledDrawing.timeframe ?? timeframe,
+            profile.id
+          );
         }
       },
       cloneDrawing: (id) => {
         const cloned = cloneDrawingAction(id);
         if (!cloned) return null;
-        const supabase = getSupabaseClient();
-        if (supabase && profile) {
-          void supabase.from("drawings").upsert({
-            id: cloned.id,
-            user_id: profile.id,
-            symbol,
-            timeframe,
-            overlay_type: cloned.tool,
-            points_json: cloned.points,
-            styles_json: serializeDrawingStyles(cloned),
-          });
+        if (profile) {
+          void upsertCloudDrawings(
+            [cloned],
+            cloned.symbol ?? symbol,
+            cloned.timeframe ?? timeframe,
+            profile.id
+          );
         }
         return cloned.id;
       },
@@ -3551,11 +3813,27 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             updatePayload.styles_json = serializeDrawingStyles(updated);
           }
           if (Object.keys(updatePayload).length > 0) {
-            void supabase
-              .from("drawings")
-              .update(updatePayload)
-              .eq("id", id)
-              .eq("user_id", profile.id);
+            const pending = pendingDrawingSyncIdsRef.current;
+            pending.add(id);
+            persistPendingDrawingIds(profile.id, pending);
+            void (async () => {
+              try {
+                const { error } = await supabase
+                  .from("drawings")
+                  .update(updatePayload)
+                  .eq("id", id)
+                  .eq("user_id", profile.id);
+                if (error) {
+                  reportDrawingSyncError("update", error);
+                  return;
+                }
+                pending.delete(id);
+                persistPendingDrawingIds(profile.id, pending);
+                setSyncStatus("saved");
+              } catch (err) {
+                reportDrawingSyncError("update", err);
+              }
+            })();
           }
         }
       },
@@ -3563,18 +3841,35 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         removeDrawingAction(id);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
-          void supabase.from("drawings").delete().eq("id", id).eq("user_id", profile.id);
+          const pending = pendingDrawingSyncIdsRef.current;
+          pending.delete(id);
+          persistPendingDrawingIds(profile.id, pending);
+          void (async () => {
+            try {
+              const { error } = await supabase.from("drawings").delete().eq("id", id).eq("user_id", profile.id);
+              if (error) reportDrawingSyncError("delete", error);
+            } catch (err) {
+              reportDrawingSyncError("delete", err);
+            }
+          })();
         }
       },
       toggleDrawing: (id) => {
         const updated = toggleDrawingAction(id);
         const supabase = getSupabaseClient();
         if (supabase && profile && updated) {
-          void supabase
-            .from("drawings")
-            .update({ styles_json: serializeDrawingStyles(updated) })
-            .eq("id", id)
-            .eq("user_id", profile.id);
+          void (async () => {
+            try {
+              const { error } = await supabase
+                .from("drawings")
+                .update({ styles_json: serializeDrawingStyles(updated) })
+                .eq("id", id)
+                .eq("user_id", profile.id);
+              if (error) reportDrawingSyncError("toggle", error);
+            } catch (err) {
+              reportDrawingSyncError("toggle", err);
+            }
+          })();
         }
       },
       clearDrawings: () => {
@@ -3582,12 +3877,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         chartActionsRef.current?.clearOverlays();
         const supabase = getSupabaseClient();
         if (supabase && profile) {
-          void supabase
-            .from("drawings")
-            .delete()
-            .eq("user_id", profile.id)
-            .eq("symbol", symbol)
-            .in("timeframe", [timeframe, "all"]);
+          void (async () => {
+            try {
+              const { error } = await supabase
+                .from("drawings")
+                .delete()
+                .eq("user_id", profile.id)
+                .eq("symbol", symbol)
+                .in("timeframe", [timeframe, "all"]);
+              if (error) reportDrawingSyncError("clear", error);
+            } catch (err) {
+              reportDrawingSyncError("clear", err);
+            }
+          })();
         }
       },
       undo: () => {
@@ -3599,20 +3901,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           const prevIds = new Set(previous.map((d) => d.id));
           const toDelete = current.filter((d) => !prevIds.has(d.id)).map((d) => d.id);
           if (toDelete.length > 0) {
-            void supabase.from("drawings").delete().eq("user_id", profile.id).in("id", toDelete);
+            void (async () => {
+              try {
+                const { error } = await supabase.from("drawings").delete().eq("user_id", profile.id).in("id", toDelete);
+                if (error) reportDrawingSyncError("undo delete", error);
+              } catch (err) {
+                reportDrawingSyncError("undo delete", err);
+              }
+            })();
           }
           if (previous.length > 0) {
-            void supabase.from("drawings").upsert(
-              previous.map((d) => ({
-                id: d.id,
-                user_id: profile.id,
-                symbol,
-                timeframe,
-                overlay_type: d.tool,
-                points_json: d.points,
-                styles_json: serializeDrawingStyles(d),
-              }))
-            );
+            void upsertCloudDrawings(previous, symbol, timeframe, profile.id);
           }
         }
       },
@@ -3625,20 +3924,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           const nextIds = new Set(next.map((d) => d.id));
           const toDelete = current.filter((d) => !nextIds.has(d.id)).map((d) => d.id);
           if (toDelete.length > 0) {
-            void supabase.from("drawings").delete().eq("user_id", profile.id).in("id", toDelete);
+            void (async () => {
+              try {
+                const { error } = await supabase.from("drawings").delete().eq("user_id", profile.id).in("id", toDelete);
+                if (error) reportDrawingSyncError("redo delete", error);
+              } catch (err) {
+                reportDrawingSyncError("redo delete", err);
+              }
+            })();
           }
           if (next.length > 0) {
-            void supabase.from("drawings").upsert(
-              next.map((d) => ({
-                id: d.id,
-                user_id: profile.id,
-                symbol,
-                timeframe,
-                overlay_type: d.tool,
-                points_json: d.points,
-                styles_json: serializeDrawingStyles(d),
-              }))
-            );
+            void upsertCloudDrawings(next, symbol, timeframe, profile.id);
           }
         }
       },
@@ -3963,14 +4259,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           const mapped = conditionToDb(alert.condition, Boolean(alert.repeat));
           const serializedRules = alert.rulesJson?.rules?.length
             ? {
-                mode: alert.rulesJson.mode,
-                rules: alert.rulesJson.rules.slice(0, 4).map((r) => ({
-                  condition: r.condition,
-                  condition_type: conditionToDb(r.condition, false).condition_type,
-                  target_value: r.value,
-                  value: r.value,
-                })),
-              }
+              mode: alert.rulesJson.mode,
+              rules: alert.rulesJson.rules.slice(0, 4).map((r) => ({
+                condition: r.condition,
+                condition_type: conditionToDb(r.condition, false).condition_type,
+                target_value: r.value,
+                value: r.value,
+              })),
+            }
             : null;
           void supabase.from("alerts").insert({
             id,
@@ -4074,14 +4370,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (partial.rulesJson !== undefined) {
             patch.rules_json = partial.rulesJson?.rules?.length
               ? {
-                  mode: partial.rulesJson.mode,
-                  rules: partial.rulesJson.rules.slice(0, 4).map((r) => ({
-                    condition: r.condition,
-                    condition_type: conditionToDb(r.condition, false).condition_type,
-                    target_value: r.value,
-                    value: r.value,
-                  })),
-                }
+                mode: partial.rulesJson.mode,
+                rules: partial.rulesJson.rules.slice(0, 4).map((r) => ({
+                  condition: r.condition,
+                  condition_type: conditionToDb(r.condition, false).condition_type,
+                  target_value: r.value,
+                  value: r.value,
+                })),
+              }
               : null;
           }
           const resolvedCustom =
@@ -5240,6 +5536,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       ungroupDrawingGroupAction,
       updateDrawingAction,
       updateDrawingTemplateAction,
+      reportDrawingSyncError,
+      upsertCloudDrawings,
     ]
   );
 

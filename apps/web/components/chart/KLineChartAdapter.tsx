@@ -3920,11 +3920,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       mode: magnetMode === "strong" ? "strong_magnet" : magnetMode === "weak" ? "weak_magnet" : "normal",
       extendData: draftExt,
       onDrawing: (event: any) => {
-        const rawPts = (event?.overlay?.points ?? []).map((p: any) => ({
-          timestamp: Number(p.timestamp),
-          value: Number(p.value),
-          dataIndex: p.dataIndex,
-        }));
+        const rawPts = (event?.overlay?.points ?? [])
+          .map((p: any) => ({
+            timestamp: Number.isFinite(Number(p.timestamp)) ? Number(p.timestamp) : 0,
+            value: Number(p.value),
+            dataIndex: p.dataIndex,
+          }))
+          .filter((p: any) => Number.isFinite(p.value));
         const snapped = applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: true });
         if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current || angleLockRef.current)) {
           chart.overrideOverlay({ id: draftId, points: snapped });
@@ -3933,14 +3935,17 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       onDrawEnd: (event: any) => {
         activeDrawIdRef.current = null;
         setMagnetSnapDot(null);
-        const rawPts = (event?.overlay?.points ?? []).map((p: any) => ({
-          timestamp: Number(p.timestamp),
-          value: Number(p.value),
-          dataIndex: p.dataIndex,
-        }));
+        const rawPts = (event?.overlay?.points ?? [])
+          .map((p: any) => ({
+            timestamp: Number.isFinite(Number(p.timestamp)) ? Number(p.timestamp) : 0,
+            value: Number(p.value),
+            dataIndex: p.dataIndex,
+          }))
+          .filter((p: any) => Number.isFinite(p.value));
         const pts = applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: false });
         chart.removeOverlay({ id: draftId });
-        if (pts.length > 0) {
+        const minPts = selectedTool === "brush" ? 2 : 1;
+        if (pts.length >= minPts) {
           const newId =
             typeof crypto !== "undefined" && crypto.randomUUID
               ? crypto.randomUUID()
@@ -5224,6 +5229,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   addDrawing({
                     id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `draw-${Date.now()}`,
                     tool: "horizontal-line",
+                    symbol,
                     points: [{ timestamp: lastTs, value: hoverAxis.price }],
                     color: "#7c3aed",
                     visible: true,
@@ -6488,6 +6494,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   addDrawing({
                     id,
                     tool: "horizontal-line",
+                    symbol,
                     points: [{ timestamp: lastTs, value: contextMenu.price! }],
                     color: "#7c3aed",
                     visible: true,
