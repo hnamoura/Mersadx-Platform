@@ -901,6 +901,62 @@ function hydrateDrawingRow(d: any): Drawing {
   };
 }
 
+function hydrateCustomScript(scr: any): CustomChartScript {
+  const kind =
+    scr?.scriptKind === "indicator" ||
+    scr?.scriptKind === "strategy" ||
+    scr?.scriptKind === "expert" ||
+    scr?.scriptKind === "tool"
+      ? scr.scriptKind
+      : undefined;
+  return {
+    id: String(scr?.id || `scr-${Date.now()}`),
+    title: String(scr?.title || "Script"),
+    overlay: scr?.overlay !== false,
+    visible: scr?.visible !== false,
+    source: typeof scr?.source === "string" ? scr.source : undefined,
+    language: scr?.language === "js_wasm" ? "js_wasm" : "mersadscript",
+    scriptId: typeof scr?.scriptId === "string" ? scr.scriptId : undefined,
+    scriptKind: kind,
+    isPrivateRuntime: typeof scr?.isPrivateRuntime === "boolean" ? scr.isPrivateRuntime : undefined,
+    deepBacktest: typeof scr?.deepBacktest === "boolean" ? scr.deepBacktest : undefined,
+    barMagnifier: typeof scr?.barMagnifier === "boolean" ? scr.barMagnifier : undefined,
+    autoForwardPaper: typeof scr?.autoForwardPaper === "boolean" ? scr.autoForwardPaper : undefined,
+    inputs: scr?.inputs ?? {},
+    inputDefs: Array.isArray(scr?.inputDefs) ? scr.inputDefs : [],
+    timestamps: [],
+    result: { series: [], markers: [], alerts: [] },
+  };
+}
+
+function computePaperRMultiple(
+  order: Pick<PaperOrder, "entryPrice" | "sl" | "initialSl" | "trailingDistance" | "side">,
+  exitPrice: number
+): number | undefined {
+  const slRef = order.initialSl ?? order.sl;
+  const slDist = slRef ? Math.abs(order.entryPrice - slRef) : (order.trailingDistance ?? 0);
+  if (!(slDist > 0)) return undefined;
+  const rMult = (order.side === "buy" ? exitPrice - order.entryPrice : order.entryPrice - exitPrice) / slDist;
+  return Number(rMult.toFixed(2));
+}
+
+function syncPaperAccountToSupabase(
+  supabase: ReturnType<typeof getSupabaseClient>,
+  userId: string | undefined,
+  account: PaperAccount
+) {
+  if (!supabase || !userId) return;
+  void supabase.from("paper_accounts").upsert(
+    {
+      user_id: userId,
+      balance: account.balance,
+      initial_balance: account.initialBalance,
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: "user_id" }
+  );
+}
+
 function conditionToDb(
   c: AlertCondition,
   repeat = false
@@ -1501,20 +1557,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       if (rawScripts) {
         const parsed = JSON.parse(rawScripts);
         if (Array.isArray(parsed)) {
-          setCustomScripts(
-            parsed.map((scr: any) => ({
-              id: String(scr.id || `scr-${Date.now()}`),
-              title: String(scr.title || "Script"),
-              overlay: scr.overlay !== false,
-              visible: scr.visible !== false,
-              source: typeof scr.source === "string" ? scr.source : undefined,
-              language: scr.language === "js_wasm" ? "js_wasm" : "mersadscript",
-              inputs: scr.inputs ?? {},
-              inputDefs: Array.isArray(scr.inputDefs) ? scr.inputDefs : [],
-              timestamps: [],
-              result: { series: [], markers: [], alerts: [] },
-            }))
-          );
+          setCustomScripts(parsed.map(hydrateCustomScript));
         }
       }
     } catch {
@@ -2026,8 +2069,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     setPortfolioEntries([]);
     paperOrdersRef.current = [];
     setPaperOrders([]);
-    setPaperAccount({ balance: 100000, initialBalance: 100000 });
-    paperAccountRef.current = { balance: 100000, initialBalance: 100000 };
+    setPaperAccount({ balance: 10000, initialBalance: 10000 });
+    paperAccountRef.current = { balance: 10000, initialBalance: 10000 };
     setDrawings([]);
     setSymbolNotesState({});
     setActiveIndicators([]);
@@ -2207,24 +2250,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               // ignore storage quota errors
             }
           }
-          if (Array.isArray(prefs.custom_scripts_json) && prefs.custom_scripts_json.length > 0) {
-            setCustomScripts(
-              prefs.custom_scripts_json.map((scr: any) => ({
-                id: String(scr.id || `scr-${Date.now()}`),
-                title: String(scr.title || "Script"),
-                overlay: scr.overlay !== false,
-                visible: scr.visible !== false,
-                source: typeof scr.source === "string" ? scr.source : undefined,
-                language: scr.language === "js_wasm" ? "js_wasm" : "mersadscript",
-                scriptId: typeof scr.scriptId === "string" ? scr.scriptId : undefined,
-                isPrivateRuntime: Boolean(scr.isPrivateRuntime),
-                scriptKind: scr.scriptKind,
-                inputs: scr.inputs ?? {},
-                inputDefs: Array.isArray(scr.inputDefs) ? scr.inputDefs : [],
-                timestamps: [],
-                result: { series: [], markers: [], alerts: [] },
-              }))
-            );
+          if (Array.isArray(prefs.custom_scripts_json)) {
+            setCustomScripts(prefs.custom_scripts_json.map(hydrateCustomScript));
           }
         }
         const [{ data: notesRows }, { data: lotsRes, error: lotsErr }, { data: logRows }] = await Promise.all([
@@ -4375,13 +4402,14 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const nextOrders = [nextOrder, ...paperOrdersRef.current];
         paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
+        const supabase = getSupabaseClient();
         if (openFee > 0) {
           const nextBal = Math.max(0, paperAccountRef.current.balance - openFee);
           const nextAcct = { ...paperAccountRef.current, balance: nextBal };
           paperAccountRef.current = nextAcct;
           setPaperAccount(nextAcct);
+          syncPaperAccountToSupabase(supabase, profile?.id, nextAcct);
         }
-        const supabase = getSupabaseClient();
         if (supabase && profile) {
           void supabase.from("paper_orders").insert({
             id,
@@ -4445,11 +4473,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const exitFee = exitPrice * target.qty * (paperCommissionPctRef.current / 100);
         const totalComm = Number(((target.commissionPaid ?? 0) + exitFee).toFixed(4));
         const pnl = rawPnl - exitFee;
-        const slRef = target.initialSl ?? target.sl;
-        const slDist = slRef ? Math.abs(target.entryPrice - slRef) : (target.trailingDistance ?? 0);
-        const rMult = slDist > 0 ? (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) / slDist : undefined;
         const closedAt = Date.now();
-        const rRounded = rMult !== undefined ? Number(rMult.toFixed(2)) : undefined;
+        const rRounded = computePaperRMultiple(target, exitPrice);
 
         const nextOrders = paperOrdersRef.current.map((o) =>
           o.id === id && o.status === "open"
@@ -4477,17 +4502,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             })
             .eq("id", id)
             .eq("user_id", profile.id);
-          void supabase
-            .from("paper_accounts")
-            .upsert(
-              {
-                user_id: profile.id,
-                balance: nextBal,
-                initial_balance: nextAcct.initialBalance,
-                updated_at: new Date().toISOString(),
-              },
-              { onConflict: "user_id" }
-            );
+          syncPaperAccountToSupabase(supabase, profile.id, nextAcct);
         }
       },
       reversePaperOrder: (id, exitPrice) => {
@@ -4496,8 +4511,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (!target) return;
         const rawPnl = (target.side === "buy" ? exitPrice - target.entryPrice : target.entryPrice - exitPrice) * target.qty;
         const exitFee = exitPrice * target.qty * (paperCommissionPctRef.current / 100);
+        const totalComm = Number(((target.commissionPaid ?? 0) + exitFee).toFixed(4));
         const pnl = rawPnl - exitFee;
         const closedAt = Date.now();
+        const rRounded = computePaperRMultiple(target, exitPrice);
         const nextSide: PaperOrderSide = target.side === "buy" ? "sell" : "buy";
         const revId = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `po-rev-${closedAt}`;
         const reversedOrder: PaperOrder = {
@@ -4521,7 +4538,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           reversedOrder,
           ...paperOrdersRef.current.map((o) =>
             o.id === id && o.status === "open"
-              ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, closedAt }
+              ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt }
               : o
           ),
         ];
@@ -4532,6 +4549,38 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const nextAcct = { ...paperAccountRef.current, balance: nextBal };
         paperAccountRef.current = nextAcct;
         setPaperAccount(nextAcct);
+
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void supabase
+            .from("paper_orders")
+            .update({
+              status: "closed",
+              exit_price: exitPrice,
+              realized_pnl: pnl,
+              r_multiple: rRounded ?? null,
+              closed_at: new Date(closedAt).toISOString(),
+            })
+            .eq("id", id)
+            .eq("user_id", profile.id);
+          void supabase.from("paper_orders").insert({
+            id: revId,
+            user_id: profile.id,
+            symbol: reversedOrder.symbol,
+            side: reversedOrder.side,
+            order_type: "market",
+            qty: reversedOrder.qty,
+            entry_price: exitPrice,
+            limit_price: null,
+            sl: reversedOrder.sl ?? null,
+            tp: reversedOrder.tp ?? null,
+            trailing_stop: false,
+            trailing_distance: null,
+            note: reversedOrder.note ?? null,
+            status: "open",
+          });
+          syncPaperAccountToSupabase(supabase, profile.id, nextAcct);
+        }
       },
       closeAllPaperOrders: (pricesBySymbol) => {
         const openList = paperOrdersRef.current.filter((o) => o.status === "open");
@@ -4544,12 +4593,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           const exitPrice = pricesBySymbol[o.symbol] || o.entryPrice;
           const rawPnl = (o.side === "buy" ? exitPrice - o.entryPrice : o.entryPrice - exitPrice) * o.qty;
           const exitFee = exitPrice * o.qty * (paperCommissionPctRef.current / 100);
+          const totalComm = Number(((o.commissionPaid ?? 0) + exitFee).toFixed(4));
           const pnl = rawPnl - exitFee;
           balDelta += pnl;
-          const slRef = o.initialSl ?? o.sl;
-          const slDist = slRef ? Math.abs(o.entryPrice - slRef) : (o.trailingDistance ?? 0);
-          const rMult = slDist > 0 ? (o.side === "buy" ? exitPrice - o.entryPrice : o.entryPrice - exitPrice) / slDist : undefined;
-          const rRounded = rMult !== undefined ? Number(rMult.toFixed(2)) : undefined;
+          const rRounded = computePaperRMultiple(o, exitPrice);
           if (supabase && profile) {
             void supabase
               .from("paper_orders")
@@ -4563,7 +4610,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               .eq("id", o.id)
               .eq("user_id", profile.id);
           }
-          return { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, rMultiple: rRounded, closedAt };
+          return { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt };
         });
         paperOrdersRef.current = nextOrders;
         setPaperOrders(nextOrders);
@@ -4571,6 +4618,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const nextAcct = { ...paperAccountRef.current, balance: nextBal };
         paperAccountRef.current = nextAcct;
         setPaperAccount(nextAcct);
+        syncPaperAccountToSupabase(supabase, profile?.id, nextAcct);
       },
       partialClosePaperOrder: (id, fraction, exitPrice) => {
         if (!Number.isFinite(exitPrice) || exitPrice <= 0 || fraction <= 0 || fraction >= 1) return;

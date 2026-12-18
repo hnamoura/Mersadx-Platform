@@ -117,7 +117,7 @@ export const IndicatorsModal: React.FC = () => {
   const runLiveIndicatorBacktest = async (ind: IndicatorDef) => {
     setLiveBtRunning(true);
     try {
-      const bars = await loadCandlesForScript(symbol, timeframe, 300);
+      const bars = await loadCandlesForScript(symbol, timeframe, 500);
       if (bars.length < 35) return;
       const instParams = activeInstance(ind.id)?.params ?? {};
       const firstParam = Number(instParams[ind.params[0]?.key ?? "period"] ?? ind.params[0]?.default ?? 14);
@@ -398,7 +398,7 @@ export const IndicatorsModal: React.FC = () => {
   const runAndAttachScript = async (script: Script) => {
     setRunningScriptId(script.id);
     try {
-      const candles = await fetchUnifiedKlineChartPoints(symbol, timeframe, 300);
+      const candles = await fetchUnifiedKlineChartPoints(symbol, timeframe, 500);
 
       const lang = script.language === "js_wasm" ? "js_wasm" : "mersadscript";
       const inputDefs = parseScriptInputDefs(lang, script.source_code);
@@ -421,7 +421,7 @@ export const IndicatorsModal: React.FC = () => {
         }
         const ownerOtherMap =
           script.owner_id === profile?.id && script.source_code
-            ? await loadOtherCandlesForScript(script.source_code, timeframe)
+            ? await loadOtherCandlesForScript(script.source_code, timeframe, candles.length, undefined, inputs)
             : {};
         const serializedOther: Record<string, Array<{ timestamp: number; open: number; high: number; low: number; close: number; volume: number }>> = {};
         for (const [kSym, bars] of Object.entries(ownerOtherMap)) {
@@ -474,7 +474,13 @@ export const IndicatorsModal: React.FC = () => {
           timestamps: candles.map((c) => c.time),
         });
       } else {
-        const otherCandles = await loadOtherCandlesForScript(script.source_code, timeframe);
+        const otherCandles = await loadOtherCandlesForScript(
+          script.source_code,
+          timeframe,
+          candles.length,
+          undefined,
+          inputs
+        );
         const res = await scriptEngine.run(lang, script.source_code, {
           candles,
           inputs,
@@ -1275,8 +1281,14 @@ export const IndicatorsModal: React.FC = () => {
                   <button
                     onClick={async () => {
                       try {
-                        const candles = await fetchUnifiedKlineChartPoints(symbol, timeframe, 300);
-                        const otherCandles = await loadOtherCandlesForScript(selectedCustomScript.source!, timeframe);
+                        const candles = await fetchUnifiedKlineChartPoints(symbol, timeframe, 500);
+                        const otherCandles = await loadOtherCandlesForScript(
+                          selectedCustomScript.source!,
+                          timeframe,
+                          candles.length,
+                          undefined,
+                          selectedCustomScript.inputs
+                        );
                         const res = await scriptEngine.run(
                           selectedCustomScript.language!,
                           selectedCustomScript.source!,
@@ -1496,7 +1508,7 @@ export const IndicatorsModal: React.FC = () => {
                       >
                         {liveBtRunning
                           ? tx("جارٍ الاختبار الخلفي…", "Backtesting…")
-                          : tx("اختبار خلفي فوري على الشارت", "Quick Live Backtest (300 bars)")}
+                          : tx("اختبار خلفي فوري على الشارت", "Quick Live Backtest (500 bars)")}
                       </button>
                       {liveBtResult && liveBtResult.indId === selectedIndicator.id && (
                         <div className="p-2 rounded border border-accent/40 bg-surface-2 text-xs font-mono grid grid-cols-2 gap-1">

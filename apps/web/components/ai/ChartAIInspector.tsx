@@ -261,7 +261,7 @@ export function ChartAIInspector({
   };
 
   const handlePaperTrade = (setup: AITradeSetup) => {
-    const riskUsd = Math.max(50, (paperAccount?.balance ?? 100000) * 0.01);
+    const riskUsd = Math.max(50, (paperAccount?.balance ?? 10000) * 0.01);
     const slDist = Math.max(1e-6, Math.abs(setup.entry - setup.stopLoss));
     const qty = Number(Math.max(0.001, riskUsd / slDist).toFixed(4));
     const invNote = aiAnalysis?.invalidationPrice ? ` | Inv ${fmt(aiAnalysis.invalidationPrice)}` : "";

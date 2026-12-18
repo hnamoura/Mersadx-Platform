@@ -2,6 +2,7 @@
 
 import { fetchUnifiedKlineChartPoints } from "@/lib/market-data";
 import type { Candle } from "@/lib/scripting/mersadscript/evaluator";
+import { parse } from "@/lib/scripting/mersadscript/parser";
 import { normalizeOtherScriptSymbol } from "@/lib/scripting/other-aliases";
 
 const OTHER_CACHE_TTL_MS = 15_000;
@@ -39,21 +40,73 @@ async function fetchCachedOtherCandles(
   return p;
 }
 
+function extractOtherSymbolRefs(
+  source: string,
+  inputs?: Record<string, number | string | boolean>
+): string[] {
+  const refs = new Set<string>();
+  for (const m of source.matchAll(/(?:other|رمز_آخر|ctx\.other)\(\s*["']([^"']+)["']/g)) {
+    const sym = m[1].trim();
+    if (sym) refs.add(sym);
+  }
+
+  let parsedDefaults: Map<string, string> | null = null;
+  const getParsedDefaults = () => {
+    if (parsedDefaults) return parsedDefaults;
+    parsedDefaults = new Map<string, string>();
+    try {
+      const def = parse(source);
+      for (const inp of def.inputs) {
+        if (typeof inp.default === "string" && inp.default.trim()) {
+          parsedDefaults.set(inp.key, inp.default.trim());
+        }
+      }
+    } catch {
+      // ignore parse errors for JS scripts or incomplete code
+    }
+    return parsedDefaults;
+  };
+
+  for (const m of source.matchAll(
+    /(?:other|رمز_آخر|ctx\.other)\(\s*(?:ctx\.inputs\.)?([a-zA-Z_\u0600-\u06FF][a-zA-Z0-9_\u0600-\u06FF]*)(?:\s*(?:\?\?|\|\|)\s*["']([^"']+)["'])?/g
+  )) {
+    const ident = m[1];
+    const overrideVal = inputs?.[ident];
+    if (typeof overrideVal === "string" && overrideVal.trim()) {
+      refs.add(overrideVal.trim());
+      continue;
+    }
+    if (m[2]?.trim()) {
+      refs.add(m[2].trim());
+      continue;
+    }
+    const inputDefVal = getParsedDefaults().get(ident);
+    if (inputDefVal) {
+      refs.add(inputDefVal);
+      continue;
+    }
+    const escaped = ident.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const assignMatch = new RegExp(
+      `(?:let|متغير|const|var|input(?:\\s+\\w+)?|مدخل(?:\\s+\\w+)?)\\s+${escaped}\\s*=\\s*["']([^"']+)["']`
+    ).exec(source);
+    if (assignMatch?.[1]?.trim()) {
+      refs.add(assignMatch[1].trim());
+    }
+  }
+
+  return Array.from(refs).slice(0, 6);
+}
+
 /** Load candles for any `other("...")`, `رمز_آخر("...")`, or `ctx.other("...")` calls in script source. */
 export async function loadOtherCandlesForScript(
   source: string,
   timeframe: string,
   limit = 500,
-  barBucket?: number
+  barBucket?: number,
+  inputs?: Record<string, number | string | boolean>
 ): Promise<Record<string, Candle[]>> {
   const safeLimit = Math.max(50, Math.min(20_000, Math.round(limit || 500)));
-  const rawRefs = Array.from(
-    new Set(
-      Array.from(source.matchAll(/(?:other|رمز_آخر|ctx\.other)\(\s*["']([^"']+)["']/g))
-        .map((m) => m[1].trim())
-        .filter(Boolean)
-    )
-  ).slice(0, 6);
+  const rawRefs = extractOtherSymbolRefs(source, inputs);
 
   const out: Record<string, Candle[]> = {};
   await Promise.all(

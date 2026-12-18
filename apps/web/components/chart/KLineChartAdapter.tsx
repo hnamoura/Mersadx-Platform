@@ -38,6 +38,15 @@ import { useToast } from "@/lib/toast";
 
 const PRIMARY_CHART_ID = "mersadx-chart";
 
+function fnv1aHash(str: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
 type KLineChartAdapterProps = {
   symbol: string;
   interval: string;
@@ -776,6 +785,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   replayVisibleCountRef.current = replayVisibleCount;
   const stayInDrawingModeRef = React.useRef(stayInDrawingMode);
   stayInDrawingModeRef.current = stayInDrawingMode;
+  const customScriptsRef = React.useRef(customScripts);
+  customScriptsRef.current = customScripts;
+  const lastWsScriptEvalRef = React.useRef<number>(0);
   const delayed = isDelayedSymbol(symbol);
 
   React.useEffect(() => {
@@ -1168,6 +1180,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   setLiveLastPrice(latest.close);
                   if (isPrimary) {
                     evaluatePaperTick(symbol, latest.close, latest.high, latest.low);
+                    if (customScriptsRef.current.length > 0) {
+                      lastWsScriptEvalRef.current = Date.now();
+                      setScriptEvalTick((n) => n + 1);
+                    }
                   }
                   const ct = chartTypeRef.current;
                   const tickBar =
@@ -1224,6 +1240,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 ? Date.UTC(new Date(rawBar.openTime).getUTCFullYear(), 0, 1)
                 : rawBar.openTime;
               const last = existing[existing.length - 1];
+              const barOpened = !last || last.openTime !== bucketTime;
               let mergedBar: Kline = { ...rawBar, openTime: bucketTime };
               if (last && last.openTime === bucketTime) {
                 if (stepMs || interval === "1Y") {
@@ -1243,6 +1260,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 setLiveLastPrice(mergedBar.close);
                 if (isPrimary) {
                   evaluatePaperTick(symbol, mergedBar.close, mergedBar.high, mergedBar.low);
+                  if (customScriptsRef.current.length > 0) {
+                    const nowMs = Date.now();
+                    if (barOpened || nowMs - lastWsScriptEvalRef.current >= 2000) {
+                      lastWsScriptEvalRef.current = nowMs;
+                      setScriptEvalTick((n) => n + 1);
+                    }
+                  }
                 }
               }
               const ct = chartTypeRef.current;
@@ -1948,7 +1972,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       const candleSlice = scr.deepBacktest ? candleSliceDeep : candleSliceStd;
       const timestamps = scr.deepBacktest ? timestampsDeep : timestampsStd;
       if (scr.isPrivateRuntime && scr.scriptId) {
-        const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${replaySig}:${scr.deepBacktest ? "deep" : "std"}:private:${scr.scriptId}:${JSON.stringify(scr.inputs ?? {})}`;
+        const lastBarTime = candleSlice[candleSlice.length - 1]?.time ?? 0;
+        const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${lastBarTime}:${replaySig}:${scr.deepBacktest ? "deep" : "std"}:private:${scr.scriptId}:${JSON.stringify(scr.inputs ?? {})}`;
         if (renderedEvalSigRef.current.get(scr.id) === evalSig) continue;
         renderedEvalSigRef.current.set(scr.id, evalSig);
         void (async () => {
@@ -1963,7 +1988,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               }
               return;
             }
-            const otherMap = scr.source ? await loadOtherCandlesForScript(scr.source, interval) : {};
+            const otherMap = scr.source
+              ? await loadOtherCandlesForScript(scr.source, interval, candleSlice.length, undefined, scr.inputs)
+              : {};
             const serializedOther: Record<string, Array<{ timestamp: number; open: number; high: number; low: number; close: number; volume: number }>> = {};
             for (const [kSym, bars] of Object.entries(otherMap)) {
               serializedOther[kSym] = bars.map((b) => ({
@@ -2018,13 +2045,19 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         continue;
       }
       if (!scr.source || !scr.language) continue;
-      const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${replaySig}:${scr.barMagnifier ? "bm" : "nobm"}:${scr.deepBacktest ? "deep" : "std"}:${scr.language}:${scr.source.length}:${JSON.stringify(scr.inputs ?? {})}`;
+      const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${scriptEvalTick}:${replaySig}:${scr.barMagnifier ? "bm" : "nobm"}:${scr.deepBacktest ? "deep" : "std"}:${scr.language}:${fnv1aHash(scr.source)}:${JSON.stringify(scr.inputs ?? {})}`;
       if (renderedEvalSigRef.current.get(scr.id) === evalSig) continue;
       renderedEvalSigRef.current.set(scr.id, evalSig);
 
       void (async () => {
         try {
-          const otherCandles = await loadOtherCandlesForScript(scr.source!, interval);
+          const otherCandles = await loadOtherCandlesForScript(
+            scr.source!,
+            interval,
+            candleSlice.length,
+            undefined,
+            scr.inputs
+          );
           let subCandles: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }> | undefined;
           if (scr.barMagnifier && scr.language === "mersadscript") {
             const ltfMap: Record<string, string> = { "15m": "1m", "30m": "1m", "1h": "5m", "4h": "15m", "1d": "1h" };
@@ -2124,24 +2157,17 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     const renderTheme: "dark" | "light" = theme === "light" ? "light" : "dark";
     for (const s of visibleScripts) {
       const isOverlayScript = Boolean(s.overlay || s.scriptKind === "tool");
-      const seriesSig = JSON.stringify([
-        renderTheme,
-        s.result.paintBars?.length ?? 0,
-        s.result.levels?.map((lv) => [lv.value, lv.name, lv.color, lv.dashed]) ?? [],
-        s.result.drawings?.length ?? 0,
-        (s.result.drawings ?? []).slice(-12).map((d) => [d.type, d.x1, d.y1, d.x2, d.y2, d.color, d.text]),
-        s.result.series.map((x) => [
-          x.name,
-          x.color,
-          x.style,
-          x.drawStyle,
-          x.width,
-          x.values.length,
-          x.values[x.values.length - 1],
-          x.values[Math.max(0, x.values.length - 2)],
-          x.colors?.[x.colors.length - 1],
-        ]),
-      ]);
+      const seriesSig = fnv1aHash(
+        JSON.stringify([
+          renderTheme,
+          s.timestamps?.length ?? 0,
+          s.timestamps?.[s.timestamps.length - 1] ?? 0,
+          s.result.paintBars ?? [],
+          s.result.levels ?? [],
+          s.result.drawings ?? [],
+          s.result.series ?? [],
+        ])
+      );
       const existing = renderedScriptMapRef.current.get(s.id);
       if (existing && (existing.overlay !== isOverlayScript || existing.seriesSig !== seriesSig)) {
         chart.removeIndicator({ id: existing.kcId });
@@ -2262,7 +2288,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           }
         }
         for (const a of (s.result.alerts ?? []).slice(0, 2)) {
-          const alertKey = `${s.id}:${symbol}:${a.message}`;
+          const barTs = a.time ?? s.timestamps?.[s.timestamps.length - 1] ?? 0;
+          const alertKey = `${s.id}:${symbol}:${barTs}:${a.message}`;
           if (!notifiedScriptAlertsRef.current.has(alertKey)) {
             notifiedScriptAlertsRef.current.add(alertKey);
             addToast({

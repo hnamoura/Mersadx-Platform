@@ -55,6 +55,13 @@ export function resolveScriptInputValues(
   const out: Record<string, number | string | boolean> = {};
   for (const d of defs) {
     out[d.key] = overrides[d.key] ?? d.default;
+    if (d.kind === "point") {
+      const priceKey = `${d.key}_price`;
+      const priceVal = overrides[priceKey] ?? d.pointPrice;
+      if (priceVal !== undefined) {
+        out[priceKey] = priceVal;
+      }
+    }
   }
   return out;
 }

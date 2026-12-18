@@ -4,7 +4,7 @@ import * as path from "path";
 import { Lexer } from "@/lib/scripting/mersadscript/lexer";
 import { parse } from "@/lib/scripting/mersadscript/parser";
 import { evaluate, type Candle } from "@/lib/scripting/mersadscript/evaluator";
-import { parseScriptInputDefs } from "@/lib/scripting/inputs";
+import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 
 const candles: Candle[] = [
   { time: 1, open: 100, high: 105, low: 99, close: 104, volume: 1000 },
@@ -136,8 +136,10 @@ describe("MersadScript Evaluator - TA Math", () => {
     const def = parse(source);
     const result = evaluate(def, candles);
     const emaSeries = result.series[0];
-    expect(emaSeries.values[0]).toBe(104);
-    expect(emaSeries.values[1]).not.toBeNull();
+    expect(emaSeries.values[0]).toBeNull();
+    expect(emaSeries.values[1]).toBeNull();
+    expect(emaSeries.values[2]).toBeCloseTo(106.3333, 2);
+    expect(emaSeries.values[3]).toBeCloseTo(108.6667, 2);
   });
 
   it("computes RSI correctly", () => {
@@ -212,6 +214,17 @@ end
       ["fast", 9],
       ["slow", 21],
     ]);
+
+    const pointDefs = parseScriptInputDefs(
+      "mersadscript",
+      'tool "Anchors" overlay\ninput a = point "2024-01-01 00:00" 64250.5 "Anchor A"'
+    );
+    expect(pointDefs).toHaveLength(1);
+    const defaultPoint = resolveScriptInputValues(pointDefs);
+    expect(defaultPoint.a).toBe(Date.UTC(2024, 0, 1, 0, 0));
+    expect(defaultPoint.a_price).toBe(64250.5);
+    const resolvedPoint = resolveScriptInputValues(pointDefs, { a: 1700003600000, a_price: 65100.25 });
+    expect(resolvedPoint).toMatchObject({ a: 1700003600000, a_price: 65100.25 });
   });
 });
 
@@ -275,7 +288,9 @@ end
     expect(def.inputs[1]).toMatchObject({ key: "thresh", default: -5, min: -20, max: 20 });
     const result = evaluate(def, candles);
     expect(result.series[0].color).toBe("#3b82f6");
-    expect(result.series[0].values[0]).toBeCloseTo(99, 5);
+    expect(result.series[0].values[0]).toBeNull();
+    expect(result.series[0].values[1]).toBeNull();
+    expect(result.series[0].values[2]).toBeCloseTo(319 / 3 - 5, 5);
     // Markers appear ONLY at bars where close > 105 and volume > 1100 (bars index 2..9 -> time 3..10, 8 bars)
     expect(result.markers.length).toBe(8);
     expect(result.markers[0].time).toBe(3);
@@ -679,9 +694,10 @@ draw callA + callB + stepSum + (m == "EMA" ? 1 : 0) name "Mix" color col
     expect(def.inputs.find((i) => i.key === "m")).toMatchObject({ kind: "options", default: 0, options: ["EMA", "SMA"] });
     const evalRes = evaluate(def, bars, {});
     expect(evalRes.series[0].color).toBe("#6fa8ff");
-    // 10 + 7 + 4 = 21 for step -3; bar 0: callA=100+1=101, callB=100+1=101, stepSum=21, m="EMA"(1) => 224
-    expect(evalRes.series[0].values[0]).toBeCloseTo(224, 4);
-    // callState keeps callA vs callB independent; bar 9 closes=109, localAcc=10 => (108.5? exact>0)
+    // 10 + 7 + 4 = 21 for step -3; bar 0: ema(close, 2) warms up (null); bar 1: ema=(100+101)/2=100.5, localAcc=2 => callA=102.5, callB=102.5, stepSum=21, m="EMA"(1) => 227
+    expect(evalRes.series[0].values[0]).toBeNull();
+    expect(evalRes.series[0].values[1]).toBeCloseTo(227, 4);
+    // callState keeps callA vs callB independent; bar 9 closes=109, localAcc=10 => >240
     expect(evalRes.series[0].values[9]).toBeGreaterThan(240);
 
     // 3. Real Bar Magnifier sequential subCandles: TP-before-SL vs SL-before-TP inside an ambiguous candle

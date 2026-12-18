@@ -254,7 +254,7 @@ CURATED: Dict[str, List[Tuple[str, str, str]]] = {
         ("TMGH.CA", "Talaat Moustafa Group", "طلعت مصطفى"),
         ("EAST.CA", "Eastern Company", "الشرقية للدخان"),
         ("HRHO.CA", "EFG Holding", "إي إف جي القابضة"),
-        ("SWDY.CA", "Suez Cement", "سويس للأسمنت"),
+        ("SWDY.CA", "Elsewedy Electric", "السويدي إليكتريك"),
         ("ABUK.CA", "Abu Qir Fertilizer", "أبو قير للأسمدة"),
         ("MFPC.CA", "Misr Fertilizers (MOPCO)", "موبكو للأسمدة"),
         ("ORWE.CA", "Oriental Weavers", "النساجون الشرقيون"),

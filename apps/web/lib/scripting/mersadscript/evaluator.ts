@@ -841,49 +841,42 @@ export function evaluate(
     const args = expr.args.map((a, idx) => evalExpr(a, locals, `${siteKey}/a${idx}`));
     const st = slot.st;
 
+    const evalWarmupMa = (lenRaw: any, v: any, alphaForLen: (len: number) => number): number | null => {
+      const len = Math.max(1, Math.round(Number(lenRaw ?? 14)));
+      if (!isNum(v)) return st.val ?? null;
+      if (st.bar !== curBar) {
+        st.prevCount = st.count ?? 0;
+        st.prevSum = st.sum ?? 0;
+        st.prevVal = st.val ?? null;
+        st.bar = curBar;
+      }
+      const cCount = (st.prevCount ?? 0) + 1;
+      if (cCount < len) {
+        st.count = cCount;
+        st.sum = (st.prevSum ?? 0) + v;
+        st.val = null;
+      } else if (cCount === len) {
+        st.count = cCount;
+        st.sum = (st.prevSum ?? 0) + v;
+        st.val = st.sum / len;
+      } else {
+        st.count = cCount;
+        const alpha = alphaForLen(len);
+        st.val = v * alpha + (st.prevVal as number) * (1 - alpha);
+      }
+      return st.val;
+    };
+
     switch (fn) {
       case "sma":
       case "avg": {
         const win = windowNums(0, args[1]);
         return win ? win.reduce((s, x) => s + x, 0) / win.length : null;
       }
-      case "ema": {
-        const len = Math.max(1, Math.round(Number(args[1] ?? 14)));
-        const k = 2 / (len + 1);
-        const v = args[0];
-        if (!isNum(v)) return st.val ?? null;
-        if (st.bar !== curBar) {
-          st.base = st.val ?? null;
-          st.bar = curBar;
-        }
-        st.val = st.base === null ? v : v * k + st.base * (1 - k);
-        return st.val;
-      }
-      case "smooth": {
-        const len = Math.max(1, Math.round(Number(args[1] ?? 14)));
-        const v = args[0];
-        if (!isNum(v)) return st.val ?? null;
-        if (st.bar !== curBar) {
-          st.prevCount = st.count ?? 0;
-          st.prevSum = st.sum ?? 0;
-          st.prevVal = st.val ?? null;
-          st.bar = curBar;
-        }
-        const cCount = (st.prevCount ?? 0) + 1;
-        if (cCount < len) {
-          st.count = cCount;
-          st.sum = (st.prevSum ?? 0) + v;
-          st.val = null;
-        } else if (cCount === len) {
-          st.count = cCount;
-          st.sum = (st.prevSum ?? 0) + v;
-          st.val = st.sum / len;
-        } else {
-          st.count = cCount;
-          st.val = v * (1 / len) + (st.prevVal as number) * (1 - 1 / len);
-        }
-        return st.val;
-      }
+      case "ema":
+        return evalWarmupMa(args[1], args[0], (len) => 2 / (len + 1));
+      case "smooth":
+        return evalWarmupMa(args[1], args[0], (len) => 1 / len);
       case "wma": {
         const win = windowNums(0, args[1]);
         return win ? wmaArr(win) : null;

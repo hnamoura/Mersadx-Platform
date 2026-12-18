@@ -144,7 +144,7 @@ export const EGX_ASSETS: AssetEntry[] = [
   { symbol: "TMGH.CA", nameEn: "Talaat Moustafa Group", nameAr: "طلعت مصطفى", aliases: ["tmgh", "talaat moustafa"], domain: "talaatmoustafa.com" },
   { symbol: "EAST.CA", nameEn: "Eastern Company", nameAr: "الشرقية للدخان", aliases: ["east", "eastern tobacco"], domain: "easternegypt.com" },
   { symbol: "HRHO.CA", nameEn: "EFG Holding", nameAr: "إي إف جي القابضة", aliases: ["hrho", "efg", "hermes"], domain: "efgholding.com" },
-  { symbol: "SWDY.CA", nameEn: "Suez Cement", nameAr: "سويس للأسمنت", aliases: ["swdy"], domain: "elsewedyelectric.com" },
+  { symbol: "SWDY.CA", nameEn: "Elsewedy Electric", nameAr: "السويدي إليكتريك", aliases: ["swdy", "elsewedy", "السويدي"], domain: "elsewedyelectric.com" },
   { symbol: "ABUK.CA", nameEn: "Abu Qir Fertilizer", nameAr: "أبو قير للأسمدة", aliases: ["abuk"], domain: "abuqir.com" },
   { symbol: "MFPC.CA", nameEn: "Misr Fertilizers (MOPCO)", nameAr: "موبكو للأسمدة", aliases: ["mfpc", "mopco"], domain: "mopco-eg.com" },
   { symbol: "ORWE.CA", nameEn: "Oriental Weavers", nameAr: "النساجون الشرقيون", aliases: ["orwe"], domain: "orientalweavers.com" },

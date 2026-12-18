@@ -2,7 +2,7 @@
 
 @theme inline {
   --font-sans: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
-  --font-mono: var(--font-mono), ui-monospace, monospace;
+  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
 
   --color-bg: var(--bg);
   --color-surface: var(--surface);

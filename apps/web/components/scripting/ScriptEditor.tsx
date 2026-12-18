@@ -454,7 +454,13 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
         setCandles(runCandles);
       }
 
-      const otherCandles = await loadOtherCandlesForScript(source, timeframe, runCandles.length);
+      const otherCandles = await loadOtherCandlesForScript(
+        source,
+        timeframe,
+        runCandles.length,
+        undefined,
+        resolvedInputs
+      );
       let subBars: typeof runCandles | undefined;
       if (barMagnifier) {
         const ltfMap: Record<string, string> = { "15m": "1m", "30m": "1m", "1h": "5m", "4h": "15m", "1d": "1h" };

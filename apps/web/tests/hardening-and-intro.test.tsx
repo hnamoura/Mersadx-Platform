@@ -152,6 +152,21 @@ describe("Phase 3.9–6 Hardening, Spec & /intro Showcase", () => {
     expect(resA["gold"]?.length).toBe(2);
     expect(resA["CG:PepeCoin"]?.length).toBe(2);
     expect(resB["GT:Solana/PoolAbc"]?.length).toBe(2);
+
+    mockFetchUnifiedKlineChartPoints.mockClear();
+    const inputSymSrc = `
+      indicator "Input Sym" overlay
+      input symbol refSym = "ETHUSDT" "Ref"
+      draw other(refSym, "close") name "Ref"
+    `;
+    const resInputDefault = await loadOtherCandlesForScript(inputSymSrc, "1h", 600, 9002);
+    expect(mockFetchUnifiedKlineChartPoints).toHaveBeenCalledWith("ETHUSDT", "1h", 600);
+    expect(resInputDefault["ETHUSDT"]?.length).toBe(2);
+
+    mockFetchUnifiedKlineChartPoints.mockClear();
+    const resInputOverride = await loadOtherCandlesForScript(inputSymSrc, "1h", 600, 9003, { refSym: "SOLUSDT" });
+    expect(mockFetchUnifiedKlineChartPoints).toHaveBeenCalledWith("SOLUSDT", "1h", 600);
+    expect(resInputOverride["SOLUSDT"]?.length).toBe(2);
   });
 
   it("indexes Supabase scriptId alongside local customScript id in AlertsChecker", async () => {

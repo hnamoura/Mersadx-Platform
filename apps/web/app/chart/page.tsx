@@ -758,11 +758,15 @@ export default function ChartPage() {
     const box = splitContainerRef.current?.getBoundingClientRect();
     if (!box || box.width <= 0) return;
     const startX = e.clientX;
+    const isRtl = splitContainerRef.current
+      ? getComputedStyle(splitContainerRef.current).direction === "rtl"
+      : false;
+    const dirSign = isRtl ? -1 : 1;
     const baseWeights = [...colWeights];
     const pairSum = (baseWeights[colBoundaryIdx] ?? 1) + (baseWeights[colBoundaryIdx + 1] ?? 1);
     const totalW = baseWeights.reduce((a, b) => a + b, 0);
     const onMove = (ev: MouseEvent) => {
-      const dxFrac = ((ev.clientX - startX) / box.width) * totalW;
+      const dxFrac = (((ev.clientX - startX) * dirSign) / box.width) * totalW;
       const wA = Math.max(0.3, Math.min(pairSum - 0.3, (baseWeights[colBoundaryIdx] ?? 1) + dxFrac));
       const wB = pairSum - wA;
       setColWeights((prev) => prev.map((w, idx) => (idx === colBoundaryIdx ? wA : idx === colBoundaryIdx + 1 ? wB : w)));
