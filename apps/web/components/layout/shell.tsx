@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useChartStore, TIMEZONE_OPTIONS, type AlertCondition, type AISchool, type ChartSnapshot, type RightRailTabId, type TimeZoneOption } from "@/lib/store";
+import { useChartStore, TIMEZONE_OPTIONS, type AISchool, type ChartSnapshot, type RightRailTabId, type TimeZoneOption } from "@/lib/store";
 import { getSupabaseClient } from "@/lib/supabase";
 import { findSimilarMoments, type SimilarMomentMatch } from "@/lib/similar-moments";
 import { useLocale } from "@/lib/locale";
@@ -35,6 +35,9 @@ import { BrandLogo } from "@/components/ui/BrandLogo";
 import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
 import { useIsMobileViewport, useIsMobileLandscape } from "@/lib/mobile-chart-ux";
 import { WatchlistRow } from "@/components/layout/WatchlistRow";
+import { NewsRailTab } from "@/components/layout/NewsRailTab";
+import { CalendarRailTab } from "@/components/layout/CalendarRailTab";
+import { AlertsRailTab } from "@/components/layout/AlertsRailTab";
 import { MacroGaugesStrip } from "@/components/markets/MacroGaugesStrip";
 import { useToast } from "@/lib/toast";
 import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
@@ -42,14 +45,10 @@ import { useLiveRoomVoice, type VoiceSignalPayload } from "@/lib/live-voice";
 import { computePortfolioSummary, formatPortfolioCsv, resolvePortfolioQuote } from "@/lib/portfolio-utils";
 import {
   fetchMarketQuotes,
-  fetchMarketNewsPayload,
   fetchMarketFundamentals,
-  fetchMarketCalendar,
   fetchCryptoIndicesQuotes,
   fetchUnifiedQuote,
-  type MarketNewsArticle,
   type MarketFundamentals,
-  type LiveMacroEvent,
 } from "@/lib/market-data";
 import {
   Sun,
@@ -179,19 +178,6 @@ export const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
   "line-break": { ar: "فاصل الخطوط", en: "Line Break" },
   "volume-candles": { ar: "شموع الحجم", en: "Volume Candles" },
   "point-figure": { ar: "النقطة والشكل", en: "Point & Figure" },
-};
-
-const CONDITION_SHORT_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
-  priceAbove: { ar: "السعر >", en: "Price >" },
-  priceBelow: { ar: "السعر <", en: "Price <" },
-  cross: { ar: "اختراق", en: "Cross" },
-  changeAbove: { ar: "التغيير >", en: "Change >" },
-  changeBelow: { ar: "التغيير <", en: "Change <" },
-  channelEnter: { ar: "دخول القناة", en: "Enter Channel" },
-  channelExit: { ar: "خروج القناة", en: "Exit Channel" },
-  drawingTouch: { ar: "ملامسة خط", en: "Drawing Touch" },
-  indicatorCross: { ar: "تقاطع مؤشر", en: "Indicator Cross" },
-  scriptAlert: { ar: "تنبيه سكربت", en: "Script Alert" },
 };
 
 const PLAN_DAILY_QUOTA: Record<string, string> = {
@@ -2018,51 +2004,6 @@ export const ChartImageExport: React.FC = () => {
   );
 };
 
-function formatNewsTimeAgo(
-  raw: string | undefined,
-  tx: (ar: string, en: string) => string
-): string | null {
-  if (!raw) return null;
-  let ts = Date.parse(raw);
-  if (!Number.isFinite(ts)) {
-    const m = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/.exec(raw.trim());
-    if (m) {
-      ts = Date.UTC(
-        Number(m[1]),
-        Number(m[2]) - 1,
-        Number(m[3]),
-        Number(m[4]),
-        Number(m[5]),
-        Number(m[6])
-      );
-    }
-  }
-  if (!Number.isFinite(ts)) return null;
-  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
-  if (diffMin < 1) return tx("الآن", "just now");
-  if (diffMin < 60) return tx(`منذ ${diffMin} د`, `${diffMin}m ago`);
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return tx(`منذ ${diffHr} س`, `${diffHr}h ago`);
-  const diffDay = Math.floor(diffHr / 24);
-  return tx(`منذ ${diffDay} ي`, `${diffDay}d ago`);
-}
-
-function formatMacroCountdown(
-  targetMs: number,
-  nowMs: number,
-  tx: (ar: string, en: string) => string
-): string | null {
-  const diff = targetMs - nowMs;
-  if (!Number.isFinite(diff) || diff <= 0) return null;
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return tx(`بعد ${mins} د`, `in ${mins}m`);
-  const hrs = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  if (hrs < 48) return tx(`بعد ${hrs} س ${remMins} د`, `in ${hrs}h ${remMins}m`);
-  const days = Math.floor(hrs / 24);
-  return tx(`بعد ${days} يوم`, `in ${days}d`);
-}
-
 interface WatchlistProps {
   mobileOpen?: boolean;
   onCloseMobile?: () => void;
@@ -2144,13 +2085,8 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const [railMoreOpen, setRailMoreOpen] = React.useState(false);
   const railMoreRef = React.useRef<HTMLDivElement>(null);
   const [drawerOpen, setDrawerOpen] = React.useState(true);
-  const [alertsFilter, setAlertsFilter] = React.useState<"all" | "active" | "triggered" | "paused">("all");
   const [editingGroupId, setEditingGroupId] = React.useState<string | null>(null);
   const [editingGroupName, setEditingGroupName] = React.useState("");
-  const [newsRefreshTick, setNewsRefreshTick] = React.useState(0);
-  const [calendarImpactFilter, setCalendarImpactFilter] = React.useState<"all" | "high" | "medium" | "low">("all");
-  const [calendarCurrencyFilter, setCalendarCurrencyFilter] = React.useState<"all" | "USD" | "EUR" | "GBP" | "JPY" | "AUD">("all");
-  const [calendarNowMs, setCalendarNowMs] = React.useState<number>(() => Date.now());
   const [screenerFilter, setScreenerFilter] = React.useState<"all" | "gainers" | "losers">("all");
   const [screenerQuery, setScreenerQuery] = React.useState("");
   const [qaOutput, setQaOutput] = React.useState<string>("");
@@ -2168,16 +2104,6 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   const symbolNote = symbolNotes[activeSymbol] ?? "";
   const handleNoteChange = (val: string) => setSymbolNote(activeSymbol, val);
   const importInputRef = React.useRef<HTMLInputElement>(null);
-  const [newsArticles, setNewsArticles] = React.useState<MarketNewsArticle[]>([]);
-  const [newsLoading, setNewsLoading] = React.useState(false);
-  const [newsLang, setNewsLang] = React.useState<"en" | "ar">(() => (locale === "ar" ? "ar" : "en"));
-  const [newsLangTouched, setNewsLangTouched] = React.useState(false);
-  React.useEffect(() => {
-    if (!newsLangTouched) {
-      setNewsLang(locale === "ar" ? "ar" : "en");
-    }
-  }, [locale, newsLangTouched]);
-  const [newsTransNote, setNewsTransNote] = React.useState<string | null>(null);
   const [pfSymbol, setPfSymbol] = React.useState("");
   const [pfQty, setPfQty] = React.useState("");
   const [pfBuy, setPfBuy] = React.useState("");
@@ -2188,8 +2114,6 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     Array<{ symbol: string; lastPrice: number; priceChangePercent: number; quoteVolume: number; delayed?: boolean }>
   >([]);
   const [symbolFundamentals, setSymbolFundamentals] = React.useState<MarketFundamentals | null>(null);
-  const [liveCalendarEvents, setLiveCalendarEvents] = React.useState<LiveMacroEvent[]>([]);
-  const [calendarLoaded, setCalendarLoaded] = React.useState(false);
   const [groupInputName, setGroupInputName] = React.useState("");
   const [watchlistMenuOpen, setWatchlistMenuOpen] = React.useState(false);
   const [wlQuery, setWlQuery] = React.useState("");
@@ -2265,66 +2189,12 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   }, [activeSymbol]);
 
   React.useEffect(() => {
-    if (tab !== "calendar" || calendarLoaded) return;
-    let active = true;
-    void fetchMarketCalendar()
-      .then((evs) => {
-        if (active) setLiveCalendarEvents(evs);
-      })
-      .finally(() => {
-        if (active) setCalendarLoaded(true);
-      });
-    return () => {
-      active = false;
-    };
-  }, [tab, calendarLoaded]);
-
-  React.useEffect(() => {
     if (tab !== "data") return;
     const pull = () => setSnapshot(chartActionsRef.current?.getSnapshot?.() ?? null);
     pull();
     const id = setInterval(pull, 2000);
     return () => clearInterval(id);
   }, [tab, activeSymbol, chartActionsRef]);
-
-  React.useEffect(() => {
-    if (tab !== "calendar") return;
-    setCalendarNowMs(Date.now());
-    const timer = setInterval(() => setCalendarNowMs(Date.now()), 30000);
-    return () => clearInterval(timer);
-  }, [tab]);
-
-  React.useEffect(() => {
-    if (tab !== "news") return;
-    let active = true;
-    setNewsLoading(true);
-    setNewsTransNote(null);
-    const cleanTopic = activeSymbol || "BTCUSDT";
-    void fetchMarketNewsPayload(cleanTopic, newsLang)
-      .then((res) => {
-        if (!active) return;
-        setNewsArticles(res.articles);
-        if (newsLang === "ar") {
-          const hasUntranslated = res.articles.some(
-            (a) => !a.titleAr && !/[\u0600-\u06FF]/.test(a.title || "")
-          );
-          if (res.translationUnavailable) {
-            setNewsTransNote(res.translationUnavailable);
-          } else if (res.articles.length > 0 && !res.translated && hasUntranslated) {
-            setNewsTransNote("unavailable");
-          }
-        }
-      })
-      .catch(() => {
-        if (active) setNewsArticles([]);
-      })
-      .finally(() => {
-        if (active) setNewsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [tab, activeSymbol, newsRefreshTick, newsLang]);
 
   React.useEffect(() => {
     if (isDelayedSymbol(activeSymbol) || !activeSymbol) {
@@ -3141,150 +3011,15 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
       )}
 
       {tab === "alerts" && (
-        <div className="flex-1 flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between mb-2 px-1">
-            <span className="text-xs font-semibold text-muted">{tx("التنبيهات", "Alerts")}</span>
-            <div className="flex items-center gap-1">
-              {alerts.some((a) => a.triggered) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    for (const a of alerts) {
-                      if (a.triggered) removeAlert(a.id);
-                    }
-                  }}
-                  className="px-2 py-1 rounded border border-border bg-surface-2 text-xs text-muted hover:text-down"
-                  title={tx("مسح المفعّلة", "Clear triggered")}
-                >
-                  {tx("مسح", "Clear")}
-                </button>
-              )}
-              <button
-                onClick={() => setAlertsModalOpen(true)}
-                className="w-7 h-7 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center"
-                title={tx("تنبيه جديد", "New Alert")}
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-          {alerts.length > 0 && (
-            <div className="flex items-center gap-1 mb-2 px-1">
-              {(
-                [
-                  { id: "all", ar: "الكل", en: "All" },
-                  { id: "active", ar: "نشط", en: "Active" },
-                  { id: "triggered", ar: "مفعّل", en: "Triggered" },
-                  { id: "paused", ar: "متوقف", en: "Paused" },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setAlertsFilter(f.id)}
-                  className={`flex-1 py-1 rounded border text-xs transition-colors ${
-                    alertsFilter === f.id
-                      ? "border-accent bg-accent/15 text-accent font-semibold"
-                      : "border-border bg-surface-2 text-muted hover:text-text"
-                  }`}
-                >
-                  {tx(f.ar, f.en)}
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="flex-1 overflow-y-auto space-y-1">
-            {(() => {
-              const filteredAlerts = alerts.filter((a) => {
-                if (alertsFilter === "active") return a.active && !a.triggered;
-                if (alertsFilter === "triggered") return Boolean(a.triggered);
-                if (alertsFilter === "paused") return !a.active && !a.triggered;
-                return true;
-              });
-              if (filteredAlerts.length === 0) {
-                return (
-                  <div className="py-8 text-center text-xs text-muted space-y-2">
-                    <div>
-                      {alerts.length === 0
-                        ? tx("لا توجد تنبيهات", "No alerts")
-                        : tx("لا توجد تنبيهات مطابقة لهذا الفلتر", "No alerts match this filter")}
-                    </div>
-                    {alerts.length === 0 && (
-                      <button
-                        type="button"
-                        onClick={() => setAlertsModalOpen(true)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-accent text-white text-xs font-medium hover:bg-accent-hover transition-colors"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{tx("إنشاء تنبيه", "Create Alert")}</span>
-                      </button>
-                    )}
-                  </div>
-                );
-              }
-              return filteredAlerts.map((a) => (
-                <div
-                  key={a.id}
-                  className="flex items-center justify-between p-2 rounded border border-border/50 bg-surface-2 text-xs gap-1.5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSymbol(a.symbol);
-                      onCloseMobile?.();
-                    }}
-                    className="min-w-0 text-start hover:text-accent transition-colors"
-                    title={tx("انتقال للرمز", "Jump to symbol")}
-                  >
-                    <div className="font-mono text-text font-semibold truncate">{a.symbol}</div>
-                    <div className="text-xs text-muted">
-                      {CONDITION_SHORT_LABELS[a.condition][locale]} <span dir="ltr">{a.value}</span>
-                    </div>
-                    {a.expiresAt && (
-                      <div dir="ltr" className="text-xs text-muted font-mono">
-                        ⏳ {new Date(a.expiresAt).toLocaleDateString()}
-                      </div>
-                    )}
-                  </button>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSymbol(a.symbol);
-                        setPrefillAlertPrice(a.value);
-                        setAlertsModalOpen(true);
-                      }}
-                      className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-accent"
-                      title={tx("تعديل السعر / نسخ", "Edit / Duplicate")}
-                      aria-label={tx("تعديل", "Edit")}
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => toggleAlert(a.id)}
-                      className={`min-h-7 px-2 py-0.5 rounded text-xs ${
-                        a.triggered
-                          ? "bg-accent/20 text-accent"
-                          : a.active
-                            ? "bg-up/15 text-up"
-                            : "bg-surface text-muted"
-                      }`}
-                    >
-                      {a.triggered ? tx("مفعّل", "Triggered") : a.active ? tx("نشط", "On") : tx("متوقف", "Off")}
-                    </button>
-                    <button
-                      onClick={() => removeAlert(a.id)}
-                      className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-down"
-                      aria-label={tx("حذف", "Delete")}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ));
-            })()}
-          </div>
-        </div>
+        <AlertsRailTab
+          alerts={alerts}
+          setSymbol={setSymbol}
+          setAlertsModalOpen={setAlertsModalOpen}
+          setPrefillAlertPrice={setPrefillAlertPrice}
+          toggleAlert={toggleAlert}
+          removeAlert={removeAlert}
+          onCloseMobile={onCloseMobile}
+        />
       )}
 
       {tab === "ai" && (
@@ -4152,225 +3887,9 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </div>
       )}
 
-      {tab === "news" && (
-        <div className="flex-1 overflow-y-auto space-y-1.5 text-xs">
-          <div className="flex items-center justify-between gap-1 px-1 pb-1">
-            <span className="font-semibold text-muted flex items-center gap-1 min-w-0 truncate">
-              <Newspaper className="w-3.5 h-3.5 text-accent shrink-0" />
-              {tx("أخبار السوق", "Market News")}
-            </span>
-            <div className="flex items-center gap-1 shrink-0">
-              <button
-                type="button"
-                data-testid="news-lang-toggle"
-                aria-pressed={newsLang === "ar"}
-                onClick={() => {
-                  setNewsLangTouched(true);
-                  setNewsLang((l) => (l === "ar" ? "en" : "ar"));
-                }}
-                disabled={newsLoading}
-                className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors disabled:opacity-50 ${
-                  newsLang === "ar"
-                    ? "border-accent bg-accent/15 text-accent"
-                    : "border-border bg-surface-2 text-muted hover:text-text"
-                }`}
-                title={tx("ترجمة عربية اختيارية للأخبار", "Toggle optional Arabic translation")}
-              >
-                {newsLang === "ar" ? tx("عربي", "AR") : "EN→ع"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setNewsRefreshTick((t) => t + 1)}
-                disabled={newsLoading}
-                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 text-xs text-muted hover:text-text disabled:opacity-50"
-                title={tx("تحديث الأخبار", "Refresh news")}
-              >
-                <RefreshCw className={`w-3 h-3 ${newsLoading ? "animate-spin" : ""}`} />
-                <span>{tx("تحديث", "Refresh")}</span>
-              </button>
-            </div>
-          </div>
-          {newsLang === "ar" && newsTransNote && (
-            <div className="mx-1 px-2 py-1 rounded border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-400">
-              {tx(
-                "الترجمة الآلية غير متاحة حالياً — تم عرض العناوين الأصلية.",
-                "Arabic translation currently unavailable — showing original headlines."
-              )}
-            </div>
-          )}
-          {newsLoading ? (
-            <div className="py-8 text-center text-muted">{tx("جاري تحميل الأخبار…", "Loading news…")}</div>
-          ) : newsArticles.length === 0 ? (
-            <div className="py-8 text-center text-muted px-2">
-              {tx("لا توجد أخبار حالياً لهذا الرمز.", "No headlines currently available.")}
-            </div>
-          ) : (
-            newsArticles.map((art, idx) => {
-              const relTime = formatNewsTimeAgo(art.seendate, tx);
-              const displayTitle = newsLang === "ar" && art.titleAr ? art.titleAr : art.title;
-              return (
-                <a
-                  key={`${art.url}-${idx}`}
-                  href={art.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="block p-2 rounded border border-border/50 bg-surface-2 hover:border-accent/50 transition-colors space-y-1"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs text-muted font-mono">
-                    <span className="inline-flex items-center gap-1 text-accent truncate">
-                      <Newspaper className="w-3.5 h-3.5 shrink-0" />
-                      {art.source}
-                    </span>
-                    {relTime && <span className="shrink-0 text-muted">{relTime}</span>}
-                  </div>
-                  <p
-                    dir={newsLang === "ar" && art.titleAr ? "rtl" : undefined}
-                    className="text-[13px] text-text line-clamp-3 leading-relaxed"
-                  >
-                    {displayTitle}
-                  </p>
-                </a>
-              );
-            })
-          )}
-        </div>
-      )}
+      {tab === "news" && <NewsRailTab activeSymbol={activeSymbol} />}
 
-      {tab === "calendar" && (
-        <div className="flex-1 overflow-y-auto space-y-1.5 text-xs">
-          <div className="flex items-center justify-between px-1 pb-1">
-            <span className="font-semibold text-muted flex items-center gap-1">
-              <Calendar className="w-3.5 h-3.5 text-accent" />
-              {tx("المفكرة الاقتصادية", "Economic Calendar")}
-            </span>
-            <span className="text-xs font-mono text-muted">
-              {Intl.DateTimeFormat().resolvedOptions().timeZone}
-            </span>
-          </div>
-          {calendarLoaded &&
-            (() => {
-              const nextHigh = liveCalendarEvents
-                .filter((ev) => ev.impact === "high" && ev.dateMs > calendarNowMs)
-                .sort((a, b) => a.dateMs - b.dateMs)[0];
-              const cd = nextHigh ? formatMacroCountdown(nextHigh.dateMs, calendarNowMs, tx) : null;
-              if (!nextHigh || !cd) return null;
-              return (
-                <div className="p-2 rounded border border-rose-500/35 bg-rose-500/10 text-xs space-y-0.5">
-                  <div className="flex items-center justify-between font-mono text-rose-400">
-                    <span>{tx("الحدث المهم القادم", "Next High-Impact")}</span>
-                    <span>{cd}</span>
-                  </div>
-                  <div className="font-medium text-text truncate">
-                    {nextHigh.currency} · {locale === "ar" ? nextHigh.titleAr : nextHigh.titleEn}
-                  </div>
-                </div>
-              );
-            })()}
-          <div className="flex items-center gap-1 flex-wrap px-0.5">
-            {(
-              [
-                { id: "all", ar: "الكل", en: "All", cls: "" },
-                { id: "high", ar: "مرتفع", en: "High", cls: "text-rose-400" },
-                { id: "medium", ar: "متوسط", en: "Med", cls: "text-amber-400" },
-                { id: "low", ar: "منخفض", en: "Low", cls: "text-slate-400" },
-              ] as const
-            ).map((imp) => (
-              <button
-                key={imp.id}
-                type="button"
-                onClick={() => setCalendarImpactFilter(imp.id)}
-                className={`px-2 py-1 rounded border text-xs ${
-                  calendarImpactFilter === imp.id
-                    ? "border-accent bg-accent/15 text-accent font-semibold"
-                    : `border-border bg-surface-2 ${imp.cls || "text-muted"} hover:text-text`
-                }`}
-              >
-                {tx(imp.ar, imp.en)}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-1 flex-wrap px-0.5">
-            {(["all", "USD", "EUR", "GBP", "JPY", "AUD"] as const).map((cur) => (
-              <button
-                key={cur}
-                type="button"
-                onClick={() => setCalendarCurrencyFilter(cur)}
-                className={`px-2 py-0.5 rounded border text-xs font-mono ${
-                  calendarCurrencyFilter === cur
-                    ? "border-accent bg-accent/15 text-accent font-semibold"
-                    : "border-border bg-surface-2 text-muted hover:text-text"
-                }`}
-              >
-                {cur === "all" ? tx("كل العملات", "All CCY") : cur}
-              </button>
-            ))}
-          </div>
-          {!calendarLoaded ? (
-            <div className="py-8 text-center text-muted">
-              {tx("جاري تحميل المفكرة الحية…", "Loading live calendar…")}
-            </div>
-          ) : (
-            (() => {
-              const filteredEvents = liveCalendarEvents.filter((ev) => {
-                if (calendarImpactFilter !== "all" && ev.impact !== calendarImpactFilter) return false;
-                if (calendarCurrencyFilter !== "all" && ev.currency !== calendarCurrencyFilter) return false;
-                return true;
-              });
-              if (filteredEvents.length === 0) {
-                return (
-                  <div className="py-8 text-center text-muted">
-                    {liveCalendarEvents.length === 0
-                      ? tx("لا توجد أحداث اقتصادية مجدولة متاحة حالياً من المزوّد.", "No verified macro calendar events available right now.")
-                      : tx("لا توجد أحداث مطابقة لهذا الفلتر.", "No events match current filters.")}
-                  </div>
-                );
-              }
-              return filteredEvents.map((ev) => {
-                const dt = new Date(ev.dateMs);
-                const dateStr = dt.toLocaleDateString(locale === "ar" ? "ar-EG" : "en-US", {
-                  month: "short",
-                  day: "numeric",
-                });
-                const timeStr = dt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-                const impactBadgeCls =
-                  ev.impact === "high"
-                    ? "bg-rose-500/15 text-rose-400"
-                    : ev.impact === "medium"
-                      ? "bg-amber-500/15 text-amber-400"
-                      : "bg-slate-500/15 text-slate-400";
-                return (
-                  <div
-                    key={ev.id}
-                    className="p-2 rounded border border-border/60 bg-surface-2/80 space-y-1"
-                  >
-                    <div className="flex items-center justify-between text-xs font-mono">
-                      <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-text font-semibold">
-                        {ev.currency}
-                      </span>
-                      <span className={`px-1.5 py-0.5 rounded font-semibold ${impactBadgeCls}`}>
-                        {ev.impact === "high" ? tx("تأثير مرتفع", "High") : ev.impact === "medium" ? tx("متوسط", "Medium") : tx("منخفض", "Low")}
-                      </span>
-                    </div>
-                    <div className="font-medium text-text text-[13px]">
-                      {locale === "ar" ? ev.titleAr : ev.titleEn}
-                    </div>
-                    {(ev.forecast || ev.previous || ev.actual) && (
-                      <div className="text-xs font-mono text-muted flex gap-2" dir="ltr">
-                        {ev.actual && <span>Act: {ev.actual}</span>}
-                        {ev.forecast && <span>Fcst: {ev.forecast}</span>}
-                        {ev.previous && <span>Prev: {ev.previous}</span>}
-                      </div>
-                    )}
-                    <div className="text-xs font-mono text-muted" dir="ltr">
-                      {dateStr} · {timeStr}
-                    </div>
-                  </div>
-                );
-              });
-            })()
-          )}
-        </div>
-      )}
+      {tab === "calendar" && <CalendarRailTab />}
 
       {tab === "portfolio" && (
         <div className="flex-1 flex flex-col overflow-hidden text-xs space-y-2">
