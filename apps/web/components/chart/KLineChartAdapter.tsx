@@ -19,7 +19,13 @@ import {
 } from "@/lib/market-data";
 import { getSupabaseClient } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
-import { useChartStore, type ChartType, type ChartThemePreset, type DrawingTool, type UiDensity } from "@/lib/store";
+import { useChartStore, type ChartType, type ChartThemePreset, type DrawingTool, type SurfaceStyle, type UiDensity } from "@/lib/store";
+import {
+  clusterMacroEventPins,
+  formatCompactVolume,
+  getMarketStatusMeta,
+  resolveCanvasPalette,
+} from "@/lib/chart-visual";
 import { solvePixelYCollisions } from "@/lib/ai/format";
 import { getDrawingToolMeta } from "@/lib/drawing-catalog";
 import type { MacroChartEvent } from "@/lib/paper-trading";
@@ -59,6 +65,8 @@ type KLineChartAdapterProps = {
   paneIndex?: number;
   isPrimary?: boolean;
   isFocusedPane?: boolean;
+  headerRight?: React.ReactNode;
+  paneControls?: React.ReactNode;
   onChartReady?: (chart: any) => void;
 };
 
@@ -361,7 +369,7 @@ function connectWithBackoff(
   return marketFeedBus.subscribeKlineStream(url, onMessage, onStatus);
 }
 
-function buildChartStyles(
+export function buildChartStyles(
   chartType: ChartType,
   theme: "dark" | "light",
   legendVisible: boolean,
@@ -372,31 +380,36 @@ function buildChartStyles(
   gridOpacity = 1,
   crosshairVisible = true,
   uiDensity: UiDensity = "comfortable",
-  preset: ChartThemePreset = "default"
+  preset: ChartThemePreset = "default",
+  surfaceStyle: SurfaceStyle = "glass"
 ) {
-  const isPaper = preset === "paper";
-  const isOled = preset === "oled";
-  const isMidnight = preset === "midnight";
-  const isDark = isPaper ? false : isOled || isMidnight ? true : theme === "dark";
-  const textColor = isPaper ? "#57534e" : isDark ? "#94a3b8" : "#64748b";
-  const strongText = isPaper ? "#1c1917" : isDark ? "#eef2f7" : "#0f172a";
-  const lineColor = isPaper ? "#ddd4c2" : isOled ? "#18181b" : isMidnight ? "#1e293b" : isDark ? "#1f2430" : "#e2e8f0";
-  const gridLineColor = isPaper
-    ? `rgba(120, 113, 108, ${0.28 * gridOpacity})`
-    : isOled
-      ? `rgba(255, 255, 255, ${0.07 * gridOpacity})`
-      : isMidnight
-        ? `rgba(30, 41, 59, ${gridOpacity})`
-        : isDark
-          ? `rgba(31, 36, 48, ${gridOpacity})`
-          : `rgba(226, 232, 240, ${gridOpacity})`;
-  const bgSurface = isPaper ? "#fbf7ee" : isOled ? "#000000" : isMidnight ? "#0a1020" : isDark ? "#0f1117" : "#ffffff";
-  const bgSurface2 = isPaper ? "#f3ecdd" : isOled ? "#09090d" : isMidnight ? "#111a30" : isDark ? "#161922" : "#f1f5f9";
-  const accentColor = isDark ? "#7c3aed" : "#6d28d9";
-  const upColor = candleUpColor || (isDark ? "#22c55e" : "#15803d");
-  const downColor = candleDownColor || (isDark ? "#ef4444" : "#b91c1c");
-  const canvasTextSize = uiDensity === "compact" ? 11 : uiDensity === "large" ? 13 : 12;
-  const bilingualFontFamily = '"JetBrains Mono", "IBM Plex Sans Arabic", ui-monospace, sans-serif';
+  const palette = resolveCanvasPalette({
+    theme,
+    preset,
+    surfaceStyle,
+    gridOpacity,
+    uiDensity,
+    candleUpColor,
+    candleDownColor,
+  });
+  const {
+    textColor,
+    strongText,
+    lineColor,
+    gridLineColor,
+    crosshairLineColor,
+    crosshairTextBg,
+    crosshairTextBorder,
+    bgSurface,
+    bgSurface2,
+    accentColor,
+    upColor,
+    downColor,
+    yAxisWidth,
+    canvasTextSize,
+  } = palette;
+  const bilingualFontFamily = '"IBM Plex Mono", "IBM Plex Sans Arabic", ui-monospace, sans-serif';
+  const monoFontFamily = '"IBM Plex Mono", ui-monospace, monospace';
 
   return {
     grid: {
@@ -473,7 +486,8 @@ function buildChartStyles(
               point: { show: true, color: accentColor, rippleColor: "rgba(124, 58, 237, 0.25)" },
             },
       tooltip: {
-        showRule: legendVisible ? "always" : "none",
+        // Unified single-row OHLC Status Line header renders crisp OHLCV without overlapping wicks
+        showRule: "none",
         title: { color: strongText, size: canvasTextSize, family: bilingualFontFamily },
         legend: { color: textColor, size: canvasTextSize, family: bilingualFontFamily },
         rect: {
@@ -506,12 +520,13 @@ function buildChartStyles(
     xAxis: {
       axisLine: { color: lineColor },
       tickLine: { color: lineColor },
-      tickText: { color: textColor, size: canvasTextSize, family: '"JetBrains Mono", ui-monospace, monospace' },
+      tickText: { color: textColor, size: canvasTextSize, family: monoFontFamily },
     },
     yAxis: {
+      size: yAxisWidth,
       axisLine: { color: lineColor },
       tickLine: { color: lineColor },
-      tickText: { color: textColor, size: canvasTextSize, family: '"JetBrains Mono", ui-monospace, monospace' },
+      tickText: { color: textColor, size: canvasTextSize, family: monoFontFamily },
     },
     separator: {
       color: lineColor,
@@ -520,12 +535,12 @@ function buildChartStyles(
     crosshair: {
       show: crosshairVisible,
       horizontal: {
-        line: { color: textColor },
-        text: { backgroundColor: bgSurface2, color: strongText, borderColor: lineColor, size: canvasTextSize },
+        line: { color: crosshairLineColor },
+        text: { backgroundColor: crosshairTextBg, color: strongText, borderColor: crosshairTextBorder, size: canvasTextSize, family: monoFontFamily },
       },
       vertical: {
-        line: { color: textColor },
-        text: { backgroundColor: bgSurface2, color: strongText, borderColor: lineColor, size: canvasTextSize },
+        line: { color: crosshairLineColor },
+        text: { backgroundColor: crosshairTextBg, color: strongText, borderColor: crosshairTextBorder, size: canvasTextSize, family: monoFontFamily },
       },
     },
     overlay: {
@@ -563,6 +578,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   paneIndex = 0,
   isPrimary = true,
   isFocusedPane = true,
+  headerRight,
+  paneControls,
   onChartReady,
 }) => {
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -597,6 +614,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const {
     symbol: storeSymbol,
     theme,
+    surfaceStyle,
     uiDensity,
     legendVisible,
     gridVisible,
@@ -696,6 +714,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     syncSplitCrosshair,
     syncSplitRange,
     syncSplitDrawings,
+    connectionStatus,
     setConnectionStatus,
     chartActionsRef,
   } = useChartStore();
@@ -712,6 +731,24 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   } | null>(null);
   const [drawCycle, setDrawCycle] = React.useState(0);
   const [liveLastPrice, setLiveLastPrice] = React.useState<number | null>(null);
+  const [latestBarSnap, setLatestBarSnap] = React.useState<{
+    timestamp: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+    changePct: number;
+  } | null>(null);
+  const [paneHoveredBar, setPaneHoveredBar] = React.useState<{
+    timestamp: number;
+    open: number;
+    high: number;
+    low: number;
+    close: number;
+    volume: number;
+    changePct: number;
+  } | null>(null);
   const [barCountdownText, setBarCountdownText] = React.useState("");
   const [hoverAxis, setHoverAxis] = React.useState<{ y: number; price: number } | null>(null);
   const [magnetSnapDot, setMagnetSnapDot] = React.useState<{
@@ -789,7 +826,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   }, [activeScriptToolId, setActiveScriptToolId]);
   const [hoverMenuOpen, setHoverMenuOpen] = React.useState(false);
   const [macroPins, setMacroPins] = React.useState<Array<MacroChartEvent & { x: number }>>([]);
-  const [selectedMacro, setSelectedMacro] = React.useState<MacroChartEvent | null>(null);
+  const [hoveredMacroId, setHoveredMacroId] = React.useState<string | null>(null);
+  const [pinnedMacroId, setPinnedMacroId] = React.useState<string | null>(null);
   const macroListRef = React.useRef<MacroChartEvent[]>([]);
   const [footprintLtfBars, setFootprintLtfBars] = React.useState<OhlcBarInput[] | undefined>(undefined);
   const isMatchingPrimaryFlag = isMatchingPrimary;
@@ -837,6 +875,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   renkoBoxSizeRef.current = renkoBoxSize;
   const chartThemePresetRef = React.useRef<ChartThemePreset>(chartThemePreset);
   chartThemePresetRef.current = chartThemePreset;
+  const surfaceStyleRef = React.useRef<SurfaceStyle>(surfaceStyle);
+  surfaceStyleRef.current = surfaceStyle;
   const transformedTailRef = React.useRef<Kline[]>([]);
   const lockedPricePerBarRef = React.useRef<number | null>(null);
   const replayModeRef = React.useRef(replayMode);
@@ -915,7 +955,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           gridOpacity,
           crosshairVisible,
           uiDensity,
-          chartThemePreset
+          chartThemePreset,
+          surfaceStyle
         ) as any,
       });
       if (!chart) return;
@@ -1026,17 +1067,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           },
           getChartPictureUrl: () => {
             try {
-              const p = chartThemePresetRef.current;
-              const bg =
-                p === "oled"
-                  ? "#000000"
-                  : p === "midnight"
-                    ? "#0a1020"
-                    : p === "paper"
-                      ? "#fbf7ee"
-                      : theme === "dark"
-                        ? "#0f1117"
-                        : "#ffffff";
+              const bg = resolveCanvasPalette({
+                theme,
+                preset: chartThemePresetRef.current,
+                surfaceStyle: surfaceStyleRef.current,
+              }).bgSurface;
               return chart.getConvertPictureUrl(true, "png", bg) || null;
             } catch {
               return null;
@@ -1044,17 +1079,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           },
           exportImage: () => {
             try {
-              const p = chartThemePresetRef.current;
-              const bg =
-                p === "oled"
-                  ? "#000000"
-                  : p === "midnight"
-                    ? "#0a1020"
-                    : p === "paper"
-                      ? "#fbf7ee"
-                      : theme === "dark"
-                        ? "#0f1117"
-                        : "#ffffff";
+              const bg = resolveCanvasPalette({
+                theme,
+                preset: chartThemePresetRef.current,
+                surfaceStyle: surfaceStyleRef.current,
+              }).bgSurface;
               const url = chart.getConvertPictureUrl(true, "png", bg);
               if (!url) return;
               const link = document.createElement("a");
@@ -1148,6 +1177,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   chart.setSymbol({ ticker: symbol, pricePrecision: nextPrecision, volumePrecision: 4 } as any);
                 }
                 setLiveLastPrice(lastBar.close);
+                setLatestBarSnap({
+                  timestamp: lastBar.openTime,
+                  open: lastBar.open,
+                  high: lastBar.high,
+                  low: lastBar.low,
+                  close: lastBar.close,
+                  volume: lastBar.volume,
+                  changePct: lastBar.open > 0 ? ((lastBar.close - lastBar.open) / lastBar.open) * 100 : 0,
+                });
                 if (isPrimary) {
                   evaluatePaperTick(symbol, lastBar.close, lastBar.high, lastBar.low);
                   const minT = slice[0].openTime;
@@ -1237,6 +1275,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     existing.push(latest);
                   }
                   setLiveLastPrice(latest.close);
+                  setLatestBarSnap({
+                    timestamp: latest.openTime,
+                    open: latest.open,
+                    high: latest.high,
+                    low: latest.low,
+                    close: latest.close,
+                    volume: latest.volume,
+                    changePct: latest.open > 0 ? ((latest.close - latest.open) / latest.open) * 100 : 0,
+                  });
                   if (isPrimary) {
                     evaluatePaperTick(symbol, latest.close, latest.high, latest.low);
                   }
@@ -1317,6 +1364,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               }
               if (!disposed) {
                 setLiveLastPrice(mergedBar.close);
+                setLatestBarSnap({
+                  timestamp: mergedBar.openTime,
+                  open: mergedBar.open,
+                  high: mergedBar.high,
+                  low: mergedBar.low,
+                  close: mergedBar.close,
+                  volume: mergedBar.volume,
+                  changePct: mergedBar.open > 0 ? ((mergedBar.close - mergedBar.open) / mergedBar.open) * 100 : 0,
+                });
                 if (isPrimary) {
                   evaluatePaperTick(symbol, mergedBar.close, mergedBar.high, mergedBar.low);
                 }
@@ -1389,27 +1445,28 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
       chart.resize();
       chart.subscribeAction?.("onCrosshairChange", (ev: any) => {
-        if (isPrimary) {
-          const kd = ev?.kLineData;
-          if (kd && typeof kd.timestamp === "number" && Number.isFinite(kd.close)) {
-            const prev = lastHoveredSnapRef.current;
-            if (!prev || prev.ts !== kd.timestamp || prev.close !== kd.close) {
-              lastHoveredSnapRef.current = { ts: kd.timestamp, close: kd.close };
-              const chPct = kd.open > 0 ? ((kd.close - kd.open) / kd.open) * 100 : 0;
-              setHoveredCandle({
-                timestamp: kd.timestamp,
-                open: Number(kd.open),
-                high: Number(kd.high),
-                low: Number(kd.low),
-                close: Number(kd.close),
-                volume: Number(kd.volume || 0),
-                changePct: chPct,
-              });
-            }
-          } else if (lastHoveredSnapRef.current !== null) {
-            lastHoveredSnapRef.current = null;
-            setHoveredCandle(null);
+        const kd = ev?.kLineData;
+        if (kd && typeof kd.timestamp === "number" && Number.isFinite(kd.close)) {
+          const prev = lastHoveredSnapRef.current;
+          if (!prev || prev.ts !== kd.timestamp || prev.close !== kd.close) {
+            lastHoveredSnapRef.current = { ts: kd.timestamp, close: kd.close };
+            const chPct = kd.open > 0 ? ((kd.close - kd.open) / kd.open) * 100 : 0;
+            const snap = {
+              timestamp: kd.timestamp,
+              open: Number(kd.open),
+              high: Number(kd.high),
+              low: Number(kd.low),
+              close: Number(kd.close),
+              volume: Number(kd.volume || 0),
+              changePct: chPct,
+            };
+            setPaneHoveredBar(snap);
+            if (isPrimary) setHoveredCandle(snap);
           }
+        } else if (lastHoveredSnapRef.current !== null) {
+          lastHoveredSnapRef.current = null;
+          setPaneHoveredBar(null);
+          if (isPrimary) setHoveredCandle(null);
         }
         if (syncedCrosshairX) setSyncedCrosshairX(null);
         if (!syncCrosshairRef.current || suppressSyncBroadcastRef.current) return;
@@ -1747,7 +1804,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         gridOpacity,
         crosshairVisible,
         uiDensity,
-        chartThemePreset
+        chartThemePreset,
+        surfaceStyle
       ) as any
     );
     chart.removeIndicator({ id: "chart_custom_series" });
@@ -1761,16 +1819,16 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     };
     const customSeriesInd = customChartSeriesMap[chartType];
     if (customSeriesInd) {
-      const isDark = chartThemePreset === "paper" ? false : chartThemePreset === "oled" || chartThemePreset === "midnight" ? true : theme === "dark";
+      const palette = resolveCanvasPalette({ theme, preset: chartThemePreset, surfaceStyle });
       chart.createIndicator(
         {
           id: "chart_custom_series",
           name: customSeriesInd,
           paneId: "candle_pane",
           extendData: {
-            upColor: candleUpColor || (isDark ? "#22c55e" : "#15803d"),
-            downColor: candleDownColor || (isDark ? "#ef4444" : "#b91c1c"),
-            accentColor: isDark ? "#7c3aed" : "#6d28d9",
+            upColor: candleUpColor || palette.upColor,
+            downColor: candleDownColor || palette.downColor,
+            accentColor: palette.accentColor,
           },
         },
         true
@@ -1779,6 +1837,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   }, [
     chartType,
     theme,
+    surfaceStyle,
     chartThemePreset,
     uiDensity,
     legendVisible,
@@ -3478,27 +3537,136 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     setSelectedDrawingId,
   ]);
 
+  const canvasPalette = resolveCanvasPalette({
+    theme,
+    preset: chartThemePreset,
+    surfaceStyle,
+    uiDensity,
+    candleUpColor,
+    candleDownColor,
+  });
+  const activeOhlcBar = paneHoveredBar ?? latestBarSnap;
+  const marketStatusMeta = getMarketStatusMeta(symbol, connectionStatus);
+  const clusteredMacroPins = React.useMemo(
+    () => clusterMacroEventPins(macroPins, 28),
+    [macroPins]
+  );
+  const activeMacroClusterId = pinnedMacroId ?? hoveredMacroId;
+  const activeMacroCluster = React.useMemo(
+    () =>
+      activeMacroClusterId
+        ? clusteredMacroPins.find((c) => c.id === activeMacroClusterId) ?? null
+        : null,
+    [clusteredMacroPins, activeMacroClusterId]
+  );
+  const cleanDisplaySymbol = stripSymbolWorkspaceTag(symbol);
+
   return (
     <div
-      className={`relative w-full h-full min-h-[280px] ${
-        chartThemePreset === "oled"
-          ? "bg-[#000000]"
-          : chartThemePreset === "midnight"
-            ? "bg-[#0a1020]"
-            : chartThemePreset === "paper"
-              ? "bg-[#fbf7ee]"
-              : "bg-surface"
-      } ${
-        (replayMode && replayPickingBar && isPrimary) ||
-        (activeToolScript && activeToolPoints.length > 0 && isPrimary)
-          ? "cursor-crosshair"
-          : selectedTool === "eraser"
-            ? "cursor-cell"
-            : selectedTool === "spotlight"
-              ? "cursor-none"
-              : ""
-      }`}
-      onMouseDown={(e) => {
+      className="relative w-full h-full min-h-[280px] flex flex-col overflow-hidden"
+      style={{ backgroundColor: canvasPalette.bgSurface }}
+    >
+      {/* Unified Single-Row Canvas Header with Translucent OHLC Status Pill */}
+      <div
+        className="relative shrink-0 z-20 flex items-center justify-between gap-2 px-2 py-1 border-b text-xs"
+        style={{
+          backgroundColor: canvasPalette.bgSurface,
+          borderColor: canvasPalette.lineColor,
+          color: canvasPalette.strongText,
+        }}
+      >
+        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+          <div
+            data-testid="ohlc-status-line"
+            className="liquid-pill rounded-full px-2.5 py-0.5 flex items-center gap-2 min-w-0 max-w-full overflow-x-auto no-scrollbar text-xs"
+          >
+            <span className="font-mono font-semibold shrink-0">{cleanDisplaySymbol}</span>
+            <span className="font-mono tabular-nums text-muted shrink-0">{interval}</span>
+            <span
+              className={`inline-flex items-center gap-1 px-1.5 py-0 rounded-full text-[11px] font-medium shrink-0 ${
+                marketStatusMeta.tone === "green"
+                  ? "bg-up/15 text-up"
+                  : marketStatusMeta.tone === "amber"
+                    ? "bg-amber-500/15 text-amber-500"
+                    : "bg-surface-3 text-muted"
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  marketStatusMeta.tone === "green"
+                    ? "bg-up"
+                    : marketStatusMeta.tone === "amber"
+                      ? "bg-amber-500"
+                      : "bg-muted"
+                }`}
+              />
+              <span>{tx(marketStatusMeta.ar, marketStatusMeta.en)}</span>
+            </span>
+            {legendVisible && activeOhlcBar && (
+              <div
+                dir="ltr"
+                className="flex items-center gap-2 font-mono tabular-nums text-[11px] shrink-0"
+              >
+                <span>
+                  <span className="text-muted">O</span>{" "}
+                  <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
+                    {formatAssetPrice(activeOhlcBar.open, symbol)}
+                  </span>
+                </span>
+                <span>
+                  <span className="text-muted">H</span>{" "}
+                  <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
+                    {formatAssetPrice(activeOhlcBar.high, symbol)}
+                  </span>
+                </span>
+                <span>
+                  <span className="text-muted">L</span>{" "}
+                  <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
+                    {formatAssetPrice(activeOhlcBar.low, symbol)}
+                  </span>
+                </span>
+                <span>
+                  <span className="text-muted">C</span>{" "}
+                  <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
+                    {formatAssetPrice(activeOhlcBar.close, symbol)}
+                  </span>
+                </span>
+                <span className="hidden sm:inline">
+                  <span className="text-muted">V</span>{" "}
+                  <span className="text-text">{formatCompactVolume(activeOhlcBar.volume)}</span>
+                </span>
+                <span
+                  className={`font-semibold ${
+                    activeOhlcBar.changePct >= 0 ? "text-up" : "text-down"
+                  }`}
+                >
+                  {activeOhlcBar.changePct >= 0 ? "+" : ""}
+                  {activeOhlcBar.changePct.toFixed(2)}%
+                </span>
+              </div>
+            )}
+          </div>
+          {paneControls}
+        </div>
+        {headerRight && (
+          <div className="flex items-center gap-1.5 shrink-0">{headerRight}</div>
+        )}
+      </div>
+
+      {/* 100% Opaque Chart Canvas Stage */}
+      <div
+        className={`relative flex-1 min-h-0 w-full ${
+          (replayMode && replayPickingBar && isPrimary) ||
+          (activeToolScript && activeToolPoints.length > 0 && isPrimary)
+            ? "cursor-crosshair"
+            : selectedTool === "eraser"
+              ? "cursor-cell"
+              : selectedTool === "spotlight"
+                ? "cursor-none"
+                : ""
+        }`}
+        style={{ backgroundColor: canvasPalette.bgSurface }}
+        onMouseDown={(e) => {
         if (!isFocusedPane || !chartRef.current) return;
         const rect = e.currentTarget.getBoundingClientRect();
         const relX = e.clientX - rect.left;
@@ -4224,10 +4392,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       {/* Y-Axis Hover Crosshair Quick-Action (+) Button */}
       {isFocusedPane && hoverAxis && (
         <div
-          className={`pointer-events-auto absolute z-20 flex items-center gap-1 ${
-            priceAxisPosition === "left" ? "left-[66px]" : "right-[66px]"
-          }`}
-          style={{ top: Math.max(12, hoverAxis.y - 11) }}
+          className="pointer-events-auto absolute z-20 flex items-center gap-1"
+          style={{
+            top: Math.max(12, hoverAxis.y - 11),
+            ...(priceAxisPosition === "left"
+              ? { left: canvasPalette.yAxisWidth + 2 }
+              : { right: canvasPalette.yAxisWidth + 2 }),
+          }}
         >
           <button
             type="button"
@@ -4322,7 +4493,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       {/* Y-Axis Stacked Bar Close Countdown Pill */}
       {isPrimary && countdownVisible && barCountdownText && (
         <div
-          className={`pointer-events-none absolute top-2 z-10 px-2 py-0.5 rounded bg-surface-2/90 border border-border text-xs font-mono text-accent shadow-sm ${
+          className={`pointer-events-none absolute top-2 z-10 px-2 py-0.5 rounded bg-surface-2/90 border border-border text-xs font-mono tabular-nums text-accent shadow-sm ${
             priceAxisPosition === "left" ? "left-1.5" : "right-1.5"
           }`}
           title={tx("الوقت المتبقي لإغلاق الشمعة", "Time left until candle close")}
@@ -4331,66 +4502,106 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         </div>
       )}
 
-      {/* X-Axis Economic Calendar Event Pins */}
-      {isPrimary && macroPins.length > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[26px] z-20 h-7 overflow-hidden">
-          {macroPins.map((ev) => (
-            <button
-              key={ev.id}
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setSelectedMacro((cur) => (cur?.id === ev.id ? null : ev));
-              }}
-              style={{ left: Math.max(12, ev.x - 14) }}
-              className={`pointer-events-auto absolute top-0 w-7 h-7 rounded-full border text-xs font-bold flex items-center justify-center shadow transition-transform hover:scale-110 ${
-                ev.impact === "high"
-                  ? "bg-amber-500/90 border-amber-300 text-black"
-                  : "bg-blue-500/90 border-blue-300 text-white"
-              }`}
-              title={tx(ev.titleAr, ev.titleEn)}
-            >
-              {ev.code.slice(0, 2)}
-            </button>
-          ))}
+      {/* X-Axis Stacked Economic Calendar Event Pins (non-colliding clusters + hover-only tooltip above X-axis) */}
+      {isPrimary && clusteredMacroPins.length > 0 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-[28px] z-20 h-7 overflow-visible">
+          {clusteredMacroPins.map((cluster) => {
+            const lead = cluster.events[0];
+            const isCluster = cluster.events.length > 1;
+            const isActive = activeMacroClusterId === cluster.id;
+            return (
+              <button
+                key={cluster.id}
+                type="button"
+                onMouseEnter={() => setHoveredMacroId(cluster.id)}
+                onMouseLeave={() => setHoveredMacroId((cur) => (cur === cluster.id ? null : cur))}
+                onFocus={() => setHoveredMacroId(cluster.id)}
+                onBlur={() => setHoveredMacroId((cur) => (cur === cluster.id ? null : cur))}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPinnedMacroId((cur) => (cur === cluster.id ? null : cluster.id));
+                }}
+                style={{ left: Math.max(12, cluster.x - 12) }}
+                className={`pointer-events-auto absolute top-0.5 w-6 h-6 rounded-full border text-[10px] font-mono tabular-nums font-bold flex items-center justify-center shadow transition-transform hover:scale-110 ${
+                  cluster.highestImpact === "high"
+                    ? "bg-amber-500/95 border-amber-200 text-black"
+                    : "bg-blue-500/95 border-blue-200 text-white"
+                } ${isCluster ? "ring-2 ring-surface" : ""} ${isActive ? "scale-110 ring-2 ring-accent" : ""}`}
+                aria-label={
+                  isCluster
+                    ? `${cluster.events.length} ${tx("أحداث اقتصادية", "economic events")}`
+                    : tx(lead.titleAr, lead.titleEn)
+                }
+              >
+                <span>{lead.code.slice(0, 2)}</span>
+                {isCluster && (
+                  <span className="absolute -top-1.5 -end-1.5 min-w-[15px] h-[15px] px-1 rounded-full bg-accent text-white text-[9px] font-mono tabular-nums leading-none flex items-center justify-center border border-surface">
+                    {cluster.events.length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {selectedMacro && (
+      {activeMacroCluster && (
         <div
-          className={`pointer-events-auto absolute bottom-12 z-30 w-64 rounded-xl liquid-panel p-3 text-xs space-y-1.5 ${
-            priceAxisPosition === "left" ? "right-4" : "left-4"
-          }`}
+          className="pointer-events-auto absolute bottom-[62px] z-30 w-72 max-w-[calc(100%-1.5rem)] rounded-xl liquid-panel p-2.5 text-xs space-y-2"
+          style={{
+            left: `clamp(12px, ${Math.round(activeMacroCluster.x - 144)}px, calc(100% - 300px))`,
+          }}
+          onMouseEnter={() => setHoveredMacroId(activeMacroCluster.id)}
+          onMouseLeave={() => setHoveredMacroId((cur) => (cur === activeMacroCluster.id ? null : cur))}
           onClick={(e) => e.stopPropagation()}
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between border-b border-border/70 pb-1">
             <span className="font-mono font-bold text-amber-400">
-              {selectedMacro.country} · {selectedMacro.code}
+              {activeMacroCluster.events.length > 1
+                ? tx(`${activeMacroCluster.events.length} أحداث اقتصادية`, `${activeMacroCluster.events.length} Economic Events`)
+                : `${activeMacroCluster.events[0].country} · ${activeMacroCluster.events[0].code}`}
             </span>
-            <button
-              type="button"
-              onClick={() => setSelectedMacro(null)}
-              className="text-muted hover:text-text"
-            >
-              ✕
-            </button>
+            {pinnedMacroId === activeMacroCluster.id && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPinnedMacroId(null);
+                  setHoveredMacroId(null);
+                }}
+                className="text-muted hover:text-text"
+                aria-label={tx("إغلاق", "Close")}
+              >
+                ✕
+              </button>
+            )}
           </div>
-          <div className="font-semibold text-text">{tx(selectedMacro.titleAr, selectedMacro.titleEn)}</div>
-          <div className="text-xs font-mono text-muted">
-            {new Date(selectedMacro.timestamp).toLocaleString(locale === "ar" ? "ar-EG" : "en-US", {
-              timeZone: resolvedTz,
-              month: "short",
-              day: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-            })}
+          <div className="space-y-2 max-h-44 overflow-y-auto">
+            {activeMacroCluster.events.map((ev) => (
+              <div key={ev.id} className="space-y-0.5 pb-1.5 last:pb-0 border-b last:border-b-0 border-border/50">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-text truncate">{tx(ev.titleAr, ev.titleEn)}</span>
+                  <span className="font-mono text-[10px] text-amber-400 shrink-0">
+                    {ev.country} · {ev.code}
+                  </span>
+                </div>
+                <div className="text-[11px] font-mono tabular-nums text-muted">
+                  {new Date(ev.timestamp).toLocaleString(locale === "ar" ? "ar-EG" : "en-US", {
+                    timeZone: resolvedTz,
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </div>
+                {(ev.forecast || ev.previous) && (
+                  <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-muted">
+                    <span>{tx("المتوقع:", "Forecast:")} {ev.forecast ?? "--"}</span>
+                    <span>{tx("السابق:", "Prev:")} {ev.previous ?? "--"}</span>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
-          {(selectedMacro.forecast || selectedMacro.previous) && (
-            <div className="flex items-center gap-3 text-xs font-mono pt-1 border-t border-border">
-              <span>{tx("المتوقع:", "Forecast:")} {selectedMacro.forecast ?? "--"}</span>
-              <span>{tx("السابق:", "Prev:")} {selectedMacro.previous ?? "--"}</span>
-            </div>
-          )}
         </div>
       )}
       {/* Floating Favorites Drawing Toolbar */}
@@ -4657,6 +4868,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 };

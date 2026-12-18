@@ -603,7 +603,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       )}
 
-      <div className="relative h-12 border-b border-border liquid-glass flex items-center shrink-0 no-select z-30">
+      <div className="relative h-10 border-b border-border liquid-glass flex items-center shrink-0 no-select z-30">
         {hasOverflow && (
           <button
             type="button"
@@ -622,7 +622,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               headerScrollRef.current.scrollLeft += locale === "ar" ? -e.deltaY : e.deltaY;
             }
           }}
-          className="flex-1 min-w-0 h-12 flex items-center justify-between px-3 gap-1.5 overflow-x-auto no-scrollbar"
+          className="flex-1 min-w-0 h-10 flex items-center justify-between px-2.5 gap-1.5 overflow-x-auto overflow-y-hidden no-scrollbar"
         >
         <div className="flex items-center gap-1.5 shrink-0">
           <Link
@@ -635,12 +635,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           </Link>
 
           <button
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 h-8 text-xs text-text hover:border-accent transition-colors"
+            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-text hover:border-accent transition-colors"
             aria-label="Symbol search"
             onClick={() => setSymbolSearchOpen(true)}
             title={tx("بحث عن رمز (Ctrl+K)", "Symbol Search (Ctrl+K)")}
           >
-            <AssetIcon symbol={symbol} size={18} />
+            <AssetIcon symbol={symbol} size={16} />
             <span className="font-mono font-semibold">{symbol}</span>
             <Search className="w-3.5 h-3.5 text-muted" />
           </button>
@@ -648,13 +648,13 @@ export const TopBar: React.FC<TopBarProps> = ({
           {headerQuote && (
             <div
               dir="ltr"
-              className="hidden md:flex items-center gap-1.5 rounded-lg border border-border bg-surface-2/80 px-2 h-8 font-mono text-xs shrink-0"
+              className="hidden md:flex items-center gap-1.5 rounded-lg border border-border bg-surface-2/80 px-2 h-7 font-mono tabular-nums text-xs shrink-0"
             >
-              <span className="text-text font-semibold">
+              <span className="text-text font-semibold tabular-nums">
                 {formatAssetPrice(headerQuote.price, symbol)}
               </span>
               <span
-                className={`px-1.5 py-0.5 rounded text-xs font-semibold ${
+                className={`px-1.5 py-0.5 rounded text-xs font-semibold tabular-nums ${
                   headerQuote.pct >= 0
                     ? "bg-up/15 text-up"
                     : "bg-down/15 text-down"
@@ -667,7 +667,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           {isDelayedSymbol(symbol) && (
             <span
-              className="hidden lg:flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/10 px-2 h-8 text-xs font-medium text-amber-500"
+              className="hidden lg:flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/10 px-2 h-7 text-xs font-medium text-amber-500"
               title={`${
                 locale === "ar"
                   ? getAssetClassDef(detectAssetClass(symbol)).labelAr
@@ -686,7 +686,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 key={tf}
                 type="button"
                 onClick={() => setTimeframe(tf)}
-                className={`px-2 h-8 rounded-lg border text-xs font-mono transition-colors ${
+                className={`px-2 h-7 rounded-lg border text-xs font-mono tabular-nums transition-colors ${
                   timeframe === tf
                     ? "border-accent bg-accent text-white"
                     : "border-border bg-surface-2 text-muted hover:text-text"
@@ -700,7 +700,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <div className="flex items-center gap-0.5 shrink-0">
             <select
-              className="rounded-lg border border-border bg-surface-2 px-2 h-8 text-xs text-text outline-none"
+              className="rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-text outline-none"
               value={timeframe}
               onChange={(e) => setTimeframe(e.target.value as any)}
               aria-label="Timeframe"
@@ -714,7 +714,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => togglePinnedTimeframe(timeframe)}
-              className={`hidden xl:flex w-8 h-8 rounded-lg border items-center justify-center transition-colors ${
+              className={`hidden xl:flex w-7 h-7 rounded-lg border items-center justify-center transition-colors ${
                 pinnedTimeframes.includes(timeframe)
                   ? "border-amber-500/50 bg-amber-500/10 text-amber-400"
                   : "border-border bg-surface-2 text-muted hover:text-text"
@@ -734,7 +734,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
 
           <select
-            className="hidden sm:block rounded-lg border border-border bg-surface-2 px-2 h-8 text-xs text-text outline-none"
+            className="hidden sm:block rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-text outline-none"
             value={chartType}
             onChange={(e) => setChartType(e.target.value as any)}
             aria-label="Chart type"
@@ -747,7 +747,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </select>
 
           <button
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2.5 h-8 text-xs text-muted hover:text-text transition-colors"
+            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-muted hover:text-text transition-colors"
             onClick={() => setIndicatorsModalOpen(true)}
             aria-label={`${tx("المؤشرات", "Indicators")} (${activeIndicators.length})`}
             title={`${tx("المؤشرات", "Indicators")} (${activeIndicators.length})`}
@@ -755,14 +755,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Plus className="w-3.5 h-3.5" />
             <span className="hidden md:inline">{tx("المؤشرات", "Indicators")}</span>
             {activeIndicators.length > 0 && (
-              <span className="px-1.5 rounded-full bg-accent text-white text-xs font-mono">
+              <span className="px-1.5 rounded-full bg-accent text-white text-xs font-mono tabular-nums">
                 {activeIndicators.length}
               </span>
             )}
           </button>
 
           <button
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2.5 h-8 text-xs text-muted hover:text-text transition-colors"
+            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-muted hover:text-text transition-colors"
             onClick={() => setScriptEditorOpen(true)}
             aria-label={tx("فتح محرر السكربت", "Open Script Editor")}
             title={tx("محرر السكربت", "Script Editor")}
@@ -772,7 +772,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           <select
-            className="hidden lg:block rounded-lg border border-border bg-surface-2 px-2 h-8 text-xs text-muted outline-none"
+            className="hidden lg:block rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-muted outline-none"
             value={splitLayout}
             onChange={(e) => setSplitLayout(e.target.value as any)}
             aria-label="Split layout"
@@ -798,7 +798,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 setLayoutsOpen((p) => !p);
                 setMoreTopOpen(false);
               }}
-              className="flex items-center gap-1 rounded-lg border border-border bg-surface-2 px-2 h-8 text-xs text-muted hover:text-text transition-colors"
+              className="flex items-center gap-1 rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-muted hover:text-text transition-colors"
               title={tx("المساحات المحفوظة", "Saved Layouts")}
               aria-label={tx("المساحات المحفوظة", "Saved Layouts")}
             >
@@ -896,7 +896,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => setSimpleChartMode(!simpleChartMode)}
-            className={`hidden md:flex items-center gap-1 rounded-lg border px-2.5 h-8 text-xs font-medium transition-colors ${
+            className={`hidden md:flex items-center gap-1 rounded-lg border px-2 h-7 text-xs font-medium transition-colors ${
               simpleChartMode
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-border bg-surface-2 text-muted hover:text-text"
@@ -908,14 +908,14 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             onClick={() => onAIAnalysis?.()}
-            className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2.5 h-8 text-xs font-medium text-accent hover:bg-accent/20 transition-colors"
+            className="flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2 h-7 text-xs font-medium text-accent hover:bg-accent/20 transition-colors"
             aria-label={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
             title={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
           >
             <Sparkles className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">AI</span>
             <span className="hidden lg:inline font-mono text-xs uppercase opacity-80">· {aiSchool}</span>
-            <span className="hidden xl:inline text-xs font-mono text-muted">
+            <span className="hidden xl:inline text-xs font-mono tabular-nums text-muted">
               {quotaUsed}/{quotaLimit}
             </span>
           </button>
@@ -923,7 +923,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {!aiBannerVisible && (aiZones.length > 0 || aiSummaryAr || aiSummaryEn) && (
             <button
               onClick={() => setAIBannerVisible(true)}
-              className="hidden md:flex items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 px-2 h-8 text-xs text-accent hover:bg-accent/20 transition-colors"
+              className="hidden md:flex items-center gap-1 rounded-lg border border-accent/40 bg-accent/10 px-2 h-7 text-xs text-accent hover:bg-accent/20 transition-colors"
               aria-label={tx("اقرأ آخر تحليل", "Read last analysis")}
               title={tx("اقرأ آخر تحليل", "Read last analysis")}
             >
@@ -942,7 +942,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 setMoreTopOpen((p) => !p);
                 setLayoutsOpen(false);
               }}
-              className="h-8 w-8 rounded-lg border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center text-xs transition-colors"
+              className="h-7 w-7 rounded-lg border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center text-xs transition-colors"
               title={tx("أدوات إضافية", "More Workspace Tools")}
               aria-label={tx("أدوات إضافية", "More Workspace Tools")}
             >
@@ -1053,7 +1053,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             onClick={() => setReplayMode(!replayMode)}
-            className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors ${
+            className={`h-7 w-7 rounded-lg border flex items-center justify-center transition-colors ${
               replayMode
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-transparent text-muted hover:text-text hover:bg-surface-2"
@@ -1066,13 +1066,13 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             onClick={() => setAlertsModalOpen(true)}
-            className="relative h-8 w-8 rounded-lg flex items-center justify-center text-muted hover:text-text hover:bg-surface-2 transition-colors"
+            className="relative h-7 w-7 rounded-lg flex items-center justify-center text-muted hover:text-text hover:bg-surface-2 transition-colors"
             aria-label="Open alerts"
             title={tx("تنبيهات السعر", "Price Alerts")}
           >
             <Bell className="w-3.5 h-3.5" />
             {activeAlertsCount > 0 && (
-              <span className="absolute -top-1 -end-1 min-w-[18px] h-[18px] px-1 rounded-full bg-accent text-white text-xs flex items-center justify-center font-mono leading-none">
+              <span className="absolute -top-1 -end-1 min-w-[16px] h-[16px] px-1 rounded-full bg-accent text-white text-[10px] flex items-center justify-center font-mono tabular-nums leading-none">
                 {activeAlertsCount}
               </span>
             )}
@@ -1081,7 +1081,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             onClick={undo}
             disabled={!canUndo}
-            className="hidden sm:flex h-8 w-8 rounded-lg items-center justify-center text-muted hover:text-text hover:bg-surface-2 disabled:opacity-40 transition-colors"
+            className="hidden sm:flex h-7 w-7 rounded-lg items-center justify-center text-muted hover:text-text hover:bg-surface-2 disabled:opacity-40 transition-colors"
             aria-label="Undo"
             title={tx("تراجع", "Undo")}
           >
@@ -1090,7 +1090,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             onClick={redo}
             disabled={!canRedo}
-            className="hidden sm:flex h-8 w-8 rounded-lg items-center justify-center text-muted hover:text-text hover:bg-surface-2 disabled:opacity-40 transition-colors"
+            className="hidden sm:flex h-7 w-7 rounded-lg items-center justify-center text-muted hover:text-text hover:bg-surface-2 disabled:opacity-40 transition-colors"
             aria-label="Redo"
             title={tx("إعادة", "Redo")}
           >
@@ -1099,7 +1099,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             onClick={() => setPaperTerminalOpen(!paperTerminalOpen)}
-            className={`hidden sm:flex items-center justify-center rounded-lg border h-8 w-8 text-xs transition-colors ${
+            className={`hidden sm:flex items-center justify-center rounded-lg border h-7 w-7 text-xs transition-colors ${
               paperTerminalOpen
                 ? "border-accent bg-accent/15 text-accent"
                 : "border-border bg-surface-2 text-muted hover:text-text"
@@ -1113,7 +1113,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => void forceCloudSync()}
-            className={`hidden sm:flex items-center gap-1 rounded-lg border px-2.5 h-8 text-xs transition-colors ${
+            className={`hidden sm:flex items-center gap-1 rounded-lg border px-2 h-7 text-xs transition-colors ${
               syncStatus === "error"
                 ? "border-down bg-down/15 text-down"
                 : syncStatus === "saved"
@@ -1147,7 +1147,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             onClick={() => (onExportImage ? onExportImage() : chartActionsRef.current?.exportImage())}
-            className="rounded-lg border border-border bg-surface-2 h-8 w-8 flex items-center justify-center text-muted hover:text-text transition-colors"
+            className="rounded-lg border border-border bg-surface-2 h-7 w-7 flex items-center justify-center text-muted hover:text-text transition-colors"
             aria-label={tx("تصدير الصورة", "Export image")}
             title={tx("تصدير الصورة", "Export chart image")}
           >
@@ -1157,7 +1157,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {onToggleMobileWatchlist && (
             <button
               onClick={onToggleMobileWatchlist}
-              className={`md:hidden rounded-lg border h-8 w-8 flex items-center justify-center transition-colors ${
+              className={`md:hidden rounded-lg border h-7 w-7 flex items-center justify-center transition-colors ${
                 watchlistMobileOpen
                   ? "border-accent bg-accent/15 text-accent"
                   : "border-border bg-surface-2 text-muted hover:text-text"
@@ -1171,7 +1171,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-            className="rounded-lg border border-border bg-surface-2 h-8 w-8 flex items-center justify-center text-muted hover:text-text transition-colors"
+            className="rounded-lg border border-border bg-surface-2 h-7 w-7 flex items-center justify-center text-muted hover:text-text transition-colors"
             aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
             title={theme === "dark" ? tx("الوضع الفاتح", "Light mode") : tx("الوضع الداكن", "Dark mode")}
           >
@@ -1180,7 +1180,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <button
             onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
-            className="rounded-lg border border-border bg-surface-2 px-2.5 h-8 text-xs font-medium text-muted hover:text-text transition-colors"
+            className="rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs font-medium text-muted hover:text-text transition-colors"
             aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
             title={locale === "ar" ? "English" : "العربية"}
           >
@@ -1190,7 +1190,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {isAdmin && (
             <button
               onClick={() => router.push("/admin")}
-              className="rounded-lg border border-accent/60 bg-accent/10 h-8 w-8 flex items-center justify-center text-accent hover:bg-accent/20 transition-colors"
+              className="rounded-lg border border-accent/60 bg-accent/10 h-7 w-7 flex items-center justify-center text-accent hover:bg-accent/20 transition-colors"
               aria-label={tx("لوحة الإدارة", "Admin")}
               title={tx("لوحة الإدارة", "Admin")}
             >
@@ -1201,7 +1201,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {profile ? (
             <button
               onClick={() => setProfileModalOpen(true)}
-              className="flex items-center gap-1 rounded-lg border border-border bg-surface-2 px-2.5 h-8 text-xs text-muted hover:text-text hover:border-accent transition-colors"
+              className="flex items-center gap-1 rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-muted hover:text-text hover:border-accent transition-colors"
               aria-label={tx("ملف الحساب والإعدادات", "Profile & Settings")}
               title={tx("ملف الحساب والإعدادات", "Profile & Settings")}
             >
@@ -1213,7 +1213,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           ) : (
             <button
               onClick={() => setAuthModalOpen(true)}
-              className="flex items-center gap-1 rounded-lg border border-accent/50 bg-accent/10 px-2.5 h-8 text-xs text-accent hover:bg-accent/20 transition-colors"
+              className="flex items-center gap-1 rounded-lg border border-accent/50 bg-accent/10 px-2 h-7 text-xs text-accent hover:bg-accent/20 transition-colors"
               aria-label={tx("تسجيل الدخول", "Sign In")}
               title={tx("تسجيل الدخول", "Sign In")}
             >
@@ -1882,7 +1882,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     <div
       className={`${
         mobileOpen
-          ? "fixed inset-y-12 end-0 z-40 flex shadow-2xl md:static md:inset-auto md:shadow-none"
+          ? "fixed inset-y-10 end-0 z-40 flex shadow-2xl md:static md:inset-auto md:shadow-none"
           : "hidden md:flex"
       } shrink-0 h-full bg-surface`}
     >
@@ -2342,11 +2342,11 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
                       {t ? (
-                        <div className="flex flex-col items-end font-mono" dir="ltr">
-                          <span className="text-text">
+                        <div className="flex flex-col items-end font-mono tabular-nums" dir="ltr">
+                          <span className="text-text tabular-nums">
                             {formatAssetPrice(t.lastPrice, item.symbol)}
                           </span>
-                          <span className={`text-xs ${up ? "text-up" : "text-down"}`}>
+                          <span className={`text-xs tabular-nums ${up ? "text-up" : "text-down"}`}>
                             {formatSignedPercent(t.priceChangePercent)}
                           </span>
                         </div>
@@ -3897,9 +3897,9 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         </aside>
       )}
 
-      {/* Right Vertical 10-Icon Edge Rail */}
+      {/* Right Vertical 10-Icon Edge Rail (44px-48px) */}
       <nav
-        className="w-10 border-s border-border bg-surface shrink-0 flex flex-col items-center py-1.5 gap-1 no-select"
+        className="w-11 md:w-12 border-s border-border liquid-glass shrink-0 flex flex-col items-center py-1.5 gap-1 no-select overflow-y-auto overflow-x-hidden no-scrollbar"
         aria-label={tx("شريط الأدوات الجانبي", "Right Icon Rail")}
       >
         {RAIL_BUTTONS.map((btn) => {
@@ -4084,7 +4084,7 @@ export const Footer: React.FC = () => {
         </span>
         {countdown && countdownVisible && (
           <span
-            className="font-mono text-xs text-accent"
+            className="font-mono tabular-nums text-xs text-accent"
             title={tx("إغلاق الشمعة", "Bar close")}
           >
             ⏱ {countdown}
@@ -4125,7 +4125,7 @@ export const Footer: React.FC = () => {
               </option>
             ))}
           </select>
-          <span dir="ltr" className="text-muted">{clockText}</span>
+          <span dir="ltr" className="text-muted tabular-nums">{clockText}</span>
         </div>
       </div>
     </footer>

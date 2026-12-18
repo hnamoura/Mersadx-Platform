@@ -36,6 +36,7 @@ export type { AISchool, AIZone, AIAnalysisPayload, AILayerVisibility };
 
 export type Locale = "ar" | "en";
 export type Theme = "dark" | "light";
+export type SurfaceStyle = "glass" | "solid" | "oled";
 export type UiDensity = "compact" | "comfortable" | "large";
 export type TimeZoneOption =
   | "UTC"
@@ -500,6 +501,8 @@ export interface ChartState {
   setSplitLayout: (splitLayout: SplitLayout) => void;
   theme: Theme;
   setTheme: (theme: Theme) => void;
+  surfaceStyle: SurfaceStyle;
+  setSurfaceStyle: (style: SurfaceStyle) => void;
   uiDensity: UiDensity;
   setUiDensity: (density: UiDensity) => void;
   locale: Locale;
@@ -1119,6 +1122,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [chartType, setChartTypeState] = React.useState<ChartType>("candles");
   const [splitLayout, setSplitLayoutState] = React.useState<SplitLayout>("1x1");
   const [theme, setThemeState] = React.useState<Theme>("dark");
+  const [surfaceStyle, setSurfaceStyleState] = React.useState<SurfaceStyle>("glass");
   const [uiDensity, setUiDensityState] = React.useState<UiDensity>("comfortable");
   const [fallbackLocale, setFallbackLocale] = React.useState<Locale>("ar");
 
@@ -1447,6 +1451,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setUiDensityState(savedDensity);
         document.documentElement.setAttribute("data-ui-density", savedDensity);
       }
+      const savedSurface = localStorage.getItem("mersadx:surface-style");
+      if (savedSurface === "glass" || savedSurface === "solid" || savedSurface === "oled") {
+        setSurfaceStyleState(savedSurface);
+        document.documentElement.setAttribute("data-surface-style", savedSurface);
+      }
     } catch {
       // ignore
     }
@@ -1457,6 +1466,13 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (p.uiDensity === "compact" || p.uiDensity === "comfortable" || p.uiDensity === "large") {
           setUiDensityState(p.uiDensity);
           document.documentElement.setAttribute("data-ui-density", p.uiDensity);
+        }
+        if (
+          !localStorage.getItem("mersadx:surface-style") &&
+          (p.surfaceStyle === "glass" || p.surfaceStyle === "solid" || p.surfaceStyle === "oled")
+        ) {
+          setSurfaceStyleState(p.surfaceStyle);
+          document.documentElement.setAttribute("data-surface-style", p.surfaceStyle);
         }
         if (typeof p.gridVisible === "boolean") setGridVisible(p.gridVisible);
         if (typeof p.sessionBreaksVisible === "boolean") setSessionBreaksVisible(p.sessionBreaksVisible);
@@ -1806,6 +1822,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           killzonesVisible,
           paperLeverage,
           paperCommissionPct,
+          surfaceStyle,
           uiDensity,
           legendVisible,
           priceScaleMode,
@@ -1849,6 +1866,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [
     localHydrated,
+    surfaceStyle,
     uiDensity,
     gridVisible,
     sessionBreaksVisible,
@@ -2260,6 +2278,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             if (prefs.custom_colors_json.candleDownColor !== undefined) setCandleDownColor(prefs.custom_colors_json.candleDownColor ?? null);
           }
           const cs = prefs.chart_settings_json ?? {};
+          if (cs.surfaceStyle === "glass" || cs.surfaceStyle === "solid" || cs.surfaceStyle === "oled") {
+            setSurfaceStyleState(cs.surfaceStyle);
+            if (typeof document !== "undefined") {
+              document.documentElement.setAttribute("data-surface-style", cs.surfaceStyle);
+            }
+          }
           if (cs.uiDensity === "compact" || cs.uiDensity === "comfortable" || cs.uiDensity === "large") {
             setUiDensityState(cs.uiDensity);
             if (typeof document !== "undefined") {
@@ -2587,6 +2611,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         symbol_flags_json: symbolFlags,
         custom_colors_json: { candleUpColor, candleDownColor },
         chart_settings_json: {
+          surfaceStyle,
           uiDensity,
           timeZone,
           workspaceName,
@@ -2654,6 +2679,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     candleUpColor,
     candleDownColor,
     timeZone,
+    surfaceStyle,
     uiDensity,
     workspaceName,
     gridVisible,
@@ -2758,6 +2784,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const sb = getSupabaseClient();
         if (sb && profile) {
           void sb.from("profiles").update({ theme: next }).eq("id", profile.id);
+        }
+      },
+      surfaceStyle,
+      setSurfaceStyle: (next) => {
+        setSurfaceStyleState(next);
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute("data-surface-style", next);
+          document.documentElement.style.colorScheme = next === "oled" ? "dark" : theme;
+        }
+        try {
+          if (typeof window !== "undefined") localStorage.setItem("mersadx:surface-style", next);
+        } catch {
+          // ignore
         }
       },
       uiDensity,
@@ -2910,6 +2949,15 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setPriceAxisPosition("right");
         setScalePriceOnly(false);
         setRenkoBoxSize(0);
+        setSurfaceStyleState("glass");
+        if (typeof document !== "undefined") {
+          document.documentElement.setAttribute("data-surface-style", "glass");
+        }
+        try {
+          if (typeof window !== "undefined") localStorage.setItem("mersadx:surface-style", "glass");
+        } catch {
+          // ignore
+        }
         setChartThemePreset("default");
         setBidAskVisible(false);
         setVolumeOverlay(true);
@@ -5042,6 +5090,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       chartType,
       splitLayout,
       theme,
+      surfaceStyle,
       uiDensity,
       locale,
       setLocale,

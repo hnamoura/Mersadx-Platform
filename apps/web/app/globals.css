@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-sans: var(--font-inter), var(--font-arabic), system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, monospace;
+  --font-sans: var(--font-inter), var(--font-arabic), var(--font-readex), system-ui, sans-serif;
+  --font-mono: var(--font-ibm-plex-mono), ui-monospace, monospace;
 
   --color-bg: var(--bg);
   --color-surface: var(--surface);
@@ -65,6 +65,34 @@
   --glass-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.16);
   --skeleton-base: rgba(15, 23, 42, 0.06);
   --skeleton-shine: rgba(15, 23, 42, 0.13);
+}
+
+/* Persisted Surface Style Modes: glass (default) | solid (0 blur matte) | oled (pure black) */
+[data-surface-style="oled"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #000000;
+  --surface-2: #09090d;
+  --surface-3: #121218;
+  --border: rgba(255, 255, 255, 0.10);
+  --text: #f8fafc;
+  --muted: #a1a1aa;
+  --accent: #7c3aed;
+  --accent-hover: #8b5cf6;
+  --up: #22c55e;
+  --down: #ef4444;
+  --glass-bg: rgba(0, 0, 0, 0.86);
+  --glass-bg-strong: rgba(6, 6, 9, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.12);
+  --glass-specular: rgba(255, 255, 255, 0.14);
+  --glass-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.9);
+  --skeleton-base: rgba(255, 255, 255, 0.04);
+  --skeleton-shine: rgba(255, 255, 255, 0.10);
+}
+
+[data-surface-style="solid"] body,
+[data-surface-style="oled"] body {
+  background-image: none;
 }
 
 :root,
@@ -188,7 +216,8 @@ html[lang="ar"][data-ui-density="large"] {
   -webkit-user-select: none;
 }
 
-.font-mono {
+.font-mono,
+.tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
@@ -207,11 +236,12 @@ html[lang="ar"][data-ui-density="large"] {
   .bg-neutral { background-color: var(--surface-2); }
   .text-neutral { color: var(--muted); }
 
-  /* Liquid Glass UI utilities (high-contrast specular glass for surrounding chrome & cards; keeps canvas 60fps opaque) */
+  /* Liquid Glass UI utilities (GPU-friendly 10-14px blur on surrounding chrome; chart canvas stays 100% opaque) */
   .liquid-glass {
+    contain: layout style paint;
     background: var(--glass-bg);
-    backdrop-filter: blur(18px) saturate(165%);
-    -webkit-backdrop-filter: blur(18px) saturate(165%);
+    backdrop-filter: blur(12px) saturate(145%);
+    -webkit-backdrop-filter: blur(12px) saturate(145%);
     border-color: var(--glass-border);
     box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow);
     transition: background-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -220,9 +250,10 @@ html[lang="ar"][data-ui-density="large"] {
       transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   .liquid-panel {
+    contain: layout style paint;
     background: var(--glass-bg-strong);
-    backdrop-filter: blur(22px) saturate(175%);
-    -webkit-backdrop-filter: blur(22px) saturate(175%);
+    backdrop-filter: blur(14px) saturate(145%);
+    -webkit-backdrop-filter: blur(14px) saturate(145%);
     border-color: var(--glass-border);
     box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow);
     transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -230,9 +261,10 @@ html[lang="ar"][data-ui-density="large"] {
       opacity 220ms ease;
   }
   .liquid-pill {
+    contain: layout style paint;
     background: var(--glass-bg);
-    backdrop-filter: blur(14px) saturate(160%);
-    -webkit-backdrop-filter: blur(14px) saturate(160%);
+    backdrop-filter: blur(10px) saturate(145%);
+    -webkit-backdrop-filter: blur(10px) saturate(145%);
     border: 1px solid var(--glass-border);
     box-shadow: inset 0 1px 0 var(--glass-specular), 0 8px 22px -8px rgba(0, 0, 0, 0.45);
     transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease, background-color 200ms ease;
@@ -241,10 +273,11 @@ html[lang="ar"][data-ui-density="large"] {
     border-color: rgba(124, 58, 237, 0.45);
   }
   .liquid-card {
+    contain: layout style paint;
     position: relative;
     background: var(--glass-bg);
-    backdrop-filter: blur(16px) saturate(155%);
-    -webkit-backdrop-filter: blur(16px) saturate(155%);
+    backdrop-filter: blur(12px) saturate(145%);
+    -webkit-backdrop-filter: blur(12px) saturate(145%);
     border: 1px solid var(--glass-border);
     box-shadow: inset 0 1px 0 var(--glass-specular), 0 10px 28px -12px rgba(0, 0, 0, 0.45);
     transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
@@ -269,6 +302,20 @@ html[lang="ar"][data-ui-density="large"] {
     border-color: rgba(124, 58, 237, 0.48);
     box-shadow: inset 0 1px 0 var(--glass-specular), 0 16px 36px -12px rgba(124, 58, 237, 0.24);
   }
+}
+
+[data-surface-style="solid"] .liquid-glass,
+[data-surface-style="solid"] .liquid-panel,
+[data-surface-style="solid"] .liquid-pill,
+[data-surface-style="solid"] .liquid-card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--surface);
+  box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.25);
+}
+
+[data-surface-style="solid"] .liquid-panel {
+  background: var(--surface-2);
 }
 
 @keyframes mxScanSweep {
@@ -350,6 +397,18 @@ html[lang="ar"][data-ui-density="large"] {
 }
 .mx-wave-draw-dashed {
   animation: mxFadeUp 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .liquid-glass,
+  .liquid-panel,
+  .liquid-pill,
+  .liquid-card {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: var(--surface) !important;
+    box-shadow: inset 0 1px 0 var(--glass-specular) !important;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

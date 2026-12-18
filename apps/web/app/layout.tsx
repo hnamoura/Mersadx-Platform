@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Sans_Arabic, Inter, JetBrains_Mono } from "next/font/google";
+import { IBM_Plex_Mono, IBM_Plex_Sans_Arabic, Inter, Readex_Pro } from "next/font/google";
 import "./globals.css";
 import { QueryProviders } from "@/lib/providers";
 import { ToastProvider } from "@/lib/toast";
@@ -15,8 +15,17 @@ const arabicFont = IBM_Plex_Sans_Arabic({
   weight: ["400", "500", "600", "700"],
   variable: "--font-arabic",
 });
+const readexPro = Readex_Pro({
+  subsets: ["arabic", "latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-readex",
+});
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-const jetbrainsMono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-jetbrains-mono" });
+const ibmPlexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-ibm-plex-mono",
+});
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://mersadx.app").replace(/\/$/, "");
 
@@ -74,12 +83,15 @@ const THEME_LOCALE_INIT_SCRIPT = `
     var locale = (l === "en" || l === "ar") ? l : "ar";
     var d = localStorage.getItem("mersadx:ui-density");
     var density = (d === "compact" || d === "comfortable" || d === "large") ? d : "comfortable";
+    var ss = localStorage.getItem("mersadx:surface-style");
+    var surfaceStyle = (ss === "glass" || ss === "solid" || ss === "oled") ? ss : "glass";
     var root = document.documentElement;
     root.setAttribute("data-theme", theme);
-    root.style.colorScheme = theme;
+    root.style.colorScheme = surfaceStyle === "oled" ? "dark" : theme;
     root.setAttribute("lang", locale);
     root.setAttribute("dir", locale === "en" ? "ltr" : "rtl");
     root.setAttribute("data-ui-density", density);
+    root.setAttribute("data-surface-style", surfaceStyle);
   } catch (e) {}
 })();
 `;
@@ -91,8 +103,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       dir="rtl"
       data-theme="dark"
       data-ui-density="comfortable"
+      data-surface-style="glass"
       suppressHydrationWarning
-      className={`${inter.variable} ${arabicFont.variable} ${jetbrainsMono.variable} font-sans antialiased`}
+      className={`${inter.variable} ${arabicFont.variable} ${readexPro.variable} ${ibmPlexMono.variable} font-sans antialiased`}
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_LOCALE_INIT_SCRIPT }} />

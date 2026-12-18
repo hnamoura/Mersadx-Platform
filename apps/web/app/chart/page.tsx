@@ -888,8 +888,11 @@ export default function ChartPage() {
       <div className="flex-1 flex overflow-hidden relative" dir={lockTerminalRails ? "ltr" : dir}>
         {!zenMode && <DrawingRail />}
         <main className="flex-1 min-w-0 relative bg-surface overflow-hidden flex flex-col" dir={dir}>
-          {/* Non-overlapping Chart HUD Bar above KLineChart's OHLC Legend */}
-          <div className="flex items-center justify-between gap-2 px-2 py-1 border-b border-border/70 liquid-glass text-xs shrink-0 z-20">
+          {/* Shared split toolbar only when multi-pane is active; in 1x1 mode these live in the single-row canvas header */}
+          {count > 1 && (
+          <div className="relative shrink-0 z-20">
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-b border-border/70 liquid-glass" />
+            <div className="relative flex items-center justify-between gap-2 px-2 py-1 text-xs">
             <FoldChip inline />
             {!simpleChartMode && (
             <div className="hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-full border border-border bg-surface text-xs text-muted shrink-0">
@@ -902,7 +905,7 @@ export default function ChartPage() {
                     setAiBarsLimit(n);
                     if (aiAnalysis) void runLocalAIScan(undefined, n);
                   }}
-                  className={`px-1.5 py-0.5 rounded font-mono ${
+                  className={`px-1.5 py-0.5 rounded font-mono tabular-nums ${
                     aiBarsLimit === n ? "bg-accent text-white" : "hover:text-text"
                   }`}
                 >
@@ -918,8 +921,7 @@ export default function ChartPage() {
               onRemove={(s) => removeCompareSymbol(s)}
               maxSymbols={3}
             />
-            {count > 1 && (
-              <div className="hidden md:flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-xs text-muted shrink-0">
+            <div className="hidden md:flex items-center gap-1 rounded-full border border-border bg-surface px-2 py-0.5 text-xs text-muted shrink-0">
                 <button
                   type="button"
                   onClick={() => setSyncSplitCrosshair(!syncSplitCrosshair)}
@@ -957,7 +959,6 @@ export default function ChartPage() {
                   ⇄
                 </button>
               </div>
-            )}
             {!aiBannerVisible && (aiAnalysis || aiZones.length > 0) && (
               <button
                 type="button"
@@ -968,10 +969,12 @@ export default function ChartPage() {
                 <span className="font-mono uppercase">{aiSchool}</span>
                 <span>·</span>
                 <span className="font-mono uppercase">{aiBias}</span>
-                {aiAnalysis?.confidence ? <span className="font-mono">{aiAnalysis.confidence}%</span> : null}
+                {aiAnalysis?.confidence ? <span className="font-mono tabular-nums">{aiAnalysis.confidence}%</span> : null}
               </button>
             )}
+            </div>
           </div>
+          )}
 
           <div className="flex-1 min-h-0 flex overflow-hidden">
           <div ref={splitContainerRef} dir="ltr" className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
@@ -1015,119 +1018,6 @@ export default function ChartPage() {
                     count > 1 && isPaneFocused ? "ring-1 ring-inset ring-accent/70" : ""
                   }`}
                 >
-                  {count > 1 && i > 0 && (
-                    <div className="absolute top-8 start-2 z-20 flex items-center gap-1 liquid-pill rounded-full px-2 py-0.5 text-xs">
-                      <select
-                        value={paneSym}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          if (syncSplitSymbol) {
-                            setSymbol(val);
-                            setPaneSymbols((prev) => prev.map(() => val));
-                          } else {
-                            setPaneSymbols((prev) => prev.map((s, idx) => (idx === i ? val : s)));
-                          }
-                        }}
-                        className="bg-transparent text-text outline-none font-mono"
-                        aria-label={`Pane ${i + 1} symbol`}
-                      >
-                        {Array.from(
-                          new Set([
-                            paneSym,
-                            ...watchlist
-                              .filter((w) => !w.symbol.startsWith("---") && !w.symbol.startsWith("==="))
-                              .map((w) => w.symbol),
-                            ...CRYPTO_INDEX_ASSETS.map((a) => a.symbol),
-                            ...CRYPTO_ASSETS.map((a) => a.symbol),
-                          ])
-                        )
-                          .slice(0, 48)
-                          .map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPaneSymbolTargetIdx(i);
-                          setPaneSymbolDraft(paneSym);
-                        }}
-                        className="px-1 text-xs text-muted hover:text-accent"
-                        title="Custom symbol for this pane"
-                        aria-label={`Custom symbol for pane ${i + 1}`}
-                      >
-                        ✎
-                      </button>
-                      {!linkPaneTimeframe && (
-                        <select
-                          value={paneTf}
-                          onChange={(e) => {
-                            const val = e.target.value as Timeframe;
-                            setPaneTimeframes((prev) => prev.map((tf, idx) => (idx === i ? val : tf)));
-                          }}
-                          className="bg-transparent text-muted outline-none font-mono border-s border-border ps-1"
-                          aria-label={`Pane ${i + 1} timeframe`}
-                        >
-                          {BINANCE_INTERVALS.map((iv) => (
-                            <option key={iv.value} value={iv.value}>
-                              {iv.label}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                      <select
-                        value={paneChartTypes[i] || chartType}
-                        onChange={(e) => {
-                          const val = e.target.value as ChartType;
-                          setPaneChartTypes((prev) => prev.map((ct, idx) => (idx === i ? val : ct)));
-                        }}
-                        className="bg-transparent text-muted outline-none border-s border-border ps-1 max-w-[78px]"
-                        aria-label={`Pane ${i + 1} chart type`}
-                      >
-                        {Object.entries(CHART_TYPE_LABELS).map(([v, lbl]) => (
-                          <option key={v} value={v}>
-                            {lbl[locale]}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setPaneIndicators((prev) =>
-                            prev.map((arr, idx) =>
-                              idx === i
-                                ? activeIndicators.map((ind) => ({
-                                    ...ind,
-                                    id: `${ind.id}-p${i}`,
-                                  }))
-                                : arr
-                            )
-                          );
-                        }}
-                        className="px-1 rounded text-xs text-muted hover:text-accent border-s border-border ps-1"
-                        title={tx("مزامنة المؤشرات لهذه اللوحة", "Sync indicators to this pane")}
-                      >
-                        {tx("مؤشرات", "Ind")} ({paneIndicators[i]?.length ?? activeIndicators.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLinkPaneTimeframe(!linkPaneTimeframe)}
-                        className={`p-0.5 rounded ${
-                          linkPaneTimeframe ? "text-accent" : "text-muted hover:text-text"
-                        }`}
-                        title={
-                          linkPaneTimeframe
-                            ? tx("الإطار الزمني مربوط بالرئيسي", "Timeframe linked")
-                            : tx("إطار زمني مستقل", "Independent timeframe")
-                        }
-                        aria-label={tx("ربط الإطار الزمني", "Link timeframe")}
-                      >
-                        {linkPaneTimeframe ? <Link2 className="w-3 h-3" /> : <Unlink className="w-3 h-3" />}
-                      </button>
-                    </div>
-                  )}
                   <KLineChartAdapter
                     paneId={i === 0 ? "mersadx-chart" : `mersadx-chart-${i}`}
                     paneIndex={i}
@@ -1136,6 +1026,168 @@ export default function ChartPage() {
                     symbol={paneSym}
                     interval={paneTf}
                     chartType={i === 0 ? chartType : paneChartTypes[i] || chartType}
+                    headerRight={
+                      count === 1 && i === 0 ? (
+                        <>
+                          <FoldChip inline />
+                          {!simpleChartMode && (
+                            <div className="hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-full border border-border bg-surface text-xs text-muted shrink-0">
+                              <span>{tx("نطاق AI:", "AI Region:")}</span>
+                              {([30, 60, 120, 200] as const).map((n) => (
+                                <button
+                                  key={n}
+                                  type="button"
+                                  onClick={() => {
+                                    setAiBarsLimit(n);
+                                    if (aiAnalysis) void runLocalAIScan(undefined, n);
+                                  }}
+                                  className={`px-1.5 py-0.5 rounded font-mono tabular-nums ${
+                                    aiBarsLimit === n ? "bg-accent text-white" : "hover:text-text"
+                                  }`}
+                                >
+                                  {n}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          <CompareBar
+                            inline
+                            symbols={compareSymbols}
+                            onAdd={(s) => addCompareSymbol(s)}
+                            onRemove={(s) => removeCompareSymbol(s)}
+                            maxSymbols={3}
+                          />
+                          {!aiBannerVisible && (aiAnalysis || aiZones.length > 0) && (
+                            <button
+                              type="button"
+                              onClick={() => setAIBannerVisible(true)}
+                              className="flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-0.5 text-xs font-medium text-accent hover:bg-accent/20 transition-colors shrink-0"
+                              title={tx("فتح لوحة التحليل الذكي", "Open Chart AI Inspector")}
+                            >
+                              <span className="font-mono uppercase">{aiSchool}</span>
+                              <span>·</span>
+                              <span className="font-mono uppercase">{aiBias}</span>
+                              {aiAnalysis?.confidence ? <span className="font-mono tabular-nums">{aiAnalysis.confidence}%</span> : null}
+                            </button>
+                          )}
+                        </>
+                      ) : undefined
+                    }
+                    paneControls={
+                      count > 1 && i > 0 ? (
+                        <div className="flex items-center gap-1 liquid-pill rounded-full px-2 py-0.5 text-xs shrink-0">
+                          <select
+                            value={paneSym}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (syncSplitSymbol) {
+                                setSymbol(val);
+                                setPaneSymbols((prev) => prev.map(() => val));
+                              } else {
+                                setPaneSymbols((prev) => prev.map((s, idx) => (idx === i ? val : s)));
+                              }
+                            }}
+                            className="bg-transparent text-text outline-none font-mono"
+                            aria-label={`Pane ${i + 1} symbol`}
+                          >
+                            {Array.from(
+                              new Set([
+                                paneSym,
+                                ...watchlist
+                                  .filter((w) => !w.symbol.startsWith("---") && !w.symbol.startsWith("==="))
+                                  .map((w) => w.symbol),
+                                ...CRYPTO_INDEX_ASSETS.map((a) => a.symbol),
+                                ...CRYPTO_ASSETS.map((a) => a.symbol),
+                              ])
+                            )
+                              .slice(0, 48)
+                              .map((s) => (
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
+                              ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPaneSymbolTargetIdx(i);
+                              setPaneSymbolDraft(paneSym);
+                            }}
+                            className="px-1 text-xs text-muted hover:text-accent"
+                            title="Custom symbol for this pane"
+                            aria-label={`Custom symbol for pane ${i + 1}`}
+                          >
+                            ✎
+                          </button>
+                          {!linkPaneTimeframe && (
+                            <select
+                              value={paneTf}
+                              onChange={(e) => {
+                                const val = e.target.value as Timeframe;
+                                setPaneTimeframes((prev) => prev.map((tf, idx) => (idx === i ? val : tf)));
+                              }}
+                              className="bg-transparent text-muted outline-none font-mono border-s border-border ps-1"
+                              aria-label={`Pane ${i + 1} timeframe`}
+                            >
+                              {BINANCE_INTERVALS.map((iv) => (
+                                <option key={iv.value} value={iv.value}>
+                                  {iv.label}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          <select
+                            value={paneChartTypes[i] || chartType}
+                            onChange={(e) => {
+                              const val = e.target.value as ChartType;
+                              setPaneChartTypes((prev) => prev.map((ct, idx) => (idx === i ? val : ct)));
+                            }}
+                            className="bg-transparent text-muted outline-none border-s border-border ps-1 max-w-[78px]"
+                            aria-label={`Pane ${i + 1} chart type`}
+                          >
+                            {Object.entries(CHART_TYPE_LABELS).map(([v, lbl]) => (
+                              <option key={v} value={v}>
+                                {lbl[locale]}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPaneIndicators((prev) =>
+                                prev.map((arr, idx) =>
+                                  idx === i
+                                    ? activeIndicators.map((ind) => ({
+                                        ...ind,
+                                        id: `${ind.id}-p${i}`,
+                                      }))
+                                    : arr
+                                )
+                              );
+                            }}
+                            className="px-1 rounded text-xs text-muted hover:text-accent border-s border-border ps-1"
+                            title={tx("مزامنة المؤشرات لهذه اللوحة", "Sync indicators to this pane")}
+                          >
+                            {tx("مؤشرات", "Ind")} ({paneIndicators[i]?.length ?? activeIndicators.length})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setLinkPaneTimeframe(!linkPaneTimeframe)}
+                            className={`p-0.5 rounded ${
+                              linkPaneTimeframe ? "text-accent" : "text-muted hover:text-text"
+                            }`}
+                            title={
+                              linkPaneTimeframe
+                                ? tx("الإطار الزمني مربوط بالرئيسي", "Timeframe linked")
+                                : tx("إطار زمني مستقل", "Independent timeframe")
+                            }
+                            aria-label={tx("ربط الإطار الزمني", "Link timeframe")}
+                          >
+                            {linkPaneTimeframe ? <Link2 className="w-3 h-3" /> : <Unlink className="w-3 h-3" />}
+                          </button>
+                        </div>
+                      ) : undefined
+                    }
                   />
                 </div>
               );
@@ -1545,13 +1597,16 @@ export default function ChartPage() {
           />
           </div>
           {!zenMode && (
-            <div className="shrink-0 flex items-center justify-between gap-2 px-2 py-1 border-t border-border/70 liquid-glass z-20">
-              <ChartSettingsGear />
-              <div className="flex items-center gap-1.5">
-                <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
-                <ScaleControlsStrip />
+            <div className="relative shrink-0 z-20">
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-t border-border/70 liquid-glass" />
+              <div className="relative flex items-center justify-between gap-2 px-2 py-1">
+                <ChartSettingsGear />
+                <div className="flex items-center gap-1.5">
+                  <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
+                  <ScaleControlsStrip />
+                </div>
+                <ChartNav onOpenGoToDate={() => setGoToDateOpen(true)} />
               </div>
-              <ChartNav onOpenGoToDate={() => setGoToDateOpen(true)} />
             </div>
           )}
           {!zenMode && <PaperTradingPanel livePriceHint={replayPrice} />}

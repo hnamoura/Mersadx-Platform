@@ -128,7 +128,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
     shapes: "rectangle",
     forecast: "long-short",
   });
-  const railRef = React.useRef<HTMLElement>(null);
+  const railRef = React.useRef<HTMLDivElement>(null);
   const computeFlyoutTop = (btn: HTMLElement) => {
     const parentRect = railRef.current?.getBoundingClientRect();
     const btnRect = btn.getBoundingClientRect();
@@ -173,13 +173,13 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
   const openCat = DRAWING_CATEGORIES.find((c) => c.id === openCategoryId) ?? null;
 
   return (
+    <div ref={railRef} className="relative flex shrink-0 z-30">
     <aside
-      ref={railRef}
-      className="relative w-11 md:w-12 border-e border-border liquid-glass shrink-0 flex flex-col items-center justify-between py-1.5 px-1 no-select z-30"
+      className="relative w-11 md:w-12 border-e border-border liquid-glass shrink-0 flex flex-col items-center justify-between py-1.5 px-1 no-select overflow-x-hidden"
       aria-label="Drawing tools"
     >
       {/* Top Scrollable Tool Categories */}
-      <div className="flex flex-col items-center gap-1.5 w-full overflow-y-auto no-scrollbar">
+      <div className="flex flex-col items-center gap-1.5 w-full overflow-y-auto overflow-x-hidden no-scrollbar">
         <button
           type="button"
           className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
@@ -285,170 +285,8 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         </div>
       </div>
 
-      {/* Mersad Tools Flyout */}
-      {openCategoryId === "__script_tools__" && (
-        <div
-          style={{ top: flyoutTop }}
-          className="absolute start-full ms-1.5 z-50 w-64 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
-          role="menu"
-          aria-label={tx("أدوات مرصاد", "Mersad Tools")}
-        >
-          <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
-            <span className="font-semibold text-amber-400">{tx("أدوات مرصاد التفاعلية", "Mersad Tools")}</span>
-            <span className="text-xs font-mono text-muted">{toolScripts.length + MERSAD_TOOL_PRESETS.length}</span>
-          </div>
-          <div className="max-h-72 overflow-y-auto space-y-1">
-            {toolScripts.map((scr) => {
-              const ptCount = (scr.inputDefs ?? []).filter((d) => d.kind === "point").length;
-              const isActive = activeScriptToolId === scr.id;
-              return (
-                <button
-                  key={scr.id}
-                  type="button"
-                  onClick={() => {
-                    if (ptCount === 0) {
-                      setActiveScriptToolId(null);
-                      setOpenCategoryId(null);
-                      addToast({
-                        title: scr.title,
-                        description: tx("تم تطبيق أداة 0-نقطة تلقائياً بدون نقر يدوي.", "Auto-rendered 0-point tool directly on chart."),
-                        type: "info",
-                        duration: 2500,
-                      });
-                      return;
-                    }
-                    setActiveScriptToolId(isActive ? null : scr.id);
-                    setOpenCategoryId(null);
-                  }}
-                  className={`w-full flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors text-start ${
-                    isActive
-                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/50"
-                      : "hover:bg-surface-2 text-text"
-                  }`}
-                >
-                  <span className="font-medium truncate">{scr.title}</span>
-                  <span className="text-xs font-mono text-muted shrink-0 ms-2">
-                    {ptCount === 0
-                      ? tx("تلقائي", "Auto")
-                      : isActive
-                        ? tx("جاري التحديد…", "Picking…")
-                        : `${ptCount} ${tx("نقاط", "pts")}`}
-                  </span>
-                </button>
-              );
-            })}
-            <div className="px-2 pt-1 text-xs font-semibold uppercase text-muted">
-              {tx("قوالب جاهزة", "Quick Presets")}
-            </div>
-            {MERSAD_TOOL_PRESETS.map((preset) => (
-              <button
-                key={preset.id}
-                type="button"
-                onClick={() => {
-                  const inputDefs = parseScriptInputDefs("mersadscript", preset.source);
-                  const inputs = resolveScriptInputValues(inputDefs, {});
-                  const ptCount = inputDefs.filter((d) => d.kind === "point").length;
-                  const existing = customScripts.find((s) => s.title === preset.title);
-                  if (existing) {
-                    if (ptCount > 0) setActiveScriptToolId(existing.id);
-                    setOpenCategoryId(null);
-                    return;
-                  }
-                  const newId = addCustomScriptToChart({
-                    title: preset.title,
-                    overlay: true,
-                    scriptKind: "tool",
-                    source: preset.source,
-                    language: "mersadscript",
-                    inputs,
-                    inputDefs,
-                    result: { series: [], markers: [], alerts: [] },
-                  });
-                  if (ptCount > 0 && newId) {
-                    setActiveScriptToolId(newId);
-                  } else {
-                    addToast({
-                      title: preset.title,
-                      description: tx("تم تشغيل الأداة التلقائية على الشارت.", "Auto-tool added directly to chart."),
-                      type: "success",
-                      duration: 2500,
-                    });
-                  }
-                  setOpenCategoryId(null);
-                }}
-                className="w-full flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-surface-2 text-text text-start transition-colors"
-              >
-                <span className="font-medium truncate">{preset.title}</span>
-                <span className="text-xs font-mono text-accent shrink-0 ms-2">+ {tx("تفعيل", "Use")}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Category Flyout Drawer */}
-      {openCat && (
-        <div
-          style={{ top: flyoutTop }}
-          className="absolute start-full ms-1.5 z-50 w-60 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
-          role="menu"
-          aria-label={tx(openCat.ar, openCat.en)}
-        >
-          <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
-            <span className="font-semibold text-text">{tx(openCat.ar, openCat.en)}</span>
-            <span className="text-xs font-mono text-muted">
-              {openCat.tools.length} {tx("أداة", "tools")}
-            </span>
-          </div>
-          <div className="max-h-72 overflow-y-auto space-y-0.5">
-            {openCat.tools.map((item) => {
-              const active = selectedTool === item.tool;
-              const isFav = favoriteDrawingTools.includes(item.tool);
-              return (
-                <div
-                  key={item.tool}
-                  className={`flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors ${
-                    active ? "bg-accent/15 text-accent" : "hover:bg-surface-2 text-text"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveToolPerCat((prev) => ({ ...prev, [openCat.id]: item.tool }));
-                      setSelectedTool(item.tool);
-                      setOpenCategoryId(null);
-                    }}
-                    className="flex-1 text-start flex items-center justify-between gap-2"
-                  >
-                    <span className="font-medium">{tx(item.ar, item.en)}</span>
-                    {item.shortcut && (
-                      <kbd className="text-xs font-mono text-muted border border-border px-1 rounded">
-                        {item.shortcut}
-                      </kbd>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleFavoriteDrawingTool(item.tool);
-                    }}
-                    className={`ms-1.5 p-0.5 rounded transition-colors ${
-                      isFav ? "text-amber-400" : "text-muted hover:text-amber-300"
-                    }`}
-                    title={isFav ? tx("إزالة من المفضلة", "Remove favorite") : tx("إضافة للمفضلة", "Favorite tool")}
-                  >
-                    <Star className={`w-3.5 h-3.5 ${isFav ? "fill-amber-400" : ""}`} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
       {/* Bottom Fixed Controls (Never Scroll Away) */}
-      <div className="mt-2 flex flex-col items-center gap-1 w-full pt-2 border-t border-border shrink-0">
+      <div className="mt-2 flex flex-col items-center gap-1 w-full pt-2 border-t border-border shrink-0 overflow-x-hidden">
         <button
           type="button"
           className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
@@ -567,5 +405,169 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         </button>
       </div>
     </aside>
+
+      {/* Mersad Tools Flyout (sibling outside aside so contain:paint never clips it) */}
+      {openCategoryId === "__script_tools__" && (
+        <div
+          style={{ top: flyoutTop }}
+          className="absolute start-full ms-1.5 z-50 w-64 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
+          role="menu"
+          aria-label={tx("أدوات مرصاد", "Mersad Tools")}
+        >
+          <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
+            <span className="font-semibold text-amber-400">{tx("أدوات مرصاد التفاعلية", "Mersad Tools")}</span>
+            <span className="text-xs font-mono tabular-nums text-muted">{toolScripts.length + MERSAD_TOOL_PRESETS.length}</span>
+          </div>
+          <div className="max-h-72 overflow-y-auto space-y-1">
+            {toolScripts.map((scr) => {
+              const ptCount = (scr.inputDefs ?? []).filter((d) => d.kind === "point").length;
+              const isActive = activeScriptToolId === scr.id;
+              return (
+                <button
+                  key={scr.id}
+                  type="button"
+                  onClick={() => {
+                    if (ptCount === 0) {
+                      setActiveScriptToolId(null);
+                      setOpenCategoryId(null);
+                      addToast({
+                        title: scr.title,
+                        description: tx("تم تطبيق أداة 0-نقطة تلقائياً بدون نقر يدوي.", "Auto-rendered 0-point tool directly on chart."),
+                        type: "info",
+                        duration: 2500,
+                      });
+                      return;
+                    }
+                    setActiveScriptToolId(isActive ? null : scr.id);
+                    setOpenCategoryId(null);
+                  }}
+                  className={`w-full flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors text-start ${
+                    isActive
+                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/50"
+                      : "hover:bg-surface-2 text-text"
+                  }`}
+                >
+                  <span className="font-medium truncate">{scr.title}</span>
+                  <span className="text-xs font-mono text-muted shrink-0 ms-2">
+                    {ptCount === 0
+                      ? tx("تلقائي", "Auto")
+                      : isActive
+                        ? tx("جاري التحديد…", "Picking…")
+                        : `${ptCount} ${tx("نقاط", "pts")}`}
+                  </span>
+                </button>
+              );
+            })}
+            <div className="px-2 pt-1 text-xs font-semibold uppercase text-muted">
+              {tx("قوالب جاهزة", "Quick Presets")}
+            </div>
+            {MERSAD_TOOL_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => {
+                  const inputDefs = parseScriptInputDefs("mersadscript", preset.source);
+                  const inputs = resolveScriptInputValues(inputDefs, {});
+                  const ptCount = inputDefs.filter((d) => d.kind === "point").length;
+                  const existing = customScripts.find((s) => s.title === preset.title);
+                  if (existing) {
+                    if (ptCount > 0) setActiveScriptToolId(existing.id);
+                    setOpenCategoryId(null);
+                    return;
+                  }
+                  const newId = addCustomScriptToChart({
+                    title: preset.title,
+                    overlay: true,
+                    scriptKind: "tool",
+                    source: preset.source,
+                    language: "mersadscript",
+                    inputs,
+                    inputDefs,
+                    result: { series: [], markers: [], alerts: [] },
+                  });
+                  if (ptCount > 0 && newId) {
+                    setActiveScriptToolId(newId);
+                  } else {
+                    addToast({
+                      title: preset.title,
+                      description: tx("تم تشغيل الأداة التلقائية على الشارت.", "Auto-tool added directly to chart."),
+                      type: "success",
+                      duration: 2500,
+                    });
+                  }
+                  setOpenCategoryId(null);
+                }}
+                className="w-full flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-surface-2 text-text text-start transition-colors"
+              >
+                <span className="font-medium truncate">{preset.title}</span>
+                <span className="text-xs font-mono text-accent shrink-0 ms-2">+ {tx("تفعيل", "Use")}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Category Flyout Drawer (sibling outside aside so contain:paint never clips it) */}
+      {openCat && (
+        <div
+          style={{ top: flyoutTop }}
+          className="absolute start-full ms-1.5 z-50 w-60 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
+          role="menu"
+          aria-label={tx(openCat.ar, openCat.en)}
+        >
+          <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
+            <span className="font-semibold text-text">{tx(openCat.ar, openCat.en)}</span>
+            <span className="text-xs font-mono tabular-nums text-muted">
+              {openCat.tools.length} {tx("أداة", "tools")}
+            </span>
+          </div>
+          <div className="max-h-72 overflow-y-auto space-y-0.5">
+            {openCat.tools.map((item) => {
+              const active = selectedTool === item.tool;
+              const isFav = favoriteDrawingTools.includes(item.tool);
+              return (
+                <div
+                  key={item.tool}
+                  className={`flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors ${
+                    active ? "bg-accent/15 text-accent" : "hover:bg-surface-2 text-text"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveToolPerCat((prev) => ({ ...prev, [openCat.id]: item.tool }));
+                      setSelectedTool(item.tool);
+                      setOpenCategoryId(null);
+                    }}
+                    className="flex-1 text-start flex items-center justify-between gap-2"
+                  >
+                    <span className="font-medium">{tx(item.ar, item.en)}</span>
+                    {item.shortcut && (
+                      <kbd className="text-xs font-mono text-muted border border-border px-1 rounded">
+                        {item.shortcut}
+                      </kbd>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleFavoriteDrawingTool(item.tool);
+                    }}
+                    className={`ms-1.5 p-0.5 rounded transition-colors ${
+                      isFav ? "text-amber-400" : "text-muted hover:text-amber-300"
+                    }`}
+                    title={isFav ? tx("إزالة من المفضلة", "Remove favorite") : tx("إضافة للمفضلة", "Add favorite")}
+                    aria-label={tx("تفضيل الأداة", "Favorite tool")}
+                  >
+                    <Star className={`w-3.5 h-3.5 ${isFav ? "fill-amber-400" : ""}`} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
   );
 };

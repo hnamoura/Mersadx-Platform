@@ -766,6 +766,8 @@ export const ChartSettingsGear: React.FC = () => {
   const {
     theme,
     setTheme,
+    surfaceStyle,
+    setSurfaceStyle,
     uiDensity,
     setUiDensity,
     replayMode,
@@ -949,6 +951,34 @@ export const ChartSettingsGear: React.FC = () => {
           )}
           <div className="px-2 py-1 space-y-1 text-text">
             <div className="flex items-center justify-between">
+              <span>{tx("نمط السطح", "Surface Style")}</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1" role="group" aria-label={tx("نمط السطح", "Surface Style")}>
+              {(
+                [
+                  { id: "glass", ar: "زجاج سائل", en: "Liquid Glass" },
+                  { id: "solid", ar: "صلب واضح", en: "Solid Crisp" },
+                  { id: "oled", ar: "أسود OLED", en: "OLED Black" },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setSurfaceStyle(mode.id)}
+                  aria-pressed={surfaceStyle === mode.id}
+                  className={`px-1.5 py-1 rounded border text-xs transition-colors ${
+                    surfaceStyle === mode.id
+                      ? "bg-accent border-accent text-white"
+                      : "border-border bg-surface-2 text-muted hover:text-text"
+                  }`}
+                >
+                  {tx(mode.ar, mode.en)}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="px-2 py-1 space-y-1 text-text">
+            <div className="flex items-center justify-between">
               <span>{tx("ثيم الشارت", "Canvas Theme")}</span>
             </div>
             <div className="grid grid-cols-4 gap-1">
@@ -964,6 +994,7 @@ export const ChartSettingsGear: React.FC = () => {
                   key={preset.id}
                   type="button"
                   onClick={() => setChartThemePreset(preset.id)}
+                  aria-pressed={chartThemePreset === preset.id}
                   className={`px-1.5 py-0.5 rounded border text-xs transition-colors ${
                     chartThemePreset === preset.id
                       ? "bg-accent border-accent text-white"

@@ -4,7 +4,7 @@ import * as React from "react";
 import { useChartStore } from "@/lib/store";
 
 export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
-  const { theme, setTheme } = useChartStore();
+  const { theme, setTheme, surfaceStyle, setSurfaceStyle } = useChartStore();
 
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -13,16 +13,21 @@ export const ThemeProvider = ({ children }: { children: React.ReactNode }) => {
       if (saved === "dark" || saved === "light") {
         setTheme(saved);
       }
+      const savedSurface = localStorage.getItem("mersadx:surface-style");
+      if (savedSurface === "glass" || savedSurface === "solid" || savedSurface === "oled") {
+        setSurfaceStyle(savedSurface);
+      }
     } catch {
       // ignore storage errors
     }
-  }, [setTheme]);
+  }, [setTheme, setSurfaceStyle]);
 
   React.useEffect(() => {
     const root = document.documentElement;
     root.setAttribute("data-theme", theme);
-    root.style.colorScheme = theme;
-  }, [theme]);
+    root.setAttribute("data-surface-style", surfaceStyle);
+    root.style.colorScheme = surfaceStyle === "oled" ? "dark" : theme;
+  }, [theme, surfaceStyle]);
 
   return <>{children}</>;
 };

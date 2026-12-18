@@ -3,6 +3,7 @@
 import * as React from "react";
 import { X, Download, Copy, Link2, Check, Camera } from "lucide-react";
 import { useChartStore } from "@/lib/store";
+import { resolveCanvasPalette } from "@/lib/chart-visual";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
 import { formatAssetPrice, stripSymbolWorkspaceTag } from "@mersadx/shared";
@@ -24,6 +25,7 @@ export const SnapshotModal: React.FC<SnapshotModalProps> = ({ open, rawDataUrl, 
     activeIndicators,
     hoveredCandle,
     theme,
+    surfaceStyle,
     chartThemePreset,
   } = useChartStore();
   const { tx } = useLocale();
@@ -74,28 +76,12 @@ export const SnapshotModal: React.FC<SnapshotModalProps> = ({ open, rawDataUrl, 
         setComposedUrl(rawDataUrl);
         return;
       }
-      const isPaper = chartThemePreset === "paper" || (chartThemePreset === "default" && theme === "light");
-      const bgHex =
-        chartThemePreset === "oled"
-          ? "#000000"
-          : chartThemePreset === "midnight"
-            ? "#0a1020"
-            : chartThemePreset === "paper"
-              ? "#fbf7ee"
-              : isPaper
-                ? "#ffffff"
-                : "#0f1117";
-      const barHex =
-        chartThemePreset === "oled"
-          ? "#09090b"
-          : chartThemePreset === "midnight"
-            ? "#0f172a"
-            : isPaper
-              ? "#f1f5f9"
-              : "#161922";
-      const borderHex = isPaper ? "#cbd5e1" : "#1f2430";
-      const fgHex = isPaper ? "#0f172a" : "#eef2f7";
-      const mutedHex = isPaper ? "#475569" : "#94a3b8";
+      const palette = resolveCanvasPalette({ theme, preset: chartThemePreset, surfaceStyle });
+      const bgHex = palette.bgSurface;
+      const barHex = palette.bgSurface2;
+      const borderHex = palette.lineColor;
+      const fgHex = palette.strongText;
+      const mutedHex = palette.textColor;
 
       ctx.fillStyle = bgHex;
       ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -161,7 +147,7 @@ export const SnapshotModal: React.FC<SnapshotModalProps> = ({ open, rawDataUrl, 
     return () => {
       cancelled = true;
     };
-  }, [open, rawDataUrl, symbol, timeframe, chartType, activeIndicators, hoveredCandle, caption, theme, chartThemePreset]);
+  }, [open, rawDataUrl, symbol, timeframe, chartType, activeIndicators, hoveredCandle, caption, theme, surfaceStyle, chartThemePreset]);
 
   if (!open) return null;
 

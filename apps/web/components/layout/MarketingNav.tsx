@@ -71,20 +71,22 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
   const ecoActive = ECOSYSTEM_NAV.some((item) => item.href === activePath);
 
   return (
-    <nav className="h-14 border-b liquid-glass sticky top-0 z-50">
-      <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full gap-4">
+    <header className="sticky top-0 z-50 relative">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-b border-border liquid-glass" />
+      <nav className="relative h-14">
+      <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full gap-3 overflow-x-clip">
         <Link href="/" className="shrink-0">
           <BrandLogo />
         </Link>
 
-        <div className="hidden lg:flex items-center gap-1 text-xs xl:text-sm text-muted">
+        <div className="hidden lg:flex items-center gap-0.5 xl:gap-1 text-xs xl:text-sm text-muted min-w-0">
           {PRIMARY_NAV.map((item) => {
             const active = activePath === item.href;
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`px-2.5 py-1.5 rounded-lg transition-colors ${
+                className={`px-2 xl:px-2.5 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
                   active
                     ? "bg-accent/15 text-accent font-medium"
                     : "hover:text-text hover:bg-surface-2/60"
@@ -279,5 +281,6 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
         </div>
       )}
     </nav>
+    </header>
   );
 }
