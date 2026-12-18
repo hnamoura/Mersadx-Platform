@@ -566,8 +566,18 @@ export interface ChartState {
   toggleCustomScript: (id: string) => void;
   updateCustomScriptInputs: (id: string, inputs: Record<string, number | string | boolean>) => void;
   updateCustomScriptResult: (id: string, result: EvalResult, timestamps?: number[]) => void;
+  updateCustomScriptSource: (
+    id: string,
+    patch: Partial<Omit<CustomChartScript, "id">>
+  ) => void;
+  reorderCustomScripts: (fromIndex: number, toIndex: number) => void;
   toggleCustomScriptOverlay: (id: string) => void;
   toggleScriptAutoPaper: (id: string) => void;
+  selectedCustomScriptId: string | null;
+  setSelectedCustomScriptId: (id: string | null) => void;
+  editingChartScriptId: string | null;
+  setEditingChartScriptId: (id: string | null) => void;
+  openCustomScriptEditor: (id: string) => void;
 
   // drawings & favorites & groups
   drawings: Drawing[];
@@ -1329,6 +1339,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [shortcutsModalOpen, setShortcutsModalOpenState] = React.useState(false);
   const [scriptEditorOpen, setScriptEditorOpenState] = React.useState(false);
   const [scriptToEdit, setScriptToEdit] = React.useState<Script | null>(null);
+  const [selectedCustomScriptId, setSelectedCustomScriptId] = React.useState<string | null>(null);
+  const [editingChartScriptId, setEditingChartScriptId] = React.useState<string | null>(null);
   const [indicatorView, setIndicatorViewState] = React.useState<IndicatorView>("all");
   const [indicatorSource, setIndicatorSourceState] = React.useState<IndicatorSource>("built-in");
   const [indicatorCategory, setIndicatorCategoryState] = React.useState<IndicatorCategory | null>(null);
@@ -2972,6 +2984,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       removeCustomScriptFromChart: (id) => {
         setCustomScripts((prev) => prev.filter((s) => s.id !== id));
+        setSelectedCustomScriptId((cur) => (cur === id ? null : cur));
+        setEditingChartScriptId((cur) => (cur === id ? null : cur));
         setActiveScriptToolIdState((cur) => {
           if (cur === id) setActiveScriptPointKeyState(null);
           return cur === id ? null : cur;
@@ -2992,6 +3006,40 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           prev.map((s) => (s.id === id ? { ...s, result, ...(timestamps ? { timestamps } : {}) } : s))
         );
       },
+      updateCustomScriptSource: (id, patch) => {
+        setCustomScripts((prev) =>
+          prev.map((s) => {
+            if (s.id !== id) return s;
+            const nextKind = patch.scriptKind ?? s.scriptKind;
+            const nextOverlay =
+              nextKind === "tool" ? true : patch.overlay !== undefined ? patch.overlay : s.overlay;
+            return {
+              ...s,
+              ...patch,
+              scriptKind: nextKind,
+              overlay: nextOverlay,
+            };
+          })
+        );
+      },
+      reorderCustomScripts: (fromIndex, toIndex) => {
+        setCustomScripts((prev) => {
+          if (
+            fromIndex < 0 ||
+            toIndex < 0 ||
+            fromIndex >= prev.length ||
+            toIndex >= prev.length ||
+            fromIndex === toIndex
+          ) {
+            return prev;
+          }
+          const next = [...prev];
+          const [moved] = next.splice(fromIndex, 1);
+          if (!moved) return prev;
+          next.splice(toIndex, 0, moved);
+          return next;
+        });
+      },
       toggleCustomScriptOverlay: (id) => {
         setCustomScripts((prev) =>
           prev.map((s) => (s.id === id ? { ...s, overlay: !s.overlay } : s))
@@ -3001,6 +3049,38 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         setCustomScripts((prev) =>
           prev.map((s) => (s.id === id ? { ...s, autoForwardPaper: !s.autoForwardPaper } : s))
         );
+      },
+      selectedCustomScriptId,
+      setSelectedCustomScriptId,
+      editingChartScriptId,
+      setEditingChartScriptId,
+      openCustomScriptEditor: (id) => {
+        const scr = customScriptsRef.current.find((s) => s.id === id);
+        if (!scr || scr.isPrivateRuntime || !scr.source?.trim()) return;
+        const kind =
+          scr.scriptKind === "strategy" || scr.scriptKind === "expert"
+            ? "strategy"
+            : scr.scriptKind === "tool"
+              ? "tool"
+              : "indicator";
+        setEditingChartScriptId(scr.id);
+        setScriptToEdit({
+          id: scr.scriptId ?? "",
+          owner_id: profile?.id ?? "",
+          title: scr.title,
+          kind,
+          language: scr.language ?? "mersadscript",
+          source_code: scr.source,
+          is_overlay: scr.overlay,
+          is_public: false,
+          is_private_runtime: false,
+          inputs_json: scr.inputs ?? {},
+          description: null,
+          version: 1,
+          created_at: "",
+          updated_at: "",
+        });
+        setScriptEditorOpenState(true);
       },
       drawings,
       drawingsVisible,
@@ -4903,6 +4983,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       indicatorCategory,
       selectedIndicator,
       selectedIndicatorInstanceId,
+      selectedCustomScriptId,
+      editingChartScriptId,
       alerts,
       alertLogs,
       alertsModalOpen,

@@ -2,9 +2,11 @@
 
 import * as React from "react";
 import { parseSymbolDescriptor } from "@mersadx/shared";
-import { useChartStore } from "@/lib/store";
+import { useChartStore, type CustomChartScript } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { INDICATOR_DEFS, getIndicatorName } from "@/lib/indicators";
+import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
+import { resolveScriptInputValues } from "@/lib/scripting/inputs";
 import {
   ZoomIn,
   ZoomOut,
@@ -21,6 +23,9 @@ import {
   Calendar,
   X,
   ArrowUpDown,
+  Code2,
+  RotateCcw,
+  Crosshair,
 } from "lucide-react";
 
 function useDismissOnEscapeAndOutside(
@@ -123,14 +128,210 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
     setIndicatorsModalOpen,
     toggleCustomScript,
     removeCustomScriptFromChart,
+    updateCustomScriptInputs,
+    toggleCustomScriptOverlay,
+    reorderCustomScripts,
+    openCustomScriptEditor,
+    setActiveScriptToolId,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const [expanded, setExpanded] = React.useState(false);
   const [pillCollapsed, setPillCollapsed] = React.useState(false);
   const [dragIdx, setDragIdx] = React.useState<number | null>(null);
+  const [scriptDragIdx, setScriptDragIdx] = React.useState<number | null>(null);
+  const [inputsScriptId, setInputsScriptId] = React.useState<string | null>(null);
+  const [draftInputs, setDraftInputs] = React.useState<Record<string, number | string | boolean>>({});
+  const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingPatchRef = React.useRef<{
+    id: string;
+    patch: Record<string, number | string | boolean>;
+  } | null>(null);
   const popRef = React.useRef<HTMLDivElement>(null);
-  const closeExpanded = React.useCallback(() => setExpanded(false), []);
-  useDismissOnEscapeAndOutside(expanded, closeExpanded, popRef);
+
+  const activePopoverScript = React.useMemo(
+    () => (inputsScriptId ? customScripts.find((s) => s.id === inputsScriptId) ?? null : null),
+    [inputsScriptId, customScripts]
+  );
+
+  const flushPendingInputs = React.useCallback(() => {
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    const pending = pendingPatchRef.current;
+    if (pending) {
+      pendingPatchRef.current = null;
+      updateCustomScriptInputs(pending.id, pending.patch);
+    }
+  }, [updateCustomScriptInputs]);
+
+  React.useEffect(() => {
+    if (!inputsScriptId) return;
+    if (!activePopoverScript) {
+      setInputsScriptId(null);
+      return;
+    }
+    if (!pendingPatchRef.current || pendingPatchRef.current.id !== activePopoverScript.id) {
+      setDraftInputs(
+        resolveScriptInputValues(activePopoverScript.inputDefs ?? [], activePopoverScript.inputs ?? {})
+      );
+    }
+  }, [inputsScriptId, activePopoverScript]);
+
+  React.useEffect(() => () => flushPendingInputs(), [flushPendingInputs]);
+
+  const closeOverlays = React.useCallback(() => {
+    flushPendingInputs();
+    setExpanded(false);
+    setInputsScriptId(null);
+  }, [flushPendingInputs]);
+  useDismissOnEscapeAndOutside(expanded || Boolean(inputsScriptId), closeOverlays, popRef);
+
+  const handleToggleScriptPopover = React.useCallback(
+    (scr: CustomChartScript) => {
+      flushPendingInputs();
+      setInputsScriptId((cur) => {
+        if (cur === scr.id) return null;
+        setDraftInputs(resolveScriptInputValues(scr.inputDefs ?? [], scr.inputs ?? {}));
+        return scr.id;
+      });
+    },
+    [flushPendingInputs]
+  );
+
+  const handlePopoverInputsChange = React.useCallback(
+    (patch: Record<string, number | string | boolean>) => {
+      if (!activePopoverScript) return;
+      const targetId = activePopoverScript.id;
+      setDraftInputs((prev) => ({ ...prev, ...patch }));
+      pendingPatchRef.current = {
+        id: targetId,
+        patch: {
+          ...(pendingPatchRef.current?.id === targetId ? pendingPatchRef.current.patch : {}),
+          ...patch,
+        },
+      };
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = setTimeout(() => {
+        flushPendingInputs();
+      }, 180);
+    },
+    [activePopoverScript, flushPendingInputs]
+  );
+
+  const handleResetScriptDefaults = React.useCallback(() => {
+    if (!activePopoverScript) return;
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    pendingPatchRef.current = null;
+    const defaults = resolveScriptInputValues(activePopoverScript.inputDefs ?? [], {});
+    setDraftInputs(defaults);
+    updateCustomScriptInputs(activePopoverScript.id, defaults);
+  }, [activePopoverScript, updateCustomScriptInputs]);
+
+  const renderCustomScriptChip = (scr: CustomChartScript, idx: number, compactInline: boolean) => {
+    const canEditSource = !scr.isPrivateRuntime && Boolean(scr.source?.trim());
+    const isTool = scr.scriptKind === "tool";
+    const isPopoverOpen = inputsScriptId === scr.id;
+    const btnSize = compactInline ? "min-w-7 min-h-7" : "min-w-7 min-h-7";
+    const iconSize = compactInline ? "w-3 h-3" : "w-3.5 h-3.5";
+    return (
+      <div
+        key={scr.id}
+        draggable={compactInline}
+        onDragStart={compactInline ? () => setScriptDragIdx(idx) : undefined}
+        onDragOver={compactInline ? (e) => e.preventDefault() : undefined}
+        onDrop={
+          compactInline
+            ? () => {
+                if (scriptDragIdx !== null && scriptDragIdx !== idx) {
+                  reorderCustomScripts(scriptDragIdx, idx);
+                }
+                setScriptDragIdx(null);
+              }
+            : undefined
+        }
+        onDragEnd={compactInline ? () => setScriptDragIdx(null) : undefined}
+        className={`flex items-center gap-0.5 ${compactInline ? "px-1.5" : "px-2"} py-0.5 rounded border text-xs shrink-0 ${
+          compactInline ? "cursor-grab active:cursor-grabbing" : ""
+        } ${
+          scr.visible
+            ? "bg-accent/10 border-accent/40 text-text"
+            : "bg-surface/50 border-border/50 text-muted opacity-60"
+        }`}
+        title={scr.title}
+      >
+        <button
+          type="button"
+          onClick={() => toggleCustomScript(scr.id)}
+          className={`${btnSize} flex items-center justify-center text-accent hover:text-text`}
+          aria-label={tx("تبديل ظهور السكربت", "Toggle script visibility")}
+        >
+          {scr.visible ? <Eye className={iconSize} /> : <EyeOff className={iconSize} />}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleToggleScriptPopover(scr)}
+          className="text-text font-mono truncate max-w-24 hover:text-accent px-0.5"
+          title={tx("مدخلات السكربت", "Script inputs")}
+        >
+          {scr.title}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleToggleScriptPopover(scr)}
+          className={`${btnSize} flex items-center justify-center ${
+            isPopoverOpen ? "text-accent" : "text-muted hover:text-accent"
+          }`}
+          title={tx("إعدادات المدخلات", "Input settings")}
+          aria-label={tx("إعدادات السكربت", "Script settings")}
+        >
+          <Settings className={iconSize} />
+        </button>
+        {!isTool && (
+          <button
+            type="button"
+            onClick={() => toggleCustomScriptOverlay(scr.id)}
+            className={`${btnSize} flex items-center justify-center text-muted hover:text-accent`}
+            title={
+              scr.overlay
+                ? tx("نقل للوحة مستقلة", "Move to separate pane")
+                : tx("نقل على السعر", "Move onto price chart")
+            }
+            aria-label={tx("تبديل لوحة السكربت", "Toggle script pane")}
+          >
+            <ArrowUpDown className={iconSize} />
+          </button>
+        )}
+        {canEditSource && (
+          <button
+            type="button"
+            onClick={() => {
+              flushPendingInputs();
+              setExpanded(false);
+              setInputsScriptId(null);
+              openCustomScriptEditor(scr.id);
+            }}
+            className={`${btnSize} flex items-center justify-center text-muted hover:text-accent`}
+            title={tx("تعديل الكود", "Edit source")}
+            aria-label={tx("تعديل كود السكربت", "Edit script source")}
+          >
+            <Code2 className={iconSize} />
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => removeCustomScriptFromChart(scr.id)}
+          className={`${btnSize} flex items-center justify-center text-muted hover:text-down`}
+          aria-label={tx("إزالة السكربت", "Remove script")}
+        >
+          <X className={iconSize} />
+        </button>
+      </div>
+    );
+  };
 
   const totalCount = activeIndicators.length + customScripts.length;
 
@@ -263,6 +464,7 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
               </div>
             );
           })}
+          {customScripts.slice(0, 4).map((scr, idx) => renderCustomScriptChip(scr, idx, true))}
         </div>
       )}
       {expanded && totalCount > 0 && (
@@ -330,31 +532,108 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
               </div>
             );
           })}
-          {customScripts.map((scr) => (
-            <div
-              key={scr.id}
-              className="flex items-center gap-1 px-2 py-0.5 rounded bg-accent/10 border border-accent/40 text-xs"
-              title={scr.title}
-            >
-              <button
-                type="button"
-                onClick={() => toggleCustomScript(scr.id)}
-                className="min-w-7 min-h-7 flex items-center justify-center text-accent hover:text-text"
-                aria-label={tx("تبديل ظهور السكربت", "Toggle script visibility")}
-              >
-                {scr.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-              </button>
-              <span className="text-text font-mono truncate max-w-28">{scr.title}</span>
-              <button
-                type="button"
-                onClick={() => removeCustomScriptFromChart(scr.id)}
-                className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-down"
-                aria-label={tx("إزالة السكربت", "Remove script")}
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+          {customScripts.map((scr, idx) => renderCustomScriptChip(scr, idx, false))}
+        </div>
+      )}
+      {activePopoverScript && (
+        <div
+          className={`${
+            inline ? "absolute top-full start-0 mt-1" : "mt-1"
+          } w-72 max-w-[calc(100vw-2rem)] z-40 rounded-lg border border-border bg-surface/95 backdrop-blur p-3 shadow-xl space-y-2.5`}
+          role="dialog"
+          aria-label={tx("إعدادات السكربت", "Script Settings")}
+        >
+          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-border/70">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="text-xs font-semibold text-text truncate font-mono">
+                {activePopoverScript.title}
+              </span>
+              {activePopoverScript.scriptKind && (
+                <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent text-[10px] font-mono uppercase shrink-0">
+                  {activePopoverScript.scriptKind}
+                </span>
+              )}
             </div>
-          ))}
+            <button
+              type="button"
+              onClick={() => {
+                flushPendingInputs();
+                setInputsScriptId(null);
+              }}
+              className="w-6 h-6 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
+              aria-label={tx("إغلاق", "Close")}
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+          {activePopoverScript.scriptKind !== "tool" && (
+            <label className="flex items-center justify-between gap-2 text-xs text-text cursor-pointer">
+              <span>{tx("العرض على لوحة السعر", "Overlay on price chart")}</span>
+              <input
+                type="checkbox"
+                checked={activePopoverScript.overlay}
+                onChange={() => toggleCustomScriptOverlay(activePopoverScript.id)}
+              />
+            </label>
+          )}
+          {(activePopoverScript.inputDefs ?? []).length > 0 ? (
+            <>
+              <div className="max-h-64 overflow-y-auto pe-1">
+                <ScriptInputsForm
+                  defs={activePopoverScript.inputDefs ?? []}
+                  values={draftInputs}
+                  onChange={handlePopoverInputsChange}
+                  onPickPoints={
+                    activePopoverScript.scriptKind === "tool" ||
+                    (activePopoverScript.inputDefs ?? []).some((d) => d.kind === "point")
+                      ? () => {
+                          flushPendingInputs();
+                          setActiveScriptToolId(activePopoverScript.id);
+                          setInputsScriptId(null);
+                          setExpanded(false);
+                        }
+                      : undefined
+                  }
+                  onPickSinglePoint={(pointKey) => {
+                    flushPendingInputs();
+                    setActiveScriptToolId(activePopoverScript.id, pointKey);
+                    setInputsScriptId(null);
+                    setExpanded(false);
+                  }}
+                />
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-border/70">
+                <button
+                  type="button"
+                  onClick={handleResetScriptDefaults}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 text-xs text-muted hover:text-text"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{tx("استعادة الافتراضي", "Reset defaults")}</span>
+                </button>
+                {(activePopoverScript.scriptKind === "tool" ||
+                  (activePopoverScript.inputDefs ?? []).some((d) => d.kind === "point")) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      flushPendingInputs();
+                      setActiveScriptToolId(activePopoverScript.id);
+                      setInputsScriptId(null);
+                      setExpanded(false);
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-500/50 bg-amber-500/10 text-amber-600 dark:text-amber-400 hover:bg-amber-500/20 text-xs"
+                  >
+                    <Crosshair className="w-3 h-3" />
+                    <span>{tx("تحديد النقاط", "Pick points")}</span>
+                  </button>
+                )}
+              </div>
+            </>
+          ) : (
+            <div className="text-xs text-muted py-1">
+              {tx("لا توجد مدخلات قابلة للتعديل", "No configurable inputs")}
+            </div>
+          )}
         </div>
       )}
     </div>

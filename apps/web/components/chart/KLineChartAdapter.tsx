@@ -28,11 +28,12 @@ import {
   ensureCustomChartRegistrations,
   resolveIndicatorRegistration,
   resolveCalcParams,
+  createIndicatorTooltipFeatures,
 } from "@/lib/chart-indicators";
 import { isDrawingVisibleForTimeframe, type OhlcBarInput } from "@/lib/quant-indicators";
 import { scriptEngine } from "@/lib/scripting/engine";
 import { loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
-import type { ScriptPanelOutput } from "@/lib/scripting/mersadscript/evaluator";
+import type { EvalResult, ScriptPanelOutput } from "@/lib/scripting/mersadscript/evaluator";
 import { marketFeedBus } from "@/lib/market-feed-bus";
 import { useToast } from "@/lib/toast";
 
@@ -477,6 +478,7 @@ function buildChartStyles(
         showRule: legendVisible ? "always" : "none",
         title: { color: strongText, size: canvasTextSize, family: bilingualFontFamily },
         legend: { color: textColor, size: canvasTextSize, family: bilingualFontFamily },
+        features: createIndicatorTooltipFeatures({ textColor, accentColor, bgSurface2 }),
       },
     },
     xAxis: {
@@ -566,6 +568,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const barsLoadSeqRef = React.useRef<number>(0);
   const replayVisibleCountRef = React.useRef<number>(50);
   const notifiedScriptAlertsRef = React.useRef<Set<string>>(new Set());
+  const [paneScriptResults, setPaneScriptResults] = React.useState<
+    Record<string, { result: EvalResult; timestamps: number[] }>
+  >({});
 
   const {
     symbol: storeSymbol,
@@ -611,9 +616,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     activeIndicators,
     paneIndicators,
     indicatorDefs,
+    toggleIndicator,
+    removeIndicator,
+    setSelectedIndicator,
+    setSelectedIndicatorInstanceId,
+    setIndicatorsModalOpen,
     customScripts,
+    toggleCustomScript,
+    removeCustomScriptFromChart,
     updateCustomScriptInputs,
     updateCustomScriptResult,
+    setSelectedCustomScriptId,
+    openCustomScriptEditor,
     activeScriptToolId,
     activeScriptPointKey,
     setActiveScriptToolId,
@@ -1180,10 +1194,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   setLiveLastPrice(latest.close);
                   if (isPrimary) {
                     evaluatePaperTick(symbol, latest.close, latest.high, latest.low);
-                    if (customScriptsRef.current.length > 0) {
-                      lastWsScriptEvalRef.current = Date.now();
-                      setScriptEvalTick((n) => n + 1);
-                    }
+                  }
+                  if (customScriptsRef.current.length > 0) {
+                    lastWsScriptEvalRef.current = Date.now();
+                    setScriptEvalTick((n) => n + 1);
                   }
                   const ct = chartTypeRef.current;
                   const tickBar =
@@ -1260,12 +1274,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 setLiveLastPrice(mergedBar.close);
                 if (isPrimary) {
                   evaluatePaperTick(symbol, mergedBar.close, mergedBar.high, mergedBar.low);
-                  if (customScriptsRef.current.length > 0) {
-                    const nowMs = Date.now();
-                    if (barOpened || nowMs - lastWsScriptEvalRef.current >= 2000) {
-                      lastWsScriptEvalRef.current = nowMs;
-                      setScriptEvalTick((n) => n + 1);
-                    }
+                }
+                if (customScriptsRef.current.length > 0) {
+                  const nowMs = Date.now();
+                  if (barOpened || nowMs - lastWsScriptEvalRef.current >= 2000) {
+                    lastWsScriptEvalRef.current = nowMs;
+                    setScriptEvalTick((n) => n + 1);
                   }
                 }
               }
@@ -1378,6 +1392,44 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           );
         }
       });
+      chart.subscribeAction?.("onIndicatorTooltipFeatureClick", (ev: any) => {
+        const featureId = ev?.feature?.id;
+        const kcIndId: string | undefined = ev?.indicator?.id;
+        if (!featureId || !kcIndId) return;
+        const actions = tooltipActionRefs.current;
+        if (kcIndId.startsWith("scr_")) {
+          const scrId = kcIndId.slice(4);
+          if (featureId === "settings") {
+            actions.setSelectedIndicator(null);
+            actions.setSelectedCustomScriptId(scrId);
+            actions.setIndicatorsModalOpen(true);
+          } else if (featureId === "edit") {
+            actions.openCustomScriptEditor(scrId);
+          } else if (featureId === "toggle") {
+            actions.toggleCustomScript(scrId);
+          } else if (featureId === "remove") {
+            actions.removeCustomScriptFromChart(scrId);
+          }
+          return;
+        }
+        if (kcIndId.startsWith("ind_")) {
+          const instId = kcIndId.slice(4);
+          if (featureId === "settings") {
+            const inst = actions.effectiveIndicators.find((i) => i.id === instId);
+            const def = inst ? actions.indicatorDefs.find((d) => d.id === inst.defId) : undefined;
+            if (inst && def) {
+              actions.setSelectedCustomScriptId(null);
+              actions.setSelectedIndicator(def);
+              actions.setSelectedIndicatorInstanceId(inst.id);
+              actions.setIndicatorsModalOpen(true);
+            }
+          } else if (featureId === "toggle") {
+            actions.toggleIndicator(instId);
+          } else if (featureId === "remove") {
+            actions.removeIndicator(instId);
+          }
+        }
+      });
       onChartReady?.(chart);
       setChartReadyTick((n) => n + 1);
     })();
@@ -1402,6 +1454,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       loadKlinesRef.current = null;
       allKlinesRef.current = [];
       evalSigMap.clear();
+      if (!isPrimary) setPaneScriptResults({});
       chartRef.current = null;
       indMap.clear();
       scriptMap.clear();
@@ -1699,6 +1752,33 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       ? paneIndicators[paneIndex]
       : activeIndicators;
 
+  const tooltipActionRefs = React.useRef({
+    effectiveIndicators,
+    indicatorDefs,
+    setSelectedIndicator,
+    setSelectedIndicatorInstanceId,
+    setSelectedCustomScriptId,
+    setIndicatorsModalOpen,
+    openCustomScriptEditor,
+    toggleCustomScript,
+    removeCustomScriptFromChart,
+    toggleIndicator,
+    removeIndicator,
+  });
+  tooltipActionRefs.current = {
+    effectiveIndicators,
+    indicatorDefs,
+    setSelectedIndicator,
+    setSelectedIndicatorInstanceId,
+    setSelectedCustomScriptId,
+    setIndicatorsModalOpen,
+    openCustomScriptEditor,
+    toggleCustomScript,
+    removeCustomScriptFromChart,
+    toggleIndicator,
+    removeIndicator,
+  };
+
   const hasFootprintActive = React.useMemo(
     () => effectiveIndicators.some((i) => i.visible && i.defId === "footprint"),
     [effectiveIndicators]
@@ -1946,10 +2026,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
   // Re-evaluate custom scripts automatically when candles reload, replay moves, OR script inputs change
   React.useEffect(() => {
-    if (!isPrimary || allKlinesRef.current.length === 0 || customScripts.length === 0) return;
+    if (allKlinesRef.current.length === 0 || customScripts.length === 0) return;
 
     const visibleRaw = replayMode
-      ? allKlinesRef.current.slice(0, Math.min(allKlinesRef.current.length, Math.max(10, replayVisibleCount)))
+      ? isPrimary
+        ? allKlinesRef.current.slice(0, Math.min(allKlinesRef.current.length, Math.max(10, replayVisibleCount)))
+        : replayCutoffTs
+          ? allKlinesRef.current.filter((k) => k.openTime <= replayCutoffTs)
+          : allKlinesRef.current.slice(0, Math.min(allKlinesRef.current.length, Math.max(10, replayVisibleCount)))
       : allKlinesRef.current;
     const toCandleSlice = (bars: Kline[]) =>
       bars.map((k) => ({
@@ -2033,8 +2117,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             }
             const result = await resp.json();
             notifiedScriptErrsRef.current.delete(scr.id);
-            updateCustomScriptResult(scr.id, result, timestamps);
+            if (isPrimary) {
+              updateCustomScriptResult(scr.id, result, timestamps);
+            } else {
+              setPaneScriptResults((prev) => ({ ...prev, [scr.id]: { result, timestamps } }));
+            }
           } catch (err: any) {
+            if (!isPrimary) return;
             const errMsg = err?.message || tx("فشل تشغيل السكربت الخاص.", "Private script request failed.");
             if (notifiedScriptErrsRef.current.get(scr.id) !== errMsg) {
               notifiedScriptErrsRef.current.set(scr.id, errMsg);
@@ -2090,8 +2179,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           if (cancelled) return;
           if (res.ok && res.result) {
             notifiedScriptErrsRef.current.delete(scr.id);
-            updateCustomScriptResult(scr.id, res.result, timestamps);
-          } else if (res.error) {
+            if (isPrimary) {
+              updateCustomScriptResult(scr.id, res.result, timestamps);
+            } else {
+              setPaneScriptResults((prev) => ({ ...prev, [scr.id]: { result: res.result!, timestamps } }));
+            }
+          } else if (res.error && isPrimary) {
             const prevErr = notifiedScriptErrsRef.current.get(scr.id);
             if (prevErr !== res.error) {
               notifiedScriptErrsRef.current.set(scr.id, res.error);
@@ -2104,7 +2197,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             }
           }
         } catch (err: any) {
-          if (cancelled) return;
+          if (cancelled || !isPrimary) return;
           const msg = err?.message || tx("تعذر تشغيل السكربت", "Script evaluation failed");
           const prevErr = notifiedScriptErrsRef.current.get(scr.id);
           if (prevErr !== msg) {
@@ -2136,12 +2229,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     placePaperOrder,
   };
 
-  // Sync Custom Scripts onto the chart (only on matching primary symbol pane)
+  // Sync Custom Scripts onto the chart (primary & secondary split panes)
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
 
-    const visibleScripts = isMatchingPrimary ? customScripts.filter((s) => s.visible) : [];
+    const visibleScripts = customScripts.filter((s) => {
+      if (!s.visible) return false;
+      return isPrimary || Boolean(paneScriptResults[s.id]);
+    });
     const wanted = new Set(visibleScripts.map((s) => s.id));
 
     for (const [sId, meta] of renderedScriptMapRef.current.entries()) {
@@ -2156,16 +2252,20 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
     const renderTheme: "dark" | "light" = theme === "light" ? "light" : "dark";
     for (const s of visibleScripts) {
+      const scrResult = isPrimary ? s.result : (paneScriptResults[s.id]?.result ?? s.result);
+      const scrTimestamps = isPrimary ? s.timestamps : (paneScriptResults[s.id]?.timestamps ?? s.timestamps);
+      const canEditScript = !s.isPrivateRuntime && Boolean(s.source?.trim());
       const isOverlayScript = Boolean(s.overlay || s.scriptKind === "tool");
       const seriesSig = fnv1aHash(
         JSON.stringify([
           renderTheme,
-          s.timestamps?.length ?? 0,
-          s.timestamps?.[s.timestamps.length - 1] ?? 0,
-          s.result.paintBars ?? [],
-          s.result.levels ?? [],
-          s.result.drawings ?? [],
-          s.result.series ?? [],
+          canEditScript,
+          scrTimestamps?.length ?? 0,
+          scrTimestamps?.[scrTimestamps.length - 1] ?? 0,
+          scrResult.paintBars ?? [],
+          scrResult.levels ?? [],
+          scrResult.drawings ?? [],
+          scrResult.series ?? [],
         ])
       );
       const existing = renderedScriptMapRef.current.get(s.id);
@@ -2182,12 +2282,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             shortName: s.title || "SCRIPT",
             paneId: isOverlayScript ? "candle_pane" : `pane_scr_${s.id}`,
             extendData: {
-              series: s.result.series,
-              timestamps: s.timestamps,
-              paintBars: s.result.paintBars,
-              levels: s.result.levels,
-              drawings: s.result.drawings,
+              series: scrResult.series,
+              timestamps: scrTimestamps,
+              paintBars: scrResult.paintBars,
+              levels: scrResult.levels,
+              drawings: scrResult.drawings,
               theme: renderTheme,
+              canEdit: canEditScript,
             },
           },
           true
@@ -2201,7 +2302,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
 
-      for (const m of s.result.markers ?? []) {
+      for (const m of scrResult.markers ?? []) {
         chart.createOverlay({
           name: "mxScriptMarker",
           groupId: "script-markers",
@@ -2302,7 +2403,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
     }
-  }, [customScripts, isMatchingPrimary, isPrimary, symbol, theme, chartReadyTick, updateCustomScriptInputs, addToast, tx]);
+  }, [customScripts, paneScriptResults, isPrimary, symbol, theme, chartReadyTick, updateCustomScriptInputs, addToast, tx]);
 
   // Sync Compare Symbols onto the chart
   React.useEffect(() => {
@@ -3490,8 +3591,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           </button>
         </div>
       )}
-      {isPrimary &&
-        (() => {
+      {(() => {
           const panelCorners: Record<string, string> = {
             top_left: "top-12 start-3 items-start",
             top_center: "top-16 left-1/2 -translate-x-1/2 items-center",
@@ -3503,10 +3603,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             bottom_center: "bottom-10 left-1/2 -translate-x-1/2 items-center",
             bottom_right: "bottom-10 end-16 items-end",
           };
+          const getRes = (scr: (typeof customScripts)[number]) =>
+            isPrimary ? scr.result : (paneScriptResults[scr.id]?.result ?? null);
           const groupedPanels = new Map<string, Array<{ title: string; panel: ScriptPanelOutput }>>();
           for (const scr of customScripts) {
-            if (!scr.visible || !scr.result.panels?.length) continue;
-            for (const p of scr.result.panels) {
+            const scrRes = getRes(scr);
+            if (!scr.visible || !scrRes?.panels?.length) continue;
+            for (const p of scrRes.panels) {
               if (!p.cells?.length) continue;
               const anchor = panelCorners[p.where] ? p.where : "top_right";
               const list = groupedPanels.get(anchor) ?? [];
@@ -3522,7 +3625,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             return "text-xs";
           };
           const tableScripts = customScripts
-            .filter((s) => s.visible && (s.result.tables?.length ?? 0) > 0)
+            .map((s) => ({ scr: s, res: getRes(s) }))
+            .filter(({ scr, res }) => scr.visible && (res?.tables?.length ?? 0) > 0)
             .slice(0, 2);
           const bottomLeftPanels = groupedPanels.get("bottom_left") ?? [];
           const otherCorners = Array.from(groupedPanels.entries()).filter(([w]) => w !== "bottom_left");
@@ -3608,14 +3712,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   {bottomLeftPanels.map(({ title: scrTitle, panel }, idx) =>
                     renderHudPanel(scrTitle, panel, idx)
                   )}
-                  {tableScripts.map((scr) => (
+                  {tableScripts.map(({ scr, res }) => (
                     <div
                       key={`tbl-${scr.id}`}
                       className="rounded-lg border border-border bg-surface/90 backdrop-blur px-2.5 py-1.5 text-xs shadow-lg min-w-[140px]"
                     >
                       <div className="font-semibold text-accent mb-1 truncate">{scr.title}</div>
                       <div className="space-y-0.5 font-mono">
-                        {scr.result.tables!.slice(0, 5).map((row, rIdx) => (
+                        {(res?.tables ?? []).slice(0, 5).map((row, rIdx) => (
                           <div key={rIdx} className="flex items-center justify-between gap-3">
                             <span className="text-muted">{row.name}</span>
                             <span className="font-bold" style={{ color: row.color }}>

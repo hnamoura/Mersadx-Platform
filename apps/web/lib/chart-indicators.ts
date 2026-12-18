@@ -1,4 +1,4 @@
-import type { KLineData } from "klinecharts";
+import type { KLineData, TooltipFeatureStyle } from "klinecharts";
 import { detectCandlePatterns } from "@/lib/candle-patterns";
 import { formatAIPricePlain, solvePixelYCollisions } from "@/lib/ai/format";
 import type {
@@ -19,6 +19,76 @@ import {
 } from "@/lib/quant-indicators";
 
 let registered = false;
+
+export function createIndicatorTooltipFeatures(opts: {
+  canEdit?: boolean;
+  textColor: string;
+  accentColor: string;
+  bgSurface2: string;
+}): TooltipFeatureStyle[] {
+  const base = {
+    position: "middle" as const,
+    marginLeft: 4,
+    marginTop: 2,
+    marginRight: 0,
+    marginBottom: 0,
+    paddingLeft: 2,
+    paddingTop: 2,
+    paddingRight: 2,
+    paddingBottom: 2,
+    size: 12,
+    color: opts.textColor,
+    activeColor: opts.accentColor,
+    backgroundColor: "transparent",
+    activeBackgroundColor: opts.bgSurface2,
+    borderRadius: 4,
+    type: "path" as const,
+  };
+  const features: TooltipFeatureStyle[] = [
+    {
+      ...base,
+      id: "settings",
+      content: {
+        style: "stroke",
+        lineWidth: 1.25,
+        path: "M1 3 L11 3 M4 1.5 L4 4.5 M1 6 L11 6 M8 4.5 L8 7.5 M1 9 L11 9 M5 7.5 L5 10.5",
+      },
+    },
+  ];
+  if (opts.canEdit) {
+    features.push({
+      ...base,
+      id: "edit",
+      content: {
+        style: "stroke",
+        lineWidth: 1.25,
+        path: "M4.5 2.5 L1.5 6 L4.5 9.5 M7.5 2.5 L10.5 6 L7.5 9.5",
+      },
+    });
+  }
+  features.push(
+    {
+      ...base,
+      id: "toggle",
+      content: {
+        style: "stroke",
+        lineWidth: 1.25,
+        path: "M1 6 Q6 1.5 11 6 Q6 10.5 1 6 Z M5 6 Q6 4.8 7 6 Q6 7.2 5 6 Z",
+      },
+    },
+    {
+      ...base,
+      id: "remove",
+      activeColor: "#ef4444",
+      content: {
+        style: "stroke",
+        lineWidth: 1.25,
+        path: "M2.5 2.5 L9.5 9.5 M9.5 2.5 L2.5 9.5",
+      },
+    }
+  );
+  return features;
+}
 
 export const NATIVE_INDICATOR_MAP: Record<string, string> = {
   ma: "MA",
@@ -1820,6 +1890,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     levels?: LevelResult[];
     drawings?: ScriptDrawingObject[];
     theme?: "dark" | "light";
+    canEdit?: boolean;
   };
 
   function resolveSeriesSourceIdx(
@@ -1928,6 +1999,47 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     calcParams: [],
     figures: [{ key: "s0", title: "V0: ", type: "line" }],
     regenerateFigures: (_params: unknown[]) => [],
+    createTooltipDataSource: ({ indicator, crosshair }) => {
+      const ext = indicator.extendData as CustomScriptExtData | undefined;
+      const isLight = ext?.theme === "light";
+      const features = createIndicatorTooltipFeatures({
+        canEdit: Boolean(ext?.canEdit),
+        textColor: isLight ? "#6b7280" : "#9ca3af",
+        accentColor: "#7c3aed",
+        bgSurface2: isLight ? "#f3f4f6" : "#1f2433",
+      });
+      const rows = (indicator.result ?? []) as Array<Record<string, unknown>>;
+      const idx =
+        typeof crosshair.dataIndex === "number" && crosshair.dataIndex >= 0
+          ? crosshair.dataIndex
+          : rows.length - 1;
+      const row = rows[idx] ?? {};
+      const legends = (indicator.figures ?? [])
+        .filter((fig) => typeof fig.title === "string" && fig.title.length > 0)
+        .map((fig, fIdx) => {
+          const s = ext?.series?.[fIdx];
+          const color = s?.color || "#7c3aed";
+          const rawVal = row[fig.key];
+          const valText =
+            typeof rawVal === "number" && Number.isFinite(rawVal)
+              ? Math.abs(rawVal) >= 100
+                ? rawVal.toFixed(2)
+                : Math.abs(rawVal) >= 1
+                  ? rawVal.toFixed(3)
+                  : rawVal.toFixed(5)
+              : "--";
+          return {
+            title: { text: fig.title!, color },
+            value: { text: valText, color },
+          };
+        });
+      return {
+        name: indicator.shortName || "SCRIPT",
+        calcParamsText: "",
+        features,
+        legends,
+      };
+    },
     calc: (dataList, indicator) => {
       const ext = indicator.extendData as CustomScriptExtData | undefined;
       const seriesList = ext?.series ?? [];

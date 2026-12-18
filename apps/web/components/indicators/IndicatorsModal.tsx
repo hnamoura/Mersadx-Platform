@@ -39,6 +39,8 @@ import {
   Pencil,
   Trash2,
   Settings2,
+  Code2,
+  RotateCcw,
 } from "lucide-react";
 
 const ICON_BY_CATEGORY: Record<string, React.ElementType> = {
@@ -88,6 +90,9 @@ export const IndicatorsModal: React.FC = () => {
     updateCustomScriptInputs,
     updateCustomScriptResult,
     toggleCustomScriptOverlay,
+    selectedCustomScriptId,
+    setSelectedCustomScriptId,
+    openCustomScriptEditor,
     indicatorsModalOpen,
     setIndicatorsModalOpen,
     setScriptEditorOpen,
@@ -104,7 +109,11 @@ export const IndicatorsModal: React.FC = () => {
   const { add } = useToast();
   const [tplName, setTplName] = React.useState("");
 
-  const [selectedCustomId, setSelectedCustomId] = React.useState<string | null>(null);
+  const [rerunningCustomId, setRerunningCustomId] = React.useState<string | null>(null);
+  const closeModal = React.useCallback(() => {
+    setSelectedCustomScriptId(null);
+    setIndicatorsModalOpen(false);
+  }, [setSelectedCustomScriptId, setIndicatorsModalOpen]);
   const [liveBtResult, setLiveBtResult] = React.useState<{
     indId: string;
     trades: number;
@@ -262,8 +271,8 @@ export const IndicatorsModal: React.FC = () => {
     }
   };
   const selectedCustomScript = React.useMemo(
-    () => customScripts.find((s) => s.id === selectedCustomId) ?? null,
-    [customScripts, selectedCustomId]
+    () => customScripts.find((s) => s.id === selectedCustomScriptId) ?? null,
+    [customScripts, selectedCustomScriptId]
   );
 
   const [search, setSearch] = React.useState("");
@@ -395,6 +404,84 @@ export const IndicatorsModal: React.FC = () => {
     return remoteScripts.filter((s) => s.title.toLowerCase().includes(q));
   }, [remoteScripts, search]);
 
+  const filteredActiveCustomScripts = React.useMemo(() => {
+    if (indicatorView === "favorites") return [];
+    const q = search.trim().toLowerCase();
+    if (indicatorView === "all" && indicatorCategory && !q) return [];
+    return customScripts.filter((scr) => {
+      if (!q) return true;
+      return (
+        scr.title.toLowerCase().includes(q) ||
+        (scr.scriptKind ?? "").toLowerCase().includes(q) ||
+        (scr.language ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [customScripts, indicatorView, indicatorCategory, search]);
+
+  const executePrivateScriptRequest = async (opts: {
+    scriptId: string;
+    candles: Awaited<ReturnType<typeof fetchUnifiedKlineChartPoints>>;
+    inputs: Record<string, number | string | boolean>;
+    sourceForOther?: string;
+  }) => {
+    const supabase = getSupabaseClient();
+    const { data: sess } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+    const token = sess?.session?.access_token;
+    if (!token) {
+      throw new Error(tx("سجّل الدخول لتشغيل السكربتات الخاصة.", "Sign in to execute private runtime scripts."));
+    }
+    const otherMap = opts.sourceForOther
+      ? await loadOtherCandlesForScript(
+          opts.sourceForOther,
+          timeframe,
+          opts.candles.length,
+          undefined,
+          opts.inputs
+        )
+      : {};
+    const serializedOther: Record<
+      string,
+      Array<{ timestamp: number; open: number; high: number; low: number; close: number; volume: number }>
+    > = {};
+    for (const [kSym, bars] of Object.entries(otherMap)) {
+      serializedOther[kSym] = bars.map((b) => ({
+        timestamp: b.time,
+        open: b.open,
+        high: b.high,
+        low: b.low,
+        close: b.close,
+        volume: b.volume,
+      }));
+    }
+    const resp = await fetch(`${getApiBaseUrl()}/api/v1/scripts/execute-private`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        script_id: opts.scriptId,
+        symbol,
+        timeframe,
+        other_candles: serializedOther,
+        candles: opts.candles.map((c) => ({
+          timestamp: c.time,
+          open: c.open,
+          high: c.high,
+          low: c.low,
+          close: c.close,
+          volume: c.volume,
+        })),
+        inputs: opts.inputs,
+      }),
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || `Server error (${resp.status})`);
+    }
+    return resp.json();
+  };
+
   const runAndAttachScript = async (script: Script) => {
     setRunningScriptId(script.id);
     try {
@@ -405,62 +492,13 @@ export const IndicatorsModal: React.FC = () => {
       const inputs = resolveScriptInputValues(inputDefs, scriptInputDrafts[script.id]);
 
       if (script.is_private_runtime) {
-        const supabase = getSupabaseClient();
-        const { data: sess } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
-        const token = sess?.session?.access_token;
-        if (!token) {
-          add({
-            title: tx("تسجيل الدخول مطلوب", "Sign-in required"),
-            description: tx(
-              "سجّل الدخول لتشغيل السكربتات الخاصة.",
-              "Sign in to execute private runtime scripts."
-            ),
-            type: "warning",
-          });
-          return;
-        }
-        const ownerOtherMap =
-          script.owner_id === profile?.id && script.source_code
-            ? await loadOtherCandlesForScript(script.source_code, timeframe, candles.length, undefined, inputs)
-            : {};
-        const serializedOther: Record<string, Array<{ timestamp: number; open: number; high: number; low: number; close: number; volume: number }>> = {};
-        for (const [kSym, bars] of Object.entries(ownerOtherMap)) {
-          serializedOther[kSym] = bars.map((b) => ({
-            timestamp: b.time,
-            open: b.open,
-            high: b.high,
-            low: b.low,
-            close: b.close,
-            volume: b.volume,
-          }));
-        }
-        const resp = await fetch(`${getApiBaseUrl()}/api/v1/scripts/execute-private`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({
-            script_id: script.id,
-            symbol,
-            timeframe,
-            other_candles: serializedOther,
-            candles: candles.map((c) => ({
-              timestamp: c.time,
-              open: c.open,
-              high: c.high,
-              low: c.low,
-              close: c.close,
-              volume: c.volume,
-            })),
-            inputs,
-          }),
+        const result = await executePrivateScriptRequest({
+          scriptId: script.id,
+          candles,
+          inputs,
+          sourceForOther:
+            script.owner_id === profile?.id && script.source_code ? script.source_code : undefined,
         });
-        if (!resp.ok) {
-          const err = await resp.json().catch(() => ({}));
-          throw new Error(err.detail || `Server error (${resp.status})`);
-        }
-        const result = await resp.json();
         addCustomScriptToChart({
           title: script.title,
           overlay: script.is_overlay,
@@ -546,7 +584,7 @@ export const IndicatorsModal: React.FC = () => {
     >
       <div
         className="absolute inset-0 bg-black/60 backdrop-blur-sm"
-        onClick={() => setIndicatorsModalOpen(false)}
+        onClick={closeModal}
       />
 
       <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto liquid-panel rounded-2xl overflow-hidden text-text">
@@ -560,7 +598,7 @@ export const IndicatorsModal: React.FC = () => {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Escape") setIndicatorsModalOpen(false);
+                  if (e.key === "Escape") closeModal();
                 }}
                 autoFocus
               />
@@ -619,7 +657,7 @@ export const IndicatorsModal: React.FC = () => {
             )}
             <button
               className="ms-2 w-8 h-8 rounded border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-              onClick={() => setIndicatorsModalOpen(false)}
+              onClick={closeModal}
               title={tx("إغلاق", "Close")}
               aria-label="Close indicators modal"
             >
@@ -868,7 +906,7 @@ export const IndicatorsModal: React.FC = () => {
 
           <div
             className={`${
-              selectedIndicator ? "hidden lg:flex" : "flex"
+              selectedIndicator || selectedCustomScript ? "hidden lg:flex" : "flex"
             } flex-1 min-w-0 flex-col bg-surface`}
           >
             <div className="p-3 border-b border-border bg-surface-2 flex items-center justify-between">
@@ -913,7 +951,7 @@ export const IndicatorsModal: React.FC = () => {
                             : "border-transparent hover:border-border hover:bg-surface-2"
                         }`}
                         onClick={() => {
-                          setSelectedCustomId(null);
+                          setSelectedCustomScriptId(null);
                           setSelectedIndicator(def);
                           setSelectedIndicatorInstanceId(copies[copies.length - 1]?.id ?? null);
                         }}
@@ -975,7 +1013,7 @@ export const IndicatorsModal: React.FC = () => {
                               e.stopPropagation();
                               setSelectedIndicatorInstanceId(null);
                               handleAddWithDraft(def);
-                              setSelectedCustomId(null);
+                              setSelectedCustomScriptId(null);
                               setSelectedIndicator(def);
                             }}
                             title={
@@ -991,51 +1029,76 @@ export const IndicatorsModal: React.FC = () => {
                       </div>
                     );
                   })}
-                  {indicatorView === "on-chart" && customScripts.length > 0 && (
+                  {filteredActiveCustomScripts.length > 0 && (
                     <div className="pt-2 mt-2 border-t border-border/60 space-y-1">
                       <div className="px-3 py-1 text-xs font-semibold text-muted">
                         {tx("سكربتات على الشارت", "Scripts on Chart")}
                       </div>
-                      {customScripts.map((scr) => (
-                        <div
-                          key={scr.id}
-                          onClick={() => {
-                            setSelectedIndicator(null);
-                            setSelectedCustomId(scr.id);
-                          }}
-                          className={`flex items-center justify-between px-3 py-2 rounded border cursor-pointer ${
-                            selectedCustomId === scr.id
-                              ? "border-accent/40 bg-accent/10"
-                              : "border-transparent hover:border-border hover:bg-surface-2"
-                          }`}
-                        >
-                          <span className="text-sm font-medium text-accent truncate">{scr.title}</span>
-                          <div className="flex items-center gap-1">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                toggleCustomScript(scr.id);
-                              }}
-                              className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
-                            >
-                              {scr.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                            </button>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                removeCustomScriptFromChart(scr.id);
-                                if (selectedCustomId === scr.id) setSelectedCustomId(null);
-                              }}
-                              className="w-7 h-7 rounded border border-accent bg-accent/15 text-accent flex items-center justify-center"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
+                      {filteredActiveCustomScripts.map((scr) => {
+                        const canEditSource = !scr.isPrivateRuntime && Boolean(scr.source?.trim());
+                        return (
+                          <div
+                            key={scr.id}
+                            onClick={() => {
+                              setSelectedIndicator(null);
+                              setSelectedCustomScriptId(scr.id);
+                            }}
+                            className={`flex items-center justify-between px-3 py-2 rounded border cursor-pointer ${
+                              selectedCustomScriptId === scr.id
+                                ? "border-accent/40 bg-accent/10"
+                                : "border-transparent hover:border-border hover:bg-surface-2"
+                            }`}
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="text-sm font-medium text-accent truncate">{scr.title}</span>
+                              {scr.isPrivateRuntime && <Lock className="w-3 h-3 text-amber-400 shrink-0" />}
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              {canEditSource && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    closeModal();
+                                    openCustomScriptEditor(scr.id);
+                                  }}
+                                  className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-accent flex items-center justify-center"
+                                  title={tx("تعديل الكود", "Edit source")}
+                                  aria-label={tx("تعديل الكود", "Edit source")}
+                                >
+                                  <Code2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleCustomScript(scr.id);
+                                }}
+                                className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
+                                title={tx("إظهار/إخفاء", "Toggle visibility")}
+                              >
+                                {scr.visible ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  removeCustomScriptFromChart(scr.id);
+                                  if (selectedCustomScriptId === scr.id) setSelectedCustomScriptId(null);
+                                }}
+                                className="w-7 h-7 rounded border border-accent bg-accent/15 text-accent flex items-center justify-center"
+                                title={tx("إزالة", "Remove")}
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
-                  {filteredDefs.length === 0 && !(indicatorView === "on-chart" && customScripts.length > 0) && (
+                  {filteredDefs.length === 0 && filteredActiveCustomScripts.length === 0 && (
                     <div className="py-8 text-center text-xs text-muted">
                       {tx("لا توجد نتائج", "No matching indicators")}
                     </div>
@@ -1244,77 +1307,150 @@ export const IndicatorsModal: React.FC = () => {
           >
             {selectedCustomScript && !selectedIndicator ? (
               <div className="p-3 overflow-y-auto flex-1 space-y-3">
-                <div className="flex items-center justify-between pb-2 border-b border-border">
-                  <span className="text-xs font-semibold text-text truncate">
-                    {selectedCustomScript.title}
-                  </span>
-                  <button
-                    className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
-                    onClick={() => setSelectedCustomId(null)}
-                    title={tx("رجوع", "Back")}
-                  >
-                    <ChevronLeft className="w-3 h-3" />
-                  </button>
+                <div className="flex items-center justify-between pb-2 border-b border-border gap-2">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="text-xs font-semibold text-text truncate">
+                      {selectedCustomScript.title}
+                    </span>
+                    {selectedCustomScript.isPrivateRuntime && (
+                      <Lock className="w-3 h-3 text-amber-400 shrink-0" />
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {!selectedCustomScript.isPrivateRuntime && Boolean(selectedCustomScript.source?.trim()) && (
+                      <button
+                        type="button"
+                        className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-accent flex items-center justify-center"
+                        onClick={() => {
+                          const id = selectedCustomScript.id;
+                          closeModal();
+                          openCustomScriptEditor(id);
+                        }}
+                        title={tx("تعديل الكود", "Edit source")}
+                        aria-label={tx("تعديل الكود", "Edit source")}
+                      >
+                        <Code2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-text flex items-center justify-center"
+                      onClick={() => setSelectedCustomScriptId(null)}
+                      title={tx("رجوع", "Back")}
+                    >
+                      <ChevronLeft className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
-                <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={selectedCustomScript.overlay}
-                    onChange={() => toggleCustomScriptOverlay(selectedCustomScript.id)}
-                  />
-                  <span>{tx("لوحة السعر", "Price panel")}</span>
-                </label>
+                {selectedCustomScript.scriptKind !== "tool" && (
+                  <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedCustomScript.overlay}
+                      onChange={() => toggleCustomScriptOverlay(selectedCustomScript.id)}
+                    />
+                    <span>{tx("لوحة السعر", "Price panel")}</span>
+                  </label>
+                )}
                 <ScriptInputsForm
                   defs={selectedCustomScript.inputDefs ?? []}
                   values={selectedCustomScript.inputs ?? {}}
                   onChange={(patch) => updateCustomScriptInputs(selectedCustomScript.id, patch)}
                   onPickPoints={() => {
                     setActiveScriptToolId(selectedCustomScript.id);
-                    setIndicatorsModalOpen(false);
+                    closeModal();
                   }}
                   onPickSinglePoint={(pointKey) => {
                     setActiveScriptToolId(selectedCustomScript.id, pointKey);
-                    setIndicatorsModalOpen(false);
+                    closeModal();
                   }}
                 />
-                {selectedCustomScript.source && selectedCustomScript.language && (
+                {(selectedCustomScript.inputDefs ?? []).length > 0 && (
                   <button
+                    type="button"
+                    onClick={() =>
+                      updateCustomScriptInputs(
+                        selectedCustomScript.id,
+                        resolveScriptInputValues(selectedCustomScript.inputDefs ?? [], {})
+                      )
+                    }
+                    className="w-full py-1.5 rounded border border-border bg-surface text-xs text-muted hover:text-text flex items-center justify-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{tx("استعادة الافتراضي", "Reset defaults")}</span>
+                  </button>
+                )}
+                {((selectedCustomScript.isPrivateRuntime && selectedCustomScript.scriptId) ||
+                  (selectedCustomScript.source && selectedCustomScript.language)) && (
+                  <button
+                    type="button"
+                    disabled={rerunningCustomId === selectedCustomScript.id}
                     onClick={async () => {
+                      setRerunningCustomId(selectedCustomScript.id);
                       try {
                         const candles = await fetchUnifiedKlineChartPoints(symbol, timeframe, 500);
-                        const otherCandles = await loadOtherCandlesForScript(
-                          selectedCustomScript.source!,
-                          timeframe,
-                          candles.length,
-                          undefined,
-                          selectedCustomScript.inputs
-                        );
-                        const res = await scriptEngine.run(
-                          selectedCustomScript.language!,
-                          selectedCustomScript.source!,
-                          {
+                        if (selectedCustomScript.isPrivateRuntime && selectedCustomScript.scriptId) {
+                          const result = await executePrivateScriptRequest({
+                            scriptId: selectedCustomScript.scriptId,
                             candles,
                             inputs: selectedCustomScript.inputs ?? {},
-                            symbol,
-                            otherCandles,
-                            theme: theme === "light" ? "light" : "dark",
-                          }
-                        );
-                        if (res.ok && res.result) {
+                            sourceForOther: selectedCustomScript.source || undefined,
+                          });
                           updateCustomScriptResult(
                             selectedCustomScript.id,
-                            res.result,
+                            result,
                             candles.map((c) => c.time)
                           );
                           add({ title: tx("تم التحديث", "Script Updated"), type: "success", duration: 2000 });
+                        } else if (selectedCustomScript.source && selectedCustomScript.language) {
+                          const otherCandles = await loadOtherCandlesForScript(
+                            selectedCustomScript.source,
+                            timeframe,
+                            candles.length,
+                            undefined,
+                            selectedCustomScript.inputs
+                          );
+                          const res = await scriptEngine.run(
+                            selectedCustomScript.language,
+                            selectedCustomScript.source,
+                            {
+                              candles,
+                              inputs: selectedCustomScript.inputs ?? {},
+                              symbol,
+                              otherCandles,
+                              theme: theme === "light" ? "light" : "dark",
+                            }
+                          );
+                          if (res.ok && res.result) {
+                            updateCustomScriptResult(
+                              selectedCustomScript.id,
+                              res.result,
+                              candles.map((c) => c.time)
+                            );
+                            add({ title: tx("تم التحديث", "Script Updated"), type: "success", duration: 2000 });
+                          } else if (res.error) {
+                            add({
+                              title: tx("فشل التحديث", "Script Update Failed"),
+                              description: res.error,
+                              type: "error",
+                            });
+                          }
                         }
-                      } catch {
-                        // handled gracefully
+                      } catch (err: any) {
+                        add({
+                          title: tx("فشل التحديث", "Script Update Failed"),
+                          description: err?.message || tx("فشل التنفيذ", "Execution failed"),
+                          type: "error",
+                        });
+                      } finally {
+                        setRerunningCustomId(null);
                       }
                     }}
-                    className="w-full py-2 rounded bg-accent text-white text-xs font-medium"
+                    className="w-full py-2 rounded bg-accent text-white text-xs font-medium disabled:opacity-50"
                   >
-                    {tx("إعادة التشغيل والتطبيق", "Re-run & Apply")}
+                    {rerunningCustomId === selectedCustomScript.id
+                      ? tx("جاري التشغيل…", "Running…")
+                      : tx("إعادة التشغيل والتطبيق", "Re-run & Apply")}
                   </button>
                 )}
               </div>

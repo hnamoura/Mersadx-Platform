@@ -101,6 +101,9 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     setAuthModalOpen,
     scriptToEdit,
     setScriptToEdit,
+    customScripts,
+    editingChartScriptId,
+    setEditingChartScriptId,
     chartActionsRef,
     setPrefillSymbol,
     setAlertsModalOpen,
@@ -395,7 +398,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     if (!open || !scriptToEdit) return;
     const lang: ScriptLanguage =
       scriptToEdit.language === "js_wasm" ? "js_wasm" : "mersadscript";
-    setEditingScriptId(scriptToEdit.id);
+    setEditingScriptId(scriptToEdit.id ? scriptToEdit.id : null);
     setTitle(scriptToEdit.title);
     setLanguage(lang);
     setScriptKind(scriptToEdit.kind === "strategy" ? "strategy" : scriptToEdit.kind === "tool" ? "tool" : "indicator");
@@ -404,15 +407,20 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     setIsPublic(Boolean(scriptToEdit.is_public));
     setIsPrivateRuntime(Boolean(scriptToEdit.is_private_runtime));
     setScriptDescription(scriptToEdit.description ?? "");
+    const chartScr = editingChartScriptId
+      ? customScripts.find((s) => s.id === editingChartScriptId)
+      : undefined;
+    setDeepBacktest(Boolean(chartScr?.deepBacktest));
+    setBarMagnifier(Boolean(chartScr?.barMagnifier));
     setError(null);
-    setResult(null);
+    setResult(chartScr?.result ?? null);
     setInputOverrides(
       scriptToEdit.inputs_json && typeof scriptToEdit.inputs_json === "object"
         ? { ...(scriptToEdit.inputs_json as Record<string, number | string | boolean>) }
         : {}
     );
     setScriptToEdit(null);
-  }, [open, scriptToEdit, setScriptToEdit]);
+  }, [open, scriptToEdit, setScriptToEdit, editingChartScriptId, customScripts]);
 
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
@@ -689,6 +697,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
 
   const handleNewScript = () => {
     setEditingScriptId(null);
+    setEditingChartScriptId(null);
     setTitle("Custom Indicator");
     setIsOverlay(true);
     setSource(
@@ -705,6 +714,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     setLanguage(lang);
     if (lang === "js_wasm") setIsPrivateRuntime(false);
     setEditingScriptId(null);
+    setEditingChartScriptId(null);
     setIsOverlay(true);
     setSource(EXAMPLES[lang]);
     setError(null);
@@ -1164,11 +1174,17 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                   className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text disabled:opacity-40"
                   onClick={handleAddToChart}
                   disabled={!result}
-                  title={tx("أضفه إلى الشارت", "Add to Chart")}
-                  aria-label="Add to chart"
+                  title={
+                    editingChartScriptId
+                      ? tx("تحديث السكربت على الشارت", "Update on Chart")
+                      : tx("أضفه إلى الشارت", "Add to Chart")
+                  }
+                  aria-label={editingChartScriptId ? "Update on chart" : "Add to chart"}
                 >
                   <LineChart className="w-3 h-3 text-accent" />
-                  <span className="hidden md:inline">{tx("للشارت", "To Chart")}</span>
+                  <span className="hidden md:inline">
+                    {editingChartScriptId ? tx("تحديث", "Update") : tx("للشارت", "To Chart")}
+                  </span>
                 </button>
               </div>
             </div>

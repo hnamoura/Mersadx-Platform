@@ -99,6 +99,8 @@ import {
   User,
   MoreHorizontal,
   Activity,
+  Settings,
+  Code2,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
@@ -223,6 +225,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     clearLimitNotice,
     setSymbolSearchOpen,
     addCustomScriptToChart,
+    updateCustomScriptSource,
+    editingChartScriptId,
+    setEditingChartScriptId,
     aiSchool,
     aiZones,
     aiSummaryAr,
@@ -572,8 +577,16 @@ export const TopBar: React.FC<TopBarProps> = ({
         onClose={() => {
           setScriptEditorOpen(false);
           setScriptToEdit(null);
+          setEditingChartScriptId(null);
         }}
-        onAddToChart={(payload) => addCustomScriptToChart(payload)}
+        onAddToChart={(payload) => {
+          if (editingChartScriptId) {
+            updateCustomScriptSource(editingChartScriptId, payload);
+            setEditingChartScriptId(null);
+          } else {
+            addCustomScriptToChart(payload);
+          }
+        }}
       />
       <ShortcutsModal />
       {liveRoomId && (
@@ -1415,6 +1428,11 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     customScripts,
     toggleCustomScript,
     removeCustomScriptFromChart,
+    reorderCustomScripts,
+    setSelectedCustomScriptId,
+    openCustomScriptEditor,
+    setSelectedIndicator,
+    setIndicatorsModalOpen,
     compareSymbols,
     removeCompareSymbol,
     drawings,
@@ -2818,32 +2836,88 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                   <div className="text-xs font-semibold text-muted px-1">
                     {tx("سكربتات مرصاد", "MersadScript")} ({customScripts.length})
                   </div>
-                  {customScripts.map((cs) => (
-                    <div
-                      key={cs.id}
-                      className="flex items-center justify-between p-1.5 rounded border border-border/50 bg-surface-2 text-xs gap-1"
-                    >
-                      <span className="truncate font-mono text-accent">{cs.title}</span>
-                      <div className="flex items-center gap-0.5 shrink-0">
+                  {customScripts.map((cs, idx) => {
+                    const canEditSource = !cs.isPrivateRuntime && Boolean(cs.source?.trim());
+                    return (
+                      <div
+                        key={cs.id}
+                        className="flex items-center justify-between p-1.5 rounded border border-border/50 bg-surface-2 text-xs gap-1"
+                      >
                         <button
                           type="button"
-                          onClick={() => toggleCustomScript(cs.id)}
-                          className="p-1 text-muted hover:text-text"
-                          aria-label={cs.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
+                          onClick={() => {
+                            setSelectedIndicator(null);
+                            setSelectedCustomScriptId(cs.id);
+                            setIndicatorsModalOpen(true);
+                          }}
+                          className="truncate font-mono text-accent hover:underline text-start flex-1 min-w-0"
+                          title={tx("إعدادات السكربت", "Script settings")}
                         >
-                          {cs.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                          {cs.title}
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => removeCustomScriptFromChart(cs.id)}
-                          className="p-1 text-muted hover:text-down"
-                          aria-label={tx("حذف", "Delete")}
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => reorderCustomScripts(idx, idx - 1)}
+                            className="p-1 text-muted hover:text-text disabled:opacity-30"
+                            title={tx("تحريك للأعلى", "Move up")}
+                          >
+                            <ChevronUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === customScripts.length - 1}
+                            onClick={() => reorderCustomScripts(idx, idx + 1)}
+                            className="p-1 text-muted hover:text-text disabled:opacity-30"
+                            title={tx("تحريك للأسفل", "Move down")}
+                          >
+                            <ChevronDown className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedIndicator(null);
+                              setSelectedCustomScriptId(cs.id);
+                              setIndicatorsModalOpen(true);
+                            }}
+                            className="p-1 text-muted hover:text-accent"
+                            title={tx("إعدادات السكربت", "Script settings")}
+                            aria-label={tx("إعدادات السكربت", "Script settings")}
+                          >
+                            <Settings className="w-3 h-3" />
+                          </button>
+                          {canEditSource && (
+                            <button
+                              type="button"
+                              onClick={() => openCustomScriptEditor(cs.id)}
+                              className="p-1 text-muted hover:text-accent"
+                              title={tx("تعديل الكود", "Edit source")}
+                              aria-label={tx("تعديل الكود", "Edit source")}
+                            >
+                              <Code2 className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => toggleCustomScript(cs.id)}
+                            className="p-1 text-muted hover:text-text"
+                            aria-label={cs.visible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}
+                          >
+                            {cs.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeCustomScriptFromChart(cs.id)}
+                            className="p-1 text-muted hover:text-down"
+                            aria-label={tx("حذف", "Delete")}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
