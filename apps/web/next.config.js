@@ -13,8 +13,8 @@ const cspReportOnly = [
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ["@mersadx/shared"],
-  experimental: {
-    turbo: { rules: { "*.svg": { loaders: ["@svgr/webpack"], as: "*.tsx" } } }
+  turbopack: {
+    rules: { "*.svg": { loaders: ["@svgr/webpack"], as: "*.tsx" } },
   },
   async headers() {
     return [

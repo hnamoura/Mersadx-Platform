@@ -3,6 +3,7 @@
 import * as React from "react";
 import { INDICATOR_DEFS } from "@/lib/indicators";
 import { useUIStore } from "@/lib/stores/ui-store";
+import { useAIStore } from "@/lib/stores/ai-store";
 import { getApiBaseUrl } from "@/lib/api";
 import { isDelayedSymbol, parseSymbolDescriptor, type TickerView } from "@mersadx/shared";
 import {
@@ -1552,24 +1553,40 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     Record<string, { count: number; updatedAt: number }>
   >({});
 
-  // AI analysis
-  const [aiZones, setAIZonesState] = React.useState<AIZone[]>([]);
-  const [aiBias, setAIBiasState] = React.useState<string>("neutral");
-  const [aiSummaryAr, setAISummaryAr] = React.useState("");
-  const [aiSummaryEn, setAISummaryEn] = React.useState("");
-  const [aiSchool, setAISchoolState] = React.useState<AISchool>("confluence");
-  const setAISchool = React.useCallback((next: AISchool) => {
-    setAISchoolState(next);
-    setAILayerVisibilityState(getDefaultLayersForSchool(next));
-  }, []);
-  const [aiAnalysisLoading, setAIAnalysisLoadingState] = React.useState(false);
-  const [aiBannerVisible, setAIBannerVisible] = React.useState(true);
-  const [aiHistory, setAIHistory] = React.useState<AIAnalysis[]>([]);
-  const [aiAnalysis, setAIAnalysisState] = React.useState<AIAnalysisPayload | null>(null);
-  const [aiLayerVisibility, setAILayerVisibilityState] = React.useState<AILayerVisibility>(() => getDefaultLayersForSchool("confluence"));
-  const [selectedAIOverlayId, setSelectedAIOverlayId] = React.useState<string | null>(null);
-  const [aiShowAlternateWave, setAIShowAlternateWave] = React.useState(false);
-  const [aiShowAlternateHarmonic, setAIShowAlternateHarmonic] = React.useState(false);
+  // AI analysis (backed by Zustand useAIStore slice)
+  const aiZones = useAIStore((s) => s.aiZones);
+  const setAIZonesState = useAIStore((s) => s.setAIZones);
+  const aiBias = useAIStore((s) => s.aiBias);
+  const setAIBiasState = useAIStore((s) => s.setAIBias);
+  const aiSummaryAr = useAIStore((s) => s.aiSummaryAr);
+  const setAISummaryAr = useAIStore((s) => s.setAISummaryAr);
+  const aiSummaryEn = useAIStore((s) => s.aiSummaryEn);
+  const setAISummaryEn = useAIStore((s) => s.setAISummaryEn);
+  const aiSchool = useAIStore((s) => s.aiSchool);
+  const setAISchoolState = useAIStore((s) => s.setAISchoolState);
+  const setAISchool = useAIStore((s) => s.setAISchool);
+  const aiAnalysisLoading = useAIStore((s) => s.aiAnalysisLoading);
+  const setAIAnalysisLoadingState = useAIStore((s) => s.setAIAnalysisLoading);
+  const aiBannerVisible = useAIStore((s) => s.aiBannerVisible);
+  const setAIBannerVisible = useAIStore((s) => s.setAIBannerVisible);
+  const aiHistory = useAIStore((s) => s.aiHistory);
+  const setAIHistory = useAIStore((s) => s.setAIHistory);
+  const removeAIHistoryItem = useAIStore((s) => s.removeAIHistoryItem);
+  const aiAnalysis = useAIStore((s) => s.aiAnalysis);
+  const setAIAnalysisState = useAIStore((s) => s.setAIAnalysisState);
+  const aiLayerVisibility = useAIStore((s) => s.aiLayerVisibility);
+  const setAILayerVisibilityState = useAIStore((s) => s.setAILayerVisibilityState);
+  const setAILayerVisibility = useAIStore((s) => s.setAILayerVisibility);
+  const selectedAIOverlayId = useAIStore((s) => s.selectedAIOverlayId);
+  const setSelectedAIOverlayId = useAIStore((s) => s.setSelectedAIOverlayId);
+  const aiShowAlternateWave = useAIStore((s) => s.aiShowAlternateWave);
+  const setAIShowAlternateWave = useAIStore((s) => s.setAIShowAlternateWave);
+  const aiShowAlternateHarmonic = useAIStore((s) => s.aiShowAlternateHarmonic);
+  const setAIShowAlternateHarmonic = useAIStore((s) => s.setAIShowAlternateHarmonic);
+  const toggleAIZoneVisibility = useAIStore((s) => s.toggleAIZoneVisibility);
+  const applyAIAnalysisPayload = useAIStore((s) => s.applyAIAnalysisPayload);
+  const applyAIAnalysis = useAIStore((s) => s.applyAIAnalysis);
+  const clearAIAnalysis = useAIStore((s) => s.clearAIAnalysis);
   const [connectionStatus, setConnectionStatus] = React.useState<ConnectionStatus>("live");
   const [timeZone, setTimeZoneState] = React.useState<TimeZoneOption>("UTC");
   const [activePaneIndex, setActivePaneIndex] = React.useState(0);
@@ -2067,7 +2084,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     } finally {
       setLocalHydrated(true);
     }
-  }, []);
+  }, [
+    setAIAnalysisState,
+    setAIBannerVisible,
+    setAIBiasState,
+    setAILayerVisibilityState,
+    setAISchoolState,
+    setAISummaryAr,
+    setAISummaryEn,
+    setAIZonesState,
+  ]);
 
   // Persist to localStorage on change (guarded against StrictMode initial unhydrated write)
   React.useEffect(() => {
@@ -2471,7 +2497,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     if (!error && data) {
       setAIHistory(data as AIAnalysis[]);
     }
-  }, [profile]);
+  }, [profile, setAIHistory]);
 
   const deleteAIHistoryItem = React.useCallback(
     async (id: string): Promise<boolean> => {
@@ -2499,10 +2525,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           return false;
         }
       }
-      setAIHistory((prev) => prev.filter((item) => item.id !== cleanId));
+      removeAIHistoryItem(cleanId);
       return true;
     },
-    [profile]
+    [profile, removeAIHistoryItem]
   );
 
   const refreshProfile = React.useCallback(async () => {
@@ -2520,13 +2546,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     cloudHydratedRef.current = false;
     lastHydratedUserIdRef.current = null;
     setProfileState(null);
-    setAIHistory([]);
-    setAIAnalysisState(null);
-    setAIZonesState([]);
-    setAIBiasState("neutral");
-    setAISummaryAr("");
-    setAISummaryEn("");
-    setSelectedAIOverlayId(null);
+    clearAIAnalysis();
     setAlerts([]);
     setAlertLogs([]);
     setCustomScripts([]);
@@ -2574,7 +2594,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         // ignore storage errors
       }
     }
-  }, []);
+  }, [clearAIAnalysis]);
 
   // Restore Supabase session & load user's cloud workspace, alerts, and AI history
   React.useEffect(() => {
@@ -2943,7 +2963,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       active = false;
       sub.subscription.unsubscribe();
     };
-  }, [resetAccountScopedState]);
+  }, [resetAccountScopedState, setAIHistory]);
 
   // Load cloud drawings when user + symbol + timeframe changes
   React.useEffect(() => {
@@ -4544,41 +4564,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       deleteAIHistoryItem,
       aiAnalysis,
       aiLayerVisibility,
-      setAILayerVisibility: (partial) => {
-        setAILayerVisibilityState((prev) => ({ ...prev, ...partial }));
-      },
+      setAILayerVisibility,
       selectedAIOverlayId,
       setSelectedAIOverlayId,
       aiShowAlternateWave,
       setAIShowAlternateWave,
       aiShowAlternateHarmonic,
       setAIShowAlternateHarmonic,
-      toggleAIZoneVisibility: (zoneId) => {
-        setAIZonesState((prev) =>
-          prev.map((z, idx) => ((z.id || `z-${idx}`) === zoneId ? { ...z, visible: z.visible === false } : z))
-        );
-        setAIAnalysisState((prev) =>
-          prev
-            ? {
-                ...prev,
-                zones: prev.zones.map((z, idx) =>
-                  (z.id || `z-${idx}`) === zoneId ? { ...z, visible: z.visible === false } : z
-                ),
-              }
-            : null
-        );
-      },
+      toggleAIZoneVisibility,
       setAIAnalysisPayload: (payload) => {
-        setAIAnalysisState(payload);
-        setSelectedAIOverlayId(null);
-        setAIShowAlternateWave(false);
-        setAIShowAlternateHarmonic(false);
+        applyAIAnalysisPayload(payload);
         if (!payload) {
-          setAIZonesState([]);
-          setAIBiasState("neutral");
-          setAISummaryAr("");
-          setAISummaryEn("");
-          setAIBannerVisible(false);
           if (typeof window !== "undefined") {
             try {
               localStorage.removeItem("mersadx:lastAI");
@@ -4588,17 +4584,6 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           }
           return;
         }
-        setAISchoolState(payload.school);
-        const nextLayers = getDefaultLayersForSchool(payload.school);
-        if (payload.school === "fibonacci" && payload.zones.length > 0) {
-          nextLayers.zones = true;
-        }
-        setAILayerVisibilityState(nextLayers);
-        setAIZonesState(payload.zones);
-        setAIBiasState(payload.bias);
-        setAISummaryAr(payload.summaryAr);
-        setAISummaryEn(payload.summaryEn);
-        setAIBannerVisible(true);
         if (typeof window !== "undefined") {
           try {
             localStorage.setItem(
@@ -4617,13 +4602,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         }
       },
       setAIAnalysis: (zones, bias, summaryAr = "", summaryEn = "") => {
-        setAIAnalysisState(null);
-        setSelectedAIOverlayId(null);
-        setAIZonesState(zones);
-        setAIBiasState(bias);
-        setAISummaryAr(summaryAr);
-        setAISummaryEn(summaryEn);
-        setAIBannerVisible(zones.length > 0 || Boolean(summaryAr || summaryEn));
+        applyAIAnalysis(zones, bias, summaryAr, summaryEn);
         if (typeof window !== "undefined" && (zones.length > 0 || summaryAr || summaryEn)) {
           try {
             localStorage.setItem(
@@ -5797,12 +5776,21 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       aiSchool,
       setAISchool,
       aiAnalysisLoading,
+      setAIAnalysisLoadingState,
       aiBannerVisible,
+      setAIBannerVisible,
       aiAnalysis,
       aiLayerVisibility,
+      setAILayerVisibility,
       selectedAIOverlayId,
+      setSelectedAIOverlayId,
       aiShowAlternateWave,
+      setAIShowAlternateWave,
       aiShowAlternateHarmonic,
+      setAIShowAlternateHarmonic,
+      toggleAIZoneVisibility,
+      applyAIAnalysisPayload,
+      applyAIAnalysis,
       aiHistory,
       refreshAIHistory,
       deleteAIHistoryItem,

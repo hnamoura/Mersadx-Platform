@@ -72,7 +72,7 @@ export const Sparkline: React.FC<{ symbol: string; compact?: boolean; trendHint?
         ? "M1,13 L11,10 L21,11 L32,6 L43,3"
         : "M1,4 L11,7 L21,6 L32,11 L43,13";
       return (
-        <div ref={hostRef} className="w-[44px] h-[16px] shrink-0" aria-hidden="true">
+        <div ref={hostRef} className="w-[44px] h-[16px] shrink-0 overflow-hidden" aria-hidden="true">
           <svg width={width} height={height} className={`${stroke} opacity-70`} style={{ display: "block" }}>
             <path d={d} fill="none" stroke="currentColor" strokeWidth={1.25} strokeLinecap="round" strokeLinejoin="round" />
           </svg>
@@ -105,7 +105,7 @@ export const Sparkline: React.FC<{ symbol: string; compact?: boolean; trendHint?
 
   if (compact) {
     return (
-      <div ref={hostRef} className="w-[44px] h-[16px] shrink-0" aria-hidden="true">
+      <div ref={hostRef} className="w-[44px] h-[16px] shrink-0 overflow-hidden" aria-hidden="true">
         <svg width={width} height={height} className={direction} style={{ display: "block" }}>
           <path
             d={path}
