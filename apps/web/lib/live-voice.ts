@@ -397,14 +397,15 @@ export function useLiveRoomVoice({
 
   // Reset and tear down peers when room changes or unmounts
   React.useEffect(() => {
+    const currentPeerId = peerIdRef.current;
     return () => {
       if (!isHost && listenerJoinedRef.current) {
-        sendSignal({ kind: "listener-leave", listenerPeerId: peerIdRef.current });
+        sendSignal({ kind: "listener-leave", listenerPeerId: currentPeerId });
       }
       if (isHost && voiceActiveRef.current) {
         sendSignal({
           kind: "host-voice-status",
-          hostPeerId: peerIdRef.current,
+          hostPeerId: currentPeerId,
           enabled: false,
           muted: true,
         });

@@ -30,9 +30,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=deps /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=deps /usr/local/bin /usr/local/bin
 
-# Copy API runtime code and SQL migrations so redeploys can auto-apply schema updates
+# Copy API runtime code, SQL migrations, and shared curated asset catalog
 COPY apps/api/ .
 COPY infra/supabase/migrations/ ./migrations/
+COPY packages/shared/src/curated-assets.json ./curated-assets.json
 
 RUN adduser --disabled-password --gecos "" --uid 10001 appuser && chown -R appuser:appuser /app
 USER appuser

@@ -9,6 +9,7 @@ Render's 512 MB memory budget.
 
 import asyncio
 import calendar
+import json
 import os
 import re
 import sys
@@ -16,6 +17,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import math
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -164,156 +166,55 @@ def cache_ttl(interval: str) -> float:
     return SLOW_TTL if interval in ("1d", "3d", "1w", "1M", "1Y") else INTRADAY_TTL
 
 
-# ── Curated per-class symbol lists (kept in sync with packages/shared) ───────
-CURATED: Dict[str, List[Tuple[str, str, str]]] = {
-    "forex": [
-        ("EURUSD=X", "EUR/USD", "يورو / دولار"),
-        ("GBPUSD=X", "GBP/USD", "إسترليني / دولار"),
-        ("USDJPY=X", "USD/JPY", "دولار / ين"),
-        ("AUDUSD=X", "AUD/USD", "أسترالي / دولار"),
-        ("USDCAD=X", "USD/CAD", "دولار / كندي"),
-        ("USDCHF=X", "USD/CHF", "دولار / فرنك"),
-        ("NZDUSD=X", "NZD/USD", "نيوزيلندي / دولار"),
-        ("EURGBP=X", "EUR/GBP", "يورو / إسترليني"),
-        ("EURJPY=X", "EUR/JPY", "يورو / ين"),
-        ("GBPJPY=X", "GBP/JPY", "إسترليني / ين"),
-        ("AUDJPY=X", "AUD/JPY", "أسترالي / ين"),
-        ("EURCHF=X", "EUR/CHF", "يورو / فرنك"),
-        ("EURCAD=X", "EUR/CAD", "يورو / كندي"),
-        ("GBPAUD=X", "GBP/AUD", "إسترليني / أسترالي"),
-        ("EURAUD=X", "EUR/AUD", "يورو / أسترالي"),
-        ("CHFJPY=X", "CHF/JPY", "فرنك / ين"),
-        ("USDTRY=X", "USD/TRY", "دولار / ليرة تركية"),
-        ("USDSAR=X", "USD/SAR", "دولار / ريال سعودي"),
-        ("USDAED=X", "USD/AED", "دولار / درهم إماراتي"),
-        ("USDEGP=X", "USD/EGP", "دولار / جنيه مصري"),
-    ],
-    "us": [
-        ("AAPL", "Apple", "أبل"),
-        ("NVDA", "NVIDIA", "إنفيديا"),
-        ("TSLA", "Tesla", "تسلا"),
-        ("MSFT", "Microsoft", "مايكروسوفت"),
-        ("AMZN", "Amazon", "أمازون"),
-        ("GOOGL", "Alphabet", "ألفابت"),
-        ("META", "Meta", "ميتا"),
-        ("AMD", "AMD", "إيه إم دي"),
-        ("NFLX", "Netflix", "نتفليكس"),
-        ("JPM", "JPMorgan", "جيه بي مورغان"),
-        ("QQQ", "Invesco QQQ", "صندوق ناسداك QQQ"),
-        ("SPY", "SPDR S&P 500", "صندوق SPY"),
-        ("AVGO", "Broadcom", "برودكوم"),
-        ("ORCL", "Oracle", "أوراكل"),
-        ("CRM", "Salesforce", "سيلزفورس"),
-        ("PLTR", "Palantir", "بالانتير"),
-        ("COIN", "Coinbase", "كوين بيس"),
-        ("MSTR", "Strategy (MSTR)", "مايكروستراتيجي"),
-        ("ARM", "Arm Holdings", "آرم هولدينغز"),
-        ("INTC", "Intel", "إنتل"),
-        ("MU", "Micron Technology", "مايكرون"),
-        ("COST", "Costco", "كوستكو"),
-        ("WMT", "Walmart", "وول مارت"),
-        ("V", "Visa", "فيزا"),
-        ("MA", "Mastercard", "ماستركارد"),
-        ("DIS", "Walt Disney", "ديزني"),
-        ("UBER", "Uber", "أوبر"),
-        ("BRK-B", "Berkshire Hathaway", "بيركشاير هاثاواي"),
-    ],
-    "metals": [
-        ("GC=F", "Gold", "الذهب"),
-        ("SI=F", "Silver", "الفضة"),
-        ("CL=F", "Crude Oil WTI", "النفط الخام WTI"),
-        ("BZ=F", "Brent Crude Oil", "نفط برنت"),
-        ("NG=F", "Natural Gas", "الغاز الطبيعي"),
-        ("HG=F", "Copper", "النحاس"),
-        ("PL=F", "Platinum", "البلاتين"),
-        ("PA=F", "Palladium", "البلاديوم"),
-    ],
-    "indices": [
-        ("DX-Y.NYB", "US Dollar Index (DXY)", "مؤشر الدولار DXY"),
-        ("^GSPC", "S&P 500", "إس آند بي 500"),
-        ("^IXIC", "Nasdaq Composite", "ناسداك المركب"),
-        ("^NDX", "Nasdaq 100", "ناسداك 100"),
-        ("^DJI", "Dow Jones", "داو جونز"),
-        ("^RUT", "Russell 2000", "راسل 2000"),
-        ("^VIX", "VIX Volatility", "مؤشر التقلب"),
-        ("^FTSE", "FTSE 100", "فوتسي 100 البريطاني"),
-        ("^GDAXI", "DAX Germany", "داكس الألماني"),
-        ("^N225", "Nikkei 225", "نيكاي 225 الياباني"),
-        ("^CASE30", "EGX 30", "المؤشر المصري الثلاثيني"),
-        ("BTC.D", "Bitcoin Dominance %", "هيمنة البيتكوين %"),
-        ("ETH.D", "Ethereum Dominance %", "هيمنة الإيثريوم %"),
-        ("USDT.D", "Tether Dominance %", "هيمنة التيثر USDT %"),
-        ("TOTAL", "Crypto Total Market Cap ($B)", "إجمالي القيمة السوقية ($B)"),
-        ("TOTAL2", "Crypto Cap Excl. BTC ($B)", "القيمة السوقية عدا بيتكوين ($B)"),
-        ("TOTAL3", "Crypto Cap Excl. BTC & ETH ($B)", "القيمة السوقية عدا BTC وETH ($B)"),
-        ("OTHERS", "Crypto Cap Excl. Top 10 ($B)", "القيمة السوقية للعملات البديلة ($B)"),
-        ("OTHERS.D", "Others Dominance %", "هيمنة العملات الأخرى %"),
-    ],
-    "egx": [
-        ("COMI.CA", "Commercial International Bank", "البنك التجاري الدولي"),
-        ("TMGH.CA", "Talaat Moustafa Group", "طلعت مصطفى"),
-        ("EAST.CA", "Eastern Company", "الشرقية للدخان"),
-        ("HRHO.CA", "EFG Holding", "إي إف جي القابضة"),
-        ("SWDY.CA", "Elsewedy Electric", "السويدي إليكتريك"),
-        ("ABUK.CA", "Abu Qir Fertilizer", "أبو قير للأسمدة"),
-        ("MFPC.CA", "Misr Fertilizers (MOPCO)", "موبكو للأسمدة"),
-        ("ORWE.CA", "Oriental Weavers", "النساجون الشرقيون"),
-        ("ESRS.CA", "Ezz Steel", "حديد عز"),
-        ("SKPC.CA", "Sidi Kerir Petrochemicals", "سيدي كرير للبتروكيماويات"),
-        ("FWRY.CA", "Fawry", "فوري"),
-        ("EFIH.CA", "e-finance", "إي فاينانس"),
-        ("ETEL.CA", "Telecom Egypt", "المصرية للاتصالات"),
-        ("EKHO.CA", "Egypt Kuwait Holding", "القابضة المصرية الكويتية"),
-        ("ORAS.CA", "Orascom Construction", "أوراسكوم للإنشاءات"),
-        ("CIEB.CA", "Credit Agricole Egypt", "كريدي أجريكول مصر"),
-        ("ADIB.CA", "Abu Dhabi Islamic Bank Egypt", "مصرف أبوظبي الإسلامي مصر"),
-        ("HDBK.CA", "Housing & Dev Bank", "بنك التعمير والإسكان"),
-        ("JUFO.CA", "Juhayna Food", "جهينة للصناعات الغذائية"),
-        ("PHDC.CA", "Palm Hills", "بالم هيلز"),
-        ("OCDI.CA", "SODIC", "سوديك"),
-        ("ISPH.CA", "Ibnsina Pharma", "ابن سينا فارما"),
-        ("HELI.CA", "Heliopolis Housing", "مصر الجديدة للإسكان"),
-        ("AMOC.CA", "Alexandria Mineral Oils", "أموك للزيوت المعدنية"),
-    ],
-    "tadawul": [
-        ("2222.SR", "Saudi Aramco", "أرامكو السعودية"),
-        ("1120.SR", "Al Rajhi Bank", "مصرف الراجحي"),
-        ("1180.SR", "Saudi National Bank (SNB)", "البنك الأهلي السعودي"),
-        ("2010.SR", "SABIC", "سابك"),
-        ("7010.SR", "stc (Saudi Telecom)", "إس تي سي"),
-        ("1211.SR", "Ma'aden", "معادن"),
-        ("2082.SR", "ACWA Power", "أكوا باور"),
-        ("1010.SR", "Riyad Bank", "بنك الرياض"),
-        ("1150.SR", "Alinma Bank", "مصرف الإنماء"),
-        ("1050.SR", "Banque Saudi Fransi", "البنك السعودي الفرنسي"),
-        ("1080.SR", "Arab National Bank", "البنك العربي الوطني"),
-        ("1140.SR", "Bank Albilad", "بنك البلاد"),
-        ("5110.SR", "Saudi Electricity", "كهرباء السعودية"),
-        ("7203.SR", "Elm Company", "شركة علم"),
-        ("2020.SR", "SABIC Agri-Nutrients", "سابك للمغذيات الزراعية"),
-        ("2280.SR", "Almarai", "المراعي"),
-        ("4190.SR", "Jarir Marketing", "مكتبة جرير"),
-        ("4013.SR", "Dr. Sulaiman Al Habib", "سليمان الحبيب"),
-        ("7020.SR", "Mobily", "موبايلي"),
-        ("7030.SR", "Zain KSA", "زين السعودية"),
-        ("4300.SR", "Dar Al Arkan", "دار الأركان"),
-        ("1111.SR", "Saudi Tadawul Group", "مجموعة تداول السعودية"),
-        ("4030.SR", "Bahri", "البحري"),
-        ("2290.SR", "Yansab", "ينساب"),
-    ],
-}
+# ── Curated per-class symbol lists (single JSON source of truth) ─────────────
+def _find_curated_assets_json() -> Path:
+    """Locate curated-assets.json in Docker (/app) or the monorepo cleanly."""
+    override = (os.getenv("MERSADX_CURATED_ASSETS_PATH") or "").strip()
+    here = Path(__file__).resolve()
+    candidates: List[Path] = []
+    if override:
+        candidates.append(Path(override))
+    candidates.append(here.parent / "curated-assets.json")
+    for ancestor in here.parents:
+        candidates.append(ancestor / "packages" / "shared" / "src" / "curated-assets.json")
+    candidates.append(Path.cwd() / "curated-assets.json")
+    candidates.append(Path.cwd() / "packages" / "shared" / "src" / "curated-assets.json")
+    for cand in candidates:
+        try:
+            if cand.is_file():
+                return cand
+        except OSError:
+            continue
+    raise FileNotFoundError(
+        "Could not locate curated-assets.json (set MERSADX_CURATED_ASSETS_PATH or copy into /app)."
+    )
+
+
+def _load_curated_catalog() -> Tuple[Dict[str, List[Tuple[str, str, str]]], Dict[str, Tuple[str, str]]]:
+    data = json.loads(_find_curated_assets_json().read_text(encoding="utf-8"))
+
+    def _to_tuples(entries: List[Dict[str, Any]]) -> List[Tuple[str, str, str]]:
+        return [(str(e["symbol"]), str(e["nameEn"]), str(e["nameAr"])) for e in entries]
+
+    trad_indices = _to_tuples(data.get("traditionalIndices", []))
+    crypto_indices = _to_tuples(data.get("cryptoIndices", []))
+    curated: Dict[str, List[Tuple[str, str, str]]] = {
+        "forex": _to_tuples(data.get("forex", [])),
+        "us": _to_tuples(data.get("us", [])),
+        "metals": _to_tuples(data.get("metals", [])),
+        "indices": [*trad_indices, *crypto_indices],
+        "egx": _to_tuples(data.get("egx", [])),
+        "tadawul": _to_tuples(data.get("tadawul", [])),
+    }
+    crypto_index_meta: Dict[str, Tuple[str, str]] = {
+        sym: (name_en, name_ar) for sym, name_en, name_ar in crypto_indices
+    }
+    return curated, crypto_index_meta
+
+
+CURATED, CRYPTO_INDEX_META = _load_curated_catalog()
 
 VALID_ASSET_CLASSES = set(CURATED.keys()) | {"crypto"}
-CRYPTO_INDEX_META: Dict[str, Tuple[str, str]] = {
-    "BTC.D": ("Bitcoin Dominance %", "هيمنة البيتكوين %"),
-    "ETH.D": ("Ethereum Dominance %", "هيمنة الإيثريوم %"),
-    "USDT.D": ("Tether Dominance %", "هيمنة التيثر USDT %"),
-    "TOTAL": ("Crypto Total Market Cap ($B)", "إجمالي القيمة السوقية ($B)"),
-    "TOTAL2": ("Crypto Cap Excl. BTC ($B)", "القيمة السوقية عدا بيتكوين ($B)"),
-    "TOTAL3": ("Crypto Cap Excl. BTC & ETH ($B)", "القيمة السوقية عدا BTC وETH ($B)"),
-    "OTHERS": ("Crypto Cap Excl. Top 10 ($B)", "القيمة السوقية للعملات البديلة ($B)"),
-    "OTHERS.D": ("Others Dominance %", "هيمنة العملات الأخرى %"),
-}
 
 CRYPTO_INDEX_ALIASES: Dict[str, str] = {
     "BTCD": "BTC.D",

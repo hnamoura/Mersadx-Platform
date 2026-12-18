@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { INDICATOR_DEFS } from "@/lib/indicators";
+import { useUIStore } from "@/lib/stores/ui-store";
 import { getApiBaseUrl } from "@/lib/api";
 import { isDelayedSymbol, parseSymbolDescriptor, type TickerView } from "@mersadx/shared";
 import {
@@ -1419,9 +1420,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [lockTerminalRails, setLockTerminalRails] = React.useState(true);
   const [simpleChartMode, setSimpleChartMode] = React.useState(false);
   const [mobileSimpleMode, setMobileSimpleModeState] = React.useState(true);
-  const [mobileWatchlistOpen, setMobileWatchlistOpen] = React.useState(false);
-  const [mobileDrawSheetOpen, setMobileDrawSheetOpen] = React.useState(false);
-  const [mobileDateRangeOpen, setMobileDateRangeOpen] = React.useState(false);
+  const mobileWatchlistOpen = useUIStore((s) => s.mobileWatchlistOpen);
+  const setMobileWatchlistOpen = useUIStore((s) => s.setMobileWatchlistOpen);
+  const mobileDrawSheetOpen = useUIStore((s) => s.mobileDrawSheetOpen);
+  const setMobileDrawSheetOpen = useUIStore((s) => s.setMobileDrawSheetOpen);
+  const mobileDateRangeOpen = useUIStore((s) => s.mobileDateRangeOpen);
+  const setMobileDateRangeOpen = useUIStore((s) => s.setMobileDateRangeOpen);
   const [mobileAngleLock, setMobileAngleLock] = React.useState(false);
   const [pinnedTimeframes, setPinnedTimeframes] = React.useState<Timeframe[]>(["15m", "1h", "4h"]);
   const [drawingRailCollapsed, setDrawingRailCollapsed] = React.useState(false);
@@ -1474,7 +1478,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [activeScriptToolId, setActiveScriptToolIdState] = React.useState<string | null>(null);
   const [activeScriptPointKey, setActiveScriptPointKeyState] = React.useState<string | null>(null);
   const [selectedDrawingId, setSelectedDrawingId] = React.useState<string | null>(null);
-  const [drawingPropertiesModalOpen, setDrawingPropertiesModalOpen] = React.useState(false);
+  const drawingPropertiesModalOpen = useUIStore((s) => s.drawingPropertiesModalOpen);
+  const setDrawingPropertiesModalOpen = useUIStore((s) => s.setDrawingPropertiesModalOpen);
 
   // replay mode
   const [replayMode, setReplayMode] = React.useState(false);
@@ -1521,14 +1526,16 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   // alerts
   const [alerts, setAlerts] = React.useState<Alert[]>([]);
   const [alertLogs, setAlertLogs] = React.useState<AlertLogEntry[]>([]);
-  const [alertsModalOpen, setAlertsModalOpenState] = React.useState(false);
+  const alertsModalOpen = useUIStore((s) => s.alertsModalOpen);
+  const setAlertsModalOpenState = useUIStore((s) => s.setAlertsModalOpen);
   const [prefillSymbol, setPrefillSymbolState] = React.useState<string | null>(null);
   const [prefillAlertPrice, setPrefillAlertPrice] = React.useState<number | null>(null);
   const [prefillDrawingId, setPrefillDrawingId] = React.useState<string | null>(null);
 
   // auth & cloud workspace
   const [profile, setProfileState] = React.useState<Profile | null>(null);
-  const [profileModalOpen, setProfileModalOpen] = React.useState(false);
+  const profileModalOpen = useUIStore((s) => s.profileModalOpen);
+  const setProfileModalOpen = useUIStore((s) => s.setProfileModalOpen);
   const [limitNotice, setLimitNotice] = React.useState<string | null>(null);
   const [authLoading, setAuthLoading] = React.useState<boolean>(() => isSupabaseConfigured());
   const workspaceIdRef = React.useRef<string | null>(null);
@@ -1677,18 +1684,20 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   paperSlippageBpsRef.current = paperSlippageBps;
   const paperHydratedRef = React.useRef(false);
 
-  // modals
-  const [indicatorsModalOpen, setIndicatorsModalOpenState] = React.useState(false);
-  const [symbolSearchOpen, setSymbolSearchOpenState] = React.useState(false);
-  const [symbolSearchPrefill, setSymbolSearchPrefill] = React.useState("");
-  const [authModalOpen, setAuthModalOpenState] = React.useState(false);
-  const [authModalMode, setAuthModalMode] = React.useState<"signin" | "signup">("signin");
-  const setAuthModalOpen = React.useCallback((open: boolean, mode?: "signin" | "signup") => {
-    if (mode) setAuthModalMode(mode);
-    setAuthModalOpenState(open);
-  }, []);
-  const [shortcutsModalOpen, setShortcutsModalOpenState] = React.useState(false);
-  const [scriptEditorOpen, setScriptEditorOpenState] = React.useState(false);
+  // modals (backed by Zustand useUIStore slice)
+  const indicatorsModalOpen = useUIStore((s) => s.indicatorsModalOpen);
+  const setIndicatorsModalOpenState = useUIStore((s) => s.setIndicatorsModalOpen);
+  const symbolSearchOpen = useUIStore((s) => s.symbolSearchOpen);
+  const setSymbolSearchOpenState = useUIStore((s) => s.setSymbolSearchOpen);
+  const symbolSearchPrefill = useUIStore((s) => s.symbolSearchPrefill);
+  const setSymbolSearchPrefill = useUIStore((s) => s.setSymbolSearchPrefill);
+  const authModalOpen = useUIStore((s) => s.authModalOpen);
+  const authModalMode = useUIStore((s) => s.authModalMode);
+  const setAuthModalOpen = useUIStore((s) => s.setAuthModalOpen);
+  const shortcutsModalOpen = useUIStore((s) => s.shortcutsModalOpen);
+  const setShortcutsModalOpenState = useUIStore((s) => s.setShortcutsModalOpen);
+  const scriptEditorOpen = useUIStore((s) => s.scriptEditorOpen);
+  const setScriptEditorOpenState = useUIStore((s) => s.setScriptEditorOpen);
   const [scriptToEdit, setScriptToEdit] = React.useState<Script | null>(null);
   const [selectedCustomScriptId, setSelectedCustomScriptId] = React.useState<string | null>(null);
   const [editingChartScriptId, setEditingChartScriptId] = React.useState<string | null>(null);
@@ -5706,8 +5715,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       simpleChartMode,
       mobileSimpleMode,
       mobileWatchlistOpen,
+      setMobileWatchlistOpen,
       mobileDrawSheetOpen,
+      setMobileDrawSheetOpen,
       mobileDateRangeOpen,
+      setMobileDateRangeOpen,
       mobileAngleLock,
       pinnedTimeframes,
       drawingRailCollapsed,
@@ -5727,6 +5739,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       activeScriptPointKey,
       selectedDrawingId,
       drawingPropertiesModalOpen,
+      setDrawingPropertiesModalOpen,
       replayMode,
       replayVisibleCount,
       replayPlaying,
@@ -5740,6 +5753,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       symbolFlags,
       compareSymbols,
       indicatorsModalOpen,
+      setIndicatorsModalOpenState,
       indicatorView,
       indicatorSource,
       indicatorCategory,
@@ -5752,17 +5766,23 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       alerts,
       alertLogs,
       alertsModalOpen,
+      setAlertsModalOpenState,
       symbolSearchOpen,
+      setSymbolSearchOpenState,
       symbolSearchPrefill,
+      setSymbolSearchPrefill,
       authModalOpen,
       authModalMode,
       setAuthModalOpen,
       shortcutsModalOpen,
+      setShortcutsModalOpenState,
       scriptEditorOpen,
+      setScriptEditorOpenState,
       scriptToEdit,
       prefillSymbol,
       profile,
       profileModalOpen,
+      setProfileModalOpen,
       limitNotice,
       indicatorTemplates,
       symbolNotes,
