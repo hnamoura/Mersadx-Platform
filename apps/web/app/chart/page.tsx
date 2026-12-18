@@ -41,6 +41,10 @@ const PaperTradingPanel = dynamic(
   () => import("@/components/chart/PaperTradingPanel").then((m) => m.PaperTradingPanel),
   { ssr: false }
 );
+const StrategyEquityDock = dynamic(
+  () => import("@/components/chart/StrategyEquityDock").then((m) => m.StrategyEquityDock),
+  { ssr: false }
+);
 const OnboardingChecklist = dynamic(
   () => import("@/components/chart/OnboardingChecklist").then((m) => m.OnboardingChecklist),
   { ssr: false }
@@ -1772,6 +1776,7 @@ export default function ChartPage() {
             />
           )}
           </div>
+          {!zenMode && <StrategyEquityDock />}
           {!zenMode && (
             <div className="relative shrink-0 z-20 hidden md:block">
               <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-t border-border/70 liquid-glass" />

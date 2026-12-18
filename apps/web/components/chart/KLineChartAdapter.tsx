@@ -83,7 +83,7 @@ import {
 import { findNearestMagnetTarget, snapAngle45Px } from "@/lib/drawing-pro";
 import { isDrawingVisibleForTimeframe, type OhlcBarInput } from "@/lib/quant-indicators";
 import { scriptEngine } from "@/lib/scripting/engine";
-import { loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
+import { loadOtherCandlesByRefs, loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
 import type { EvalResult, ScriptPanelOutput } from "@/lib/scripting/mersadscript/evaluator";
 import { marketFeedBus } from "@/lib/market-feed-bus";
 import { useToast } from "@/lib/toast";
@@ -717,8 +717,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     reorderCustomScripts,
     updateCustomScriptInputs,
     updateCustomScriptResult,
+    updateCustomScriptSource,
     setSelectedCustomScriptId,
     openCustomScriptEditor,
+    strategyMarkersVisible,
     activeScriptToolId,
     activeScriptPointKey,
     setActiveScriptToolId,
@@ -2407,7 +2409,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       const timestamps = scr.deepBacktest ? timestampsDeep : timestampsStd;
       if (scr.isPrivateRuntime && scr.scriptId) {
         const lastBarTime = candleSlice[candleSlice.length - 1]?.time ?? 0;
-        const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${lastBarTime}:${replaySig}:${scr.deepBacktest ? "deep" : "std"}:private:${scr.scriptId}:${JSON.stringify(scr.inputs ?? {})}`;
+        const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${lastBarTime}:${replaySig}:${scr.deepBacktest ? "deep" : "std"}:private:${scr.scriptId}:${JSON.stringify(scr.otherNeeds ?? [])}:${JSON.stringify(scr.inputs ?? {})}`;
         if (renderedEvalSigRef.current.get(scr.id) === evalSig) continue;
         renderedEvalSigRef.current.set(scr.id, evalSig);
         void (async () => {
@@ -2424,7 +2426,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             }
             const otherMap = scr.source
               ? await loadOtherCandlesForScript(scr.source, interval, candleSlice.length, undefined, scr.inputs)
-              : {};
+              : scr.otherNeeds && scr.otherNeeds.length > 0
+                ? await loadOtherCandlesByRefs(scr.otherNeeds, interval, candleSlice.length, undefined, scr.inputs)
+                : {};
             const serializedOther: Record<string, Array<{ timestamp: number; open: number; high: number; low: number; close: number; volume: number }>> = {};
             for (const [kSym, bars] of Object.entries(otherMap)) {
               serializedOther[kSym] = bars.map((b) => ({
@@ -2468,6 +2472,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             const result = await resp.json();
             notifiedScriptErrsRef.current.delete(scr.id);
             if (isPrimary) {
+              if (
+                Array.isArray(result.otherNeeds) &&
+                result.otherNeeds.length > 0 &&
+                JSON.stringify(result.otherNeeds) !== JSON.stringify(scr.otherNeeds ?? [])
+              ) {
+                updateCustomScriptSource(scr.id, { otherNeeds: result.otherNeeds });
+              }
               updateCustomScriptResult(scr.id, result, timestamps);
             } else {
               setPaneScriptResults((prev) => ({ ...prev, [scr.id]: { result, timestamps } }));
@@ -2566,7 +2577,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [isPrimary, symbol, interval, theme, chartReadyTick, scriptEvalTick, replayMode, replayVisibleCount, replayCutoffTs, customScripts, updateCustomScriptResult, addToast, tx]);
+  }, [isPrimary, symbol, interval, theme, chartReadyTick, scriptEvalTick, replayMode, replayVisibleCount, replayCutoffTs, customScripts, updateCustomScriptResult, updateCustomScriptSource, addToast, tx]);
 
   const paperForwardRef = React.useRef({
     liveLastPrice,
@@ -2662,6 +2673,33 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         });
       }
 
+      if (strategyMarkersVisible && scrResult.strategy?.trades?.length) {
+        for (const tr of scrResult.strategy.trades) {
+          chart.createOverlay({
+            name: "mxScriptMarker",
+            groupId: "script-markers",
+            lock: true,
+            points: [{ timestamp: tr.entryTime, value: tr.entryPrice }],
+            extendData: {
+              symbol: tr.side === "buy" ? "▲ BUY" : "▼ SELL",
+              color: tr.side === "buy" ? "#22c55e" : "#ef4444",
+              position: tr.side === "buy" ? "below" : "above",
+            },
+          });
+          chart.createOverlay({
+            name: "mxScriptMarker",
+            groupId: "script-markers",
+            lock: true,
+            points: [{ timestamp: tr.exitTime, value: tr.exitPrice }],
+            extendData: {
+              symbol: tr.reason === "stop" ? "SL" : tr.reason === "target" ? "TP" : tr.pnl >= 0 ? "✓ EXIT" : "✕ EXIT",
+              color: tr.pnl >= 0 ? "#3b82f6" : "#f59e0b",
+              position: tr.side === "buy" ? "above" : "below",
+            },
+          });
+        }
+      }
+
       if (isPrimary) {
         const ptDefs = (s.inputDefs ?? []).filter((d) => d.kind === "point");
         for (const ptDef of ptDefs) {
@@ -2753,7 +2791,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
     }
-  }, [customScripts, paneScriptResults, isPrimary, symbol, theme, chartReadyTick, updateCustomScriptInputs, addToast, tx]);
+  }, [customScripts, paneScriptResults, isPrimary, symbol, theme, chartReadyTick, strategyMarkersVisible, updateCustomScriptInputs, addToast, tx]);
 
   // Sync Compare Symbols onto the chart
   React.useEffect(() => {

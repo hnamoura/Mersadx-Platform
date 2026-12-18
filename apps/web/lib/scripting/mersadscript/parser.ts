@@ -13,14 +13,19 @@ export interface InputDef {
   options?: string[];
   group?: string;
   pointPrice?: number;
+  line?: number;
+  col?: number;
 }
 
 export interface InfoMeta {
   version?: string;
   author?: string;
+  description?: string;
+  license?: string;
+  homepage?: string;
+  id?: string;
   credit?: string;
   source?: string;
-  license?: string;
   [k: string]: string | undefined;
 }
 
@@ -32,11 +37,20 @@ export interface IndicatorDef {
   options: Record<string, number | boolean | string>;
   info: InfoMeta;
   statements: Statement[];
+  hasHeader?: boolean;
+  headerLine?: number;
+  headerCol?: number;
+  hasDuplicateHeader?: boolean;
+  duplicateHeaderPos?: { line: number; col: number };
+  optionEntries?: Array<{ name: string; line: number; col: number }>;
+  infoEntries?: Array<{ name: string; value: string; line: number; col: number }>;
 }
 
 export interface PaintStmt {
   kind: "paint";
   colorExpr: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface TableStmt {
@@ -44,6 +58,8 @@ export interface TableStmt {
   label: string;
   expr: Expr;
   colorExpr?: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface DrawStmt {
@@ -54,6 +70,8 @@ export interface DrawStmt {
   width?: number;
   style?: "solid" | "dashed" | "histogram";
   drawStyle?: "line" | "columns" | "dots" | "area" | "steps";
+  line?: number;
+  col?: number;
 }
 
 export interface LevelStmt {
@@ -62,6 +80,8 @@ export interface LevelStmt {
   name?: string;
   colorExpr?: Expr;
   dashed: boolean;
+  line?: number;
+  col?: number;
 }
 
 export interface MarkStmt {
@@ -69,11 +89,15 @@ export interface MarkStmt {
   position: "above" | "below";
   symbol: string;
   colorExpr?: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface AlertStmt {
   kind: "alert";
   template: string;
+  line?: number;
+  col?: number;
 }
 
 export interface IfStmt {
@@ -81,12 +105,16 @@ export interface IfStmt {
   condition: Expr;
   body: Statement[];
   elseBody?: Statement[];
+  line?: number;
+  col?: number;
 }
 
 export interface WhileStmt {
   kind: "while";
   condition: Expr;
   body: Statement[];
+  line?: number;
+  col?: number;
 }
 
 export interface ForStmt {
@@ -97,14 +125,20 @@ export interface ForStmt {
   stepExpr?: Expr;
   countOnly?: boolean;
   body: Statement[];
+  line?: number;
+  col?: number;
 }
 
 export interface BreakStmt {
   kind: "break";
+  line?: number;
+  col?: number;
 }
 
 export interface ContinueStmt {
   kind: "continue";
+  line?: number;
+  col?: number;
 }
 
 export interface LetStmt {
@@ -113,12 +147,16 @@ export interface LetStmt {
   names?: string[];
   value: Expr;
   isReassign?: boolean;
+  line?: number;
+  col?: number;
 }
 
 export interface KeepStmt {
   kind: "keep";
   name: string;
   value: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface FnStmt {
@@ -126,23 +164,32 @@ export interface FnStmt {
   name: string;
   params: string[];
   body: Statement[];
+  isSingleLine?: boolean;
+  line?: number;
+  col?: number;
 }
 
 export interface ReturnStmt {
   kind: "return";
   value?: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface TradeStmt {
   kind: "trade";
   action: "buy" | "sell" | "close" | "exit";
   sizeExpr?: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface ProtectStmt {
   kind: "protect";
   kindName: "stop" | "target";
   value: Expr;
+  line?: number;
+  col?: number;
 }
 
 export type Statement =
@@ -169,12 +216,16 @@ export interface ExprBinary {
   op: string;
   left: Expr;
   right: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface ExprUnary {
   kind: "unary";
   op: "not" | "-";
   operand: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface ExprTernary {
@@ -182,12 +233,16 @@ export interface ExprTernary {
   condition: Expr;
   thenExpr: Expr;
   elseExpr: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface ExprIndex {
   kind: "index";
   target: Expr;
   offset: Expr;
+  line?: number;
+  col?: number;
 }
 
 export interface ExprCall {
@@ -195,16 +250,22 @@ export interface ExprCall {
   callee: string;
   args: Expr[];
   callId: number;
+  line?: number;
+  col?: number;
 }
 
 export interface ExprIdent {
   kind: "ident";
   name: string;
+  line?: number;
+  col?: number;
 }
 
 export interface ExprLiteral {
   kind: "literal";
   value: string | number | boolean | null;
+  line?: number;
+  col?: number;
 }
 
 export type Expr = ExprBinary | ExprUnary | ExprTernary | ExprIndex | ExprCall | ExprIdent | ExprLiteral;
@@ -338,19 +399,34 @@ export class Parser {
     let kind: "indicator" | "strategy" | "expert" | "tool" = "indicator";
     let title = "Custom Indicator";
     let overlay = false;
+    let hasHeader = false;
+    let headerLine = this.peek().line;
+    let headerCol = this.peek().col;
     if (this.match("STRATEGY")) {
+      hasHeader = true;
+      headerLine = this.previous().line;
+      headerCol = this.previous().col;
       kind = "strategy";
       if (this.check("STRING")) title = this.advance().value as string;
       overlay = true;
     } else if (this.match("EXPERT")) {
+      hasHeader = true;
+      headerLine = this.previous().line;
+      headerCol = this.previous().col;
       kind = "expert";
       if (this.check("STRING")) title = this.advance().value as string;
       overlay = true;
     } else if (this.match("TOOL")) {
+      hasHeader = true;
+      headerLine = this.previous().line;
+      headerCol = this.previous().col;
       kind = "tool";
       if (this.check("STRING")) title = this.advance().value as string;
       overlay = true;
     } else if (this.match("INDICATOR")) {
+      hasHeader = true;
+      headerLine = this.previous().line;
+      headerCol = this.previous().col;
       kind = "indicator";
       if (this.check("STRING")) title = this.advance().value as string;
       overlay = false;
@@ -367,14 +443,29 @@ export class Parser {
     this.parsedInputs = [];
     const options: Record<string, number | boolean | string> = {};
     const info: InfoMeta = {};
+    const optionEntries: Array<{ name: string; line: number; col: number }> = [];
+    const infoEntries: Array<{ name: string; value: string; line: number; col: number }> = [];
     const statements: Statement[] = [];
+    let hasDuplicateHeader = false;
+    let duplicateHeaderPos: { line: number; col: number } | undefined;
 
     this.skipNl();
     while (!this.check("EOF")) {
-      if (this.match("INPUT")) {
-        this.parsedInputs.push(this.parseInput());
+      if (this.match("STRATEGY", "EXPERT", "TOOL", "INDICATOR")) {
+        hasDuplicateHeader = true;
+        duplicateHeaderPos = { line: this.previous().line, col: this.previous().col };
+        if (this.check("STRING")) this.advance();
+        this.match("OVERLAY", "PANE");
+      } else if (this.match("INPUT")) {
+        const inpTok = this.previous();
+        const inp = this.parseInput();
+        inp.line = inpTok.line;
+        inp.col = inpTok.col;
+        this.parsedInputs.push(inp);
       } else if (this.match("OPTION")) {
+        const optTok = this.previous();
         const name = this.consumeFieldName("Expected option name after 'option'");
+        optionEntries.push({ name, line: optTok.line, col: optTok.col });
         this.match("EQ");
         if (this.check("NL") || this.check("EOF")) {
           options[name] = true;
@@ -384,36 +475,59 @@ export class Parser {
           options[name] = this.readStaticLiteral();
         }
       } else if (this.match("INFO")) {
+        const infoTok = this.previous();
         const field = this.consumeFieldName("Expected info field name");
         const val = String(this.consume("STRING", "Expected info string value").value);
         info[field] = val;
+        infoEntries.push({ name: field, value: val, line: infoTok.line, col: infoTok.col });
       } else {
         statements.push(this.parseStatement());
       }
       this.skipNl();
     }
 
-    return { title, kind, overlay, inputs: this.parsedInputs, options, info, statements };
+    return {
+      title,
+      kind,
+      overlay,
+      inputs: this.parsedInputs,
+      options,
+      info,
+      statements,
+      hasHeader,
+      headerLine,
+      headerCol,
+      hasDuplicateHeader,
+      duplicateHeaderPos,
+      optionEntries,
+      infoEntries,
+    };
   }
 
   private parseStatement(insideBlock = false): Statement {
     this.skipNl();
-    if (this.match("DRAW")) return this.parseDraw();
-    if (this.match("LEVEL")) return this.parseLevel();
-    if (this.match("PAINT")) return { kind: "paint", colorExpr: this.parseExpression() };
-    if (this.match("TABLE")) return this.parseTable();
-    if (this.match("MARK")) return this.parseMark();
-    if (this.match("ALERT")) return this.parseAlert();
-    if (this.match("IF")) return this.parseIf();
-    if (this.match("WHILE")) return this.parseWhile();
-    if (this.match("FOR")) return this.parseFor();
-    if (this.match("REPEAT")) return this.parseRepeat();
-    if (this.match("FN")) return this.parseFn();
+    const stTok = this.peek();
+    const withPos = <T extends Statement>(stmt: T): T => {
+      stmt.line = stmt.line ?? stTok.line;
+      stmt.col = stmt.col ?? stTok.col;
+      return stmt;
+    };
+    if (this.match("DRAW")) return withPos(this.parseDraw());
+    if (this.match("LEVEL")) return withPos(this.parseLevel());
+    if (this.match("PAINT")) return withPos({ kind: "paint", colorExpr: this.parseExpression() });
+    if (this.match("TABLE")) return withPos(this.parseTable());
+    if (this.match("MARK")) return withPos(this.parseMark());
+    if (this.match("ALERT")) return withPos(this.parseAlert());
+    if (this.match("IF")) return withPos(this.parseIf());
+    if (this.match("WHILE")) return withPos(this.parseWhile());
+    if (this.match("FOR")) return withPos(this.parseFor());
+    if (this.match("REPEAT")) return withPos(this.parseRepeat());
+    if (this.match("FN")) return withPos(this.parseFn());
     if (this.match("RETURN")) {
       if (this.check("NL") || this.check("EOF") || this.check("END") || this.check("ELSE") || this.check("ELIF")) {
-        return { kind: "return" };
+        return withPos({ kind: "return" });
       }
-      return { kind: "return", value: this.parseExpression() };
+      return withPos({ kind: "return", value: this.parseExpression() });
     }
     if (this.match("BUY", "SELL")) {
       const action = this.previous().type === "BUY" ? "buy" : "sell";
@@ -421,51 +535,51 @@ export class Parser {
       if (!this.check("NL") && !this.check("EOF") && !this.check("END") && !this.check("ELSE") && !this.check("ELIF")) {
         sizeExpr = this.parseExpression();
       }
-      return { kind: "trade", action, sizeExpr };
+      return withPos({ kind: "trade", action, sizeExpr });
     }
-    if (this.match("EXIT")) return { kind: "trade", action: "exit" };
-    if (this.match("CLOSE_POS")) return { kind: "trade", action: "close" };
-    if (this.match("STOP")) return { kind: "protect", kindName: "stop", value: this.parseExpression() };
-    if (this.match("TARGET")) return { kind: "protect", kindName: "target", value: this.parseExpression() };
-    if (this.match("BREAK")) return { kind: "break" };
-    if (this.match("CONTINUE")) return { kind: "continue" };
-    if (this.match("KEEP")) return this.parseKeep();
-    if (this.match("LET")) return this.parseLet();
+    if (this.match("EXIT")) return withPos({ kind: "trade", action: "exit" });
+    if (this.match("CLOSE_POS")) return withPos({ kind: "trade", action: "close" });
+    if (this.match("STOP")) return withPos({ kind: "protect", kindName: "stop", value: this.parseExpression() });
+    if (this.match("TARGET")) return withPos({ kind: "protect", kindName: "target", value: this.parseExpression() });
+    if (this.match("BREAK")) return withPos({ kind: "break" });
+    if (this.match("CONTINUE")) return withPos({ kind: "continue" });
+    if (this.match("KEEP")) return withPos(this.parseKeep());
+    if (this.match("LET")) return withPos(this.parseLet());
 
     if (this.check("IDENT")) {
       const nxt = this.tokens[this.pos + 1];
       if (nxt && (nxt.type === "EQ" || nxt.type === "COLONEQ")) {
         const name = this.advance().value as string;
         this.advance();
-        return { kind: "let", name, names: [name], value: this.parseExpression(), isReassign: true };
+        return withPos({ kind: "let", name, names: [name], value: this.parseExpression(), isReassign: true });
       }
       if (nxt && (nxt.type === "PLUSEQ" || nxt.type === "MINUSEQ" || nxt.type === "STAREQ" || nxt.type === "SLASHEQ")) {
         const name = this.advance().value as string;
         const opTok = this.advance().type;
         const rhs = this.parseExpression();
         const op = opTok === "PLUSEQ" ? "+" : opTok === "MINUSEQ" ? "-" : opTok === "STAREQ" ? "*" : "/";
-        return {
+        return withPos({
           kind: "let",
           name,
           names: [name],
-          value: { kind: "binary", op, left: { kind: "ident", name }, right: rhs },
+          value: { kind: "binary", op, left: { kind: "ident", name, line: stTok.line, col: stTok.col }, right: rhs, line: stTok.line, col: stTok.col },
           isReassign: true,
-        };
+        });
       }
       if (nxt && nxt.type === "LPAREN") {
         const call = this.parseExpression();
         if (call.kind === "call" && call.callee === "plot") {
           const titleArg = call.args[1];
           const colorArg = call.args[2];
-          return {
+          return withPos({
             kind: "draw",
             expr: call.args[0] ?? { kind: "literal", value: 0 },
             name: titleArg?.kind === "literal" ? String(titleArg.value) : "Plot",
             colorExpr: colorArg,
             drawStyle: "line",
-          };
+          });
         }
-        return { kind: "let", name: "__expr_tmp", names: ["__expr_tmp"], value: call };
+        return withPos({ kind: "let", name: "__expr_tmp", names: ["__expr_tmp"], value: call });
       }
     }
 
@@ -485,7 +599,7 @@ export class Parser {
     this.consume("RPAREN", "Expected ')' after function parameters");
     if (this.match("EQ")) {
       const retExpr = this.parseExpression();
-      return { kind: "fn", name, params, body: [{ kind: "return", value: retExpr }] };
+      return { kind: "fn", name, params, body: [{ kind: "return", value: retExpr, line: retExpr.line, col: retExpr.col }], isSingleLine: true, line: nameTok.line, col: nameTok.col };
     }
     this.skipNl();
     const body: Statement[] = [];
@@ -494,7 +608,7 @@ export class Parser {
       this.skipNl();
     }
     this.consume("END", "Expected 'end' to close fn block");
-    return { kind: "fn", name, params, body };
+    return { kind: "fn", name, params, body, isSingleLine: false, line: nameTok.line, col: nameTok.col };
   }
 
   private readSignedNumber(): number {
@@ -1186,17 +1300,33 @@ export class Parser {
   }
 
   private parsePrimary(): Expr {
-    if (this.match("TRUE")) return { kind: "literal", value: true };
-    if (this.match("FALSE")) return { kind: "literal", value: false };
-    if (this.match("NONE")) return { kind: "literal", value: null };
-    if (this.match("NUMBER")) return { kind: "literal", value: this.previous().value };
-    if (this.match("STRING")) return { kind: "literal", value: this.previous().value };
+    if (this.match("TRUE")) {
+      const t = this.previous();
+      return { kind: "literal", value: true, line: t.line, col: t.col };
+    }
+    if (this.match("FALSE")) {
+      const t = this.previous();
+      return { kind: "literal", value: false, line: t.line, col: t.col };
+    }
+    if (this.match("NONE")) {
+      const t = this.previous();
+      return { kind: "literal", value: null, line: t.line, col: t.col };
+    }
+    if (this.match("NUMBER")) {
+      const t = this.previous();
+      return { kind: "literal", value: t.value, line: t.line, col: t.col };
+    }
+    if (this.match("STRING")) {
+      const t = this.previous();
+      return { kind: "literal", value: t.value, line: t.line, col: t.col };
+    }
     if (this.match("LPAREN")) {
       const expr = this.parseExpression();
       this.consume("RPAREN", "Expected ')' after expression");
       return expr;
     }
     if (this.match("LBRACKET")) {
+      const tok = this.previous();
       const items: Expr[] = [];
       if (!this.check("RBRACKET")) {
         do {
@@ -1204,10 +1334,11 @@ export class Parser {
         } while (this.match("COMMA"));
       }
       this.consume("RBRACKET", "Expected ']' after list elements");
-      return { kind: "call", callee: "list", args: items, callId: this.callSeq++ };
+      return { kind: "call", callee: "list", args: items, callId: this.callSeq++, line: tok.line, col: tok.col };
     }
     if (this.match("IDENT")) {
-      const name = this.previous().value as string;
+      const tok = this.previous();
+      const name = tok.value as string;
       if (this.match("LPAREN")) {
         const args: Expr[] = [];
         if (!this.check("RPAREN")) {
@@ -1216,9 +1347,9 @@ export class Parser {
           } while (this.match("COMMA"));
         }
         this.consume("RPAREN", "Expected ')' after arguments");
-        return { kind: "call", callee: name, args, callId: this.callSeq++ };
+        return { kind: "call", callee: name, args, callId: this.callSeq++, line: tok.line, col: tok.col };
       }
-      return { kind: "ident", name };
+      return { kind: "ident", name, line: tok.line, col: tok.col };
     }
     this.error("Expected expression");
   }

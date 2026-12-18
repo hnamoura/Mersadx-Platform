@@ -8,7 +8,9 @@ import { MobileNav } from "@/components/layout/MobileNav";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { getSupabaseClient, type Script } from "@/lib/supabase";
-import { parseScriptInputDefs, resolveScriptInputValues, extractScriptCredit } from "@/lib/scripting/inputs";
+import { parseScriptInputDefs, resolveScriptInputValues, extractScriptInfo } from "@/lib/scripting/inputs";
+import { extractOtherSymbolRefs } from "@/lib/scripting/other-loader";
+import { ScriptInfoBadges } from "@/components/scripting/ScriptInfoBadges";
 import { CURATED_STORE_ITEMS, type StoreListing } from "@/lib/store-catalog";
 import { fetchIntroPreview } from "@/lib/market-data";
 import { parse } from "@/lib/scripting/mersadscript/parser";
@@ -436,6 +438,7 @@ export default function StorePage() {
     }
     const inputDefs = !item.isPrivateRuntime ? parseScriptInputDefs(item.language, item.source) : [];
     const inputs = resolveScriptInputValues(inputDefs, {});
+    const otherNeeds = !item.isPrivateRuntime ? extractOtherSymbolRefs(item.source, inputs) : [];
     addCustomScriptToChart({
       title: tx(item.titleAr, item.titleEn),
       overlay: item.isOverlay,
@@ -443,6 +446,7 @@ export default function StorePage() {
       language: item.language,
       scriptId: item.scriptId,
       isPrivateRuntime: item.isPrivateRuntime,
+      ...(otherNeeds.length > 0 ? { otherNeeds } : {}),
       inputs,
       inputDefs,
       result: { series: [], markers: [], alerts: [] },
@@ -592,29 +596,17 @@ export default function StorePage() {
                     <span className="font-semibold text-up">{tx(item.priceLabelAr, item.priceLabelEn)}</span>
                   </div>
                   <h2 className="text-lg font-bold text-text">{tx(item.titleAr, item.titleEn)}</h2>
-                  <p className="text-xs text-muted leading-relaxed">{tx(item.descAr, item.descEn)}</p>
                   {(() => {
-                    const attr = extractScriptCredit(item.source);
-                    if (!attr.credit && !attr.sourceUrl) return null;
+                    const info = extractScriptInfo(item.source);
+                    const descText =
+                      info.description && (!item.isCommunity || item.descEn.startsWith("Public community script"))
+                        ? info.description
+                        : tx(item.descAr, item.descEn);
                     return (
-                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                        {attr.credit && (
-                          <span className="px-2 py-0.5 rounded-full border border-border bg-surface text-text/90">
-                            {tx("فكرة / إسناد:", "Original Idea / Credit:")} {attr.credit}
-                          </span>
-                        )}
-                        {attr.sourceUrl && (
-                          <a
-                            href={attr.sourceUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 text-accent hover:underline"
-                          >
-                            <span>{tx("المصدر", "Source")}</span>
-                            <ArrowUpRight className="w-2.5 h-2.5" />
-                          </a>
-                        )}
-                      </div>
+                      <>
+                        <p className="text-xs text-muted leading-relaxed">{descText}</p>
+                        <ScriptInfoBadges info={info} />
+                      </>
                     );
                   })()}
                   <ScriptPreviewMini item={item} bars={previewBars} />
@@ -628,7 +620,7 @@ export default function StorePage() {
                         className="inline-flex items-center gap-1 hover:text-accent transition-colors font-medium"
                       >
                         <User className="w-3.5 h-3.5" />
-                        <span>{item.developer}</span>
+                        <span>{extractScriptInfo(item.source).author || item.developer}</span>
                         {item.developerVerified && (
                           <span title={tx("مطور موثق", "Verified Creator")}>
                             <ShieldCheck className="w-3.5 h-3.5 text-up" />

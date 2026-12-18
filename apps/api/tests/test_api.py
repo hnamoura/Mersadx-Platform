@@ -3825,6 +3825,22 @@ async def test_alerts_worker_v2_indicators_templates_webhooks_and_dead_letter(mo
     assert patched_logs[0]["delivery_status"] == "sent"
 
 
+def test_extract_other_needs_supports_literals_and_symbol_inputs():
+    from script_runner import extract_other_needs
+
+    src = '''
+indicator "Cross Matrix" pane
+input bench = symbol "US500" "Benchmark"
+let btc = other("BTCUSDT", "close")
+let idx = other(bench, "close")
+let g = رمز_آخر("GOLD", "high")
+draw btc / idx name "Ratio"
+'''
+    assert extract_other_needs(src) == ["BTCUSDT", "GOLD", "US500"]
+    assert extract_other_needs(src, {"bench": "NDX"}) == ["BTCUSDT", "GOLD", "NDX"]
+
+
+
 
 
 

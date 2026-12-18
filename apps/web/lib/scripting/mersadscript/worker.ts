@@ -1,4 +1,6 @@
 import { parse } from "./parser";
+import { check } from "./check";
+import { formatError, type MersadScriptDiagnostic } from "./errors";
 import { evaluate, type EvalResult, type Candle } from "./evaluator";
 
 type ScriptRequest = {
@@ -10,6 +12,7 @@ type ScriptRequest = {
   otherCandles?: Record<string, Candle[]>;
   subCandles?: Candle[];
   theme?: "dark" | "light";
+  locale?: "ar" | "en";
 };
 
 type ScriptResponse = {
@@ -17,19 +20,35 @@ type ScriptResponse = {
   result?: EvalResult;
   error?: string;
   parseError?: string;
+  diagnostics?: MersadScriptDiagnostic[];
   evalTimeMs: number;
 };
 
 self.onmessage = (e: MessageEvent<ScriptRequest>) => {
-  const { id, source, candles, inputs, symbol, otherCandles, subCandles, theme } = e.data;
+  const { id, source, candles, inputs, symbol, otherCandles, subCandles, theme, locale } = e.data;
   const start = Date.now();
 
   try {
     const def = parse(source);
+    const diagnostics = check(def);
+    const firstError = diagnostics.find((d) => d.severity === "error");
+    if (firstError) {
+      const msg = formatError(firstError, locale === "ar" ? "ar" : "en");
+      const response: ScriptResponse = {
+        id,
+        error: msg,
+        parseError: msg,
+        diagnostics,
+        evalTimeMs: Date.now() - start,
+      };
+      (self as unknown as any).postMessage(response);
+      return;
+    }
     const result = evaluate(def, candles, inputs, { symbol, otherCandles, subCandles, theme });
     const response: ScriptResponse = {
       id,
       result,
+      ...(diagnostics.length > 0 ? { diagnostics } : {}),
       evalTimeMs: Date.now() - start,
     };
     (self as unknown as any).postMessage(response);

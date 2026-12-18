@@ -22,7 +22,7 @@ export interface Token {
   col: number;
 }
 
-const KEYWORDS: Record<string, TokenType> = {
+export const LEXER_KEYWORDS: Record<string, TokenType> = {
   indicator: "INDICATOR",
   strategy: "STRATEGY",
   expert: "EXPERT",
@@ -361,8 +361,8 @@ export class Lexer {
       ident += this.next();
     }
     const norm = ident.normalize("NFC");
-    if (Object.prototype.hasOwnProperty.call(KEYWORDS, norm)) {
-      return { type: KEYWORDS[norm], value: norm, line: startLine, col: startCol };
+    if (Object.prototype.hasOwnProperty.call(LEXER_KEYWORDS, norm)) {
+      return { type: LEXER_KEYWORDS[norm], value: norm, line: startLine, col: startCol };
     }
     return { type: "IDENT", value: norm, line: startLine, col: startCol };
   }

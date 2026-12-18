@@ -663,6 +663,7 @@ class ExecutePrivateResponse(BaseModel):
     drawings: Optional[List[Dict[str, Any]]] = None
     panels: Optional[List[Dict[str, Any]]] = None
     info: Optional[Dict[str, str]] = None
+    otherNeeds: Optional[List[str]] = None
 
 # ── Quota Helper ────────────────────────────────────────────────────────────
 
@@ -964,7 +965,7 @@ async def fetch_script_record(
             headers=headers,
             params={
                 "id": f"eq.{script_uuid}",
-                "select": "id,owner_id,title,language,source_code,is_public,is_private_runtime,moderation_status",
+                "select": "id,owner_id,title,language,source_code,is_public,is_private_runtime,moderation_status,inputs_json",
             },
         )
         if resp.status_code != 200:
@@ -1902,18 +1903,17 @@ async def delete_ai_history_item(
         raise HTTPException(status_code=502, detail="Failed to delete analysis record")
 
 async def _fetch_missing_other_candles(
-    source_code: str, existing: Dict[str, List[Dict[str, Any]]], timeframe: str
+    source_code: str,
+    existing: Dict[str, List[Dict[str, Any]]],
+    timeframe: str,
+    inputs: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Fetch cross-symbol bars server-side across all keyless crypto, index, & Yahoo feeds."""
     from market import fetch_ohlcv as market_fetch_ohlcv
-    from script_runner import _normalize_other_sym
+    from script_runner import _normalize_other_sym, extract_other_needs
 
-    refs = set(
-        s.strip().upper()
-        for s in re.findall(r"""(?:other|رمز_آخر)\(\s*["']([^"']+)["']""", source_code or "")
-        if s.strip()
-    )
-    missing = [s for s in refs if s not in existing and _normalize_other_sym(s) not in existing][:4]
+    refs = extract_other_needs(source_code or "", inputs)
+    missing = [s for s in refs if s not in existing and _normalize_other_sym(s) not in existing][:6]
     if not missing:
         return existing
 
@@ -1996,20 +1996,29 @@ async def execute_private(
             detail="Server-side execution supports MersadScript indicators",
         )
 
+    from script_runner import extract_other_needs
+
+    raw_saved_inputs = script.get("inputs_json") if isinstance(script.get("inputs_json"), dict) else {}
+    saved_inputs = {k: v for k, v in raw_saved_inputs.items() if k != "__otherNeeds"}
+    merged_inputs = {**saved_inputs, **(req.inputs or {})}
+    other_needs = extract_other_needs(script.get("source_code", ""), merged_inputs)
+    if not other_needs and isinstance(raw_saved_inputs.get("__otherNeeds"), list):
+        other_needs = [str(x).strip().upper() for x in raw_saved_inputs["__otherNeeds"] if str(x).strip()][:6]
+
     candle_dicts = [c.model_dump() for c in req.candles]
     other_dicts = {
         k.upper(): [c.model_dump() for c in v]
         for k, v in (req.other_candles or {}).items()
     }
     other_dicts = await _fetch_missing_other_candles(
-        script.get("source_code", ""), other_dicts, req.timeframe
+        script.get("source_code", ""), other_dicts, req.timeframe, merged_inputs
     )
     try:
         out = await asyncio.to_thread(
             execute_mersadscript,
             script["source_code"],
             candle_dicts,
-            req.inputs,
+            merged_inputs,
             timeout_ms=2000,
             symbol=req.symbol or "BTCUSDT",
             other_candles=other_dicts or None,
@@ -2030,6 +2039,7 @@ async def execute_private(
         drawings=out.get("drawings"),
         panels=out.get("panels"),
         info=out.get("info"),
+        otherNeeds=other_needs or None,
     )
 
 

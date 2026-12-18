@@ -375,6 +375,7 @@ export interface CustomChartScript {
   scriptId?: string;
   scriptKind?: "indicator" | "strategy" | "expert" | "tool";
   isPrivateRuntime?: boolean;
+  otherNeeds?: string[];
   deepBacktest?: boolean;
   barMagnifier?: boolean;
   autoForwardPaper?: boolean;
@@ -769,6 +770,10 @@ export interface ChartState {
   editingChartScriptId: string | null;
   setEditingChartScriptId: (id: string | null) => void;
   openCustomScriptEditor: (id: string) => void;
+  strategyMarkersVisible: boolean;
+  setStrategyMarkersVisible: (visible: boolean) => void;
+  strategyEquityDocked: boolean;
+  setStrategyEquityDocked: (docked: boolean) => void;
 
   // drawings & favorites & groups
   drawings: Drawing[];
@@ -1145,6 +1150,9 @@ function hydrateCustomScript(scr: any): CustomChartScript {
     scriptId: typeof scr?.scriptId === "string" ? scr.scriptId : undefined,
     scriptKind: kind,
     isPrivateRuntime: typeof scr?.isPrivateRuntime === "boolean" ? scr.isPrivateRuntime : undefined,
+    otherNeeds: Array.isArray(scr?.otherNeeds)
+      ? scr.otherNeeds.filter((x: unknown): x is string => typeof x === "string" && x.trim().length > 0)
+      : undefined,
     deepBacktest: typeof scr?.deepBacktest === "boolean" ? scr.deepBacktest : undefined,
     barMagnifier: typeof scr?.barMagnifier === "boolean" ? scr.barMagnifier : undefined,
     autoForwardPaper: typeof scr?.autoForwardPaper === "boolean" ? scr.autoForwardPaper : undefined,
@@ -1352,6 +1360,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [customScripts, setCustomScripts] = React.useState<CustomChartScript[]>([]);
   const customScriptsRef = React.useRef<CustomChartScript[]>([]);
   customScriptsRef.current = customScripts;
+  const [strategyMarkersVisible, setStrategyMarkersVisible] = React.useState(true);
+  const [strategyEquityDocked, setStrategyEquityDocked] = React.useState(false);
   const [symbolFlags, setSymbolFlags] = React.useState<Record<string, string>>({});
   const [localHydrated, setLocalHydrated] = React.useState(false);
   const sessionHydratedRef = React.useRef(false);
@@ -3556,6 +3566,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         });
         setScriptEditorOpenState(true);
       },
+      strategyMarkersVisible,
+      setStrategyMarkersVisible,
+      strategyEquityDocked,
+      setStrategyEquityDocked,
       drawings,
       drawingsVisible,
       setDrawingsVisible,
@@ -5536,6 +5550,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       selectedIndicatorInstanceId,
       selectedCustomScriptId,
       editingChartScriptId,
+      strategyMarkersVisible,
+      strategyEquityDocked,
       alerts,
       alertLogs,
       alertsModalOpen,

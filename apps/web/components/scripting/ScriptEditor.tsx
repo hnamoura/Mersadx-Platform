@@ -31,7 +31,7 @@ import { mersadScriptExtensions } from "@/lib/scripting/codemirror-mersadscript"
 import { useLocale } from "@/lib/locale";
 import { isDelayedSymbol } from "@mersadx/shared";
 import { fetchUnifiedKlineChartPoints } from "@/lib/market-data";
-import { loadCandlesForScript, loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
+import { extractOtherSymbolRefs, loadCandlesForScript, loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
 import { useCodeMirror } from "@uiw/react-codemirror";
 
 const EXAMPLES: Record<ScriptLanguage, string> = {
@@ -80,6 +80,8 @@ interface ScriptEditorProps {
     title: string;
     overlay: boolean;
     scriptKind?: "indicator" | "strategy" | "expert" | "tool";
+    isPrivateRuntime?: boolean;
+    otherNeeds?: string[];
     deepBacktest?: boolean;
     barMagnifier?: boolean;
     result: any;
@@ -297,7 +299,10 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
 
   const editorContainerRef = React.useRef<HTMLDivElement>(null);
 
-  const cmExtensions = React.useMemo(() => mersadScriptExtensions(language), [language]);
+  const cmExtensions = React.useMemo(
+    () => mersadScriptExtensions(language, locale === "ar" ? "ar" : "en"),
+    [language, locale]
+  );
 
   const { view, setContainer } = useCodeMirror({
     container: editorContainerRef.current,
@@ -416,7 +421,9 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     setResult(chartScr?.result ?? null);
     setInputOverrides(
       scriptToEdit.inputs_json && typeof scriptToEdit.inputs_json === "object"
-        ? { ...(scriptToEdit.inputs_json as Record<string, number | string | boolean>) }
+        ? Object.fromEntries(
+            Object.entries(scriptToEdit.inputs_json as Record<string, any>).filter(([k]) => k !== "__otherNeeds")
+          )
         : {}
     );
     setScriptToEdit(null);
@@ -485,6 +492,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
         otherCandles,
         subCandles: subBars,
         theme: theme === "light" ? "light" : "dark",
+        locale: locale === "ar" ? "ar" : "en",
       });
       setEvalTime(res.evalTimeMs);
       if (res.ok && res.result) {
@@ -492,14 +500,17 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
           addConsoleLog(`[Bar Magnifier] Evaluated intra-bar SL/TP sequence using ${subBars.length} sub-candles.`);
         }
         setResult(res.result);
+        const histAlerts = res.result.alertHistory ?? res.result.alerts ?? [];
         addConsoleLog(
-          `Completed in ${res.evalTimeMs}ms (${res.result.series.length} series, ${res.result.markers.length} markers, ${res.result.alerts.length} alerts)`
+          `Completed in ${res.evalTimeMs}ms (${res.result.series.length} series, ${res.result.markers.length} markers, ${histAlerts.length} alerts)`
         );
         for (const lg of res.result.logs ?? []) {
           addConsoleLog(`[LOG] ${lg}`);
         }
-        for (const a of res.result.alerts ?? []) {
-          addConsoleLog(`[ALERT] ${a.message}`);
+        for (const a of histAlerts) {
+          const tsMs = a.time > 1e11 ? a.time : a.time * 1000;
+          const dt = new Date(tsMs).toISOString().slice(0, 16).replace("T", " ");
+          addConsoleLog(`[ALERT] ${dt} @ ${Number(a.price).toFixed(2)} — ${a.message}`);
         }
         add({
           title: tx("تم التشغيل", "Script executed"),
@@ -632,6 +643,11 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
           ? "tool"
           : parsedHeaderInfo?.kind ?? scriptKind;
     const effectivePrivateRuntime = language === "mersadscript" && isPrivateRuntime;
+    const otherNeeds = extractOtherSymbolRefs(source, resolvedInputs);
+    const persistedInputsJson = {
+      ...resolvedInputs,
+      ...(otherNeeds.length > 0 ? { __otherNeeds: otherNeeds } : {}),
+    };
     try {
       if (editingScriptId) {
         const existingVer = myScripts.find((s) => s.id === editingScriptId)?.version ?? 1;
@@ -645,7 +661,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
             is_overlay: isOverlay,
             is_public: isPublic,
             is_private_runtime: effectivePrivateRuntime,
-            inputs_json: resolvedInputs,
+            inputs_json: persistedInputsJson,
             description: scriptDescription.trim() || null,
             version: existingVer + 1,
           })
@@ -674,7 +690,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
             is_overlay: isOverlay,
             is_public: isPublic,
             is_private_runtime: effectivePrivateRuntime,
-            inputs_json: resolvedInputs,
+            inputs_json: persistedInputsJson,
             description: scriptDescription.trim() || null,
           })
           .select("*")
@@ -735,11 +751,14 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
 
   const handleAddToChart = () => {
     if (!result) return;
+    const otherNeeds = extractOtherSymbolRefs(source, resolvedInputs);
     onAddToChart?.({
       ...(editingScriptId ? { scriptId: editingScriptId } : {}),
       title,
       overlay: isOverlay,
       scriptKind,
+      ...(isPrivateRuntime && language === "mersadscript" ? { isPrivateRuntime: true } : {}),
+      ...(otherNeeds.length > 0 ? { otherNeeds } : {}),
       deepBacktest,
       barMagnifier,
       result,
@@ -987,7 +1006,11 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                         setSource(found.source_code);
                         setInputOverrides(
                           found.inputs_json && typeof found.inputs_json === "object"
-                            ? { ...(found.inputs_json as Record<string, number | string | boolean>) }
+                            ? Object.fromEntries(
+                                Object.entries(found.inputs_json as Record<string, any>).filter(
+                                  ([k]) => k !== "__otherNeeds"
+                                )
+                              )
                             : {}
                         );
                         setResult(null);
@@ -1418,9 +1441,45 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                   </div>
                   <div className="flex items-center justify-between">
                     <span>{tx("التنبيهات", "Alerts")}</span>
-                    <span className="font-mono text-text">{result.alerts?.length ?? 0}</span>
+                    <span className="font-mono text-text">
+                      {(result.alertHistory ?? result.alerts)?.length ?? 0}
+                    </span>
                   </div>
                 </div>
+                {(() => {
+                  const histAlerts: Array<{ time: number; price: number; message: string; bar?: number }> =
+                    result.alertHistory ?? result.alerts ?? [];
+                  if (histAlerts.length === 0) return null;
+                  return (
+                    <div
+                      data-testid="script-alert-history"
+                      className="p-2 rounded-lg border border-border bg-surface-2 space-y-1.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between text-xs font-semibold text-muted uppercase">
+                        <span>{tx("سجل التنبيهات التاريخي", "Historical Alert Log")}</span>
+                        <span className="font-mono text-accent">{histAlerts.length}</span>
+                      </div>
+                      <div className="max-h-32 overflow-y-auto space-y-1 pe-1">
+                        {histAlerts.slice().reverse().slice(0, 50).map((al, aIdx) => {
+                          const tsMs = al.time > 1e11 ? al.time : al.time * 1000;
+                          const dtStr = new Date(tsMs).toISOString().slice(0, 16).replace("T", " ");
+                          return (
+                            <div
+                              key={aIdx}
+                              className="px-2 py-1 rounded border border-border/60 bg-surface flex flex-col gap-0.5"
+                            >
+                              <div className="flex items-center justify-between font-mono text-[10px] text-muted">
+                                <span>{dtStr}</span>
+                                <span>@ {Number(al.price).toFixed(2)}</span>
+                              </div>
+                              <div className="text-text text-xs leading-snug">{al.message}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
                 {Array.isArray(result.tables) && result.tables.length > 0 && (
                   <div className="p-2 rounded-lg border border-border bg-surface-2 space-y-1 text-xs">
                     <div className="text-xs font-semibold text-muted uppercase">

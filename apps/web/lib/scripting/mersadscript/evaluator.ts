@@ -45,6 +45,7 @@ export interface AlertResult {
   time: number;
   price: number;
   message: string;
+  bar?: number;
 }
 
 export interface LevelResult {
@@ -151,6 +152,7 @@ export interface EvalResult {
   series: SeriesResult[];
   markers: MarkerResult[];
   alerts: AlertResult[];
+  alertHistory?: AlertResult[];
   levels?: LevelResult[];
   drawings?: ScriptDrawingObject[];
   panels?: ScriptPanelOutput[];
@@ -504,6 +506,7 @@ export function evaluate(
   const levelIdxMap = new Map<string, number>();
   const markers: MarkerResult[] = [];
   const alerts: AlertResult[] = [];
+  const alertHistory: AlertResult[] = [];
   const paintMap = new Map<number, string>();
   const tablesMap = new Map<string, TableResult>();
 
@@ -1804,11 +1807,21 @@ export function evaluate(
         continue;
       }
       if (stmt.kind === "alert") {
+        const msg = interpMsg(stmt.template, locals);
+        if (alertHistory.length < MAX_MARKS) {
+          alertHistory.push({
+            time: times[curBar],
+            price: closes[curBar],
+            message: msg,
+            bar: curBar,
+          });
+        }
         if (curBar === n - 1) {
           alerts.push({
             time: times[curBar],
             price: closes[curBar],
-            message: interpMsg(stmt.template, locals),
+            message: msg,
+            bar: curBar,
           });
         }
         continue;
@@ -2119,6 +2132,7 @@ export function evaluate(
     series,
     markers,
     alerts,
+    ...(alertHistory.length > 0 ? { alertHistory } : {}),
     ...(levels.length > 0 ? { levels } : {}),
     ...(drawingsOut.length > 0 ? { drawings: drawingsOut } : {}),
     ...(panelsOut.length > 0 ? { panels: panelsOut } : {}),

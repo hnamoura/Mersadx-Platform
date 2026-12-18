@@ -1006,8 +1006,7 @@ async def _run_due_alerts_cycle_locked(
                                 watchlist_map[uid_k].append(s_sym)
 
         # Concurrent bounded prefetch for all unique (symbol, tf) pairs needed in this cycle
-        import re as _re
-        from script_runner import _normalize_other_sym
+        from script_runner import _normalize_other_sym, extract_other_needs
 
         prefetch_pairs: Set[Tuple[str, str]] = set()
         script_refs_by_id: Dict[str, List[Tuple[str, str]]] = {}
@@ -1034,13 +1033,14 @@ async def _run_due_alerts_cycle_locked(
             scr = scripts_map.get(str(a.get("script_id") or ""))
             if scr and scr.get("source_code"):
                 sid = str(scr.get("id") or a.get("script_id") or "")
+                scr_inputs = scr.get("inputs_json") if isinstance(scr.get("inputs_json"), dict) else None
                 refs = list(
                     dict.fromkeys(
                         _normalize_alert_symbol(s)
-                        for s in _re.findall(r"""(?:other|رمز_آخر)\(\s*["']([^"']+)["']""", str(scr.get("source_code") or ""))
+                        for s in extract_other_needs(str(scr.get("source_code") or ""), scr_inputs)
                         if _normalize_alert_symbol(s)
                     )
-                )[:4]
+                )[:6]
                 if refs:
                     resolved_list: List[Tuple[str, str]] = []
                     for raw_ref in refs:

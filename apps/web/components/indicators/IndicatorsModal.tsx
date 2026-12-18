@@ -17,7 +17,7 @@ import { getSupabaseClient, type Script } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { scriptEngine } from "@/lib/scripting/engine";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
-import { loadOtherCandlesForScript, loadCandlesForScript } from "@/lib/scripting/other-loader";
+import { extractOtherSymbolRefs, loadOtherCandlesByRefs, loadOtherCandlesForScript, loadCandlesForScript } from "@/lib/scripting/other-loader";
 import { fetchUnifiedKlineChartPoints } from "@/lib/market-data";
 import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
 import { useToast } from "@/lib/toast";
@@ -91,7 +91,12 @@ export const IndicatorsModal: React.FC = () => {
     removeCustomScriptFromChart,
     updateCustomScriptInputs,
     updateCustomScriptResult,
+    updateCustomScriptSource,
     toggleCustomScriptOverlay,
+    strategyMarkersVisible,
+    setStrategyMarkersVisible,
+    strategyEquityDocked,
+    setStrategyEquityDocked,
     selectedCustomScriptId,
     setSelectedCustomScriptId,
     openCustomScriptEditor,
@@ -426,6 +431,7 @@ export const IndicatorsModal: React.FC = () => {
     candles: Awaited<ReturnType<typeof fetchUnifiedKlineChartPoints>>;
     inputs: Record<string, number | string | boolean>;
     sourceForOther?: string;
+    otherNeeds?: string[];
   }) => {
     const supabase = getSupabaseClient();
     const { data: sess } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
@@ -441,7 +447,15 @@ export const IndicatorsModal: React.FC = () => {
           undefined,
           opts.inputs
         )
-      : {};
+      : opts.otherNeeds && opts.otherNeeds.length > 0
+        ? await loadOtherCandlesByRefs(
+            opts.otherNeeds,
+            timeframe,
+            opts.candles.length,
+            undefined,
+            opts.inputs
+          )
+        : {};
     const serializedOther: Record<
       string,
       Array<{ timestamp: number; open: number; high: number; low: number; close: number; volume: number }>
@@ -495,13 +509,25 @@ export const IndicatorsModal: React.FC = () => {
       const inputs = resolveScriptInputValues(inputDefs, scriptInputDrafts[script.id]);
 
       if (script.is_private_runtime) {
+        const savedOtherNeeds = Array.isArray(script.inputs_json?.__otherNeeds)
+          ? (script.inputs_json.__otherNeeds as unknown[]).filter((x): x is string => typeof x === "string")
+          : [];
+        const srcOtherNeeds =
+          script.owner_id === profile?.id && script.source_code
+            ? extractOtherSymbolRefs(script.source_code, inputs)
+            : savedOtherNeeds;
         const result = await executePrivateScriptRequest({
           scriptId: script.id,
           candles,
           inputs,
           sourceForOther:
             script.owner_id === profile?.id && script.source_code ? script.source_code : undefined,
+          otherNeeds: srcOtherNeeds,
         });
+        const nextOtherNeeds =
+          Array.isArray(result.otherNeeds) && result.otherNeeds.length > 0
+            ? result.otherNeeds
+            : srcOtherNeeds;
         addCustomScriptToChart({
           title: script.title,
           overlay: script.is_overlay,
@@ -510,6 +536,7 @@ export const IndicatorsModal: React.FC = () => {
           language: lang,
           scriptId: script.id,
           isPrivateRuntime: true,
+          ...(nextOtherNeeds.length > 0 ? { otherNeeds: nextOtherNeeds } : {}),
           inputs,
           inputDefs,
           timestamps: candles.map((c) => c.time),
@@ -1384,6 +1411,26 @@ export const IndicatorsModal: React.FC = () => {
                     <span>{tx("لوحة السعر", "Price panel")}</span>
                   </label>
                 )}
+                {Boolean(selectedCustomScript.result?.strategy) && (
+                  <div className="space-y-1.5 pt-1 pb-1 border-y border-border/60">
+                    <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={strategyMarkersVisible}
+                        onChange={(e) => setStrategyMarkersVisible(e.target.checked)}
+                      />
+                      <span>{tx("إظهار علامات صفقات الاستراتيجية", "Plot strategy trade markers")}</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-text cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={strategyEquityDocked}
+                        onChange={(e) => setStrategyEquityDocked(e.target.checked)}
+                      />
+                      <span>{tx("إظهار منحنى رأس المال أسفل الشارت", "Dock equity curve under chart")}</span>
+                    </label>
+                  </div>
+                )}
                 <ScriptInputsForm
                   defs={selectedCustomScript.inputDefs ?? []}
                   values={selectedCustomScript.inputs ?? {}}
@@ -1427,7 +1474,11 @@ export const IndicatorsModal: React.FC = () => {
                             candles,
                             inputs: selectedCustomScript.inputs ?? {},
                             sourceForOther: selectedCustomScript.source || undefined,
+                            otherNeeds: selectedCustomScript.otherNeeds,
                           });
+                          if (Array.isArray(result.otherNeeds) && result.otherNeeds.length > 0) {
+                            updateCustomScriptSource(selectedCustomScript.id, { otherNeeds: result.otherNeeds });
+                          }
                           updateCustomScriptResult(
                             selectedCustomScript.id,
                             result,

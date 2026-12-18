@@ -65,6 +65,13 @@ export type QuickJSSandboxOutput = {
     time: number;
     price: number;
     message: string;
+    bar?: number;
+  }>;
+  alertHistory?: Array<{
+    time: number;
+    price: number;
+    message: string;
+    bar?: number;
   }>;
   levels?: Array<{ value: number; name?: string; color: string; dashed: boolean }>;
   drawings?: Array<Record<string, any>>;
@@ -436,6 +443,7 @@ export function injectCtx(
     otherCandles?: Record<string, QuickJSCandle[]>;
     logs?: string[];
     theme?: "dark" | "light";
+    drawingsMap?: Map<number, Record<string, any>>;
   }
 ): QuickJSHandle {
   const ctx = context.newObject();
@@ -758,6 +766,283 @@ export function injectCtx(
 
   setPropAndDispose(context, ctx, "ta", taObj);
 
+  // Drawing-object helpers (new_line / new_box / new_label / vline / hline / new_circle / move / erase / erase_all)
+  const QJS_NAMED_COLORS: Record<string, string> = {
+    blue: "#3b82f6", white: "#ffffff", ink: "#17161a", red: "#ef4444", green: "#22c55e",
+    yellow: "#f59e0b", purple: "#a855f7", gray: "#94a3b8", orange: "#fb923c", sky: "#6fa8ff",
+    gold: "#ffb547", sand: "#c9b48a", rose: "#ff6a8c", mint: "#5fc9a8", violet: "#a08cff",
+    cyan: "#06b6d4", pink: "#ec4899", teal: "#14b8a6", amber: "#f59e0b", black: "#09090b",
+  };
+  const qjsResolveColor = (raw: unknown, fallback = "#3b82f6"): string => {
+    if (typeof raw !== "string" || !raw.trim()) return fallback;
+    const key = raw.trim().toLowerCase();
+    const mapped = QJS_NAMED_COLORS[key] ?? raw.trim();
+    if (options?.theme === "light" && mapped.toLowerCase() === "#ffffff") return "#17161a";
+    return mapped;
+  };
+  const qjsTimeOfBar = (barIdx: number): number => {
+    const n = candles.length;
+    if (!n || !Number.isFinite(barIdx)) return 0;
+    const k = Math.round(barIdx);
+    if (k >= 0 && k < n) return candles[k].time;
+    const step = n > 1 ? Math.max(1000, candles[1].time - candles[0].time) : 60_000;
+    return k < 0 ? candles[0].time + k * step : candles[n - 1].time + (k - n + 1) * step;
+  };
+  const qjsDumpArg = (h?: QuickJSHandle): any => {
+    if (!h) return undefined;
+    const t = context.typeof(h);
+    if (t === "undefined") return undefined;
+    if (t === "null") return null;
+    if (t === "number") return context.getNumber(h);
+    if (t === "string") return context.getString(h);
+    if (t === "boolean") return context.dump(h);
+    return context.dump(h);
+  };
+  const drawingsStore = options?.drawingsMap ?? new Map<number, Record<string, any>>();
+  const perTypeIds: Record<string, number[]> = {
+    line: [], box: [], label: [], vline: [], hline: [], circle: [],
+  };
+  let nextObjId = 1;
+  const addDrawing = (obj: Record<string, any>): number => {
+    const type = String(obj.type || "line");
+    const q = (perTypeIds[type] ??= []);
+    if (q.length >= 500) {
+      const oldest = q.shift();
+      if (oldest !== undefined) drawingsStore.delete(oldest);
+    }
+    const id = nextObjId++;
+    const x1 = Math.round(Number(obj.x1 ?? 0));
+    const x2 = Math.round(Number(obj.x2 ?? x1));
+    drawingsStore.set(id, {
+      ...obj,
+      id,
+      x1,
+      x2,
+      t1: qjsTimeOfBar(x1),
+      t2: qjsTimeOfBar(x2),
+    });
+    q.push(id);
+    return id;
+  };
+
+  const newLineFn = context.newFunction(
+    "new_line",
+    (x1H, y1H, x2H, y2H, colH, wH, stH, extH) => {
+      const x1 = Number(qjsDumpArg(x1H) ?? 0);
+      const y1 = Number(qjsDumpArg(y1H) ?? 0);
+      const x2 = Number(qjsDumpArg(x2H) ?? x1);
+      const y2 = Number(qjsDumpArg(y2H) ?? y1);
+      const color = qjsResolveColor(qjsDumpArg(colH));
+      const wRaw = qjsDumpArg(wH);
+      const width = typeof wRaw === "number" && Number.isFinite(wRaw) ? Math.max(1, Math.min(4, Math.round(wRaw))) : 1;
+      const stRaw = qjsDumpArg(stH);
+      const style = stRaw === "dashed" || stRaw === "dotted" ? stRaw : "solid";
+      const extRaw = qjsDumpArg(extH);
+      const extend = extRaw === "right" || extRaw === "left" || extRaw === "both" ? extRaw : "none";
+      const id = addDrawing({ type: "line", x1, y1, x2, y2, color, width, style, extend });
+      return context.newNumber(id);
+    }
+  );
+  const newBoxFn = context.newFunction(
+    "new_box",
+    (x1H, y1H, x2H, y2H, colH, fillH, textH) => {
+      const x1 = Number(qjsDumpArg(x1H) ?? 0);
+      const y1 = Number(qjsDumpArg(y1H) ?? 0);
+      const x2 = Number(qjsDumpArg(x2H) ?? x1);
+      const y2 = Number(qjsDumpArg(y2H) ?? y1);
+      const color = qjsResolveColor(qjsDumpArg(colH));
+      const fillArg = qjsDumpArg(fillH);
+      const fill = typeof fillArg === "string" ? qjsResolveColor(fillArg) : `${color}33`;
+      const textArg = qjsDumpArg(textH);
+      const id = addDrawing({
+        type: "box",
+        x1,
+        y1,
+        x2,
+        y2,
+        color,
+        fill,
+        width: 1,
+        style: "solid",
+        extend: "none",
+        ...(textArg !== undefined && textArg !== null ? { text: String(textArg) } : {}),
+      });
+      return context.newNumber(id);
+    }
+  );
+  const newLabelFn = context.newFunction(
+    "new_label",
+    (xH, yH, textH, colH, whereH, textColH, sizeH) => {
+      const x = Number(qjsDumpArg(xH) ?? 0);
+      const y = Number(qjsDumpArg(yH) ?? 0);
+      const textVal = qjsDumpArg(textH);
+      const colArg = qjsDumpArg(colH);
+      const whereArg = qjsDumpArg(whereH);
+      const textColArg = qjsDumpArg(textColH);
+      const sizeArg = qjsDumpArg(sizeH);
+      const id = addDrawing({
+        type: "label",
+        x1: x,
+        y1: y,
+        x2: x,
+        y2: y,
+        text: textVal === null || textVal === undefined ? "" : String(textVal),
+        color: colArg === null ? "#00000000" : qjsResolveColor(colArg),
+        where: typeof whereArg === "string" ? whereArg : "center",
+        ...(typeof textColArg === "string" ? { textColor: qjsResolveColor(textColArg, "#ffffff") } : {}),
+        ...(typeof sizeArg === "string" ? { size: sizeArg } : {}),
+        width: 1,
+        style: "solid",
+        extend: "none",
+      });
+      return context.newNumber(id);
+    }
+  );
+  const vlineFn = context.newFunction("vline", (xH, textH, colH, stH, wH) => {
+    const x = Number(qjsDumpArg(xH) ?? 0);
+    const textArg = qjsDumpArg(textH);
+    const color = qjsResolveColor(qjsDumpArg(colH));
+    const stRaw = qjsDumpArg(stH);
+    const style = stRaw === "dashed" || stRaw === "dotted" ? stRaw : "solid";
+    const wRaw = qjsDumpArg(wH);
+    const width = typeof wRaw === "number" && Number.isFinite(wRaw) ? Math.max(1, Math.min(4, Math.round(wRaw))) : 1;
+    const id = addDrawing({
+      type: "vline",
+      x1: x,
+      y1: 0,
+      x2: x,
+      y2: 0,
+      ...(textArg !== undefined && textArg !== null ? { text: String(textArg) } : {}),
+      color,
+      style,
+      width,
+      extend: "both",
+    });
+    return context.newNumber(id);
+  });
+  const hlineFn = context.newFunction("hline", (yH, textH, colH, stH, wH, fromBarH) => {
+    const y = Number(qjsDumpArg(yH) ?? 0);
+    const textArg = qjsDumpArg(textH);
+    const color = qjsResolveColor(qjsDumpArg(colH));
+    const stRaw = qjsDumpArg(stH);
+    const style = stRaw === "dashed" || stRaw === "dotted" ? stRaw : "solid";
+    const wRaw = qjsDumpArg(wH);
+    const width = typeof wRaw === "number" && Number.isFinite(wRaw) ? Math.max(1, Math.min(4, Math.round(wRaw))) : 1;
+    const fromRaw = qjsDumpArg(fromBarH);
+    const fromBar = typeof fromRaw === "number" && Number.isFinite(fromRaw) ? Math.round(fromRaw) : null;
+    const id = addDrawing({
+      type: "hline",
+      x1: fromBar ?? 0,
+      y1: y,
+      x2: fromBar ?? 0,
+      y2: y,
+      ...(textArg !== undefined && textArg !== null ? { text: String(textArg) } : {}),
+      color,
+      style,
+      width,
+      extend: fromBar === null ? "both" : "right",
+    });
+    return context.newNumber(id);
+  });
+  const newCircleFn = context.newFunction("new_circle", (x1H, y1H, x2H, y2H, colH, fillH) => {
+    const x1 = Number(qjsDumpArg(x1H) ?? 0);
+    const y1 = Number(qjsDumpArg(y1H) ?? 0);
+    const x2 = Number(qjsDumpArg(x2H) ?? x1);
+    const y2 = Number(qjsDumpArg(y2H) ?? y1);
+    const color = qjsResolveColor(qjsDumpArg(colH));
+    const fillArg = qjsDumpArg(fillH);
+    const id = addDrawing({
+      type: "circle",
+      x1,
+      y1,
+      x2,
+      y2,
+      color,
+      ...(typeof fillArg === "string" ? { fill: qjsResolveColor(fillArg) } : {}),
+      width: 1,
+      style: "solid",
+      extend: "none",
+    });
+    return context.newNumber(id);
+  });
+  const moveFn = context.newFunction("move", (idH, x1H, y1H, x2H, y2H) => {
+    const id = qjsDumpArg(idH);
+    const obj = typeof id === "number" ? drawingsStore.get(id) : undefined;
+    if (!obj) return context.null;
+    const x1 = qjsDumpArg(x1H);
+    const y1 = qjsDumpArg(y1H);
+    if (typeof x1 === "number") {
+      obj.x1 = Math.round(x1);
+      obj.t1 = qjsTimeOfBar(obj.x1);
+    }
+    if (typeof y1 === "number") obj.y1 = y1;
+    const x2 = qjsDumpArg(x2H);
+    const y2 = qjsDumpArg(y2H);
+    if (x2 !== undefined || y2 !== undefined) {
+      if (typeof x2 === "number") {
+        obj.x2 = Math.round(x2);
+        obj.t2 = qjsTimeOfBar(obj.x2);
+      }
+      if (typeof y2 === "number") obj.y2 = y2;
+    } else if (obj.type === "label") {
+      obj.x2 = obj.x1;
+      obj.y2 = obj.y1;
+      obj.t2 = obj.t1;
+    }
+    return context.newNumber(obj.id);
+  });
+  const eraseFn = context.newFunction("erase", (idOrArrH) => {
+    const arg = qjsDumpArg(idOrArrH);
+    const removeOne = (id: unknown) => {
+      if (typeof id !== "number") return;
+      const obj = drawingsStore.get(id);
+      if (!obj) return;
+      drawingsStore.delete(id);
+      const q = perTypeIds[String(obj.type)] ?? [];
+      const idx = q.indexOf(id);
+      if (idx >= 0) q.splice(idx, 1);
+    };
+    if (Array.isArray(arg)) {
+      for (const item of arg) removeOne(item);
+    } else {
+      removeOne(arg);
+    }
+    return context.null;
+  });
+  const eraseAllFn = context.newFunction("erase_all", (typeH) => {
+    const t = qjsDumpArg(typeH);
+    const keys = typeof t === "string" && t in perTypeIds ? [t] : Object.keys(perTypeIds);
+    for (const k of keys) {
+      for (const id of perTypeIds[k] ?? []) drawingsStore.delete(id);
+      perTypeIds[k] = [];
+    }
+    return context.null;
+  });
+
+  context.setProp(ctx, "new_line", newLineFn);
+  context.setProp(ctx, "newLine", newLineFn);
+  context.setProp(ctx, "new_box", newBoxFn);
+  context.setProp(ctx, "newBox", newBoxFn);
+  context.setProp(ctx, "new_label", newLabelFn);
+  context.setProp(ctx, "newLabel", newLabelFn);
+  context.setProp(ctx, "vline", vlineFn);
+  context.setProp(ctx, "hline", hlineFn);
+  context.setProp(ctx, "new_circle", newCircleFn);
+  context.setProp(ctx, "newCircle", newCircleFn);
+  context.setProp(ctx, "move", moveFn);
+  context.setProp(ctx, "erase", eraseFn);
+  context.setProp(ctx, "erase_all", eraseAllFn);
+
+  newLineFn.dispose();
+  newBoxFn.dispose();
+  newLabelFn.dispose();
+  vlineFn.dispose();
+  hlineFn.dispose();
+  newCircleFn.dispose();
+  moveFn.dispose();
+  eraseFn.dispose();
+  eraseAllFn.dispose();
+
   return ctx;
 }
 
@@ -775,6 +1060,7 @@ export async function runQuickJSSandbox(
   let calculateFn: QuickJSHandle | null = null;
   let resultHandle: QuickJSHandle | null = null;
   const logs: string[] = [];
+  const drawingsMap = new Map<number, Record<string, any>>();
 
   try {
     runtime = qjs.newRuntime();
@@ -783,12 +1069,18 @@ export async function runQuickJSSandbox(
     runtime.setInterruptHandler(shouldInterruptAfterDeadline(Date.now() + LIMITS.deadlineMs));
 
     context = runtime.newContext();
-    ctxHandle = injectCtx(context, candles, inputs, { ...options, logs });
+    ctxHandle = injectCtx(context, candles, inputs, { ...options, logs, drawingsMap });
     context.setProp(context.global, "ctx", ctxHandle);
 
     const wrappedSource = `
       "use strict";
       (function() {
+        const new_line = ctx.new_line;
+        const new_box = ctx.new_box;
+        const new_label = ctx.new_label;
+        const vline = ctx.vline;
+        const hline = ctx.hline;
+        const new_circle = ctx.new_circle;
         ${source}
         if (typeof calculate !== "function") {
           throw new Error("Define function calculate(ctx) { ... }");
@@ -808,6 +1100,11 @@ export async function runQuickJSSandbox(
       throw new Error("Script must return { series, markers, alerts }");
     }
 
+    const mergedDrawings = [
+      ...Array.from(drawingsMap.values()),
+      ...(Array.isArray(jsResult.drawings) ? jsResult.drawings : []),
+    ];
+
     return {
       series: (jsResult.series ?? []).map((s: any) => ({
         name: String(s.name ?? "Series"),
@@ -822,8 +1119,9 @@ export async function runQuickJSSandbox(
       })),
       markers: Array.isArray(jsResult.markers) ? jsResult.markers : [],
       alerts: Array.isArray(jsResult.alerts) ? jsResult.alerts : [],
+      ...(Array.isArray(jsResult.alertHistory) ? { alertHistory: jsResult.alertHistory } : {}),
       ...(Array.isArray(jsResult.levels) ? { levels: jsResult.levels } : {}),
-      ...(Array.isArray(jsResult.drawings) ? { drawings: jsResult.drawings } : {}),
+      ...(mergedDrawings.length > 0 ? { drawings: mergedDrawings } : {}),
       ...(Array.isArray(jsResult.panels) ? { panels: jsResult.panels } : {}),
       ...(Array.isArray(jsResult.paintBars) ? { paintBars: jsResult.paintBars } : {}),
       ...(Array.isArray(jsResult.tables) ? { tables: jsResult.tables } : {}),

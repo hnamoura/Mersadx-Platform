@@ -40,7 +40,7 @@ async function fetchCachedOtherCandles(
   return p;
 }
 
-function extractOtherSymbolRefs(
+export function extractOtherSymbolRefs(
   source: string,
   inputs?: Record<string, number | string | boolean>
 ): string[] {
@@ -97,20 +97,33 @@ function extractOtherSymbolRefs(
   return Array.from(refs).slice(0, 6);
 }
 
-/** Load candles for any `other("...")`, `رمز_آخر("...")`, or `ctx.other("...")` calls in script source. */
-export async function loadOtherCandlesForScript(
-  source: string,
+/** Load candles for pre-extracted `other()` symbol references (including private runtime scripts). */
+export async function loadOtherCandlesByRefs(
+  rawRefs: string[],
   timeframe: string,
   limit = 500,
   barBucket?: number,
   inputs?: Record<string, number | string | boolean>
 ): Promise<Record<string, Candle[]>> {
   const safeLimit = Math.max(50, Math.min(20_000, Math.round(limit || 500)));
-  const rawRefs = extractOtherSymbolRefs(source, inputs);
+  const resolvedRefs = Array.from(
+    new Set(
+      rawRefs
+        .map((r) => {
+          if (r.startsWith("input:")) {
+            const key = r.slice(6);
+            const val = inputs?.[key];
+            return typeof val === "string" ? val.trim() : "";
+          }
+          return r.trim();
+        })
+        .filter(Boolean)
+    )
+  ).slice(0, 6);
 
   const out: Record<string, Candle[]> = {};
   await Promise.all(
-    rawRefs.map(async (rawSym) => {
+    resolvedRefs.map(async (rawSym) => {
       const resolved = normalizeOtherScriptSymbol(rawSym);
       if (!resolved) return;
       try {
@@ -129,6 +142,18 @@ export async function loadOtherCandlesForScript(
     })
   );
   return out;
+}
+
+/** Load candles for any `other("...")`, `رمز_آخر("...")`, or `ctx.other("...")` calls in script source. */
+export async function loadOtherCandlesForScript(
+  source: string,
+  timeframe: string,
+  limit = 500,
+  barBucket?: number,
+  inputs?: Record<string, number | string | boolean>
+): Promise<Record<string, Candle[]>> {
+  const rawRefs = extractOtherSymbolRefs(source, inputs);
+  return loadOtherCandlesByRefs(rawRefs, timeframe, limit, barBucket, inputs);
 }
 
 /** Load candles for primary symbol supporting Binance Spot, Crypto Indices, Multi-Exchange Crypto, and Yahoo feeds. */

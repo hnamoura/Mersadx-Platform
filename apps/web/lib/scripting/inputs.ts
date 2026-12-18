@@ -71,30 +71,71 @@ export interface ScriptAttribution {
   sourceUrl?: string;
 }
 
-export function extractScriptCredit(source: string): ScriptAttribution {
+export interface ScriptPackageInfo extends ScriptAttribution {
+  version?: string;
+  author?: string;
+  description?: string;
+  license?: string;
+  homepage?: string;
+  id?: string;
+}
+
+function sanitizeHttpsUrl(raw?: string): string | undefined {
+  const val = raw?.trim();
+  if (!val || !val.toLowerCase().startsWith("https://")) return undefined;
+  try {
+    const parsed = new URL(val);
+    return parsed.protocol === "https:" ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function extractScriptInfo(source: string): ScriptPackageInfo {
   if (!source?.trim()) return {};
-  let credit: string | undefined;
-  let rawSource: string | undefined;
+  const raw: Record<string, string | undefined> = {};
   try {
     const def = parse(source);
-    credit = def.info?.credit?.trim() || undefined;
-    rawSource = def.info?.source?.trim() || undefined;
-  } catch {
-    const cMatch = /^\s*info\s+credit\s+"([^"]+)"/im.exec(source);
-    const sMatch = /^\s*info\s+source\s+"([^"]+)"/im.exec(source);
-    credit = cMatch?.[1]?.trim() || undefined;
-    rawSource = sMatch?.[1]?.trim() || undefined;
-  }
-  let sourceUrl: string | undefined;
-  if (rawSource && rawSource.toLowerCase().startsWith("https://")) {
-    try {
-      const parsed = new URL(rawSource);
-      if (parsed.protocol === "https:") {
-        sourceUrl = parsed.toString();
+    if (def.info) {
+      for (const [k, v] of Object.entries(def.info)) {
+        if (typeof v === "string" && v.trim()) raw[k] = v.trim();
       }
-    } catch {
-      sourceUrl = undefined;
+    }
+  } catch {
+    const infoLineRe = /^\s*(?:info|معلومة|معلومات)\s+([a-zA-Z_][a-zA-Z0-9_]*)\s+"([^"]+)"/gim;
+    let m: RegExpExecArray | null;
+    while ((m = infoLineRe.exec(source))) {
+      const k = m[1].trim();
+      const v = m[2].trim();
+      if (k && v) raw[k] = v;
     }
   }
-  return { ...(credit ? { credit } : {}), ...(sourceUrl ? { sourceUrl } : {}) };
+
+  const version = raw.version?.trim() || undefined;
+  const author = raw.author?.trim() || undefined;
+  const description = raw.description?.trim() || undefined;
+  const license = raw.license?.trim() || undefined;
+  const homepage = sanitizeHttpsUrl(raw.homepage);
+  const id = raw.id?.trim() || undefined;
+  const credit = raw.credit?.trim() || undefined;
+  const sourceUrl = sanitizeHttpsUrl(raw.source);
+
+  return {
+    ...(version ? { version } : {}),
+    ...(author ? { author } : {}),
+    ...(description ? { description } : {}),
+    ...(license ? { license } : {}),
+    ...(homepage ? { homepage } : {}),
+    ...(id ? { id } : {}),
+    ...(credit ? { credit } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
+  };
+}
+
+export function extractScriptCredit(source: string): ScriptAttribution {
+  const info = extractScriptInfo(source);
+  return {
+    ...(info.credit ? { credit: info.credit } : {}),
+    ...(info.sourceUrl ? { sourceUrl: info.sourceUrl } : {}),
+  };
 }

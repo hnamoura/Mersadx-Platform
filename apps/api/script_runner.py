@@ -464,6 +464,50 @@ def _normalize_other_sym(raw: Any) -> str:
     return OTHER_ALIASES.get(s, s)
 
 
+def extract_other_needs(source_code: str, inputs: Optional[Dict[str, Any]] = None) -> List[str]:
+    """Extract cross-symbol references from other()/رمز_آخر() literals and symbol inputs."""
+    src = source_code or ""
+    refs: List[str] = []
+    seen: set = set()
+
+    def _add(sym: Any) -> None:
+        s = str(sym or "").strip().upper()
+        if s and s not in seen:
+            seen.add(s)
+            refs.append(s)
+
+    for m in re.finditer(r"""(?:other|رمز_آخر)\(\s*["']([^"']+)["']""", src):
+        _add(m.group(1))
+
+    # Resolve symbol input defaults from source if not overridden in inputs
+    sym_defaults: Dict[str, str] = {}
+    for m in re.finditer(
+        r"""(?:input|مدخل)\s+(?:(?:symbol|رمز)\s+)?([a-zA-Z_\u0600-\u06FF][a-zA-Z0-9_\u0600-\u06FF]*)\s*=\s*(?:symbol|رمز)?\s*["']([^"']+)["']""",
+        src,
+    ):
+        sym_defaults[m.group(1)] = m.group(2).strip()
+
+    for m in re.finditer(
+        r"""(?:other|رمز_آخر)\(\s*([a-zA-Z_\u0600-\u06FF][a-zA-Z0-9_\u0600-\u06FF]*)""",
+        src,
+    ):
+        ident = m.group(1)
+        if inputs and isinstance(inputs.get(ident), str) and str(inputs[ident]).strip():
+            _add(inputs[ident])
+        elif ident in sym_defaults:
+            _add(sym_defaults[ident])
+        else:
+            esc = re.escape(ident)
+            assign_m = re.search(
+                rf"""(?:let|متغير)\s+{esc}\s*=\s*["']([^"']+)["']""",
+                src,
+            )
+            if assign_m and assign_m.group(1).strip():
+                _add(assign_m.group(1))
+
+    return refs[:6]
+
+
 # ── Legacy vectorized helpers (kept for import compatibility) ─────────────────
 
 def _to_series(val: Any, length: int) -> List[Optional[float]]:

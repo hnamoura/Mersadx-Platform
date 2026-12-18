@@ -1,4 +1,5 @@
 import type { Candle, EvalResult } from "./mersadscript/evaluator";
+import type { MersadScriptDiagnostic } from "./mersadscript/errors";
 
 export type ScriptLanguage = "mersadscript" | "js_wasm";
 
@@ -9,12 +10,14 @@ export interface ScriptEngineOptions {
   otherCandles?: Record<string, Candle[]>;
   subCandles?: Candle[];
   theme?: "dark" | "light";
+  locale?: "ar" | "en";
 }
 
 export interface ScriptRunResult {
   ok: boolean;
   result?: EvalResult;
   error?: string;
+  diagnostics?: MersadScriptDiagnostic[];
   evalTimeMs: number;
 }
 
@@ -38,15 +41,15 @@ abstract class BaseWorkerEngine {
     try {
       const w = this.createWorker();
       w.onmessage = (e: MessageEvent) => {
-        const { id, result, error, parseError, evalTimeMs } = e.data ?? {};
+        const { id, result, error, parseError, diagnostics, evalTimeMs } = e.data ?? {};
         const p = this.pending.get(id);
         if (!p) return;
         clearTimeout(p.timer);
         this.pending.delete(id);
         if (error || parseError) {
-          p.resolve({ ok: false, error: error || parseError, evalTimeMs: evalTimeMs ?? 0 });
+          p.resolve({ ok: false, error: error || parseError, diagnostics, evalTimeMs: evalTimeMs ?? 0 });
         } else {
-          p.resolve({ ok: true, result: result as EvalResult, evalTimeMs: evalTimeMs ?? 0 });
+          p.resolve({ ok: true, result: result as EvalResult, diagnostics, evalTimeMs: evalTimeMs ?? 0 });
         }
       };
       w.onerror = (e: ErrorEvent) => {
@@ -103,6 +106,7 @@ abstract class BaseWorkerEngine {
         otherCandles: opts.otherCandles,
         subCandles: opts.subCandles,
         theme: opts.theme,
+        locale: opts.locale,
       });
     });
   }

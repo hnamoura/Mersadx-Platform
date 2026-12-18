@@ -7,7 +7,8 @@ import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 import { Copy, Check, Code2, ArrowUpRight, Search, Terminal, Sparkles } from "lucide-react";
-import { extractScriptCredit } from "@/lib/scripting/inputs";
+import { extractScriptInfo } from "@/lib/scripting/inputs";
+import { ScriptInfoBadges } from "@/components/scripting/ScriptInfoBadges";
 
 const CATEGORY_LABELS: Record<string, { ar: string; en: string }> = {
   Averages: { ar: "المتوسطات", en: "Averages" },
@@ -380,9 +381,14 @@ export default function LibraryPage() {
         ) : (
           <div className="grid md:grid-cols-2 gap-6">
             {visible.map((study) => {
-              const attr = extractScriptCredit(study.code);
-              const creditLabel = attr.credit || study.credit;
-              const sourceLink = attr.sourceUrl || study.sourceUrl;
+              const info = extractScriptInfo(study.code);
+              const mergedInfo = {
+                ...info,
+                credit: info.credit || study.credit,
+                sourceUrl: info.sourceUrl || study.sourceUrl,
+              };
+              const displayAuthor = info.author || study.author;
+              const displayDesc = info.description || tx(study.descAr, study.descEn);
               const lines = study.code.split("\n");
               const isExpanded = Boolean(expandedCodeIds[study.id]);
               const previewCode =
@@ -416,27 +422,8 @@ export default function LibraryPage() {
                         </span>
                       </div>
                       <h2 className="text-lg font-bold text-text mt-2">{tx(study.titleAr, study.titleEn)}</h2>
-                      <p className="text-xs text-muted mt-1">{tx(study.descAr, study.descEn)}</p>
-                      {(creditLabel || sourceLink) && (
-                        <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-muted">
-                          {creditLabel && (
-                            <span className="px-2 py-0.5 rounded-full border border-border bg-surface text-text/90">
-                              {tx("فكرة / إسناد:", "Original Idea / Credit:")} {creditLabel}
-                            </span>
-                          )}
-                          {sourceLink && (
-                            <a
-                              href={sourceLink}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-0.5 text-accent hover:underline"
-                            >
-                              <span>{tx("المصدر", "Source")}</span>
-                              <ArrowUpRight className="w-2.5 h-2.5" />
-                            </a>
-                          )}
-                        </div>
-                      )}
+                      <p className="text-xs text-muted mt-1">{displayDesc}</p>
+                      <ScriptInfoBadges info={mergedInfo} />
                     </div>
                   </div>
                   <div className="relative">
@@ -463,7 +450,7 @@ export default function LibraryPage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-1 mt-auto">
                     <span className="text-xs text-muted">
                       <Code2 className="w-3.5 h-3.5 inline me-1" />
-                      {study.author}
+                      {displayAuthor}
                     </span>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
