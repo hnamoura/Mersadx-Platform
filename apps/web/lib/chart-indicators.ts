@@ -1463,6 +1463,49 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     },
   });
 
+  // Volume candles: body width scales with bar volume
+  kc.registerIndicator({
+    name: "MX_CHART_VOLCANDLES",
+    shortName: "",
+    series: "price",
+    calcParams: [],
+    figures: [],
+    calc: (dataList) =>
+      dataList.map((d) => ({ open: d.open, high: d.high, low: d.low, close: d.close, volume: d.volume ?? 0 })),
+    draw: ({ ctx, chart, indicator, xAxis, yAxis }) => {
+      const range = chart.getVisibleRange();
+      const rows = (indicator.result ?? []) as Array<{ open?: number; high?: number; low?: number; close?: number; volume?: number }>;
+      const from = Math.max(0, range.from);
+      const to = Math.min(rows.length - 1, range.to);
+      if (to < from) return true;
+      let maxVol = 0;
+      for (let i = from; i <= to; i++) maxVol = Math.max(maxVol, rows[i]?.volume ?? 0);
+      const step = Math.abs(xAxis.convertToPixel(Math.min(to, from + 1)) - xAxis.convertToPixel(from)) || 8;
+      const ext = (indicator.extendData ?? {}) as { upColor?: string; downColor?: string };
+      const upCol = ext.upColor || "#22c55e";
+      const dnCol = ext.downColor || "#ef4444";
+      ctx.save();
+      for (let i = from; i <= to; i++) {
+        const r = rows[i];
+        if (!r || r.open === undefined || r.close === undefined || r.high === undefined || r.low === undefined) continue;
+        const x = xAxis.convertToPixel(i);
+        const w = Math.max(1, Math.min(step * 0.95, step * 0.7 * (0.35 + 1.25 * Math.min(1, (r.volume ?? 0) / (maxVol || 1)))));
+        const col = r.close >= r.open ? upCol : dnCol;
+        const yO = yAxis.convertToPixel(r.open);
+        const yC = yAxis.convertToPixel(r.close);
+        ctx.strokeStyle = col;
+        ctx.fillStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(x, yAxis.convertToPixel(r.high));
+        ctx.lineTo(x, yAxis.convertToPixel(r.low));
+        ctx.stroke();
+        ctx.fillRect(x - w / 2, Math.min(yO, yC), w, Math.max(1, Math.abs(yO - yC)));
+      }
+      ctx.restore();
+      return true;
+    },
+  });
+
   // Histogram Price Equilibrium renderer
   kc.registerIndicator({
     name: "MX_CHART_HISTOGRAM",

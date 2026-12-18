@@ -157,7 +157,7 @@ interface TopBarProps {
 
 export const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
   candles: { ar: "شموع يابانية", en: "Candles" },
-  "hollow-candles": { ar: "شموع مجوفة", en: "Hollow Candles" },
+  "hollow-candles": { ar: "شموع مجوفة (الكل)", en: "Hollow All" },
   "hollow-up": { ar: "مجوفة صاعد", en: "Hollow Up" },
   "hollow-down": { ar: "مجوفة هابط", en: "Hollow Down" },
   ohlc: { ar: "أعمدة OHLC", en: "OHLC Bars" },
@@ -176,6 +176,8 @@ export const CHART_TYPE_LABELS: Record<string, { ar: string; en: string }> = {
   "kagi-style": { ar: "كاجي", en: "Kagi" },
   "renko-style": { ar: "رينكو", en: "Renko" },
   "line-break": { ar: "فاصل الخطوط", en: "Line Break" },
+  "volume-candles": { ar: "شموع الحجم", en: "Volume Candles" },
+  "point-figure": { ar: "النقطة والشكل", en: "Point & Figure" },
 };
 
 const CONDITION_SHORT_LABELS: Record<AlertCondition, { ar: string; en: string }> = {

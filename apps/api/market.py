@@ -1441,8 +1441,19 @@ async def market_global():
 @router.get("/news", dependencies=[Depends(_require_market_access)])
 async def market_news(
     q: str = Query("crypto OR bitcoin OR forex OR gold", description="Headline search query"),
+    lang: str = Query("en", description="en | ar (optional cached free-LLM Arabic translation)"),
 ):
-    return await fetch_market_news(q)
+    data = await fetch_market_news(q)
+    if lang.lower() != "ar" or not data.get("articles"):
+        return data
+    from llm import build_free_llm_router
+    from news_translate import translate_articles_ar
+
+    res = await translate_articles_ar(data["articles"], build_free_llm_router)
+    out = {**data, "articles": res["articles"], "translated": res["translated"]}
+    if res.get("reason"):
+        out["translationUnavailable"] = res["reason"]
+    return out
 
 
 async def _get_yahoo_crumb(client: httpx.AsyncClient) -> Optional[str]:
@@ -1859,7 +1870,110 @@ async def market_fear_greed():
 _DERIVATIVES_SYMBOLS = (
     "BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "XRPUSDT", "DOGEUSDT",
     "AVAXUSDT", "LINKUSDT", "ADAUSDT", "TRXUSDT", "SUIUSDT", "TONUSDT",
+    "DOTUSDT", "LTCUSDT", "BCHUSDT", "NEARUSDT", "APTUSDT", "ARBUSDT",
+    "OPUSDT", "INJUSDT", "ATOMUSDT", "FILUSDT", "UNIUSDT", "AAVEUSDT",
+    "ETCUSDT", "XLMUSDT", "HBARUSDT", "ICPUSDT", "RENDERUSDT", "FETUSDT",
+    "PEPEUSDT", "WIFUSDT", "SEIUSDT", "TIAUSDT", "JUPUSDT", "ENAUSDT",
+    "TAOUSDT", "ONDOUSDT", "WLDUSDT", "1000SHIBUSDT", "1000BONKUSDT", "LDOUSDT",
 )
+
+_DERIVATIVES_HISTORY_METRICS = {
+    "oi": ("https://fapi.binance.com/futures/data/openInterestHist", "sumOpenInterestValue"),
+    "ls": ("https://fapi.binance.com/futures/data/globalLongShortAccountRatio", "longShortRatio"),
+    "funding": ("https://fapi.binance.com/fapi/v1/fundingRate", "fundingRate"),
+}
+_DERIVATIVES_PERIODS = ("5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d")
+
+
+def parse_derivatives_history(metric: str, raw: Any) -> List[Dict[str, Any]]:
+    """Normalise Binance OI / long-short / funding history rows to [{time, value}] ascending."""
+    if metric not in _DERIVATIVES_HISTORY_METRICS or not isinstance(raw, list):
+        return []
+    field = _DERIVATIVES_HISTORY_METRICS[metric][1]
+    out: List[Dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            ts = int(item.get("timestamp") if item.get("timestamp") is not None else item.get("fundingTime"))
+            val = float(item.get(field))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(val):
+            out.append({"time": ts, "value": val})
+    out.sort(key=lambda r: r["time"])
+    return out
+
+
+@router.get("/derivatives/history", dependencies=[Depends(_require_market_access)])
+async def market_derivatives_history(
+    symbol: str = Query(..., description="Binance USDT-M perp, e.g. BTCUSDT"),
+    metric: str = Query("oi", description="oi | funding | ls"),
+    period: str = Query("1h"),
+    limit: int = Query(200, ge=1, le=500),
+):
+    """Free Binance public history for OI / Funding / Long-Short sub-panes."""
+    sym = re.sub(r"[^A-Z0-9]", "", symbol.upper())
+    if not sym.endswith("USDT") or len(sym) > 20:
+        raise HTTPException(status_code=400, detail="Invalid perpetual symbol")
+    if metric not in _DERIVATIVES_HISTORY_METRICS:
+        raise HTTPException(status_code=400, detail="metric must be oi, funding or ls")
+    if period not in _DERIVATIVES_PERIODS:
+        raise HTTPException(status_code=400, detail="Invalid period")
+    cache_key = f"market:deriv-hist:{sym}:{metric}:{period}:{limit}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached
+    url = _DERIVATIVES_HISTORY_METRICS[metric][0]
+    params: Dict[str, Any] = {"symbol": sym, "limit": str(limit)}
+    if metric != "funding":
+        params["period"] = period
+    points: List[Dict[str, Any]] = []
+    try:
+        async with _http_client(timeout=8.0) as client:
+            r = await client.get(url, params=params)
+            if r.status_code == 200:
+                points = parse_derivatives_history(metric, r.json())
+    except Exception:
+        points = []
+    payload = {"symbol": sym, "metric": metric, "period": period, "points": points}
+    _cache_set(cache_key, payload, 120.0 if points else 15.0)
+    return payload
+
+
+def build_macro_gauges(dxy: Optional[Dict[str, Any]], glob: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Compose DXY / BTC.D / TOTAL gauges; missing sources yield null entries (never raise)."""
+    glob = glob or {}
+    gauges: Dict[str, Any] = {"DXY": None, "BTC.D": None, "TOTAL": None}
+    if dxy and dxy.get("price") is not None:
+        gauges["DXY"] = {"value": dxy.get("price"), "changePct": dxy.get("changePercent", dxy.get("changePct"))}
+    if glob.get("btcDominance"):
+        gauges["BTC.D"] = {"value": glob["btcDominance"], "changePct": None}
+    if glob.get("totalMarketCapUsd"):
+        gauges["TOTAL"] = {"value": glob["totalMarketCapUsd"], "changePct": glob.get("marketCapChange24h")}
+    return {"gauges": gauges, "updatedAt": int(time.time() * 1000)}
+
+
+@router.get("/macro", dependencies=[Depends(_require_market_access)])
+async def market_macro():
+    """Global macro gauges: DXY (Yahoo), BTC.D and TOTAL crypto market cap (public aggregators)."""
+    cached = _cache_get("market:macro")
+    if cached is not None:
+        return cached
+    dxy: Optional[Dict[str, Any]] = None
+    glob: Optional[Dict[str, Any]] = None
+    try:
+        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+            dxy = await _fetch_quote(client, "DX-Y.NYB", "US Dollar Index (DXY)", "مؤشر الدولار DXY")
+    except Exception:
+        dxy = None
+    try:
+        glob = await fetch_global_crypto()
+    except Exception:
+        glob = None
+    payload = build_macro_gauges(dxy, glob)
+    _cache_set("market:macro", payload, 60.0)
+    return payload
 
 
 @router.get("/derivatives", dependencies=[Depends(_require_market_access)])
@@ -1885,7 +1999,13 @@ async def market_derivatives():
             prem_map = {}
 
         if prem_map:
+            sem = asyncio.Semaphore(8)
+
             async def _fetch_pair_meta(sym: str) -> Dict[str, Any]:
+                async with sem:
+                    return await _fetch_pair_meta_inner(sym)
+
+            async def _fetch_pair_meta_inner(sym: str) -> Dict[str, Any]:
                 pm = prem_map[sym]
                 mark = float(pm.get("markPrice") or 0.0)
                 fr = float(pm.get("lastFundingRate") or 0.0)

@@ -89,7 +89,9 @@ export type ChartType =
   | "range-bar"
   | "kagi-style"
   | "renko-style"
-  | "line-break";
+  | "line-break"
+  | "volume-candles"
+  | "point-figure";
 export type Timeframe =
   | "1s"
   | "5s"

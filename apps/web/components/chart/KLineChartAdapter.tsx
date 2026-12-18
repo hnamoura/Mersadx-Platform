@@ -143,6 +143,8 @@ const CANDLE_TYPE_MAP: Record<ChartType, CandleType> = {
   "kagi-style": "area",
   "renko-style": "candle_solid",
   "line-break": "candle_up_stroke",
+  "volume-candles": "area",
+  "point-figure": "candle_solid",
 };
 
 function hexToRgbaAlpha(hex: string, alpha: number): string {
@@ -241,6 +243,8 @@ function roundAssetValue(val: number, sym: string): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : Number(val.toPrecision(6));
 }
 
+import { toRenko, toRangeBars, toLineBreak, toPointFigure } from "@/lib/chart-transforms";
+
 function toHeikinAshi(klines: Kline[]): Kline[] {
   const result: Kline[] = [];
   let prevHAOpen = 0;
@@ -272,93 +276,10 @@ function transformChartKlines(klines: Kline[], ct: ChartType, renkoBoxSize = 0):
   if (ct === "heikin-ashi" || ct === "hollow-heikin") {
     return toHeikinAshi(klines);
   }
-  if (ct === "renko-style") {
-    const avgRange =
-      klines.slice(-30).reduce((s, k) => s + Math.max(1e-9, k.high - k.low), 0) /
-      Math.max(1, Math.min(30, klines.length));
-    const box =
-      renkoBoxSize > 0
-        ? renkoBoxSize
-        : Math.max(klines[klines.length - 1].close * 0.004, avgRange * 0.65);
-    let brickBase = klines[0].close;
-    return klines.map((k) => {
-      const diff = k.close - brickBase;
-      if (Math.abs(diff) >= box) {
-        const steps = Math.trunc(diff / box);
-        const nextTop = brickBase + steps * box;
-        const bar: Kline = {
-          ...k,
-          open: brickBase,
-          close: nextTop,
-          high: Math.max(brickBase, nextTop),
-          low: Math.min(brickBase, nextTop),
-        };
-        brickBase = nextTop;
-        return bar;
-      }
-      return {
-        ...k,
-        open: brickBase,
-        close: brickBase,
-        high: Math.max(brickBase, k.close),
-        low: Math.min(brickBase, k.close),
-      };
-    });
-  }
-  if (ct === "range-bar") {
-    const avgRange =
-      klines.slice(-30).reduce((s, k) => s + Math.max(1e-9, k.high - k.low), 0) /
-      Math.max(1, Math.min(30, klines.length));
-    const step = Math.max(klines[0].close * 0.003, avgRange * 0.75);
-    return klines.map((k) => {
-      const bucketLow = Math.floor(k.close / step) * step;
-      const bucketHigh = bucketLow + step;
-      const bull = k.close >= k.open;
-      return {
-        ...k,
-        open: bull ? bucketLow : bucketHigh,
-        high: bucketHigh,
-        low: bucketLow,
-        close: bull ? bucketHigh : bucketLow,
-      };
-    });
-  }
-  if (ct === "line-break") {
-    const recentCloses: number[] = [klines[0].open, klines[0].close];
-    let dir: 1 | -1 = klines[0].close >= klines[0].open ? 1 : -1;
-    let lastOpen = klines[0].open;
-    let lastClose = klines[0].close;
-    return klines.map((k) => {
-      const hi3 = Math.max(...recentCloses.slice(-3));
-      const lo3 = Math.min(...recentCloses.slice(-3));
-      if (dir === 1 && k.close > lastClose) {
-        lastOpen = lastClose;
-        lastClose = k.close;
-        recentCloses.push(lastClose);
-      } else if (dir === 1 && k.close < lo3) {
-        dir = -1;
-        lastOpen = lastClose;
-        lastClose = k.close;
-        recentCloses.push(lastClose);
-      } else if (dir === -1 && k.close < lastClose) {
-        lastOpen = lastClose;
-        lastClose = k.close;
-        recentCloses.push(lastClose);
-      } else if (dir === -1 && k.close > hi3) {
-        dir = 1;
-        lastOpen = lastClose;
-        lastClose = k.close;
-        recentCloses.push(lastClose);
-      }
-      return {
-        ...k,
-        open: lastOpen,
-        close: lastClose,
-        high: Math.max(lastOpen, lastClose),
-        low: Math.min(lastOpen, lastClose),
-      };
-    });
-  }
+  if (ct === "renko-style") return toRenko(klines, renkoBoxSize);
+  if (ct === "range-bar") return toRangeBars(klines, renkoBoxSize);
+  if (ct === "point-figure") return toPointFigure(klines, renkoBoxSize);
+  if (ct === "line-break") return toLineBreak(klines, 3);
   return klines;
 }
 
@@ -491,7 +412,8 @@ export function buildChartStyles(
         chartType === "hlc-area" ||
         chartType === "columns" ||
         chartType === "histogram-bar" ||
-        chartType === "kagi-style"
+        chartType === "kagi-style" ||
+        chartType === "volume-candles"
           ? {
               lineSize: 0,
               lineColor: "transparent",
@@ -1457,7 +1379,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   }
                   const ct = chartTypeRef.current;
                   const tickBar =
-                    ct === "heikin-ashi" || ct === "hollow-heikin" || ct === "renko-style" || ct === "range-bar" || ct === "line-break"
+                    ct === "heikin-ashi" || ct === "hollow-heikin" || ct === "renko-style" || ct === "range-bar" || ct === "line-break" || ct === "point-figure"
                       ? stepTransformedTick(existing, transformedTailRef.current, latest, ct, renkoBoxSizeRef.current)
                       : latest;
                   callback({
@@ -1549,7 +1471,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 }
               }
               const ct = chartTypeRef.current;
-              if (ct === "heikin-ashi" || ct === "hollow-heikin" || ct === "renko-style" || ct === "range-bar" || ct === "line-break") {
+              if (ct === "heikin-ashi" || ct === "hollow-heikin" || ct === "renko-style" || ct === "range-bar" || ct === "line-break" || ct === "point-figure") {
                 const tTick = stepTransformedTick(existing, transformedTailRef.current, mergedBar, ct, renkoBoxSizeRef.current);
                 if (tTick) {
                   callback({
@@ -2072,6 +1994,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       columns: "MX_CHART_COLUMNS",
       "histogram-bar": "MX_CHART_HISTOGRAM",
       "kagi-style": "MX_CHART_KAGI",
+      "volume-candles": "MX_CHART_VOLCANDLES",
     };
     const customSeriesInd = customChartSeriesMap[chartType];
     if (customSeriesInd) {
