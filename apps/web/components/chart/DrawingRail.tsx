@@ -173,7 +173,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
   const openCat = DRAWING_CATEGORIES.find((c) => c.id === openCategoryId) ?? null;
 
   return (
-    <div ref={railRef} className="hidden md:flex relative shrink-0 z-30">
+    <div ref={railRef} className="hidden md:flex relative shrink-0 z-40">
     <aside
       className="relative w-11 md:w-12 border-e border-border liquid-glass shrink-0 flex flex-col items-center justify-between py-1.5 px-1 no-select overflow-x-hidden"
       aria-label="Drawing tools"

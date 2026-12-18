@@ -5,13 +5,11 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useChartStore, TIMEZONE_OPTIONS, type AISchool, type ChartSnapshot, type RightRailTabId, type TimeZoneOption } from "@/lib/store";
+import { useChartStore, TIMEZONE_OPTIONS, type AISchool, type RightRailTabId, type TimeZoneOption } from "@/lib/store";
 import { getSupabaseClient } from "@/lib/supabase";
 import { findSimilarMoments, type SimilarMomentMatch } from "@/lib/similar-moments";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
-import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
-import type { TickerView } from "@mersadx/shared";
 const IndicatorsModal = dynamic(
   () => import("@/components/indicators/IndicatorsModal").then((m) => m.IndicatorsModal),
   { ssr: false }
@@ -34,7 +32,10 @@ import { AssetIcon } from "@/components/ui/AssetIcon";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
 import { useIsMobileViewport, useIsMobileLandscape } from "@/lib/mobile-chart-ux";
-import { WatchlistRow } from "@/components/layout/WatchlistRow";
+import { WatchlistRailTab, getSymbolSourceLabel } from "@/components/layout/WatchlistRailTab";
+import { AIHistoryRailTab } from "@/components/layout/AIHistoryRailTab";
+import { QARailTab } from "@/components/layout/QARailTab";
+import { DataWindowRailTab } from "@/components/layout/DataWindowRailTab";
 import { NewsRailTab } from "@/components/layout/NewsRailTab";
 import { CalendarRailTab } from "@/components/layout/CalendarRailTab";
 import { AlertsRailTab } from "@/components/layout/AlertsRailTab";
@@ -48,10 +49,8 @@ import { useLiveRoomVoice, type VoiceSignalPayload } from "@/lib/live-voice";
 import { resolvePortfolioQuote } from "@/lib/portfolio-utils";
 import {
   fetchMarketQuotes,
-  fetchMarketFundamentals,
   fetchCryptoIndicesQuotes,
   fetchUnifiedQuote,
-  type MarketFundamentals,
 } from "@/lib/market-data";
 import {
   Sun,
@@ -75,20 +74,16 @@ import {
   Keyboard,
   Trash2,
   ChevronDown,
-  ChevronUp,
   ChevronLeft,
   ChevronRight,
-  Download,
   Star,
   PictureInPicture2,
   Bookmark,
   Maximize2,
   Minimize2,
-  Upload,
   Newspaper,
   Pencil,
   Calendar,
-  Flag,
   Wallet,
   RefreshCw,
   Clock,
@@ -113,38 +108,12 @@ import {
   detectAssetClass,
   formatAssetPrice,
   formatSignedPercent,
-  formatCompactUsd,
   INTERVAL_MS_MAP,
   formatCountdown,
   stripSymbolWorkspaceTag,
-  splitSymbolWorkspaceTag,
   isWatchlistSectionEntry,
   parseSymbolDescriptor,
 } from "@mersadx/shared";
-
-function getSymbolSourceLabel(
-  sym: string,
-  tx: (ar: string, en: string) => string
-): string {
-  const desc = parseSymbolDescriptor(sym);
-  if (desc.isCryptoIndex) return tx("مؤشر مباشر", "Crypto Index");
-  const exLabels: Record<string, string> = {
-    BINANCE: "Binance",
-    BINANCEF: "Binance Fut",
-    MEXC: "MEXC",
-    MEXCF: "MEXC Perp",
-    BYBIT: "Bybit",
-    OKX: "OKX",
-    GATE: "Gate.io",
-    CG: "CoinGecko",
-    GT: "GeckoTerminal",
-  };
-  if (desc.exchange && exLabels[desc.exchange]) return exLabels[desc.exchange];
-  if (desc.assetClass === "crypto") {
-    return desc.sourceKind === "binance_spot" ? "Binance" : tx("كريبتو", "Crypto");
-  }
-  return tx("متأخر", "Delayed");
-}
 
 interface TopBarProps {
   onAIAnalysis?: () => void;
@@ -2046,100 +2015,16 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     pinnedRightRailTabs,
     togglePinnedRightRailTab,
   } = useChartStore();
-  const { locale, dir, tx } = useLocale();
+  const { dir, tx } = useLocale();
   const isMobileViewport = useIsMobileViewport();
   const { allTickers } = useBinanceTickers();
   const [tab, setTab] = React.useState<RightRailTabId>("watchlist");
   const [railMoreOpen, setRailMoreOpen] = React.useState(false);
   const railMoreRef = React.useRef<HTMLDivElement>(null);
   const [drawerOpen, setDrawerOpen] = React.useState(true);
-  const [qaOutput, setQaOutput] = React.useState<string>("");
-  const [dragIndex, setDragIndex] = React.useState<number | null>(null);
-  const [detailsOpen, setDetailsOpen] = React.useState(true);
-  const [futuresInfo, setFuturesInfo] = React.useState<PerpFuturesInfo | null>(null);
-  const [snapshot, setSnapshot] = React.useState<ChartSnapshot | null>(null);
-  const [newListPrompt, setNewListPrompt] = React.useState(false);
-  const [newListName, setNewListName] = React.useState("");
-  const [renamePrompt, setRenamePrompt] = React.useState(false);
-  const [renameName, setRenameName] = React.useState("");
-  const [sectionPrompt, setSectionPrompt] = React.useState(false);
-  const [sectionInput, setSectionInput] = React.useState("");
-  const [collapsedSections, setCollapsedSections] = React.useState<Record<string, boolean>>({});
-  const symbolNote = symbolNotes[activeSymbol] ?? "";
-  const handleNoteChange = (val: string) => setSymbolNote(activeSymbol, val);
-  const importInputRef = React.useRef<HTMLInputElement>(null);
   const [delayedQuotesMap, setDelayedQuotesMap] = React.useState<
     Record<string, { lastPrice: number; priceChangePercent: number }>
   >({});
-  const [symbolFundamentals, setSymbolFundamentals] = React.useState<MarketFundamentals | null>(null);
-  const [watchlistMenuOpen, setWatchlistMenuOpen] = React.useState(false);
-  const [wlQuery, setWlQuery] = React.useState("");
-  const [wlSort, setWlSort] = React.useState<"custom" | "symbol" | "price" | "change">("custom");
-  const [wlSortDir, setWlSortDir] = React.useState<"asc" | "desc">("desc");
-  const [wlFlagFilter, setWlFlagFilter] = React.useState<string | null>(null);
-  const watchlistMenuRef = React.useRef<HTMLDivElement>(null);
-
-  React.useEffect(() => {
-    if (!watchlistMenuOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setWatchlistMenuOpen(false);
-    };
-    const onDown = (e: MouseEvent) => {
-      if (watchlistMenuRef.current && !watchlistMenuRef.current.contains(e.target as Node)) {
-        setWatchlistMenuOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    document.addEventListener("mousedown", onDown);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.removeEventListener("mousedown", onDown);
-    };
-  }, [watchlistMenuOpen]);
-
-  React.useEffect(() => {
-    if (!isDelayedSymbol(activeSymbol)) {
-      setSymbolFundamentals(null);
-      return;
-    }
-    const cls = detectAssetClass(activeSymbol);
-    if (cls !== "us") {
-      setSymbolFundamentals(null);
-      return;
-    }
-    let active = true;
-    void fetchMarketFundamentals(activeSymbol).then((f) => {
-      if (active) setSymbolFundamentals(f);
-    });
-    return () => {
-      active = false;
-    };
-  }, [activeSymbol]);
-
-  React.useEffect(() => {
-    if (tab !== "data") return;
-    const pull = () => setSnapshot(chartActionsRef.current?.getSnapshot?.() ?? null);
-    pull();
-    const id = setInterval(pull, 2000);
-    return () => clearInterval(id);
-  }, [tab, activeSymbol, chartActionsRef]);
-
-  React.useEffect(() => {
-    if (isDelayedSymbol(activeSymbol) || !activeSymbol) {
-      setFuturesInfo(null);
-      return;
-    }
-    const ctrl = new AbortController();
-    let active = true;
-    setFuturesInfo(null);
-    void fetchPerpFuturesInfo(activeSymbol, ctrl.signal).then((info) => {
-      if (active) setFuturesInfo(info);
-    });
-    return () => {
-      active = false;
-      ctrl.abort();
-    };
-  }, [activeSymbol]);
 
   React.useEffect(() => {
     const activeItems = [
@@ -2239,13 +2124,6 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     [tickerMap]
   );
 
-  const fullTickerMap = React.useMemo(() => {
-    const m = new Map<string, TickerView>();
-    for (const t of allTickers) m.set(t.symbol, t);
-    return m;
-  }, [allTickers]);
-  const activeFullTicker = fullTickerMap.get(stripSymbolWorkspaceTag(activeSymbol).toUpperCase()) ?? fullTickerMap.get(activeSymbol);
-
   const navWatchlist = React.useMemo(
     () => watchlist.filter((w) => !isWatchlistSectionEntry(w.symbol)),
     [watchlist]
@@ -2316,59 +2194,6 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     { id: "ai", icon: Sparkles, ar: "سجل AI", en: "AI History" },
   ];
 
-  const runInChartQA = (mode: "trend" | "sr" | "rsi" | "plan") => {
-    const snap = chartActionsRef.current?.getSnapshot?.();
-    const bars = snap?.bars ?? [];
-    if (bars.length < 15) {
-      setQaOutput(tx("يتم تحميل الشموع الكافية للقراءة...", "Waiting for enough bars to read..."));
-      return;
-    }
-    const last = bars[bars.length - 1];
-    const closes = bars.map((b) => b.close);
-    const sma20 = closes.slice(-20).reduce((s, v) => s + v, 0) / Math.min(20, closes.length);
-    const sma50 = closes.slice(-50).reduce((s, v) => s + v, 0) / Math.min(50, closes.length);
-    const recent = bars.slice(-30);
-    const sup = Math.min(...recent.map((b) => b.low));
-    const res = Math.max(...recent.map((b) => b.high));
-    let gains = 0;
-    let losses = 0;
-    for (let i = Math.max(1, bars.length - 14); i < bars.length; i++) {
-      const d = bars[i].close - bars[i - 1].close;
-      if (d > 0) gains += d;
-      else losses -= d;
-    }
-    const rsi = losses === 0 ? 100 : 100 - 100 / (1 + gains / losses);
-    if (mode === "trend") {
-      const st = last.close >= sma20 && sma20 >= sma50 ? tx("صاعد", "Bullish") : last.close < sma20 && sma20 < sma50 ? tx("هابط", "Bearish") : tx("عرضي", "Range");
-      setQaOutput(
-        tx(
-          `الاتجاه (${activeSymbol}): ${st} | الإغلاق ${formatAssetPrice(last.close, activeSymbol)} | SMA20 ${formatAssetPrice(sma20, activeSymbol)} | SMA50 ${formatAssetPrice(sma50, activeSymbol)}`,
-          `Trend (${activeSymbol}): ${st} | Close ${formatAssetPrice(last.close, activeSymbol)} | SMA20 ${formatAssetPrice(sma20, activeSymbol)} | SMA50 ${formatAssetPrice(sma50, activeSymbol)}`
-        )
-      );
-    } else if (mode === "sr") {
-      setQaOutput(
-        tx(
-          `الدعم (30 شمعة): ${formatAssetPrice(sup, activeSymbol)} | المقاومة: ${formatAssetPrice(res, activeSymbol)}`,
-          `30-bar Support: ${formatAssetPrice(sup, activeSymbol)} | Resistance: ${formatAssetPrice(res, activeSymbol)}`
-        )
-      );
-    } else if (mode === "rsi") {
-      setQaOutput(`RSI(14) = ${rsi.toFixed(1)} (${rsi >= 70 ? tx("تشبع شرائي", "Overbought") : rsi <= 30 ? tx("تشبع بيعي", "Oversold") : tx("متوازن", "Neutral")})`);
-    } else {
-      const sl = sup;
-      const tp = res + (res - last.close) * 0.5;
-      const risk = Math.max(0.0001, Math.abs(last.close - sl));
-      const rew = Math.abs(tp - last.close);
-      setQaOutput(
-        tx(
-          `خطة دخول: سعر ${formatAssetPrice(last.close, activeSymbol)} | وقف مقترح ${formatAssetPrice(sl, activeSymbol)} | هدف ${formatAssetPrice(tp, activeSymbol)} (R:R ${(rew / risk).toFixed(2)}:1)`,
-          `Entry Idea: ${formatAssetPrice(last.close, activeSymbol)} | Stop ${formatAssetPrice(sl, activeSymbol)} | Target ${formatAssetPrice(tp, activeSymbol)} (${(rew / risk).toFixed(2)}:1 R:R)`
-        )
-      );
-    }
-  };
-
   const asideElement = (drawerOpen || mobileOpen) ? (
         <aside
           dir={dir}
@@ -2402,534 +2227,28 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           </div>
 
       {tab === "watchlist" && (
-        <>
-          <div ref={watchlistMenuRef} className="relative flex items-center justify-between gap-1 mb-2 px-1">
-            <select
-              value={activeWatchlistId}
-              onChange={(e) => setActiveWatchlistId(e.target.value)}
-              aria-label={tx("قائمة المراقبة", "Select Watchlist")}
-              className="flex-1 min-w-0 rounded-md border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-text outline-none"
-            >
-              {watchlists.map((wl) => (
-                <option key={wl.id} value={wl.id}>
-                  {wl.name} ({wl.symbols.length})
-                </option>
-              ))}
-            </select>
-            <button
-              className="w-7 h-7 rounded-md border border-border bg-surface-2 text-text hover:border-accent hover:text-accent flex items-center justify-center shrink-0 transition-colors"
-              title={tx("إضافة رمز", "Add symbol")}
-              aria-label="Add symbol to watchlist"
-              onClick={() => setSymbolSearchOpen(true)}
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setWatchlistMenuOpen((p) => !p)}
-              className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                watchlistMenuOpen ? "bg-surface-2 text-text" : "text-muted hover:text-text hover:bg-surface-2"
-              }`}
-              title={tx("خيارات القائمة", "Watchlist options")}
-              aria-label={tx("خيارات القائمة", "Watchlist options")}
-            >
-              <MoreHorizontal className="w-3.5 h-3.5" />
-            </button>
-            <input
-              ref={importInputRef}
-              type="file"
-              accept=".txt,.csv"
-              className="hidden"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (!file) return;
-                void file.text().then((content) => {
-                  const items = content.split(/[\s,;]+/).filter(Boolean);
-                  importWatchlistSymbols(items);
-                });
-                e.target.value = "";
-              }}
-            />
-            {watchlistMenuOpen && (
-              <div className="absolute top-8 end-1 z-30 w-48 rounded-xl border border-border liquid-panel p-1 shadow-2xl text-xs space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWatchlistMenuOpen(false);
-                    setNewListPrompt((p) => !p);
-                    setRenamePrompt(false);
-                  }}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
-                >
-                  <Bookmark className="w-3 h-3 text-accent" />
-                  <span>{tx("قائمة جديدة", "New Watchlist")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWatchlistMenuOpen(false);
-                    const cur = watchlists.find((w) => w.id === activeWatchlistId);
-                    setRenameName(cur?.name ?? "");
-                    setRenamePrompt((p) => !p);
-                    setNewListPrompt(false);
-                  }}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
-                >
-                  <Pencil className="w-3 h-3 text-muted" />
-                  <span>{tx("إعادة تسمية", "Rename List")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWatchlistMenuOpen(false);
-                    setSectionPrompt((p) => !p);
-                  }}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
-                >
-                  <Layers className="w-3 h-3 text-muted" />
-                  <span>{tx("إضافة قسم / #وسم", "Add Section / #Tag")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWatchlistMenuOpen(false);
-                    const txt = watchlist.map((w) => w.symbol).join("\n");
-                    const blob = new Blob([txt], { type: "text/plain;charset=utf-8;" });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement("a");
-                    a.href = url;
-                    a.download = `mersadx-watchlist-${activeWatchlistId}.txt`;
-                    a.click();
-                    URL.revokeObjectURL(url);
-                  }}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
-                >
-                  <Download className="w-3 h-3 text-muted" />
-                  <span>{tx("تصدير TXT", "Export TXT")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWatchlistMenuOpen(false);
-                    importInputRef.current?.click();
-                  }}
-                  className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
-                >
-                  <Upload className="w-3 h-3 text-muted" />
-                  <span>{tx("استيراد TXT/CSV", "Import TXT/CSV")}</span>
-                </button>
-                {watchlists.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setWatchlistMenuOpen(false);
-                      deleteWatchlist(activeWatchlistId);
-                    }}
-                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-down/10 text-down"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>{tx("حذف القائمة", "Delete List")}</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-          {sectionPrompt && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const raw = sectionInput.trim();
-                if (!raw) return;
-                const entry = raw.includes("#") || isWatchlistSectionEntry(raw)
-                  ? raw
-                  : `--- ${raw.toUpperCase()} ---`;
-                importWatchlistSymbols([entry]);
-                setSectionInput("");
-                setSectionPrompt(false);
-              }}
-              className="flex items-center gap-1 mb-2 px-1"
-            >
-              <input
-                type="text"
-                value={sectionInput}
-                onChange={(e) => setSectionInput(e.target.value)}
-                placeholder={tx("قسم أو BTCUSDT#SMC…", "Section or BTCUSDT#SMC…")}
-                className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none focus:border-accent"
-                autoFocus
-              />
-              <button
-                type="submit"
-                className="px-2.5 py-1 rounded bg-accent text-white text-xs font-medium"
-              >
-                {tx("إضافة", "Add")}
-              </button>
-            </form>
-          )}
-          {newListPrompt && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newListName.trim()) return;
-                createWatchlist(newListName);
-                setNewListName("");
-                setNewListPrompt(false);
-              }}
-              className="flex items-center gap-1 mb-2 px-1"
-            >
-              <input
-                type="text"
-                value={newListName}
-                onChange={(e) => setNewListName(e.target.value)}
-                placeholder={tx("اسم القائمة…", "Watchlist name…")}
-                className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none focus:border-accent"
-                autoFocus
-              />
-              <button
-                type="submit"
-                className="px-2.5 py-1 rounded bg-accent text-white text-xs font-medium"
-              >
-                {tx("إنشاء", "Add")}
-              </button>
-            </form>
-          )}
-          {renamePrompt && (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!renameName.trim()) return;
-                renameWatchlist(activeWatchlistId, renameName);
-                setRenameName("");
-                setRenamePrompt(false);
-              }}
-              className="flex items-center gap-1 mb-2 px-1"
-            >
-              <input
-                type="text"
-                value={renameName}
-                onChange={(e) => setRenameName(e.target.value)}
-                placeholder={tx("الاسم الجديد…", "New name…")}
-                className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-xs text-text outline-none focus:border-accent"
-                autoFocus
-              />
-              <button
-                type="submit"
-                className="px-2.5 py-1 rounded bg-accent text-white text-xs font-medium"
-              >
-                {tx("حفظ", "Save")}
-              </button>
-            </form>
-          )}
-          <div className="mb-2 px-1 space-y-1.5">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute start-2 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
-              <input
-                type="text"
-                value={wlQuery}
-                onChange={(e) => setWlQuery(e.target.value)}
-                placeholder={tx("تصفية الرموز…", "Filter symbols…")}
-                aria-label={tx("تصفية قائمة المراقبة", "Filter watchlist")}
-                className="w-full rounded border border-border bg-surface-2 ps-7 pe-2 py-1 text-xs text-text outline-none focus:border-accent"
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-1">
-              {([
-                ["custom", tx("مخصص", "Custom")],
-                ["symbol", tx("الرمز", "Symbol")],
-                ["price", tx("السعر", "Price")],
-                ["change", "%"],
-              ] as const).map(([key, label]) => {
-                const active = wlSort === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => {
-                      if (active && key !== "custom") {
-                        setWlSortDir((d) => (d === "asc" ? "desc" : "asc"));
-                      } else {
-                        setWlSort(key);
-                        setWlSortDir(key === "symbol" ? "asc" : "desc");
-                      }
-                    }}
-                    className={`px-2 py-0.5 rounded text-xs border transition-colors ${
-                      active ? "border-accent text-accent bg-accent/10" : "border-border text-muted hover:text-text"
-                    }`}
-                  >
-                    {label}
-                    {active && key !== "custom" ? (wlSortDir === "asc" ? " ↑" : " ↓") : ""}
-                  </button>
-                );
-              })}
-              {Array.from(
-                new Set(
-                  watchlist
-                    .map((w) => symbolFlags[w.symbol])
-                    .filter((c): c is string => typeof c === "string" && c.length > 0)
-                )
-              ).map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  onClick={() => setWlFlagFilter((prev) => (prev === color ? null : color))}
-                  title={tx("تصفية حسب اللون", "Filter by flag")}
-                  aria-label={tx("تصفية حسب اللون", "Filter by flag")}
-                  aria-pressed={wlFlagFilter === color}
-                  className={`w-6 h-6 rounded flex items-center justify-center border ${
-                    wlFlagFilter === color ? "border-accent bg-accent/10" : "border-border"
-                  }`}
-                >
-                  <Flag className="w-3 h-3" style={{ color, fill: color }} />
-                </button>
-              ))}
-            </div>
-          </div>
-          <div
-            className="flex-1 overflow-y-auto space-y-1"
-            role="grid"
-            aria-label="Watchlist symbols"
-          >
-            {(() => {
-              let currentSectionCollapsed = false;
-              const wlProActive = wlSort !== "custom" || wlQuery.trim() !== "" || wlFlagFilter !== null;
-              const indexed = watchlist.map((item, idx) => ({ item, idx }));
-              const q = wlQuery.trim().toUpperCase();
-              const rows = !wlProActive
-                ? indexed
-                : indexed
-                    .filter(({ item }) => !isWatchlistSectionEntry(item.symbol))
-                    .filter(({ item }) => !q || item.symbol.toUpperCase().includes(q))
-                    .filter(({ item }) => !wlFlagFilter || symbolFlags[item.symbol] === wlFlagFilter)
-                    .sort((a, b) => {
-                      if (wlSort === "custom") return a.idx - b.idx;
-                      const dir = wlSortDir === "asc" ? 1 : -1;
-                      if (wlSort === "symbol") return a.item.symbol.localeCompare(b.item.symbol) * dir;
-                      const qa = resolvePortfolioQuote(a.item.symbol, tickerMap);
-                      const qb = resolvePortfolioQuote(b.item.symbol, tickerMap);
-                      const va = wlSort === "price" ? qa?.price : qa?.pct;
-                      const vb = wlSort === "price" ? qb?.price : qb?.pct;
-                      if (va === undefined && vb === undefined) return 0;
-                      if (va === undefined) return 1;
-                      if (vb === undefined) return -1;
-                      return (va - vb) * dir;
-                    });
-              if (wlProActive && rows.length === 0) {
-                return (
-                  <div className="py-6 text-center text-xs text-muted">
-                    {tx("لا توجد رموز مطابقة", "No matching symbols")}
-                  </div>
-                );
-              }
-              return rows.map(({ item, idx }) => {
-                if (isWatchlistSectionEntry(item.symbol)) {
-                  const secKey = `${activeWatchlistId}:${item.symbol}:${idx}`;
-                  const isCollapsed = Boolean(collapsedSections[secKey]);
-                  currentSectionCollapsed = isCollapsed;
-                  const cleanTitle = item.symbol.replace(/^[-=\s]+|[-=\s]+$/g, "");
-                  return (
-                    <div
-                      key={`${item.symbol}-${idx}`}
-                      className="flex items-center justify-between px-2 py-1 mt-1 rounded bg-surface-2/80 border border-border/60 text-xs font-bold text-muted cursor-pointer"
-                      onClick={() =>
-                        setCollapsedSections((prev) => ({ ...prev, [secKey]: !prev[secKey] }))
-                      }
-                    >
-                      <span className="inline-flex items-center gap-1 truncate">
-                        {isCollapsed ? (
-                          <ChevronRight className="w-3.5 h-3.5 shrink-0 rtl:rotate-180" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                        )}
-                        {cleanTitle || tx("قسم", "Section")}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          removeFromWatchlist(item.symbol);
-                        }}
-                        className="min-w-7 min-h-7 flex items-center justify-center text-muted hover:text-down"
-                        aria-label={`Remove section ${cleanTitle}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
-                    </div>
-                  );
-                }
-                if (currentSectionCollapsed) return null;
-                const { base: baseSym, tag: wsTag } = splitSymbolWorkspaceTag(item.symbol);
-                const t = tickerMap.get(baseSym) ?? tickerMap.get(item.symbol) ?? (() => {
-                  const rq = resolvePortfolioQuote(item.symbol, tickerMap);
-                  return rq ? { lastPrice: rq.price, priceChangePercent: rq.pct } : undefined;
-                })();
-                const isSelected = item.symbol === activeSymbol;
-                return (
-                  <WatchlistRow
-                    key={item.symbol}
-                    symbol={item.symbol}
-                    baseSymbol={baseSym}
-                    workspaceTag={wsTag}
-                    sourceLabel={getSymbolSourceLabel(item.symbol, tx)}
-                    ticker={t}
-                    isSelected={isSelected}
-                    flagColor={symbolFlags[item.symbol]}
-                    draggable={!wlProActive}
-                    canRemove={watchlist.length > 1}
-                    tx={tx}
-                    onDragStart={() => setDragIndex(idx)}
-                    onDrop={() => {
-                      if (wlProActive || dragIndex === null || dragIndex === idx) return;
-                      const next = watchlist.map((w) => w.symbol);
-                      const [moved] = next.splice(dragIndex, 1);
-                      next.splice(idx, 0, moved);
-                      reorderWatchlist(next);
-                      setDragIndex(null);
-                    }}
-                    onSelect={() => {
-                      setSymbol(item.symbol);
-                      onCloseMobile?.();
-                    }}
-                    onToggleFlag={() => toggleSymbolFlag(item.symbol)}
-                    onRemove={() => removeFromWatchlist(item.symbol)}
-                  />
-                );
-              });
-            })()}
-          </div>
-          {(activeFullTicker || tickerMap.get(stripSymbolWorkspaceTag(activeSymbol)) || tickerMap.get(activeSymbol)) && (
-            <div className="mt-2 pt-2 border-t border-border shrink-0 text-xs">
-              <button
-                type="button"
-                onClick={() => setDetailsOpen((p) => !p)}
-                className="w-full flex items-center justify-between px-1 py-1 text-muted hover:text-text"
-              >
-                <span className="font-semibold text-xs font-mono text-text">
-                  {activeSymbol} · {tx("تفاصيل الرمز", "Details")}
-                </span>
-                {detailsOpen ? (
-                  <ChevronDown className="w-3.5 h-3.5" />
-                ) : (
-                  <ChevronUp className="w-3.5 h-3.5" />
-                )}
-              </button>
-              {detailsOpen && (
-                <div className="mt-1 p-2 rounded border border-border bg-surface-2/60 space-y-2 text-xs">
-                  {activeFullTicker ? (
-                    <>
-                      <div dir="ltr">
-                        <div className="flex justify-between font-mono text-xs text-muted mb-1">
-                          <span>
-                            {tx("أدنى 24س:", "L:")} {formatAssetPrice(activeFullTicker.lowPrice, activeSymbol)}
-                          </span>
-                          <span>
-                            {tx("أعلى 24س:", "H:")} {formatAssetPrice(activeFullTicker.highPrice, activeSymbol)}
-                          </span>
-                        </div>
-                        <div className="h-1.5 rounded-full bg-surface border border-border overflow-hidden relative">
-                          <div
-                            className="h-full bg-accent rounded-full"
-                            style={{
-                              width: `${Math.min(
-                                100,
-                                Math.max(
-                                  4,
-                                  ((activeFullTicker.lastPrice - activeFullTicker.lowPrice) /
-                                    Math.max(
-                                      1e-9,
-                                      activeFullTicker.highPrice - activeFullTicker.lowPrice
-                                    )) *
-                                    100
-                                )
-                              )}%`,
-                            }}
-                          />
-                        </div>
-                      </div>
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-muted">{tx("حجم 24س", "24h Vol")}</span>
-                        <span dir="ltr" className="font-mono text-text">
-                          {formatCompactUsd(activeFullTicker.quoteVolume)}
-                        </span>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted">{tx("آخر سعر", "Last Price")}</span>
-                      <span dir="ltr" className="font-mono text-text">
-                        {formatAssetPrice(
-                          (
-                            tickerMap.get(stripSymbolWorkspaceTag(activeSymbol)) ??
-                            tickerMap.get(activeSymbol)
-                          )?.lastPrice ?? 0,
-                          activeSymbol
-                        )}
-                      </span>
-                    </div>
-                  )}
-                  {symbolFundamentals?.marketCap && (
-                    <div className="grid grid-cols-2 gap-1.5 pt-1 border-t border-border/60 font-mono text-xs">
-                      <div className="text-muted">
-                        {tx("القيمة:", "MCap:")}{" "}
-                        <span dir="ltr" className="text-text">{formatCompactUsd(symbolFundamentals.marketCap)}</span>
-                      </div>
-                      {symbolFundamentals.trailingPE != null && (
-                        <div className="text-muted">
-                          {tx("مكرر:", "P/E:")}{" "}
-                          <span dir="ltr" className="text-text">{symbolFundamentals.trailingPE.toFixed(1)}</span>
-                        </div>
-                      )}
-                      {symbolFundamentals.trailingEps != null && (
-                        <div className="text-muted">
-                          {tx("ربحية:", "EPS:")}{" "}
-                          <span dir="ltr" className="text-text">${symbolFundamentals.trailingEps.toFixed(2)}</span>
-                        </div>
-                      )}
-                      {symbolFundamentals.nextEarningsDate && (
-                        <div className="text-muted">
-                          {tx("الأرباح:", "Earn:")}{" "}
-                          <span dir="ltr" className="text-text">{symbolFundamentals.nextEarningsDate}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                  {futuresInfo?.fundingRate !== null && futuresInfo?.fundingRate !== undefined && (
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted">{tx("معدل التمويل", "Funding Rate")}</span>
-                      <span
-                        dir="ltr"
-                        className={`font-mono ${
-                          futuresInfo.fundingRate >= 0 ? "text-up" : "text-down"
-                        }`}
-                      >
-                        {futuresInfo.fundingRate >= 0 ? "+" : ""}
-                        {(futuresInfo.fundingRate * 100).toFixed(4)}%
-                      </span>
-                    </div>
-                  )}
-                  {futuresInfo?.openInterest !== null && futuresInfo?.openInterest !== undefined && (
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-muted">{tx("العقود المفتوحة", "Open Interest")}</span>
-                      <span className="font-mono text-text" dir="ltr">
-                        {formatCompactUsd(futuresInfo.openInterest)}
-                      </span>
-                    </div>
-                  )}
-                  <div className="pt-1 border-t border-border/60">
-                    <label className="block text-xs text-muted mb-1">
-                      {tx("ملاحظاتي على الرمز", "My Notes")}
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={symbolNote}
-                      onChange={(e) => handleNoteChange(e.target.value)}
-                      placeholder={tx("أضف ملاحظة خاصة…", "Private note for this symbol…")}
-                      className="w-full rounded border border-border bg-surface px-1.5 py-1 text-xs text-text placeholder:text-muted outline-none focus:border-accent resize-none"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-        </>
+        <WatchlistRailTab
+          activeSymbol={activeSymbol}
+          setSymbol={setSymbol}
+          watchlist={watchlist}
+          watchlists={watchlists}
+          activeWatchlistId={activeWatchlistId}
+          setActiveWatchlistId={setActiveWatchlistId}
+          createWatchlist={createWatchlist}
+          renameWatchlist={renameWatchlist}
+          deleteWatchlist={deleteWatchlist}
+          importWatchlistSymbols={importWatchlistSymbols}
+          removeFromWatchlist={removeFromWatchlist}
+          reorderWatchlist={reorderWatchlist}
+          symbolFlags={symbolFlags}
+          toggleSymbolFlag={toggleSymbolFlag}
+          setSymbolSearchOpen={setSymbolSearchOpen}
+          symbolNotes={symbolNotes}
+          setSymbolNote={setSymbolNote}
+          tickerMap={tickerMap}
+          allTickers={allTickers}
+          onCloseMobile={onCloseMobile}
+        />
       )}
 
       {tab === "dom" && (
@@ -2951,92 +2270,17 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
       )}
 
       {tab === "ai" && (
-        <div className="flex-1 overflow-y-auto space-y-1.5">
-          {aiZones.length > 0 || aiSummaryAr || aiSummaryEn ? (
-            <button
-              type="button"
-              onClick={() => {
-                setAIBannerVisible(true);
-                onCloseMobile?.();
-              }}
-              className="w-full py-1.5 px-2.5 rounded-lg border border-accent/40 bg-accent/10 text-accent text-xs font-semibold hover:bg-accent/20 transition-colors flex items-center justify-center gap-1.5"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{tx("فتح المحلل التفاعلي الحالي", "Open Live Chart AI Inspector")}</span>
-            </button>
-          ) : null}
-          {aiHistory.length === 0 ? (
-            <div className="py-8 text-center text-xs text-muted px-2">
-              {tx("لا يوجد سجل تحليلات بعد", "No AI analysis history yet")}
-            </div>
-          ) : (
-            aiHistory.map((item) => (
-              <button
-                key={item.id}
-                onClick={() => {
-                  setSymbol(item.symbol);
-                  const rawMeta = item.zones_json;
-                  const isWrapped = rawMeta && !Array.isArray(rawMeta) && typeof rawMeta === "object";
-                  const zonesList = Array.isArray(rawMeta) ? rawMeta : Array.isArray(rawMeta?.zones) ? rawMeta.zones : [];
-                  const savedBias = (isWrapped && typeof rawMeta.bias === "string" ? rawMeta.bias : "neutral") as "bullish" | "bearish" | "neutral";
-                  if (isWrapped) {
-                    setAIAnalysisPayload({
-                      id: item.id,
-                      symbol: item.symbol,
-                      timeframe: item.timeframe,
-                      school: (item.school as AISchool) || "confluence",
-                      bias: savedBias,
-                      confidence: rawMeta.confidence ?? 72,
-                      summaryAr: item.summary_ar ?? "",
-                      summaryEn: item.summary_en ?? "",
-                      zones: zonesList,
-                      primaryWave: rawMeta.primaryWave ?? null,
-                      alternateWave: rawMeta.alternateWave ?? null,
-                      primaryHarmonic: rawMeta.primaryHarmonic ?? null,
-                      alternateHarmonic: rawMeta.alternateHarmonic ?? null,
-                      harmonicPatterns: Array.isArray(rawMeta.harmonicPatterns) ? rawMeta.harmonicPatterns : undefined,
-                      wyckoff: rawMeta.wyckoff ?? null,
-                      priceAction: rawMeta.priceAction ?? null,
-                      liquidity: rawMeta.liquidity ?? null,
-                      divergences: Array.isArray(rawMeta.divergences) ? rawMeta.divergences : undefined,
-                      volumeProfile: rawMeta.volumeProfile ?? null,
-                      regime: rawMeta.regime ?? null,
-                      gannCycles: rawMeta.gannCycles ?? null,
-                      mtfSignals: Array.isArray(rawMeta.mtfSignals) ? rawMeta.mtfSignals : undefined,
-                      structureBreaks: Array.isArray(rawMeta.structureBreaks) ? rawMeta.structureBreaks : [],
-                      fibLevels: Array.isArray(rawMeta.fibLevels) ? rawMeta.fibLevels : [],
-                      tradeSetup: rawMeta.tradeSetup ?? null,
-                      invalidationPrice: rawMeta.invalidationPrice ?? null,
-                      source: "cloud",
-                      createdAt: item.created_at,
-                    });
-                  } else {
-                    setAIAnalysis(
-                      zonesList,
-                      savedBias,
-                      item.summary_ar ?? "",
-                      item.summary_en ?? ""
-                    );
-                  }
-                  onCloseMobile?.();
-                }}
-                className="w-full text-start p-2 rounded border border-border/50 bg-surface-2 hover:border-accent/50 text-xs space-y-1"
-              >
-                <div className="flex items-center justify-between font-mono">
-                  <span className="text-text font-semibold">
-                    {item.symbol} · {item.timeframe}
-                  </span>
-                  <span className="text-xs uppercase text-accent">{item.school}</span>
-                </div>
-                <p className="text-[13px] text-muted line-clamp-2 leading-relaxed">
-                  {locale === "ar"
-                    ? item.summary_ar || item.summary_en
-                    : item.summary_en || item.summary_ar}
-                </p>
-              </button>
-            ))
-          )}
-        </div>
+        <AIHistoryRailTab
+          aiZones={aiZones}
+          aiSummaryAr={aiSummaryAr}
+          aiSummaryEn={aiSummaryEn}
+          aiHistory={aiHistory}
+          setSymbol={setSymbol}
+          setAIAnalysis={setAIAnalysis}
+          setAIAnalysisPayload={setAIAnalysisPayload}
+          setAIBannerVisible={setAIBannerVisible}
+          onCloseMobile={onCloseMobile}
+        />
       )}
       {tab === "objects" && <ObjectsRailTab />}
 
@@ -3050,236 +2294,15 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
       )}
 
       {tab === "qa" && (
-        <div className="flex-1 overflow-y-auto space-y-2 text-xs">
-          <div className="p-2 rounded border border-border bg-surface-2 space-y-1.5">
-            <div className="font-semibold text-text">{tx("اسأل الشارت مجاناً", "Ask the Chart Q&A")}</div>
-            <p className="text-xs text-muted">
-              {tx("تحليل فوري مباشر من الشموع المعروضة على الشارت.", "Instant technical read directly from visible bars.")}
-            </p>
-            <div className="grid grid-cols-2 gap-1.5">
-              <button
-                type="button"
-                onClick={() => runInChartQA("trend")}
-                className="p-1.5 rounded border border-border bg-surface hover:border-accent text-xs"
-              >
-                {tx("ما هو الاتجاه؟", "Trend Direction?")}
-              </button>
-              <button
-                type="button"
-                onClick={() => runInChartQA("sr")}
-                className="p-1.5 rounded border border-border bg-surface hover:border-accent text-xs"
-              >
-                {tx("الدعوم والمقاومات", "Key S/R Levels")}
-              </button>
-              <button
-                type="button"
-                onClick={() => runInChartQA("rsi")}
-                className="p-1.5 rounded border border-border bg-surface hover:border-accent text-xs"
-              >
-                {tx("قراءة الزخم RSI", "RSI Momentum")}
-              </button>
-              <button
-                type="button"
-                onClick={() => runInChartQA("plan")}
-                className="p-1.5 rounded border border-border bg-surface hover:border-accent text-xs"
-              >
-                {tx("خطة الدخول والهدف", "Entry Plan (R:R)")}
-              </button>
-            </div>
-          </div>
-          {qaOutput && (
-            <div className="p-2.5 rounded border border-accent/40 bg-accent/10 font-mono text-[13px] text-text leading-relaxed">
-              {qaOutput}
-            </div>
-          )}
-        </div>
+        <QARailTab activeSymbol={activeSymbol} chartActionsRef={chartActionsRef} />
       )}
 
       {tab === "data" && (
-        <div className="flex-1 flex flex-col overflow-hidden text-xs">
-          <div className="flex items-center justify-between mb-2 px-1">
-            <span className="font-semibold text-muted">
-              {snapshot ? `${snapshot.symbol} (${snapshot.timeframe})` : tx("بيانات الشموع", "Candle Data")}
-            </span>
-            <button
-              type="button"
-              disabled={!snapshot || snapshot.bars.length === 0}
-              onClick={() => {
-                if (!snapshot) return;
-                const indKeysPerInd = snapshot.indicators.map((ind) => Object.keys(ind.latest));
-                const indHeaders = snapshot.indicators.flatMap((ind, i) =>
-                  indKeysPerInd[i].map((k) => `${ind.name}_${k}`)
-                );
-                const rows = [
-                  ["time", "open", "high", "low", "close", "volume", ...indHeaders].join(","),
-                  ...snapshot.bars.map((b, idx) => {
-                    const rowVals = snapshot.indicators.flatMap((ind, i) => {
-                      const rowObj = ind.history?.[idx] ?? (idx === snapshot.bars.length - 1 ? ind.latest : {});
-                      return indKeysPerInd[i].map((k) =>
-                        rowObj[k] !== undefined ? String(rowObj[k]) : ""
-                      );
-                    });
-                    return [
-                      new Date(b.time).toISOString(),
-                      b.open,
-                      b.high,
-                      b.low,
-                      b.close,
-                      b.volume,
-                      ...rowVals,
-                    ].join(",");
-                  }),
-                ];
-                const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `mersadx-${snapshot.symbol}-${snapshot.timeframe}.csv`;
-                a.click();
-                URL.revokeObjectURL(url);
-              }}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 text-xs text-accent hover:border-accent disabled:opacity-40"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>CSV</span>
-            </button>
-          </div>
-          {!snapshot || snapshot.bars.length === 0 ? (
-            <div className="py-8 text-center text-muted">
-              {tx("يتم تحميل بيانات الشموع…", "Loading candle data…")}
-            </div>
-          ) : (
-            <div className="flex-1 overflow-y-auto space-y-2">
-              {(() => {
-                const latestBar = snapshot.bars[snapshot.bars.length - 1];
-                const bar = hoveredCandle
-                  ? hoveredCandle
-                  : latestBar
-                    ? {
-                        timestamp: latestBar.time,
-                        open: latestBar.open,
-                        high: latestBar.high,
-                        low: latestBar.low,
-                        close: latestBar.close,
-                        volume: latestBar.volume,
-                        changePct:
-                          latestBar.open > 0
-                            ? ((latestBar.close - latestBar.open) / latestBar.open) * 100
-                            : 0,
-                      }
-                    : null;
-                if (!bar) return null;
-                const rng = bar.high - bar.low;
-                return (
-                  <div className="p-2 rounded border border-accent/30 bg-surface-2 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-accent">
-                        {hoveredCandle
-                          ? tx("الشمعة عند المؤشر", "Cursor Bar")
-                          : tx("آخر شمعة", "Latest Bar")}
-                      </span>
-                      <span dir="ltr" className="font-mono text-muted">
-                        {new Date(bar.timestamp).toLocaleTimeString([], {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        })}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-xs" dir="ltr">
-                      <div className="flex justify-between">
-                        <span className="text-muted">O</span>
-                        <span className="text-text">{formatAssetPrice(bar.open, snapshot.symbol)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted">H</span>
-                        <span className="text-up">{formatAssetPrice(bar.high, snapshot.symbol)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted">L</span>
-                        <span className="text-down">{formatAssetPrice(bar.low, snapshot.symbol)}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted">C</span>
-                        <span className={bar.close >= bar.open ? "text-up" : "text-down"}>
-                          {formatAssetPrice(bar.close, snapshot.symbol)}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted">Chg</span>
-                        <span className={bar.changePct >= 0 ? "text-up" : "text-down"}>
-                          {bar.changePct >= 0 ? "+" : ""}
-                          {bar.changePct.toFixed(2)}%
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-muted">Rng</span>
-                        <span className="text-text">{formatAssetPrice(rng, snapshot.symbol)}</span>
-                      </div>
-                      <div className="col-span-2 flex justify-between border-t border-border/40 pt-1">
-                        <span className="text-muted">Vol</span>
-                        <span className="text-text">{Math.round(bar.volume).toLocaleString()}</span>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-              {snapshot.indicators.length > 0 && (
-                <div className="p-2 rounded border border-border bg-surface-2 space-y-1">
-                  <div className="text-xs font-semibold text-muted">
-                    {tx("المؤشرات الحالية", "Active Indicators")}
-                  </div>
-                  {snapshot.indicators.map((ind) => (
-                    <div key={ind.id} className="flex items-center justify-between gap-2 font-mono text-xs">
-                      <span className="text-accent font-semibold">{ind.name}</span>
-                      <span className="text-text truncate">
-                        {Object.entries(ind.latest)
-                          .map(([k, v]) => `${k}:${v?.toFixed(2)}`)
-                          .join(" ") || "--"}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div className="border border-border rounded overflow-auto max-h-72">
-                <table className="w-full text-xs font-mono">
-                  <thead className="sticky top-0 z-10 bg-surface-2 text-muted border-b border-border">
-                    <tr>
-                      <th className="p-1 text-start">{tx("وقت", "Time")}</th>
-                      <th className="p-1 text-end">O</th>
-                      <th className="p-1 text-end">C</th>
-                      <th className="p-1 text-end">V</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/50">
-                    {snapshot.bars
-                      .slice(-30)
-                      .reverse()
-                      .map((b) => (
-                        <tr key={b.time}>
-                          <td dir="ltr" className="p-1 text-muted">
-                            {new Date(b.time).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </td>
-                          <td dir="ltr" className="p-1 text-end">{formatAssetPrice(b.open, snapshot.symbol)}</td>
-                          <td
-                            dir="ltr"
-                            className={`p-1 text-end ${
-                              b.close >= b.open ? "text-up" : "text-down"
-                            }`}
-                          >
-                            {formatAssetPrice(b.close, snapshot.symbol)}
-                          </td>
-                          <td dir="ltr" className="p-1 text-end text-muted">{Math.round(b.volume)}</td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-        </div>
+        <DataWindowRailTab
+          activeSymbol={activeSymbol}
+          hoveredCandle={hoveredCandle}
+          chartActionsRef={chartActionsRef}
+        />
       )}
 
       {tab === "news" && <NewsRailTab activeSymbol={activeSymbol} />}
