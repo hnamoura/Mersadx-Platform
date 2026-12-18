@@ -549,6 +549,7 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
     const baseDrawing: Drawing = {
       ...drawing,
       symbol: drawing.symbol ?? defaultSymbol,
+      visibilityTf: drawing.visibilityTf ?? "all",
       updatedAt: drawing.updatedAt ?? Date.now(),
     };
     const styledDrawing: Drawing = defStyle

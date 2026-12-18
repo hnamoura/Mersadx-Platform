@@ -1778,7 +1778,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             aria-label={tx("مزامنة السحابة", "Cloud Sync")}
             title={
               syncStatus === "error"
-                ? tx("فشلت المزامنة — اضغط لإعادة المحاولة", "Sync failed — click to retry")
+                ? tx("محفوظ محلياً؛ فشلت المزامنة السحابية — اضغط لإعادة المحاولة", "Saved locally; cloud sync failed — click to retry")
                 : lastSyncedAt
                 ? `${tx("آخر مزامنة:", "Last synced:")} ${new Date(lastSyncedAt).toLocaleTimeString()}`
                 : tx("مزامنة الإعدادات مع السحابة", "Sync workspace & preferences to cloud")
@@ -3489,6 +3489,7 @@ export const Footer: React.FC = () => {
     workspaceName,
     setWorkspaceName,
     syncStatus,
+    forceCloudSync,
   } = useChartStore();
   const { locale, tx } = useLocale();
   const [countdown, setCountdown] = React.useState("");
@@ -3593,12 +3594,23 @@ export const Footer: React.FC = () => {
         <span id="mersadx-connection" className={`font-medium ${connClass}`}>
           {connLabel}
         </span>
-        <span className="hidden sm:inline-flex items-center gap-1 text-xs text-muted">
-          <Cloud className="w-3.5 h-3.5 text-accent" />
-          {syncStatus === "error"
-            ? tx("فشل المزامنة", "Sync error")
-            : tx("محفوظ تلقائياً", "Auto-saved")}
-        </span>
+        {syncStatus === "error" ? (
+          <button
+            type="button"
+            onClick={() => void forceCloudSync()}
+            data-testid="sync-error-retry-badge"
+            className="hidden sm:inline-flex items-center gap-1 rounded-md border border-down/50 bg-down/10 px-1.5 py-0.5 text-[11px] font-medium text-down hover:bg-down/20 transition-colors"
+            title={tx("محفوظ محلياً؛ اضغط لإعادة مزامنة الرسومات والإعدادات مع السحابة", "Saved locally; click to retry cloud sync for drawings & workspace")}
+          >
+            <RefreshCw className="w-3 h-3" />
+            {tx("محفوظ محلياً — إعادة", "Saved locally — Retry")}
+          </button>
+        ) : (
+          <span className="hidden sm:inline-flex items-center gap-1 text-xs text-muted">
+            <Cloud className="w-3.5 h-3.5 text-accent" />
+            {tx("محفوظ تلقائياً", "Auto-saved")}
+          </span>
+        )}
         {editingWs ? (
           <input
             type="text"

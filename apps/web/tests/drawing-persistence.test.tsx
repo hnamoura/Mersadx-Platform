@@ -14,6 +14,8 @@ vi.mock("@/lib/supabase", async (importOriginal) => {
 });
 
 import { ChartProvider, useChartStore } from "@/lib/store";
+import { LocaleProvider } from "@/lib/locale";
+import { Footer } from "@/components/layout/shell";
 import { useMarketStore } from "@/lib/stores/market-store";
 import { useDrawingStore, type Drawing } from "@/lib/stores/drawing-store";
 import { isDrawingVisibleForTimeframe } from "@/lib/quant-indicators";
@@ -374,5 +376,270 @@ describe("Drawing persistence regressions", () => {
 
     const missing = overlays.filter((name) => !registered.has(name) && !builtins.has(name));
     expect(missing).toEqual([]);
+  });
+
+  it("defaults unset visibilityTf to 'all' so guest, cloud, and UI stay aligned across TF switches", async () => {
+    function DefaultVisConsumer() {
+      const store = useChartStore();
+      return (
+        <div>
+          <span data-testid="tf">{store.timeframe}</span>
+          <span data-testid="vis">{store.drawings[0]?.visibilityTf ?? "unset"}</span>
+          <span data-testid="ids">{store.drawings.map((d) => d.id).join(",")}</span>
+          <button
+            data-testid="add-default-vis"
+            onClick={() =>
+              store.addDrawing({
+                id: "default-vis-1",
+                tool: "trendline",
+                points: [{ timestamp: 1_700_000_000_000, value: 50000 }],
+                color: "#7c3aed",
+                visible: true,
+              })
+            }
+          />
+          <button data-testid="to-4h" onClick={() => store.setTimeframe("4h")} />
+        </div>
+      );
+    }
+
+    const { getByTestId } = render(
+      <ChartProvider>
+        <DefaultVisConsumer />
+      </ChartProvider>
+    );
+
+    fireEvent.click(getByTestId("add-default-vis"));
+    await waitFor(() => {
+      expect(getByTestId("vis").textContent).toBe("all");
+      expect(storage.map["mersadx:drawings:BTCUSDT:all"]).toContain("default-vis-1");
+    });
+
+    fireEvent.click(getByTestId("to-4h"));
+    await waitFor(() => {
+      expect(getByTestId("tf").textContent).toBe("4h");
+      expect(getByTestId("ids").textContent).toBe("default-vis-1");
+    });
+  });
+
+  it("smoke-tests multi-click tools (highlighter, callout, image-overlay, brush, polyline) and split-pane scopes across TF switch and reload", async () => {
+    const multiToolDrawings: Drawing[] = [
+      makeDrawing({
+        id: "t-highlighter",
+        tool: "highlighter",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        points: [
+          { timestamp: 1_700_000_000_000, value: 50000 },
+          { timestamp: 1_700_000_036_000, value: 51000 },
+        ],
+      }),
+      makeDrawing({
+        id: "t-callout",
+        tool: "callout",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        label: "Breakout",
+        points: [
+          { timestamp: 1_700_000_000_000, value: 50000 },
+          { timestamp: 1_700_000_036_000, value: 51500 },
+        ],
+      }),
+      makeDrawing({
+        id: "t-image",
+        tool: "image-overlay",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        label: "Chart Snapshot",
+        points: [
+          { timestamp: 1_700_000_000_000, value: 49500 },
+          { timestamp: 1_700_000_072_000, value: 52000 },
+        ],
+      }),
+      makeDrawing({
+        id: "t-brush",
+        tool: "brush",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        points: [
+          { timestamp: 1_700_000_000_000, value: 49000 },
+          { timestamp: 1_700_000_006_000, value: 49200 },
+          { timestamp: 1_700_000_012_000, value: 49500 },
+        ],
+      }),
+      makeDrawing({
+        id: "t-polyline",
+        tool: "polyline",
+        symbol: "BTCUSDT",
+        timeframe: "1h",
+        points: [
+          { timestamp: 1_700_000_000_000, value: 50000 },
+          { timestamp: 1_700_000_010_000, value: 50400 },
+          { timestamp: 1_700_000_020_000, value: 50200 },
+          { timestamp: 1_700_000_030_000, value: 50800 },
+          { timestamp: 1_700_000_040_000, value: 50600 },
+        ],
+      }),
+    ];
+
+    function MultiToolConsumer() {
+      const store = useChartStore();
+      return (
+        <div>
+          <span data-testid="ids">{store.drawings.map((d) => d.id).join(",")}</span>
+          <button
+            data-testid="seed-multi"
+            onClick={() => {
+              for (const d of multiToolDrawings) store.addDrawing(d);
+            }}
+          />
+          <button
+            data-testid="add-pane-b"
+            onClick={() =>
+              store.addDrawing(
+                makeDrawing({
+                  id: "pane-b-eth",
+                  tool: "horizontal-line",
+                  symbol: "ETHUSDT",
+                  timeframe: "4h",
+                  visibilityTf: "current",
+                })
+              )
+            }
+          />
+          <button data-testid="tf-4h" onClick={() => store.setTimeframe("4h")} />
+          <button data-testid="sym-eth" onClick={() => store.setSymbol("ETHUSDT")} />
+        </div>
+      );
+    }
+
+    const first = render(
+      <ChartProvider>
+        <MultiToolConsumer />
+      </ChartProvider>
+    );
+
+    fireEvent.click(first.getByTestId("seed-multi"));
+    await waitFor(() => {
+      expect(first.getByTestId("ids").textContent).toBe(
+        "t-highlighter,t-callout,t-image,t-brush,t-polyline"
+      );
+    });
+
+    // Switch TF — all 5 default to "all" and remain persisted in :all
+    fireEvent.click(first.getByTestId("tf-4h"));
+    await waitFor(() => {
+      expect(first.getByTestId("ids").textContent).toBe(
+        "t-highlighter,t-callout,t-image,t-brush,t-polyline"
+      );
+    });
+    expect(JSON.parse(storage.map["mersadx:drawings:BTCUSDT:all"])).toHaveLength(5);
+
+    // Split-pane drawing keeps its explicit ETHUSDT:4h symbol/timeframe
+    fireEvent.click(first.getByTestId("add-pane-b"));
+    await waitFor(() => {
+      const saved = JSON.parse(storage.map["mersadx:drawings:BTCUSDT:4h"] ?? "[]");
+      expect(saved.find((d: Drawing) => d.id === "pane-b-eth")?.symbol).toBe("ETHUSDT");
+      expect(saved.find((d: Drawing) => d.id === "pane-b-eth")?.timeframe).toBe("4h");
+    });
+
+    // Full reload on BTCUSDT:4h restores all 5 multi-click drawings
+    first.unmount();
+    window.history.replaceState({}, "", "/chart?symbol=BTCUSDT&interval=4h");
+    useDrawingStore.getState().resetDrawings();
+    const second = render(
+      <ChartProvider>
+        <MultiToolConsumer />
+      </ChartProvider>
+    );
+    await waitFor(() => {
+      const ids = second.getByTestId("ids").textContent ?? "";
+      for (const d of multiToolDrawings) {
+        expect(ids).toContain(d.id);
+      }
+    });
+  });
+
+  it("renders a visible Retry badge in Footer when drawing sync fails and retries on click", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let shouldFail = true;
+    const upsertMock = vi.fn().mockImplementation(async () =>
+      shouldFail ? { error: { message: "network down" } } : { error: null }
+    );
+
+    const createChain = (resolved: { data: any; error: any }, customUpsert?: any) => {
+      const c: any = {
+        select: vi.fn(() => c),
+        eq: vi.fn(() => c),
+        order: vi.fn(() => c),
+        limit: vi.fn(() => c),
+        insert: vi.fn(() => c),
+        upsert: customUpsert ?? vi.fn().mockResolvedValue({ error: null }),
+        update: vi.fn(() => c),
+        delete: vi.fn(() => c),
+        in: vi.fn().mockResolvedValue({ error: null }),
+        maybeSingle: vi.fn().mockResolvedValue(resolved),
+        single: vi.fn().mockResolvedValue(resolved),
+        then: (onFulfilled: any, onRejected: any) =>
+          Promise.resolve(resolved).then(onFulfilled, onRejected),
+      };
+      return c;
+    };
+
+    getSupabaseClientMock.mockReturnValue({
+      auth: {
+        getSession: vi.fn().mockResolvedValue({
+          data: { session: { user: { id: "u1", email: "test@mersadx.local" } } },
+        }),
+        onAuthStateChange: vi.fn().mockReturnValue({
+          data: { subscription: { unsubscribe: vi.fn() } },
+        }),
+      },
+      from: vi.fn((table: string) => {
+        if (table === "drawings") {
+          return createChain({ data: [], error: null }, upsertMock);
+        }
+        if (table === "profiles") {
+          return createChain({
+            data: { id: "u1", email: "test@mersadx.local", plan: "free" },
+            error: null,
+          });
+        }
+        if (table === "user_preferences") {
+          return createChain({ data: null, error: null });
+        }
+        return createChain({ data: [], error: null });
+      }),
+    });
+
+    const { getByTestId, queryByTestId } = render(
+      <LocaleProvider defaultLocale="en">
+        <ChartProvider>
+          <PersistenceConsumer />
+          <Footer />
+        </ChartProvider>
+      </LocaleProvider>
+    );
+
+    await waitFor(() => {
+      expect(queryByTestId("sync-error-retry-badge")).toBeNull();
+    });
+
+    fireEvent.click(getByTestId("add-local-unsynced"));
+
+    await waitFor(() => {
+      expect(getByTestId("sync-status").textContent).toBe("error");
+      expect(getByTestId("sync-error-retry-badge")).toBeTruthy();
+    });
+
+    // Now simulate network recovery and click Retry in the StatusBar badge
+    shouldFail = false;
+    fireEvent.click(getByTestId("sync-error-retry-badge"));
+
+    await waitFor(() => {
+      expect(getByTestId("sync-status").textContent).toBe("saved");
+      expect(queryByTestId("sync-error-retry-badge")).toBeNull();
+    });
+    expect(storage.map["mersadx:drawings:pending:u1"]).toBeUndefined();
   });
 });
