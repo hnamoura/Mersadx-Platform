@@ -1,0 +1,397 @@
+import type { ScriptLanguage } from "@/lib/scripting/engine";
+
+export type WizardScriptKind = "indicator" | "strategy" | "tool";
+
+export type WizardTemplateId =
+  | "ema-cross"
+  | "rsi-zones"
+  | "bb-breakout"
+  | "macd-momentum"
+  | "volume-spike"
+  | "blank";
+
+export interface WizardConfig {
+  title: string;
+  language: ScriptLanguage;
+  kind: WizardScriptKind;
+  overlay: boolean;
+  templateId: WizardTemplateId;
+  includeMarkers: boolean;
+  includeAlerts: boolean;
+  includeLevels: boolean;
+  includeScreenerNote: boolean;
+  paramA: number;
+  paramB: number;
+  paramC: number;
+}
+
+export interface WizardTemplateMeta {
+  id: WizardTemplateId;
+  titleAr: string;
+  titleEn: string;
+  descAr: string;
+  descEn: string;
+  defaultOverlay: boolean;
+  defaultParamA: number;
+  defaultParamB: number;
+  defaultParamC: number;
+  paramALabelAr: string;
+  paramALabelEn: string;
+  paramBLabelAr?: string;
+  paramBLabelEn?: string;
+  paramCLabelAr?: string;
+  paramCLabelEn?: string;
+  supportsLevels: boolean;
+}
+
+export const WIZARD_TEMPLATES: WizardTemplateMeta[] = [
+  {
+    id: "ema-cross",
+    titleAr: "تقاطع متوسطين (EMA)",
+    titleEn: "EMA Crossover",
+    descAr: "إشارات صعود وهبوط عند تقاطع متوسط أسي سريع مع بطيء",
+    descEn: "Bullish/bearish signals when fast EMA crosses slow EMA",
+    defaultOverlay: true,
+    defaultParamA: 9,
+    defaultParamB: 21,
+    defaultParamC: 0,
+    paramALabelAr: "المتوسط السريع",
+    paramALabelEn: "Fast Period",
+    paramBLabelAr: "المتوسط البطيء",
+    paramBLabelEn: "Slow Period",
+    supportsLevels: false,
+  },
+  {
+    id: "rsi-zones",
+    titleAr: "مناطق RSI",
+    titleEn: "RSI Oversold / Overbought",
+    descAr: "كشف التشبع البيعي والشرائي مع مستويات قابلة للتعديل",
+    descEn: "Detect oversold/overbought reversals with configurable thresholds",
+    defaultOverlay: false,
+    defaultParamA: 14,
+    defaultParamB: 30,
+    defaultParamC: 70,
+    paramALabelAr: "فترة RSI",
+    paramALabelEn: "RSI Length",
+    paramBLabelAr: "تشبع بيعي",
+    paramBLabelEn: "Oversold",
+    paramCLabelAr: "تشبع شرائي",
+    paramCLabelEn: "Overbought",
+    supportsLevels: true,
+  },
+  {
+    id: "bb-breakout",
+    titleAr: "اختراق بولنجر",
+    titleEn: "Bollinger Breakout",
+    descAr: "متابعة السعر عند اختراق أو لمس الحدين العلوي والسفلي",
+    descEn: "Track price breakouts beyond upper and lower volatility bands",
+    defaultOverlay: true,
+    defaultParamA: 20,
+    defaultParamB: 2,
+    defaultParamC: 0,
+    paramALabelAr: "الفترة",
+    paramALabelEn: "Length",
+    paramBLabelAr: "المضاعف",
+    paramBLabelEn: "StdDev Mult",
+    supportsLevels: false,
+  },
+  {
+    id: "macd-momentum",
+    titleAr: "زخم MACD",
+    titleEn: "MACD Momentum",
+    descAr: "رصد تقاطع خط MACD مع خط الإشارة لتأكيد الزخم",
+    descEn: "Spot MACD line crossing its signal line to confirm momentum",
+    defaultOverlay: false,
+    defaultParamA: 12,
+    defaultParamB: 26,
+    defaultParamC: 9,
+    paramALabelAr: "سريع",
+    paramALabelEn: "Fast EMA",
+    paramBLabelAr: "بطيء",
+    paramBLabelEn: "Slow EMA",
+    paramCLabelAr: "الإشارة",
+    paramCLabelEn: "Signal",
+    supportsLevels: true,
+  },
+  {
+    id: "volume-spike",
+    titleAr: "انفجار الحجم",
+    titleEn: "Volume Spike Scanner",
+    descAr: "تنبيه فوري عندما يتجاوز حجم التداول متوسطه بمضاعف محدد",
+    descEn: "Flag bars where volume surges above a multiple of its average",
+    defaultOverlay: false,
+    defaultParamA: 20,
+    defaultParamB: 2,
+    defaultParamC: 0,
+    paramALabelAr: "متوسط الحجم",
+    paramALabelEn: "Avg Length",
+    paramBLabelAr: "مضاعف الحجم",
+    paramBLabelEn: "Multiplier",
+    supportsLevels: false,
+  },
+  {
+    id: "blank",
+    titleAr: "قالب فارغ",
+    titleEn: "Blank Canvas",
+    descAr: "ابدأ بكود نظيف وبسيط وابنِ منطقك من الصفر",
+    descEn: "Start from a minimal clean template and write custom logic",
+    defaultOverlay: true,
+    defaultParamA: 14,
+    defaultParamB: 0,
+    defaultParamC: 0,
+    paramALabelAr: "الفترة",
+    paramALabelEn: "Length",
+    supportsLevels: false,
+  },
+];
+
+function sanitizeTitle(raw: string): string {
+  const cleaned = raw.replace(/"/g, "'").trim();
+  return cleaned || "Custom Indicator";
+}
+
+function safeInt(v: number, fallback: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(v)));
+}
+
+function safeFloat(v: number, fallback: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return fallback;
+  return Math.max(min, Math.min(max, Number(v.toFixed(2))));
+}
+
+function generateMersadScript(cfg: WizardConfig): string {
+  const title = sanitizeTitle(cfg.title);
+  const headerKeyword = cfg.kind === "strategy" ? "strategy" : cfg.kind === "tool" ? "tool" : "indicator";
+  const placement = cfg.kind === "tool" || cfg.overlay ? " overlay" : "";
+  const lines: string[] = [];
+
+  if (cfg.includeScreenerNote) {
+    lines.push(`# MersadScript generated by 3-Step Wizard (Screener-ready alerts & series)`);
+  }
+  lines.push(`${headerKeyword} "${title}"${placement}`);
+  lines.push("");
+
+  const addSignalBlock = (
+    cond: string,
+    dir: "bull" | "bear",
+    bullMsg: string,
+    bearMsg: string
+  ) => {
+    const hasBody = cfg.includeMarkers || cfg.includeAlerts || cfg.kind === "strategy";
+    if (!hasBody) return;
+    lines.push(`if ${cond} then`);
+    if (cfg.includeMarkers) {
+      if (dir === "bull") lines.push(`  mark below "▲" color green`);
+      else lines.push(`  mark above "▼" color red`);
+    }
+    if (cfg.includeAlerts) {
+      lines.push(`  alert "${dir === "bull" ? bullMsg : bearMsg}"`);
+    }
+    if (cfg.kind === "strategy") {
+      if (dir === "bull") lines.push(`  buy`);
+      else lines.push(`  sell`);
+    }
+    lines.push(`end`);
+    lines.push("");
+  };
+
+  switch (cfg.templateId) {
+    case "ema-cross": {
+      const fast = safeInt(cfg.paramA, 9, 1, 200);
+      const slow = safeInt(cfg.paramB, 21, 2, 400);
+      lines.push(`input fast = ${fast} "Fast Period" (1..200)`);
+      lines.push(`input slow = ${slow} "Slow Period" (2..400)`);
+      lines.push("");
+      lines.push(`let a = ema(close, fast)`);
+      lines.push(`let b = ema(close, slow)`);
+      lines.push("");
+      lines.push(`draw a name "Fast EMA" color blue width 2`);
+      lines.push(`draw b name "Slow EMA" color yellow width 2`);
+      lines.push("");
+      addSignalBlock("crossup(a, b)", "bull", `${title}: Bullish cross at {close}`, "");
+      addSignalBlock("crossdown(a, b)", "bear", "", `${title}: Bearish cross at {close}`);
+      break;
+    }
+    case "rsi-zones": {
+      const len = safeInt(cfg.paramA, 14, 2, 100);
+      const os = safeInt(cfg.paramB, 30, 5, 49);
+      const ob = safeInt(cfg.paramC, 70, 51, 95);
+      lines.push(`input len = ${len} "RSI Length" (2..100)`);
+      lines.push(`input oversold = ${os} "Oversold" (5..49)`);
+      lines.push(`input overbought = ${ob} "Overbought" (51..95)`);
+      lines.push("");
+      lines.push(`let r = rsi(close, len)`);
+      lines.push(`draw r name "RSI" color sky width 2`);
+      if (cfg.includeLevels) {
+        lines.push(`level overbought name "OB" color red dashed`);
+        lines.push(`level 50 name "Mid" color gray dashed`);
+        lines.push(`level oversold name "OS" color green dashed`);
+      }
+      lines.push("");
+      addSignalBlock("crossup(r, oversold)", "bull", `${title}: RSI exited oversold at {close}`, "");
+      addSignalBlock("crossdown(r, overbought)", "bear", "", `${title}: RSI exited overbought at {close}`);
+      break;
+    }
+    case "bb-breakout": {
+      const len = safeInt(cfg.paramA, 20, 5, 200);
+      const mult = safeFloat(cfg.paramB, 2, 0.5, 5);
+      lines.push(`input len = ${len} "BB Length" (5..200)`);
+      lines.push(`input mult = ${mult} "StdDev Mult" (0.5..5)`);
+      lines.push("");
+      lines.push(`let basis = sma(close, len)`);
+      lines.push(`let dev = stdev(close, len) * mult`);
+      lines.push(`let upper = basis + dev`);
+      lines.push(`let lower = basis - dev`);
+      lines.push("");
+      lines.push(`draw upper name "Upper" color rose width 1`);
+      lines.push(`draw basis name "Basis" color gray width 1 style dashed`);
+      lines.push(`draw lower name "Lower" color mint width 1`);
+      lines.push("");
+      addSignalBlock("crossup(close, upper)", "bull", `${title}: Upper band breakout at {close}`, "");
+      addSignalBlock("crossdown(close, lower)", "bear", "", `${title}: Lower band breakdown at {close}`);
+      break;
+    }
+    case "macd-momentum": {
+      const fast = safeInt(cfg.paramA, 12, 2, 100);
+      const slow = safeInt(cfg.paramB, 26, 4, 200);
+      const sig = safeInt(cfg.paramC, 9, 2, 50);
+      lines.push(`input fast = ${fast} "Fast EMA" (2..100)`);
+      lines.push(`input slow = ${slow} "Slow EMA" (4..200)`);
+      lines.push(`input sigLen = ${sig} "Signal" (2..50)`);
+      lines.push("");
+      lines.push(`let line = ema(close, fast) - ema(close, slow)`);
+      lines.push(`let sig = ema(line, sigLen)`);
+      lines.push(`let hist = line - sig`);
+      lines.push("");
+      lines.push(`draw line name "MACD" color blue width 2`);
+      lines.push(`draw sig name "Signal" color orange width 2`);
+      lines.push(`draw hist name "Histogram" color gray style histogram`);
+      if (cfg.includeLevels) {
+        lines.push(`level 0 name "Zero" color gray dashed`);
+      }
+      lines.push("");
+      addSignalBlock("crossup(line, sig)", "bull", `${title}: MACD bullish cross at {close}`, "");
+      addSignalBlock("crossdown(line, sig)", "bear", "", `${title}: MACD bearish cross at {close}`);
+      break;
+    }
+    case "volume-spike": {
+      const len = safeInt(cfg.paramA, 20, 3, 200);
+      const mult = safeFloat(cfg.paramB, 2, 1.1, 10);
+      lines.push(`input len = ${len} "Volume Avg Length" (3..200)`);
+      lines.push(`input mult = ${mult} "Spike Multiplier" (1.1..10)`);
+      lines.push("");
+      lines.push(`let avgVol = sma(volume, len)`);
+      lines.push(`let threshold = avgVol * mult`);
+      lines.push("");
+      lines.push(`draw volume name "Volume" color sky style histogram`);
+      lines.push(`draw threshold name "Spike Level" color orange width 2 style dashed`);
+      lines.push("");
+      addSignalBlock("volume > threshold and close >= open", "bull", `${title}: Bullish volume spike at {close}`, "");
+      addSignalBlock("volume > threshold and close < open", "bear", "", `${title}: Bearish volume spike at {close}`);
+      break;
+    }
+    case "blank":
+    default: {
+      const len = safeInt(cfg.paramA, 14, 1, 200);
+      lines.push(`input len = ${len} "Length" (1..200)`);
+      lines.push("");
+      lines.push(`let line = ema(close, len)`);
+      lines.push(`draw line name "Line" color blue width 2`);
+      lines.push("");
+      addSignalBlock("crossup(close, line)", "bull", `${title}: Bullish signal at {close}`, "");
+      addSignalBlock("crossdown(close, line)", "bear", "", `${title}: Bearish signal at {close}`);
+      break;
+    }
+  }
+
+  return lines.join("\n").trimEnd();
+}
+
+function generateJsWasm(cfg: WizardConfig): string {
+  const title = sanitizeTitle(cfg.title);
+  const pA = safeInt(cfg.paramA, 9, 1, 200);
+  const pB = cfg.templateId === "bb-breakout" || cfg.templateId === "volume-spike"
+    ? safeFloat(cfg.paramB, 2, 0.5, 10)
+    : safeInt(cfg.paramB, 21, 2, 400);
+
+  if (cfg.templateId === "rsi-zones") {
+    const os = safeInt(cfg.paramB, 30, 5, 49);
+    const ob = safeInt(cfg.paramC, 70, 51, 95);
+    return `// ${title} (MersadX QuickJS Sandbox)
+function calculate(ctx) {
+  const closes = ctx.candles.map(c => c.close);
+  const len = ctx.inputs.len ?? ${pA};
+  const os = ctx.inputs.oversold ?? ${os};
+  const ob = ctx.inputs.overbought ?? ${ob};
+  const rsi = ctx.ta.rsi(closes, len);
+  const markers = [];
+  const alerts = [];
+  for (let i = 1; i < rsi.length; i++) {
+    if (rsi[i - 1] != null && rsi[i] != null && rsi[i - 1] <= os && rsi[i] > os) {
+      ${cfg.includeMarkers ? `markers.push({ time: ctx.candles[i].time, price: closes[i], symbol: "▲", color: "#22c55e", position: "below" });` : ""}
+      ${cfg.includeAlerts ? `alerts.push({ time: ctx.candles[i].time, price: closes[i], message: "${title}: RSI exited oversold" });` : ""}
+    }
+    if (rsi[i - 1] != null && rsi[i] != null && rsi[i - 1] >= ob && rsi[i] < ob) {
+      ${cfg.includeMarkers ? `markers.push({ time: ctx.candles[i].time, price: closes[i], symbol: "▼", color: "#ef4444", position: "above" });` : ""}
+      ${cfg.includeAlerts ? `alerts.push({ time: ctx.candles[i].time, price: closes[i], message: "${title}: RSI exited overbought" });` : ""}
+    }
+  }
+  return {
+    series: [{ name: "RSI", color: "#3b82f6", width: 2, values: rsi }],
+    markers,
+    alerts
+  };
+}`;
+  }
+
+  return `// ${title} (MersadX QuickJS Sandbox)
+function calculate(ctx) {
+  const closes = ctx.candles.map(c => c.close);
+  const fast = ctx.ta.ema(closes, ctx.inputs.fast ?? ${pA});
+  const slow = ctx.ta.ema(closes, ctx.inputs.slow ?? ${pB});
+  const markers = [];
+  const alerts = [];
+  for (let i = 1; i < closes.length; i++) {
+    if (fast[i - 1] != null && slow[i - 1] != null && fast[i] != null && slow[i] != null) {
+      if (fast[i - 1] <= slow[i - 1] && fast[i] > slow[i]) {
+        ${cfg.includeMarkers ? `markers.push({ time: ctx.candles[i].time, price: closes[i], symbol: "▲", color: "#22c55e", position: "below" });` : ""}
+        ${cfg.includeAlerts ? `alerts.push({ time: ctx.candles[i].time, price: closes[i], message: "${title}: Bullish cross" });` : ""}
+      } else if (fast[i - 1] >= slow[i - 1] && fast[i] < slow[i]) {
+        ${cfg.includeMarkers ? `markers.push({ time: ctx.candles[i].time, price: closes[i], symbol: "▼", color: "#ef4444", position: "above" });` : ""}
+        ${cfg.includeAlerts ? `alerts.push({ time: ctx.candles[i].time, price: closes[i], message: "${title}: Bearish cross" });` : ""}
+      }
+    }
+  }
+  return {
+    series: [
+      { name: "Fast", color: "#3b82f6", width: 2, values: fast },
+      { name: "Slow", color: "#f59e0b", width: 2, values: slow }
+    ],
+    markers,
+    alerts
+  };
+}`;
+}
+
+export function generateWizardScript(cfg: WizardConfig): string {
+  return cfg.language === "js_wasm" ? generateJsWasm(cfg) : generateMersadScript(cfg);
+}
+
+export function getDefaultWizardConfig(language: ScriptLanguage = "mersadscript"): WizardConfig {
+  const tpl = WIZARD_TEMPLATES[0];
+  return {
+    title: tpl.titleEn,
+    language,
+    kind: "indicator",
+    overlay: tpl.defaultOverlay,
+    templateId: tpl.id,
+    includeMarkers: true,
+    includeAlerts: true,
+    includeLevels: true,
+    includeScreenerNote: false,
+    paramA: tpl.defaultParamA,
+    paramB: tpl.defaultParamB,
+    paramC: tpl.defaultParamC,
+  };
+}

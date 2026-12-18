@@ -27,6 +27,7 @@ import {
   type SectorKey,
 } from "@mersadx/shared";
 import { AlertsModal } from "@/components/indicators/AlertsModal";
+import { ScriptScreenerPanel } from "@/components/screener/ScriptScreenerPanel";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useToast } from "@/lib/toast";
@@ -40,6 +41,7 @@ import {
   Plus,
   Check,
   Activity,
+  Code2,
 } from "lucide-react";
 
 const SCREENER_TIMEFRAMES: ScreenerTimeframe[] = ["15m", "1h", "4h", "1d"];
@@ -144,6 +146,9 @@ export default function ScreenerPage() {
 
   const initialSort = React.useMemo(() => parseInitialSort(), []);
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
+  const [screenerMode, setScreenerMode] = React.useState<"ta" | "script">(() =>
+    readSearchParam("mode", "ta") === "script" ? "script" : "ta"
+  );
   const [taTimeframe, setTaTimeframe] = React.useState<ScreenerTimeframe>("1h");
   const [taMap, setTaMap] = React.useState<Record<string, ScreenerTAResult>>({});
   const taCacheRef = React.useRef<Record<string, ScreenerTAResult>>({});
@@ -358,6 +363,26 @@ export default function ScreenerPage() {
     return [...list].sort((a, b) => Number(b.quoteVolume || 0) - Number(a.quoteVolume || 0));
   }, [isCrypto, tickers, quotesQuery.data, minVol, sector, queryText]);
 
+  const scriptCandidates = React.useMemo(() => {
+    const sourceRows = isCrypto
+      ? tickers
+      : (quotesQuery.data ?? []).map((q) => ({
+          symbol: q.symbol,
+          lastPrice: q.price,
+          priceChangePercent: q.changePercent,
+          quoteVolume: q.price * q.volume,
+        }));
+    let list = sourceRows.filter((t) => (isCrypto ? t.quoteVolume >= minVol : true));
+    if (isCrypto && sector !== "all") {
+      list = list.filter((t) => SECTOR_SYMBOLS[sector].has(t.symbol.replace(/USDT$/, "")));
+    }
+    if (queryText.trim()) {
+      const q = queryText.trim().toLowerCase();
+      list = list.filter((t) => t.symbol.toLowerCase().includes(q));
+    }
+    return [...list].sort((a, b) => Number(b.quoteVolume || 0) - Number(a.quoteVolume || 0));
+  }, [isCrypto, tickers, quotesQuery.data, minVol, sector, queryText]);
+
   const visibleSymbolsKey = React.useMemo(() => {
     const isTaFilter =
       filter === "rsi-oversold" ||
@@ -467,6 +492,32 @@ export default function ScreenerPage() {
           <h1 className="font-bold text-text text-sm truncate">
             {tx("الماسح الفني والفرص", "Technical Screener")}
           </h1>
+          <div className="inline-flex items-center rounded border border-border bg-surface-2 p-0.5 ms-1">
+            <button
+              type="button"
+              onClick={() => setScreenerMode("ta")}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium transition-colors ${
+                screenerMode === "ta"
+                  ? "bg-accent text-white"
+                  : "text-muted hover:text-text"
+              }`}
+            >
+              <Activity className="w-3 h-3" />
+              <span>{tx("فني", "TA")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setScreenerMode("script")}
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium transition-colors ${
+                screenerMode === "script"
+                  ? "bg-accent text-white"
+                  : "text-muted hover:text-text"
+              }`}
+            >
+              <Code2 className="w-3 h-3" />
+              <span>MersadScript</span>
+            </button>
+          </div>
           <span className="text-xs text-muted hidden sm:inline truncate">
             {tx(
               `مباشر · حُدّث منذ ${secsAgo} ث`,
@@ -556,6 +607,18 @@ export default function ScreenerPage() {
         })}
       </div>
 
+      {screenerMode === "script" ? (
+        <ScriptScreenerPanel
+          candidates={scriptCandidates}
+          timeframe={taTimeframe}
+          onTimeframeChange={setTaTimeframe}
+          onOpenSymbol={(sym) => {
+            setPrefillSymbol(sym);
+            router.push(`/chart?symbol=${encodeURIComponent(sym)}`);
+          }}
+        />
+      ) : (
+      <>
       {/* Mobile filters bar */}
       <div className="flex md:hidden items-center gap-2 px-3 py-2 border-b border-border bg-surface-2 overflow-x-auto no-scrollbar shrink-0">
         {isCrypto && (
@@ -1141,6 +1204,8 @@ export default function ScreenerPage() {
           </div>
         </main>
       </div>
+      </>
+      )}
       <MobileNav />
     </div>
   );

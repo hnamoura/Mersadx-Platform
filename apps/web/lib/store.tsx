@@ -761,6 +761,7 @@ export interface ChartState {
   // custom scripts plotted on chart
   customScripts: CustomChartScript[];
   addCustomScriptToChart: (script: Omit<CustomChartScript, "id" | "visible">) => string;
+  duplicateCustomScript: (id: string) => string | null;
   removeCustomScriptFromChart: (id: string) => void;
   toggleCustomScript: (id: string) => void;
   updateCustomScriptInputs: (id: string, inputs: Record<string, number | string | boolean>) => void;
@@ -3606,6 +3607,26 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (cur === id) setActiveScriptPointKeyState(null);
           return cur === id ? null : cur;
         });
+      },
+      duplicateCustomScript: (id) => {
+        const orig = customScriptsRef.current.find((s) => s.id === id);
+        if (!orig) return null;
+        const newId = `script-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+        const baseTitle = orig.title.replace(/\s+\(\d+\)$/, "");
+        const copyCount = customScriptsRef.current.filter(
+          (s) => s.title.replace(/\s+\(\d+\)$/, "") === baseTitle
+        ).length;
+        const clone: CustomChartScript = {
+          ...orig,
+          id: newId,
+          title: `${baseTitle} (${copyCount + 1})`,
+          inputs: orig.inputs ? { ...orig.inputs } : undefined,
+          inputDefs: orig.inputDefs ? orig.inputDefs.map((d) => ({ ...d })) : undefined,
+          timestamps: orig.timestamps ? [...orig.timestamps] : undefined,
+          visible: true,
+        };
+        setCustomScripts((prev) => [...prev, clone]);
+        return newId;
       },
       toggleCustomScript: (id) => {
         setCustomScripts((prev) =>

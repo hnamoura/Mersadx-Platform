@@ -43,6 +43,7 @@ import {
   Settings2,
   Code2,
   RotateCcw,
+  Copy,
 } from "lucide-react";
 
 const ICON_BY_CATEGORY: Record<string, React.ElementType> = {
@@ -87,6 +88,7 @@ export const IndicatorsModal: React.FC = () => {
     setIndicatorPanel,
     setIndicatorColor,
     customScripts,
+    duplicateCustomScript,
     toggleCustomScript,
     removeCustomScriptFromChart,
     updateCustomScriptInputs,
@@ -1128,6 +1130,28 @@ export const IndicatorsModal: React.FC = () => {
                                   <Code2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const newId = duplicateCustomScript(scr.id);
+                                  if (newId) {
+                                    setSelectedCustomScriptId(newId);
+                                    add({
+                                      title: tx(
+                                        `تم إنشاء نسخة إضافية من "${scr.title}"`,
+                                        `Added another instance of "${scr.title}"`
+                                      ),
+                                      type: "success",
+                                    });
+                                  }
+                                }}
+                                className="w-7 h-7 rounded border border-border bg-surface text-muted hover:text-accent flex items-center justify-center"
+                                title={tx("إضافة نسخة أخرى", "Duplicate instance")}
+                                aria-label={tx("إضافة نسخة أخرى", "Duplicate instance")}
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={(e) => {

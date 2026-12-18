@@ -20,6 +20,7 @@ import {
   FilePlus,
   Download,
   SlidersHorizontal,
+  Sparkles,
 } from "lucide-react";
 import { useToast } from "@/lib/toast";
 import { getSupabaseClient, isSupabaseConfigured, type Script } from "@/lib/supabase";
@@ -27,6 +28,7 @@ import { getApiBaseUrl } from "@/lib/api";
 import { useChartStore, type ScriptInputDef } from "@/lib/store";
 import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
 import { StrategyTesterView } from "@/components/scripting/StrategyTesterView";
+import { NewScriptWizard } from "@/components/scripting/NewScriptWizard";
 import { mersadScriptExtensions } from "@/lib/scripting/codemirror-mersadscript";
 import { useLocale } from "@/lib/locale";
 import { isDelayedSymbol } from "@mersadx/shared";
@@ -140,6 +142,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const [optionsMenuOpen, setOptionsMenuOpen] = React.useState(false);
   const [exportMenuOpen, setExportMenuOpen] = React.useState(false);
   const [examplesDrawerOpen, setExamplesDrawerOpen] = React.useState(false);
+  const [wizardOpen, setWizardOpen] = React.useState(false);
   const optionsMenuRef = React.useRef<HTMLDivElement>(null);
   const exportMenuRef = React.useRef<HTMLDivElement>(null);
   const [catalogLoaded, setCatalogLoaded] = React.useState(false);
@@ -329,7 +332,9 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     if (!open) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (optionsMenuOpen) {
+        if (wizardOpen) {
+          setWizardOpen(false);
+        } else if (optionsMenuOpen) {
           setOptionsMenuOpen(false);
         } else if (exportMenuOpen) {
           setExportMenuOpen(false);
@@ -355,7 +360,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       window.removeEventListener("keydown", onEsc);
       document.removeEventListener("mousedown", onMouseDown);
     };
-  }, [open, onClose, optionsMenuOpen, exportMenuOpen, examplesDrawerOpen]);
+  }, [open, onClose, optionsMenuOpen, exportMenuOpen, examplesDrawerOpen, wizardOpen]);
 
   React.useEffect(() => {
     if (open && editorContainerRef.current) {
@@ -726,6 +731,31 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     clearConsole();
   };
 
+  const handleWizardCreate = (payload: {
+    title: string;
+    language: ScriptLanguage;
+    kind: "indicator" | "strategy" | "tool";
+    overlay: boolean;
+    source: string;
+  }) => {
+    setEditingScriptId(null);
+    setEditingChartScriptId(null);
+    setLanguage(payload.language);
+    if (payload.language === "js_wasm") setIsPrivateRuntime(false);
+    setTitle(payload.title);
+    setScriptKind(payload.kind);
+    setIsOverlay(payload.overlay);
+    setSource(payload.source);
+    setInputOverrides({});
+    setResult(null);
+    setError(null);
+    clearConsole();
+    add({
+      title: tx(`تم إنشاء "${payload.title}" من المعالج`, `Created "${payload.title}" from wizard`),
+      type: "success",
+    });
+  };
+
   const applyLanguageSwitch = (lang: ScriptLanguage) => {
     setLanguage(lang);
     if (lang === "js_wasm") setIsPrivateRuntime(false);
@@ -1039,6 +1069,15 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                 >
                   <FilePlus className="w-3 h-3" />
                   <span className="hidden md:inline">{tx("جديد", "New")}</span>
+                </button>
+                <button
+                  className="px-2 h-7 rounded border border-accent/40 bg-accent/10 text-xs text-accent flex items-center gap-1 hover:bg-accent/20 transition-colors"
+                  onClick={() => setWizardOpen(true)}
+                  title={tx("معالج إنشاء سكربت في 3 خطوات", "New Script in 3 Steps Wizard")}
+                  aria-label={tx("معالج إنشاء سكربت في 3 خطوات", "New Script in 3 Steps Wizard")}
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span className="hidden lg:inline">{tx("المعالج", "Wizard")}</span>
                 </button>
                 <button
                   className={`px-2 h-7 rounded border text-xs flex items-center gap-1 transition-colors ${
@@ -1677,6 +1716,12 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
           </div>
         </div>
       )}
+      <NewScriptWizard
+        open={wizardOpen}
+        initialLanguage={language}
+        onClose={() => setWizardOpen(false)}
+        onCreate={handleWizardCreate}
+      />
     </div>
   );
 }
