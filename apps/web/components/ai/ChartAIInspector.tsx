@@ -48,6 +48,15 @@ const SCHOOL_OPTIONS: Array<{ id: AISchool; labelEn: string; labelAr: string }> 
   { id: "confluence", labelEn: "All", labelAr: "الشامل" },
   { id: "elliott", labelEn: "Elliott", labelAr: "إليوت" },
   { id: "harmonic", labelEn: "Harmonic", labelAr: "هارمونيك" },
+  { id: "wyckoff", labelEn: "Wyckoff", labelAr: "وايكوف" },
+  { id: "patterns", labelEn: "Patterns", labelAr: "النماذج" },
+  { id: "price_action", labelEn: "S&D / PA", labelAr: "العرض والطلب" },
+  { id: "liquidity", labelEn: "Liquidity", labelAr: "السيولة" },
+  { id: "divergence", labelEn: "Divergence", labelAr: "الدايفرجنس" },
+  { id: "volume_profile", labelEn: "Vol Profile", labelAr: "بروفايل الحجم" },
+  { id: "mtf", labelEn: "MTF", labelAr: "الأطر" },
+  { id: "regime", labelEn: "Regime", labelAr: "النظام" },
+  { id: "gann_cycles", labelEn: "Gann", labelAr: "جان" },
   { id: "smc", labelEn: "SMC", labelAr: "SMC" },
   { id: "ict", labelEn: "ICT", labelAr: "ICT" },
   { id: "fibonacci", labelEn: "Fib", labelAr: "فيبوناتشي" },
@@ -57,6 +66,12 @@ const SCHOOL_OPTIONS: Array<{ id: AISchool; labelEn: string; labelAr: string }> 
 const LAYER_META: Array<{ key: keyof AILayerVisibility; en: string; ar: string }> = [
   { key: "waves", en: "Waves", ar: "الموجات" },
   { key: "harmonics", en: "Harmonic", ar: "هارمونيك" },
+  { key: "wyckoff", en: "Wyckoff", ar: "وايكوف" },
+  { key: "patterns", en: "Patterns", ar: "النماذج" },
+  { key: "liquidity", en: "Liquidity", ar: "السيولة" },
+  { key: "divergences", en: "Divergence", ar: "الدايفرجنس" },
+  { key: "volumeProfile", en: "VP / VWAP", ar: "بروفايل الحجم" },
+  { key: "cycles", en: "Gann/Cycles", ar: "جان/الدورات" },
   { key: "zones", en: "Zones", ar: "المناطق" },
   { key: "fib", en: "Fibs", ar: "فيبوناتشي" },
   { key: "structure", en: "BOS/CHoCH", ar: "الهيكل" },
@@ -161,11 +176,31 @@ export function ChartAIInspector({
 
   const allowWaves = activeSchool === "elliott" || activeSchool === "confluence" || activeSchool === "general";
   const allowHarmonics = activeSchool === "harmonic" || activeSchool === "confluence" || activeSchool === "general";
-  const allowBreaks = activeSchool === "ict" || activeSchool === "smc" || activeSchool === "confluence" || activeSchool === "general";
+  const allowBreaks =
+    activeSchool === "ict" ||
+    activeSchool === "smc" ||
+    activeSchool === "liquidity" ||
+    activeSchool === "price_action" ||
+    activeSchool === "mtf" ||
+    activeSchool === "regime" ||
+    activeSchool === "confluence" ||
+    activeSchool === "general";
   const scopedZones = React.useMemo(() => {
-    if (activeSchool === "elliott" || activeSchool === "harmonic") return [];
+    if (
+      activeSchool === "elliott" ||
+      activeSchool === "harmonic" ||
+      activeSchool === "patterns" ||
+      activeSchool === "divergence" ||
+      activeSchool === "volume_profile" ||
+      activeSchool === "regime" ||
+      activeSchool === "gann_cycles"
+    ) {
+      return [];
+    }
     if (activeSchool === "ict") return aiZones.filter((z) => ["FVG", "OTE", "OB", "LIQ"].includes(z.type));
     if (activeSchool === "smc") return aiZones.filter((z) => ["OB", "SUPPLY", "DEMAND"].includes(z.type));
+    if (activeSchool === "price_action") return aiZones.filter((z) => ["SUPPLY", "DEMAND", "SR_FLIP", "QML"].includes(z.type));
+    if (activeSchool === "liquidity") return aiZones.filter((z) => ["FVG", "IFVG", "BREAKER", "MITIGATION", "LIQ"].includes(z.type));
     if (activeSchool === "sr") return aiZones.filter((z) => z.type === "SR");
     if (activeSchool === "fibonacci") return aiZones.filter((z) => z.type === "OTE");
     return aiZones;
@@ -390,7 +425,12 @@ export function ChartAIInspector({
     }
   };
 
-  const activeMtf = localMtf.length > 0 ? localMtf : (externalMtfSignals ?? []);
+  const activeMtf =
+    localMtf.length > 0
+      ? localMtf
+      : externalMtfSignals && externalMtfSignals.length > 0
+        ? externalMtfSignals
+        : (aiAnalysis?.mtfSignals ?? []);
 
   const askQuestion = async (q: string) => {
     const clean = q.trim();
@@ -497,9 +537,20 @@ export function ChartAIInspector({
   };
 
   const visibleLayerMeta = LAYER_META.filter((l) => {
-    if (activeSchool === "confluence" || activeSchool === "general") return true;
+    if (activeSchool === "confluence" || activeSchool === "general") {
+      return ["waves", "harmonics", "patterns", "liquidity", "divergences", "zones", "fib", "structure", "setup", "invalidation"].includes(l.key);
+    }
     if (activeSchool === "elliott") return l.key === "waves" || l.key === "setup" || l.key === "invalidation";
     if (activeSchool === "harmonic") return l.key === "harmonics" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "wyckoff") return l.key === "wyckoff" || l.key === "zones" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "patterns") return l.key === "patterns" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "price_action") return l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "liquidity") return l.key === "liquidity" || l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "divergence") return l.key === "divergences" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "volume_profile") return l.key === "volumeProfile" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "mtf") return l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "regime") return l.key === "structure" || l.key === "setup" || l.key === "invalidation";
+    if (activeSchool === "gann_cycles") return l.key === "cycles" || l.key === "setup" || l.key === "invalidation";
     if (activeSchool === "ict") return l.key === "zones" || l.key === "fib" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
     if (activeSchool === "smc") return l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
     if (activeSchool === "fibonacci") return l.key === "fib" || (scopedZones.length > 0 && l.key === "zones") || l.key === "setup" || l.key === "invalidation";
@@ -522,7 +573,54 @@ export function ChartAIInspector({
             tx("أين الإلغاء؟", "Where is invalidation?"),
             tx("أفضل دخول R:R؟", "Best R:R setup?"),
           ]
-        : activeSchool === "ict"
+        : activeSchool === "wyckoff"
+          ? [
+              tx("مرحلة وايكوف والأحداث؟", "Wyckoff phase & Spring/UTAD?"),
+              tx("أين الإلغاء؟", "Where is invalidation?"),
+              tx("أفضل دخول R:R؟", "Best R:R setup?"),
+            ]
+          : activeSchool === "patterns"
+            ? [
+                tx("ما النماذج والأهداف؟", "Active patterns & targets?"),
+                tx("أين الإلغاء؟", "Where is invalidation?"),
+                tx("أفضل دخول R:R؟", "Best R:R setup?"),
+              ]
+            : activeSchool === "price_action"
+              ? [
+                  tx("مناطق العرض والطلب QML؟", "Supply/Demand & QML?"),
+                  tx("أين الإلغاء؟", "Where is invalidation?"),
+                  tx("أفضل دخول R:R؟", "Best R:R setup?"),
+                ]
+              : activeSchool === "liquidity"
+                ? [
+                    tx("مناطق EQH/EQL والسحب؟", "EQH/EQL & sweeps?"),
+                    tx("مناطق IFVG والتوازن؟", "IFVG & 50% equilibrium?"),
+                    tx("أفضل دخول R:R؟", "Best R:R setup?"),
+                  ]
+                : activeSchool === "divergence"
+                  ? [
+                      tx("إشارات الدايفرجنس؟", "Active divergences?"),
+                      tx("أين الإلغاء؟", "Where is invalidation?"),
+                      tx("أفضل دخول R:R؟", "Best R:R setup?"),
+                    ]
+                  : activeSchool === "volume_profile"
+                    ? [
+                        tx("أين POC وVAH/VAL؟", "Where are POC & VAH/VAL?"),
+                        tx("مستوى VWAP وnPOC؟", "VWAP & nPOC levels?"),
+                        tx("أفضل دخول R:R؟", "Best R:R setup?"),
+                      ]
+                    : activeSchool === "regime"
+                      ? [
+                          tx("ما نظام السوق الموصى به؟", "Market regime & recommendation?"),
+                          tx("أفضل دخول R:R؟", "Best R:R setup?"),
+                        ]
+                      : activeSchool === "gann_cycles"
+                        ? [
+                            tx("طول الدورة ومربع التسعة؟", "Cycle length & Square of 9?"),
+                            tx("أين الإلغاء؟", "Where is invalidation?"),
+                            tx("أفضل دخول R:R؟", "Best R:R setup?"),
+                          ]
+                        : activeSchool === "ict"
         ? [
             tx("مناطق FVG وOTE؟", "Active FVG & OTE?"),
             tx("أحدث BOS/CHoCH؟", "Latest BOS / CHoCH?"),
@@ -719,7 +817,7 @@ export function ChartAIInspector({
 
             <div className="flex flex-wrap gap-1 pb-1 border-b border-border/50">
               {visibleLayerMeta.map((layer) => {
-              const on = aiLayerVisibility[layer.key];
+              const on = Boolean(aiLayerVisibility[layer.key]);
               return (
                 <button
                   key={layer.key}
@@ -823,6 +921,219 @@ export function ChartAIInspector({
               tx={tx}
               locale={locale}
             />
+          )}
+
+          {/* Phase 3B: Wyckoff Card */}
+          {aiAnalysis?.wyckoff && (
+            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text/90 uppercase">
+                  Wyckoff · {aiAnalysis.wyckoff.schematic} (Phase {aiAnalysis.wyckoff.phase})
+                </span>
+                <span className="font-mono text-accent font-semibold">
+                  E/R {aiAnalysis.wyckoff.effortVsResultScore}%
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {aiAnalysis.wyckoff.events.map((ev) => (
+                  <button
+                    key={ev.id}
+                    type="button"
+                    onClick={() => focusTimestamp(ev.timestamp)}
+                    className={`px-1.5 py-0.5 rounded border font-mono text-[11px] ${
+                      ev.kind === "bullish"
+                        ? "border-up/40 bg-up/10 text-up"
+                        : ev.kind === "bearish"
+                          ? "border-down/40 bg-down/10 text-down"
+                          : "border-amber-500/40 bg-amber-500/10 text-amber-400"
+                    }`}
+                  >
+                    {ev.code} @ {fmt(ev.price)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Phase 3B: Price Action & S&D Card */}
+          {aiAnalysis?.priceAction && (
+            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
+              <div className="font-semibold text-text/90">
+                {tx("البرايس أكشن والعرض والطلب", "Price Action & Supply/Demand")}
+              </div>
+              {aiAnalysis.priceAction.quasimodo && (
+                <div className="rounded border border-pink-500/35 bg-pink-500/10 px-2 py-1 text-text/90">
+                  {locale === "ar"
+                    ? aiAnalysis.priceAction.quasimodo.summaryAr
+                    : aiAnalysis.priceAction.quasimodo.summaryEn}
+                </div>
+              )}
+              {(aiAnalysis.priceAction.breakouts.length > 0 || aiAnalysis.priceAction.clusters.length > 0) && (
+                <div className="flex flex-wrap gap-1">
+                  {aiAnalysis.priceAction.breakouts.map((b) => (
+                    <span
+                      key={b.id}
+                      className={`px-1.5 py-0.5 rounded border font-mono text-[11px] ${
+                        b.direction === "bullish"
+                          ? "border-up/40 bg-up/10 text-up"
+                          : "border-down/40 bg-down/10 text-down"
+                      }`}
+                    >
+                      {b.kind}
+                    </span>
+                  ))}
+                  {aiAnalysis.priceAction.clusters.map((cl) => (
+                    <span
+                      key={cl.id}
+                      className="px-1.5 py-0.5 rounded border border-accent/40 bg-accent/10 text-accent text-[11px]"
+                    >
+                      {locale === "ar" ? cl.labelAr : cl.labelEn}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Phase 3B: Liquidity & Order Flow Card */}
+          {aiAnalysis?.liquidity && (
+            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text/90">
+                  {tx("السيولة وتدفق الأوامر", "Liquidity & Order Flow")}
+                </span>
+                <span className="font-mono uppercase px-1.5 py-0.5 rounded bg-surface-2 text-accent">
+                  {aiAnalysis.liquidity.equilibrium.zone} · 50% {fmt(aiAnalysis.liquidity.equilibrium.eq50)}
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {aiAnalysis.liquidity.equalLevels.map((eq) => (
+                  <span key={eq.id} className="px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/10 text-amber-400 font-mono text-[11px]">
+                    {eq.kind} {fmt(eq.price)}
+                  </span>
+                ))}
+                {aiAnalysis.liquidity.sweeps.map((sw) => (
+                  <button
+                    key={sw.id}
+                    type="button"
+                    onClick={() => focusTimestamp(sw.timestamp)}
+                    className={`px-1.5 py-0.5 rounded border font-mono text-[11px] ${
+                      sw.direction === "bullish"
+                        ? "border-up/40 bg-up/10 text-up"
+                        : "border-down/40 bg-down/10 text-down"
+                    }`}
+                  >
+                    {sw.kind}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Phase 3B: Divergence Scanner Card */}
+          {aiAnalysis?.divergences && aiAnalysis.divergences.length > 0 && (
+            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
+              <div className="font-semibold text-text/90">
+                {tx("ماسح الدايفرجنس", "Divergence Scanner")}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {aiAnalysis.divergences.map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => focusTimestamp(d.p2.timestamp)}
+                    className={`px-2 py-0.5 rounded border font-mono text-[11px] ${
+                      d.direction === "bullish"
+                        ? "border-up/40 bg-up/10 text-up"
+                        : "border-down/40 bg-down/10 text-down"
+                    }`}
+                  >
+                    {d.kind === "hidden" ? "HID" : "REG"} {d.direction.toUpperCase()} {d.indicator}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Phase 3B: Volume Profile / AMT Card */}
+          {aiAnalysis?.volumeProfile && (
+            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
+              <div className="font-semibold text-text/90">
+                {tx("بروفايل الحجم / AMT", "Volume Profile & VWAP Bands")}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5 font-mono text-[11px]">
+                <div className="rounded bg-surface-2/60 px-2 py-1">POC: {fmt(aiAnalysis.volumeProfile.poc)}</div>
+                <div className="rounded bg-surface-2/60 px-2 py-1">VWAP: {fmt(aiAnalysis.volumeProfile.vwap)}</div>
+                <div className="rounded bg-surface-2/60 px-2 py-1">VAH: {fmt(aiAnalysis.volumeProfile.vah)}</div>
+                <div className="rounded bg-surface-2/60 px-2 py-1">VAL: {fmt(aiAnalysis.volumeProfile.val)}</div>
+                <div className="rounded bg-surface-2/60 px-2 py-1">+1σ: {fmt(aiAnalysis.volumeProfile.vwapUpper1)}</div>
+                <div className="rounded bg-surface-2/60 px-2 py-1">-1σ: {fmt(aiAnalysis.volumeProfile.vwapLower1)}</div>
+              </div>
+              {aiAnalysis.volumeProfile.npocs.length > 0 && (
+                <div className="text-[11px] font-mono text-pink-400">
+                  nPOC: {aiAnalysis.volumeProfile.npocs.map((p) => fmt(p)).join(" · ")}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Phase 3B: Market Regime Card */}
+          {aiAnalysis?.regime && (
+            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text/90">
+                  {locale === "ar" ? aiAnalysis.regime.labelAr : aiAnalysis.regime.labelEn}
+                </span>
+                <span className="font-mono text-[11px] text-muted">
+                  ADX {aiAnalysis.regime.adx14} · ATR {aiAnalysis.regime.atrPercentile}%ile
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <span className="text-muted">
+                  {tx("المدرسة الموصى بها:", "Recommended:")}{" "}
+                  <strong className="text-accent uppercase">{aiAnalysis.regime.recommendedSchool}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const rec = aiAnalysis.regime!.recommendedSchool;
+                    setAISchool(rec);
+                    onRunLocalScan?.(rec);
+                  }}
+                  className="px-2 py-0.5 rounded border border-accent/40 bg-accent/10 text-accent hover:bg-accent/20 font-medium"
+                >
+                  {tx("تطبيق", "Switch")}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Phase 3B: Gann & Time Cycles Card */}
+          {aiAnalysis?.gannCycles && (
+            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 space-y-1.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-text/90">
+                  {tx("جان والدورات الزمنية", "Gann & Time Cycles")}
+                </span>
+                <span className="font-mono text-accent">
+                  {aiAnalysis.gannCycles.dominantCycleBars}b ({Math.round(aiAnalysis.gannCycles.cycleStrength * 100)}%)
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1 font-mono text-[11px]">
+                {aiAnalysis.gannCycles.squareOf9Levels.slice(0, 4).map((sq) => (
+                  <span
+                    key={sq.label}
+                    className={`px-1.5 py-0.5 rounded border ${
+                      sq.kind === "support"
+                        ? "border-up/40 bg-up/10 text-up"
+                        : "border-down/40 bg-down/10 text-down"
+                    }`}
+                  >
+                    {sq.label}: {fmt(sq.price)}
+                  </span>
+                ))}
+              </div>
+            </div>
           )}
 
           {/* Patterns & Candle Confirmations */}

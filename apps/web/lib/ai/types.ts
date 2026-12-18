@@ -1,6 +1,15 @@
 export type AISchool =
   | "elliott"
   | "harmonic"
+  | "wyckoff"
+  | "patterns"
+  | "price_action"
+  | "liquidity"
+  | "divergence"
+  | "volume_profile"
+  | "mtf"
+  | "regime"
+  | "gann_cycles"
   | "smc"
   | "ict"
   | "fibonacci"
@@ -8,7 +17,19 @@ export type AISchool =
   | "confluence"
   | "general";
 
-export type AIZoneType = "OB" | "FVG" | "OTE" | "SR" | "SUPPLY" | "DEMAND" | "LIQ";
+export type AIZoneType =
+  | "OB"
+  | "FVG"
+  | "IFVG"
+  | "OTE"
+  | "SR"
+  | "SR_FLIP"
+  | "SUPPLY"
+  | "DEMAND"
+  | "QML"
+  | "BREAKER"
+  | "MITIGATION"
+  | "LIQ";
 
 export interface AIZone {
   id?: string;
@@ -22,6 +43,7 @@ export interface AIZone {
   status?: "fresh" | "mitigated";
   confidence?: number;
   rationale?: string;
+  patternTag?: string;
   visible?: boolean;
 }
 
@@ -168,6 +190,12 @@ export interface AILayerVisibility {
   structure: boolean;
   setup: boolean;
   invalidation: boolean;
+  wyckoff?: boolean;
+  patterns?: boolean;
+  liquidity?: boolean;
+  divergences?: boolean;
+  volumeProfile?: boolean;
+  cycles?: boolean;
 }
 
 export function getDefaultLayersForSchool(school: AISchool): AILayerVisibility {
@@ -176,6 +204,51 @@ export function getDefaultLayersForSchool(school: AISchool): AILayerVisibility {
       return { waves: true, harmonics: false, zones: false, fib: false, structure: false, setup: false, invalidation: true };
     case "harmonic":
       return { waves: false, harmonics: true, zones: false, fib: false, structure: false, setup: false, invalidation: true };
+    case "wyckoff":
+      return {
+        waves: false, harmonics: false, zones: true, fib: false, structure: false, setup: false, invalidation: true,
+        wyckoff: true, patterns: false, liquidity: false, divergences: false, volumeProfile: false, cycles: false,
+      };
+    case "patterns":
+      return {
+        waves: false, harmonics: false, zones: false, fib: false, structure: false, setup: false, invalidation: true,
+        wyckoff: false, patterns: true, liquidity: false, divergences: false, volumeProfile: false, cycles: false,
+      };
+    case "price_action":
+      return {
+        waves: false, harmonics: false, zones: true, fib: false, structure: true, setup: false, invalidation: true,
+        wyckoff: false, patterns: false, liquidity: false, divergences: false, volumeProfile: false, cycles: false,
+      };
+    case "liquidity":
+      return {
+        waves: false, harmonics: false, zones: true, fib: false, structure: true, setup: false, invalidation: true,
+        wyckoff: false, patterns: false, liquidity: true, divergences: false, volumeProfile: false, cycles: false,
+      };
+    case "divergence":
+      return {
+        waves: false, harmonics: false, zones: false, fib: false, structure: false, setup: false, invalidation: true,
+        wyckoff: false, patterns: false, liquidity: false, divergences: true, volumeProfile: false, cycles: false,
+      };
+    case "volume_profile":
+      return {
+        waves: false, harmonics: false, zones: false, fib: false, structure: false, setup: false, invalidation: true,
+        wyckoff: false, patterns: false, liquidity: false, divergences: false, volumeProfile: true, cycles: false,
+      };
+    case "mtf":
+      return {
+        waves: false, harmonics: false, zones: true, fib: false, structure: true, setup: false, invalidation: true,
+        wyckoff: false, patterns: false, liquidity: false, divergences: false, volumeProfile: false, cycles: false,
+      };
+    case "regime":
+      return {
+        waves: false, harmonics: false, zones: false, fib: false, structure: true, setup: false, invalidation: true,
+        wyckoff: false, patterns: false, liquidity: false, divergences: false, volumeProfile: false, cycles: false,
+      };
+    case "gann_cycles":
+      return {
+        waves: false, harmonics: false, zones: false, fib: false, structure: false, setup: false, invalidation: true,
+        wyckoff: false, patterns: false, liquidity: false, divergences: false, volumeProfile: false, cycles: true,
+      };
     case "ict":
       return { waves: false, harmonics: false, zones: true, fib: false, structure: true, setup: false, invalidation: true };
     case "smc":
@@ -187,7 +260,21 @@ export function getDefaultLayersForSchool(school: AISchool): AILayerVisibility {
     case "confluence":
     case "general":
     default:
-      return { waves: true, harmonics: true, zones: true, fib: false, structure: true, setup: false, invalidation: true };
+      return {
+        waves: true,
+        harmonics: true,
+        zones: true,
+        fib: false,
+        structure: true,
+        setup: false,
+        invalidation: true,
+        wyckoff: false,
+        patterns: true,
+        liquidity: true,
+        divergences: true,
+        volumeProfile: false,
+        cycles: false,
+      };
   }
 }
 
@@ -201,21 +288,50 @@ export interface AIScenarioCase {
   invalidationPrice: number;
 }
 
+export type ClassicalPatternName =
+  | "Double Top"
+  | "Double Bottom"
+  | "Triple Top"
+  | "Triple Bottom"
+  | "Head & Shoulders"
+  | "Inverse Head & Shoulders"
+  | "Rising Wedge"
+  | "Falling Wedge"
+  | "Broadening Wedge"
+  | "Symmetrical Triangle"
+  | "Ascending Triangle"
+  | "Descending Triangle"
+  | "Bull Flag"
+  | "Bear Flag"
+  | "Bullish Pennant"
+  | "Bearish Pennant"
+  | "Cup & Handle"
+  | "Rounding Top"
+  | "Rounding Bottom";
+
+export interface AIChartPatternPoint {
+  label?: string;
+  price: number;
+  timestamp: number;
+  barIndex?: number;
+}
+
 export interface AIChartPattern {
   id: string;
-  name:
-    | "Double Top"
-    | "Double Bottom"
-    | "Rising Wedge"
-    | "Falling Wedge"
-    | "Symmetrical Triangle"
-    | "Ascending Triangle"
-    | "Descending Triangle";
+  name: ClassicalPatternName;
   nameAr: string;
   bias: "bullish" | "bearish" | "neutral";
   confidence: number;
   targetPrice: number | null;
   necklinePrice: number | null;
+  status?: "completed" | "forming";
+  points?: AIChartPatternPoint[];
+  upperTrendline?: [AIChartPatternPoint, AIChartPatternPoint] | null;
+  lowerTrendline?: [AIChartPatternPoint, AIChartPatternPoint] | null;
+  necklineLine?: [AIChartPatternPoint, AIChartPatternPoint] | null;
+  targetTime?: number | null;
+  summaryEn?: string;
+  summaryAr?: string;
 }
 
 export interface AICandleConfirmation {
@@ -231,8 +347,221 @@ export interface MtfTimeframeSignal {
   timeframe: string;
   bias: "bullish" | "bearish" | "neutral";
   emaAligned: boolean;
+  emaStack?: "bullish" | "bearish" | "mixed";
   rsi14: number;
   lastBos: "bullish" | "bearish" | "none";
+  lastStructureKind?: "BOS" | "CHoCH" | "none";
+  nearestLevelPrice?: number;
+  keyLevelProximityPct?: number;
+}
+
+export type WyckoffEventCode =
+  | "SC"
+  | "BC"
+  | "AR"
+  | "ST"
+  | "Spring"
+  | "UTAD"
+  | "SOS"
+  | "SOW"
+  | "LPS"
+  | "LPSY";
+
+export interface AIWyckoffEvent {
+  id: string;
+  code: WyckoffEventCode;
+  labelEn: string;
+  labelAr: string;
+  price: number;
+  timestamp: number;
+  barIndex: number;
+  kind: "bullish" | "bearish" | "neutral";
+}
+
+export interface AIWyckoffAnalysis {
+  schematic: "accumulation" | "distribution" | "reaccumulation" | "redistribution";
+  phase: "A" | "B" | "C" | "D" | "E";
+  direction: "bullish" | "bearish";
+  rangeLow: number;
+  rangeHigh: number;
+  creekOrIce: number;
+  timeStart: number;
+  timeEnd: number;
+  effortVsResultScore: number;
+  effortVsResultLabelEn: string;
+  effortVsResultLabelAr: string;
+  events: AIWyckoffEvent[];
+  confidence: number;
+  summaryEn: string;
+  summaryAr: string;
+}
+
+export interface AIPriceActionQuasimodo {
+  direction: "bullish" | "bearish";
+  qmlPrice: number;
+  qmlTime: number;
+  mplPrice: number;
+  overUnderTime: number;
+  confidence: number;
+  summaryEn: string;
+  summaryAr: string;
+}
+
+export interface AIPriceActionBreakout {
+  id: string;
+  kind: "Inside Bar" | "Fakey Bullish" | "Fakey Bearish";
+  direction: "bullish" | "bearish";
+  price: number;
+  motherHigh: number;
+  motherLow: number;
+  timestamp: number;
+}
+
+export interface AIPriceActionCluster {
+  id: string;
+  labelEn: string;
+  labelAr: string;
+  direction: "bullish" | "bearish";
+  price: number;
+  timestamp: number;
+  count: number;
+}
+
+export interface AIPriceActionAnalysis {
+  zones: AIZone[];
+  quasimodo: AIPriceActionQuasimodo | null;
+  breakouts: AIPriceActionBreakout[];
+  clusters: AIPriceActionCluster[];
+  direction: "bullish" | "bearish" | "neutral";
+  confidence: number;
+  summaryEn: string;
+  summaryAr: string;
+}
+
+export interface AILiquidityEqualLevel {
+  id: string;
+  kind: "EQH" | "EQL";
+  price: number;
+  timeStart: number;
+  timeEnd: number;
+  touchCount: number;
+  swept: boolean;
+}
+
+export interface AILiquiditySweep {
+  id: string;
+  kind: "BSL Sweep" | "SSL Sweep";
+  direction: "bullish" | "bearish";
+  levelPrice: number;
+  wickExtreme: number;
+  closePrice: number;
+  timestamp: number;
+}
+
+export interface AILiquidityAnalysis {
+  equalLevels: AILiquidityEqualLevel[];
+  sweeps: AILiquiditySweep[];
+  equilibrium: {
+    high: number;
+    low: number;
+    eq50: number;
+    zone: "premium" | "discount" | "equilibrium";
+    timeStart: number;
+    timeEnd: number;
+  };
+  zones: AIZone[];
+  direction: "bullish" | "bearish" | "neutral";
+  confidence: number;
+  summaryEn: string;
+  summaryAr: string;
+}
+
+export interface AIDivergenceSignal {
+  id: string;
+  indicator: "RSI" | "MACD" | "OBV" | "Stoch";
+  kind: "regular" | "hidden";
+  direction: "bullish" | "bearish";
+  confidence: number;
+  p1: { price: number; oscValue: number; timestamp: number; barIndex: number };
+  p2: { price: number; oscValue: number; timestamp: number; barIndex: number };
+  summaryEn: string;
+  summaryAr: string;
+}
+
+export interface AIVolumeProfileBin {
+  priceLow: number;
+  priceHigh: number;
+  priceMid: number;
+  volume: number;
+  isValueArea: boolean;
+  isPoc: boolean;
+}
+
+export interface AIVolumeProfileAnalysis {
+  poc: number;
+  npocs: number[];
+  vah: number;
+  val: number;
+  hvns: number[];
+  lvns: number[];
+  vwap: number;
+  vwapUpper1: number;
+  vwapLower1: number;
+  vwapUpper2: number;
+  vwapLower2: number;
+  bins: AIVolumeProfileBin[];
+  timeStart: number;
+  timeEnd: number;
+  pricePosition: "above_vah" | "inside_va" | "below_val";
+  direction: "bullish" | "bearish" | "neutral";
+  confidence: number;
+  summaryEn: string;
+  summaryAr: string;
+}
+
+export interface AIRegimeAnalysis {
+  regime: "trending_up" | "trending_down" | "ranging" | "volatility_squeeze";
+  labelEn: string;
+  labelAr: string;
+  adx14: number;
+  plusDi: number;
+  minusDi: number;
+  atrPercentile: number;
+  bbWidthPct: number;
+  squeezeOn: boolean;
+  recommendedSchool: AISchool;
+  recommendedReasonEn: string;
+  recommendedReasonAr: string;
+  confidence: number;
+}
+
+export interface AIGannFibTimeZone {
+  ratio: number;
+  label: string;
+  barIndex: number;
+  timestamp: number;
+  isProjected: boolean;
+}
+
+export interface AIGannSquareLevel {
+  angle: number;
+  label: string;
+  price: number;
+  kind: "support" | "resistance";
+}
+
+export interface AIGannCyclesAnalysis {
+  dominantCycleBars: number;
+  cycleStrength: number;
+  nextCycleTurnTime: number;
+  fibTimeZones: AIGannFibTimeZone[];
+  squareOf9Levels: AIGannSquareLevel[];
+  anchorTime: number;
+  anchorPrice: number;
+  direction: "bullish" | "bearish" | "neutral";
+  confidence: number;
+  summaryEn: string;
+  summaryAr: string;
 }
 
 export interface AIAnalysisPayload {
@@ -250,6 +579,14 @@ export interface AIAnalysisPayload {
   primaryHarmonic?: AIHarmonicPattern | null;
   alternateHarmonic?: AIHarmonicPattern | null;
   harmonicPatterns?: AIHarmonicPattern[];
+  wyckoff?: AIWyckoffAnalysis | null;
+  priceAction?: AIPriceActionAnalysis | null;
+  liquidity?: AILiquidityAnalysis | null;
+  divergences?: AIDivergenceSignal[];
+  volumeProfile?: AIVolumeProfileAnalysis | null;
+  regime?: AIRegimeAnalysis | null;
+  gannCycles?: AIGannCyclesAnalysis | null;
+  mtfSignals?: MtfTimeframeSignal[];
   structureBreaks: AIStructureBreak[];
   fibLevels: AIFibLevel[];
   tradeSetup: AITradeSetup | null;

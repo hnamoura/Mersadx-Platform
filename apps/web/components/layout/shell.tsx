@@ -1393,7 +1393,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ref={aiMenuRef}
                   dir={dir}
                   style={{ top: aiMenuPos.top, left: aiMenuPos.left }}
-                  className="fixed z-[90] w-60 rounded-xl border border-border liquid-panel p-2 space-y-1.5 text-xs shadow-2xl"
+                  className="fixed z-[90] w-72 rounded-xl border border-border liquid-panel p-2 space-y-1.5 text-xs shadow-2xl"
                 >
                   <div className="font-semibold text-text px-1.5 pb-1 border-b border-border/60">
                     {tx("الذكاء الاصطناعي والتحليل", "AI & Analysis")}
@@ -1412,12 +1412,32 @@ export const TopBar: React.FC<TopBarProps> = ({
                   <div className="px-1.5 py-1 space-y-1">
                     <div className="text-[11px] text-muted">{tx("المدرسة التحليلية", "Analysis School")}</div>
                     <div className="grid grid-cols-3 gap-1">
-                      {(["confluence", "elliott", "harmonic", "smc", "ict", "fibonacci", "sr"] as AISchool[]).map((sc) => (
+                      {(
+                        [
+                          "confluence",
+                          "elliott",
+                          "harmonic",
+                          "wyckoff",
+                          "patterns",
+                          "price_action",
+                          "liquidity",
+                          "divergence",
+                          "volume_profile",
+                          "mtf",
+                          "regime",
+                          "gann_cycles",
+                          "smc",
+                          "ict",
+                          "fibonacci",
+                          "sr",
+                        ] as AISchool[]
+                      ).map((sc) => (
                         <button
                           key={sc}
                           type="button"
                           onClick={() => setAISchool(sc)}
-                          className={`px-1.5 py-0.5 rounded border text-[11px] font-mono uppercase ${
+                          title={sc}
+                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono uppercase truncate ${
                             aiSchool === sc
                               ? "border-accent bg-accent text-white"
                               : "border-border bg-surface-2 text-muted hover:text-text"
@@ -3334,6 +3354,14 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                       primaryHarmonic: rawMeta.primaryHarmonic ?? null,
                       alternateHarmonic: rawMeta.alternateHarmonic ?? null,
                       harmonicPatterns: Array.isArray(rawMeta.harmonicPatterns) ? rawMeta.harmonicPatterns : undefined,
+                      wyckoff: rawMeta.wyckoff ?? null,
+                      priceAction: rawMeta.priceAction ?? null,
+                      liquidity: rawMeta.liquidity ?? null,
+                      divergences: Array.isArray(rawMeta.divergences) ? rawMeta.divergences : undefined,
+                      volumeProfile: rawMeta.volumeProfile ?? null,
+                      regime: rawMeta.regime ?? null,
+                      gannCycles: rawMeta.gannCycles ?? null,
+                      mtfSignals: Array.isArray(rawMeta.mtfSignals) ? rawMeta.mtfSignals : undefined,
                       structureBreaks: Array.isArray(rawMeta.structureBreaks) ? rawMeta.structureBreaks : [],
                       fibLevels: Array.isArray(rawMeta.fibLevels) ? rawMeta.fibLevels : [],
                       tradeSetup: rawMeta.tradeSetup ?? null,

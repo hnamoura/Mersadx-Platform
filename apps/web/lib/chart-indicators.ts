@@ -7096,6 +7096,646 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       ];
     },
   });
+
+  // ── Phase 3B AI Overlays ─────────────────────────────────────────────────
+  const tsToX = (chart: any, xAxis: any, ts: number): number => {
+    const dataList = chart.getDataList?.() ?? [];
+    const n = dataList.length;
+    if (!n) return 0;
+    const lastTs = dataList[n - 1].timestamp;
+    const xLast = xAxis.convertToPixel(n - 1);
+    if (ts <= lastTs) {
+      let idx = 0;
+      for (let i = 0; i < n; i++) {
+        if (dataList[i].timestamp >= ts) {
+          idx = i;
+          break;
+        }
+      }
+      return xAxis.convertToPixel(idx);
+    }
+    const xPrev = xAxis.convertToPixel(Math.max(0, n - 2));
+    const barPx = Math.max(4, Math.abs(xLast - xPrev));
+    const stepMs = n > 1 ? Math.max(60_000, lastTs - dataList[Math.max(0, n - 2)].timestamp) : 3_600_000;
+    return xLast + ((ts - lastTs) / stepMs) * barPx;
+  };
+
+  kc.registerOverlay({
+    name: "aiWyckoff",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, overlay, xAxis, yAxis }) => {
+      if (!chart || !xAxis || !yAxis) return [];
+      const ext = (overlay.extendData || {}) as {
+        schematic?: string;
+        phase?: string;
+        direction?: "bullish" | "bearish";
+        rangeLow?: number;
+        rangeHigh?: number;
+        creekOrIce?: number;
+        timeStart?: number;
+        timeEnd?: number;
+        effortVsResultScore?: number;
+        events?: Array<{ code: string; price: number; timestamp: number; kind: "bullish" | "bearish" | "neutral" }>;
+        theme?: "dark" | "light";
+      };
+      if (ext.rangeLow == null || ext.rangeHigh == null || !ext.timeStart || !ext.timeEnd) return [];
+      const isLight = ext.theme === "light";
+      const bull = ext.direction !== "bearish";
+      const color = bull ? (isLight ? "#059669" : "#10b981") : (isLight ? "#e11d48" : "#f43f5e");
+      const x1 = tsToX(chart, xAxis, ext.timeStart);
+      const x2 = Math.max(x1 + 40, tsToX(chart, xAxis, ext.timeEnd));
+      const yTop = yAxis.convertToPixel(ext.rangeHigh);
+      const yBot = yAxis.convertToPixel(ext.rangeLow);
+      const figures: any[] = [
+        {
+          type: "rect",
+          ignoreEvent: true,
+          attrs: { x: x1, y: Math.min(yTop, yBot), width: x2 - x1, height: Math.max(12, Math.abs(yBot - yTop)) },
+          styles: { style: "stroke_fill", color: `${color}12`, borderColor: `${color}aa`, borderSize: 1.4, borderStyle: "dashed", borderDashedValue: [5, 4] },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: x1 + 8,
+            y: Math.min(yTop, yBot) + 12,
+            text: `WYCKOFF ${(ext.schematic || "range").toUpperCase()} · PHASE ${ext.phase || "B"} · E/R ${ext.effortVsResultScore ?? 0}%`,
+            align: "left",
+            baseline: "middle",
+          },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            backgroundColor: color,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        },
+      ];
+
+      if (ext.creekOrIce != null) {
+        const yCreek = yAxis.convertToPixel(ext.creekOrIce);
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x: x1, y: yCreek }, { x: x2, y: yCreek }] },
+          styles: { color: "#f59e0b", size: 1.2, style: "dashed", dashedValue: [4, 3] },
+        });
+      }
+
+      for (const ev of ext.events ?? []) {
+        const ex = tsToX(chart, xAxis, ev.timestamp);
+        const ey = yAxis.convertToPixel(ev.price);
+        const evColor = ev.kind === "bullish" ? "#22c55e" : ev.kind === "bearish" ? "#ef4444" : "#f59e0b";
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: ex, y: ev.kind === "bearish" ? ey - 14 : ey + 14, text: ev.code, align: "center", baseline: "middle" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            backgroundColor: evColor,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 3,
+          },
+        });
+      }
+      return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiChartPattern",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, overlay, xAxis, yAxis }) => {
+      if (!chart || !xAxis || !yAxis) return [];
+      const ext = (overlay.extendData || {}) as {
+        name?: string;
+        bias?: "bullish" | "bearish" | "neutral";
+        confidence?: number;
+        targetPrice?: number | null;
+        targetTime?: number | null;
+        necklinePrice?: number | null;
+        points?: Array<{ label?: string; price: number; timestamp: number }>;
+        upperTrendline?: [{ timestamp: number; price: number }, { timestamp: number; price: number }] | null;
+        lowerTrendline?: [{ timestamp: number; price: number }, { timestamp: number; price: number }] | null;
+        necklineLine?: [{ timestamp: number; price: number }, { timestamp: number; price: number }] | null;
+        symbol?: string;
+        theme?: "dark" | "light";
+      };
+      const isLight = ext.theme === "light";
+      const color =
+        ext.bias === "bullish"
+          ? (isLight ? "#059669" : "#22c55e")
+          : ext.bias === "bearish"
+            ? (isLight ? "#e11d48" : "#ef4444")
+            : "#38bdf8";
+
+      const toPx = (pt: { timestamp: number; price: number }) => ({
+        x: tsToX(chart, xAxis, pt.timestamp),
+        y: yAxis.convertToPixel(pt.price),
+      });
+
+      const figures: any[] = [];
+      const pts = ext.points ?? [];
+      if (pts.length >= 2) {
+        const coords = pts.map(toPx);
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: coords },
+          styles: { color, size: 2, style: "solid" },
+        });
+        pts.forEach((p, idx) => {
+          if (!p.label) return;
+          const c = coords[idx];
+          figures.push({
+            type: "text",
+            ignoreEvent: true,
+            attrs: { x: c.x, y: c.y - 10, text: p.label, align: "center", baseline: "middle" },
+            styles: {
+              style: "fill",
+              color: "#ffffff",
+              size: 10,
+              weight: "bold",
+              family: '"IBM Plex Mono", ui-monospace, monospace',
+              backgroundColor: color,
+              paddingLeft: 4,
+              paddingRight: 4,
+              paddingTop: 1,
+              paddingBottom: 1,
+              borderRadius: 3,
+            },
+          });
+        });
+      }
+
+      if (ext.upperTrendline) {
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: ext.upperTrendline.map(toPx) },
+          styles: { color, size: 1.6, style: "solid" },
+        });
+      }
+      if (ext.lowerTrendline) {
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: ext.lowerTrendline.map(toPx) },
+          styles: { color, size: 1.6, style: "solid" },
+        });
+      }
+      if (ext.necklineLine) {
+        const nl = ext.necklineLine.map(toPx);
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: nl },
+          styles: { color: "#f59e0b", size: 1.5, style: "dashed", dashedValue: [5, 4] },
+        });
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: (nl[0].x + nl[1].x) / 2,
+            y: (nl[0].y + nl[1].y) / 2 - 12,
+            text: `${ext.name || "Pattern"} · ${ext.confidence ?? 70}%`,
+            align: "center",
+            baseline: "middle",
+          },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            backgroundColor: color,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
+          },
+        });
+      }
+
+      if (ext.targetPrice && ext.targetPrice > 0) {
+        const dataList = chart.getDataList?.() ?? [];
+        const lastTs = dataList[dataList.length - 1]?.timestamp ?? Date.now();
+        const xStart = tsToX(chart, xAxis, lastTs);
+        const xEnd = ext.targetTime ? tsToX(chart, xAxis, ext.targetTime) : xStart + 60;
+        const yT = yAxis.convertToPixel(ext.targetPrice);
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x: xStart, y: yT }, { x: xEnd, y: yT }] },
+          styles: { color: "#a855f7", size: 1.5, style: "dashed", dashedValue: [4, 4] },
+        });
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: {
+            x: xEnd,
+            y: yT - 10,
+            text: `TARGET ${formatAIPricePlain(ext.targetPrice, ext.symbol)}`,
+            align: "right",
+            baseline: "middle",
+          },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            backgroundColor: "rgba(168, 85, 247, 0.92)",
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 3,
+          },
+        });
+      }
+      return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiLiquidity",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, overlay, xAxis, yAxis }) => {
+      if (!chart || !xAxis || !yAxis) return [];
+      const ext = (overlay.extendData || {}) as {
+        equalLevels?: Array<{ kind: "EQH" | "EQL"; price: number; timeStart: number; timeEnd: number; swept: boolean }>;
+        sweeps?: Array<{ kind: string; direction: "bullish" | "bearish"; wickExtreme: number; timestamp: number }>;
+        equilibrium?: { eq50: number; zone: string; timeStart: number; timeEnd: number };
+        symbol?: string;
+        theme?: "dark" | "light";
+      };
+      const figures: any[] = [];
+
+      if (ext.equilibrium) {
+        const x1 = tsToX(chart, xAxis, ext.equilibrium.timeStart);
+        const x2 = Math.max(x1 + 50, tsToX(chart, xAxis, ext.equilibrium.timeEnd));
+        const yEq = yAxis.convertToPixel(ext.equilibrium.eq50);
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x: x1, y: yEq }, { x: x2, y: yEq }] },
+          styles: { color: "#a855f7", size: 1.4, style: "dashed", dashedValue: [6, 4] },
+        });
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: x2 - 6, y: yEq - 10, text: `50% EQ · ${formatAIPricePlain(ext.equilibrium.eq50, ext.symbol)}`, align: "right", baseline: "middle" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            backgroundColor: "rgba(168, 85, 247, 0.9)",
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 1,
+            paddingBottom: 1,
+            borderRadius: 3,
+          },
+        });
+      }
+
+      for (const eq of ext.equalLevels ?? []) {
+        const x1 = tsToX(chart, xAxis, eq.timeStart);
+        const x2 = Math.max(x1 + 30, tsToX(chart, xAxis, eq.timeEnd));
+        const y = yAxis.convertToPixel(eq.price);
+        const color = eq.kind === "EQH" ? "#f59e0b" : "#06b6d4";
+        figures.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x: x1, y }, { x: x2, y }] },
+          styles: { color, size: 1.3, style: eq.swept ? "dashed" : "solid", dashedValue: [4, 3] },
+        });
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: x2 - 4, y: eq.kind === "EQH" ? y - 9 : y + 9, text: `${eq.kind}${eq.swept ? " (Swept)" : ""}`, align: "right", baseline: "middle" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            backgroundColor: color,
+            paddingLeft: 4,
+            paddingRight: 4,
+            paddingTop: 1,
+            paddingBottom: 1,
+            borderRadius: 3,
+          },
+        });
+      }
+
+      for (const sw of ext.sweeps ?? []) {
+        const x = tsToX(chart, xAxis, sw.timestamp);
+        const y = yAxis.convertToPixel(sw.wickExtreme);
+        const color = sw.direction === "bullish" ? "#22c55e" : "#ef4444";
+        figures.push({
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x, y: sw.direction === "bullish" ? y + 12 : y - 12, text: `⚡ ${sw.kind}`, align: "center", baseline: "middle" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            backgroundColor: color,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 1,
+            paddingBottom: 1,
+            borderRadius: 3,
+          },
+        });
+      }
+      return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiDivergence",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, overlay, xAxis, yAxis }) => {
+      if (!chart || !xAxis || !yAxis) return [];
+      const ext = (overlay.extendData || {}) as {
+        indicator?: string;
+        kind?: "regular" | "hidden";
+        direction?: "bullish" | "bearish";
+        p1?: { price: number; oscValue: number; timestamp: number };
+        p2?: { price: number; oscValue: number; timestamp: number };
+      };
+      if (!ext.p1 || !ext.p2) return [];
+      const c1 = { x: tsToX(chart, xAxis, ext.p1.timestamp), y: yAxis.convertToPixel(ext.p1.price) };
+      const c2 = { x: tsToX(chart, xAxis, ext.p2.timestamp), y: yAxis.convertToPixel(ext.p2.price) };
+      const bull = ext.direction !== "bearish";
+      const color = bull ? "#10b981" : "#f43f5e";
+      const tag = `${ext.kind === "hidden" ? "HID" : "REG"} ${bull ? "BULL" : "BEAR"} ${ext.indicator || "RSI"}`;
+      return [
+        {
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [c1, c2] },
+          styles: { color, size: 2, style: ext.kind === "hidden" ? "dashed" : "solid", dashedValue: [5, 4] },
+        },
+        {
+          type: "text",
+          ignoreEvent: true,
+          attrs: { x: c2.x, y: bull ? c2.y + 14 : c2.y - 14, text: tag, align: "center", baseline: "middle" },
+          styles: {
+            style: "fill",
+            color: "#ffffff",
+            size: 10,
+            weight: "bold",
+            family: '"IBM Plex Mono", ui-monospace, monospace',
+            backgroundColor: color,
+            paddingLeft: 5,
+            paddingRight: 5,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 3,
+          },
+        },
+      ];
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiVolumeProfile",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, bounding, overlay, xAxis, yAxis }) => {
+      if (!chart || !xAxis || !yAxis) return [];
+      const ext = (overlay.extendData || {}) as {
+        poc?: number;
+        npocs?: number[];
+        vah?: number;
+        val?: number;
+        vwap?: number;
+        vwapUpper1?: number;
+        vwapLower1?: number;
+        bins?: Array<{ priceLow: number; priceHigh: number; volume: number; isValueArea: boolean; isPoc: boolean }>;
+        timeStart?: number;
+        timeEnd?: number;
+        symbol?: string;
+        theme?: "dark" | "light";
+      };
+      const bins = ext.bins ?? [];
+      if (!bins.length || ext.poc == null || ext.vah == null || ext.val == null) return [];
+      const x1 = ext.timeStart ? tsToX(chart, xAxis, ext.timeStart) : 0;
+      const x2 = Math.max(bounding.width - 12, ext.timeEnd ? tsToX(chart, xAxis, ext.timeEnd) : bounding.width - 12);
+      const maxBarW = Math.min(110, Math.max(48, (x2 - x1) * 0.25));
+      const maxVol = Math.max(1e-9, ...bins.map((b) => b.volume));
+      const figures: any[] = [];
+
+      // Right-anchored VP histogram
+      for (const bin of bins) {
+        const yHi = yAxis.convertToPixel(bin.priceHigh);
+        const yLo = yAxis.convertToPixel(bin.priceLow);
+        const h = Math.max(2, Math.abs(yLo - yHi) - 1);
+        const w = (bin.volume / maxVol) * maxBarW;
+        figures.push({
+          type: "rect",
+          ignoreEvent: true,
+          attrs: { x: x2 - w, y: Math.min(yHi, yLo), width: w, height: h },
+          styles: {
+            style: "fill",
+            color: bin.isPoc
+              ? "rgba(245, 158, 11, 0.72)"
+              : bin.isValueArea
+                ? "rgba(56, 189, 248, 0.32)"
+                : "rgba(148, 163, 184, 0.16)",
+          },
+        });
+      }
+
+      const addLine = (price: number, label: string, color: string, dashed = false) => {
+        const y = yAxis.convertToPixel(price);
+        figures.push(
+          {
+            type: "line",
+            ignoreEvent: true,
+            attrs: { coordinates: [{ x: x1, y }, { x: x2, y }] },
+            styles: { color, size: dashed ? 1.2 : 1.7, style: dashed ? "dashed" : "solid", dashedValue: [5, 4] },
+          },
+          {
+            type: "text",
+            ignoreEvent: true,
+            attrs: { x: x2 - 6, y: y - 9, text: `${label} ${formatAIPricePlain(price, ext.symbol)}`, align: "right", baseline: "middle" },
+            styles: {
+              style: "fill",
+              color: "#ffffff",
+              size: 10,
+              weight: "bold",
+              family: '"IBM Plex Mono", ui-monospace, monospace',
+              backgroundColor: color,
+              paddingLeft: 5,
+              paddingRight: 5,
+              paddingTop: 1,
+              paddingBottom: 1,
+              borderRadius: 3,
+            },
+          }
+        );
+      };
+
+      addLine(ext.poc, "POC", "#f59e0b", false);
+      addLine(ext.vah, "VAH", "#38bdf8", true);
+      addLine(ext.val, "VAL", "#38bdf8", true);
+      if (ext.vwap) addLine(ext.vwap, "VWAP", "#a855f7", false);
+      for (const np of (ext.npocs ?? []).slice(0, 2)) {
+        addLine(np, "nPOC", "#ec4899", true);
+      }
+      return figures;
+    },
+  });
+
+  kc.registerOverlay({
+    name: "aiGannCycles",
+    totalStep: 3,
+    needDefaultPointFigure: false,
+    needDefaultXAxisFigure: false,
+    needDefaultYAxisFigure: false,
+    createPointFigures: ({ chart, bounding, overlay, xAxis, yAxis }) => {
+      if (!chart || !xAxis || !yAxis) return [];
+      const ext = (overlay.extendData || {}) as {
+        dominantCycleBars?: number;
+        nextCycleTurnTime?: number;
+        fibTimeZones?: Array<{ label: string; timestamp: number; isProjected: boolean }>;
+        squareOf9Levels?: Array<{ label: string; price: number; kind: "support" | "resistance" }>;
+        symbol?: string;
+      };
+      const figures: any[] = [];
+
+      for (const fz of ext.fibTimeZones ?? []) {
+        const x = tsToX(chart, xAxis, fz.timestamp);
+        figures.push(
+          {
+            type: "line",
+            ignoreEvent: true,
+            attrs: { coordinates: [{ x, y: 18 }, { x, y: bounding.height - 16 }] },
+            styles: { color: fz.isProjected ? "rgba(168, 85, 247, 0.72)" : "rgba(56, 189, 248, 0.45)", size: 1.1, style: "dashed", dashedValue: [4, 4] },
+          },
+          {
+            type: "text",
+            ignoreEvent: true,
+            attrs: { x, y: 14, text: fz.label, align: "center", baseline: "middle" },
+            styles: {
+              style: "fill",
+              color: "#ffffff",
+              size: 10,
+              weight: "bold",
+              family: '"IBM Plex Mono", ui-monospace, monospace',
+              backgroundColor: fz.isProjected ? "rgba(168, 85, 247, 0.9)" : "rgba(14, 116, 144, 0.85)",
+              paddingLeft: 4,
+              paddingRight: 4,
+              paddingTop: 1,
+              paddingBottom: 1,
+              borderRadius: 3,
+            },
+          }
+        );
+      }
+
+      if (ext.nextCycleTurnTime) {
+        const xc = tsToX(chart, xAxis, ext.nextCycleTurnTime);
+        figures.push(
+          {
+            type: "line",
+            ignoreEvent: true,
+            attrs: { coordinates: [{ x: xc, y: 24 }, { x: xc, y: bounding.height - 16 }] },
+            styles: { color: "#f59e0b", size: 1.6, style: "dashed", dashedValue: [5, 3] },
+          },
+          {
+            type: "text",
+            ignoreEvent: true,
+            attrs: { x: xc, y: 32, text: `CYCLE TURN (${ext.dominantCycleBars ?? 14}b)`, align: "center", baseline: "middle" },
+            styles: {
+              style: "fill",
+              color: "#ffffff",
+              size: 10,
+              weight: "bold",
+              family: '"IBM Plex Mono", ui-monospace, monospace',
+              backgroundColor: "#d97706",
+              paddingLeft: 5,
+              paddingRight: 5,
+              paddingTop: 2,
+              paddingBottom: 2,
+              borderRadius: 3,
+            },
+          }
+        );
+      }
+
+      for (const sq of (ext.squareOf9Levels ?? []).slice(0, 4)) {
+        const y = yAxis.convertToPixel(sq.price);
+        const color = sq.kind === "support" ? "#10b981" : "#ef4444";
+        figures.push(
+          {
+            type: "line",
+            ignoreEvent: true,
+            attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] },
+            styles: { color: `${color}88`, size: 1, style: "dashed", dashedValue: [3, 4] },
+          },
+          {
+            type: "text",
+            ignoreEvent: true,
+            attrs: { x: 8, y: y - 9, text: `${sq.label} · ${formatAIPricePlain(sq.price, ext.symbol)}`, align: "left", baseline: "middle" },
+            styles: {
+              style: "fill",
+              color: "#ffffff",
+              size: 10,
+              weight: "bold",
+              family: '"IBM Plex Mono", ui-monospace, monospace',
+              backgroundColor: color,
+              paddingLeft: 4,
+              paddingRight: 4,
+              paddingTop: 1,
+              paddingBottom: 1,
+              borderRadius: 3,
+            },
+          }
+        );
+      }
+      return figures;
+    },
+  });
 }
 
 export function resolveIndicatorRegistration(defId: string): {

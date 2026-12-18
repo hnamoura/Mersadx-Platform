@@ -3110,7 +3110,21 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    for (const grp of ["ai-zones", "ai-waves", "ai-harmonics", "ai-invalidation", "ai-structure", "ai-fib", "ai-setup"]) {
+    for (const grp of [
+      "ai-zones",
+      "ai-waves",
+      "ai-harmonics",
+      "ai-invalidation",
+      "ai-structure",
+      "ai-fib",
+      "ai-setup",
+      "ai-wyckoff",
+      "ai-patterns",
+      "ai-liquidity",
+      "ai-divergence",
+      "ai-volume-profile",
+      "ai-gann-cycles",
+    ]) {
       chart.removeOverlay({ groupId: grp });
     }
     if (!isMatchingPrimary) return;
@@ -3438,6 +3452,100 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           setSelectedAIOverlayId(selectedAIOverlayId === setup.id ? null : setup.id);
           return true;
         },
+      });
+    }
+
+    if (aiLayerVisibility.wyckoff && aiAnalysis?.wyckoff) {
+      const wy = aiAnalysis.wyckoff;
+      chart.createOverlay({
+        id: `ai-wyckoff-${wy.timeStart}`,
+        name: "aiWyckoff",
+        groupId: "ai-wyckoff",
+        lock: true,
+        points: [
+          { timestamp: wy.timeStart || fallbackStartTs, value: wy.rangeHigh },
+          { timestamp: wy.timeEnd || fallbackEndTs, value: wy.rangeLow },
+        ],
+        extendData: { ...wy, symbol, theme },
+      });
+    }
+
+    if (aiLayerVisibility.patterns && aiAnalysis?.chartPatterns?.length) {
+      aiAnalysis.chartPatterns.slice(0, 3).forEach((pat) => {
+        const pStart = pat.points?.[0] ?? pat.upperTrendline?.[0] ?? pat.necklineLine?.[0];
+        const pEnd = pat.points?.[pat.points.length - 1] ?? pat.lowerTrendline?.[1] ?? pat.necklineLine?.[1];
+        chart.createOverlay({
+          id: `ai-pattern-${pat.id}`,
+          name: "aiChartPattern",
+          groupId: "ai-patterns",
+          lock: true,
+          points: [
+            { timestamp: pStart?.timestamp || fallbackStartTs, value: pStart?.price ?? bars[0]?.close ?? 0 },
+            { timestamp: pEnd?.timestamp || fallbackEndTs, value: pEnd?.price ?? bars[bars.length - 1]?.close ?? 0 },
+          ],
+          extendData: { ...pat, symbol, theme },
+        });
+      });
+    }
+
+    if (aiLayerVisibility.liquidity && aiAnalysis?.liquidity) {
+      const liq = aiAnalysis.liquidity;
+      chart.createOverlay({
+        id: "ai-liquidity-map",
+        name: "aiLiquidity",
+        groupId: "ai-liquidity",
+        lock: true,
+        points: [
+          { timestamp: liq.equilibrium.timeStart || fallbackStartTs, value: liq.equilibrium.high },
+          { timestamp: liq.equilibrium.timeEnd || fallbackEndTs, value: liq.equilibrium.low },
+        ],
+        extendData: { ...liq, symbol, theme },
+      });
+    }
+
+    if (aiLayerVisibility.divergences && aiAnalysis?.divergences?.length) {
+      aiAnalysis.divergences.slice(0, 4).forEach((div) => {
+        chart.createOverlay({
+          id: `ai-div-${div.id}`,
+          name: "aiDivergence",
+          groupId: "ai-divergence",
+          lock: true,
+          points: [
+            { timestamp: div.p1.timestamp, value: div.p1.price },
+            { timestamp: div.p2.timestamp, value: div.p2.price },
+          ],
+          extendData: { ...div, symbol, theme },
+        });
+      });
+    }
+
+    if (aiLayerVisibility.volumeProfile && aiAnalysis?.volumeProfile) {
+      const vp = aiAnalysis.volumeProfile;
+      chart.createOverlay({
+        id: "ai-volume-profile-map",
+        name: "aiVolumeProfile",
+        groupId: "ai-volume-profile",
+        lock: true,
+        points: [
+          { timestamp: vp.timeStart || fallbackStartTs, value: vp.vah },
+          { timestamp: vp.timeEnd || fallbackEndTs, value: vp.val },
+        ],
+        extendData: { ...vp, symbol, theme },
+      });
+    }
+
+    if (aiLayerVisibility.cycles && aiAnalysis?.gannCycles) {
+      const gc = aiAnalysis.gannCycles;
+      chart.createOverlay({
+        id: "ai-gann-cycles-map",
+        name: "aiGannCycles",
+        groupId: "ai-gann-cycles",
+        lock: true,
+        points: [
+          { timestamp: gc.anchorTime || fallbackStartTs, value: gc.anchorPrice },
+          { timestamp: gc.nextCycleTurnTime || fallbackEndTs, value: gc.anchorPrice },
+        ],
+        extendData: { ...gc, symbol, theme },
       });
     }
   }, [
