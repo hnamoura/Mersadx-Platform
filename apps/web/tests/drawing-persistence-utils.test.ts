@@ -13,6 +13,7 @@ import {
   serializeDrawingStyles,
 } from "@/lib/drawing-persistence";
 import type { Drawing } from "@/lib/stores/drawing-store";
+import { normalizeDrawingPoints } from "@/components/chart/chart-adapter-utils";
 
 function createMemoryStorage() {
   const map: Record<string, string> = {};
@@ -187,6 +188,18 @@ describe("drawing-persistence pure helpers", () => {
     expect(toRetry.map((d) => d.id).sort()).toEqual([
       "pending-local-only",
       "same-local-newer",
+    ]);
+  });
+
+  it("strips stale dataIndex when valid timestamp exists to prevent cross-TF drift", () => {
+    const normalized = normalizeDrawingPoints([
+      { timestamp: 1797537600000, value: 44600, dataIndex: 471 },
+      { timestamp: 0, value: 45100, dataIndex: 487 },
+      { timestamp: 1797595200000, value: Number.NaN, dataIndex: 490 },
+    ]);
+    expect(normalized).toEqual([
+      { timestamp: 1797537600000, value: 44600 },
+      { timestamp: 0, value: 45100, dataIndex: 487 },
     ]);
   });
 });

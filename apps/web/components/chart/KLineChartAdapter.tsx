@@ -91,6 +91,7 @@ import {
   hexToRgbaAlpha,
   TOOL_TO_OVERLAY,
   TWO_STEP_DRAG_TOOLS,
+  normalizeDrawingPoints,
   roundAssetValue,
   transformChartKlines,
   stepTransformedTick,
@@ -897,9 +898,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               setLoadError(
                 delayed
                   ? tx(
-                      "تعذر تحميل بيانات الأصل من خادم الأسواق (mersadx-api).",
-                      "Failed to load delayed market data from API server."
-                    )
+                    "تعذر تحميل بيانات الأصل من خادم الأسواق (mersadx-api).",
+                    "Failed to load delayed market data from API server."
+                  )
                   : err?.message || tx("فشل تحميل الشموع", "Failed to load candles")
               );
             }
@@ -960,7 +961,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     takerBuyBaseVolume: latest.takerBuyBaseVolume,
                   });
                 })
-                .catch(() => {});
+                .catch(() => { });
             }, 15000);
             (chart as any).__wsCleanup = () => clearInterval(pollId);
             return;
@@ -997,8 +998,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               const bucketTime = stepMs
                 ? Math.floor(rawBar.openTime / stepMs) * stepMs
                 : interval === "1Y"
-                ? Date.UTC(new Date(rawBar.openTime).getUTCFullYear(), 0, 1)
-                : rawBar.openTime;
+                  ? Date.UTC(new Date(rawBar.openTime).getUTCFullYear(), 0, 1)
+                  : rawBar.openTime;
               const last = existing[existing.length - 1];
               const barOpened = !last || last.openTime !== bucketTime;
               let mergedBar: Kline = { ...rawBar, openTime: bucketTime };
@@ -1739,22 +1740,22 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
       const styles = inst.color
         ? {
-            lines: [
-              { color: inst.color },
-              { color: inst.color },
-              { color: inst.color },
-              { color: inst.color },
-            ],
-            bars: [{ upColor: inst.color, downColor: inst.color, noChangeColor: inst.color }],
-            circles: [
-              {
-                color: inst.color,
-                upColor: inst.color,
-                downColor: inst.color,
-                noChangeColor: inst.color,
-              },
-            ],
-          }
+          lines: [
+            { color: inst.color },
+            { color: inst.color },
+            { color: inst.color },
+            { color: inst.color },
+          ],
+          bars: [{ upColor: inst.color, downColor: inst.color, noChangeColor: inst.color }],
+          circles: [
+            {
+              color: inst.color,
+              upColor: inst.color,
+              downColor: inst.color,
+              noChangeColor: inst.color,
+            },
+          ],
+        }
         : undefined;
 
       const existing = renderedIndMapRef.current.get(inst.id);
@@ -2451,8 +2452,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         a.condition === "priceAbove"
           ? "#22c55e"
           : a.condition === "priceBelow"
-          ? "#ef4444"
-          : "#7c3aed";
+            ? "#ef4444"
+            : "#7c3aed";
       chart.createOverlay({
         id: `alert-line-${a.id}`,
         name: "priceLine",
@@ -3187,6 +3188,32 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     [magnetMode]
   );
 
+  const paperBalanceRef = React.useRef(paperAccount.balance);
+  paperBalanceRef.current = paperAccount.balance;
+
+  const removeDraftOverlay = React.useCallback((chart: any, id?: string | null) => {
+    if (!chart) return;
+    const filter = id ? { id } : { groupId: "draft-drawing" };
+    try {
+      // First pass: removes finished overlays from `paneOverlays`, or active drafts from `_progressOverlayInfo`.
+      chart.removeOverlay(filter);
+      // Second pass: KLineChart v10 ignores `currentStep` inside `overrideOverlay` and sets
+      // `currentStep = -1` when `points` are overridden. If a draft is STILL returned after
+      // pass 1, it is trapped inside `_progressOverlayInfo` with `currentStep === -1`.
+      const remaining = chart.getOverlays?.(filter);
+      if (Array.isArray(remaining) && remaining.length > 0) {
+        for (const ov of remaining) {
+          if (ov && ov.groupId === "draft-drawing" && ov.currentStep === -1) {
+            ov.currentStep = 1;
+          }
+        }
+        chart.removeOverlay(filter);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
   // Sync persisted Drawings (scoped to symbol or split-synced across panes)
   React.useEffect(() => {
     const chart = chartRef.current;
@@ -3241,7 +3268,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }
       const extendDataVal =
         typeof d.label === "string" &&
-        ["text", "callout", "pin", "emoji", "table-note", "image-overlay"].includes(d.tool)
+          ["text", "callout", "pin", "emoji", "table-note", "image-overlay"].includes(d.tool)
           ? d.label
           : baseExt;
       chart.createOverlay({
@@ -3249,7 +3276,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         name: overlayName,
         groupId: "user-drawings",
         lock: Boolean(allDrawingsLocked || d.locked || (d.groupId && lockedGroups.has(d.groupId))),
-        points: d.points as Array<{ timestamp: number; value: number }>,
+        points: normalizeDrawingPoints(d.points as Array<{ timestamp: number; value: number; dataIndex?: number }>),
         extendData: extendDataVal,
         styles: {
           line: {
@@ -3367,7 +3394,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             value: Number(p.value),
             dataIndex: p.dataIndex,
           }));
-          const pts = applyProDrawingSnaps(rawPts, d.tool, { updatePreviewDot: false });
+          const pts = normalizeDrawingPoints(
+            applyProDrawingSnaps(rawPts, d.tool, { updatePreviewDot: false })
+          );
           if (ctrlCloneRef.current?.drawing?.id === d.id && pts.length > 0) {
             const orig = ctrlCloneRef.current.drawing;
             const initPts = ctrlCloneRef.current.initialPoints;
@@ -3457,8 +3486,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     if (!chart || !isFocusedPane) return;
 
     if (activeDrawIdRef.current) {
-      chart.removeOverlay({ id: activeDrawIdRef.current });
+      removeDraftOverlay(chart, activeDrawIdRef.current);
       activeDrawIdRef.current = null;
+    } else {
+      removeDraftOverlay(chart, null);
     }
 
     if (!selectedTool || selectedTool === "crosshair" || selectedTool === "magnet" || selectedTool === "eraser" || selectedTool === "spotlight") {
@@ -3476,7 +3507,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       showStats: selectedTool === "info-line",
       showMidline: true,
       riskPct: 1,
-      accountBalance: paperAccount.balance,
+      accountBalance: paperBalanceRef.current,
       ...(selectedTool === "horizontal-ray" || selectedTool === "vertical-ray"
         ? { axis: selectedTool === "vertical-ray" ? "vertical" : "horizontal" }
         : {}),
@@ -3497,7 +3528,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           .filter((p: any) => Number.isFinite(p.value));
         const snapped = applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: true });
         if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current || angleLockRef.current)) {
+          const ov = chart.getOverlays?.({ id: draftId })?.[0];
+          const prevStep = ov?.currentStep;
           chart.overrideOverlay({ id: draftId, points: snapped });
+          if (ov && typeof prevStep === "number" && prevStep !== -1) {
+            ov.currentStep = prevStep;
+          }
         }
       },
       onDrawEnd: (event: any) => {
@@ -3510,8 +3546,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             dataIndex: p.dataIndex,
           }))
           .filter((p: any) => Number.isFinite(p.value));
-        const pts = applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: false });
-        chart.removeOverlay({ id: draftId });
+        const pts = normalizeDrawingPoints(
+          applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: false })
+        );
+        removeDraftOverlay(chart, draftId);
         const minPts = selectedTool === "brush" ? 2 : 1;
         if (pts.length >= minPts) {
           const newId =
@@ -3544,15 +3582,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     }
   }, [
     selectedTool,
-    magnetEnabled,
     magnetMode,
     showDrawingPriceOnYAxis,
-    paperAccount.balance,
     isFocusedPane,
     drawCycle,
     interval,
     symbol,
     applyProDrawingSnaps,
+    removeDraftOverlay,
     addDrawing,
     setSelectedTool,
     setSelectedDrawingId,
@@ -3689,22 +3726,20 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             <span className="font-mono font-semibold shrink-0">{cleanDisplaySymbol}</span>
             <span className="font-mono tabular-nums text-muted shrink-0">{interval}</span>
             <span
-              className={`inline-flex items-center gap-1 px-1.5 py-0 rounded-full text-[11px] font-medium shrink-0 ${
-                marketStatusMeta.tone === "green"
+              className={`inline-flex items-center gap-1 px-1.5 py-0 rounded-full text-[11px] font-medium shrink-0 ${marketStatusMeta.tone === "green"
                   ? "bg-up/15 text-up"
                   : marketStatusMeta.tone === "amber"
                     ? "bg-amber-500/15 text-amber-500"
                     : "bg-surface-3 text-muted"
-              }`}
+                }`}
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${
-                  marketStatusMeta.tone === "green"
+                className={`w-1.5 h-1.5 rounded-full ${marketStatusMeta.tone === "green"
                     ? "bg-up"
                     : marketStatusMeta.tone === "amber"
                       ? "bg-amber-500"
                       : "bg-muted"
-                }`}
+                  }`}
               />
               <span>{tx(marketStatusMeta.ar, marketStatusMeta.en)}</span>
             </span>
@@ -3742,9 +3777,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   <span className="text-text">{formatCompactVolume(activeOhlcBar.volume)}</span>
                 </span>
                 <span
-                  className={`font-semibold ${
-                    activeOhlcBar.changePct >= 0 ? "text-up" : "text-down"
-                  }`}
+                  className={`font-semibold ${activeOhlcBar.changePct >= 0 ? "text-up" : "text-down"
+                    }`}
                 >
                   {activeOhlcBar.changePct >= 0 ? "+" : ""}
                   {activeOhlcBar.changePct.toFixed(2)}%
@@ -3762,33 +3796,241 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       {/* 100% Opaque Chart Canvas Stage */}
       <div
         ref={stageRef}
-        className={`relative flex-1 min-h-0 w-full ${
-          (replayMode && replayPickingBar && isPrimary) ||
-          (activeToolScript && activeToolPoints.length > 0 && isPrimary)
+        className={`relative flex-1 min-h-0 w-full ${(replayMode && replayPickingBar && isPrimary) ||
+            (activeToolScript && activeToolPoints.length > 0 && isPrimary)
             ? "cursor-crosshair"
             : selectedTool === "eraser"
               ? "cursor-cell"
               : selectedTool === "spotlight"
                 ? "cursor-none"
                 : ""
-        }`}
+          }`}
         style={{ backgroundColor: canvasPalette.bgSurface }}
         onMouseDown={(e) => {
-        if (!isFocusedPane || !chartRef.current) return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const relX = e.clientX - rect.left;
-        const relY = e.clientY - rect.top;
-        if (
-          e.button === 0 &&
-          selectedTool &&
-          selectedTool !== "crosshair" &&
-          selectedTool !== "magnet" &&
-          selectedTool !== "eraser" &&
-          selectedTool !== "spotlight" &&
-          selectedTool !== "brush" &&
-          TWO_STEP_DRAG_TOOLS.has(selectedTool) &&
-          activeDrawIdRef.current
-        ) {
+          if (!isFocusedPane || !chartRef.current) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = e.clientX - rect.left;
+          const relY = e.clientY - rect.top;
+          if (
+            e.button === 0 &&
+            selectedTool &&
+            selectedTool !== "crosshair" &&
+            selectedTool !== "magnet" &&
+            selectedTool !== "eraser" &&
+            selectedTool !== "spotlight" &&
+            selectedTool !== "brush" &&
+            TWO_STEP_DRAG_TOOLS.has(selectedTool) &&
+            activeDrawIdRef.current
+          ) {
+            try {
+              const converted = chartRef.current.convertFromPixel?.(
+                [{ x: relX, y: relY }],
+                { paneId: "candle_pane" }
+              );
+              const pt = Array.isArray(converted) ? converted[0] : converted;
+              if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+                const snapped = applyProDrawingSnaps(
+                  [{ timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex }],
+                  selectedTool,
+                  { updatePreviewDot: true, commitAngle: false }
+                )[0];
+                const wasScroll = chartRef.current.isScrollEnabled?.() ?? true;
+                chartRef.current.setScrollEnabled?.(false);
+                drawDragRef.current = {
+                  x: relX,
+                  y: relY,
+                  pt: snapped,
+                  tool: selectedTool,
+                  moved: false,
+                  wasScrollEnabled: wasScroll,
+                };
+              }
+            } catch {
+              // ignore
+            }
+            return;
+          }
+          if (e.shiftKey && !selectedTool && e.button === 0) {
+            try {
+              const converted = chartRef.current.convertFromPixel?.(
+                [{ x: relX, y: relY }],
+                { paneId: "candle_pane" }
+              );
+              const pt = Array.isArray(converted) ? converted[0] : converted;
+              if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+                shiftDragStartRef.current = {
+                  x: relX,
+                  y: relY,
+                  value: pt.value,
+                  timestamp: Number(pt.timestamp ?? 0),
+                };
+                setShiftMeasure(null);
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }}
+        onMouseUp={(e) => {
+          shiftDragStartRef.current = null;
+          if (drawDragRef.current && chartRef.current) {
+            const drag = drawDragRef.current;
+            drawDragRef.current = null;
+            chartRef.current.setScrollEnabled?.(drag.wasScrollEnabled);
+            if (drag.moved && activeDrawIdRef.current) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const relX = e.clientX - rect.left;
+              const relY = e.clientY - rect.top;
+              try {
+                const converted = chartRef.current.convertFromPixel?.(
+                  [{ x: relX, y: relY }],
+                  { paneId: "candle_pane" }
+                );
+                const pt = Array.isArray(converted) ? converted[0] : converted;
+                if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+                  const rawPts = [
+                    drag.pt,
+                    { timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex },
+                  ];
+                  const finalPts = normalizeDrawingPoints(
+                    applyProDrawingSnaps(rawPts, drag.tool, { updatePreviewDot: false })
+                  );
+                  const draftId = activeDrawIdRef.current;
+                  activeDrawIdRef.current = null;
+                  removeDraftOverlay(chartRef.current, draftId);
+                  setMagnetSnapDot(null);
+                  const newId =
+                    typeof crypto !== "undefined" && crypto.randomUUID
+                      ? crypto.randomUUID()
+                      : `draw-${Date.now()}`;
+                  addDrawing({
+                    id: newId,
+                    tool: drag.tool,
+                    symbol,
+                    points: finalPts,
+                    color: "#7c3aed",
+                    visible: true,
+                    timeframe: interval,
+                  });
+                  setSelectedDrawingId(newId);
+                  if (stayInDrawingModeRef.current) {
+                    setDrawCycle((c) => c + 1);
+                  } else {
+                    setSelectedTool(null);
+                  }
+                }
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }}
+        onMouseMove={(e) => {
+          if (!isFocusedPane || !chartRef.current) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relY = e.clientY - rect.top;
+          const relX = e.clientX - rect.left;
+          if (drawDragRef.current && e.buttons === 1 && activeDrawIdRef.current) {
+            const dist = Math.hypot(relX - drawDragRef.current.x, relY - drawDragRef.current.y);
+            if (dist >= 8) {
+              drawDragRef.current.moved = true;
+              try {
+                const converted = chartRef.current.convertFromPixel?.(
+                  [{ x: relX, y: relY }],
+                  { paneId: "candle_pane" }
+                );
+                const pt = Array.isArray(converted) ? converted[0] : converted;
+                if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+                  const previewPts = applyProDrawingSnaps(
+                    [
+                      drawDragRef.current.pt,
+                      { timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex },
+                    ],
+                    drawDragRef.current.tool,
+                    { updatePreviewDot: true }
+                  );
+                  const ov = chartRef.current.getOverlays?.({ id: activeDrawIdRef.current })?.[0];
+                const prevStep = ov?.currentStep;
+                chartRef.current.overrideOverlay({ id: activeDrawIdRef.current, points: previewPts });
+                if (ov && typeof prevStep === "number" && prevStep !== -1) {
+                  ov.currentStep = prevStep;
+                }
+                }
+              } catch {
+                // ignore
+              }
+            }
+          }
+          if (
+            magnetMode !== "off" &&
+            selectedTool &&
+            selectedTool !== "crosshair" &&
+            selectedTool !== "magnet" &&
+            selectedTool !== "eraser" &&
+            selectedTool !== "spotlight" &&
+            !drawDragRef.current
+          ) {
+            try {
+              const conv = chartRef.current.convertFromPixel?.([{ x: relX, y: relY }], { paneId: "candle_pane" });
+              const pt = Array.isArray(conv) ? conv[0] : conv;
+              if (typeof pt?.value === "number" && typeof pt?.dataIndex === "number") {
+                applyProDrawingSnaps(
+                  [{ timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex }],
+                  selectedTool,
+                  { updatePreviewDot: true, commitAngle: false }
+                );
+              }
+            } catch {
+              // ignore
+            }
+          } else if (magnetMode === "off" && magnetSnapDot) {
+            setMagnetSnapDot(null);
+          }
+          if (shiftDragStartRef.current && e.buttons === 1) {
+            try {
+              const converted = chartRef.current.convertFromPixel?.(
+                [{ x: relX, y: relY }],
+                { paneId: "candle_pane" }
+              );
+              const pt = Array.isArray(converted) ? converted[0] : converted;
+              if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+                const s = shiftDragStartRef.current;
+                const ts2 = Number(pt.timestamp ?? s.timestamp);
+                const loTs = Math.min(s.timestamp, ts2);
+                const hiTs = Math.max(s.timestamp, ts2);
+                let barsCount = 0;
+                let volSum = 0;
+                for (const k of allKlinesRef.current) {
+                  if (k.openTime >= loTs && k.openTime <= hiTs) {
+                    barsCount++;
+                    volSum += k.volume || 0;
+                  }
+                }
+                setShiftMeasure({
+                  x1: s.x,
+                  y1: s.y,
+                  x2: relX,
+                  y2: relY,
+                  v1: s.value,
+                  v2: pt.value,
+                  ts1: s.timestamp,
+                  ts2,
+                  bars: barsCount,
+                  vol: volSum,
+                });
+              }
+            } catch {
+              // ignore
+            }
+          }
+          if (selectedTool === "spotlight") {
+            setSpotlightPos({ x: relX, y: relY });
+          }
+          if (hoverMenuOpen) return;
+          if (relY < 32 || relY > rect.height - 34) {
+            if (hoverAxis) setHoverAxis(null);
+            return;
+          }
           try {
             const converted = chartRef.current.convertFromPixel?.(
               [{ x: relX, y: relY }],
@@ -3796,55 +4038,26 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             );
             const pt = Array.isArray(converted) ? converted[0] : converted;
             if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-              const snapped = applyProDrawingSnaps(
-                [{ timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex }],
-                selectedTool,
-                { updatePreviewDot: true, commitAngle: false }
-              )[0];
-              const wasScroll = chartRef.current.isScrollEnabled?.() ?? true;
-              chartRef.current.setScrollEnabled?.(false);
-              drawDragRef.current = {
-                x: relX,
-                y: relY,
-                pt: snapped,
-                tool: selectedTool,
-                moved: false,
-                wasScrollEnabled: wasScroll,
-              };
+              const dec = delayed || symbol.endsWith("=X") ? 4 : pt.value < 2 ? 4 : 2;
+              setHoverAxis({ y: relY, price: Number(pt.value.toFixed(dec)) });
             }
           } catch {
             // ignore
           }
-          return;
-        }
-        if (e.shiftKey && !selectedTool && e.button === 0) {
-          try {
-            const converted = chartRef.current.convertFromPixel?.(
-              [{ x: relX, y: relY }],
-              { paneId: "candle_pane" }
-            );
-            const pt = Array.isArray(converted) ? converted[0] : converted;
-            if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-              shiftDragStartRef.current = {
-                x: relX,
-                y: relY,
-                value: pt.value,
-                timestamp: Number(pt.timestamp ?? 0),
-              };
-              setShiftMeasure(null);
-            }
-          } catch {
-            // ignore
+        }}
+        onMouseLeave={() => {
+          shiftDragStartRef.current = null;
+          if (drawDragRef.current && chartRef.current) {
+            chartRef.current.setScrollEnabled?.(drawDragRef.current.wasScrollEnabled);
+            drawDragRef.current = null;
           }
-        }
-      }}
-      onMouseUp={(e) => {
-        shiftDragStartRef.current = null;
-        if (drawDragRef.current && chartRef.current) {
-          const drag = drawDragRef.current;
-          drawDragRef.current = null;
-          chartRef.current.setScrollEnabled?.(drag.wasScrollEnabled);
-          if (drag.moved && activeDrawIdRef.current) {
+          setMagnetSnapDot(null);
+          if (!hoverMenuOpen) setHoverAxis(null);
+        }}
+        onClick={(e) => {
+          if (shiftMeasure && !e.shiftKey) setShiftMeasure(null);
+          if (contextMenu) setContextMenu(null);
+          if (activeToolScript && activeToolPoints.length > 0 && isPrimary && chartRef.current) {
             const rect = e.currentTarget.getBoundingClientRect();
             const relX = e.clientX - rect.left;
             const relY = e.clientY - rect.top;
@@ -3854,350 +4067,247 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 { paneId: "candle_pane" }
               );
               const pt = Array.isArray(converted) ? converted[0] : converted;
-              if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-                const rawPts = [
-                  drag.pt,
-                  { timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex },
-                ];
-                const finalPts = applyProDrawingSnaps(rawPts, drag.tool, { updatePreviewDot: false });
-                const draftId = activeDrawIdRef.current;
-                activeDrawIdRef.current = null;
-                chartRef.current.removeOverlay({ id: draftId });
-                setMagnetSnapDot(null);
-                const newId =
-                  typeof crypto !== "undefined" && crypto.randomUUID
-                    ? crypto.randomUUID()
-                    : `draw-${Date.now()}`;
-                addDrawing({
-                  id: newId,
-                  tool: drag.tool,
-                  symbol,
-                  points: finalPts,
-                  color: "#7c3aed",
-                  visible: true,
-                  timeframe: interval,
+              const bars = allKlinesRef.current;
+              let pickedTs =
+                typeof pt?.timestamp === "number" && Number.isFinite(pt.timestamp) && pt.timestamp > 0
+                  ? pt.timestamp
+                  : 0;
+              if (!pickedTs && typeof pt?.dataIndex === "number" && Number.isFinite(pt.dataIndex) && bars.length >= 2) {
+                const stepMs = Math.max(
+                  1000,
+                  bars[bars.length - 1].openTime - bars[bars.length - 2].openTime
+                );
+                const idx = Math.round(pt.dataIndex);
+                pickedTs =
+                  idx >= 0 && idx < bars.length
+                    ? bars[idx].openTime
+                    : idx < 0
+                      ? bars[0].openTime + idx * stepMs
+                      : bars[bars.length - 1].openTime + (idx - (bars.length - 1)) * stepMs;
+              }
+              let pickedPrice =
+                typeof pt?.value === "number" && Number.isFinite(pt.value)
+                  ? pt.value
+                  : bars[bars.length - 1]?.close ?? 0;
+              if (magnetEnabled && typeof pt?.dataIndex === "number") {
+                const bar = bars[Math.round(pt.dataIndex)];
+                if (bar) {
+                  const ohlc = [bar.open, bar.high, bar.low, bar.close];
+                  pickedPrice = ohlc.reduce((best, v) =>
+                    Math.abs(v - pickedPrice) < Math.abs(best - pickedPrice) ? v : best
+                  );
+                }
+              }
+              const targetPtDef = activeScriptPointKey
+                ? activeToolPoints.find((p) => p.key === activeScriptPointKey) ?? activeToolPoints[scriptPointIdx]
+                : activeToolPoints[scriptPointIdx];
+              if (targetPtDef && pickedTs > 0) {
+                updateCustomScriptInputs(activeToolScript.id, {
+                  [targetPtDef.key]: pickedTs,
+                  [`${targetPtDef.key}_price`]: roundAssetValue(pickedPrice, symbol),
                 });
-                setSelectedDrawingId(newId);
-                if (stayInDrawingModeRef.current) {
-                  setDrawCycle((c) => c + 1);
+                if (activeScriptPointKey || scriptPointIdx + 1 >= activeToolPoints.length) {
+                  setActiveScriptToolId(null, null);
+                  setScriptPointIdx(0);
+                  addToast({
+                    title: activeToolScript.title,
+                    description: tx("تم تثبيت نقاط الأداة على الشارت.", "Tool points placed on chart."),
+                    type: "success",
+                    duration: 2400,
+                  });
                 } else {
-                  setSelectedTool(null);
+                  setScriptPointIdx(scriptPointIdx + 1);
                 }
               }
             } catch {
-              // ignore
+              // ignore point pick miss
             }
+            return;
           }
-        }
-      }}
-      onMouseMove={(e) => {
-        if (!isFocusedPane || !chartRef.current) return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const relY = e.clientY - rect.top;
-        const relX = e.clientX - rect.left;
-        if (drawDragRef.current && e.buttons === 1 && activeDrawIdRef.current) {
-          const dist = Math.hypot(relX - drawDragRef.current.x, relY - drawDragRef.current.y);
-          if (dist >= 8) {
-            drawDragRef.current.moved = true;
+          if (replayMode && replayPickingBar && isPrimary && chartRef.current) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = e.clientX - rect.left;
+            const relY = e.clientY - rect.top;
             try {
               const converted = chartRef.current.convertFromPixel?.(
                 [{ x: relX, y: relY }],
                 { paneId: "candle_pane" }
               );
               const pt = Array.isArray(converted) ? converted[0] : converted;
-              if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-                const previewPts = applyProDrawingSnaps(
-                  [
-                    drawDragRef.current.pt,
-                    { timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex },
-                  ],
-                  drawDragRef.current.tool,
-                  { updatePreviewDot: true }
-                );
-                chartRef.current.overrideOverlay({ id: activeDrawIdRef.current, points: previewPts });
+              const total = allKlinesRef.current.length;
+              if (typeof pt?.dataIndex === "number" && Number.isFinite(pt.dataIndex) && total > 0) {
+                const targetIdx = Math.min(total - 1, Math.max(9, Math.round(pt.dataIndex)));
+                setReplayVisibleCount(targetIdx + 1);
+                setReplayPickingBar(false);
               }
             } catch {
-              // ignore
+              // ignore bar-pick conversion miss
             }
           }
-        }
-        if (
-          magnetMode !== "off" &&
-          selectedTool &&
-          selectedTool !== "crosshair" &&
-          selectedTool !== "magnet" &&
-          selectedTool !== "eraser" &&
-          selectedTool !== "spotlight" &&
-          !drawDragRef.current
-        ) {
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          const rect = e.currentTarget.getBoundingClientRect();
+          const relX = e.clientX - rect.left;
+          const relY = e.clientY - rect.top;
+          let cursorPrice: number | undefined;
           try {
-            const conv = chartRef.current.convertFromPixel?.([{ x: relX, y: relY }], { paneId: "candle_pane" });
-            const pt = Array.isArray(conv) ? conv[0] : conv;
-            if (typeof pt?.value === "number" && typeof pt?.dataIndex === "number") {
-              applyProDrawingSnaps(
-                [{ timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex }],
-                selectedTool,
-                { updatePreviewDot: true, commitAngle: false }
-              );
-            }
-          } catch {
-            // ignore
-          }
-        } else if (magnetMode === "off" && magnetSnapDot) {
-          setMagnetSnapDot(null);
-        }
-        if (shiftDragStartRef.current && e.buttons === 1) {
-          try {
-            const converted = chartRef.current.convertFromPixel?.(
+            const converted = chartRef.current?.convertFromPixel?.(
               [{ x: relX, y: relY }],
               { paneId: "candle_pane" }
             );
             const pt = Array.isArray(converted) ? converted[0] : converted;
             if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-              const s = shiftDragStartRef.current;
-              const ts2 = Number(pt.timestamp ?? s.timestamp);
-              const loTs = Math.min(s.timestamp, ts2);
-              const hiTs = Math.max(s.timestamp, ts2);
-              let barsCount = 0;
-              let volSum = 0;
-              for (const k of allKlinesRef.current) {
-                if (k.openTime >= loTs && k.openTime <= hiTs) {
-                  barsCount++;
-                  volSum += k.volume || 0;
-                }
-              }
-              setShiftMeasure({
-                x1: s.x,
-                y1: s.y,
-                x2: relX,
-                y2: relY,
-                v1: s.value,
-                v2: pt.value,
-                ts1: s.timestamp,
-                ts2,
-                bars: barsCount,
-                vol: volSum,
-              });
+              const dec = delayed || symbol.endsWith("=X") ? 4 : pt.value >= 100 ? 2 : pt.value >= 1 ? 4 : 6;
+              cursorPrice = Number(pt.value.toFixed(dec));
             }
           } catch {
-            // ignore
+            // ignore coordinate conversion failure
           }
-        }
-        if (selectedTool === "spotlight") {
-          setSpotlightPos({ x: relX, y: relY });
-        }
-        if (hoverMenuOpen) return;
-        if (relY < 32 || relY > rect.height - 34) {
-          if (hoverAxis) setHoverAxis(null);
-          return;
-        }
-        try {
-          const converted = chartRef.current.convertFromPixel?.(
-            [{ x: relX, y: relY }],
-            { paneId: "candle_pane" }
+          const recentDrawing =
+            lastRightClickDrawingRef.current && Date.now() - lastRightClickDrawingRef.current.ts < 150
+              ? lastRightClickDrawingRef.current.drawingId
+              : undefined;
+          const clamped = clampContextMenuPosition(
+            relX,
+            relY,
+            rect,
+            220,
+            360,
+            typeof window !== "undefined" ? window.innerWidth : 1280,
+            typeof window !== "undefined" ? window.innerHeight : 800
           );
-          const pt = Array.isArray(converted) ? converted[0] : converted;
-          if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-            const dec = delayed || symbol.endsWith("=X") ? 4 : pt.value < 2 ? 4 : 2;
-            setHoverAxis({ y: relY, price: Number(pt.value.toFixed(dec)) });
+          setContextMenu({
+            x: clamped.x,
+            y: clamped.y,
+            price: cursorPrice,
+            ...(recentDrawing ? { drawingId: recentDrawing } : {}),
+          });
+        }}
+        onTouchStart={(e) => {
+          if (!isFocusedPane || e.touches.length !== 1) {
+            if (longPressTimerRef.current) {
+              clearTimeout(longPressTimerRef.current);
+              longPressTimerRef.current = null;
+            }
+            setLoupeTouch(null);
+            return;
           }
-        } catch {
-          // ignore
-        }
-      }}
-      onMouseLeave={() => {
-        shiftDragStartRef.current = null;
-        if (drawDragRef.current && chartRef.current) {
-          chartRef.current.setScrollEnabled?.(drawDragRef.current.wasScrollEnabled);
-          drawDragRef.current = null;
-        }
-        setMagnetSnapDot(null);
-        if (!hoverMenuOpen) setHoverAxis(null);
-      }}
-      onClick={(e) => {
-        if (shiftMeasure && !e.shiftKey) setShiftMeasure(null);
-        if (contextMenu) setContextMenu(null);
-        if (activeToolScript && activeToolPoints.length > 0 && isPrimary && chartRef.current) {
           const rect = e.currentTarget.getBoundingClientRect();
-          const relX = e.clientX - rect.left;
-          const relY = e.clientY - rect.top;
-          try {
-            const converted = chartRef.current.convertFromPixel?.(
-              [{ x: relX, y: relY }],
-              { paneId: "candle_pane" }
-            );
-            const pt = Array.isArray(converted) ? converted[0] : converted;
-            const bars = allKlinesRef.current;
-            let pickedTs =
-              typeof pt?.timestamp === "number" && Number.isFinite(pt.timestamp) && pt.timestamp > 0
-                ? pt.timestamp
-                : 0;
-            if (!pickedTs && typeof pt?.dataIndex === "number" && Number.isFinite(pt.dataIndex) && bars.length >= 2) {
-              const stepMs = Math.max(
-                1000,
-                bars[bars.length - 1].openTime - bars[bars.length - 2].openTime
-              );
-              const idx = Math.round(pt.dataIndex);
-              pickedTs =
-                idx >= 0 && idx < bars.length
-                  ? bars[idx].openTime
-                  : idx < 0
-                    ? bars[0].openTime + idx * stepMs
-                    : bars[bars.length - 1].openTime + (idx - (bars.length - 1)) * stepMs;
-            }
-            let pickedPrice =
-              typeof pt?.value === "number" && Number.isFinite(pt.value)
-                ? pt.value
-                : bars[bars.length - 1]?.close ?? 0;
-            if (magnetEnabled && typeof pt?.dataIndex === "number") {
-              const bar = bars[Math.round(pt.dataIndex)];
-              if (bar) {
-                const ohlc = [bar.open, bar.high, bar.low, bar.close];
-                pickedPrice = ohlc.reduce((best, v) =>
-                  Math.abs(v - pickedPrice) < Math.abs(best - pickedPrice) ? v : best
-                );
-              }
-            }
-            const targetPtDef = activeScriptPointKey
-              ? activeToolPoints.find((p) => p.key === activeScriptPointKey) ?? activeToolPoints[scriptPointIdx]
-              : activeToolPoints[scriptPointIdx];
-            if (targetPtDef && pickedTs > 0) {
-              updateCustomScriptInputs(activeToolScript.id, {
-                [targetPtDef.key]: pickedTs,
-                [`${targetPtDef.key}_price`]: roundAssetValue(pickedPrice, symbol),
-              });
-              if (activeScriptPointKey || scriptPointIdx + 1 >= activeToolPoints.length) {
-                setActiveScriptToolId(null, null);
-                setScriptPointIdx(0);
-                addToast({
-                  title: activeToolScript.title,
-                  description: tx("تم تثبيت نقاط الأداة على الشارت.", "Tool points placed on chart."),
-                  type: "success",
-                  duration: 2400,
-                });
-              } else {
-                setScriptPointIdx(scriptPointIdx + 1);
-              }
-            }
-          } catch {
-            // ignore point pick miss
-          }
-          return;
-        }
-        if (replayMode && replayPickingBar && isPrimary && chartRef.current) {
-          const rect = e.currentTarget.getBoundingClientRect();
-          const relX = e.clientX - rect.left;
-          const relY = e.clientY - rect.top;
-          try {
-            const converted = chartRef.current.convertFromPixel?.(
-              [{ x: relX, y: relY }],
-              { paneId: "candle_pane" }
-            );
-            const pt = Array.isArray(converted) ? converted[0] : converted;
-            const total = allKlinesRef.current.length;
-            if (typeof pt?.dataIndex === "number" && Number.isFinite(pt.dataIndex) && total > 0) {
-              const targetIdx = Math.min(total - 1, Math.max(9, Math.round(pt.dataIndex)));
-              setReplayVisibleCount(targetIdx + 1);
-              setReplayPickingBar(false);
-            }
-          } catch {
-            // ignore bar-pick conversion miss
-          }
-        }
-      }}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        const rect = e.currentTarget.getBoundingClientRect();
-        const relX = e.clientX - rect.left;
-        const relY = e.clientY - rect.top;
-        let cursorPrice: number | undefined;
-        try {
-          const converted = chartRef.current?.convertFromPixel?.(
-            [{ x: relX, y: relY }],
-            { paneId: "candle_pane" }
-          );
-          const pt = Array.isArray(converted) ? converted[0] : converted;
-          if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-            const dec = delayed || symbol.endsWith("=X") ? 4 : pt.value >= 100 ? 2 : pt.value >= 1 ? 4 : 6;
-            cursorPrice = Number(pt.value.toFixed(dec));
-          }
-        } catch {
-          // ignore coordinate conversion failure
-        }
-        const recentDrawing =
-          lastRightClickDrawingRef.current && Date.now() - lastRightClickDrawingRef.current.ts < 150
-            ? lastRightClickDrawingRef.current.drawingId
-            : undefined;
-        const clamped = clampContextMenuPosition(
-          relX,
-          relY,
-          rect,
-          220,
-          360,
-          typeof window !== "undefined" ? window.innerWidth : 1280,
-          typeof window !== "undefined" ? window.innerHeight : 800
-        );
-        setContextMenu({
-          x: clamped.x,
-          y: clamped.y,
-          price: cursorPrice,
-          ...(recentDrawing ? { drawingId: recentDrawing } : {}),
-        });
-      }}
-      onTouchStart={(e) => {
-        if (!isFocusedPane || e.touches.length !== 1) {
-          if (longPressTimerRef.current) {
-            clearTimeout(longPressTimerRef.current);
-            longPressTimerRef.current = null;
-          }
-          setLoupeTouch(null);
-          return;
-        }
-        const rect = e.currentTarget.getBoundingClientRect();
-        const t = e.touches[0];
-        const relX = t.clientX - rect.left;
-        const relY = t.clientY - rect.top;
-        const isDrawingActive =
-          Boolean(
-            selectedTool &&
+          const t = e.touches[0];
+          const relX = t.clientX - rect.left;
+          const relY = t.clientY - rect.top;
+          const isDrawingActive =
+            Boolean(
+              selectedTool &&
               selectedTool !== "crosshair" &&
               selectedTool !== "magnet" &&
               selectedTool !== "eraser" &&
               selectedTool !== "spotlight"
-          ) || Boolean(activeToolScript && activeToolPoints.length > 0);
-        if (isDrawingActive) {
-          setLoupeTouch({ x: relX, y: relY, containerW: rect.width, containerH: rect.height });
-          return;
-        }
-        const wasScroll = chartRef.current?.isScrollEnabled?.() ?? true;
-        touchGestureRef.current = {
-          startX: relX,
-          startY: relY,
-          startTime: Date.now(),
-          moved: false,
-          wasScrollEnabled: wasScroll,
-          offsetActive: false,
-          startCrossX: relX,
-          startCrossY: relY,
-          containerW: rect.width,
-          containerH: rect.height,
-        };
-        if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-        longPressTimerRef.current = setTimeout(() => {
+            ) || Boolean(activeToolScript && activeToolPoints.length > 0);
+          if (isDrawingActive) {
+            setLoupeTouch({ x: relX, y: relY, containerW: rect.width, containerH: rect.height });
+            return;
+          }
+          const wasScroll = chartRef.current?.isScrollEnabled?.() ?? true;
+          touchGestureRef.current = {
+            startX: relX,
+            startY: relY,
+            startTime: Date.now(),
+            moved: false,
+            wasScrollEnabled: wasScroll,
+            offsetActive: false,
+            startCrossX: relX,
+            startCrossY: relY,
+            containerW: rect.width,
+            containerH: rect.height,
+          };
+          if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = setTimeout(() => {
+            const g = touchGestureRef.current;
+            if (!g || g.moved) return;
+            const init = computeInitialOffsetCrosshair(g.startX, g.startY, g.containerW, g.containerH, 48);
+            g.offsetActive = true;
+            g.startCrossX = init.x;
+            g.startCrossY = init.y;
+            chartRef.current?.setScrollEnabled?.(false);
+            const resolved = resolveBarAtPixel(init.x, init.y);
+            const metrics = resolved ? computeCandleInspectionMetrics(resolved.bar) : null;
+            const cardPos = computeTapInspectCardPosition(g.startX, g.startY, g.containerW, g.containerH);
+            setTapInspectCard(null);
+            setOffsetCrosshair({
+              crossX: init.x,
+              crossY: init.y,
+              price: resolved?.price ?? null,
+              metrics,
+              cardLeft: cardPos.left,
+              cardTop: cardPos.top,
+            });
+            if (metrics && isPrimary) {
+              setHoveredCandle({
+                timestamp: metrics.timestamp,
+                open: metrics.open,
+                high: metrics.high,
+                low: metrics.low,
+                close: metrics.close,
+                volume: metrics.volume,
+                changePct: metrics.deltaPct,
+              });
+            }
+            try {
+              navigator.vibrate?.(10);
+            } catch {
+              // ignore
+            }
+          }, 380);
+        }}
+        onTouchMove={(e) => {
+          if (!isFocusedPane || e.touches.length !== 1) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const t = e.touches[0];
+          const relX = t.clientX - rect.left;
+          const relY = t.clientY - rect.top;
+          const isDrawingActive =
+            Boolean(
+              selectedTool &&
+              selectedTool !== "crosshair" &&
+              selectedTool !== "magnet" &&
+              selectedTool !== "eraser" &&
+              selectedTool !== "spotlight"
+            ) || Boolean(activeToolScript && activeToolPoints.length > 0);
+          if (isDrawingActive) {
+            setLoupeTouch({ x: relX, y: relY, containerW: rect.width, containerH: rect.height });
+            return;
+          }
           const g = touchGestureRef.current;
-          if (!g || g.moved) return;
-          const init = computeInitialOffsetCrosshair(g.startX, g.startY, g.containerW, g.containerH, 48);
-          g.offsetActive = true;
-          g.startCrossX = init.x;
-          g.startCrossY = init.y;
-          chartRef.current?.setScrollEnabled?.(false);
-          const resolved = resolveBarAtPixel(init.x, init.y);
+          if (!g) return;
+          if (!g.offsetActive) {
+            if (Math.hypot(relX - g.startX, relY - g.startY) >= 10) {
+              g.moved = true;
+              if (longPressTimerRef.current) {
+                clearTimeout(longPressTimerRef.current);
+                longPressTimerRef.current = null;
+              }
+            }
+            return;
+          }
+          e.preventDefault();
+          const next = computeOffsetCrosshairPoint(
+            g.startX,
+            g.startY,
+            relX,
+            relY,
+            g.startCrossX,
+            g.startCrossY,
+            g.containerW,
+            g.containerH
+          );
+          const resolved = resolveBarAtPixel(next.x, next.y);
           const metrics = resolved ? computeCandleInspectionMetrics(resolved.bar) : null;
-          const cardPos = computeTapInspectCardPosition(g.startX, g.startY, g.containerW, g.containerH);
-          setTapInspectCard(null);
+          const cardPos = computeTapInspectCardPosition(relX, relY, g.containerW, g.containerH);
           setOffsetCrosshair({
-            crossX: init.x,
-            crossY: init.y,
+            crossX: next.x,
+            crossY: next.y,
             price: resolved?.price ?? null,
             metrics,
             cardLeft: cardPos.left,
@@ -4214,265 +4324,192 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               changePct: metrics.deltaPct,
             });
           }
-          try {
-            navigator.vibrate?.(10);
-          } catch {
-            // ignore
+        }}
+        onTouchEnd={(e) => {
+          if (longPressTimerRef.current) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
           }
-        }, 380);
-      }}
-      onTouchMove={(e) => {
-        if (!isFocusedPane || e.touches.length !== 1) return;
-        const rect = e.currentTarget.getBoundingClientRect();
-        const t = e.touches[0];
-        const relX = t.clientX - rect.left;
-        const relY = t.clientY - rect.top;
-        const isDrawingActive =
-          Boolean(
-            selectedTool &&
-              selectedTool !== "crosshair" &&
-              selectedTool !== "magnet" &&
-              selectedTool !== "eraser" &&
-              selectedTool !== "spotlight"
-          ) || Boolean(activeToolScript && activeToolPoints.length > 0);
-        if (isDrawingActive) {
-          setLoupeTouch({ x: relX, y: relY, containerW: rect.width, containerH: rect.height });
-          return;
-        }
-        const g = touchGestureRef.current;
-        if (!g) return;
-        if (!g.offsetActive) {
-          if (Math.hypot(relX - g.startX, relY - g.startY) >= 10) {
-            g.moved = true;
-            if (longPressTimerRef.current) {
-              clearTimeout(longPressTimerRef.current);
-              longPressTimerRef.current = null;
+          setLoupeTouch(null);
+          const g = touchGestureRef.current;
+          touchGestureRef.current = null;
+          if (!g) return;
+          if (g.offsetActive) {
+            chartRef.current?.setScrollEnabled?.(g.wasScrollEnabled);
+            setOffsetCrosshair((prev) => {
+              if (prev?.metrics) {
+                setTapInspectCard({
+                  metrics: prev.metrics,
+                  left: prev.cardLeft,
+                  top: prev.cardTop,
+                });
+              }
+              return null;
+            });
+            return;
+          }
+          const elapsed = Date.now() - g.startTime;
+          const touch = e.changedTouches[0];
+          const rect = e.currentTarget.getBoundingClientRect();
+          const endX = touch ? touch.clientX - rect.left : g.startX;
+          const endY = touch ? touch.clientY - rect.top : g.startY;
+          const drift = Math.hypot(endX - g.startX, endY - g.startY);
+          if (!g.moved && drift < 10 && elapsed < 320 && !selectedTool) {
+            const resolved = resolveBarAtPixel(endX, endY);
+            if (resolved) {
+              const metrics = computeCandleInspectionMetrics(resolved.bar);
+              const pos = computeTapInspectCardPosition(endX, endY, rect.width, rect.height);
+              setTapInspectCard({ metrics, left: pos.left, top: pos.top });
+            } else {
+              setTapInspectCard(null);
             }
           }
-          return;
-        }
-        e.preventDefault();
-        const next = computeOffsetCrosshairPoint(
-          g.startX,
-          g.startY,
-          relX,
-          relY,
-          g.startCrossX,
-          g.startCrossY,
-          g.containerW,
-          g.containerH
-        );
-        const resolved = resolveBarAtPixel(next.x, next.y);
-        const metrics = resolved ? computeCandleInspectionMetrics(resolved.bar) : null;
-        const cardPos = computeTapInspectCardPosition(relX, relY, g.containerW, g.containerH);
-        setOffsetCrosshair({
-          crossX: next.x,
-          crossY: next.y,
-          price: resolved?.price ?? null,
-          metrics,
-          cardLeft: cardPos.left,
-          cardTop: cardPos.top,
-        });
-        if (metrics && isPrimary) {
-          setHoveredCandle({
-            timestamp: metrics.timestamp,
-            open: metrics.open,
-            high: metrics.high,
-            low: metrics.low,
-            close: metrics.close,
-            volume: metrics.volume,
-            changePct: metrics.deltaPct,
-          });
-        }
-      }}
-      onTouchEnd={(e) => {
-        if (longPressTimerRef.current) {
-          clearTimeout(longPressTimerRef.current);
-          longPressTimerRef.current = null;
-        }
-        setLoupeTouch(null);
-        const g = touchGestureRef.current;
-        touchGestureRef.current = null;
-        if (!g) return;
-        if (g.offsetActive) {
-          chartRef.current?.setScrollEnabled?.(g.wasScrollEnabled);
-          setOffsetCrosshair((prev) => {
-            if (prev?.metrics) {
-              setTapInspectCard({
-                metrics: prev.metrics,
-                left: prev.cardLeft,
-                top: prev.cardTop,
-              });
-            }
-            return null;
-          });
-          return;
-        }
-        const elapsed = Date.now() - g.startTime;
-        const touch = e.changedTouches[0];
-        const rect = e.currentTarget.getBoundingClientRect();
-        const endX = touch ? touch.clientX - rect.left : g.startX;
-        const endY = touch ? touch.clientY - rect.top : g.startY;
-        const drift = Math.hypot(endX - g.startX, endY - g.startY);
-        if (!g.moved && drift < 10 && elapsed < 320 && !selectedTool) {
-          const resolved = resolveBarAtPixel(endX, endY);
-          if (resolved) {
-            const metrics = computeCandleInspectionMetrics(resolved.bar);
-            const pos = computeTapInspectCardPosition(endX, endY, rect.width, rect.height);
-            setTapInspectCard({ metrics, left: pos.left, top: pos.top });
-          } else {
-            setTapInspectCard(null);
+        }}
+        onTouchCancel={() => {
+          if (longPressTimerRef.current) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
           }
-        }
-      }}
-      onTouchCancel={() => {
-        if (longPressTimerRef.current) {
-          clearTimeout(longPressTimerRef.current);
-          longPressTimerRef.current = null;
-        }
-        setLoupeTouch(null);
-        const g = touchGestureRef.current;
-        touchGestureRef.current = null;
-        if (g?.offsetActive) {
-          chartRef.current?.setScrollEnabled?.(g.wasScrollEnabled);
-        }
-        setOffsetCrosshair(null);
-      }}
-    >
-      {watermarkVisible && (isFocusedPane || isPrimary) && (
-        <div
-          className="pointer-events-none select-none absolute inset-0 flex flex-col items-center justify-center gap-2 z-0 overflow-hidden"
-          aria-hidden="true"
-        >
-          {watermarkLogo && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={watermarkLogo}
-              alt=""
-              className="max-h-28 max-w-48 object-contain"
-              style={{ opacity: Math.min(0.4, Math.max(0.03, watermarkOpacity * 2.5)) }}
-            />
-          )}
-          <span
-            className="font-mono font-bold text-3xl sm:text-5xl tracking-wider text-text"
-            style={{ opacity: watermarkOpacity }}
+          setLoupeTouch(null);
+          const g = touchGestureRef.current;
+          touchGestureRef.current = null;
+          if (g?.offsetActive) {
+            chartRef.current?.setScrollEnabled?.(g.wasScrollEnabled);
+          }
+          setOffsetCrosshair(null);
+        }}
+      >
+        {watermarkVisible && (isFocusedPane || isPrimary) && (
+          <div
+            className="pointer-events-none select-none absolute inset-0 flex flex-col items-center justify-center gap-2 z-0 overflow-hidden"
+            aria-hidden="true"
           >
-            {watermarkText?.trim() ? watermarkText.trim() : `${stripSymbolWorkspaceTag(symbol)} · ${interval}`}
-          </span>
-        </div>
-      )}
-      {syncedCrosshairX && (
-        <div
-          className="pointer-events-none absolute top-0 bottom-7 z-20 border-l border-dashed border-accent/70"
-          style={{ left: syncedCrosshairX.x }}
-          aria-hidden="true"
-        >
-          {syncedCrosshairX.label && (
-            <span className="absolute bottom-0 -translate-x-1/2 rounded bg-accent/90 px-1 py-0.5 font-mono text-xs text-white shadow">
-              {syncedCrosshairX.label}
-            </span>
-          )}
-        </div>
-      )}
-      {shiftMeasure &&
-        (() => {
-          const x = Math.min(shiftMeasure.x1, shiftMeasure.x2);
-          const y = Math.min(shiftMeasure.y1, shiftMeasure.y2);
-          const w = Math.max(4, Math.abs(shiftMeasure.x2 - shiftMeasure.x1));
-          const h = Math.max(4, Math.abs(shiftMeasure.y2 - shiftMeasure.y1));
-          const diff = shiftMeasure.v2 - shiftMeasure.v1;
-          const pct = shiftMeasure.v1 !== 0 ? (diff / Math.abs(shiftMeasure.v1)) * 100 : 0;
-          const isUp = diff >= 0;
-          const durMs = Math.abs(shiftMeasure.ts2 - shiftMeasure.ts1);
-          const durMin = Math.round(durMs / 60000);
-          const durStr =
-            durMin < 60
-              ? `${durMin}m`
-              : durMin < 1440
-                ? `${Math.floor(durMin / 60)}h ${durMin % 60}m`
-                : `${Math.floor(durMin / 1440)}d ${Math.floor((durMin % 1440) / 60)}h`;
-          const volStr =
-            shiftMeasure.vol >= 1e6
-              ? `${(shiftMeasure.vol / 1e6).toFixed(2)}M`
-              : shiftMeasure.vol >= 1e3
-                ? `${(shiftMeasure.vol / 1e3).toFixed(1)}K`
-                : `${Math.round(shiftMeasure.vol)}`;
-          return (
-            <div
-              className={`pointer-events-none absolute z-30 border border-dashed ${
-                isUp ? "border-up bg-up/15" : "border-down bg-down/15"
-              }`}
-              style={{ left: x, top: y, width: w, height: h }}
-              aria-hidden="true"
-            >
-              <div
-                className={`absolute left-1/2 -translate-x-1/2 ${
-                  isUp ? "-top-8" : "-bottom-8"
-                } whitespace-nowrap rounded px-2 py-0.5 font-mono text-xs text-white shadow-lg ${
-                  isUp ? "bg-up" : "bg-down"
-                }`}
-              >
-                {diff >= 0 ? "+" : "-"}
-                {formatAssetPrice(Math.abs(diff), symbol)} ({pct >= 0 ? "+" : ""}
-                {pct.toFixed(2)}%) · {shiftMeasure.bars}b · {durStr} · Vol {volStr}
-              </div>
-            </div>
-          );
-        })()}
-      {selectedTool === "spotlight" && spotlightPos && isFocusedPane && (
-        <div
-          className="pointer-events-none absolute inset-0 z-20 transition-opacity"
-          style={{
-            background: `radial-gradient(circle 110px at ${spotlightPos.x}px ${spotlightPos.y}px, transparent 0%, rgba(0, 0, 0, 0.45) 100%)`,
-          }}
-          aria-hidden="true"
-        />
-      )}
-      {magnetSnapDot && isFocusedPane && magnetMode !== "off" && (
-        <div
-          className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
-          style={{ left: magnetSnapDot.x, top: magnetSnapDot.y }}
-          aria-hidden="true"
-        >
-          <span className="block w-3.5 h-3.5 rounded-full border-2 border-accent bg-accent/35 shadow-[0_0_8px_rgba(124,58,237,0.8)]" />
-          <span className="absolute left-3 -top-5 whitespace-nowrap rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow">
-            {magnetSnapDot.source} · {formatAssetPrice(magnetSnapDot.value, symbol)}
-          </span>
-        </div>
-      )}
-      {isPrimary && activeToolScript && activeToolPoints.length > 0 && (
-        <div className="pointer-events-auto absolute top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-amber-500/60 bg-surface/95 backdrop-blur px-3 py-1 text-xs shadow-xl">
-          <span className="font-semibold text-amber-400">{activeToolScript.title}</span>
-          <span className="text-text">
-            {activeScriptPointKey ? (
-              <>
-                {tx("انقر لتحديث النقطة:", "Click to move point:")}{" "}
-                <strong className="font-mono text-amber-300">
-                  {activeToolPoints.find((p) => p.key === activeScriptPointKey)?.label || activeScriptPointKey}
-                </strong>
-              </>
-            ) : (
-              <>
-                {tx("انقر لتحديد النقطة", "Click point")} {scriptPointIdx + 1}/{activeToolPoints.length}:{" "}
-                <strong className="font-mono text-amber-300">
-                  {activeToolPoints[scriptPointIdx]?.label || activeToolPoints[scriptPointIdx]?.key}
-                </strong>
-              </>
+            {watermarkLogo && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={watermarkLogo}
+                alt=""
+                className="max-h-28 max-w-48 object-contain"
+                style={{ opacity: Math.min(0.4, Math.max(0.03, watermarkOpacity * 2.5)) }}
+              />
             )}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveScriptToolId(null, null);
-              setScriptPointIdx(0);
-            }}
-            className="px-2 py-0.5 rounded border border-border bg-surface-2 text-muted hover:text-text text-xs"
+            <span
+              className="font-mono font-bold text-3xl sm:text-5xl tracking-wider text-text"
+              style={{ opacity: watermarkOpacity }}
+            >
+              {watermarkText?.trim() ? watermarkText.trim() : `${stripSymbolWorkspaceTag(symbol)} · ${interval}`}
+            </span>
+          </div>
+        )}
+        {syncedCrosshairX && (
+          <div
+            className="pointer-events-none absolute top-0 bottom-7 z-20 border-l border-dashed border-accent/70"
+            style={{ left: syncedCrosshairX.x }}
+            aria-hidden="true"
           >
-            {tx("إلغاء", "Cancel")}
-          </button>
-        </div>
-      )}
-      {(() => {
+            {syncedCrosshairX.label && (
+              <span className="absolute bottom-0 -translate-x-1/2 rounded bg-accent/90 px-1 py-0.5 font-mono text-xs text-white shadow">
+                {syncedCrosshairX.label}
+              </span>
+            )}
+          </div>
+        )}
+        {shiftMeasure &&
+          (() => {
+            const x = Math.min(shiftMeasure.x1, shiftMeasure.x2);
+            const y = Math.min(shiftMeasure.y1, shiftMeasure.y2);
+            const w = Math.max(4, Math.abs(shiftMeasure.x2 - shiftMeasure.x1));
+            const h = Math.max(4, Math.abs(shiftMeasure.y2 - shiftMeasure.y1));
+            const diff = shiftMeasure.v2 - shiftMeasure.v1;
+            const pct = shiftMeasure.v1 !== 0 ? (diff / Math.abs(shiftMeasure.v1)) * 100 : 0;
+            const isUp = diff >= 0;
+            const durMs = Math.abs(shiftMeasure.ts2 - shiftMeasure.ts1);
+            const durMin = Math.round(durMs / 60000);
+            const durStr =
+              durMin < 60
+                ? `${durMin}m`
+                : durMin < 1440
+                  ? `${Math.floor(durMin / 60)}h ${durMin % 60}m`
+                  : `${Math.floor(durMin / 1440)}d ${Math.floor((durMin % 1440) / 60)}h`;
+            const volStr =
+              shiftMeasure.vol >= 1e6
+                ? `${(shiftMeasure.vol / 1e6).toFixed(2)}M`
+                : shiftMeasure.vol >= 1e3
+                  ? `${(shiftMeasure.vol / 1e3).toFixed(1)}K`
+                  : `${Math.round(shiftMeasure.vol)}`;
+            return (
+              <div
+                className={`pointer-events-none absolute z-30 border border-dashed ${isUp ? "border-up bg-up/15" : "border-down bg-down/15"
+                  }`}
+                style={{ left: x, top: y, width: w, height: h }}
+                aria-hidden="true"
+              >
+                <div
+                  className={`absolute left-1/2 -translate-x-1/2 ${isUp ? "-top-8" : "-bottom-8"
+                    } whitespace-nowrap rounded px-2 py-0.5 font-mono text-xs text-white shadow-lg ${isUp ? "bg-up" : "bg-down"
+                    }`}
+                >
+                  {diff >= 0 ? "+" : "-"}
+                  {formatAssetPrice(Math.abs(diff), symbol)} ({pct >= 0 ? "+" : ""}
+                  {pct.toFixed(2)}%) · {shiftMeasure.bars}b · {durStr} · Vol {volStr}
+                </div>
+              </div>
+            );
+          })()}
+        {selectedTool === "spotlight" && spotlightPos && isFocusedPane && (
+          <div
+            className="pointer-events-none absolute inset-0 z-20 transition-opacity"
+            style={{
+              background: `radial-gradient(circle 110px at ${spotlightPos.x}px ${spotlightPos.y}px, transparent 0%, rgba(0, 0, 0, 0.45) 100%)`,
+            }}
+            aria-hidden="true"
+          />
+        )}
+        {magnetSnapDot && isFocusedPane && magnetMode !== "off" && (
+          <div
+            className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
+            style={{ left: magnetSnapDot.x, top: magnetSnapDot.y }}
+            aria-hidden="true"
+          >
+            <span className="block w-3.5 h-3.5 rounded-full border-2 border-accent bg-accent/35 shadow-[0_0_8px_rgba(124,58,237,0.8)]" />
+            <span className="absolute left-3 -top-5 whitespace-nowrap rounded bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold text-white shadow">
+              {magnetSnapDot.source} · {formatAssetPrice(magnetSnapDot.value, symbol)}
+            </span>
+          </div>
+        )}
+        {isPrimary && activeToolScript && activeToolPoints.length > 0 && (
+          <div className="pointer-events-auto absolute top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-amber-500/60 bg-surface/95 backdrop-blur px-3 py-1 text-xs shadow-xl">
+            <span className="font-semibold text-amber-400">{activeToolScript.title}</span>
+            <span className="text-text">
+              {activeScriptPointKey ? (
+                <>
+                  {tx("انقر لتحديث النقطة:", "Click to move point:")}{" "}
+                  <strong className="font-mono text-amber-300">
+                    {activeToolPoints.find((p) => p.key === activeScriptPointKey)?.label || activeScriptPointKey}
+                  </strong>
+                </>
+              ) : (
+                <>
+                  {tx("انقر لتحديد النقطة", "Click point")} {scriptPointIdx + 1}/{activeToolPoints.length}:{" "}
+                  <strong className="font-mono text-amber-300">
+                    {activeToolPoints[scriptPointIdx]?.label || activeToolPoints[scriptPointIdx]?.key}
+                  </strong>
+                </>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveScriptToolId(null, null);
+                setScriptPointIdx(0);
+              }}
+              className="px-2 py-0.5 rounded border border-border bg-surface-2 text-muted hover:text-text text-xs"
+            >
+              {tx("إلغاء", "Cancel")}
+            </button>
+          </div>
+        )}
+        {(() => {
           const panelCorners: Record<string, string> = {
             top_left: "top-12 start-3 items-start",
             top_center: "top-16 left-1/2 -translate-x-1/2 items-center",
@@ -4522,9 +4559,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             );
             const frameStyle: React.CSSProperties | undefined = panel.frame
               ? {
-                  borderColor: panel.frame.color || undefined,
-                  borderWidth: panel.frame.width ? `${panel.frame.width}px` : undefined,
-                }
+                borderColor: panel.frame.color || undefined,
+                borderWidth: panel.frame.width ? `${panel.frame.width}px` : undefined,
+              }
               : undefined;
             return (
               <div
@@ -4551,9 +4588,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     return (
                       <div
                         key={`${cell.row}-${cell.col}-${cIdx}`}
-                        className={`px-1.5 py-0.5 rounded-sm ${sizeClass(cell.size || panel.size)} ${
-                          cell.bold ? "font-bold" : ""
-                        } ${alignCls}`}
+                        className={`px-1.5 py-0.5 rounded-sm ${sizeClass(cell.size || panel.size)} ${cell.bold ? "font-bold" : ""
+                          } ${alignCls}`}
                         style={{
                           gridRow: `${cell.row + 1} / span ${Math.max(1, cell.rows ?? 1)}`,
                           gridColumn: `${cell.col + 1} / span ${Math.max(1, cell.cols ?? 1)}`,
@@ -4586,9 +4622,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               )}
               {(tableScripts.length > 0 || bottomLeftPanels.length > 0) && (
                 <div
-                  className={`pointer-events-none absolute bottom-10 start-3 z-20 flex-col gap-1.5 items-start ${
-                    mobileHudExpanded ? "flex" : "hidden sm:flex"
-                  }`}
+                  className={`pointer-events-none absolute bottom-10 start-3 z-20 flex-col gap-1.5 items-start ${mobileHudExpanded ? "flex" : "hidden sm:flex"
+                    }`}
                 >
                   {bottomLeftPanels.map(({ title: scrTitle, panel }, idx) =>
                     renderHudPanel(scrTitle, panel, idx)
@@ -4616,9 +4651,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               {otherCorners.map(([where, items]) => (
                 <div
                   key={`hud-corner-${where}`}
-                  className={`pointer-events-none absolute z-20 flex-col gap-1.5 ${panelCorners[where]} ${
-                    mobileHudExpanded ? "flex" : "hidden sm:flex"
-                  }`}
+                  className={`pointer-events-none absolute z-20 flex-col gap-1.5 ${panelCorners[where]} ${mobileHudExpanded ? "flex" : "hidden sm:flex"
+                    }`}
                 >
                   {items.map(({ title: scrTitle, panel }, idx) => renderHudPanel(scrTitle, panel, idx))}
                 </div>
@@ -4626,616 +4660,764 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             </>
           );
         })()}
-      <div
-        ref={containerRef}
-        id={paneId}
-        className="w-full h-full relative z-[1]"
-        style={{ width, height }}
-        dir="ltr"
-      />
-
-      {/* Floating One-Click Market Buy / Sell Buttons (top-right clear of VOL/indicator legend and Y-axis) */}
-      {isPrimary && quickTradeVisible && liveLastPrice !== null && liveLastPrice > 0 && (
         <div
-          data-testid="quick-trade-pill"
-          className="pointer-events-auto absolute top-2 z-20 hidden sm:flex items-center rounded-full liquid-pill overflow-hidden text-xs font-mono shadow-md"
-          style={{
-            right: priceAxisPosition === "right" ? canvasPalette.yAxisWidth + 8 : 8,
-          }}
+          ref={containerRef}
+          id={paneId}
+          className="w-full h-full relative z-[1]"
+          style={{ width, height }}
           dir="ltr"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              const riskAmt = Math.max(10, paperAccount.balance * 0.01);
-              const qty = Number((riskAmt / Math.max(1e-8, liveLastPrice * 0.01)).toFixed(liveLastPrice > 100 ? 4 : 2));
-              placePaperOrder({
-                symbol,
-                side: "sell",
-                orderType: "market",
-                qty,
-                marketPrice: liveLastPrice,
-                sl: roundAssetValue(liveLastPrice * 1.01, symbol),
-                tp: roundAssetValue(liveLastPrice * 0.98, symbol),
-                note: "1-Click Chart Sell",
-              });
-              addToast({
-                title: tx("صفقة بيع تجريبية", "Paper Sell Executed"),
-                description: `${symbol} @ ${formatAssetPrice(liveLastPrice, symbol)}`,
-                type: "info",
-                duration: 2500,
-              });
+        />
+
+        {/* Floating One-Click Market Buy / Sell Buttons (top-right clear of VOL/indicator legend and Y-axis) */}
+        {isPrimary && quickTradeVisible && liveLastPrice !== null && liveLastPrice > 0 && (
+          <div
+            data-testid="quick-trade-pill"
+            className="pointer-events-auto absolute top-2 z-20 hidden sm:flex items-center rounded-full liquid-pill overflow-hidden text-xs font-mono shadow-md"
+            style={{
+              right: priceAxisPosition === "right" ? canvasPalette.yAxisWidth + 8 : 8,
             }}
-            className="px-2.5 py-1 bg-down text-white hover:opacity-90 transition-opacity flex flex-col items-center leading-tight"
-            title={tx("بيع فوري بالماركت", "One-Click Market Sell")}
-          >
-            <span className="text-xs font-sans opacity-90">{tx("بيع", "SELL")}</span>
-            <span className="font-bold">{formatAssetPrice(liveLastPrice, symbol)}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              const riskAmt = Math.max(10, paperAccount.balance * 0.01);
-              const qty = Number((riskAmt / Math.max(1e-8, liveLastPrice * 0.01)).toFixed(liveLastPrice > 100 ? 4 : 2));
-              placePaperOrder({
-                symbol,
-                side: "buy",
-                orderType: "market",
-                qty,
-                marketPrice: liveLastPrice,
-                sl: roundAssetValue(liveLastPrice * 0.99, symbol),
-                tp: roundAssetValue(liveLastPrice * 1.02, symbol),
-                note: "1-Click Chart Buy",
-              });
-              addToast({
-                title: tx("صفقة شراء تجريبية", "Paper Buy Executed"),
-                description: `${symbol} @ ${formatAssetPrice(liveLastPrice, symbol)}`,
-                type: "success",
-                duration: 2500,
-              });
-            }}
-            className="px-2.5 py-1 bg-up text-white hover:opacity-90 transition-opacity flex flex-col items-center leading-tight"
-            title={tx("شراء فوري بالماركت", "One-Click Market Buy")}
-          >
-            <span className="text-xs font-sans opacity-90">{tx("شراء", "BUY")}</span>
-            <span className="font-bold">{formatAssetPrice(liveLastPrice, symbol)}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setQuickTradeVisible(false)}
-            className="px-1.5 py-2 text-muted hover:text-text border-s border-border/50"
-            title={tx("إخفاء أزرار الشراء/البيع السريعة", "Hide 1-Click Trade Bar")}
-            aria-label={tx("إخفاء", "Hide 1-click trade")}
-          >
-            ✕
-          </button>
-        </div>
-      )}
-
-      {/* Y-Axis Hover Crosshair Quick-Action (+) Button */}
-      {isFocusedPane && hoverAxis && (
-        <div
-          className="pointer-events-auto absolute z-20 flex items-center gap-1"
-          style={{
-            top: Math.max(12, hoverAxis.y - 11),
-            ...(priceAxisPosition === "left"
-              ? { left: canvasPalette.yAxisWidth + 2 }
-              : { right: canvasPalette.yAxisWidth + 2 }),
-          }}
-        >
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setHoverMenuOpen((p) => !p);
-            }}
-            className="h-7 px-2 rounded bg-accent text-white font-mono text-xs font-bold shadow flex items-center gap-1 hover:bg-accent-hover transition-colors"
-            title={tx(`إجراء سريع عند ${hoverAxis.price}`, `Quick action @ ${hoverAxis.price}`)}
-          >
-            <span>+</span>
-            <span>{hoverAxis.price}</span>
-          </button>
-          {hoverMenuOpen && (
-            <div
-              className={`absolute top-6 w-48 rounded-xl liquid-panel py-1 text-xs ${
-                priceAxisPosition === "left" ? "start-0" : "end-0"
-              }`}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  const lastClose = liveLastPrice ?? hoverAxis.price;
-                  addAlert({
-                    symbol,
-                    condition: hoverAxis.price >= lastClose ? "priceAbove" : "priceBelow",
-                    value: hoverAxis.price,
-                    timeframe: interval,
-                    active: true,
-                  });
-                  addToast({
-                    title: tx("تمت إضافة التنبيه", "Alert Added"),
-                    description: `${symbol} @ ${hoverAxis.price}`,
-                    type: "success",
-                    duration: 2500,
-                  });
-                  setHoverMenuOpen(false);
-                }}
-                className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
-              >
-                {tx(`تنبيه عند ${hoverAxis.price}`, `Alert @ ${hoverAxis.price}`)}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const lastClose = liveLastPrice ?? hoverAxis.price;
-                  const side = hoverAxis.price <= lastClose ? "buy" : "sell";
-                  const riskAmt = Math.max(10, paperAccount.balance * 0.01);
-                  const qty = Number((riskAmt / Math.max(1e-8, hoverAxis.price * 0.01)).toFixed(hoverAxis.price > 100 ? 4 : 2));
-                  placePaperOrder({
-                    symbol,
-                    side,
-                    orderType: "limit",
-                    qty,
-                    marketPrice: lastClose,
-                    limitPrice: hoverAxis.price,
-                    sl: side === "buy" ? roundAssetValue(hoverAxis.price * 0.99, symbol) : roundAssetValue(hoverAxis.price * 1.01, symbol),
-                    tp: side === "buy" ? roundAssetValue(hoverAxis.price * 1.02, symbol) : roundAssetValue(hoverAxis.price * 0.98, symbol),
-                  });
-                  setHoverMenuOpen(false);
-                }}
-                className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-up font-medium"
-              >
-                {liveLastPrice && hoverAxis.price <= liveLastPrice
-                  ? tx(`أمر شراء معلق @ ${hoverAxis.price}`, `Limit Buy @ ${hoverAxis.price}`)
-                  : tx(`أمر بيع معلق @ ${hoverAxis.price}`, `Limit Sell @ ${hoverAxis.price}`)}
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  const lastTs = allKlinesRef.current[allKlinesRef.current.length - 1]?.openTime ?? Date.now();
-                  addDrawing({
-                    id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `draw-${Date.now()}`,
-                    tool: "horizontal-line",
-                    symbol,
-                    points: [{ timestamp: lastTs, value: hoverAxis.price }],
-                    color: "#7c3aed",
-                    visible: true,
-                    timeframe: interval,
-                  });
-                  setHoverMenuOpen(false);
-                }}
-                className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
-              >
-                {tx(`رسم خط أفقي @ ${hoverAxis.price}`, `Horizontal Line @ ${hoverAxis.price}`)}
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Y-Axis Countdown Timer directly beneath the live last-price label */}
-      {isPrimary && countdownVisible && barCountdownText && (
-        <div
-          data-testid="yaxis-countdown"
-          className={`pointer-events-none absolute z-20 px-1.5 py-0.5 rounded bg-surface-2/95 border border-border/80 text-[11px] font-mono tabular-nums text-accent shadow-sm ${
-            priceAxisPosition === "left" ? "left-1" : "right-1"
-          }`}
-          style={{
-            top:
-              lastPricePixelY !== null
-                ? Math.max(6, Math.min(Math.max(40, candlePaneHeight - 24), Math.round(lastPricePixelY + 12)))
-                : 30,
-          }}
-          title={tx("الوقت المتبقي لإغلاق الشمعة", "Time left until candle close")}
-        >
-          {barCountdownText}
-        </div>
-      )}
-
-      {/* Subtle Mobile Legend Pill (< md) -> opens clean bottom sheet */}
-      {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
-        <>
-          <button
-            type="button"
-            data-testid="mobile-legend-pill"
-            onClick={() => setMobileLegendOpen(true)}
-            className="md:hidden pointer-events-auto absolute top-7 start-2 z-20 flex items-center gap-1.5 max-w-[calc(100%-5rem)] px-2.5 py-1 rounded-full border border-border/80 bg-surface/90 backdrop-blur text-[11px] font-mono text-text shadow-sm"
-            aria-label={tx("عرض دليل المؤشرات", "Open indicators legend")}
-          >
-            <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
-            <span className="truncate">
-              {activeIndicators
-                .slice(0, 2)
-                .map((i) => indicatorDefs.find((d) => d.id === i.defId)?.abbr ?? i.defId)
-                .concat(customScripts.slice(0, 1).map((s) => s.title))
-                .join(" · ")}
-            </span>
-            <span className="text-muted shrink-0">({activeIndicators.length + customScripts.length})</span>
-            <ChevronDown className="w-3 h-3 text-muted shrink-0" />
-          </button>
-
-          <MobileBottomSheet
-            open={mobileLegendOpen}
-            onClose={() => setMobileLegendOpen(false)}
-            title={`${tx("المؤشرات والسكربتات النشطة", "Active Indicators & Scripts")} (${activeIndicators.length + customScripts.length})`}
-            testId="mobile-legend-sheet"
-            dir={dir}
-          >
-            <div className="p-4 space-y-2 text-xs">
-              {activeIndicators.map((inst, idx) => {
-                const def = indicatorDefs.find((d) => d.id === inst.defId);
-                const label = def ? getIndicatorName(def, locale) : inst.defId;
-                return (
-                  <div
-                    key={`mob-leg-ind-${inst.id}`}
-                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
-                      inst.visible
-                        ? "border-border bg-surface-2 text-text"
-                        : "border-border/50 bg-surface text-muted opacity-65"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {inst.color && (
-                        <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: inst.color }} />
-                      )}
-                      <span className="font-mono font-semibold truncate">{def?.abbr ?? label}</span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => toggleIndicator(inst.id)}
-                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
-                        aria-label={tx("إخفاء/إظهار", "Toggle visibility")}
-                      >
-                        {inst.visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (def) {
-                            setSelectedCustomScriptId(null);
-                            setSelectedIndicator(def);
-                            setSelectedIndicatorInstanceId(inst.id);
-                            setMobileLegendOpen(false);
-                            setIndicatorsModalOpen(true);
-                          }
-                        }}
-                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted hover:text-accent"
-                        aria-label={tx("إعدادات", "Settings")}
-                      >
-                        <Settings className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={idx === 0}
-                        onClick={() => reorderIndicator(idx, idx - 1)}
-                        className="min-w-9 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted disabled:opacity-30"
-                        aria-label={tx("تحريك للأعلى", "Move Up")}
-                      >
-                        <ChevronUp className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeIndicator(inst.id)}
-                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-down"
-                        aria-label={tx("إزالة", "Remove")}
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-              {customScripts.map((scr) => {
-                const canEdit = !scr.isPrivateRuntime && Boolean(scr.source?.trim());
-                return (
-                  <div
-                    key={`mob-leg-scr-${scr.id}`}
-                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
-                      scr.visible
-                        ? "border-accent/40 bg-surface-2 text-text"
-                        : "border-border/50 bg-surface text-muted opacity-65"
-                    }`}
-                  >
-                    <span className="font-mono font-semibold text-accent truncate">{scr.title}</span>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => toggleCustomScript(scr.id)}
-                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted"
-                        aria-label={tx("إخفاء/إظهار السكربت", "Toggle script visibility")}
-                      >
-                        {scr.visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedIndicator(null);
-                          setSelectedCustomScriptId(scr.id);
-                          setMobileLegendOpen(false);
-                          setIndicatorsModalOpen(true);
-                        }}
-                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted"
-                        aria-label={tx("إعدادات السكربت", "Script settings")}
-                      >
-                        <Settings className="w-4 h-4" />
-                      </button>
-                      {canEdit && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMobileLegendOpen(false);
-                            openCustomScriptEditor(scr.id);
-                          }}
-                          className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted"
-                          aria-label={tx("تعديل الكود", "Edit source")}
-                        >
-                          <Code2 className="w-4 h-4" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => removeCustomScriptFromChart(scr.id)}
-                        className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-down"
-                        aria-label={tx("إزالة السكربت", "Remove script")}
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </MobileBottomSheet>
-        </>
-      )}
-
-      {/* Offset Long-Press Crosshair Overlay */}
-      {offsetCrosshair && (
-        <div
-          data-testid="mobile-offset-crosshair"
-          className="pointer-events-none absolute inset-0 z-30"
-          aria-hidden="true"
-        >
-          <div
-            className="absolute top-0 bottom-0 border-s border-dashed border-accent/85"
-            style={{ left: offsetCrosshair.crossX }}
-          />
-          <div
-            className="absolute start-0 end-0 border-t border-dashed border-accent/85"
-            style={{ top: offsetCrosshair.crossY }}
-          />
-          <div
-            className="absolute -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-accent bg-accent/25"
-            style={{ left: offsetCrosshair.crossX, top: offsetCrosshair.crossY }}
-          />
-          {offsetCrosshair.price !== null && (
-            <div
-              className={`absolute -translate-y-1/2 px-1.5 py-0.5 rounded bg-accent text-white font-mono text-[10px] font-bold shadow ${
-                priceAxisPosition === "left" ? "left-1" : "right-1"
-              }`}
-              style={{ top: offsetCrosshair.crossY }}
-            >
-              {formatAssetPrice(offsetCrosshair.price, symbol)}
-            </div>
-          )}
-          {offsetCrosshair.metrics && (
-            <div
-              dir="ltr"
-              style={{ left: offsetCrosshair.cardLeft, top: offsetCrosshair.cardTop, width: 214 }}
-              className="absolute rounded-xl border border-accent/50 bg-surface/95 backdrop-blur p-2.5 shadow-xl text-[11px] font-mono space-y-1"
-            >
-              <div className="flex items-center justify-between text-[10px] text-muted">
-                <span>{new Date(offsetCrosshair.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}</span>
-                <span className={offsetCrosshair.metrics.isUp ? "text-up font-bold" : "text-down font-bold"}>
-                  {offsetCrosshair.metrics.deltaPct >= 0 ? "+" : ""}
-                  {offsetCrosshair.metrics.deltaPct.toFixed(2)}%
-                </span>
-              </div>
-              <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
-                <span><span className="text-muted">O </span>{formatAssetPrice(offsetCrosshair.metrics.open, symbol)}</span>
-                <span><span className="text-muted">H </span>{formatAssetPrice(offsetCrosshair.metrics.high, symbol)}</span>
-                <span><span className="text-muted">L </span>{formatAssetPrice(offsetCrosshair.metrics.low, symbol)}</span>
-                <span><span className="text-muted">C </span>{formatAssetPrice(offsetCrosshair.metrics.close, symbol)}</span>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Tap-to-Inspect Candle Card (positioned away from finger) */}
-      {tapInspectCard && !offsetCrosshair && (
-        <div
-          data-testid="mobile-candle-inspect-card"
-          dir="ltr"
-          style={{ left: tapInspectCard.left, top: tapInspectCard.top, width: 214 }}
-          className="pointer-events-auto absolute z-30 rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl text-[11px] font-mono space-y-1"
-        >
-          <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1">
-            <span className="text-[10px] text-muted truncate">
-              {new Date(tapInspectCard.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}
-            </span>
-            <button
-              type="button"
-              onClick={() => setTapInspectCard(null)}
-              className="w-6 h-6 rounded flex items-center justify-center text-muted hover:text-text"
-              aria-label={tx("إغلاق بطاقة الشمعة", "Close candle card")}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
-            <span><span className="text-muted">O </span>{formatAssetPrice(tapInspectCard.metrics.open, symbol)}</span>
-            <span><span className="text-muted">H </span>{formatAssetPrice(tapInspectCard.metrics.high, symbol)}</span>
-            <span><span className="text-muted">L </span>{formatAssetPrice(tapInspectCard.metrics.low, symbol)}</span>
-            <span><span className="text-muted">C </span>{formatAssetPrice(tapInspectCard.metrics.close, symbol)}</span>
-          </div>
-          <div className="flex items-center justify-between text-[10px] pt-0.5 border-t border-border/60">
-            <span className={tapInspectCard.metrics.isUp ? "text-up font-semibold" : "text-down font-semibold"}>
-              Δ {tapInspectCard.metrics.delta >= 0 ? "+" : "-"}
-              {formatAssetPrice(Math.abs(tapInspectCard.metrics.delta), symbol)} (
-              {tapInspectCard.metrics.deltaPct >= 0 ? "+" : ""}
-              {tapInspectCard.metrics.deltaPct.toFixed(2)}%)
-            </span>
-          </div>
-          <div className="flex items-center justify-between text-[10px] text-muted">
-            <span>R: {formatAssetPrice(tapInspectCard.metrics.range, symbol)}</span>
-            <span>V: {formatCompactVolume(tapInspectCard.metrics.volume)}</span>
-          </div>
-        </div>
-      )}
-
-      {/* Circular Canvas Magnifier Loupe while placing drawing points */}
-      {loupeTouch && (() => {
-        const lp = computeMagnifierLoupePosition(
-          loupeTouch.x,
-          loupeTouch.y,
-          loupeTouch.containerW,
-          loupeTouch.containerH,
-          96
-        );
-        return (
-          <div
-            data-testid="mobile-magnifier-loupe"
-            style={{ left: lp.left, top: lp.top, width: 96, height: 96 }}
-            className="pointer-events-none absolute z-40 rounded-full border-2 border-accent bg-surface shadow-2xl overflow-hidden"
-            aria-hidden="true"
-          >
-            <canvas ref={loupeCanvasRef} width={96} height={96} className="w-full h-full block" />
-            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="w-5 h-px bg-accent/90" />
-              <div className="absolute h-5 w-px bg-accent/90" />
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Mobile Sticky Drawing Pill: Angle-Lock + Undo · Cancel · Done */}
-      {isFocusedPane &&
-        (isMobileViewport || loupeTouch) &&
-        ((selectedTool &&
-          selectedTool !== "crosshair" &&
-          selectedTool !== "magnet" &&
-          selectedTool !== "eraser" &&
-          selectedTool !== "spotlight") ||
-          (activeToolScript && activeToolPoints.length > 0)) && (
-          <div
-            data-testid="mobile-drawing-pill"
-            className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1 rounded-full border border-accent/50 bg-surface/95 backdrop-blur shadow-2xl text-xs"
+            dir="ltr"
           >
             <button
               type="button"
-              onClick={() => setMobileAngleLock(!mobileAngleLock)}
-              aria-pressed={mobileAngleLock}
-              className={`min-h-10 px-2.5 rounded-full border flex items-center gap-1 font-mono font-semibold transition-colors ${
-                mobileAngleLock
-                  ? "border-accent bg-accent text-white"
-                  : "border-border bg-surface-2 text-muted"
-              }`}
-              title={tx("قفل الزاوية 45°", "Angle Lock 45°")}
+              onClick={() => {
+                const riskAmt = Math.max(10, paperAccount.balance * 0.01);
+                const qty = Number((riskAmt / Math.max(1e-8, liveLastPrice * 0.01)).toFixed(liveLastPrice > 100 ? 4 : 2));
+                placePaperOrder({
+                  symbol,
+                  side: "sell",
+                  orderType: "market",
+                  qty,
+                  marketPrice: liveLastPrice,
+                  sl: roundAssetValue(liveLastPrice * 1.01, symbol),
+                  tp: roundAssetValue(liveLastPrice * 0.98, symbol),
+                  note: "1-Click Chart Sell",
+                });
+                addToast({
+                  title: tx("صفقة بيع تجريبية", "Paper Sell Executed"),
+                  description: `${symbol} @ ${formatAssetPrice(liveLastPrice, symbol)}`,
+                  type: "info",
+                  duration: 2500,
+                });
+              }}
+              className="px-2.5 py-1 bg-down text-white hover:opacity-90 transition-opacity flex flex-col items-center leading-tight"
+              title={tx("بيع فوري بالماركت", "One-Click Market Sell")}
             >
-              <Compass className="w-3.5 h-3.5" />
-              <span>45°</span>
-            </button>
-            <button
-              type="button"
-              onClick={undo}
-              className="min-h-10 px-2.5 rounded-full border border-border bg-surface-2 text-text flex items-center gap-1"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span>{tx("تراجع", "Undo")}</span>
+              <span className="text-xs font-sans opacity-90">{tx("بيع", "SELL")}</span>
+              <span className="font-bold">{formatAssetPrice(liveLastPrice, symbol)}</span>
             </button>
             <button
               type="button"
               onClick={() => {
-                if (activeDrawIdRef.current && chartRef.current) {
-                  chartRef.current.removeOverlay({ id: activeDrawIdRef.current });
-                  activeDrawIdRef.current = null;
-                }
-                setMagnetSnapDot(null);
-                setMobileAngleLock(false);
-                setSelectedTool(null);
-                setActiveScriptToolId(null, null);
+                const riskAmt = Math.max(10, paperAccount.balance * 0.01);
+                const qty = Number((riskAmt / Math.max(1e-8, liveLastPrice * 0.01)).toFixed(liveLastPrice > 100 ? 4 : 2));
+                placePaperOrder({
+                  symbol,
+                  side: "buy",
+                  orderType: "market",
+                  qty,
+                  marketPrice: liveLastPrice,
+                  sl: roundAssetValue(liveLastPrice * 0.99, symbol),
+                  tp: roundAssetValue(liveLastPrice * 1.02, symbol),
+                  note: "1-Click Chart Buy",
+                });
+                addToast({
+                  title: tx("صفقة شراء تجريبية", "Paper Buy Executed"),
+                  description: `${symbol} @ ${formatAssetPrice(liveLastPrice, symbol)}`,
+                  type: "success",
+                  duration: 2500,
+                });
               }}
-              className="min-h-10 px-2.5 rounded-full border border-border bg-surface-2 text-down flex items-center gap-1"
+              className="px-2.5 py-1 bg-up text-white hover:opacity-90 transition-opacity flex flex-col items-center leading-tight"
+              title={tx("شراء فوري بالماركت", "One-Click Market Buy")}
             >
-              <X className="w-3.5 h-3.5" />
-              <span>{tx("إلغاء", "Cancel")}</span>
+              <span className="text-xs font-sans opacity-90">{tx("شراء", "BUY")}</span>
+              <span className="font-bold">{formatAssetPrice(liveLastPrice, symbol)}</span>
             </button>
             <button
               type="button"
-              onClick={() => {
-                if (activeDrawIdRef.current && chartRef.current) {
-                  chartRef.current.removeOverlay({ id: activeDrawIdRef.current });
-                  activeDrawIdRef.current = null;
-                }
-                setMagnetSnapDot(null);
-                setMobileAngleLock(false);
-                setSelectedTool(null);
-                setActiveScriptToolId(null, null);
-              }}
-              className="min-h-10 px-3 rounded-full bg-accent text-white font-semibold flex items-center gap-1"
+              onClick={() => setQuickTradeVisible(false)}
+              className="px-1.5 py-2 text-muted hover:text-text border-s border-border/50"
+              title={tx("إخفاء أزرار الشراء/البيع السريعة", "Hide 1-Click Trade Bar")}
+              aria-label={tx("إخفاء", "Hide 1-click trade")}
             >
-              <Check className="w-3.5 h-3.5" />
-              <span>{tx("تم", "Done")}</span>
+              ✕
             </button>
           </div>
         )}
 
-      {/* Inline Hover Controls on Indicator/Script Legend Rows */}
-      {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
-        <div
-          data-testid="chart-legend-rows"
-          className="pointer-events-auto absolute top-7 start-2 z-20 hidden md:flex flex-col gap-1 max-w-xs"
-        >
-          <div className="flex items-center gap-1">
+        {/* Y-Axis Hover Crosshair Quick-Action (+) Button */}
+        {isFocusedPane && hoverAxis && (
+          <div
+            className="pointer-events-auto absolute z-20 flex items-center gap-1"
+            style={{
+              top: Math.max(12, hoverAxis.y - 11),
+              ...(priceAxisPosition === "left"
+                ? { left: canvasPalette.yAxisWidth + 2 }
+                : { right: canvasPalette.yAxisWidth + 2 }),
+            }}
+          >
             <button
               type="button"
-              onClick={() => setLegendCollapsed((p) => !p)}
-              className="px-1.5 py-0.5 rounded bg-surface/85 border border-border/70 text-[10px] font-mono text-muted hover:text-text flex items-center gap-1"
-              aria-label={legendCollapsed ? tx("توسيع دليل المؤشرات", "Expand legend rows") : tx("طي دليل المؤشرات", "Collapse legend rows")}
+              onClick={(e) => {
+                e.stopPropagation();
+                setHoverMenuOpen((p) => !p);
+              }}
+              className="h-7 px-2 rounded bg-accent text-white font-mono text-xs font-bold shadow flex items-center gap-1 hover:bg-accent-hover transition-colors"
+              title={tx(`إجراء سريع عند ${hoverAxis.price}`, `Quick action @ ${hoverAxis.price}`)}
             >
-              <span>{tx("المؤشرات", "Indicators")} ({activeIndicators.length + customScripts.length})</span>
-              {legendCollapsed ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
+              <span>+</span>
+              <span>{hoverAxis.price}</span>
             </button>
+            {hoverMenuOpen && (
+              <div
+                className={`absolute top-6 w-48 rounded-xl liquid-panel py-1 text-xs ${priceAxisPosition === "left" ? "start-0" : "end-0"
+                  }`}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lastClose = liveLastPrice ?? hoverAxis.price;
+                    addAlert({
+                      symbol,
+                      condition: hoverAxis.price >= lastClose ? "priceAbove" : "priceBelow",
+                      value: hoverAxis.price,
+                      timeframe: interval,
+                      active: true,
+                    });
+                    addToast({
+                      title: tx("تمت إضافة التنبيه", "Alert Added"),
+                      description: `${symbol} @ ${hoverAxis.price}`,
+                      type: "success",
+                      duration: 2500,
+                    });
+                    setHoverMenuOpen(false);
+                  }}
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+                >
+                  {tx(`تنبيه عند ${hoverAxis.price}`, `Alert @ ${hoverAxis.price}`)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lastClose = liveLastPrice ?? hoverAxis.price;
+                    const side = hoverAxis.price <= lastClose ? "buy" : "sell";
+                    const riskAmt = Math.max(10, paperAccount.balance * 0.01);
+                    const qty = Number((riskAmt / Math.max(1e-8, hoverAxis.price * 0.01)).toFixed(hoverAxis.price > 100 ? 4 : 2));
+                    placePaperOrder({
+                      symbol,
+                      side,
+                      orderType: "limit",
+                      qty,
+                      marketPrice: lastClose,
+                      limitPrice: hoverAxis.price,
+                      sl: side === "buy" ? roundAssetValue(hoverAxis.price * 0.99, symbol) : roundAssetValue(hoverAxis.price * 1.01, symbol),
+                      tp: side === "buy" ? roundAssetValue(hoverAxis.price * 1.02, symbol) : roundAssetValue(hoverAxis.price * 0.98, symbol),
+                    });
+                    setHoverMenuOpen(false);
+                  }}
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-up font-medium"
+                >
+                  {liveLastPrice && hoverAxis.price <= liveLastPrice
+                    ? tx(`أمر شراء معلق @ ${hoverAxis.price}`, `Limit Buy @ ${hoverAxis.price}`)
+                    : tx(`أمر بيع معلق @ ${hoverAxis.price}`, `Limit Sell @ ${hoverAxis.price}`)}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lastTs = allKlinesRef.current[allKlinesRef.current.length - 1]?.openTime ?? Date.now();
+                    addDrawing({
+                      id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `draw-${Date.now()}`,
+                      tool: "horizontal-line",
+                      symbol,
+                      points: [{ timestamp: lastTs, value: hoverAxis.price }],
+                      color: "#7c3aed",
+                      visible: true,
+                      timeframe: interval,
+                    });
+                    setHoverMenuOpen(false);
+                  }}
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+                >
+                  {tx(`رسم خط أفقي @ ${hoverAxis.price}`, `Horizontal Line @ ${hoverAxis.price}`)}
+                </button>
+              </div>
+            )}
           </div>
-          {!legendCollapsed && (
-            <div className="flex flex-col gap-0.5">
-              {activeIndicators.map((inst, idx) => {
+        )}
+
+        {/* Y-Axis Countdown Timer directly beneath the live last-price label */}
+        {isPrimary && countdownVisible && barCountdownText && (
+          <div
+            data-testid="yaxis-countdown"
+            className={`pointer-events-none absolute z-20 px-1.5 py-0.5 rounded bg-surface-2/95 border border-border/80 text-[11px] font-mono tabular-nums text-accent shadow-sm ${priceAxisPosition === "left" ? "left-1" : "right-1"
+              }`}
+            style={{
+              top:
+                lastPricePixelY !== null
+                  ? Math.max(6, Math.min(Math.max(40, candlePaneHeight - 24), Math.round(lastPricePixelY + 12)))
+                  : 30,
+            }}
+            title={tx("الوقت المتبقي لإغلاق الشمعة", "Time left until candle close")}
+          >
+            {barCountdownText}
+          </div>
+        )}
+
+        {/* Subtle Mobile Legend Pill (< md) -> opens clean bottom sheet */}
+        {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
+          <>
+            <button
+              type="button"
+              data-testid="mobile-legend-pill"
+              onClick={() => setMobileLegendOpen(true)}
+              className="md:hidden pointer-events-auto absolute top-7 start-2 z-20 flex items-center gap-1.5 max-w-[calc(100%-5rem)] px-2.5 py-1 rounded-full border border-border/80 bg-surface/90 backdrop-blur text-[11px] font-mono text-text shadow-sm"
+              aria-label={tx("عرض دليل المؤشرات", "Open indicators legend")}
+            >
+              <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
+              <span className="truncate">
+                {activeIndicators
+                  .slice(0, 2)
+                  .map((i) => indicatorDefs.find((d) => d.id === i.defId)?.abbr ?? i.defId)
+                  .concat(customScripts.slice(0, 1).map((s) => s.title))
+                  .join(" · ")}
+              </span>
+              <span className="text-muted shrink-0">({activeIndicators.length + customScripts.length})</span>
+              <ChevronDown className="w-3 h-3 text-muted shrink-0" />
+            </button>
+
+            <MobileBottomSheet
+              open={mobileLegendOpen}
+              onClose={() => setMobileLegendOpen(false)}
+              title={`${tx("المؤشرات والسكربتات النشطة", "Active Indicators & Scripts")} (${activeIndicators.length + customScripts.length})`}
+              testId="mobile-legend-sheet"
+              dir={dir}
+            >
+              <div className="p-4 space-y-2 text-xs">
+                {activeIndicators.map((inst, idx) => {
+                  const def = indicatorDefs.find((d) => d.id === inst.defId);
+                  const label = def ? getIndicatorName(def, locale) : inst.defId;
+                  return (
+                    <div
+                      key={`mob-leg-ind-${inst.id}`}
+                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${inst.visible
+                          ? "border-border bg-surface-2 text-text"
+                          : "border-border/50 bg-surface text-muted opacity-65"
+                        }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        {inst.color && (
+                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: inst.color }} />
+                        )}
+                        <span className="font-mono font-semibold truncate">{def?.abbr ?? label}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleIndicator(inst.id)}
+                          className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted hover:text-text"
+                          aria-label={tx("إخفاء/إظهار", "Toggle visibility")}
+                        >
+                          {inst.visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (def) {
+                              setSelectedCustomScriptId(null);
+                              setSelectedIndicator(def);
+                              setSelectedIndicatorInstanceId(inst.id);
+                              setMobileLegendOpen(false);
+                              setIndicatorsModalOpen(true);
+                            }
+                          }}
+                          className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted hover:text-accent"
+                          aria-label={tx("إعدادات", "Settings")}
+                        >
+                          <Settings className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => reorderIndicator(idx, idx - 1)}
+                          className="min-w-9 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted disabled:opacity-30"
+                          aria-label={tx("تحريك للأعلى", "Move Up")}
+                        >
+                          <ChevronUp className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeIndicator(inst.id)}
+                          className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-down"
+                          aria-label={tx("إزالة", "Remove")}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {customScripts.map((scr) => {
+                  const canEdit = !scr.isPrivateRuntime && Boolean(scr.source?.trim());
+                  return (
+                    <div
+                      key={`mob-leg-scr-${scr.id}`}
+                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${scr.visible
+                          ? "border-accent/40 bg-surface-2 text-text"
+                          : "border-border/50 bg-surface text-muted opacity-65"
+                        }`}
+                    >
+                      <span className="font-mono font-semibold text-accent truncate">{scr.title}</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleCustomScript(scr.id)}
+                          className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted"
+                          aria-label={tx("إخفاء/إظهار السكربت", "Toggle script visibility")}
+                        >
+                          {scr.visible ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedIndicator(null);
+                            setSelectedCustomScriptId(scr.id);
+                            setMobileLegendOpen(false);
+                            setIndicatorsModalOpen(true);
+                          }}
+                          className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted"
+                          aria-label={tx("إعدادات السكربت", "Script settings")}
+                        >
+                          <Settings className="w-4 h-4" />
+                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMobileLegendOpen(false);
+                              openCustomScriptEditor(scr.id);
+                            }}
+                            className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-muted"
+                            aria-label={tx("تعديل الكود", "Edit source")}
+                          >
+                            <Code2 className="w-4 h-4" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => removeCustomScriptFromChart(scr.id)}
+                          className="min-w-10 min-h-10 rounded-lg border border-border bg-surface flex items-center justify-center text-down"
+                          aria-label={tx("إزالة السكربت", "Remove script")}
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </MobileBottomSheet>
+          </>
+        )}
+
+        {/* Offset Long-Press Crosshair Overlay */}
+        {offsetCrosshair && (
+          <div
+            data-testid="mobile-offset-crosshair"
+            className="pointer-events-none absolute inset-0 z-30"
+            aria-hidden="true"
+          >
+            <div
+              className="absolute top-0 bottom-0 border-s border-dashed border-accent/85"
+              style={{ left: offsetCrosshair.crossX }}
+            />
+            <div
+              className="absolute start-0 end-0 border-t border-dashed border-accent/85"
+              style={{ top: offsetCrosshair.crossY }}
+            />
+            <div
+              className="absolute -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full border-2 border-accent bg-accent/25"
+              style={{ left: offsetCrosshair.crossX, top: offsetCrosshair.crossY }}
+            />
+            {offsetCrosshair.price !== null && (
+              <div
+                className={`absolute -translate-y-1/2 px-1.5 py-0.5 rounded bg-accent text-white font-mono text-[10px] font-bold shadow ${priceAxisPosition === "left" ? "left-1" : "right-1"
+                  }`}
+                style={{ top: offsetCrosshair.crossY }}
+              >
+                {formatAssetPrice(offsetCrosshair.price, symbol)}
+              </div>
+            )}
+            {offsetCrosshair.metrics && (
+              <div
+                dir="ltr"
+                style={{ left: offsetCrosshair.cardLeft, top: offsetCrosshair.cardTop, width: 214 }}
+                className="absolute rounded-xl border border-accent/50 bg-surface/95 backdrop-blur p-2.5 shadow-xl text-[11px] font-mono space-y-1"
+              >
+                <div className="flex items-center justify-between text-[10px] text-muted">
+                  <span>{new Date(offsetCrosshair.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}</span>
+                  <span className={offsetCrosshair.metrics.isUp ? "text-up font-bold" : "text-down font-bold"}>
+                    {offsetCrosshair.metrics.deltaPct >= 0 ? "+" : ""}
+                    {offsetCrosshair.metrics.deltaPct.toFixed(2)}%
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
+                  <span><span className="text-muted">O </span>{formatAssetPrice(offsetCrosshair.metrics.open, symbol)}</span>
+                  <span><span className="text-muted">H </span>{formatAssetPrice(offsetCrosshair.metrics.high, symbol)}</span>
+                  <span><span className="text-muted">L </span>{formatAssetPrice(offsetCrosshair.metrics.low, symbol)}</span>
+                  <span><span className="text-muted">C </span>{formatAssetPrice(offsetCrosshair.metrics.close, symbol)}</span>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tap-to-Inspect Candle Card (positioned away from finger) */}
+        {tapInspectCard && !offsetCrosshair && (
+          <div
+            data-testid="mobile-candle-inspect-card"
+            dir="ltr"
+            style={{ left: tapInspectCard.left, top: tapInspectCard.top, width: 214 }}
+            className="pointer-events-auto absolute z-30 rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl text-[11px] font-mono space-y-1"
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1">
+              <span className="text-[10px] text-muted truncate">
+                {new Date(tapInspectCard.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setTapInspectCard(null)}
+                className="w-6 h-6 rounded flex items-center justify-center text-muted hover:text-text"
+                aria-label={tx("إغلاق بطاقة الشمعة", "Close candle card")}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-x-2 gap-y-0.5">
+              <span><span className="text-muted">O </span>{formatAssetPrice(tapInspectCard.metrics.open, symbol)}</span>
+              <span><span className="text-muted">H </span>{formatAssetPrice(tapInspectCard.metrics.high, symbol)}</span>
+              <span><span className="text-muted">L </span>{formatAssetPrice(tapInspectCard.metrics.low, symbol)}</span>
+              <span><span className="text-muted">C </span>{formatAssetPrice(tapInspectCard.metrics.close, symbol)}</span>
+            </div>
+            <div className="flex items-center justify-between text-[10px] pt-0.5 border-t border-border/60">
+              <span className={tapInspectCard.metrics.isUp ? "text-up font-semibold" : "text-down font-semibold"}>
+                Δ {tapInspectCard.metrics.delta >= 0 ? "+" : "-"}
+                {formatAssetPrice(Math.abs(tapInspectCard.metrics.delta), symbol)} (
+                {tapInspectCard.metrics.deltaPct >= 0 ? "+" : ""}
+                {tapInspectCard.metrics.deltaPct.toFixed(2)}%)
+              </span>
+            </div>
+            <div className="flex items-center justify-between text-[10px] text-muted">
+              <span>R: {formatAssetPrice(tapInspectCard.metrics.range, symbol)}</span>
+              <span>V: {formatCompactVolume(tapInspectCard.metrics.volume)}</span>
+            </div>
+          </div>
+        )}
+
+        {/* Circular Canvas Magnifier Loupe while placing drawing points */}
+        {loupeTouch && (() => {
+          const lp = computeMagnifierLoupePosition(
+            loupeTouch.x,
+            loupeTouch.y,
+            loupeTouch.containerW,
+            loupeTouch.containerH,
+            96
+          );
+          return (
+            <div
+              data-testid="mobile-magnifier-loupe"
+              style={{ left: lp.left, top: lp.top, width: 96, height: 96 }}
+              className="pointer-events-none absolute z-40 rounded-full border-2 border-accent bg-surface shadow-2xl overflow-hidden"
+              aria-hidden="true"
+            >
+              <canvas ref={loupeCanvasRef} width={96} height={96} className="w-full h-full block" />
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div className="w-5 h-px bg-accent/90" />
+                <div className="absolute h-5 w-px bg-accent/90" />
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Mobile Sticky Drawing Pill: Angle-Lock + Undo · Cancel · Done */}
+        {isFocusedPane &&
+          (isMobileViewport || loupeTouch) &&
+          ((selectedTool &&
+            selectedTool !== "crosshair" &&
+            selectedTool !== "magnet" &&
+            selectedTool !== "eraser" &&
+            selectedTool !== "spotlight") ||
+            (activeToolScript && activeToolPoints.length > 0)) && (
+            <div
+              data-testid="mobile-drawing-pill"
+              className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1 rounded-full border border-accent/50 bg-surface/95 backdrop-blur shadow-2xl text-xs"
+            >
+              <button
+                type="button"
+                onClick={() => setMobileAngleLock(!mobileAngleLock)}
+                aria-pressed={mobileAngleLock}
+                className={`min-h-10 px-2.5 rounded-full border flex items-center gap-1 font-mono font-semibold transition-colors ${mobileAngleLock
+                    ? "border-accent bg-accent text-white"
+                    : "border-border bg-surface-2 text-muted"
+                  }`}
+                title={tx("قفل الزاوية 45°", "Angle Lock 45°")}
+              >
+                <Compass className="w-3.5 h-3.5" />
+                <span>45°</span>
+              </button>
+              <button
+                type="button"
+                onClick={undo}
+                className="min-h-10 px-2.5 rounded-full border border-border bg-surface-2 text-text flex items-center gap-1"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span>{tx("تراجع", "Undo")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeDrawIdRef.current && chartRef.current) {
+                    removeDraftOverlay(chartRef.current, activeDrawIdRef.current);
+                    activeDrawIdRef.current = null;
+                  } else if (chartRef.current) {
+                    removeDraftOverlay(chartRef.current, null);
+                  }
+                  setMagnetSnapDot(null);
+                  setMobileAngleLock(false);
+                  setSelectedTool(null);
+                  setActiveScriptToolId(null, null);
+                }}
+                className="min-h-10 px-2.5 rounded-full border border-border bg-surface-2 text-down flex items-center gap-1"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>{tx("إلغاء", "Cancel")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeDrawIdRef.current && chartRef.current) {
+                    removeDraftOverlay(chartRef.current, activeDrawIdRef.current);
+                    activeDrawIdRef.current = null;
+                  } else if (chartRef.current) {
+                    removeDraftOverlay(chartRef.current, null);
+                  }
+                  setMagnetSnapDot(null);
+                  setMobileAngleLock(false);
+                  setSelectedTool(null);
+                  setActiveScriptToolId(null, null);
+                }}
+                className="min-h-10 px-3 rounded-full bg-accent text-white font-semibold flex items-center gap-1"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>{tx("تم", "Done")}</span>
+              </button>
+            </div>
+          )}
+
+        {/* Inline Hover Controls on Indicator/Script Legend Rows */}
+        {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
+          <div
+            data-testid="chart-legend-rows"
+            className="pointer-events-auto absolute top-7 start-2 z-20 hidden md:flex flex-col gap-1 max-w-xs"
+          >
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setLegendCollapsed((p) => !p)}
+                className="px-1.5 py-0.5 rounded bg-surface/85 border border-border/70 text-[10px] font-mono text-muted hover:text-text flex items-center gap-1"
+                aria-label={legendCollapsed ? tx("توسيع دليل المؤشرات", "Expand legend rows") : tx("طي دليل المؤشرات", "Collapse legend rows")}
+              >
+                <span>{tx("المؤشرات", "Indicators")} ({activeIndicators.length + customScripts.length})</span>
+                {legendCollapsed ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
+              </button>
+            </div>
+            {!legendCollapsed && (
+              <div className="flex flex-col gap-0.5">
+                {activeIndicators.map((inst, idx) => {
+                  const def = indicatorDefs.find((d) => d.id === inst.defId);
+                  const label = def ? getIndicatorName(def, locale) : inst.defId;
+                  return (
+                    <div
+                      key={`leg-ind-${inst.id}`}
+                      draggable
+                      onDragStart={() => setLegendDragIdx(idx)}
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={() => {
+                        if (legendDragIdx !== null && legendDragIdx !== idx) {
+                          reorderIndicator(legendDragIdx, idx);
+                        }
+                        setLegendDragIdx(null);
+                      }}
+                      onDragEnd={() => setLegendDragIdx(null)}
+                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors ${inst.visible
+                          ? "border-border/70 bg-surface/85 text-text"
+                          : "border-border/40 bg-surface/50 text-muted opacity-60"
+                        }`}
+                    >
+                      {inst.color && (
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: inst.color }} />
+                      )}
+                      <span className={`font-mono truncate max-w-[130px] ${inst.visible ? "" : "line-through"}`}>{def?.abbr ?? label}</span>
+                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ms-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleIndicator(inst.id)}
+                          className="p-0.5 text-muted hover:text-text"
+                          aria-label={tx("إخفاء/إظهار", "Toggle visibility")}
+                        >
+                          {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (def) {
+                              setSelectedCustomScriptId(null);
+                              setSelectedIndicator(def);
+                              setSelectedIndicatorInstanceId(inst.id);
+                              setIndicatorsModalOpen(true);
+                            }
+                          }}
+                          className="p-0.5 text-muted hover:text-accent"
+                          aria-label={tx("إعدادات", "Settings")}
+                        >
+                          <Settings className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => reorderIndicator(idx, idx - 1)}
+                          className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
+                          aria-label={tx("تحريك للأعلى", "Move Up")}
+                        >
+                          <ChevronUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === activeIndicators.length - 1}
+                          onClick={() => reorderIndicator(idx, idx + 1)}
+                          className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
+                          aria-label={tx("تحريك للأسفل", "Move Down")}
+                        >
+                          <ChevronDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeIndicator(inst.id)}
+                          className="p-0.5 text-muted hover:text-down"
+                          aria-label={tx("إزالة", "Remove")}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {customScripts.map((scr, idx) => {
+                  const canEdit = !scr.isPrivateRuntime && Boolean(scr.source?.trim());
+                  return (
+                    <div
+                      key={`leg-scr-${scr.id}`}
+                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors ${scr.visible
+                          ? "border-accent/40 bg-surface/85 text-text"
+                          : "border-border/40 bg-surface/50 text-muted opacity-60"
+                        }`}
+                    >
+                      <span className={`font-mono truncate max-w-[130px] ${scr.visible ? "text-accent" : "text-muted line-through"}`}>{scr.title}</span>
+                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ms-1">
+                        <button
+                          type="button"
+                          onClick={() => toggleCustomScript(scr.id)}
+                          className="p-0.5 text-muted hover:text-text"
+                          aria-label={tx("إخفاء/إظهار السكربت", "Toggle script visibility")}
+                        >
+                          {scr.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedIndicator(null);
+                            setSelectedCustomScriptId(scr.id);
+                            setIndicatorsModalOpen(true);
+                          }}
+                          className="p-0.5 text-muted hover:text-accent"
+                          aria-label={tx("إعدادات السكربت", "Script settings")}
+                        >
+                          <Settings className="w-3 h-3" />
+                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => openCustomScriptEditor(scr.id)}
+                            className="p-0.5 text-muted hover:text-accent"
+                            aria-label={tx("تعديل الكود", "Edit source")}
+                          >
+                            <Code2 className="w-3 h-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => reorderCustomScripts(idx, idx - 1)}
+                          className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
+                          aria-label={tx("تحريك السكربت للأعلى", "Move script up")}
+                        >
+                          <ChevronUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === customScripts.length - 1}
+                          onClick={() => reorderCustomScripts(idx, idx + 1)}
+                          className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
+                          aria-label={tx("تحريك السكربت للأسفل", "Move script down")}
+                        >
+                          <ChevronDown className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeCustomScriptFromChart(scr.id)}
+                          className="p-0.5 text-muted hover:text-down"
+                          aria-label={tx("إزالة السكربت", "Remove script")}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Sub-Pane Header Hover Controls (Collapse/Expand, Maximize/Restore, Move Up/Down, Gear, {}, Eye, Remove) */}
+        {isFocusedPane && (
+          <>
+            {activeIndicators
+              .filter((i) => i.panel === "separate" && i.visible)
+              .map((inst, sIdx) => {
+                const pId = `pane_${inst.id}`;
                 const def = indicatorDefs.find((d) => d.id === inst.defId);
-                const label = def ? getIndicatorName(def, locale) : inst.defId;
+                const isCollapsed = Boolean(collapsedPanes[pId]);
+                const isMax = maximizedPaneId === pId;
+                const topY = subPaneOffsets[pId] ?? candlePaneHeight + 6 + sIdx * 96;
+                const fullIdx = activeIndicators.findIndex((x) => x.id === inst.id);
                 return (
                   <div
-                    key={`leg-ind-${inst.id}`}
-                    draggable
-                    onDragStart={() => setLegendDragIdx(idx)}
-                    onDragOver={(e) => e.preventDefault()}
-                    onDrop={() => {
-                      if (legendDragIdx !== null && legendDragIdx !== idx) {
-                        reorderIndicator(legendDragIdx, idx);
-                      }
-                      setLegendDragIdx(null);
-                    }}
-                    onDragEnd={() => setLegendDragIdx(null)}
-                    className={`group flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors ${
-                      inst.visible
-                        ? "border-border/70 bg-surface/85 text-text"
-                        : "border-border/40 bg-surface/50 text-muted opacity-60"
-                    }`}
+                    key={`subhdr-${inst.id}`}
+                    data-testid={`subpane-header-${inst.id}`}
+                    style={{ top: Math.max(8, topY) }}
+                    className="group pointer-events-auto absolute start-2 z-20 flex items-center gap-1 px-2 py-0.5 rounded bg-surface/90 border border-border/70 text-[11px] shadow-sm"
                   >
-                    {inst.color && (
-                      <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: inst.color }} />
-                    )}
-                    <span className={`font-mono truncate max-w-[130px] ${inst.visible ? "" : "line-through"}`}>{def?.abbr ?? label}</span>
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ms-1">
+                    <span className="font-mono font-semibold text-text">{def?.abbr ?? inst.defId}</span>
+                    <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={() => toggleIndicator(inst.id)}
                         className="p-0.5 text-muted hover:text-text"
-                        aria-label={tx("إخفاء/إظهار", "Toggle visibility")}
+                        aria-label={tx("إخفاء اللوحة", "Hide sub-pane")}
                       >
-                        {inst.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        <Eye className="w-3 h-3" />
                       </button>
                       <button
                         type="button"
@@ -5248,25 +5430,57 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                           }
                         }}
                         className="p-0.5 text-muted hover:text-accent"
-                        aria-label={tx("إعدادات", "Settings")}
+                        aria-label={tx("إعدادات اللوحة", "Sub-pane settings")}
                       >
                         <Settings className="w-3 h-3" />
                       </button>
                       <button
                         type="button"
-                        disabled={idx === 0}
-                        onClick={() => reorderIndicator(idx, idx - 1)}
+                        onClick={() => {
+                          const next = !isCollapsed;
+                          setCollapsedPanes((prev) => ({ ...prev, [pId]: next }));
+                          chartRef.current?.setPaneOptions?.({ id: pId, state: next ? "minimize" : "normal" });
+                        }}
+                        className="p-0.5 text-muted hover:text-accent"
+                        title={isCollapsed ? tx("توسيع اللوحة", "Expand pane") : tx("طي اللوحة", "Collapse pane")}
+                        aria-label={isCollapsed ? tx("توسيع اللوحة", "Expand pane") : tx("طي اللوحة", "Collapse pane")}
+                      >
+                        {isCollapsed ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextMax = isMax ? null : pId;
+                          setMaximizedPaneId(nextMax);
+                          chartRef.current?.setPaneOptions?.({ id: pId, state: nextMax ? "maximize" : "normal" });
+                        }}
+                        className="p-0.5 text-muted hover:text-accent"
+                        title={isMax ? tx("استعادة اللوحة", "Restore pane") : tx("تكبير اللوحة", "Maximize pane")}
+                        aria-label={isMax ? tx("استعادة اللوحة", "Restore pane") : tx("تكبير اللوحة", "Maximize pane")}
+                      >
+                        {isMax ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={fullIdx <= 0}
+                        onClick={() => {
+                          if (fullIdx > 0) reorderIndicator(fullIdx, fullIdx - 1);
+                        }}
                         className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
-                        aria-label={tx("تحريك للأعلى", "Move Up")}
+                        aria-label={tx("تحريك اللوحة للأعلى", "Move pane up")}
                       >
                         <ChevronUp className="w-3 h-3" />
                       </button>
                       <button
                         type="button"
-                        disabled={idx === activeIndicators.length - 1}
-                        onClick={() => reorderIndicator(idx, idx + 1)}
+                        disabled={fullIdx < 0 || fullIdx >= activeIndicators.length - 1}
+                        onClick={() => {
+                          if (fullIdx >= 0 && fullIdx < activeIndicators.length - 1) {
+                            reorderIndicator(fullIdx, fullIdx + 1);
+                          }
+                        }}
                         className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
-                        aria-label={tx("تحريك للأسفل", "Move Down")}
+                        aria-label={tx("تحريك اللوحة للأسفل", "Move pane down")}
                       >
                         <ChevronDown className="w-3 h-3" />
                       </button>
@@ -5274,7 +5488,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                         type="button"
                         onClick={() => removeIndicator(inst.id)}
                         className="p-0.5 text-muted hover:text-down"
-                        aria-label={tx("إزالة", "Remove")}
+                        aria-label={tx("حذف اللوحة", "Remove sub-pane")}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -5282,26 +5496,31 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   </div>
                 );
               })}
-              {customScripts.map((scr, idx) => {
+            {customScripts
+              .filter((s) => !s.overlay && s.scriptKind !== "tool" && s.visible)
+              .map((scr, sIdx) => {
+                const pId = `pane_scr_${scr.id}`;
+                const isCollapsed = Boolean(collapsedPanes[pId]);
+                const isMax = maximizedPaneId === pId;
                 const canEdit = !scr.isPrivateRuntime && Boolean(scr.source?.trim());
+                const topY = subPaneOffsets[pId] ?? candlePaneHeight + 6 + (sIdx + 1) * 96;
+                const fullIdx = customScripts.findIndex((x) => x.id === scr.id);
                 return (
                   <div
-                    key={`leg-scr-${scr.id}`}
-                    className={`group flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors ${
-                      scr.visible
-                        ? "border-accent/40 bg-surface/85 text-text"
-                        : "border-border/40 bg-surface/50 text-muted opacity-60"
-                    }`}
+                    key={`subhdr-scr-${scr.id}`}
+                    data-testid={`subpane-header-scr-${scr.id}`}
+                    style={{ top: Math.max(8, topY) }}
+                    className="group pointer-events-auto absolute start-2 z-20 flex items-center gap-1 px-2 py-0.5 rounded bg-surface/90 border border-accent/40 text-[11px] shadow-sm"
                   >
-                    <span className={`font-mono truncate max-w-[130px] ${scr.visible ? "text-accent" : "text-muted line-through"}`}>{scr.title}</span>
-                    <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity ms-1">
+                    <span className="font-mono font-semibold text-accent">{scr.title}</span>
+                    <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={() => toggleCustomScript(scr.id)}
                         className="p-0.5 text-muted hover:text-text"
-                        aria-label={tx("إخفاء/إظهار السكربت", "Toggle script visibility")}
+                        aria-label={tx("إخفاء لوحة السكربت", "Hide script sub-pane")}
                       >
-                        {scr.visible ? <Eye className="w-3 h-3" /> : <EyeOff className="w-3 h-3" />}
+                        <Eye className="w-3 h-3" />
                       </button>
                       <button
                         type="button"
@@ -5320,26 +5539,56 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                           type="button"
                           onClick={() => openCustomScriptEditor(scr.id)}
                           className="p-0.5 text-muted hover:text-accent"
-                          aria-label={tx("تعديل الكود", "Edit source")}
+                          aria-label={tx("تعديل كود السكربت", "Edit script source")}
                         >
                           <Code2 className="w-3 h-3" />
                         </button>
                       )}
                       <button
                         type="button"
-                        disabled={idx === 0}
-                        onClick={() => reorderCustomScripts(idx, idx - 1)}
+                        onClick={() => {
+                          const next = !isCollapsed;
+                          setCollapsedPanes((prev) => ({ ...prev, [pId]: next }));
+                          chartRef.current?.setPaneOptions?.({ id: pId, state: next ? "minimize" : "normal" });
+                        }}
+                        className="p-0.5 text-muted hover:text-accent"
+                        aria-label={isCollapsed ? tx("توسيع اللوحة", "Expand pane") : tx("طي اللوحة", "Collapse pane")}
+                      >
+                        {isCollapsed ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextMax = isMax ? null : pId;
+                          setMaximizedPaneId(nextMax);
+                          chartRef.current?.setPaneOptions?.({ id: pId, state: nextMax ? "maximize" : "normal" });
+                        }}
+                        className="p-0.5 text-muted hover:text-accent"
+                        aria-label={isMax ? tx("استعادة اللوحة", "Restore pane") : tx("تكبير اللوحة", "Maximize pane")}
+                      >
+                        {isMax ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={fullIdx <= 0}
+                        onClick={() => {
+                          if (fullIdx > 0) reorderCustomScripts(fullIdx, fullIdx - 1);
+                        }}
                         className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
-                        aria-label={tx("تحريك السكربت للأعلى", "Move script up")}
+                        aria-label={tx("تحريك للأعلى", "Move Up")}
                       >
                         <ChevronUp className="w-3 h-3" />
                       </button>
                       <button
                         type="button"
-                        disabled={idx === customScripts.length - 1}
-                        onClick={() => reorderCustomScripts(idx, idx + 1)}
+                        disabled={fullIdx < 0 || fullIdx >= customScripts.length - 1}
+                        onClick={() => {
+                          if (fullIdx >= 0 && fullIdx < customScripts.length - 1) {
+                            reorderCustomScripts(fullIdx, fullIdx + 1);
+                          }
+                        }}
                         className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
-                        aria-label={tx("تحريك السكربت للأسفل", "Move script down")}
+                        aria-label={tx("تحريك للأسفل", "Move Down")}
                       >
                         <ChevronDown className="w-3 h-3" />
                       </button>
@@ -5347,7 +5596,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                         type="button"
                         onClick={() => removeCustomScriptFromChart(scr.id)}
                         className="p-0.5 text-muted hover:text-down"
-                        aria-label={tx("إزالة السكربت", "Remove script")}
+                        aria-label={tx("حذف السكربت", "Remove script")}
                       >
                         <X className="w-3 h-3" />
                       </button>
@@ -5355,806 +5604,583 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   </div>
                 );
               })}
-            </div>
-          )}
-        </div>
-      )}
+          </>
+        )}
 
-      {/* Sub-Pane Header Hover Controls (Collapse/Expand, Maximize/Restore, Move Up/Down, Gear, {}, Eye, Remove) */}
-      {isFocusedPane && (
-        <>
-          {activeIndicators
-            .filter((i) => i.panel === "separate" && i.visible)
-            .map((inst, sIdx) => {
-              const pId = `pane_${inst.id}`;
-              const def = indicatorDefs.find((d) => d.id === inst.defId);
-              const isCollapsed = Boolean(collapsedPanes[pId]);
-              const isMax = maximizedPaneId === pId;
-              const topY = subPaneOffsets[pId] ?? candlePaneHeight + 6 + sIdx * 96;
-              const fullIdx = activeIndicators.findIndex((x) => x.id === inst.id);
-              return (
-                <div
-                  key={`subhdr-${inst.id}`}
-                  data-testid={`subpane-header-${inst.id}`}
-                  style={{ top: Math.max(8, topY) }}
-                  className="group pointer-events-auto absolute start-2 z-20 flex items-center gap-1 px-2 py-0.5 rounded bg-surface/90 border border-border/70 text-[11px] shadow-sm"
-                >
-                  <span className="font-mono font-semibold text-text">{def?.abbr ?? inst.defId}</span>
-                  <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                    <button
-                      type="button"
-                      onClick={() => toggleIndicator(inst.id)}
-                      className="p-0.5 text-muted hover:text-text"
-                      aria-label={tx("إخفاء اللوحة", "Hide sub-pane")}
-                    >
-                      <Eye className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (def) {
-                          setSelectedCustomScriptId(null);
-                          setSelectedIndicator(def);
-                          setSelectedIndicatorInstanceId(inst.id);
-                          setIndicatorsModalOpen(true);
-                        }
-                      }}
-                      className="p-0.5 text-muted hover:text-accent"
-                      aria-label={tx("إعدادات اللوحة", "Sub-pane settings")}
-                    >
-                      <Settings className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !isCollapsed;
-                        setCollapsedPanes((prev) => ({ ...prev, [pId]: next }));
-                        chartRef.current?.setPaneOptions?.({ id: pId, state: next ? "minimize" : "normal" });
-                      }}
-                      className="p-0.5 text-muted hover:text-accent"
-                      title={isCollapsed ? tx("توسيع اللوحة", "Expand pane") : tx("طي اللوحة", "Collapse pane")}
-                      aria-label={isCollapsed ? tx("توسيع اللوحة", "Expand pane") : tx("طي اللوحة", "Collapse pane")}
-                    >
-                      {isCollapsed ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextMax = isMax ? null : pId;
-                        setMaximizedPaneId(nextMax);
-                        chartRef.current?.setPaneOptions?.({ id: pId, state: nextMax ? "maximize" : "normal" });
-                      }}
-                      className="p-0.5 text-muted hover:text-accent"
-                      title={isMax ? tx("استعادة اللوحة", "Restore pane") : tx("تكبير اللوحة", "Maximize pane")}
-                      aria-label={isMax ? tx("استعادة اللوحة", "Restore pane") : tx("تكبير اللوحة", "Maximize pane")}
-                    >
-                      {isMax ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={fullIdx <= 0}
-                      onClick={() => {
-                        if (fullIdx > 0) reorderIndicator(fullIdx, fullIdx - 1);
-                      }}
-                      className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
-                      aria-label={tx("تحريك اللوحة للأعلى", "Move pane up")}
-                    >
-                      <ChevronUp className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={fullIdx < 0 || fullIdx >= activeIndicators.length - 1}
-                      onClick={() => {
-                        if (fullIdx >= 0 && fullIdx < activeIndicators.length - 1) {
-                          reorderIndicator(fullIdx, fullIdx + 1);
-                        }
-                      }}
-                      className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
-                      aria-label={tx("تحريك اللوحة للأسفل", "Move pane down")}
-                    >
-                      <ChevronDown className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeIndicator(inst.id)}
-                      className="p-0.5 text-muted hover:text-down"
-                      aria-label={tx("حذف اللوحة", "Remove sub-pane")}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          {customScripts
-            .filter((s) => !s.overlay && s.scriptKind !== "tool" && s.visible)
-            .map((scr, sIdx) => {
-              const pId = `pane_scr_${scr.id}`;
-              const isCollapsed = Boolean(collapsedPanes[pId]);
-              const isMax = maximizedPaneId === pId;
-              const canEdit = !scr.isPrivateRuntime && Boolean(scr.source?.trim());
-              const topY = subPaneOffsets[pId] ?? candlePaneHeight + 6 + (sIdx + 1) * 96;
-              const fullIdx = customScripts.findIndex((x) => x.id === scr.id);
-              return (
-                <div
-                  key={`subhdr-scr-${scr.id}`}
-                  data-testid={`subpane-header-scr-${scr.id}`}
-                  style={{ top: Math.max(8, topY) }}
-                  className="group pointer-events-auto absolute start-2 z-20 flex items-center gap-1 px-2 py-0.5 rounded bg-surface/90 border border-accent/40 text-[11px] shadow-sm"
-                >
-                  <span className="font-mono font-semibold text-accent">{scr.title}</span>
-                  <div className="flex items-center gap-0.5 opacity-60 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                    <button
-                      type="button"
-                      onClick={() => toggleCustomScript(scr.id)}
-                      className="p-0.5 text-muted hover:text-text"
-                      aria-label={tx("إخفاء لوحة السكربت", "Hide script sub-pane")}
-                    >
-                      <Eye className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedIndicator(null);
-                        setSelectedCustomScriptId(scr.id);
-                        setIndicatorsModalOpen(true);
-                      }}
-                      className="p-0.5 text-muted hover:text-accent"
-                      aria-label={tx("إعدادات السكربت", "Script settings")}
-                    >
-                      <Settings className="w-3 h-3" />
-                    </button>
-                    {canEdit && (
-                      <button
-                        type="button"
-                        onClick={() => openCustomScriptEditor(scr.id)}
-                        className="p-0.5 text-muted hover:text-accent"
-                        aria-label={tx("تعديل كود السكربت", "Edit script source")}
-                      >
-                        <Code2 className="w-3 h-3" />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = !isCollapsed;
-                        setCollapsedPanes((prev) => ({ ...prev, [pId]: next }));
-                        chartRef.current?.setPaneOptions?.({ id: pId, state: next ? "minimize" : "normal" });
-                      }}
-                      className="p-0.5 text-muted hover:text-accent"
-                      aria-label={isCollapsed ? tx("توسيع اللوحة", "Expand pane") : tx("طي اللوحة", "Collapse pane")}
-                    >
-                      {isCollapsed ? <ChevronDown className="w-3 h-3" /> : <ChevronUp className="w-3 h-3" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextMax = isMax ? null : pId;
-                        setMaximizedPaneId(nextMax);
-                        chartRef.current?.setPaneOptions?.({ id: pId, state: nextMax ? "maximize" : "normal" });
-                      }}
-                      className="p-0.5 text-muted hover:text-accent"
-                      aria-label={isMax ? tx("استعادة اللوحة", "Restore pane") : tx("تكبير اللوحة", "Maximize pane")}
-                    >
-                      {isMax ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={fullIdx <= 0}
-                      onClick={() => {
-                        if (fullIdx > 0) reorderCustomScripts(fullIdx, fullIdx - 1);
-                      }}
-                      className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
-                      aria-label={tx("تحريك للأعلى", "Move Up")}
-                    >
-                      <ChevronUp className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={fullIdx < 0 || fullIdx >= customScripts.length - 1}
-                      onClick={() => {
-                        if (fullIdx >= 0 && fullIdx < customScripts.length - 1) {
-                          reorderCustomScripts(fullIdx, fullIdx + 1);
-                        }
-                      }}
-                      className="p-0.5 text-muted hover:text-accent disabled:opacity-30"
-                      aria-label={tx("تحريك للأسفل", "Move Down")}
-                    >
-                      <ChevronDown className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeCustomScriptFromChart(scr.id)}
-                      className="p-0.5 text-muted hover:text-down"
-                      aria-label={tx("حذف السكربت", "Remove script")}
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-        </>
-      )}
-
-      {/* Drag-from-Position SL / TP Bracket Creation Handles */}
-      {isMatchingPrimary &&
-        paperOrders
-          .filter((o) => o.symbol === symbol && (o.status === "open" || o.status === "pending"))
-          .map((ord) => {
-            const ep = ord.status === "pending" ? ord.limitPrice ?? ord.entryPrice : ord.entryPrice;
-            const yPx = orderEntryPixels[ord.id];
-            if (typeof yPx !== "number" || !Number.isFinite(yPx)) return null;
-            const missingSl = !ord.sl || ord.sl <= 0;
-            const missingTp = !ord.tp || ord.tp <= 0;
-            if (!missingSl && !missingTp) return null;
-            const startBracketDrag = (kind: "sl" | "tp", e: React.MouseEvent) => {
-              e.preventDefault();
-              e.stopPropagation();
-              const stage = stageRef.current;
-              if (!stage) return;
-              const rect = stage.getBoundingClientRect();
-              const updateTargetFromClientY = (clientY: number) => {
-                const relY = Math.max(8, Math.min(rect.height - 8, clientY - rect.top));
-                let targetPrice = ep;
-                try {
-                  const conv = chartRef.current?.convertFromPixel?.([{ x: rect.width / 2, y: relY }], { paneId: "candle_pane" });
-                  const pt = Array.isArray(conv) ? conv[0] : conv;
-                  if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-                    targetPrice = roundAssetValue(pt.value, symbol);
-                  }
-                } catch {
-                  // ignore
-                }
-                setBracketDrag({
-                  orderId: ord.id,
-                  kind,
-                  entryPrice: ep,
-                  side: ord.side,
-                  qty: ord.qty,
-                  currentY: relY,
-                  targetPrice,
-                });
-              };
-              updateTargetFromClientY(e.clientY);
-              const onMove = (ev: MouseEvent) => updateTargetFromClientY(ev.clientY);
-              const onUp = (ev: MouseEvent) => {
-                window.removeEventListener("mousemove", onMove);
-                window.removeEventListener("mouseup", onUp);
-                const relY = Math.max(8, Math.min(rect.height - 8, ev.clientY - rect.top));
-                let finalPrice = ep;
-                try {
-                  const conv = chartRef.current?.convertFromPixel?.([{ x: rect.width / 2, y: relY }], { paneId: "candle_pane" });
-                  const pt = Array.isArray(conv) ? conv[0] : conv;
-                  if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-                    finalPrice = roundAssetValue(pt.value, symbol);
-                  }
-                } catch {
-                  // ignore
-                }
-                setBracketDrag(null);
-                if (finalPrice > 0 && finalPrice !== ep) {
-                  updatePaperOrder(ord.id, kind === "sl" ? { sl: finalPrice } : { tp: finalPrice });
-                  addToast({
-                    title: kind === "sl" ? tx("تم تحديد وقف الخسارة", "Stop Loss Created") : tx("تم تحديد جني الأرباح", "Take Profit Created"),
-                    description: `${symbol} @ ${formatAssetPrice(finalPrice, symbol)}`,
-                    type: "success",
-                    duration: 2400,
-                  });
-                }
-              };
-              window.addEventListener("mousemove", onMove);
-              window.addEventListener("mouseup", onUp);
-            };
-            return (
-              <div
-                key={`bkt-${ord.id}`}
-                data-testid="position-bracket-handles"
-                style={{
-                  top: Math.max(8, Math.min(Math.max(40, candlePaneHeight - 28), Math.round(yPx - 12))),
-                  ...(priceAxisPosition === "left"
-                    ? { left: canvasPalette.yAxisWidth + 8 }
-                    : { right: canvasPalette.yAxisWidth + 8 }),
-                }}
-                className="pointer-events-auto absolute z-20 flex items-center gap-1"
-              >
-                {missingTp && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => startBracketDrag("tp", e)}
-                    className="px-1.5 py-0.5 rounded bg-blue-600/90 text-white font-mono text-[10px] font-bold shadow cursor-ns-resize hover:bg-blue-500"
-                    title={tx("اسحب لإنشاء هدف TP", "Drag from position to set TP")}
-                    aria-label={tx("سحب لإنشاء هدف TP", "Drag to create TP")}
-                  >
-                    +TP
-                  </button>
-                )}
-                {missingSl && (
-                  <button
-                    type="button"
-                    onMouseDown={(e) => startBracketDrag("sl", e)}
-                    className="px-1.5 py-0.5 rounded bg-down/90 text-white font-mono text-[10px] font-bold shadow cursor-ns-resize hover:bg-down"
-                    title={tx("اسحب لإنشاء وقف خسارة SL", "Drag from position to set SL")}
-                    aria-label={tx("سحب لإنشاء وقف خسارة SL", "Drag to create SL")}
-                  >
-                    +SL
-                  </button>
-                )}
-              </div>
-            );
-          })}
-      {bracketDrag && (
-        <div
-          className={`pointer-events-none absolute inset-x-0 z-30 border-t-2 border-dashed ${
-            bracketDrag.kind === "tp" ? "border-blue-500" : "border-down"
-          }`}
-          style={{ top: bracketDrag.currentY }}
-          aria-hidden="true"
-        >
-          <span
-            className={`absolute end-20 -top-5 px-2 py-0.5 rounded text-[11px] font-mono font-bold text-white shadow ${
-              bracketDrag.kind === "tp" ? "bg-blue-600" : "bg-down"
-            }`}
-          >
-            {bracketDrag.kind.toUpperCase()} @ {formatAssetPrice(bracketDrag.targetPrice, symbol)}
-          </span>
-        </div>
-      )}
-
-      {/* X-Axis Stacked Economic Calendar Event Pins (non-colliding clusters + hover-only tooltip above X-axis) */}
-      {isPrimary && macroEventsVisible && clusteredMacroPins.length > 0 && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[28px] z-20 h-7 overflow-visible">
-          {clusteredMacroPins.map((cluster) => {
-            const lead = cluster.events[0];
-            const isCluster = cluster.events.length > 1;
-            const isActive = activeMacroClusterId === cluster.id;
-            return (
-              <button
-                key={cluster.id}
-                type="button"
-                onMouseEnter={() => setHoveredMacroId(cluster.id)}
-                onMouseLeave={() => setHoveredMacroId((cur) => (cur === cluster.id ? null : cur))}
-                onFocus={() => setHoveredMacroId(cluster.id)}
-                onBlur={() => setHoveredMacroId((cur) => (cur === cluster.id ? null : cur))}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setPinnedMacroId((cur) => (cur === cluster.id ? null : cluster.id));
-                }}
-                style={{ left: Math.max(12, cluster.x - 12) }}
-                className={`pointer-events-auto absolute top-0.5 w-6 h-6 rounded-full border text-[10px] font-mono tabular-nums font-bold flex items-center justify-center shadow transition-transform hover:scale-110 ${
-                  cluster.highestImpact === "high"
-                    ? "bg-amber-500/95 border-amber-200 text-black"
-                    : "bg-blue-500/95 border-blue-200 text-white"
-                } ${isCluster ? "ring-2 ring-surface" : ""} ${isActive ? "scale-110 ring-2 ring-accent" : ""}`}
-                aria-label={
-                  isCluster
-                    ? `${cluster.events.length} ${tx("أحداث اقتصادية", "economic events")}`
-                    : tx(lead.titleAr, lead.titleEn)
-                }
-              >
-                <span>{lead.code.slice(0, 2)}</span>
-                {isCluster && (
-                  <span className="absolute -top-1.5 -end-1.5 min-w-[15px] h-[15px] px-1 rounded-full bg-accent text-white text-[9px] font-mono tabular-nums leading-none flex items-center justify-center border border-surface">
-                    {cluster.events.length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {activeMacroCluster && (
-        <div
-          className="pointer-events-auto absolute bottom-[62px] z-30 w-72 max-w-[calc(100%-1.5rem)] rounded-xl liquid-panel p-2.5 text-xs space-y-2"
-          style={{
-            left: `clamp(12px, ${Math.round(activeMacroCluster.x - 144)}px, calc(100% - 300px))`,
-          }}
-          onMouseEnter={() => setHoveredMacroId(activeMacroCluster.id)}
-          onMouseLeave={() => setHoveredMacroId((cur) => (cur === activeMacroCluster.id ? null : cur))}
-          onClick={(e) => e.stopPropagation()}
-        >
-          <div className="flex items-center justify-between border-b border-border/70 pb-1">
-            <span className="font-mono font-bold text-amber-400">
-              {activeMacroCluster.events.length > 1
-                ? tx(`${activeMacroCluster.events.length} أحداث اقتصادية`, `${activeMacroCluster.events.length} Economic Events`)
-                : `${activeMacroCluster.events[0].country} · ${activeMacroCluster.events[0].code}`}
-            </span>
-            {pinnedMacroId === activeMacroCluster.id && (
-              <button
-                type="button"
-                onClick={() => {
-                  setPinnedMacroId(null);
-                  setHoveredMacroId(null);
-                }}
-                className="text-muted hover:text-text"
-                aria-label={tx("إغلاق", "Close")}
-              >
-                ✕
-              </button>
-            )}
-          </div>
-          <div className="space-y-2 max-h-44 overflow-y-auto">
-            {activeMacroCluster.events.map((ev) => (
-              <div key={ev.id} className="space-y-0.5 pb-1.5 last:pb-0 border-b last:border-b-0 border-border/50">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-text truncate">{tx(ev.titleAr, ev.titleEn)}</span>
-                  <span className="font-mono text-[10px] text-amber-400 shrink-0">
-                    {ev.country} · {ev.code}
-                  </span>
-                </div>
-                <div className="text-[11px] font-mono tabular-nums text-muted">
-                  {new Date(ev.timestamp).toLocaleString(locale === "ar" ? "ar-EG" : "en-US", {
-                    timeZone: resolvedTz,
-                    month: "short",
-                    day: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}
-                </div>
-                {(ev.forecast || ev.previous) && (
-                  <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-muted">
-                    <span>{tx("المتوقع:", "Forecast:")} {ev.forecast ?? "--"}</span>
-                    <span>{tx("السابق:", "Prev:")} {ev.previous ?? "--"}</span>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-      {/* Draggable Icon-Only Favorites Drawing Toolbar (Snap-to-Edge, Never Collides with 1-Click Buy/Sell) */}
-      {isFocusedPane && favoritesBarOpen && favoriteDrawingTools.length > 0 && (() => {
-        const FAV_TOOL_ICONS: Partial<Record<DrawingTool, React.ElementType>> = {
-          trendline: TrendingUp,
-          "horizontal-line": Minus,
-          "horizontal-ray": ArrowRight,
-          "vertical-line": Minus,
-          "cross-line": Crosshair,
-          "parallel-channel": Columns2,
-          "fib-retracement": SlidersHorizontal,
-          rectangle: Square,
-          circle: Circle,
-          triangle: Triangle,
-          "long-short": Ruler,
-          "price-range": Ruler,
-          text: Type,
-          brush: Brush,
-          "elliott-wave": Activity,
-        };
-        const safePos = favBarPos;
-        const startFavDrag = (e: React.MouseEvent) => {
-          e.preventDefault();
-          e.stopPropagation();
-          const barEl = favBarRef.current;
-          const stage = stageRef.current;
-          if (!barEl || !stage) return;
-          const sRect = stage.getBoundingClientRect();
-          const bRect = barEl.getBoundingClientRect();
-          const startX = e.clientX;
-          const startY = e.clientY;
-          const origX = bRect.left - sRect.left;
-          const origY = bRect.top - sRect.top;
-          let latest = { x: origX, y: origY };
-          const onMove = (ev: MouseEvent) => {
-            const rawX = origX + (ev.clientX - startX);
-            const rawY = origY + (ev.clientY - startY);
-            latest = {
-              x: Math.max(8, Math.min(Math.max(8, sRect.width - bRect.width - 8), rawX)),
-              y: Math.max(8, Math.min(Math.max(8, sRect.height - bRect.height - 8), rawY)),
-            };
-            setFavBarPos((prev) => ({ ...prev, x: latest.x, y: latest.y }));
-          };
-          const onUp = () => {
-            window.removeEventListener("mousemove", onMove);
-            window.removeEventListener("mouseup", onUp);
-            const snapped = snapToNearestEdge(
-              latest.x,
-              latest.y,
-              bRect.width,
-              bRect.height,
-              sRect.width,
-              sRect.height,
-              {
-                pad: 10,
-                rightInset: priceAxisPosition === "right" ? canvasPalette.yAxisWidth + 8 : 8,
-                bottomInset: 34,
-                avoidTopLeftBox: null,
-              }
-            );
-            setFavBarPos(snapped);
-            try {
-              localStorage.setItem("mersadx:fav-toolbar-pos", JSON.stringify(snapped));
-            } catch {
-              // ignore
-            }
-          };
-          window.addEventListener("mousemove", onMove);
-          window.addEventListener("mouseup", onUp);
-        };
-        return (
-          <div
-            ref={favBarRef}
-            data-testid="favorites-drawing-toolbar"
-            style={{ left: safePos.x, top: safePos.y }}
-            className="pointer-events-auto absolute z-20 flex items-center gap-0.5 rounded-full liquid-pill px-1.5 py-1 shadow-xl text-xs"
-          >
-            <button
-              type="button"
-              onMouseDown={startFavDrag}
-              className="w-5 h-7 flex items-center justify-center text-amber-400 hover:text-text cursor-grab active:cursor-grabbing"
-              title={tx("اسحب لتحريك شريط المفضلة", "Drag favorites toolbar (snaps to edge)")}
-              aria-label={tx("سحب شريط المفضلة", "Drag favorites toolbar")}
-            >
-              <GripVertical className="w-3.5 h-3.5" />
-            </button>
-            <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0 me-0.5" aria-hidden="true" />
-            {favoriteDrawingTools.map((t) => {
-              const meta = getDrawingToolMeta(t);
-              const active = selectedTool === t;
-              const Icon = FAV_TOOL_ICONS[t] ?? Pencil;
-              const label = `${tx(meta.ar, meta.en)}${meta.shortcut ? ` (${meta.shortcut})` : ""}`;
-              return (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setSelectedTool(active ? null : t)}
-                  className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
-                    active
-                      ? "bg-accent text-white shadow-sm"
-                      : "text-muted hover:text-text hover:bg-surface-2"
-                  }`}
-                  title={label}
-                  aria-label={label}
-                >
-                  <Icon className="w-3.5 h-3.5" />
-                </button>
-              );
-            })}
-          </div>
-        );
-      })()}
-
-      {contextMenu && (
-        <div
-          ref={contextMenuRef}
-          data-testid="chart-context-menu"
-          className="absolute z-30 w-52 rounded-lg border border-border bg-surface/95 backdrop-blur py-1 shadow-xl text-xs"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onClick={(e) => e.stopPropagation()}
-        >
-          {(contextMenu.drawingId || (selectedDrawingId && drawings.some((d) => d.id === selectedDrawingId))) && (() => {
-            const targetDrawingId = contextMenu.drawingId || selectedDrawingId!;
-            const targetDrawing = drawings.find((d) => d.id === targetDrawingId);
-            if (!targetDrawing) return null;
-            return (
-              <div className="border-b border-border pb-1 mb-1">
-                <button
-                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-accent font-semibold"
-                  onClick={() => {
-                    setPrefillSymbol(targetDrawing.symbol || symbol);
-                    setPrefillDrawingId(targetDrawing.id);
-                    const p0 =
-                      Array.isArray(targetDrawing.points) && typeof targetDrawing.points[0] === "object"
-                        ? targetDrawing.points[0].value
-                        : contextMenu.price;
-                    if (typeof p0 === "number" && Number.isFinite(p0)) {
-                      setPrefillAlertPrice(p0);
+        {/* Drag-from-Position SL / TP Bracket Creation Handles */}
+        {isMatchingPrimary &&
+          paperOrders
+            .filter((o) => o.symbol === symbol && (o.status === "open" || o.status === "pending"))
+            .map((ord) => {
+              const ep = ord.status === "pending" ? ord.limitPrice ?? ord.entryPrice : ord.entryPrice;
+              const yPx = orderEntryPixels[ord.id];
+              if (typeof yPx !== "number" || !Number.isFinite(yPx)) return null;
+              const missingSl = !ord.sl || ord.sl <= 0;
+              const missingTp = !ord.tp || ord.tp <= 0;
+              if (!missingSl && !missingTp) return null;
+              const startBracketDrag = (kind: "sl" | "tp", e: React.MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                const stage = stageRef.current;
+                if (!stage) return;
+                const rect = stage.getBoundingClientRect();
+                const updateTargetFromClientY = (clientY: number) => {
+                  const relY = Math.max(8, Math.min(rect.height - 8, clientY - rect.top));
+                  let targetPrice = ep;
+                  try {
+                    const conv = chartRef.current?.convertFromPixel?.([{ x: rect.width / 2, y: relY }], { paneId: "candle_pane" });
+                    const pt = Array.isArray(conv) ? conv[0] : conv;
+                    if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+                      targetPrice = roundAssetValue(pt.value, symbol);
                     }
-                    setAlertsModalOpen(true);
-                    setContextMenu(null);
+                  } catch {
+                    // ignore
+                  }
+                  setBracketDrag({
+                    orderId: ord.id,
+                    kind,
+                    entryPrice: ep,
+                    side: ord.side,
+                    qty: ord.qty,
+                    currentY: relY,
+                    targetPrice,
+                  });
+                };
+                updateTargetFromClientY(e.clientY);
+                const onMove = (ev: MouseEvent) => updateTargetFromClientY(ev.clientY);
+                const onUp = (ev: MouseEvent) => {
+                  window.removeEventListener("mousemove", onMove);
+                  window.removeEventListener("mouseup", onUp);
+                  const relY = Math.max(8, Math.min(rect.height - 8, ev.clientY - rect.top));
+                  let finalPrice = ep;
+                  try {
+                    const conv = chartRef.current?.convertFromPixel?.([{ x: rect.width / 2, y: relY }], { paneId: "candle_pane" });
+                    const pt = Array.isArray(conv) ? conv[0] : conv;
+                    if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
+                      finalPrice = roundAssetValue(pt.value, symbol);
+                    }
+                  } catch {
+                    // ignore
+                  }
+                  setBracketDrag(null);
+                  if (finalPrice > 0 && finalPrice !== ep) {
+                    updatePaperOrder(ord.id, kind === "sl" ? { sl: finalPrice } : { tp: finalPrice });
+                    addToast({
+                      title: kind === "sl" ? tx("تم تحديد وقف الخسارة", "Stop Loss Created") : tx("تم تحديد جني الأرباح", "Take Profit Created"),
+                      description: `${symbol} @ ${formatAssetPrice(finalPrice, symbol)}`,
+                      type: "success",
+                      duration: 2400,
+                    });
+                  }
+                };
+                window.addEventListener("mousemove", onMove);
+                window.addEventListener("mouseup", onUp);
+              };
+              return (
+                <div
+                  key={`bkt-${ord.id}`}
+                  data-testid="position-bracket-handles"
+                  style={{
+                    top: Math.max(8, Math.min(Math.max(40, candlePaneHeight - 28), Math.round(yPx - 12))),
+                    ...(priceAxisPosition === "left"
+                      ? { left: canvasPalette.yAxisWidth + 8 }
+                      : { right: canvasPalette.yAxisWidth + 8 }),
                   }}
+                  className="pointer-events-auto absolute z-20 flex items-center gap-1"
                 >
-                  {tx("إضافة تنبيه على الخط", "Add Alert on Line")}
-                </button>
-                <button
-                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text font-medium"
-                  onClick={() => {
-                    setSelectedDrawingId(targetDrawing.id);
-                    setDrawingPropertiesModalOpen(true);
-                    setContextMenu(null);
-                  }}
-                >
-                  {tx("خصائص الرسم…", "Drawing Properties…")}
-                </button>
-                <button
-                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
-                  onClick={() => {
-                    cloneDrawing(targetDrawing.id);
-                    setContextMenu(null);
-                  }}
-                >
-                  {tx("نسخ الرسم المحدد", "Clone Drawing")}
-                </button>
-                <button
-                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-down"
-                  onClick={() => {
-                    removeDrawing(targetDrawing.id);
-                    setContextMenu(null);
-                  }}
-                >
-                  {tx("حذف الرسم", "Delete Drawing")}
-                </button>
-              </div>
-            );
-          })()}
-          {contextMenu.price !== undefined && (
-            <>
-              <button
-                className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text font-mono"
-                onClick={() => {
-                  const lastClose = allKlinesRef.current[allKlinesRef.current.length - 1]?.close ?? contextMenu.price!;
-                  addAlert({
-                    symbol,
-                    condition: contextMenu.price! >= lastClose ? "priceAbove" : "priceBelow",
-                    value: contextMenu.price!,
-                    timeframe: interval,
-                    active: true,
-                  });
-                  addToast({
-                    title: tx("تمت إضافة التنبيه", "Alert Added"),
-                    description: `${symbol} @ ${contextMenu.price}`,
-                    type: "success",
-                    duration: 2500,
-                  });
-                  setContextMenu(null);
-                }}
-              >
-                {tx(`تنبيه عند ${contextMenu.price}`, `Alert @ ${contextMenu.price}`)}
-              </button>
-              <button
-                className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-up font-mono"
-                onClick={() => {
-                  const px = contextMenu.price!;
-                  const lastClose = allKlinesRef.current[allKlinesRef.current.length - 1]?.close ?? px;
-                  const riskAmt = Math.max(10, paperAccount.balance * 0.01);
-                  const qty = Number((riskAmt / Math.max(1e-8, px * 0.01)).toFixed(px >= 100 ? 4 : 2));
-                  placePaperOrder({
-                    symbol,
-                    side: "buy",
-                    orderType: "limit",
-                    qty,
-                    marketPrice: lastClose,
-                    limitPrice: px,
-                    sl: roundAssetValue(px * 0.99, symbol),
-                    tp: roundAssetValue(px * 1.02, symbol),
-                    note: "Context Menu Limit Buy",
-                  });
-                  addToast({ title: tx("أمر شراء معلق", "Limit Buy Placed"), description: `${symbol} @ ${px}`, type: "success", duration: 2500 });
-                  setContextMenu(null);
-                }}
-              >
-                {tx(`شراء معلق @ ${contextMenu.price}`, `Limit Buy @ ${contextMenu.price}`)}
-              </button>
-              <button
-                className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-down font-mono"
-                onClick={() => {
-                  const px = contextMenu.price!;
-                  const lastClose = allKlinesRef.current[allKlinesRef.current.length - 1]?.close ?? px;
-                  const riskAmt = Math.max(10, paperAccount.balance * 0.01);
-                  const qty = Number((riskAmt / Math.max(1e-8, px * 0.01)).toFixed(px >= 100 ? 4 : 2));
-                  placePaperOrder({
-                    symbol,
-                    side: "sell",
-                    orderType: "limit",
-                    qty,
-                    marketPrice: lastClose,
-                    limitPrice: px,
-                    sl: roundAssetValue(px * 1.01, symbol),
-                    tp: roundAssetValue(px * 0.98, symbol),
-                    note: "Context Menu Limit Sell",
-                  });
-                  addToast({ title: tx("أمر بيع معلق", "Limit Sell Placed"), description: `${symbol} @ ${px}`, type: "success", duration: 2500 });
-                  setContextMenu(null);
-                }}
-              >
-                {tx(`بيع معلق @ ${contextMenu.price}`, `Limit Sell @ ${contextMenu.price}`)}
-              </button>
-              <button
-                className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text font-mono"
-                onClick={() => {
-                  const lastTs =
-                    allKlinesRef.current[allKlinesRef.current.length - 1]?.openTime ?? Date.now();
-                  const id =
-                    typeof crypto !== "undefined" && crypto.randomUUID
-                      ? crypto.randomUUID()
-                      : `draw-${Date.now()}`;
-                  addDrawing({
-                    id,
-                    tool: "horizontal-line",
-                    symbol,
-                    points: [{ timestamp: lastTs, value: contextMenu.price! }],
-                    color: "#7c3aed",
-                    visible: true,
-                    timeframe: interval,
-                  });
-                  setContextMenu(null);
-                }}
-              >
-                {tx(`خط أفقي @ ${contextMenu.price}`, `H-Line @ ${contextMenu.price}`)}
-              </button>
-            </>
-          )}
-          <button
-            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
-            onClick={() => {
-              setPrefillSymbol(symbol);
-              if (contextMenu.price !== undefined) {
-                setPrefillAlertPrice(contextMenu.price);
-              }
-              setAlertsModalOpen(true);
-              setContextMenu(null);
-            }}
+                  {missingTp && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => startBracketDrag("tp", e)}
+                      className="px-1.5 py-0.5 rounded bg-blue-600/90 text-white font-mono text-[10px] font-bold shadow cursor-ns-resize hover:bg-blue-500"
+                      title={tx("اسحب لإنشاء هدف TP", "Drag from position to set TP")}
+                      aria-label={tx("سحب لإنشاء هدف TP", "Drag to create TP")}
+                    >
+                      +TP
+                    </button>
+                  )}
+                  {missingSl && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => startBracketDrag("sl", e)}
+                      className="px-1.5 py-0.5 rounded bg-down/90 text-white font-mono text-[10px] font-bold shadow cursor-ns-resize hover:bg-down"
+                      title={tx("اسحب لإنشاء وقف خسارة SL", "Drag from position to set SL")}
+                      aria-label={tx("سحب لإنشاء وقف خسارة SL", "Drag to create SL")}
+                    >
+                      +SL
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+        {bracketDrag && (
+          <div
+            className={`pointer-events-none absolute inset-x-0 z-30 border-t-2 border-dashed ${bracketDrag.kind === "tp" ? "border-blue-500" : "border-down"
+              }`}
+            style={{ top: bracketDrag.currentY }}
+            aria-hidden="true"
           >
-            {contextMenu.price !== undefined
-              ? tx(`إنشاء تنبيه @ ${contextMenu.price}`, `Add Alert @ ${contextMenu.price}`)
-              : tx(`نافذة التنبيهات (${symbol})`, `Open Alerts (${symbol})`)}
-          </button>
-          <button
-            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
-            onClick={() => {
-              const targetPrice =
-                contextMenu.price ?? allKlinesRef.current[allKlinesRef.current.length - 1]?.close;
-              if (targetPrice !== undefined && navigator.clipboard) {
-                void navigator.clipboard.writeText(String(targetPrice));
-                addToast({ title: tx("تم نسخ السعر", "Price copied"), description: String(targetPrice), type: "info", duration: 2000 });
-              }
-              setContextMenu(null);
-            }}
-          >
-            {contextMenu.price !== undefined
-              ? tx(`نسخ السعر (${contextMenu.price})`, `Copy Price (${contextMenu.price})`)
-              : tx("نسخ آخر سعر", "Copy Last Price")}
-          </button>
-          <button
-            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text border-t border-border mt-1 pt-1.5"
-            onClick={() => {
-              setPriceScaleMode(priceScaleMode === "logarithm" ? "normal" : "logarithm");
-              setContextMenu(null);
-            }}
-          >
-            {priceScaleMode === "logarithm"
-              ? tx("مقياس عادي", "Normal Scale")
-              : tx("مقياس لوغاريتمي", "Logarithmic Scale")}
-          </button>
-          <button
-            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
-            onClick={() => {
-              setPriceScaleMode(priceScaleMode === "percentage" ? "normal" : "percentage");
-              setContextMenu(null);
-            }}
-          >
-            {priceScaleMode === "percentage"
-              ? tx("مقياس عادي", "Normal Scale")
-              : tx("مقياس النسبة %", "Percent Scale")}
-          </button>
-          <button
-            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
-            onClick={() => {
-              setDrawingsVisible(!drawingsVisible);
-              setContextMenu(null);
-            }}
-          >
-            {drawingsVisible ? tx("إخفاء الرسومات", "Hide Drawings") : tx("إظهار الرسومات", "Show Drawings")}
-          </button>
-          <button
-            className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
-            onClick={() => {
-              chartRef.current?.scrollToRealTime(200);
-              setContextMenu(null);
-            }}
-          >
-            {tx("إعادة ضبط العرض", "Reset Chart View")}
-          </button>
-        </div>
-      )}
-      {loadError && (
-        <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-none">
-          <div className="pointer-events-auto max-w-sm rounded-xl border border-red-500/40 bg-surface/95 backdrop-blur px-4 py-3 text-center text-xs text-red-400 shadow-lg">
-            {loadError}
+            <span
+              className={`absolute end-20 -top-5 px-2 py-0.5 rounded text-[11px] font-mono font-bold text-white shadow ${bracketDrag.kind === "tp" ? "bg-blue-600" : "bg-down"
+                }`}
+            >
+              {bracketDrag.kind.toUpperCase()} @ {formatAssetPrice(bracketDrag.targetPrice, symbol)}
+            </span>
           </div>
-        </div>
-      )}
+        )}
+
+        {/* X-Axis Stacked Economic Calendar Event Pins (non-colliding clusters + hover-only tooltip above X-axis) */}
+        {isPrimary && macroEventsVisible && clusteredMacroPins.length > 0 && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-[28px] z-20 h-7 overflow-visible">
+            {clusteredMacroPins.map((cluster) => {
+              const lead = cluster.events[0];
+              const isCluster = cluster.events.length > 1;
+              const isActive = activeMacroClusterId === cluster.id;
+              return (
+                <button
+                  key={cluster.id}
+                  type="button"
+                  onMouseEnter={() => setHoveredMacroId(cluster.id)}
+                  onMouseLeave={() => setHoveredMacroId((cur) => (cur === cluster.id ? null : cur))}
+                  onFocus={() => setHoveredMacroId(cluster.id)}
+                  onBlur={() => setHoveredMacroId((cur) => (cur === cluster.id ? null : cur))}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPinnedMacroId((cur) => (cur === cluster.id ? null : cluster.id));
+                  }}
+                  style={{ left: Math.max(12, cluster.x - 12) }}
+                  className={`pointer-events-auto absolute top-0.5 w-6 h-6 rounded-full border text-[10px] font-mono tabular-nums font-bold flex items-center justify-center shadow transition-transform hover:scale-110 ${cluster.highestImpact === "high"
+                      ? "bg-amber-500/95 border-amber-200 text-black"
+                      : "bg-blue-500/95 border-blue-200 text-white"
+                    } ${isCluster ? "ring-2 ring-surface" : ""} ${isActive ? "scale-110 ring-2 ring-accent" : ""}`}
+                  aria-label={
+                    isCluster
+                      ? `${cluster.events.length} ${tx("أحداث اقتصادية", "economic events")}`
+                      : tx(lead.titleAr, lead.titleEn)
+                  }
+                >
+                  <span>{lead.code.slice(0, 2)}</span>
+                  {isCluster && (
+                    <span className="absolute -top-1.5 -end-1.5 min-w-[15px] h-[15px] px-1 rounded-full bg-accent text-white text-[9px] font-mono tabular-nums leading-none flex items-center justify-center border border-surface">
+                      {cluster.events.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {activeMacroCluster && (
+          <div
+            className="pointer-events-auto absolute bottom-[62px] z-30 w-72 max-w-[calc(100%-1.5rem)] rounded-xl liquid-panel p-2.5 text-xs space-y-2"
+            style={{
+              left: `clamp(12px, ${Math.round(activeMacroCluster.x - 144)}px, calc(100% - 300px))`,
+            }}
+            onMouseEnter={() => setHoveredMacroId(activeMacroCluster.id)}
+            onMouseLeave={() => setHoveredMacroId((cur) => (cur === activeMacroCluster.id ? null : cur))}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border/70 pb-1">
+              <span className="font-mono font-bold text-amber-400">
+                {activeMacroCluster.events.length > 1
+                  ? tx(`${activeMacroCluster.events.length} أحداث اقتصادية`, `${activeMacroCluster.events.length} Economic Events`)
+                  : `${activeMacroCluster.events[0].country} · ${activeMacroCluster.events[0].code}`}
+              </span>
+              {pinnedMacroId === activeMacroCluster.id && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPinnedMacroId(null);
+                    setHoveredMacroId(null);
+                  }}
+                  className="text-muted hover:text-text"
+                  aria-label={tx("إغلاق", "Close")}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+            <div className="space-y-2 max-h-44 overflow-y-auto">
+              {activeMacroCluster.events.map((ev) => (
+                <div key={ev.id} className="space-y-0.5 pb-1.5 last:pb-0 border-b last:border-b-0 border-border/50">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-text truncate">{tx(ev.titleAr, ev.titleEn)}</span>
+                    <span className="font-mono text-[10px] text-amber-400 shrink-0">
+                      {ev.country} · {ev.code}
+                    </span>
+                  </div>
+                  <div className="text-[11px] font-mono tabular-nums text-muted">
+                    {new Date(ev.timestamp).toLocaleString(locale === "ar" ? "ar-EG" : "en-US", {
+                      timeZone: resolvedTz,
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })}
+                  </div>
+                  {(ev.forecast || ev.previous) && (
+                    <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-muted">
+                      <span>{tx("المتوقع:", "Forecast:")} {ev.forecast ?? "--"}</span>
+                      <span>{tx("السابق:", "Prev:")} {ev.previous ?? "--"}</span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {/* Draggable Icon-Only Favorites Drawing Toolbar (Snap-to-Edge, Never Collides with 1-Click Buy/Sell) */}
+        {isFocusedPane && favoritesBarOpen && favoriteDrawingTools.length > 0 && (() => {
+          const FAV_TOOL_ICONS: Partial<Record<DrawingTool, React.ElementType>> = {
+            trendline: TrendingUp,
+            "horizontal-line": Minus,
+            "horizontal-ray": ArrowRight,
+            "vertical-line": Minus,
+            "cross-line": Crosshair,
+            "parallel-channel": Columns2,
+            "fib-retracement": SlidersHorizontal,
+            rectangle: Square,
+            circle: Circle,
+            triangle: Triangle,
+            "long-short": Ruler,
+            "price-range": Ruler,
+            text: Type,
+            brush: Brush,
+            "elliott-wave": Activity,
+          };
+          const safePos = favBarPos;
+          const startFavDrag = (e: React.MouseEvent) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const barEl = favBarRef.current;
+            const stage = stageRef.current;
+            if (!barEl || !stage) return;
+            const sRect = stage.getBoundingClientRect();
+            const bRect = barEl.getBoundingClientRect();
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const origX = bRect.left - sRect.left;
+            const origY = bRect.top - sRect.top;
+            let latest = { x: origX, y: origY };
+            const onMove = (ev: MouseEvent) => {
+              const rawX = origX + (ev.clientX - startX);
+              const rawY = origY + (ev.clientY - startY);
+              latest = {
+                x: Math.max(8, Math.min(Math.max(8, sRect.width - bRect.width - 8), rawX)),
+                y: Math.max(8, Math.min(Math.max(8, sRect.height - bRect.height - 8), rawY)),
+              };
+              setFavBarPos((prev) => ({ ...prev, x: latest.x, y: latest.y }));
+            };
+            const onUp = () => {
+              window.removeEventListener("mousemove", onMove);
+              window.removeEventListener("mouseup", onUp);
+              const snapped = snapToNearestEdge(
+                latest.x,
+                latest.y,
+                bRect.width,
+                bRect.height,
+                sRect.width,
+                sRect.height,
+                {
+                  pad: 10,
+                  rightInset: priceAxisPosition === "right" ? canvasPalette.yAxisWidth + 8 : 8,
+                  bottomInset: 34,
+                  avoidTopLeftBox: null,
+                }
+              );
+              setFavBarPos(snapped);
+              try {
+                localStorage.setItem("mersadx:fav-toolbar-pos", JSON.stringify(snapped));
+              } catch {
+                // ignore
+              }
+            };
+            window.addEventListener("mousemove", onMove);
+            window.addEventListener("mouseup", onUp);
+          };
+          return (
+            <div
+              ref={favBarRef}
+              data-testid="favorites-drawing-toolbar"
+              style={{ left: safePos.x, top: safePos.y }}
+              className="pointer-events-auto absolute z-20 flex items-center gap-0.5 rounded-full liquid-pill px-1.5 py-1 shadow-xl text-xs"
+            >
+              <button
+                type="button"
+                onMouseDown={startFavDrag}
+                className="w-5 h-7 flex items-center justify-center text-amber-400 hover:text-text cursor-grab active:cursor-grabbing"
+                title={tx("اسحب لتحريك شريط المفضلة", "Drag favorites toolbar (snaps to edge)")}
+                aria-label={tx("سحب شريط المفضلة", "Drag favorites toolbar")}
+              >
+                <GripVertical className="w-3.5 h-3.5" />
+              </button>
+              <Star className="w-3 h-3 text-amber-400 fill-amber-400 shrink-0 me-0.5" aria-hidden="true" />
+              {favoriteDrawingTools.map((t) => {
+                const meta = getDrawingToolMeta(t);
+                const active = selectedTool === t;
+                const Icon = FAV_TOOL_ICONS[t] ?? Pencil;
+                const label = `${tx(meta.ar, meta.en)}${meta.shortcut ? ` (${meta.shortcut})` : ""}`;
+                return (
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setSelectedTool(active ? null : t)}
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${active
+                        ? "bg-accent text-white shadow-sm"
+                        : "text-muted hover:text-text hover:bg-surface-2"
+                      }`}
+                    title={label}
+                    aria-label={label}
+                  >
+                    <Icon className="w-3.5 h-3.5" />
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
+
+        {contextMenu && (
+          <div
+            ref={contextMenuRef}
+            data-testid="chart-context-menu"
+            className="absolute z-30 w-52 rounded-lg border border-border bg-surface/95 backdrop-blur py-1 shadow-xl text-xs"
+            style={{ left: contextMenu.x, top: contextMenu.y }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            {(contextMenu.drawingId || (selectedDrawingId && drawings.some((d) => d.id === selectedDrawingId))) && (() => {
+              const targetDrawingId = contextMenu.drawingId || selectedDrawingId!;
+              const targetDrawing = drawings.find((d) => d.id === targetDrawingId);
+              if (!targetDrawing) return null;
+              return (
+                <div className="border-b border-border pb-1 mb-1">
+                  <button
+                    className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-accent font-semibold"
+                    onClick={() => {
+                      setPrefillSymbol(targetDrawing.symbol || symbol);
+                      setPrefillDrawingId(targetDrawing.id);
+                      const p0 =
+                        Array.isArray(targetDrawing.points) && typeof targetDrawing.points[0] === "object"
+                          ? targetDrawing.points[0].value
+                          : contextMenu.price;
+                      if (typeof p0 === "number" && Number.isFinite(p0)) {
+                        setPrefillAlertPrice(p0);
+                      }
+                      setAlertsModalOpen(true);
+                      setContextMenu(null);
+                    }}
+                  >
+                    {tx("إضافة تنبيه على الخط", "Add Alert on Line")}
+                  </button>
+                  <button
+                    className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text font-medium"
+                    onClick={() => {
+                      setSelectedDrawingId(targetDrawing.id);
+                      setDrawingPropertiesModalOpen(true);
+                      setContextMenu(null);
+                    }}
+                  >
+                    {tx("خصائص الرسم…", "Drawing Properties…")}
+                  </button>
+                  <button
+                    className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+                    onClick={() => {
+                      cloneDrawing(targetDrawing.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    {tx("نسخ الرسم المحدد", "Clone Drawing")}
+                  </button>
+                  <button
+                    className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-down"
+                    onClick={() => {
+                      removeDrawing(targetDrawing.id);
+                      setContextMenu(null);
+                    }}
+                  >
+                    {tx("حذف الرسم", "Delete Drawing")}
+                  </button>
+                </div>
+              );
+            })()}
+            {contextMenu.price !== undefined && (
+              <>
+                <button
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text font-mono"
+                  onClick={() => {
+                    const lastClose = allKlinesRef.current[allKlinesRef.current.length - 1]?.close ?? contextMenu.price!;
+                    addAlert({
+                      symbol,
+                      condition: contextMenu.price! >= lastClose ? "priceAbove" : "priceBelow",
+                      value: contextMenu.price!,
+                      timeframe: interval,
+                      active: true,
+                    });
+                    addToast({
+                      title: tx("تمت إضافة التنبيه", "Alert Added"),
+                      description: `${symbol} @ ${contextMenu.price}`,
+                      type: "success",
+                      duration: 2500,
+                    });
+                    setContextMenu(null);
+                  }}
+                >
+                  {tx(`تنبيه عند ${contextMenu.price}`, `Alert @ ${contextMenu.price}`)}
+                </button>
+                <button
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-up font-mono"
+                  onClick={() => {
+                    const px = contextMenu.price!;
+                    const lastClose = allKlinesRef.current[allKlinesRef.current.length - 1]?.close ?? px;
+                    const riskAmt = Math.max(10, paperAccount.balance * 0.01);
+                    const qty = Number((riskAmt / Math.max(1e-8, px * 0.01)).toFixed(px >= 100 ? 4 : 2));
+                    placePaperOrder({
+                      symbol,
+                      side: "buy",
+                      orderType: "limit",
+                      qty,
+                      marketPrice: lastClose,
+                      limitPrice: px,
+                      sl: roundAssetValue(px * 0.99, symbol),
+                      tp: roundAssetValue(px * 1.02, symbol),
+                      note: "Context Menu Limit Buy",
+                    });
+                    addToast({ title: tx("أمر شراء معلق", "Limit Buy Placed"), description: `${symbol} @ ${px}`, type: "success", duration: 2500 });
+                    setContextMenu(null);
+                  }}
+                >
+                  {tx(`شراء معلق @ ${contextMenu.price}`, `Limit Buy @ ${contextMenu.price}`)}
+                </button>
+                <button
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-down font-mono"
+                  onClick={() => {
+                    const px = contextMenu.price!;
+                    const lastClose = allKlinesRef.current[allKlinesRef.current.length - 1]?.close ?? px;
+                    const riskAmt = Math.max(10, paperAccount.balance * 0.01);
+                    const qty = Number((riskAmt / Math.max(1e-8, px * 0.01)).toFixed(px >= 100 ? 4 : 2));
+                    placePaperOrder({
+                      symbol,
+                      side: "sell",
+                      orderType: "limit",
+                      qty,
+                      marketPrice: lastClose,
+                      limitPrice: px,
+                      sl: roundAssetValue(px * 1.01, symbol),
+                      tp: roundAssetValue(px * 0.98, symbol),
+                      note: "Context Menu Limit Sell",
+                    });
+                    addToast({ title: tx("أمر بيع معلق", "Limit Sell Placed"), description: `${symbol} @ ${px}`, type: "success", duration: 2500 });
+                    setContextMenu(null);
+                  }}
+                >
+                  {tx(`بيع معلق @ ${contextMenu.price}`, `Limit Sell @ ${contextMenu.price}`)}
+                </button>
+                <button
+                  className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text font-mono"
+                  onClick={() => {
+                    const lastTs =
+                      allKlinesRef.current[allKlinesRef.current.length - 1]?.openTime ?? Date.now();
+                    const id =
+                      typeof crypto !== "undefined" && crypto.randomUUID
+                        ? crypto.randomUUID()
+                        : `draw-${Date.now()}`;
+                    addDrawing({
+                      id,
+                      tool: "horizontal-line",
+                      symbol,
+                      points: [{ timestamp: lastTs, value: contextMenu.price! }],
+                      color: "#7c3aed",
+                      visible: true,
+                      timeframe: interval,
+                    });
+                    setContextMenu(null);
+                  }}
+                >
+                  {tx(`خط أفقي @ ${contextMenu.price}`, `H-Line @ ${contextMenu.price}`)}
+                </button>
+              </>
+            )}
+            <button
+              className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+              onClick={() => {
+                setPrefillSymbol(symbol);
+                if (contextMenu.price !== undefined) {
+                  setPrefillAlertPrice(contextMenu.price);
+                }
+                setAlertsModalOpen(true);
+                setContextMenu(null);
+              }}
+            >
+              {contextMenu.price !== undefined
+                ? tx(`إنشاء تنبيه @ ${contextMenu.price}`, `Add Alert @ ${contextMenu.price}`)
+                : tx(`نافذة التنبيهات (${symbol})`, `Open Alerts (${symbol})`)}
+            </button>
+            <button
+              className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+              onClick={() => {
+                const targetPrice =
+                  contextMenu.price ?? allKlinesRef.current[allKlinesRef.current.length - 1]?.close;
+                if (targetPrice !== undefined && navigator.clipboard) {
+                  void navigator.clipboard.writeText(String(targetPrice));
+                  addToast({ title: tx("تم نسخ السعر", "Price copied"), description: String(targetPrice), type: "info", duration: 2000 });
+                }
+                setContextMenu(null);
+              }}
+            >
+              {contextMenu.price !== undefined
+                ? tx(`نسخ السعر (${contextMenu.price})`, `Copy Price (${contextMenu.price})`)
+                : tx("نسخ آخر سعر", "Copy Last Price")}
+            </button>
+            <button
+              className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text border-t border-border mt-1 pt-1.5"
+              onClick={() => {
+                setPriceScaleMode(priceScaleMode === "logarithm" ? "normal" : "logarithm");
+                setContextMenu(null);
+              }}
+            >
+              {priceScaleMode === "logarithm"
+                ? tx("مقياس عادي", "Normal Scale")
+                : tx("مقياس لوغاريتمي", "Logarithmic Scale")}
+            </button>
+            <button
+              className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+              onClick={() => {
+                setPriceScaleMode(priceScaleMode === "percentage" ? "normal" : "percentage");
+                setContextMenu(null);
+              }}
+            >
+              {priceScaleMode === "percentage"
+                ? tx("مقياس عادي", "Normal Scale")
+                : tx("مقياس النسبة %", "Percent Scale")}
+            </button>
+            <button
+              className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+              onClick={() => {
+                setDrawingsVisible(!drawingsVisible);
+                setContextMenu(null);
+              }}
+            >
+              {drawingsVisible ? tx("إخفاء الرسومات", "Hide Drawings") : tx("إظهار الرسومات", "Show Drawings")}
+            </button>
+            <button
+              className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+              onClick={() => {
+                chartRef.current?.scrollToRealTime(200);
+                setContextMenu(null);
+              }}
+            >
+              {tx("إعادة ضبط العرض", "Reset Chart View")}
+            </button>
+          </div>
+        )}
+        {loadError && (
+          <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-none">
+            <div className="pointer-events-auto max-w-sm rounded-xl border border-red-500/40 bg-surface/95 backdrop-blur px-4 py-3 text-center text-xs text-red-400 shadow-lg">
+              {loadError}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

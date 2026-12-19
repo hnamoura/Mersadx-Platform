@@ -155,6 +155,27 @@ export const TWO_STEP_DRAG_TOOLS = new Set<DrawingTool>([
   "fixed-vp",
 ]);
 
+export function normalizeDrawingPoints(
+  pts: Array<{ timestamp?: number; value: number; dataIndex?: number }>
+): Array<{ timestamp: number; value: number; dataIndex?: number }> {
+  return pts
+    .filter((p) => p && Number.isFinite(Number(p.value)))
+    .map((p) => {
+      const ts = Number(p.timestamp);
+      const val = Number(p.value);
+      if (Number.isFinite(ts) && ts > 0) {
+        return { timestamp: ts, value: val };
+      }
+      return {
+        timestamp: 0,
+        value: val,
+        ...(typeof p.dataIndex === "number" && Number.isFinite(p.dataIndex)
+          ? { dataIndex: p.dataIndex }
+          : {}),
+      };
+    });
+}
+
 export function roundAssetValue(val: number, sym: string): number {
   const formatted = formatAssetPrice(val, sym).replace(/,/g, "");
   const parsed = Number(formatted);
