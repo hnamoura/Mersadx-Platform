@@ -3197,6 +3197,22 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
   const paperBalanceRef = React.useRef(paperAccount.balance);
   paperBalanceRef.current = paperAccount.balance;
+  const addDrawingRef = React.useRef(addDrawing);
+  addDrawingRef.current = addDrawing;
+  const updateDrawingRef = React.useRef(updateDrawing);
+  updateDrawingRef.current = updateDrawing;
+  const removeDrawingRef = React.useRef(removeDrawing);
+  removeDrawingRef.current = removeDrawing;
+  const toggleSelectDrawingRef = React.useRef(toggleSelectDrawing);
+  toggleSelectDrawingRef.current = toggleSelectDrawing;
+  const setSelectedToolRef = React.useRef(setSelectedTool);
+  setSelectedToolRef.current = setSelectedTool;
+  const setSelectedDrawingIdRef = React.useRef(setSelectedDrawingId);
+  setSelectedDrawingIdRef.current = setSelectedDrawingId;
+  const setDrawingPropertiesModalOpenRef = React.useRef(setDrawingPropertiesModalOpen);
+  setDrawingPropertiesModalOpenRef.current = setDrawingPropertiesModalOpen;
+  const applyProDrawingSnapsRef = React.useRef(applyProDrawingSnaps);
+  applyProDrawingSnapsRef.current = applyProDrawingSnaps;
 
   const removeDraftOverlay = React.useCallback((chart: any, id?: string | null) => {
     if (!chart) return;
@@ -3262,7 +3278,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         vwapBands: d.vwapBands,
         ghostSeed: d.ghostSeed,
         riskPct: d.riskPct,
-        accountBalance: d.accountSize ?? paperAccount.balance,
+        accountBalance: d.accountSize ?? paperBalanceRef.current,
         isSelected,
         isHovered: false,
       };
@@ -3309,22 +3325,22 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         },
         onClick: (ev: any) => {
           if (selectedToolRef.current === "eraser") {
-            removeDrawing(d.id);
+            removeDrawingRef.current(d.id);
             return;
           }
           if (ev?.ctrlKey || ev?.metaKey || ev?.shiftKey) {
-            toggleSelectDrawing(d.id);
+            toggleSelectDrawingRef.current(d.id);
           } else {
-            setSelectedDrawingId(d.id);
+            setSelectedDrawingIdRef.current(d.id);
           }
         },
         onDoubleClick: () => {
-          setSelectedDrawingId(d.id);
-          setDrawingPropertiesModalOpen(true);
+          setSelectedDrawingIdRef.current(d.id);
+          setDrawingPropertiesModalOpenRef.current(true);
         },
         onRightClick: (ev: any) => {
           ev?.preventDefault?.();
-          setSelectedDrawingId(d.id);
+          setSelectedDrawingIdRef.current(d.id);
           const rect = containerRef.current?.getBoundingClientRect();
           const relX =
             rect && typeof ev?.pageX === "number"
@@ -3389,7 +3405,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             value: Number(p.value),
             dataIndex: p.dataIndex,
           }));
-          const snapped = applyProDrawingSnaps(rawPts, d.tool, { updatePreviewDot: true });
+          const snapped = applyProDrawingSnapsRef.current(rawPts, d.tool, { updatePreviewDot: true });
           if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current || angleLockRef.current)) {
             chart.overrideOverlay({ id: d.id, points: snapped });
           }
@@ -3402,7 +3418,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             dataIndex: p.dataIndex,
           }));
           const pts = normalizeDrawingPoints(
-            applyProDrawingSnaps(rawPts, d.tool, { updatePreviewDot: false })
+            applyProDrawingSnapsRef.current(rawPts, d.tool, { updatePreviewDot: false })
           );
           if (ctrlCloneRef.current?.drawing?.id === d.id && pts.length > 0) {
             const orig = ctrlCloneRef.current.drawing;
@@ -3413,18 +3429,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               typeof crypto !== "undefined" && crypto.randomUUID
                 ? crypto.randomUUID()
                 : `draw-${Date.now()}`;
-            addDrawing({
+            addDrawingRef.current({
               ...orig,
               id: cloneId,
               points: pts,
               locked: false,
             });
-            setSelectedDrawingId(cloneId);
+            setSelectedDrawingIdRef.current(cloneId);
             return;
           }
           ctrlCloneRef.current = null;
           if (pts.length > 0) {
-            updateDrawing(d.id, { points: pts });
+            updateDrawingRef.current(d.id, { points: pts });
           }
         },
       });
@@ -3469,7 +3485,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     showDrawingPriceOnYAxis,
     selectedDrawingId,
     selectedDrawingIds,
-    paperAccount.balance,
     interval,
     symbol,
     storeSymbol,
@@ -3478,13 +3493,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     syncSplitDrawings,
     chartReadyTick,
     magnetMode,
-    applyProDrawingSnaps,
-    setSelectedDrawingId,
-    setDrawingPropertiesModalOpen,
-    toggleSelectDrawing,
-    removeDrawing,
-    updateDrawing,
-    addDrawing,
   ]);
 
   // Interactive drawing
@@ -3533,7 +3541,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             dataIndex: p.dataIndex,
           }))
           .filter((p: any) => Number.isFinite(p.value));
-        const snapped = applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: true });
+        const snapped = applyProDrawingSnapsRef.current(rawPts, selectedTool, { updatePreviewDot: true });
         if (snapped.length > 0 && (magnetMode !== "off" || shiftKeyRef.current || angleLockRef.current)) {
           const ov = chart.getOverlays?.({ id: draftId })?.[0];
           const prevStep = ov?.currentStep;
@@ -3554,7 +3562,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           }))
           .filter((p: any) => Number.isFinite(p.value));
         const pts = normalizeDrawingPoints(
-          applyProDrawingSnaps(rawPts, selectedTool, { updatePreviewDot: false })
+          applyProDrawingSnapsRef.current(rawPts, selectedTool, { updatePreviewDot: false })
         );
         removeDraftOverlay(chart, draftId);
         const minPts = selectedTool === "brush" ? 2 : 1;
@@ -3563,7 +3571,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             typeof crypto !== "undefined" && crypto.randomUUID
               ? crypto.randomUUID()
               : `draw-${Date.now()}`;
-          addDrawing({
+          addDrawingRef.current({
             id: newId,
             tool: selectedTool,
             symbol,
@@ -3575,12 +3583,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               ? { label: localeRef.current === "ar" ? "ملاحظة" : "Note" }
               : {}),
           });
-          setSelectedDrawingId(newId);
+          setSelectedDrawingIdRef.current(newId);
         }
         if (stayInDrawingModeRef.current) {
           setDrawCycle((c) => c + 1);
         } else {
-          setSelectedTool(null);
+          setSelectedToolRef.current(null);
         }
       },
     });
@@ -3595,11 +3603,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     drawCycle,
     interval,
     symbol,
-    applyProDrawingSnaps,
     removeDraftOverlay,
-    addDrawing,
-    setSelectedTool,
-    setSelectedDrawingId,
   ]);
 
   const canvasPalette = resolveCanvasPalette({
@@ -3985,7 +3989,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     ...existing,
                     { timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex },
                   ];
-                  const snapped = applyProDrawingSnaps(rawPts, stepDown.tool, { updatePreviewDot: false });
+                  const snapped = applyProDrawingSnapsRef.current(rawPts, stepDown.tool, { updatePreviewDot: false });
                   const totalPtsNeeded = Math.max(1, (ov.totalStep || 2) - 1);
                   if (snapped.length >= totalPtsNeeded) {
                     const finalPts = normalizeDrawingPoints(snapped);
@@ -3996,7 +4000,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                       typeof crypto !== "undefined" && crypto.randomUUID
                         ? crypto.randomUUID()
                         : `draw-${Date.now()}`;
-                    addDrawing({
+                    addDrawingRef.current({
                       id: newId,
                       tool: stepDown.tool,
                       symbol,
@@ -4008,11 +4012,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                         ? { label: localeRef.current === "ar" ? "ملاحظة" : "Note" }
                         : {}),
                     });
-                    setSelectedDrawingId(newId);
+                    setSelectedDrawingIdRef.current(newId);
                     if (stayInDrawingModeRef.current) {
                       setDrawCycle((c) => c + 1);
                     } else {
-                      setSelectedTool(null);
+                      setSelectedToolRef.current(null);
                     }
                   } else {
                     chart.overrideOverlay({ id: draftId, points: snapped });
