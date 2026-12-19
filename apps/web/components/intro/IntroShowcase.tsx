@@ -84,7 +84,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
   const nextAutoPromptRef = React.useRef(false);
 
   // Interactive Bento widget states (strictly $0 client-side reactivity)
-  const [waveMode, setWaveMode] = React.useState<"primary" | "alternate">("primary");
+  const [waveMode, setWaveMode] = React.useState<"primary" | "alternate" | "harmonic">("primary");
   const [scriptLang, setScriptLang] = React.useState<"en" | "ar">("en");
   const [riskPresetPct, setRiskPresetPct] = React.useState<0.5 | 1 | 2>(1);
 
@@ -381,8 +381,8 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
 
               <p className="text-sm sm:text-base text-muted leading-relaxed">
                 {tx(
-                  "منصة تحليل مالي عربية-إنجليزية فائقة السرعة تجمع الكريبتو متعدد المنصات، مؤشرات الهيمنة BTC.D وTOTAL، الفوركس، الذهب والأسهم مع لغة MersadScript ومحلل موجات إليوت وSMC الذكي وتنبيهات خادم 24/7.",
-                  "Bilingual RTL/LTR market terminal uniting multi-exchange crypto, BTC.D & TOTAL dominance indices, forex, metals & equities with MersadScript DSL, interactive Elliott Wave & SMC AI, and 24/7 cloud alerts."
+                  "منصة تحليل مالي عربية-إنجليزية فائقة السرعة بواجهة Liquid Glass / OLED متكيّفة، تجمع الكريبتو متعدد المنصات، مؤشرات الهيمنة BTC.D وTOTAL، السوق السعودي تداول (.SR)، المصري، الأسهم الأمريكية، الفوركس والذهب — مع أكثر من 10 مدارس AI محلية (هارمونيك، إليوت، وايكوف، SMC، سيولة، دايفرجنس)، مراجعة الصفقات A–F، لغة MersadScript وتنبيهات خادم 24/7.",
+                  "Fast bilingual RTL/LTR terminal with adaptive Liquid Glass / OLED UI uniting multi-exchange crypto, BTC.D & TOTAL, Tadawul (.SR), EGX, US stocks, FX & metals — powered by 10+ local AI schools (Harmonics, Elliott, Wyckoff, SMC, Liquidity, Divergence), A–F Setup Review, MersadScript, and 24/7 cloud alerts."
                 )}
               </p>
 
@@ -531,9 +531,9 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
             <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
               {[
                 { val: "66+", labelAr: "مؤشر ودراسة فنية", labelEn: "Built-in Studies" },
-                { val: "38+", labelAr: "أداة رسم وتوقيت", labelEn: "Drawing & Elliott Tools" },
-                { val: "8×", labelAr: "نوافذ شارت متزامنة", labelEn: "Synced Split Panes" },
-                { val: "$0", labelAr: "بيانات حية بلا مفاتيح", labelEn: "Keyless Market Feeds" },
+                { val: "50", labelAr: "أداة رسم وهارمونيك", labelEn: "Pro Drawing Tools" },
+                { val: "10+", labelAr: "مدرسة AI محلية (إجماع)", labelEn: "Local AI Schools" },
+                { val: "$0", labelAr: "تكلفة شهرية بلا مفاتيح", labelEn: "Monthly Core Cost" },
               ].map((stat) => (
                 <div key={stat.val} className="space-y-0.5">
                   <div className="font-mono text-xl sm:text-2xl font-extrabold text-text">{stat.val}</div>
@@ -585,7 +585,18 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                           : "text-muted hover:text-text"
                       }`}
                     >
-                      {tx("الأساسي 86%", "Primary 86%")}
+                      {tx("إليوت 86%", "Elliott 86%")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWaveMode("harmonic")}
+                      className={`px-2 py-0.5 rounded transition-colors ${
+                        waveMode === "harmonic"
+                          ? "bg-pink-500 text-white font-semibold"
+                          : "text-muted hover:text-text"
+                      }`}
+                    >
+                      {tx("هارمونيك 92%", "Harmonic 92%")}
                     </button>
                     <button
                       type="button"
@@ -596,24 +607,24 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                           : "text-muted hover:text-text"
                       }`}
                     >
-                      {tx("البديل 68%", "Alternate 68%")}
+                      {tx("البديل 68%", "Alt 68%")}
                     </button>
                   </div>
                 </div>
 
                 <div className="space-y-1">
                   <h3 className="font-bold text-lg text-text">
-                    {tx("محلل إليوت والمدارس المنفصلة التفاعلي", "School-Pure Elliott Wave & SMC AI")}
+                    {tx("10+ مدارس AI محلية، إجماع ومراجعة A–F", "10+ Local AI Schools & A–F Setup Review")}
                   </h3>
                   <p className="text-xs text-muted leading-relaxed">
                     {tx(
-                      "كل مدرسة تعمل بدقتها المستقلة: عدّ موجي 0-5 وABC مع التحقق من القواعد الثلاث، أو ICT/FVG، أو SMC OB بلا تداخل.",
-                      "Each methodology stays strictly focused: 0-5 & ABC counting with cardinal-rule checks, pure ICT FVG/OTE, or SMC Order Blocks."
+                      "كشف تلقائي لـ 10 نماذج هارمونيك + 3-Drives، موجات إليوت، وايكوف، SMC/ICT، سيولة، دايفرجنس، بروفايل الحجم، مصفوفة MTF ومراجعة صفقاتك المرسومة بتقييم A–F وتتبع دقة التحليلات.",
+                      "Instant local detection for 10 Harmonics + 3-Drives, Elliott, Wyckoff, SMC/ICT, Liquidity, Divergence, Volume Profile & MTF — plus A–F Setup Review and outcome accuracy tracking."
                     )}
                   </p>
                 </div>
 
-                {/* Live Animated SVG Wave Mini-Diagram */}
+                {/* Live Animated SVG Wave / Harmonic Mini-Diagram */}
                 <div className="rounded-xl border border-border/70 bg-bg/75 p-3 space-y-2">
                   <svg viewBox="0 0 280 76" className="w-full h-16 overflow-visible">
                     {waveMode === "primary" ? (
@@ -636,6 +647,33 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                         ].map(([cx, cy, lbl]) => (
                           <g key={String(lbl)}>
                             <circle cx={Number(cx)} cy={Number(cy)} r="3.2" fill="#8b5cf6" />
+                            <text x={Number(cx)} y={Number(cy) - 7} fontSize="9" textAnchor="middle" fill="var(--text)" fontFamily="var(--font-mono)">
+                              {lbl}
+                            </text>
+                          </g>
+                        ))}
+                      </g>
+                    ) : waveMode === "harmonic" ? (
+                      <g key="w-harm">
+                        <polygon points="18,62 76,12 132,44" fill="#ec489922" />
+                        <polygon points="132,44 190,18 242,56" fill="#ec489922" />
+                        <polyline
+                          fill="none"
+                          stroke="#ec4899"
+                          strokeWidth="2.2"
+                          points="18,62 76,12 132,44 190,18 242,56"
+                          className="mx-wave-draw"
+                        />
+                        <rect x="228" y="48" width="28" height="16" rx="3" fill="#22c55e22" stroke="#22c55e" strokeWidth="1" strokeDasharray="3 2" />
+                        {[
+                          [18, 62, "X"],
+                          [76, 12, "A"],
+                          [132, 44, "B"],
+                          [190, 18, "C"],
+                          [242, 56, "D"],
+                        ].map(([cx, cy, lbl]) => (
+                          <g key={String(lbl)}>
+                            <circle cx={Number(cx)} cy={Number(cy)} r="3.2" fill="#ec4899" />
                             <text x={Number(cx)} y={Number(cy) - 7} fontSize="9" textAnchor="middle" fill="var(--text)" fontFamily="var(--font-mono)">
                               {lbl}
                             </text>
@@ -670,15 +708,31 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                     )}
                   </svg>
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-up">
-                    <span className="inline-flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> W2 &lt; 100% W1
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> W3 ≠ Shortest
-                    </span>
-                    <span className="inline-flex items-center gap-1">
-                      <CheckCircle2 className="w-3 h-3" /> No W4/W1 Overlap
-                    </span>
+                    {waveMode === "harmonic" ? (
+                      <>
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> AB/XA 0.618
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> BC/AB 0.786
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> Gartley PRZ
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> W2 &lt; 100% W1
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> W3 ≠ Shortest
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3" /> No W4/W1 Overlap
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -869,12 +923,12 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                   </div>
                 </div>
                 <h3 className="font-bold text-base text-text">
-                  {tx("إعادة التشغيل 100x وتحديات التمويل", "100x Bar Replay & Paper Execution")}
+                  {tx("إعادة التشغيل 100x واختبار المؤشرات والتداول الخادمي", "100x Replay, Indicator Tester & Paper Pro")}
                 </h3>
                 <p className="text-xs text-muted leading-relaxed">
                   {tx(
-                    "اختبر استراتيجيتك شمعة بشمعة حتى سرعة 100x مع إدارة مخاطرة فورية وتحديات الحساب المموّل.",
-                    "Step candle-by-candle up to 100x speed with automated position sizing and ELO trading duels."
+                    "اختبر مؤشرك أو استراتيجيتك على الشموع المغلقة حتى سرعة 100x مع منحنى رأس المال، وتنفيذ SL/TP خادمي مع انزلاق وهامش.",
+                    "Step closed bars up to 100x with a live Replay Indicator Tester equity curve, server-side SL/TP fills, margin & risk sizing."
                   )}
                 </p>
                 <div dir="ltr" className="rounded-xl border border-border/60 bg-bg/70 px-3 py-2 flex items-center justify-between text-xs font-mono">
@@ -899,12 +953,12 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                 <Layers className="w-5 h-5" />
               </div>
               <h3 className="font-bold text-base text-text">
-                {tx("66+ مؤشراً فنياً و8 شاشات متزامنة", "66+ Studies, TPO & 8 Synced Panes")}
+                {tx("50 أداة رسم، 8 شاشات وواجهة Liquid Glass / OLED", "50 Pro Drawings, 8 Panes & Glass / OLED UI")}
               </h3>
               <p className="text-xs text-muted leading-relaxed">
                 {tx(
-                  "بروفايل الحجم، الفوتبرنت، 38+ أداة رسم في فئات، حتى 8 نوافذ متزامنة، وحفظ سحابي فوري.",
-                  "Volume Profile, Footprint clusters, 38+ drawing tools, 8 synchronized split panes, and cloud layout sync."
+                  "شارات أسعار دائمة على المحور Y/X، مغناطيس OHLC، هارمونيك وإليوت، بروفايل الحجم، فحص جوال بالعدسة المكبّرة، وتبديل فوري بين Glass وSolid وOLED.",
+                  "Persistent Y/X axis tags, OHLC Magnet, Harmonics & Elliott, Volume Profile, mobile touch loupe, and instant Liquid Glass / Solid / OLED modes."
                 )}
               </p>
               <div className="grid grid-cols-4 gap-1 pt-1" dir="ltr">
@@ -926,19 +980,41 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                 <Bell className="w-5 h-5" />
               </div>
               <h3 className="font-bold text-base text-text">
-                {tx("تنبيهات سحابية 24/7 وسجل المطورين", "24/7 Cloud Alerts & Verified Store")}
+                {tx("تنبيهات 24/7، غرف صوتية مباشرة وأمان 2FA", "24/7 Alerts, Voice Rooms & TOTP 2FA")}
               </h3>
               <p className="text-xs text-muted leading-relaxed">
                 {tx(
-                  "تنبيهات السعر والموجات والمؤشرات تعمل على الخادم 24/7 مع إشعارات الدفع والويب هوك.",
-                  "Server-side alerts across price, waves & scripts delivered cleanly even when your browser is closed."
+                  "تنبيهات خادم عبر تيليجرام وWeb Push والويب هوك، غرف بث صوتية WebRTC مجانية، وحماية الحساب بتحقق TOTP بخطوتين وإدارة الجلسات.",
+                  "Server-side Telegram/Push/Webhook alerts, peer-to-peer WebRTC voice rooms, free TOTP 2FA, and active-device sign-out."
                 )}
               </p>
               <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 font-mono text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
-                <span>TRIGGER READY</span>
+                <span>2FA · WEBRTC</span>
                 <span>24/7 WORKER</span>
               </div>
             </Link>
+          </div>
+
+          <div className="rounded-2xl border border-border/60 bg-surface/40 p-4 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-accent me-1">
+              {tx("أحدث الإضافات:", "What's New:")}
+            </span>
+            {[
+              { href: "/markets", ar: "السوق السعودي تداول (.SR)", en: "Tadawul (.SR)" },
+              { href: "/ai", ar: "10 نماذج هارمونيك + مراجعة A–F", en: "10 Harmonics + A–F Review" },
+              { href: "/chart", ar: "50 أداة رسم ثابتة ومزامنة", en: "50 Synced Pro Drawings" },
+              { href: "/screener", ar: "فرز MersadScript", en: "MersadScript Screener" },
+              { href: "/live", ar: "بث صوتي WebRTC مجاني", en: "Free WebRTC Voice" },
+              { href: "/changelog", ar: "كل التحديثات →", en: "Full Changelog →" },
+            ].map((pill) => (
+              <Link
+                key={pill.href + pill.en}
+                href={pill.href}
+                className="px-2.5 py-1 rounded-full border border-border bg-bg/70 text-muted hover:text-text hover:border-accent/50 transition-colors"
+              >
+                {tx(pill.ar, pill.en)}
+              </Link>
+            ))}
           </div>
         </section>
 
