@@ -21,6 +21,7 @@ import {
 import { getSupabaseClient, type Profile } from "@/lib/supabase";
 import { TIMEZONE_OPTIONS, type ChartType, type TimeZoneOption, useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
+import { SecurityMfaPanel } from "@/components/auth/SecurityMfaPanel";
 
 interface InviteCodeRow {
   code: string;
@@ -470,6 +471,8 @@ export function ProfileModal({
             </button>
           </div>
 
+          <SecurityMfaPanel />
+
           <div className="border-t border-border pt-4 space-y-2.5">
             <div className="flex items-center gap-1.5 font-semibold text-text">
               <Lock className="w-3.5 h-3.5 text-accent" />
@@ -506,6 +509,8 @@ export function ProfileModal({
                 : tx("تحديث كلمة المرور", "Update Password")}
             </button>
           </div>
+
+          <SecurityMfaPanel />
 
           <div className="border-t border-border pt-4 space-y-2.5">
             <div className="flex items-center justify-between">

@@ -16,6 +16,9 @@ import { useIsMobileViewport, useIsMobileLandscape } from "@/lib/mobile-chart-ux
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav, CHART_TYPE_LABELS } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar, ScaleControlsStrip } from "@/components/chart/nav";
+import { ChartReplayBar } from "@/components/chart/ChartReplayBar";
+import { ChartFloatingPip } from "@/components/chart/ChartFloatingPip";
+import { PaneSymbolModal, GoToDateModal } from "@/components/chart/ChartQuickModals";
 import type { LiveChatMessage } from "@/components/chart/LiveRoomPanel";
 import { useLiveRoomVoice, type VoiceSignalPayload } from "@/lib/live-voice";
 const SnapshotModal = dynamic(
@@ -68,11 +71,9 @@ import {
   CRYPTO_ASSETS,
   CRYPTO_INDEX_ASSETS,
   formatAssetPrice,
-  formatSignedPercent,
-  parseSymbolDescriptor,
   stripSymbolWorkspaceTag,
 } from "@mersadx/shared";
-import { Play, Pause, SkipForward, SkipBack, X, Shuffle, Minimize2, Scissors, Link2, Unlink } from "lucide-react";
+import { Minimize2, Link2, Unlink } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 
 const SPAN_MAP: Record<string, { cols: number; rows: number }> = {
@@ -195,7 +196,6 @@ export default function ChartPage() {
   const { allTickers } = useBinanceTickers();
   const { locale, dir, tx } = useLocale();
   const { add } = useToast();
-  const [pipDraftSym, setPipDraftSym] = React.useState("");
   const isMobileViewport = useIsMobileViewport();
   const isMobileLandscape = useIsMobileLandscape();
   const [colWeights, setColWeights] = React.useState<number[]>([1]);
@@ -1388,160 +1388,24 @@ export default function ChartPage() {
             )}
 
             {replayMode && (
-              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 backdrop-blur text-xs shadow-lg">
-                <span className="font-mono text-accent font-semibold">
-                  {tx(`الإعادة (${replayVisibleCount} شمعة)`, `Replay (${replayVisibleCount} bars)`)}
-                </span>
-                <button
-                  onClick={() => setReplayVisibleCount((n) => Math.max(10, n - 1))}
-                  className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
-                  title={tx("خطوة للخلف", "Step back")}
-                >
-                  <SkipBack className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => setReplayPlaying(!replayPlaying)}
-                  className="p-1 rounded bg-accent text-white"
-                  title={replayPlaying ? tx("إيقاف مؤقت", "Pause") : tx("تشغيل", "Play")}
-                >
-                  {replayPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                </button>
-                <button
-                  onClick={() => setReplayVisibleCount((n) => n + 1)}
-                  className="p-1 rounded hover:bg-surface-2 text-muted hover:text-text"
-                  title={tx("خطوة للأمام", "Step forward")}
-                >
-                  <SkipForward className="w-3.5 h-3.5" />
-                </button>
-                <div className="flex items-center gap-0.5 border-s border-border ps-1.5">
-                  {([1, 2, 5, 10, 25, 50, 100] as const).map((sp) => (
-                    <button
-                      key={sp}
-                      onClick={() => setReplaySpeed(sp)}
-                      className={`px-1 py-0.5 rounded font-mono text-xs ${
-                        replaySpeed === sp
-                          ? "bg-accent text-white"
-                          : "text-muted hover:text-text"
-                      }`}
-                    >
-                      {sp}x
-                    </button>
-                  ))}
-                </div>
-                <input
-                  type="date"
-                  value={replayDateInput}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setReplayDateInput(val);
-                    const ts = Date.parse(`${val}T00:00:00Z`);
-                    if (Number.isFinite(ts)) {
-                      chartActionsRef.current?.jumpToReplayDate?.(ts);
-                    }
-                  }}
-                  className="hidden sm:inline-block rounded border border-border bg-surface-2 px-1 py-0.5 text-xs font-mono text-text outline-none focus:border-accent"
-                  title={tx("الانتقال لتاريخ البداية", "Jump replay to date")}
-                  aria-label="Replay start date"
-                />
-                <button
-                  type="button"
-                  onClick={() => chartActionsRef.current?.jumpToExtremeReplay?.("ath")}
-                  className="hidden md:inline px-1.5 py-0.5 rounded border border-border bg-surface-2 text-xs font-mono text-muted hover:text-up"
-                  title={tx("القفز لأعلى قمة تاريخية", "Jump to historical Peak")}
-                >
-                  ATH
-                </button>
-                <button
-                  type="button"
-                  onClick={() => chartActionsRef.current?.jumpToExtremeReplay?.("crash")}
-                  className="hidden md:inline px-1.5 py-0.5 rounded border border-border bg-surface-2 text-xs font-mono text-muted hover:text-down"
-                  title={tx("القفز لأقوى هبوط تاريخي", "Jump to historical Drop")}
-                >
-                  Low
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReplayPickingBar(!replayPickingBar)}
-                  className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-xs transition-colors ${
-                    replayPickingBar
-                      ? "border-accent bg-accent text-white"
-                      : "border-border bg-surface-2 text-muted hover:text-text"
-                  }`}
-                  title={tx("اضغط على أي شمعة بالشارت للبدء منها", "Click any historical bar on chart to start")}
-                  aria-label={tx("اختيار شمعة البداية", "Pick start bar")}
-                >
-                  <Scissors className="w-3 h-3" />
-                  <span className="hidden sm:inline">{tx("اختر شمعة", "Pick Bar")}</span>
-                </button>
-                {replayPickingBar && (
-                  <span className="px-2 py-0.5 rounded bg-accent/15 text-accent text-xs font-medium">
-                    {tx("انقر على أي شمعة بالشارت للرجوع إليها", "Click any candle to rewind")}
-                  </span>
-                )}
-                {(() => {
-                  const total = Math.max(20, chartActionsRef.current?.getReplayState?.().totalBars ?? 250);
-                  return (
-                    <input
-                      type="range"
-                      min={10}
-                      max={total}
-                      value={Math.min(replayVisibleCount, total)}
-                      onChange={(e) => {
-                        setReplayPlaying(false);
-                        setReplayVisibleCount(Number(e.target.value));
-                      }}
-                      className="w-24 sm:w-32 accent-accent cursor-pointer"
-                      aria-label={tx("شريط تمرير الإعادة", "Replay scrubber")}
-                      title={`${replayVisibleCount} / ${total}`}
-                    />
-                  );
-                })()}
-                <button
-                  onClick={() => {
-                    const total = chartActionsRef.current?.getReplayState?.().totalBars ?? 250;
-                    const maxStart = Math.max(25, total - 15);
-                    const rand = Math.floor(20 + Math.random() * Math.max(10, maxStart - 20));
-                    setReplayVisibleCount(rand);
-                  }}
-                  className="p-1 rounded hover:bg-surface-2 text-muted hover:text-accent"
-                  title={tx("تاريخ عشوائي", "Random bar")}
-                  aria-label={tx("تاريخ عشوائي", "Random bar")}
-                >
-                  <Shuffle className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  onClick={() => setPaperOpen((p) => !p)}
-                  className={`px-2 py-0.5 rounded border text-xs font-medium transition-colors ${
-                    paperOpen
-                      ? "border-accent bg-accent/15 text-accent"
-                      : "border-border bg-surface-2 text-muted hover:text-text"
-                  }`}
-                >
-                  {tx("ورقي", "Paper")}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setReplayTesterOpen((v) => !v)}
-                  className={`px-2 py-0.5 rounded border text-xs font-medium transition-colors ${
-                    replayTesterOpen
-                      ? "border-accent bg-accent/15 text-accent"
-                      : "border-border bg-surface-2 text-muted hover:text-text"
-                  }`}
-                  title={tx("اختبار مؤشر أو استراتيجية على الشموع المغلقة", "Test Indicator / Strategy in Replay")}
-                >
-                  {tx("اختبار مؤشر", "Test Indicator")}
-                </button>
-                <button
-                  onClick={() => {
-                    setReplayTesterOpen(false);
-                    setReplayMode(false);
-                  }}
-                  className="p-1 rounded hover:bg-surface-2 text-muted hover:text-down"
-                  title={tx("إغلاق الإعادة", "Exit replay")}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
+              <ChartReplayBar
+                replayVisibleCount={replayVisibleCount}
+                setReplayVisibleCount={setReplayVisibleCount}
+                replayPlaying={replayPlaying}
+                setReplayPlaying={setReplayPlaying}
+                replaySpeed={replaySpeed}
+                setReplaySpeed={setReplaySpeed}
+                replayDateInput={replayDateInput}
+                setReplayDateInput={setReplayDateInput}
+                replayPickingBar={replayPickingBar}
+                setReplayPickingBar={setReplayPickingBar}
+                paperOpen={paperOpen}
+                setPaperOpen={setPaperOpen}
+                replayTesterOpen={replayTesterOpen}
+                setReplayTesterOpen={setReplayTesterOpen}
+                setReplayMode={setReplayMode}
+                chartActionsRef={chartActionsRef}
+              />
             )}
 
             {replayMode && replayTesterOpen && (
@@ -1622,191 +1486,39 @@ export default function ChartPage() {
           )}
 
           {floatingCardOpen && (
-            <div
-              data-testid="floating-pip-card"
-              className="fixed bottom-12 end-6 z-50 w-64 rounded-xl border border-accent/60 bg-surface/95 backdrop-blur p-3 shadow-2xl space-y-2 text-xs"
-            >
-              <div className="flex items-center justify-between border-b border-border/70 pb-1">
-                <span className="font-semibold text-text">
-                  {tx("نافذة الأسعار العائمة", "Floating Price PiP")} ({pipSymbols.length}/5)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setFloatingCardOpen(false)}
-                  className="text-muted hover:text-down"
-                  aria-label={tx("إغلاق", "Close")}
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-              <div className="space-y-1">
-                {pipSymbols.slice(0, 5).map((ps) => {
-                  const clean = stripSymbolWorkspaceTag(ps).toUpperCase();
-                  const ticker = allTickers.find((x) => x.symbol === ps || x.symbol === clean);
-                  const px = ps === symbol ? liveFloatPrice ?? ticker?.lastPrice : ticker?.lastPrice;
-                  const pct = ticker?.priceChangePercent;
-                  return (
-                    <div
-                      key={ps}
-                      className="flex items-center justify-between gap-2 px-1.5 py-1 rounded bg-surface-2/60 hover:bg-surface-2"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setSymbol(ps)}
-                        className="font-mono font-semibold text-text hover:text-accent truncate"
-                      >
-                        {clean}
-                      </button>
-                      <div dir="ltr" className="flex items-center gap-1.5 font-mono tabular-nums shrink-0">
-                        <span className="text-text font-semibold">
-                          {typeof px === "number" ? formatAssetPrice(px, ps) : "--"}
-                        </span>
-                        {typeof pct === "number" && (
-                          <span className={pct >= 0 ? "text-up" : "text-down"}>
-                            {formatSignedPercent(pct)}
-                          </span>
-                        )}
-                        {pipSymbols.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => removePipSymbol(ps)}
-                            className="text-muted hover:text-down"
-                            aria-label={`Remove ${clean} from PiP`}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              {pipSymbols.length < 5 && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    if (!pipDraftSym.trim()) return;
-                    addPipSymbol(pipDraftSym.trim().toUpperCase());
-                    setPipDraftSym("");
-                  }}
-                  className="flex items-center gap-1 pt-1"
-                >
-                  <input
-                    type="text"
-                    value={pipDraftSym}
-                    onChange={(e) => setPipDraftSym(e.target.value.toUpperCase())}
-                    placeholder={tx("إضافة رمز (حتى 5)…", "Add symbol (up to 5)…")}
-                    className="flex-1 min-w-0 rounded border border-border bg-surface-2 px-2 py-1 text-xs font-mono text-text outline-none focus:border-accent"
-                  />
-                  <button type="submit" className="px-2 py-1 rounded bg-accent text-white text-xs">
-                    +
-                  </button>
-                </form>
-              )}
-            </div>
+            <ChartFloatingPip
+              pipSymbols={pipSymbols}
+              symbol={symbol}
+              liveFloatPrice={liveFloatPrice}
+              allTickers={allTickers}
+              setSymbol={setSymbol}
+              addPipSymbol={addPipSymbol}
+              removePipSymbol={removePipSymbol}
+              onClose={() => setFloatingCardOpen(false)}
+            />
           )}
 
           {paneSymbolTargetIdx !== null && (
-            <div
-              className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-              onClick={() => setPaneSymbolTargetIdx(null)}
-            >
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const nextSym = parseSymbolDescriptor(paneSymbolDraft).canonical;
-                  if (nextSym) {
-                    setPaneSymbols((prev) =>
-                      prev.map((s, idx) => (idx === paneSymbolTargetIdx ? nextSym : s))
-                    );
-                  }
-                  setPaneSymbolTargetIdx(null);
-                }}
-                onClick={(e) => e.stopPropagation()}
-                className="w-full max-w-xs rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
-              >
-                <div className="font-bold text-sm text-text">
-                  {tx(`تعيين رمز اللوحة ${paneSymbolTargetIdx + 1}`, `Set Pane ${paneSymbolTargetIdx + 1} Symbol`)}
-                </div>
-                <input
-                  type="text"
-                  autoFocus
-                  dir="ltr"
-                  value={paneSymbolDraft}
-                  onChange={(e) => setPaneSymbolDraft(e.target.value.toUpperCase())}
-                  placeholder="BTCUSDT, AAPL, GC=F, EURUSD=X"
-                  className="w-full h-9 px-3 rounded-lg border border-border bg-surface-2 font-mono text-text outline-none focus:border-accent"
-                />
-                <div className="flex items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPaneSymbolTargetIdx(null)}
-                    className="px-3 py-1.5 rounded-lg border border-border bg-surface-2 text-muted hover:text-text"
-                  >
-                    {tx("إلغاء", "Cancel")}
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 rounded-lg bg-accent text-white font-semibold hover:bg-accent-hover"
-                  >
-                    {tx("تطبيق", "Apply")}
-                  </button>
-                </div>
-              </form>
-            </div>
+            <PaneSymbolModal
+              paneIndex={paneSymbolTargetIdx}
+              value={paneSymbolDraft}
+              onChange={setPaneSymbolDraft}
+              onApply={(nextSym) =>
+                setPaneSymbols((prev) =>
+                  prev.map((s, idx) => (idx === paneSymbolTargetIdx ? nextSym : s))
+                )
+              }
+              onClose={() => setPaneSymbolTargetIdx(null)}
+            />
           )}
 
           {goToDateOpen && (
-            <div
-              className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-              onClick={() => setGoToDateOpen(false)}
-            >
-              <form
-                onClick={(e) => e.stopPropagation()}
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const ts = Date.parse(`${goToDateVal}T00:00:00Z`);
-                  if (Number.isFinite(ts)) {
-                    chartActionsRef.current?.scrollToTimestamp?.(ts);
-                  }
-                  setGoToDateOpen(false);
-                }}
-                className="w-full max-w-xs rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
-              >
-                <div className="flex items-center justify-between font-bold text-sm text-text">
-                  <span>{tx("الانتقال إلى تاريخ", "Go to Date")}</span>
-                  <button
-                    type="button"
-                    onClick={() => setGoToDateOpen(false)}
-                    className="text-muted hover:text-text"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-                <input
-                  type="date"
-                  value={goToDateVal}
-                  onChange={(e) => setGoToDateVal(e.target.value)}
-                  className="w-full rounded border border-border bg-surface-2 px-2.5 py-1.5 text-sm text-text font-mono outline-none focus:border-accent"
-                  autoFocus
-                />
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setGoToDateOpen(false)}
-                    className="px-3 py-1.5 rounded border border-border bg-surface-2 text-muted hover:text-text"
-                  >
-                    {tx("إلغاء", "Cancel")}
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 rounded bg-accent text-white font-medium hover:bg-accent-hover"
-                  >
-                    {tx("انتقال", "Jump")}
-                  </button>
-                </div>
-              </form>
-            </div>
+            <GoToDateModal
+              value={goToDateVal}
+              onChange={setGoToDateVal}
+              onJump={(ts) => chartActionsRef.current?.scrollToTimestamp?.(ts)}
+              onClose={() => setGoToDateOpen(false)}
+            />
           )}
           {!zenMode && !(isMobileViewport && isMobileLandscape) && (
             <div className="pointer-events-none absolute inset-0 z-20">
