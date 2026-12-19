@@ -385,6 +385,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const ctrlKeyRef = React.useRef(false);
   const ctrlCloneRef = React.useRef<{ drawing: any; initialPoints: any[] } | null>(null);
   const lastRightClickDrawingRef = React.useRef<{ drawingId: string; ts: number } | null>(null);
+  const stepClickDownRef = React.useRef<{
+    x: number;
+    y: number;
+    tool: DrawingTool;
+    draftId: string;
+    startStep: number;
+  } | null>(null);
   const drawDragRef = React.useRef<{
     x: number;
     y: number;
@@ -3819,6 +3826,27 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             selectedTool !== "eraser" &&
             selectedTool !== "spotlight" &&
             selectedTool !== "brush" &&
+            activeDrawIdRef.current
+          ) {
+            const ov = chartRef.current.getOverlays?.({ id: activeDrawIdRef.current })?.[0];
+            stepClickDownRef.current = {
+              x: relX,
+              y: relY,
+              tool: selectedTool,
+              draftId: activeDrawIdRef.current,
+              startStep: typeof ov?.currentStep === "number" ? ov.currentStep : 1,
+            };
+          } else {
+            stepClickDownRef.current = null;
+          }
+          if (
+            e.button === 0 &&
+            selectedTool &&
+            selectedTool !== "crosshair" &&
+            selectedTool !== "magnet" &&
+            selectedTool !== "eraser" &&
+            selectedTool !== "spotlight" &&
+            selectedTool !== "brush" &&
             TWO_STEP_DRAG_TOOLS.has(selectedTool) &&
             activeDrawIdRef.current
           ) {
@@ -3873,11 +3901,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }}
         onMouseUp={(e) => {
           shiftDragStartRef.current = null;
+          const stepDown = stepClickDownRef.current;
+          stepClickDownRef.current = null;
+          let handledDragCommit = false;
           if (drawDragRef.current && chartRef.current) {
             const drag = drawDragRef.current;
             drawDragRef.current = null;
             chartRef.current.setScrollEnabled?.(drag.wasScrollEnabled);
             if (drag.moved && activeDrawIdRef.current) {
+              handledDragCommit = true;
               const rect = e.currentTarget.getBoundingClientRect();
               const relX = e.clientX - rect.left;
               const relY = e.clientY - rect.top;
@@ -3922,6 +3954,74 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               } catch {
                 // ignore
               }
+            }
+          }
+          // Recover human micro-drag clicks (5px..18px Manhattan distance) that KLineChart v10
+          // silently cancels via `ManhattanDistance.CancelClick = 5` during multi-step drawing.
+          if (!handledDragCommit && stepDown && chartRef.current && activeDrawIdRef.current === stepDown.draftId) {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = e.clientX - rect.left;
+            const relY = e.clientY - rect.top;
+            const manhattan = Math.abs(relX - stepDown.x) + Math.abs(relY - stepDown.y);
+            if (manhattan >= 5 && manhattan <= 18) {
+              const chart = chartRef.current;
+              const draftId = stepDown.draftId;
+              setTimeout(() => {
+                if (activeDrawIdRef.current !== draftId || !chartRef.current) return;
+                const ov = chart.getOverlays?.({ id: draftId })?.[0];
+                // Only advance if KLineChart swallowed the click (currentStep didn't move)
+                if (!ov || ov.currentStep === -1 || ov.currentStep !== stepDown.startStep) return;
+                try {
+                  const converted = chart.convertFromPixel?.([{ x: relX, y: relY }], { paneId: "candle_pane" });
+                  const pt = Array.isArray(converted) ? converted[0] : converted;
+                  if (typeof pt?.value !== "number" || !Number.isFinite(pt.value)) return;
+                  const committedCount = Math.max(0, stepDown.startStep - 1);
+                  const existing = (Array.isArray(ov.points) ? ov.points : []).slice(0, committedCount).map((p: any) => ({
+                    timestamp: Number.isFinite(Number(p.timestamp)) ? Number(p.timestamp) : 0,
+                    value: Number(p.value),
+                    dataIndex: p.dataIndex,
+                  }));
+                  const rawPts = [
+                    ...existing,
+                    { timestamp: Number(pt.timestamp ?? 0), value: pt.value, dataIndex: pt.dataIndex },
+                  ];
+                  const snapped = applyProDrawingSnaps(rawPts, stepDown.tool, { updatePreviewDot: false });
+                  const totalPtsNeeded = Math.max(1, (ov.totalStep || 2) - 1);
+                  if (snapped.length >= totalPtsNeeded) {
+                    const finalPts = normalizeDrawingPoints(snapped);
+                    activeDrawIdRef.current = null;
+                    removeDraftOverlay(chart, draftId);
+                    setMagnetSnapDot(null);
+                    const newId =
+                      typeof crypto !== "undefined" && crypto.randomUUID
+                        ? crypto.randomUUID()
+                        : `draw-${Date.now()}`;
+                    addDrawing({
+                      id: newId,
+                      tool: stepDown.tool,
+                      symbol,
+                      points: finalPts,
+                      color: "#7c3aed",
+                      visible: true,
+                      timeframe: interval,
+                      ...(stepDown.tool === "text" || stepDown.tool === "callout"
+                        ? { label: localeRef.current === "ar" ? "ملاحظة" : "Note" }
+                        : {}),
+                    });
+                    setSelectedDrawingId(newId);
+                    if (stayInDrawingModeRef.current) {
+                      setDrawCycle((c) => c + 1);
+                    } else {
+                      setSelectedTool(null);
+                    }
+                  } else {
+                    chart.overrideOverlay({ id: draftId, points: snapped });
+                    ov.currentStep = snapped.length + 1;
+                  }
+                } catch {
+                  // ignore
+                }
+              }, 0);
             }
           }
         }}
