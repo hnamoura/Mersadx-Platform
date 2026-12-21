@@ -101,7 +101,7 @@ export const ObjectsRailTab: React.FC = () => {
               {activeIndicators.map((ind, idx) => (
                 <div
                   key={ind.id}
-                  className="flex items-center justify-between p-1.5 rounded border border-border/50 bg-surface-2 text-xs gap-1"
+                  className="flex items-center justify-between p-1.5 rounded-lg glass-surface text-xs gap-1"
                 >
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span
@@ -161,7 +161,7 @@ export const ObjectsRailTab: React.FC = () => {
                 return (
                   <div
                     key={cs.id}
-                    className="flex items-center justify-between p-1.5 rounded border border-border/50 bg-surface-2 text-xs gap-1"
+                    className="flex items-center justify-between p-1.5 rounded-lg glass-surface text-xs gap-1"
                   >
                     <button
                       type="button"
@@ -249,7 +249,7 @@ export const ObjectsRailTab: React.FC = () => {
               {compareSymbols.map((sym) => (
                 <div
                   key={sym}
-                  className="flex items-center justify-between p-1.5 rounded border border-border/50 bg-surface-2 text-xs gap-1"
+                  className="flex items-center justify-between p-1.5 rounded-lg glass-surface text-xs gap-1"
                 >
                   <span className="truncate font-mono text-text">{sym}</span>
                   <button
@@ -275,7 +275,7 @@ export const ObjectsRailTab: React.FC = () => {
             const grpMembers = drawings.filter((d) => d.groupId === grp.id);
             if (grpMembers.length === 0) return null;
             return (
-              <div key={grp.id} className="rounded border border-border/60 bg-surface-2/60 p-1.5 space-y-1">
+              <div key={grp.id} className="rounded-lg glass-surface p-1.5 space-y-1">
                 <div className="flex items-center justify-between text-xs font-semibold text-text gap-1">
                   {editingGroupId === grp.id ? (
                     <form

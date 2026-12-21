@@ -313,7 +313,7 @@ export const MobileNav: React.FC = () => {
       <nav
         data-testid="mobile-bottom-nav"
         aria-label={tx("التنقل السريع للهاتف", "Mobile bottom navigation")}
-        className="md:hidden shrink-0 sticky bottom-0 z-30 border-t border-border liquid-glass px-1.5 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] flex items-center justify-around gap-1"
+        className="md:hidden shrink-0 sticky bottom-0 z-30 border-t border-border glass-bar px-1.5 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] flex items-center justify-around gap-1"
       >
         <button
           type="button"

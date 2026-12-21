@@ -34,8 +34,8 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   themeColor: [
-    { media: "(prefers-color-scheme: dark)", color: "#0a0a0b" },
-    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#06080e" },
+    { media: "(prefers-color-scheme: light)", color: "#f4f6fa" },
   ],
 };
 
@@ -111,7 +111,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_LOCALE_INIT_SCRIPT }} />
       </head>
-      <body className="bg-bg text-text min-h-screen selection:bg-accent/30">
+      <body className="glass-app-bg text-text min-h-screen selection:bg-accent/30">
         <ToastProvider>
           <QueryProviders>
             <LocaleProvider defaultLocale="ar">

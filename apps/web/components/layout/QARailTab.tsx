@@ -76,7 +76,7 @@ export const QARailTab: React.FC<QARailTabProps> = ({ activeSymbol, chartActions
 
   return (
     <div className="flex-1 overflow-y-auto space-y-2 text-xs">
-      <div className="p-2 rounded border border-border bg-surface-2 space-y-1.5">
+      <div className="p-2 rounded-lg glass-surface space-y-1.5">
         <div className="font-semibold text-text">{tx("اسأل الشارت مجاناً", "Ask the Chart Q&A")}</div>
         <p className="text-xs text-muted">
           {tx("تحليل فوري مباشر من الشموع المعروضة على الشارت.", "Instant technical read directly from visible bars.")}

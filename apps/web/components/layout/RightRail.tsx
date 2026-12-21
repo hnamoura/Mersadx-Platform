@@ -264,7 +264,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           className={
             isMobileViewport && mobileOpen
               ? "w-full flex-1 flex flex-col p-3 overflow-hidden"
-              : "w-[260px] lg:w-[276px] border-s border-border liquid-glass shrink-0 flex flex-col p-2 overflow-hidden"
+              : "w-[260px] lg:w-[276px] border-s border-border glass-panel shrink-0 flex flex-col p-2 overflow-hidden"
           }
           aria-label="Watchlist"
           tabIndex={0}
@@ -283,7 +283,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
                 if (mobileOpen && onCloseMobile) onCloseMobile();
                 else setDrawerOpen(false);
               }}
-              className="w-7 h-7 rounded border border-border bg-surface-2 text-muted hover:text-text flex items-center justify-center shrink-0"
+              className="w-7 h-7 rounded-md glass-chip flex items-center justify-center shrink-0"
               aria-label={tx("إغلاق", "Close")}
             >
               <X className="w-3.5 h-3.5" />
@@ -398,12 +398,12 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   }
 
   return (
-    <div className="hidden md:flex shrink-0 h-full bg-surface">
+    <div className="hidden md:flex shrink-0 h-full bg-transparent">
       {asideElement}
 
       {/* Right Vertical Pinned Edge Rail (44px-48px) + "+" Overflow Customization */}
       <nav
-        className="relative w-11 md:w-12 border-s border-border liquid-glass shrink-0 flex flex-col items-center py-1.5 gap-1 no-select overflow-y-auto overflow-x-hidden no-scrollbar"
+        className="relative w-11 md:w-12 border-s border-border glass-panel shrink-0 flex flex-col items-center py-1.5 gap-1 no-select overflow-y-auto overflow-x-hidden no-scrollbar"
         aria-label={tx("شريط الأدوات الجانبي", "Right Icon Rail")}
       >
         {RAIL_BUTTONS.filter((btn) => pinnedRightRailTabs.includes(btn.id)).map((btn) => {
@@ -495,7 +495,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               <div
                 dir={dir}
                 data-testid="rail-overflow-popover"
-                className="fixed end-14 top-14 z-[90] w-64 max-h-[75vh] overflow-y-auto rounded-xl border border-border liquid-panel p-2 space-y-1 text-xs shadow-2xl"
+                className="fixed end-14 top-14 z-[90] w-64 max-h-[75vh] overflow-y-auto rounded-xl glass-floating p-2 space-y-1 text-xs"
                 onMouseDown={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between px-1.5 pb-1 border-b border-border/60">

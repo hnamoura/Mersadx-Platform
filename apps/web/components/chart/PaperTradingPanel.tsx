@@ -384,7 +384,7 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
 
   return (
     <section
-      className="border-t border-border liquid-glass text-text shrink-0 z-20 relative select-none"
+      className="border-t border-border glass-bar text-text shrink-0 z-20 relative select-none"
       aria-label={tx("التداول التجريبي", "Paper Trading Terminal")}
     >
       {paperTerminalOpen && (

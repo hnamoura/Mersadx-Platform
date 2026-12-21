@@ -198,7 +198,7 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
           value={activeWatchlistId}
           onChange={(e) => setActiveWatchlistId(e.target.value)}
           aria-label={tx("قائمة المراقبة", "Select Watchlist")}
-          className="flex-1 min-w-0 rounded-md border border-border bg-surface-2 px-2 py-1 text-xs font-medium text-text outline-none"
+          className="flex-1 min-w-0 rounded-md glass-input px-2 py-1 text-xs font-medium outline-none"
         >
           {watchlists.map((wl) => (
             <option key={wl.id} value={wl.id}>
@@ -241,7 +241,7 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
           }}
         />
         {watchlistMenuOpen && (
-          <div className="absolute top-8 end-1 z-30 w-48 rounded-xl border border-border liquid-panel p-1 shadow-2xl text-xs space-y-0.5">
+          <div className="absolute top-8 end-1 z-30 w-48 rounded-xl glass-floating p-1 text-xs space-y-0.5">
             <button
               type="button"
               onClick={() => {
@@ -419,7 +419,7 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
             onChange={(e) => setWlQuery(e.target.value)}
             placeholder={tx("تصفية الرموز…", "Filter symbols…")}
             aria-label={tx("تصفية قائمة المراقبة", "Filter watchlist")}
-            className="w-full rounded border border-border bg-surface-2 ps-7 pe-2 py-1 text-xs text-text outline-none focus:border-accent"
+            className="w-full rounded glass-input ps-7 pe-2 py-1 text-xs outline-none"
           />
         </div>
         <div className="flex flex-wrap items-center gap-1">
@@ -519,7 +519,7 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
               return (
                 <div
                   key={`${item.symbol}-${idx}`}
-                  className="flex items-center justify-between px-2 py-1 mt-1 rounded bg-surface-2/80 border border-border/60 text-xs font-bold text-muted cursor-pointer"
+                  className="flex items-center justify-between px-2 py-1 mt-1 rounded-md glass-surface text-xs font-bold text-muted cursor-pointer"
                   onClick={() =>
                     setCollapsedSections((prev) => ({ ...prev, [secKey]: !prev[secKey] }))
                   }
@@ -608,7 +608,7 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
             )}
           </button>
           {detailsOpen && (
-            <div className="mt-1 p-2 rounded border border-border bg-surface-2/60 space-y-2 text-xs">
+            <div className="mt-1 p-2 rounded-lg glass-surface space-y-2 text-xs">
               {activeFullTicker ? (
                 <>
                   <div dir="ltr">
@@ -718,7 +718,7 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
                   value={symbolNote}
                   onChange={(e) => handleNoteChange(e.target.value)}
                   placeholder={tx("أضف ملاحظة خاصة…", "Private note for this symbol…")}
-                  className="w-full rounded border border-border bg-surface px-1.5 py-1 text-xs text-text placeholder:text-muted outline-none focus:border-accent resize-none"
+                  className="w-full rounded-md glass-input px-1.5 py-1 text-xs placeholder:text-muted outline-none resize-none"
                 />
               </div>
             </div>

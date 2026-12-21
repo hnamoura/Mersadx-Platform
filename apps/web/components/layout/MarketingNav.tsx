@@ -72,7 +72,7 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
 
   return (
     <header className="sticky top-0 z-50 relative">
-      <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-b border-border liquid-glass" />
+      <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-b border-border glass-bar" />
       <nav className="relative h-14">
       <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full gap-3 overflow-x-clip">
         <Link href="/" className="shrink-0">
@@ -113,7 +113,7 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
               <ChevronDown className={`w-3.5 h-3.5 transition-transform ${ecoOpen ? "rotate-180" : ""}`} />
             </button>
             {ecoOpen && (
-              <div className="absolute top-full start-0 mt-2 w-56 rounded-xl border border-border liquid-panel p-1.5 grid grid-cols-1 gap-0.5 z-50 shadow-2xl">
+              <div className="absolute top-full start-0 mt-2 w-56 rounded-xl glass-floating p-1.5 grid grid-cols-1 gap-0.5 z-50">
                 {ECOSYSTEM_NAV.map((item) => {
                   const active = activePath === item.href;
                   return (

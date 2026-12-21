@@ -285,11 +285,11 @@ export const AlertsModal: React.FC = () => {
   return (
     <div className="fixed inset-0 z-[105] flex items-center justify-center p-4" aria-label="Alerts Modal">
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 glass-backdrop"
         onClick={() => setAlertsModalOpen(false)}
       />
 
-      <div className="relative z-10 flex flex-col max-h-[85vh] w-full max-w-2xl liquid-panel rounded-2xl overflow-hidden">
+      <div className="relative z-10 flex flex-col max-h-[85vh] w-full max-w-2xl glass-floating rounded-2xl overflow-hidden">
         <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
           <div className="flex items-center gap-3">
             <span className="font-bold text-text">{tx("تنبيهات السعر", "Price Alerts")}</span>

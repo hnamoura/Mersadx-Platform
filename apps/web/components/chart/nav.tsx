@@ -675,7 +675,7 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
         <div
           className={`${
             inline ? "absolute top-full start-0 mt-1 w-80 z-30" : ""
-          } flex flex-wrap gap-1 p-2 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg`}
+          } flex flex-wrap gap-1 p-2 rounded-xl glass-floating`}
         >
           {activeIndicators.map((inst, idx) => {
             const def = INDICATOR_DEFS.find((d) => d.id === inst.defId);
@@ -863,7 +863,7 @@ export const FoldChip: React.FC<{ inline?: boolean }> = ({ inline = false }) => 
         <div
           className={`${
             inline ? "absolute top-full start-0 mt-1" : "mt-1"
-          } w-72 max-w-[calc(100vw-2rem)] z-40 rounded-lg border border-border bg-surface/95 backdrop-blur p-3 shadow-xl space-y-2.5`}
+          } w-72 max-w-[calc(100vw-2rem)] z-40 rounded-xl glass-floating p-3 space-y-2.5`}
           role="dialog"
           aria-label={tx("إعدادات السكربت", "Script Settings")}
         >
@@ -1002,7 +1002,7 @@ export const CompareBar: React.FC<{
         <div
           className={`${
             inline ? "absolute top-full end-0 mt-1 z-30" : ""
-          } flex flex-wrap items-center gap-1 w-64 px-2 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-lg`}
+          } flex flex-wrap items-center gap-1 w-64 px-2 py-1.5 rounded-xl glass-floating`}
         >
           {COMPARE_SUGGESTIONS.filter((s) => !symbols.includes(s)).map((s) => (
             <button
@@ -1253,7 +1253,7 @@ export const ChartSettingsGear: React.FC = () => {
       <>
         <div
           data-popover-backdrop="true"
-          className="fixed inset-0 z-[94] bg-black/30"
+          className="fixed inset-0 z-[94] glass-backdrop"
           onMouseDown={(e) => {
             e.stopPropagation();
             setOpen(false);
@@ -1274,7 +1274,7 @@ export const ChartSettingsGear: React.FC = () => {
           }
           onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
-          className="fixed z-[95] w-[min(680px,calc(100vw-1.5rem))] max-h-[84vh] rounded-2xl liquid-panel border border-border shadow-2xl flex flex-col overflow-hidden text-xs"
+          className="fixed z-[95] w-[min(680px,calc(100vw-1.5rem))] max-h-[84vh] rounded-2xl glass-floating flex flex-col overflow-hidden text-xs"
         >
           {/* Draggable Modal Header */}
           <div

@@ -89,7 +89,7 @@ export function resolveCanvasPalette(options: {
       : isMidnight
         ? "#0a1020"
         : isDark
-          ? "#0f1117"
+          ? "#07090F"
           : "#ffffff";
   const bgSurface2 = isPaper
     ? "#f3ecdd"
@@ -98,7 +98,7 @@ export function resolveCanvasPalette(options: {
       : isMidnight
         ? "#111a30"
         : isDark
-          ? "#161922"
+          ? "#111624"
           : "#f1f5f9";
 
   const crosshairLineColor = isPaper
@@ -126,8 +126,8 @@ export function resolveCanvasPalette(options: {
         : "#94a3b8";
 
   const accentColor = isDark ? "#7c3aed" : "#6d28d9";
-  const upColor = candleUpColor || (isDark ? "#22c55e" : "#15803d");
-  const downColor = candleDownColor || (isDark ? "#ef4444" : "#b91c1c");
+  const upColor = candleUpColor || (isDark ? "#10b981" : "#047857");
+  const downColor = candleDownColor || (isDark ? "#f43f5e" : "#be123c");
   const canvasTextSize = uiDensity === "compact" ? 11 : uiDensity === "large" ? 13 : 12;
   // Constrained within 58px-72px Y-axis terminal spec
   const yAxisWidth = uiDensity === "compact" ? 60 : uiDensity === "large" ? 68 : 64;

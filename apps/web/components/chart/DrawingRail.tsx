@@ -161,7 +161,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       <button
         type="button"
         onClick={() => setDrawingRailCollapsed(false)}
-        className="hidden md:flex absolute start-1.5 top-1/2 -translate-y-1/2 z-30 w-7 h-12 rounded-md border border-border bg-surface/95 backdrop-blur items-center justify-center text-muted hover:text-text shadow-md transition-colors"
+        className="hidden md:flex absolute start-1.5 top-1/2 -translate-y-1/2 z-30 w-7 h-12 rounded-md glass-floating items-center justify-center text-muted hover:text-text transition-colors"
         title={tx("إظهار أدوات الرسم", "Show drawing tools")}
         aria-label={tx("إظهار أدوات الرسم", "Show drawing tools")}
       >
@@ -175,7 +175,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
   return (
     <div ref={railRef} className="hidden md:flex relative shrink-0 z-40">
     <aside
-      className="relative w-11 md:w-12 border-e border-border liquid-glass shrink-0 flex flex-col items-center justify-between py-1.5 px-1 no-select overflow-x-hidden"
+      className="relative w-11 md:w-12 border-e border-border glass-panel shrink-0 flex flex-col items-center justify-between py-1.5 px-1 no-select overflow-x-hidden"
       aria-label="Drawing tools"
     >
       {/* Top Scrollable Tool Categories */}
@@ -410,7 +410,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       {openCategoryId === "__script_tools__" && (
         <div
           style={{ top: flyoutTop }}
-          className="absolute start-full ms-1.5 z-50 w-64 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
+          className="absolute start-full ms-1.5 z-50 w-64 rounded-xl glass-floating p-2 text-xs space-y-1.5"
           role="menu"
           aria-label={tx("أدوات مرصاد", "Mersad Tools")}
         >
@@ -511,7 +511,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       {openCat && (
         <div
           style={{ top: flyoutTop }}
-          className="absolute start-full ms-1.5 z-50 w-60 rounded-xl liquid-panel p-2 text-xs space-y-1.5"
+          className="absolute start-full ms-1.5 z-50 w-60 rounded-xl glass-floating p-2 text-xs space-y-1.5"
           role="menu"
           aria-label={tx(openCat.ar, openCat.en)}
         >

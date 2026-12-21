@@ -147,7 +147,7 @@ export default function DocsPage() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-border liquid-panel overflow-x-auto">
+        <div className="rounded-2xl glass-panel overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-surface-2/95 border-b border-border text-muted">
               <tr>
@@ -169,7 +169,7 @@ export default function DocsPage() {
         </div>
 
         {catalogLoading && !catalog && (
-          <div className="space-y-3 rounded-xl border border-border liquid-panel p-4">
+          <div className="space-y-3 rounded-2xl glass-panel p-4">
             <div className="h-5 w-56 rounded mx-skeleton" />
             <div className="grid gap-2">
               {Array.from({ length: 5 }).map((_, i) => (
@@ -269,9 +269,9 @@ export default function DocsPage() {
                     </button>
                   ))}
                 </div>
-                <div className="rounded-xl border border-border liquid-panel overflow-x-auto max-h-[540px] overflow-y-auto">
+                <div className="rounded-2xl glass-panel overflow-x-auto max-h-[540px] overflow-y-auto">
                   <table className="w-full text-xs">
-                    <thead className="bg-surface-2/95 backdrop-blur border-b border-border text-muted sticky top-0 z-10">
+                    <thead className="bg-surface-2 border-b border-border text-muted sticky top-0 z-10">
                       <tr>
                         <th className="p-3 text-start">{tx("التوقيع", "Signature")}</th>
                         <th className="p-3 text-start">{tx("الفئة", "Category")}</th>
@@ -326,9 +326,9 @@ export default function DocsPage() {
             )}
 
             {activeTab === "series" && (
-              <div className="rounded-xl border border-border liquid-panel overflow-x-auto">
+              <div className="rounded-2xl glass-panel overflow-x-auto">
                 <table className="w-full text-xs">
-                  <thead className="bg-surface-2/95 backdrop-blur border-b border-border text-muted sticky top-0 z-10">
+                  <thead className="bg-surface-2 border-b border-border text-muted sticky top-0 z-10">
                     <tr>
                       <th className="p-3 text-start">{tx("السلسلة", "Series")}</th>
                       <th className="p-3 text-start">{tx("الاسم العربي", "Arabic")}</th>
@@ -357,9 +357,9 @@ export default function DocsPage() {
             )}
 
             {activeTab === "aliases" && (
-              <div className="rounded-xl border border-border liquid-panel overflow-x-auto max-h-[500px] overflow-y-auto">
+              <div className="rounded-2xl glass-panel overflow-x-auto max-h-[500px] overflow-y-auto">
                 <table className="w-full text-xs">
-                  <thead className="bg-surface-2/95 backdrop-blur border-b border-border text-muted sticky top-0 z-10">
+                  <thead className="bg-surface-2 border-b border-border text-muted sticky top-0 z-10">
                     <tr>
                       <th className="p-3 text-start">{tx("الكلمة العربية", "Arabic Token")}</th>
                       <th className="p-3 text-start">{tx("المكافئ الإنجليزي", "English Token")}</th>
@@ -393,7 +393,7 @@ export default function DocsPage() {
           <h2 className="text-lg font-bold text-text">
             {tx("مقارنة بيئات التشغيل (MersadScript مقابل Pro JS)", "Runtime Compatibility Matrix (MersadScript vs. Pro JS)")}
           </h2>
-          <div className="rounded-xl border border-border liquid-panel overflow-x-auto">
+          <div className="rounded-2xl glass-panel overflow-x-auto">
             <table className="w-full text-xs">
               <thead className="bg-surface-2/95 border-b border-border text-muted">
                 <tr>

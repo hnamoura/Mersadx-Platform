@@ -116,7 +116,7 @@ export const AIHistoryRailTab: React.FC<AIHistoryRailTabProps> = ({
               }
               onCloseMobile?.();
             }}
-            className="w-full text-start p-2 rounded border border-border/50 bg-surface-2 hover:border-accent/50 text-xs space-y-1"
+            className="w-full text-start p-2 rounded-lg glass-surface glass-surface-hover text-xs space-y-1"
           >
             <div className="flex items-center justify-between font-mono">
               <span className="text-text font-semibold">

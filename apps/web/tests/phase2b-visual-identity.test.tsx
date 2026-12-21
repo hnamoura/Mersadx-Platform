@@ -178,13 +178,21 @@ describe("Phase 2B — Visual Identity & Adaptive 60fps Liquid Glass UI", () => 
     vi.clearAllMocks();
   });
 
-  it("enforces GPU-friendly Liquid Glass CSS, containment, reduced-transparency, and IBM Plex font pairing", () => {
+  it("enforces canonical Obsidian Liquid Glass CSS, no blur-on-blur rule, reduced-transparency fallbacks, and IBM Plex font pairing", () => {
     const css = fs.readFileSync(path.resolve(__dirname, "../app/globals.css"), "utf8");
-    expect(css).toContain("contain: layout style paint;");
-    expect(css).toContain("backdrop-filter: blur(12px) saturate(145%);");
-    expect(css).toContain("backdrop-filter: blur(14px) saturate(145%);");
-    expect(css).toContain("backdrop-filter: blur(10px) saturate(145%);");
-    expect(css).toContain("inset 0 1px 0 var(--glass-specular)");
+    expect(css).toContain(".glass-app-bg");
+    expect(css).toContain(".glass-bar");
+    expect(css).toContain(".glass-panel");
+    expect(css).toContain(".glass-floating");
+    expect(css).toContain(".glass-surface");
+    expect(css).toContain(".glass-surface-elevated");
+    expect(css).toContain(".glass-chip");
+    expect(css).toContain(".glass-chip-active");
+    expect(css).toContain(".glass-input");
+    expect(css).toContain("backdrop-filter: blur(16px) saturate(150%);");
+    expect(css).toContain("backdrop-filter: blur(18px) saturate(140%);");
+    expect(css).toContain("backdrop-filter: blur(24px) saturate(160%);");
+    expect(css).toContain("@supports not (backdrop-filter: blur(1px))");
     expect(css).toContain("@media (prefers-reduced-transparency: reduce)");
     expect(css).toContain('[data-surface-style="solid"]');
     expect(css).toContain('[data-surface-style="oled"]');

@@ -4535,7 +4535,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           </div>
         )}
         {isPrimary && activeToolScript && activeToolPoints.length > 0 && (
-          <div className="pointer-events-auto absolute top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-amber-500/60 bg-surface/95 backdrop-blur px-3 py-1 text-xs shadow-xl">
+          <div className="pointer-events-auto absolute top-11 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-amber-500/45 glass-floating px-3 py-1 text-xs">
             <span className="font-semibold text-amber-400">{activeToolScript.title}</span>
             <span className="text-text">
               {activeScriptPointKey ? (
@@ -4623,7 +4623,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             return (
               <div
                 key={`vp-${panel.where}-${panel.id}-${idx}`}
-                className="rounded-lg border border-border bg-surface/90 backdrop-blur px-2 py-1.5 shadow-lg overflow-hidden"
+                className="rounded-lg glass-floating px-2 py-1.5 overflow-hidden"
                 style={frameStyle}
               >
                 <div
@@ -4670,7 +4670,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 <button
                   type="button"
                   onClick={() => setMobileHudExpanded((v) => !v)}
-                  className="pointer-events-auto sm:hidden absolute bottom-2 end-16 z-30 rounded-full border border-border bg-surface/95 backdrop-blur px-2.5 py-1 text-xs font-mono font-semibold text-text shadow-lg"
+                  className="pointer-events-auto sm:hidden absolute bottom-2 end-16 z-30 rounded-full glass-floating px-2.5 py-1 text-xs font-mono tabular-nums font-semibold text-text"
                 >
                   {mobileHudExpanded
                     ? tx("إخفاء اللوحات", "Hide HUD")
@@ -4688,7 +4688,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   {tableScripts.map(({ scr, res }) => (
                     <div
                       key={`tbl-${scr.id}`}
-                      className="rounded-lg border border-border bg-surface/90 backdrop-blur px-2.5 py-1.5 text-xs shadow-lg min-w-[140px]"
+                      className="rounded-lg glass-floating px-2.5 py-1.5 text-xs min-w-[140px]"
                     >
                       <div className="font-semibold text-accent mb-1 truncate">{scr.title}</div>
                       <div className="space-y-0.5 font-mono">
@@ -4828,7 +4828,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             </button>
             {hoverMenuOpen && (
               <div
-                className={`absolute top-6 w-48 rounded-xl liquid-panel py-1 text-xs ${priceAxisPosition === "left" ? "start-0" : "end-0"
+                className={`absolute top-6 w-48 rounded-xl glass-floating py-1 text-xs ${priceAxisPosition === "left" ? "start-0" : "end-0"
                   }`}
                 onClick={(e) => e.stopPropagation()}
               >
@@ -4929,7 +4929,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               type="button"
               data-testid="mobile-legend-pill"
               onClick={() => setMobileLegendOpen(true)}
-              className="md:hidden pointer-events-auto absolute top-7 start-2 z-20 flex items-center gap-1.5 max-w-[calc(100%-5rem)] px-2.5 py-1 rounded-full border border-border/80 bg-surface/90 backdrop-blur text-[11px] font-mono text-text shadow-sm"
+              className="md:hidden pointer-events-auto absolute top-7 start-2 z-20 flex items-center gap-1.5 max-w-[calc(100%-5rem)] px-2.5 py-1 rounded-full glass-floating text-[11px] font-mono tabular-nums text-text"
               aria-label={tx("عرض دليل المؤشرات", "Open indicators legend")}
             >
               <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
@@ -5110,7 +5110,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               <div
                 dir="ltr"
                 style={{ left: offsetCrosshair.cardLeft, top: offsetCrosshair.cardTop, width: 214 }}
-                className="absolute rounded-xl border border-accent/50 bg-surface/95 backdrop-blur p-2.5 shadow-xl text-[11px] font-mono space-y-1"
+                className="absolute rounded-xl border border-accent/45 glass-floating p-2.5 text-[11px] font-mono tabular-nums space-y-1"
               >
                 <div className="flex items-center justify-between text-[10px] text-muted">
                   <span>{new Date(offsetCrosshair.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}</span>
@@ -5136,7 +5136,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             data-testid="mobile-candle-inspect-card"
             dir="ltr"
             style={{ left: tapInspectCard.left, top: tapInspectCard.top, width: 214 }}
-            className="pointer-events-auto absolute z-30 rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl text-[11px] font-mono space-y-1"
+            className="pointer-events-auto absolute z-30 rounded-xl glass-floating p-2.5 text-[11px] font-mono tabular-nums space-y-1"
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1">
               <span className="text-[10px] text-muted truncate">
@@ -5208,7 +5208,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             (activeToolScript && activeToolPoints.length > 0)) && (
             <div
               data-testid="mobile-drawing-pill"
-              className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1 rounded-full border border-accent/50 bg-surface/95 backdrop-blur shadow-2xl text-xs"
+              className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1 rounded-full border border-accent/45 glass-floating text-xs"
             >
               <button
                 type="button"
@@ -5830,7 +5830,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
         {activeMacroCluster && (
           <div
-            className="pointer-events-auto absolute bottom-[62px] z-30 w-72 max-w-[calc(100%-1.5rem)] rounded-xl liquid-panel p-2.5 text-xs space-y-2"
+            className="pointer-events-auto absolute bottom-[62px] z-30 w-72 max-w-[calc(100%-1.5rem)] rounded-xl glass-floating p-2.5 text-xs space-y-2"
             style={{
               left: `clamp(12px, ${Math.round(activeMacroCluster.x - 144)}px, calc(100% - 300px))`,
             }}
@@ -6002,7 +6002,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           <div
             ref={contextMenuRef}
             data-testid="chart-context-menu"
-            className="absolute z-30 w-52 rounded-lg border border-border bg-surface/95 backdrop-blur py-1 shadow-xl text-xs"
+            className="absolute z-30 w-52 rounded-xl glass-floating py-1 text-xs"
             style={{ left: contextMenu.x, top: contextMenu.y }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -6233,7 +6233,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         )}
         {loadError && (
           <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-none">
-            <div className="pointer-events-auto max-w-sm rounded-xl border border-red-500/40 bg-surface/95 backdrop-blur px-4 py-3 text-center text-xs text-red-400 shadow-lg">
+            <div className="pointer-events-auto max-w-sm rounded-xl border border-rose-500/35 glass-floating px-4 py-3 text-center text-xs text-rose-400">
               {loadError}
             </div>
           </div>

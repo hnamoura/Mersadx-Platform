@@ -57,7 +57,7 @@ export function LiveRoomPanel({
 
   return (
     <div className="pointer-events-auto flex flex-col items-center gap-1.5">
-      <div className="flex flex-wrap items-center gap-2 px-3 py-1 rounded-lg border border-up/50 bg-surface/95 backdrop-blur text-xs shadow-lg font-mono">
+      <div className="flex flex-wrap items-center gap-2 px-3 py-1 rounded-lg border border-up/45 glass-floating text-xs font-mono tabular-nums">
         <span className={`w-2 h-2 rounded-full ${isStale ? "bg-amber-400" : "bg-up animate-pulse"}`} />
         <Radio className="w-3.5 h-3.5 text-up" />
         <span className="text-up font-bold">
@@ -222,7 +222,7 @@ export function LiveRoomPanel({
       )}
 
       {chatOpen && (
-        <div className="w-72 sm:w-80 rounded-xl border border-border bg-surface/95 backdrop-blur p-2.5 shadow-2xl space-y-2 text-xs">
+        <div className="w-72 sm:w-80 rounded-xl glass-floating p-2.5 space-y-2 text-xs">
           <div className="max-h-40 overflow-y-auto space-y-1.5 px-1">
             {messages.length === 0 ? (
               <div className="py-4 text-center text-muted">

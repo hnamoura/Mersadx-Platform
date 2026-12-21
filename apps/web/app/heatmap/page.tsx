@@ -504,7 +504,7 @@ export default function HeatmapPage() {
       <MarketingNav activePath="/heatmap" />
 
       {/* Control Strip */}
-      <div className="border-b border-border liquid-glass px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 z-20">
+      <div className="border-b border-border glass-bar px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shrink-0 z-20">
         {/* Asset classes + Search */}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-border bg-surface-2/70 p-0.5">
@@ -778,7 +778,7 @@ export default function HeatmapPage() {
                 left: Math.min(Math.max(8, size.w - 220), Math.max(8, hovered.x + 14)),
                 top: Math.min(Math.max(8, size.h - 110), Math.max(8, hovered.y + 14)),
               }}
-              className="pointer-events-none absolute z-30 w-52 rounded-xl liquid-panel p-2.5 text-xs space-y-1"
+              className="pointer-events-none absolute z-30 w-52 rounded-xl glass-floating p-2.5 text-xs space-y-1"
             >
               <div className="flex items-center justify-between">
                 <span className="font-bold text-text">{hovered.item.symbol}</span>
@@ -822,7 +822,7 @@ export default function HeatmapPage() {
 
       {mobilePicked && (
         <div
-          className="md:hidden fixed inset-x-0 bottom-14 z-50 mx-3 rounded-2xl border border-border bg-surface/95 backdrop-blur p-3.5 shadow-2xl space-y-2.5"
+          className="md:hidden fixed inset-x-0 bottom-14 z-50 mx-3 rounded-2xl glass-floating p-3.5 space-y-2.5"
           dir={dir}
         >
           <div className="flex items-center justify-between">

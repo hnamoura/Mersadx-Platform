@@ -1023,7 +1023,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
       <>
         <div
           data-testid="mobile-drawing-props-pill"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-border bg-surface/95 backdrop-blur shadow-xl text-xs"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-floating text-xs"
           aria-label="Drawing properties"
         >
           <span
@@ -1083,7 +1083,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     <div
       className={`${
         inline ? "relative" : "absolute top-12 left-1/2 -translate-x-1/2 z-30"
-      } flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] px-2.5 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur shadow-xl text-xs`}
+      } flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] px-2.5 py-1.5 rounded-lg glass-floating text-xs`}
       aria-label="Drawing properties"
     >
       {propertiesContent}

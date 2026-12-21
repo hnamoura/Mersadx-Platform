@@ -216,14 +216,14 @@ export const DrawingPropertiesModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center glass-backdrop p-4"
       role="dialog"
       aria-modal="true"
       aria-label={tx("خصائص الرسم", "Drawing Properties")}
       onClick={() => setDrawingPropertiesModalOpen(false)}
     >
       <div
-        className="w-full max-w-lg rounded-2xl border border-border bg-surface shadow-2xl overflow-hidden text-xs"
+        className="w-full max-w-lg rounded-2xl glass-floating overflow-hidden text-xs"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

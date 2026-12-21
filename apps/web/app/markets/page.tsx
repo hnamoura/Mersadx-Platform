@@ -280,7 +280,7 @@ export default function MarketsPage() {
       </div>
 
       <div className="flex-1 flex overflow-hidden">
-        <aside className="hidden md:flex w-60 border-e border-border liquid-glass shrink-0 flex-col p-3 overflow-y-auto">
+        <aside className="hidden md:flex w-60 border-e border-border glass-panel shrink-0 flex-col p-3 overflow-y-auto">
           <h3 className="text-xs font-semibold text-muted mb-3">
             {tx("الفئات", "Categories")}
           </h3>
@@ -502,7 +502,7 @@ export default function MarketsPage() {
 
             {isCrypto ? (
               <table className="w-full text-start border-collapse">
-                <thead className="sticky top-0 z-10 bg-surface-2/95 backdrop-blur">
+                <thead className="sticky top-0 z-10 bg-surface-2">
                   <tr className="border-b border-border text-xs text-muted">
                     <th className="p-2 text-start cursor-pointer hover:text-text" onClick={() => { setSortCol("symbol"); setSortDir((d) => (sortCol === "symbol" && d === "asc" ? "desc" : "asc")); }}>
                       {tx("الرمز", "Symbol")}{sortCol === "symbol" ? (sortDir === "asc" ? " ▲" : " ▼") : ""}
@@ -586,7 +586,7 @@ export default function MarketsPage() {
               </table>
             ) : (
               <table className="w-full text-start border-collapse">
-                <thead className="sticky top-0 z-10 bg-surface-2/95 backdrop-blur">
+                <thead className="sticky top-0 z-10 bg-surface-2">
                   <tr className="border-b border-border text-xs text-muted">
                     <th className="p-2 text-start">{tx("الرمز", "Symbol")}</th>
                     <th className="p-2 text-end">{tx("السعر", "Price")}</th>

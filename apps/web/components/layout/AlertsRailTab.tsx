@@ -127,7 +127,7 @@ export const AlertsRailTab: React.FC<AlertsRailTabProps> = ({
           return filteredAlerts.map((a) => (
             <div
               key={a.id}
-              className="flex items-center justify-between p-2 rounded border border-border/50 bg-surface-2 text-xs gap-1.5"
+              className="flex items-center justify-between p-2 rounded-lg glass-surface text-xs gap-1.5"
             >
               <button
                 type="button"

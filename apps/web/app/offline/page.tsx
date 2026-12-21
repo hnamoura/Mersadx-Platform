@@ -9,8 +9,8 @@ export default function OfflinePage() {
   const { tx } = useLocale();
 
   return (
-    <main className="min-h-dvh bg-bg text-text flex items-center justify-center px-4">
-      <div className="max-w-md w-full rounded-2xl border border-border bg-surface p-6 text-center space-y-4">
+    <main className="min-h-dvh glass-app-bg text-text flex items-center justify-center px-4">
+      <div className="max-w-md w-full rounded-2xl glass-floating p-6 text-center space-y-4">
         <div className="w-12 h-12 mx-auto rounded-xl bg-amber-500/15 text-amber-400 flex items-center justify-center">
           <WifiOff className="w-6 h-6" />
         </div>

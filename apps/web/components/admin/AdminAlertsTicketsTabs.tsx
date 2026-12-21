@@ -88,7 +88,7 @@ export function AdminAlertsTab({
       {error && <div className="p-2.5 rounded bg-down/10 border border-down/30 text-down">{error}</div>}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
+        <div className="rounded-xl glass-surface p-4 space-y-2">
           <h4 className="font-bold text-text">{isAr ? `التنبيهات (${alerts.length})` : `Alerts (${alerts.length})`}</h4>
           <div className="max-h-72 overflow-y-auto divide-y divide-border">
             {alerts.map((a) => (
@@ -118,7 +118,7 @@ export function AdminAlertsTab({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
+        <div className="rounded-xl glass-surface p-4 space-y-2">
           <h4 className="font-bold text-text">{isAr ? "دورات Worker وسجل التسليم" : "Delivery Logs & Worker Runs"}</h4>
           <div className="max-h-32 overflow-y-auto space-y-1 font-mono text-xs border-b border-border pb-2">
             {runs.map((r) => (
@@ -313,7 +313,7 @@ export function AdminTicketsAuditTab({
         </table>
       </div>
 
-      <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
+      <div className="rounded-xl glass-surface p-4 space-y-2">
         <h3 className="font-bold text-sm text-text">{isAr ? "سجل عمليات الإدارة (Audit Log)" : "Admin Audit Trail"}</h3>
         <div className="max-h-60 overflow-y-auto divide-y divide-border font-mono text-xs">
           {auditLogs.map((log) => (
@@ -330,8 +330,8 @@ export function AdminTicketsAuditTab({
       </div>
 
       {replyTarget && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setReplyTarget(null)}>
-          <form onSubmit={submitReply} className="w-full max-w-lg rounded-xl border border-border bg-surface-2 p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 glass-backdrop flex items-center justify-center p-4" onClick={() => setReplyTarget(null)}>
+          <form onSubmit={submitReply} className="w-full max-w-lg rounded-2xl glass-floating p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <h3 className="font-bold text-sm text-text">{isAr ? "الرد على التذكرة" : "Reply to Support Ticket"}</h3>
             <div className="text-muted">{replyTarget.subject} · {replyTarget.email || "in-app"}</div>
             <textarea

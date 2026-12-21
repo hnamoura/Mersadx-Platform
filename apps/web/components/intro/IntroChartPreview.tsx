@@ -360,7 +360,7 @@ export function IntroChartPreview({
   };
 
   return (
-    <div className="rounded-2xl border border-border liquid-panel shadow-2xl overflow-hidden">
+    <div className="rounded-2xl glass-panel overflow-hidden">
       {/* Top Toolbar: Terminal Chrome + Quick Symbols + AI Method Toggles */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 border-b border-border bg-surface/85">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
@@ -509,7 +509,7 @@ export function IntroChartPreview({
 
         {/* Active Elliott Wave Rule Pill */}
         {showElliott && waveRulesTotal > 0 && (
-          <div className="hidden sm:flex items-center gap-1.5 absolute top-3 start-3 z-10 px-2.5 py-1 rounded-lg bg-surface/85 backdrop-blur border border-violet-500/35 text-xs font-mono">
+          <div className="hidden sm:flex items-center gap-1.5 absolute top-3 start-3 z-10 px-2.5 py-1 rounded-lg glass-badge-accent text-xs font-mono tabular-nums">
             <Waves className="w-3 h-3 text-violet-500 dark:text-violet-400" />
             <span className="text-violet-700 dark:text-violet-300 font-semibold">
               {elliottPayload.primaryWave?.activeWave}
@@ -524,7 +524,7 @@ export function IntroChartPreview({
         {hoverIdx !== null && shownBar && (
           <div
             dir={locale === "ar" ? "rtl" : "ltr"}
-            className={`pointer-events-none absolute top-3 z-20 rounded-xl border border-border/90 bg-surface/92 backdrop-blur-md px-2.5 py-1.5 text-xs font-mono shadow-lg space-y-0.5 ${
+            className={`pointer-events-none absolute top-3 z-20 rounded-xl glass-floating px-2.5 py-1.5 text-xs font-mono tabular-nums space-y-0.5 ${
               hoverIdx > liveBars.length * 0.55 ? "start-3" : "end-20"
             }`}
           >

@@ -37,7 +37,7 @@ export const ChartFloatingPip: React.FC<ChartFloatingPipProps> = ({
   return (
     <div
       data-testid="floating-pip-card"
-      className="fixed bottom-12 end-6 z-50 w-64 rounded-xl border border-accent/60 bg-surface/95 backdrop-blur p-3 shadow-2xl space-y-2 text-xs"
+      className="fixed bottom-12 end-6 z-50 w-64 rounded-xl border border-accent/45 glass-floating p-3 space-y-2 text-xs tabular-nums"
     >
       <div className="flex items-center justify-between border-b border-border/70 pb-1">
         <span className="font-semibold text-text">

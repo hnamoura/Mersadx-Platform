@@ -87,14 +87,14 @@ export function SetupReviewCard({
       return "border-up/50 bg-up/15 text-up";
     }
     if (grade === "C") {
-      return "border-amber-500/50 bg-amber-500/15 text-amber-400";
+      return "glass-badge-warn";
     }
-    return "border-down/50 bg-down/15 text-down";
+    return "glass-badge-bear";
   };
 
   return (
     <div
-      className="rounded-xl border border-border/80 bg-bg/50 p-2.5 space-y-2 text-xs"
+      className="rounded-xl glass-surface p-2.5 space-y-2 text-xs"
       data-testid="setup-review-card"
     >
       <div className="flex items-center justify-between gap-2">
@@ -130,7 +130,7 @@ export function SetupReviewCard({
               setReviewOpen(true);
             }}
             aria-label={tx("اختر الصفقة للمراجعة", "Select setup to review")}
-            className="flex-1 min-w-0 h-7 px-2 rounded border border-border bg-surface-2 text-[11px] text-text outline-none focus:border-accent"
+            className="flex-1 min-w-0 h-7 px-2 rounded-md glass-input text-[11px] outline-none"
           >
             {candidates.map((c) => (
               <option key={c.id} value={c.id}>
@@ -185,7 +185,7 @@ export function SetupReviewCard({
               return (
                 <div
                   key={chk.id}
-                  className="rounded-md border border-border/60 bg-surface-2/40 px-2 py-1 space-y-0.5"
+                  className="rounded-md glass-surface-elevated px-2 py-1 space-y-0.5"
                 >
                   <div className="flex items-center justify-between gap-1">
                     <span className={`inline-flex items-center gap-1 font-semibold text-[11px] ${color}`}>
@@ -206,7 +206,7 @@ export function SetupReviewCard({
             })}
           </div>
 
-          <div className="rounded-md border border-accent/30 bg-accent/5 p-2 space-y-1">
+          <div className="rounded-lg glass-badge-accent p-2 space-y-1">
             <div className="text-[11px] font-semibold text-accent">
               {tx("قائمة التحسينات المقترحة", "Actionable Checklist")}
             </div>

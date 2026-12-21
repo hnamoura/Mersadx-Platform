@@ -37,9 +37,9 @@ export function HarmonicPatternCard({
   const isForming = active.status === "forming";
 
   return (
-    <div className="rounded-xl border border-border/80 bg-surface-2/70 p-3 space-y-2.5 text-xs">
+    <div className="rounded-xl glass-surface p-3 space-y-2.5 text-xs">
       <div className="flex items-center justify-between gap-1.5 flex-wrap">
-        <div className="flex items-center gap-1 rounded-md bg-bg/60 p-0.5 border border-border/60">
+        <div className="flex items-center gap-1 rounded-lg glass-input p-0.5">
           <button
             type="button"
             onClick={() => setTab("primary")}
@@ -87,8 +87,8 @@ export function HarmonicPatternCard({
           <span
             className={`px-2 py-0.5 rounded text-xs font-semibold ${
               bull
-                ? "bg-emerald-500/15 text-up border border-emerald-500/30"
-                : "bg-rose-500/15 text-down border border-rose-500/30"
+                ? "glass-badge-bull"
+                : "glass-badge-bear"
             }`}
           >
             {bull ? tx("صاعد", "Bullish") : tx("هابط", "Bearish")} ·{" "}
@@ -97,8 +97,8 @@ export function HarmonicPatternCard({
           <span
             className={`px-1.5 py-0.5 rounded font-mono text-[11px] font-semibold border ${
               isForming
-                ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300"
-                : "border-accent/40 bg-accent/10 text-accent"
+                ? "glass-badge-warn"
+                : "glass-badge-accent"
             }`}
           >
             {isForming ? tx("قيد التكوّن", "Forming") : tx("مكتمل", "Completed")}
@@ -183,25 +183,25 @@ export function HarmonicPatternCard({
 
       {/* PRZ, Invalidation, TP1 (0.382 AD), TP2 (0.618 AD) */}
       <div className="grid grid-cols-2 gap-2 pt-1">
-        <div className="rounded-lg bg-accent/10 border border-accent/25 px-2.5 py-1.5">
-          <div className="text-xs text-accent font-medium">
+        <div className="rounded-lg glass-badge-accent px-2.5 py-1.5">
+          <div className="text-xs font-medium opacity-90">
             {isForming ? tx("منطقة هدف D", "Forming D Target") : tx("منطقة الانعكاس PRZ", "PRZ Cluster")}
           </div>
-          <div dir="ltr" className="font-mono font-bold text-text">
+          <div dir="ltr" className="font-mono tabular-nums font-bold text-text">
             {fmt(active.prz.low)}–{fmt(active.prz.high)}
           </div>
         </div>
-        <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-2.5 py-1.5">
-          <div className="text-xs text-down font-medium">{tx("الإلغاء", "Invalidation")}</div>
-          <div dir="ltr" className="font-mono font-bold text-down">{fmt(active.invalidationPrice)}</div>
+        <div className="rounded-lg glass-badge-bear px-2.5 py-1.5">
+          <div className="text-xs font-medium opacity-90">{tx("الإلغاء", "Invalidation")}</div>
+          <div dir="ltr" className="font-mono tabular-nums font-bold">{fmt(active.invalidationPrice)}</div>
         </div>
-        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5">
-          <div className="text-xs text-up font-medium">TP1 (0.382 AD)</div>
-          <div dir="ltr" className="font-mono font-bold text-up">{fmt(active.tp1)}</div>
+        <div className="rounded-lg glass-badge-bull px-2.5 py-1.5">
+          <div className="text-xs font-medium opacity-90">TP1 (0.382 AD)</div>
+          <div dir="ltr" className="font-mono tabular-nums font-bold">{fmt(active.tp1)}</div>
         </div>
-        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5">
-          <div className="text-xs text-up font-medium">TP2 (0.618 AD)</div>
-          <div dir="ltr" className="font-mono font-bold text-up">{fmt(active.tp2)}</div>
+        <div className="rounded-lg glass-badge-bull px-2.5 py-1.5">
+          <div className="text-xs font-medium opacity-90">TP2 (0.618 AD)</div>
+          <div dir="ltr" className="font-mono tabular-nums font-bold">{fmt(active.tp2)}</div>
         </div>
       </div>
 
@@ -210,7 +210,7 @@ export function HarmonicPatternCard({
         <button
           type="button"
           onClick={() => onPromotePattern(active)}
-          className="flex-1 min-h-7 flex items-center justify-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text hover:border-accent hover:text-accent transition-colors"
+          className="flex-1 min-h-7 flex items-center justify-center gap-1.5 rounded-md glass-chip px-2.5 py-1 text-xs font-medium text-text hover:text-accent transition-colors"
         >
           <PencilRuler className="w-3.5 h-3.5" />
           <span>{tx("تحويل إلى رسم XABCD", "Promote to Drawing")}</span>

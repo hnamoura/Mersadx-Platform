@@ -212,7 +212,7 @@ export function ReplayIndicatorTester({
   return (
     <div
       data-testid="replay-indicator-tester"
-      className="pointer-events-auto w-[min(94vw,680px)] rounded-xl border border-accent/60 bg-surface/95 backdrop-blur p-3 shadow-2xl space-y-2.5 text-xs"
+      className="pointer-events-auto w-[min(94vw,680px)] rounded-xl border border-accent/45 glass-floating p-3 space-y-2.5 text-xs tabular-nums"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-2">

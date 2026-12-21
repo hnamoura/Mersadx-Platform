@@ -580,7 +580,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           type="button"
           data-testid="mobile-landscape-reveal"
           onClick={() => setLandscapeChromeRevealed(true)}
-          className="md:hidden fixed top-2 end-2 z-40 min-h-9 px-2.5 rounded-full border border-border bg-surface/90 backdrop-blur text-xs font-mono text-text shadow-md"
+          className="md:hidden fixed top-2 end-2 z-40 min-h-9 px-2.5 rounded-full glass-floating text-xs font-mono tabular-nums text-text"
           aria-label={tx("إظهار الشريط العلوي", "Show chart controls")}
         >
           {stripSymbolWorkspaceTag(symbol)} · {timeframe} ▾
@@ -588,7 +588,7 @@ export const TopBar: React.FC<TopBarProps> = ({
       ) : (
         <div
           data-testid="mobile-topbar"
-          className="flex md:hidden min-h-11 pt-[env(safe-area-inset-top)] border-b border-border liquid-glass items-center justify-between gap-1.5 px-2 shrink-0 no-select z-30"
+          className="flex md:hidden min-h-11 pt-[env(safe-area-inset-top)] border-b border-border glass-bar items-center justify-between gap-1.5 px-2 shrink-0 no-select z-30"
         >
           <button
             type="button"
@@ -856,12 +856,12 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </MobileBottomSheet>
 
-      <div className="hidden md:flex relative h-10 border-b border-border liquid-glass items-center shrink-0 no-select z-30">
+      <div className="hidden md:flex relative h-10 border-b border-border glass-bar items-center shrink-0 no-select z-30">
         {hasOverflow && (
           <button
             type="button"
             onClick={() => headerScrollRef.current?.scrollBy({ left: locale === "ar" ? 180 : -180, behavior: "smooth" })}
-            className="hidden sm:flex w-6 h-full items-center justify-center border-e border-border bg-surface/95 text-muted hover:text-text shrink-0 z-10"
+            className="hidden sm:flex w-6 h-full items-center justify-center border-e border-border bg-surface/60 text-muted hover:text-text shrink-0 z-10 transition-colors"
             aria-label={tx("تمرير الشريط", "Scroll bar")}
             title={tx("تمرير الشريط", "Scroll bar")}
           >
@@ -1068,7 +1068,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ref={layoutsMenuRef}
                   dir={dir}
                   style={{ top: layoutsPos.top, left: layoutsPos.left }}
-                  className="fixed z-[90] w-64 max-h-[70vh] overflow-y-auto rounded-xl liquid-panel p-2.5 space-y-2 text-xs shadow-2xl"
+                  className="fixed z-[90] w-64 max-h-[70vh] overflow-y-auto rounded-xl glass-floating p-2.5 space-y-2 text-xs"
                 >
                   <div className="flex items-center justify-between font-semibold text-text">
                     <span>{tx("تخطيطات مساحة العمل", "Workspace Layouts")}</span>
@@ -1207,7 +1207,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                     ref={liveMenuRef}
                     dir={dir}
                     style={{ top: liveMenuPos.top, left: liveMenuPos.left }}
-                    className="fixed z-[90] w-60 rounded-xl border border-border liquid-panel p-2 space-y-1.5 text-xs shadow-2xl"
+                    className="fixed z-[90] w-60 rounded-xl glass-floating p-2 space-y-1.5 text-xs"
                   >
                     <div className="font-semibold text-text px-1.5 pb-1 border-b border-border/60">
                       {tx("البث المباشر والمتابعون", "Live & Followers")}
@@ -1315,7 +1315,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ref={aiMenuRef}
                   dir={dir}
                   style={{ top: aiMenuPos.top, left: aiMenuPos.left }}
-                  className="fixed z-[90] w-72 rounded-xl border border-border liquid-panel p-2 space-y-1.5 text-xs shadow-2xl"
+                  className="fixed z-[90] w-72 rounded-xl glass-floating p-2 space-y-1.5 text-xs"
                 >
                   <div className="font-semibold text-text px-1.5 pb-1 border-b border-border/60">
                     {tx("الذكاء الاصطناعي والتحليل", "AI & Analysis")}
@@ -1451,7 +1451,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ref={replayMenuRef}
                   dir={dir}
                   style={{ top: replayMenuPos.top, left: replayMenuPos.left }}
-                  className="fixed z-[90] w-60 rounded-xl border border-border liquid-panel p-2 space-y-1.5 text-xs shadow-2xl"
+                  className="fixed z-[90] w-60 rounded-xl glass-floating p-2 space-y-1.5 text-xs"
                 >
                   <div className="font-semibold text-text px-1.5 pb-1 border-b border-border/60">
                     {tx("الإعادة والاختبار الخلفي", "Replay & Backtest")}
@@ -1538,7 +1538,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                   ref={moreMenuRef}
                   dir={dir}
                   style={{ top: morePos.top, left: morePos.left }}
-                  className="fixed z-[90] w-60 rounded-xl border border-border liquid-panel p-1.5 space-y-1 text-xs shadow-2xl"
+                  className="fixed z-[90] w-60 rounded-xl glass-floating p-1.5 space-y-1 text-xs"
                 >
                   <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-surface-2/60">
                     <span className="text-muted font-medium">{tx("راحة الخط", "Text Comfort")}</span>
@@ -1810,7 +1810,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => headerScrollRef.current?.scrollBy({ left: locale === "ar" ? -180 : 180, behavior: "smooth" })}
-            className="hidden sm:flex w-6 h-full items-center justify-center border-s border-border bg-surface/95 text-muted hover:text-text shrink-0 z-10"
+            className="hidden sm:flex w-6 h-full items-center justify-center border-s border-border bg-surface/60 text-muted hover:text-text shrink-0 z-10 transition-colors"
             aria-label={tx("تمرير الشريط للنهاية", "Scroll bar forward")}
             title={tx("تمرير الشريط", "Scroll bar")}
           >
@@ -1820,9 +1820,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {similarOpen && (
-        <div className="fixed inset-0 z-[115] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm" onClick={() => setSimilarOpen(false)}>
+        <div className="fixed inset-0 z-[115] flex items-center justify-center p-4 glass-backdrop" onClick={() => setSimilarOpen(false)}>
           <div
-            className="w-full max-w-md rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
+            className="w-full max-w-md rounded-2xl glass-floating p-4 space-y-3 text-xs"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-border pb-2">

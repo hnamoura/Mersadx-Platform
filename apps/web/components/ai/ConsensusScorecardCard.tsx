@@ -67,7 +67,7 @@ export function ConsensusScorecardCard({
 
   return (
     <div
-      className="rounded-xl border border-border/80 bg-bg/50 p-2.5 space-y-2 text-xs"
+      className="rounded-xl glass-surface p-2.5 space-y-2 text-xs"
       data-testid="consensus-scorecard-card"
     >
       <div className="flex items-center justify-between gap-2">
@@ -86,7 +86,7 @@ export function ConsensusScorecardCard({
         </button>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          <span className="font-mono text-[10px] text-muted">
+          <span className="font-mono tabular-nums text-[10px] text-muted">
             {report.elapsedMs.toFixed(0)}ms
           </span>
           <span
@@ -99,7 +99,7 @@ export function ConsensusScorecardCard({
 
       {/* Bull / Neutral / Bear Distribution Bar */}
       <div className="space-y-1">
-        <div className="h-2 w-full rounded-full overflow-hidden flex bg-surface-2">
+        <div className="h-2 w-full rounded-full overflow-hidden flex bg-white/[0.06]">
           {report.bullishWeightPct > 0 && (
             <div
               className="bg-emerald-500 transition-all"
@@ -122,7 +122,7 @@ export function ConsensusScorecardCard({
             />
           )}
         </div>
-        <div className="flex items-center justify-between text-[11px] font-mono text-muted">
+        <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-muted">
           <span className="text-up">
             {tx("صاعد", "Bull")}: {report.bullishCount} ({report.bullishWeightPct}%)
           </span>
@@ -137,7 +137,7 @@ export function ConsensusScorecardCard({
 
       {warning && (
         <div
-          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-400"
+          className="rounded-md glass-badge-warn px-2 py-1 text-[11px]"
           data-testid="counter-trend-warning"
         >
           {warning}
@@ -158,10 +158,10 @@ export function ConsensusScorecardCard({
               const isSelected = selectedSchools.includes(v.school) && !isAll;
               const pillColor =
                 v.bias === "bullish"
-                  ? "text-up border-up/30 bg-up/5"
+                  ? "glass-badge-bull"
                   : v.bias === "bearish"
-                    ? "text-down border-down/30 bg-down/5"
-                    : "text-muted border-border/60 bg-surface-2/40";
+                    ? "glass-badge-bear"
+                    : "glass-badge-neutral";
               return (
                 <button
                   key={v.school}
@@ -186,7 +186,7 @@ export function ConsensusScorecardCard({
 
           {/* Explicit Conflicts (hidden for a single school) */}
           {n > 1 && report.conflicts.length > 0 && (
-            <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 space-y-1">
+            <div className="rounded-lg glass-badge-warn p-2 space-y-1">
               <div className="flex items-center gap-1 text-[11px] font-semibold text-amber-400">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
                 <span>

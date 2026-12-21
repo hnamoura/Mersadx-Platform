@@ -153,11 +153,11 @@ export const CalendarRailTab: React.FC = () => {
                 ? "bg-rose-500/15 text-rose-400"
                 : ev.impact === "medium"
                   ? "bg-amber-500/15 text-amber-400"
-                  : "bg-slate-500/15 text-slate-400";
+                  : "glass-badge-neutral";
             return (
               <div
                 key={ev.id}
-                className="p-2 rounded border border-border/60 bg-surface-2/80 space-y-1"
+                className="p-2 rounded-lg glass-surface space-y-1"
               >
                 <div className="flex items-center justify-between text-xs font-mono">
                   <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-text font-semibold">

@@ -820,14 +820,14 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       aria-label="Script Editor"
     >
       {!standalone && (
-        <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+        <div className="absolute inset-0 glass-backdrop" onClick={onClose} />
       )}
 
       <div
         className={
           standalone
             ? "flex flex-col flex-1 w-full h-full bg-surface overflow-hidden text-text"
-            : "relative z-10 flex flex-col h-[92vh] sm:h-[90vh] w-full max-w-5xl liquid-panel rounded-2xl overflow-hidden text-text"
+            : "relative z-10 flex flex-col h-[92vh] sm:h-[90vh] w-full max-w-5xl glass-floating rounded-2xl overflow-hidden text-text"
         }
       >
         <header className="min-h-14 border-b border-border bg-surface flex flex-wrap items-center justify-between px-3 sm:px-4 py-2 shrink-0 gap-2">
@@ -964,7 +964,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                     <span>{tx("خيارات", "Options")}</span>
                   </button>
                   {optionsMenuOpen && (
-                    <div className="absolute top-full start-0 mt-1 z-50 w-56 rounded-xl border border-border liquid-panel p-2.5 space-y-2 text-xs shadow-2xl">
+                    <div className="absolute top-full start-0 mt-1 z-50 w-56 rounded-xl glass-floating p-2.5 space-y-2 text-xs">
                       <label className="flex items-center justify-between gap-2 text-muted hover:text-text cursor-pointer">
                         <span>{tx("اختبار عميق 20k", "Deep Backtest 20k")}</span>
                         <input
@@ -1220,7 +1220,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                     <span className="hidden lg:inline">{tx("تصدير", "More")}</span>
                   </button>
                   {exportMenuOpen && (
-                    <div className="absolute top-full end-0 mt-1 z-50 w-48 rounded-xl border border-border liquid-panel p-1.5 space-y-1 text-xs shadow-2xl">
+                    <div className="absolute top-full end-0 mt-1 z-50 w-48 rounded-xl glass-floating p-1.5 space-y-1 text-xs">
                       {!standalone && (
                         <Link
                           href="/chart/script"
@@ -1737,14 +1737,14 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
 
       {pendingLangSwitch && (
         <div
-          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          className="fixed inset-0 z-[120] flex items-center justify-center glass-backdrop p-4"
           role="dialog"
           aria-modal="true"
           onClick={() => setPendingLangSwitch(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
+            className="w-full max-w-sm rounded-2xl glass-floating p-4 space-y-3 text-xs"
           >
             <div className="font-bold text-sm text-text">
               {tx("تأكيد تبديل اللغة", "Confirm Language Switch")}

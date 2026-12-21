@@ -24,7 +24,7 @@ export const PaneSymbolModal: React.FC<PaneSymbolModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[105] flex items-center justify-center glass-backdrop p-4"
       onClick={onClose}
     >
       <form
@@ -35,7 +35,7 @@ export const PaneSymbolModal: React.FC<PaneSymbolModalProps> = ({
           onClose();
         }}
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xs rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
+        className="w-full max-w-xs rounded-2xl glass-floating p-4 space-y-3 text-xs"
       >
         <div className="font-bold text-sm text-text">
           {tx(`تعيين رمز اللوحة ${paneIndex + 1}`, `Set Pane ${paneIndex + 1} Symbol`)}
@@ -86,7 +86,7 @@ export const GoToDateModal: React.FC<GoToDateModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[105] flex items-center justify-center glass-backdrop p-4"
       onClick={onClose}
     >
       <form
@@ -97,7 +97,7 @@ export const GoToDateModal: React.FC<GoToDateModalProps> = ({
           if (Number.isFinite(ts)) onJump(ts);
           onClose();
         }}
-        className="w-full max-w-xs rounded-xl border border-border bg-surface p-4 shadow-2xl space-y-3 text-xs"
+        className="w-full max-w-xs rounded-2xl glass-floating p-4 space-y-3 text-xs"
       >
         <div className="flex items-center justify-between font-bold text-sm text-text">
           <span>{tx("الانتقال إلى تاريخ", "Go to Date")}</span>

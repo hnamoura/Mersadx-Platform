@@ -46,7 +46,7 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
   const total = Math.max(20, chartActionsRef.current?.getReplayState?.().totalBars ?? 250);
 
   return (
-    <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 backdrop-blur text-xs shadow-lg">
+    <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl border border-accent/45 glass-floating text-xs tabular-nums">
       <span className="font-mono text-accent font-semibold">
         {tx(`الإعادة (${replayVisibleCount} شمعة)`, `Replay (${replayVisibleCount} bars)`)}
       </span>

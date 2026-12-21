@@ -143,7 +143,7 @@ export const NewsRailTab: React.FC<NewsRailTabProps> = ({ activeSymbol }) => {
               href={art.url}
               target="_blank"
               rel="noopener noreferrer"
-              className="block p-2 rounded border border-border/50 bg-surface-2 hover:border-accent/50 transition-colors space-y-1"
+              className="block p-2 rounded-lg glass-surface glass-surface-hover transition-colors space-y-1"
             >
               <div className="flex items-center justify-between gap-2 text-xs text-muted font-mono">
                 <span className="inline-flex items-center gap-1 text-accent truncate">

@@ -90,7 +90,7 @@ export function NewScriptWizard({
 
   return (
     <div
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/65 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[130] flex items-center justify-center glass-backdrop p-4"
       role="dialog"
       aria-modal="true"
       aria-label={tx("معالج إنشاء سكربت جديد في 3 خطوات", "New Script in 3 Steps Wizard")}
@@ -98,7 +98,7 @@ export function NewScriptWizard({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-xl border border-border bg-surface shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full max-w-2xl rounded-2xl glass-floating overflow-hidden flex flex-col max-h-[90vh]"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-surface-2">
@@ -412,7 +412,7 @@ export function NewScriptWizard({
                 </div>
                 <pre
                   dir="ltr"
-                  className="w-full max-h-56 overflow-auto rounded-lg border border-border bg-black/50 p-3 font-mono text-[11px] text-text/90 leading-relaxed"
+                  className="w-full max-h-56 overflow-auto rounded-lg glass-input p-3 font-mono text-[11px] text-text/90 leading-relaxed"
                 >
                   {previewSource}
                 </pre>

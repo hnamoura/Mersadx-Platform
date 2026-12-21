@@ -228,8 +228,8 @@ export function AdminModerationTab({
       )}
 
       {inspectScript && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4" onClick={() => setInspectScript(null)}>
-          <div className="w-full max-w-2xl rounded-xl border border-border bg-surface-2 p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 glass-backdrop flex items-center justify-center p-4" onClick={() => setInspectScript(null)}>
+          <div className="w-full max-w-2xl rounded-2xl glass-floating p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <span className="font-bold text-sm text-text">{inspectScript.title}</span>
               <button type="button" onClick={() => setInspectScript(null)}><X className="w-4 h-4 text-muted" /></button>
@@ -269,7 +269,7 @@ export function AdminChallengesTab({ apiFetch, isAr }: { apiFetch: AdminApiFn; i
   return (
     <div className="space-y-5 text-xs">
       {error && <div className="p-2.5 rounded bg-down/10 border border-down/30 text-down">{error}</div>}
-      <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
+      <div className="rounded-xl glass-surface p-4 space-y-2">
         <h3 className="font-bold text-sm text-text">{isAr ? "تصنيف المتداولين ELO" : "Challenge Leaderboard Scores"}</h3>
         <table className="w-full text-start border-collapse">
           <thead>
@@ -309,7 +309,7 @@ export function AdminChallengesTab({ apiFetch, isAr }: { apiFetch: AdminApiFn; i
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
+        <div className="rounded-xl glass-surface p-4 space-y-2">
           <h3 className="font-bold text-sm text-text">{isAr ? "آخر جولات التحديات" : "Recent Challenge Runs"}</h3>
           <div className="space-y-1.5 max-h-64 overflow-y-auto font-mono text-xs">
             {runs.map((r) => (
@@ -321,7 +321,7 @@ export function AdminChallengesTab({ apiFetch, isAr }: { apiFetch: AdminApiFn; i
             {runs.length === 0 && <div className="text-muted">No challenge runs</div>}
           </div>
         </div>
-        <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2">
+        <div className="rounded-xl glass-surface p-4 space-y-2">
           <h3 className="font-bold text-sm text-text">{isAr ? "أصوات الحشود اليومية" : "Recent Crowd Votes"}</h3>
           <div className="space-y-1.5 max-h-64 overflow-y-auto font-mono text-xs">
             {votes.map((v) => (

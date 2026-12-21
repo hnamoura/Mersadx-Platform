@@ -7,7 +7,7 @@ export function MarketingFooter() {
   const { tx } = useLocale();
 
   return (
-    <footer className="border-t border-border/60 bg-surface/40">
+    <footer className="border-t border-border/60 glass-bar">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
         <span dir="ltr" className="font-mono">
           © {new Date().getFullYear()} MersadX

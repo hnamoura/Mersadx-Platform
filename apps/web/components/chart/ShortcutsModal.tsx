@@ -44,10 +44,10 @@ export const ShortcutsModal: React.FC = () => {
       aria-label="Keyboard Shortcuts"
     >
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 glass-backdrop"
         onClick={() => setShortcutsModalOpen(false)}
       />
-      <div className="relative z-10 w-full max-w-md rounded-xl border border-border bg-surface text-text shadow-2xl overflow-hidden">
+      <div className="relative z-10 w-full max-w-md rounded-2xl glass-floating text-text overflow-hidden">
         <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4">
           <div className="flex items-center gap-2 font-bold text-sm">
             <Keyboard className="w-4 h-4 text-accent" />

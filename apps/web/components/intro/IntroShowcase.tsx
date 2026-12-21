@@ -268,7 +268,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
       <MarketingNav activePath={activePath} />
 
       {/* Seamless Infinite Multi-Market Live Marquee */}
-      <div className="border-b border-border bg-surface/80 backdrop-blur-md">
+      <div className="border-b border-border glass-bar">
         <div className="max-w-7xl mx-auto px-4 py-2 flex items-center gap-2.5 overflow-hidden">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-up/15 text-up text-xs font-semibold shrink-0 border border-up/25">
             <span className="w-1.5 h-1.5 rounded-full bg-up animate-pulse" />
@@ -412,7 +412,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
               )}
 
               {/* Action Stage */}
-              <div className="rounded-2xl liquid-panel p-4 space-y-3">
+              <div className="rounded-2xl glass-panel p-4 space-y-3">
                 {profile ? (
                   <>
                     <div className="flex items-center justify-between text-xs text-muted">
@@ -527,7 +527,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
           </div>
 
           {/* Institutional Metrics Strip */}
-          <div className="border-t border-border/60 bg-surface/50 backdrop-blur">
+          <div className="border-t border-border/60 glass-surface">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
               {[
                 { val: "66+", labelAr: "مؤشر ودراسة فنية", labelEn: "Built-in Studies" },

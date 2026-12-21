@@ -147,7 +147,7 @@ export default function AuthCallbackPage() {
   if (recoveryMode) {
     return (
       <div className="flex min-h-dvh flex-col items-center justify-center bg-surface text-text p-4">
-        <div className="w-full max-w-md rounded-2xl border border-border bg-surface-2 p-6 space-y-4 shadow-xl">
+        <div className="w-full max-w-md rounded-2xl glass-floating p-6 space-y-4">
           <div className="flex items-center gap-2 text-accent font-bold text-base">
             <Lock className="w-4 h-4" />
             <span>{tx("تعيين كلمة مرور جديدة", "Set New Password")}</span>

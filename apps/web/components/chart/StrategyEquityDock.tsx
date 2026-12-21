@@ -64,7 +64,7 @@ export const StrategyEquityDock: React.FC = () => {
   return (
     <div
       data-testid="chart-strategy-bar"
-      className="relative shrink-0 z-20 border-t border-border/70 bg-surface/95 backdrop-blur px-2.5 py-1.5"
+      className="relative shrink-0 z-20 border-t border-border glass-bar px-2.5 py-1.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2 min-w-0">

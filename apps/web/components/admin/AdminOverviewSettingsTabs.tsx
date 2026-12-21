@@ -68,7 +68,7 @@ export function AdminOverviewTab({
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
         {kpis.map((k) => (
-          <div key={k.label} className="rounded-xl border border-border bg-surface-2 p-4 flex flex-col gap-1.5">
+          <div key={k.label} className="rounded-xl glass-surface p-4 flex flex-col gap-1.5">
             <k.icon className="w-4 h-4 text-accent" />
             {stats === null && !loadFailed ? (
               <div className="h-7 w-16 rounded mx-skeleton" />
@@ -84,7 +84,7 @@ export function AdminOverviewTab({
 
       {health && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2 text-xs">
+          <div className="rounded-xl glass-surface p-4 space-y-2 text-xs">
             <div className="font-bold text-text">{isAr ? "حالة الخادم والبيانات" : "Runtime & Feed Status"}</div>
             <div className="grid grid-cols-2 gap-2 font-mono">
               <div className="text-muted">
@@ -113,7 +113,7 @@ export function AdminOverviewTab({
               </div>
             </div>
           </div>
-          <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2 text-xs">
+          <div className="rounded-xl glass-surface p-4 space-y-2 text-xs">
             <div className="font-bold text-text">{isAr ? "آخر دورات عامل التنبيهات" : "Recent Alerts Worker Runs"}</div>
             {health.recent_worker_runs.length === 0 ? (
               <div className="text-muted">{isAr ? "لا توجد دورات مسجلة بعد" : "No worker runs recorded yet"}</div>
@@ -217,7 +217,7 @@ export function AdminSettingsTab({
 
   return (
     <form onSubmit={handleSave} className="space-y-6 max-w-4xl text-xs">
-      <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-3">
+      <div className="rounded-xl glass-surface p-4 space-y-3">
         <h3 className="font-bold text-sm text-text">
           {isAr ? "بوابة التسجيل والدخول" : "Registration & Access Gate"}
         </h3>
@@ -270,7 +270,7 @@ export function AdminSettingsTab({
         </div>
       </div>
 
-      <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-3">
+      <div className="rounded-xl glass-surface p-4 space-y-3">
         <h3 className="font-bold text-sm text-text">
           {isAr ? "الإعلان العام ورسالة الصيانة" : "Announcement Banner & Maintenance Text"}
         </h3>
@@ -330,7 +330,7 @@ export function AdminSettingsTab({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-3">
+        <div className="rounded-xl glass-surface p-4 space-y-3">
           <h3 className="font-bold text-sm text-text">
             {isAr ? "حصص AI اليومية حسب الخطة" : "Daily AI Request Quotas"}
           </h3>
@@ -357,7 +357,7 @@ export function AdminSettingsTab({
           ))}
         </div>
 
-        <div className="rounded-xl border border-border bg-surface-2 p-4 space-y-2.5">
+        <div className="rounded-xl glass-surface p-4 space-y-2.5">
           <h3 className="font-bold text-sm text-text">
             {isAr ? "تفعيل الأقسام وبيانات السوق" : "Module & Market API Toggles"}
           </h3>

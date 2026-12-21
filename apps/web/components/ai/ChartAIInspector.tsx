@@ -1055,10 +1055,10 @@ export function ChartAIInspector({
                 ];
 
   const shellClasses = embedded
-    ? "w-full rounded-xl border border-border bg-surface/95 flex flex-col overflow-hidden"
+    ? "w-full rounded-2xl glass-surface flex flex-col overflow-hidden"
     : docked
-      ? "fixed inset-x-2 bottom-14 max-h-[62dvh] rounded-xl border border-border/90 xl:rounded-none xl:border-y-0 xl:border-e-0 xl:border-s xl:border-border xl:static xl:inset-auto xl:max-h-none xl:h-full xl:[width:var(--ai-dock-w)] shrink-0 z-30 bg-surface/95 backdrop-blur-xl shadow-2xl xl:shadow-none flex flex-col overflow-hidden relative"
-      : "fixed md:absolute top-14 md:top-3 end-3 bottom-14 md:bottom-auto md:max-h-[calc(100%-4.5rem)] w-[calc(100vw-1.5rem)] sm:w-[368px] z-30 rounded-xl border border-border/90 bg-surface/95 backdrop-blur-xl shadow-2xl flex flex-col overflow-hidden";
+      ? "fixed inset-x-2 bottom-14 max-h-[62dvh] rounded-2xl xl:rounded-none xl:border-y-0 xl:border-e-0 xl:border-s xl:static xl:inset-auto xl:max-h-none xl:h-full xl:[width:var(--ai-dock-w)] shrink-0 z-30 glass-panel flex flex-col overflow-hidden relative"
+      : "fixed md:absolute top-14 md:top-3 end-3 bottom-14 md:bottom-auto md:max-h-[calc(100%-4.5rem)] w-[calc(100vw-1.5rem)] sm:w-[368px] z-30 rounded-2xl glass-floating flex flex-col overflow-hidden";
 
   return (
     <aside
@@ -1078,7 +1078,7 @@ export function ChartAIInspector({
         </button>
       )}
       {/* Header */}
-      <div className="px-3 py-2 border-b border-border/80 flex items-center justify-between gap-2 bg-surface-2/60 shrink-0">
+      <div className="px-3 py-2 border-b border-border flex items-center justify-between gap-2 bg-white/[0.025] shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: biasColor }} />
           <Waves className="w-3.5 h-3.5 text-accent shrink-0" />
@@ -1168,10 +1168,10 @@ export function ChartAIInspector({
                       setSelectedSchools(next);
                       onRunLocalScan?.(next);
                     }}
-                    className={`px-2 py-0.5 rounded-md text-xs font-medium border transition-colors ${
+                    className={`px-2 py-0.5 rounded-md text-xs font-medium transition-colors ${
                       active
-                        ? "border-accent bg-accent text-white"
-                        : "border-border/70 bg-surface-2/60 text-muted hover:text-text"
+                        ? "glass-chip-active"
+                        : "glass-chip"
                     }`}
                   >
                     {locale === "ar" ? opt.labelAr : opt.labelEn}
@@ -1199,10 +1199,10 @@ export function ChartAIInspector({
                           onChangeBarsLimit(n);
                           onRunLocalScan?.(undefined, n);
                         }}
-                        className={`px-2 py-0.5 rounded border font-mono text-xs transition-colors ${
+                        className={`px-2 py-0.5 rounded-md font-mono tabular-nums text-xs transition-colors ${
                           aiRegionMode === "bars" && aiBarsLimit === n
-                            ? "border-accent bg-accent/15 text-accent font-semibold"
-                            : "border-border/60 bg-surface-2/50 text-muted hover:text-text"
+                            ? "glass-chip-active font-semibold"
+                            : "glass-chip"
                         }`}
                       >
                         {n}
@@ -1796,7 +1796,7 @@ export function ChartAIInspector({
             {activeMtf.length > 0 && (
               <div className="grid grid-cols-4 gap-1 text-center font-mono">
                 {activeMtf.map((m) => (
-                  <div key={m.timeframe} className="rounded border border-border/60 bg-surface-2/60 p-1">
+                  <div key={m.timeframe} className="rounded-md glass-surface p-1">
                     <div className="font-bold text-text">{m.timeframe}</div>
                     <div className={m.bias === "bullish" ? "text-up" : m.bias === "bearish" ? "text-down" : "text-muted"}>
                       {m.bias === "bullish" ? "▲" : m.bias === "bearish" ? "▼" : "•"} {m.rsi14}
@@ -1905,7 +1905,7 @@ export function ChartAIInspector({
 
           {/* Fibonacci Ladder Promote Strip */}
           {aiAnalysis && aiAnalysis.fibLevels.length > 0 && aiLayerVisibility.fib && (
-            <div className="rounded-lg border border-border/70 bg-bg/40 p-2 flex items-center justify-between gap-2 text-xs">
+            <div className="rounded-lg glass-surface p-2 flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-text/90">
                 {tx("مستويات فيبوناتشي", "Fibonacci Retracement")} ({aiAnalysis.fibLevels.length})
               </span>
@@ -1960,7 +1960,7 @@ export function ChartAIInspector({
           )}
 
           {/* Grounded Interactive Q&A */}
-          <div className="rounded-xl border border-border/80 bg-bg/50 p-2.5 space-y-1.5">
+          <div className="rounded-xl glass-surface p-2.5 space-y-1.5">
             <div className="text-xs font-semibold text-muted flex items-center justify-between">
               <span>{tx("اسأل مساعد المحلل الذكي", "Ask Chart AI Copilot")}</span>
               {qaLoading && <span className="text-accent">{tx("تحليل سحابي…", "Cloud Copilot…")}</span>}
@@ -1971,7 +1971,7 @@ export function ChartAIInspector({
                   key={chip}
                   type="button"
                   onClick={() => void askQuestion(chip)}
-                  className="px-2 py-0.5 rounded bg-surface-2 hover:border-accent/50 border border-border/60 text-xs text-text/90 transition-colors"
+                  className="px-2 py-0.5 rounded-md glass-chip text-xs text-text/90 transition-colors"
                 >
                   {chip}
                 </button>
@@ -1989,7 +1989,7 @@ export function ChartAIInspector({
                 value={qaInput}
                 onChange={(e) => setQaInput(e.target.value)}
                 placeholder={tx("اسأل عن الأهداف، الإلغاء، المناطق...", "Ask about targets, invalidation, zones...")}
-                className="flex-1 min-w-0 h-8 px-2.5 rounded border border-border bg-surface text-xs text-text outline-none focus:border-accent"
+                className="flex-1 min-w-0 h-8 px-2.5 rounded-md glass-input text-xs outline-none"
               />
               <button
                 type="submit"
@@ -2000,7 +2000,7 @@ export function ChartAIInspector({
               </button>
             </form>
             {qaReply && (
-              <div className="rounded-md bg-surface-2/80 border border-accent/30 p-2.5 text-[13px] text-text leading-relaxed whitespace-pre-line">
+              <div className="rounded-lg glass-surface-elevated border-accent/30 p-2.5 text-[13px] text-text leading-relaxed whitespace-pre-line">
                 {qaReply}
               </div>
             )}

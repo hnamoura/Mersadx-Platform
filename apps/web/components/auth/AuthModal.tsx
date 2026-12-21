@@ -342,9 +342,9 @@ export function AuthModal({ open, initialMode = "signin", onClose, onAuthenticat
 
   return (
     <div className="fixed inset-0 z-[110] flex items-center justify-center p-4" aria-label="Auth Modal">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
+      <div className="absolute inset-0 glass-backdrop" onClick={onClose} />
 
-      <div className="relative z-10 flex flex-col max-h-[90vh] w-full max-w-md liquid-panel border border-border rounded-2xl shadow-2xl overflow-hidden text-text">
+      <div className="relative z-10 flex flex-col max-h-[90vh] w-full max-w-md glass-floating rounded-2xl overflow-hidden text-text">
         <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0">
           <span className="font-bold text-text">
             {mode === "signin"

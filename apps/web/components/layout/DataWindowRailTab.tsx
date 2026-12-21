@@ -103,7 +103,7 @@ export const DataWindowRailTab: React.FC<DataWindowRailTabProps> = ({
             if (!bar) return null;
             const rng = bar.high - bar.low;
             return (
-              <div className="p-2 rounded border border-accent/30 bg-surface-2 space-y-1.5">
+              <div className="p-2 rounded-lg glass-surface-elevated border-accent/30 space-y-1.5">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-accent">
                     {hoveredCandle
@@ -156,7 +156,7 @@ export const DataWindowRailTab: React.FC<DataWindowRailTabProps> = ({
             );
           })()}
           {snapshot.indicators.length > 0 && (
-            <div className="p-2 rounded border border-border bg-surface-2 space-y-1">
+            <div className="p-2 rounded-lg glass-surface space-y-1">
               <div className="text-xs font-semibold text-muted">
                 {tx("المؤشرات الحالية", "Active Indicators")}
               </div>

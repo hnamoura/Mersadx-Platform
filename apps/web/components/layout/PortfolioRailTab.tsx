@@ -101,7 +101,7 @@ export const PortfolioRailTab: React.FC<PortfolioRailTabProps> = ({
           setPfQty("");
           setPfBuy("");
         }}
-        className="grid grid-cols-3 gap-1 p-1.5 rounded border border-border bg-surface-2"
+        className="grid grid-cols-3 gap-1 p-1.5 rounded-lg glass-surface"
       >
         <input
           value={pfSymbol}
@@ -137,7 +137,7 @@ export const PortfolioRailTab: React.FC<PortfolioRailTabProps> = ({
 
       <div className="flex-1 overflow-y-auto space-y-1.5">
         {portfolio.length > 0 && (
-          <div dir="ltr" className="p-2 rounded border border-border bg-surface-2 space-y-0.5 font-mono text-xs">
+          <div dir="ltr" className="p-2 rounded-lg glass-surface space-y-0.5 font-mono tabular-nums text-xs">
             <div className="flex items-center justify-between">
               <span className="text-text font-semibold">${totalVal.toFixed(2)}</span>
               <span className={totalPnl >= 0 ? "text-up" : "text-down"}>
@@ -192,7 +192,7 @@ export const PortfolioRailTab: React.FC<PortfolioRailTabProps> = ({
             return (
               <div
                 key={h.id}
-                className="p-2 rounded border border-border/60 bg-surface-2/60 flex items-center justify-between gap-2"
+                className="p-2 rounded-lg glass-surface flex items-center justify-between gap-2"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <AssetIcon symbol={h.symbol} size={20} />

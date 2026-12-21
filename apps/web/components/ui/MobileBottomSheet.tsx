@@ -93,14 +93,14 @@ export const MobileBottomSheet: React.FC<MobileBottomSheetProps> = ({
       dir={dir}
       onClick={onClose}
     >
-      <div className="absolute inset-0 bg-black/55 backdrop-blur-[2px] transition-opacity" />
+      <div className="absolute inset-0 glass-backdrop transition-opacity" />
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
           transform: dragY > 0 ? `translateY(${dragY}px)` : undefined,
           transition: dragging ? "none" : "transform 220ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
-        className={`relative z-10 w-full max-w-2xl rounded-t-2xl border-t border-x border-border liquid-panel text-text shadow-2xl flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] ${
+        className={`relative z-10 w-full max-w-2xl rounded-t-2xl border-t border-x glass-floating text-text flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)] ${
           fullHeight ? "h-[92dvh]" : "max-h-[86dvh]"
         }`}
       >

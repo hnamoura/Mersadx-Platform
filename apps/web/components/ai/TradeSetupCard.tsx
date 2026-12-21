@@ -34,12 +34,12 @@ export function TradeSetupCard({
   const fmt = (p: number) => formatAIPrice(p, symbol);
 
   return (
-    <div className="rounded-xl border border-border/80 bg-surface-2/70 p-3 space-y-2.5 text-xs">
+    <div className="rounded-xl glass-surface p-3 space-y-2.5 text-xs">
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-1.5">
           <span
             className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded font-bold text-xs ${
-              isLong ? "bg-emerald-500/15 text-up" : "bg-rose-500/15 text-down"
+              isLong ? "glass-badge-bull" : "glass-badge-bear"
             }`}
           >
             {isLong ? <ArrowUpRight className="w-3.5 h-3.5" /> : <ArrowDownRight className="w-3.5 h-3.5" />}
@@ -78,21 +78,21 @@ export function TradeSetupCard({
       </div>
 
       <div className="grid grid-cols-2 gap-2 font-mono text-xs">
-        <div className="rounded-lg bg-bg/60 border border-border/50 px-2.5 py-1.5">
-          <div className="text-xs text-cyan-700 dark:text-cyan-300 font-sans font-medium">{tx("الدخول", "Entry")}</div>
-          <div dir="ltr" className="text-text font-semibold mt-0.5">{fmt(setup.entry)}</div>
+        <div className="rounded-lg glass-surface-elevated px-2.5 py-1.5">
+          <div className="text-xs text-cyan-400 font-sans font-medium">{tx("الدخول", "Entry")}</div>
+          <div dir="ltr" className="text-text font-semibold tabular-nums mt-0.5">{fmt(setup.entry)}</div>
         </div>
-        <div className="rounded-lg bg-rose-500/10 border border-rose-500/25 px-2.5 py-1.5">
-          <div className="text-xs text-down font-sans font-medium">{tx("وقف الخسارة", "SL")}</div>
-          <div dir="ltr" className="text-down font-semibold mt-0.5">{fmt(setup.stopLoss)}</div>
+        <div className="rounded-lg glass-badge-bear px-2.5 py-1.5">
+          <div className="text-xs font-sans font-medium opacity-90">{tx("وقف الخسارة", "SL")}</div>
+          <div dir="ltr" className="font-semibold tabular-nums mt-0.5">{fmt(setup.stopLoss)}</div>
         </div>
-        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5">
-          <div className="text-xs text-up font-sans font-medium">TP1</div>
-          <div dir="ltr" className="text-up font-semibold mt-0.5">{fmt(setup.tp1)}</div>
+        <div className="rounded-lg glass-badge-bull px-2.5 py-1.5">
+          <div className="text-xs font-sans font-medium opacity-90">TP1</div>
+          <div dir="ltr" className="font-semibold tabular-nums mt-0.5">{fmt(setup.tp1)}</div>
         </div>
-        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-2.5 py-1.5">
-          <div className="text-xs text-up font-sans font-medium">TP2</div>
-          <div dir="ltr" className="text-up font-semibold mt-0.5">{fmt(setup.tp2)}</div>
+        <div className="rounded-lg glass-badge-bull px-2.5 py-1.5">
+          <div className="text-xs font-sans font-medium opacity-90">TP2</div>
+          <div dir="ltr" className="font-semibold tabular-nums mt-0.5">{fmt(setup.tp2)}</div>
         </div>
       </div>
 
@@ -114,7 +114,7 @@ export function TradeSetupCard({
           onClick={() =>
             onAlertPrice(setup.tp1, `${isLong ? "Long" : "Short"} TP1`, isLong ? "above" : "below")
           }
-          className="min-h-8 flex items-center gap-1 rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-muted hover:text-text transition-colors"
+          className="min-h-8 flex items-center gap-1 rounded-md glass-chip px-2.5 py-1 text-xs transition-colors"
           title={tx("تنبيه عند TP1", "Alert on TP1")}
         >
           <Bell className="w-3.5 h-3.5" />

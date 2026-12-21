@@ -678,14 +678,14 @@ export const SymbolSearchModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-start justify-center bg-black/60 backdrop-blur-sm p-4 pt-[10vh]"
+      className="fixed inset-0 z-[100] flex items-start justify-center glass-backdrop p-4 pt-[10vh]"
       role="dialog"
       aria-modal="true"
       aria-label="Symbol Search Modal"
       onClick={() => setSymbolSearchOpen(false)}
     >
       <div
-        className="w-full max-w-lg rounded-2xl border border-border liquid-panel text-text shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-2xl glass-floating text-text overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {searchInner}

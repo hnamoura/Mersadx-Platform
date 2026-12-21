@@ -238,7 +238,7 @@ export function SellerDashboardModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center glass-backdrop p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -253,7 +253,7 @@ export function SellerDashboardModal({
         className="hidden"
         onChange={handleFileSelected}
       />
-      <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl border border-border liquid-panel shadow-2xl overflow-hidden">
+      <div className="w-full max-w-3xl max-h-[88vh] flex flex-col rounded-2xl glass-floating overflow-hidden">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-border/70">
           <div className="flex items-center gap-2.5">

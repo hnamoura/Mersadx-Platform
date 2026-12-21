@@ -509,9 +509,9 @@ export default function AIPage() {
   const expProfit = posQty * rewardDist;
 
   return (
-    <div className="min-h-dvh flex flex-col bg-bg text-text overflow-x-clip">
+    <div className="min-h-dvh flex flex-col glass-app-bg text-text overflow-x-clip">
       {/* Workstation Header */}
-      <header className="h-12 border-b border-border bg-surface/95 backdrop-blur-md flex items-center justify-between px-3 sm:px-5 shrink-0 gap-2 sticky top-0 z-30">
+      <header className="h-12 border-b border-border glass-bar flex items-center justify-between px-3 sm:px-5 shrink-0 gap-2 sticky top-0 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
           <Link
             href={`/chart?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(timeframe)}`}
@@ -574,7 +574,7 @@ export default function AIPage() {
 
       <main className="flex-1 w-full max-w-[1600px] mx-auto px-3 sm:px-5 py-4 space-y-4">
         {/* Controls Toolbar */}
-        <section className="rounded-xl border border-border bg-surface p-3 flex flex-wrap items-center justify-between gap-3">
+        <section className="rounded-2xl glass-panel p-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <form onSubmit={applySymbolSearch} className="flex items-center gap-1">
               <div className="relative">
@@ -587,7 +587,7 @@ export default function AIPage() {
                   list="ai-workstation-symbols"
                   aria-label={tx("رمز السوق", "Market symbol")}
                   placeholder="BTCUSDT"
-                  className="h-8 w-36 sm:w-44 ps-8 pe-2 rounded-lg border border-border bg-surface-2 text-xs font-mono font-semibold text-text outline-none focus:border-accent"
+                  className="h-8 w-36 sm:w-44 ps-8 pe-2 rounded-lg glass-input text-xs font-mono font-semibold outline-none"
                 />
                 <datalist id="ai-workstation-symbols">
                   {Object.values(CURATED_ASSETS)
@@ -626,7 +626,7 @@ export default function AIPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 rounded-lg border border-border bg-surface-2 p-0.5">
+            <div className="flex items-center gap-1 rounded-lg glass-input p-0.5">
               {TIMEFRAMES.map((tf) => (
                 <button
                   key={tf}
@@ -672,13 +672,13 @@ export default function AIPage() {
         </section>
 
         {errorMsg && (
-          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
+          <div className="rounded-xl glass-badge-warn px-3 py-2 text-xs">
             {errorMsg}
           </div>
         )}
 
         {aiBriefing && aiBriefing.symbol === symbol.toUpperCase() && (
-          <div className="rounded-xl border border-accent/25 bg-accent/5 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="rounded-2xl glass-surface-elevated border-accent/25 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-start gap-2 min-w-0 flex-1">
               <Sparkles className="w-4 h-4 text-accent shrink-0 mt-0.5" />
               <div className="min-w-0">
@@ -702,7 +702,7 @@ export default function AIPage() {
           {/* Left / Main: MTF Matrix + Live Interactive Chart */}
           <div className="lg:col-span-8 space-y-3 min-w-0">
             {/* MTF Confluence Strip */}
-            <div className="rounded-xl border border-border bg-surface p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="rounded-2xl glass-panel p-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-text">
                 <Layers className="w-4 h-4 text-accent" />
                 <span>{tx("توافق الأطر الزمنية المتعددة", "Multi-Timeframe Confluence")}</span>
@@ -711,7 +711,7 @@ export default function AIPage() {
                 {mtfSignals.map((sig) => (
                   <div
                     key={sig.timeframe}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border bg-surface-2 text-xs font-mono"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg glass-surface text-xs font-mono tabular-nums"
                   >
                     <span className="font-bold text-text">{sig.timeframe}</span>
                     <span className={sig.bias === "bullish" ? "text-up" : sig.bias === "bearish" ? "text-down" : "text-muted"}>
@@ -733,7 +733,7 @@ export default function AIPage() {
             </div>
 
             {/* Live Chart */}
-            <div className="rounded-xl border border-border bg-surface overflow-hidden h-[480px] sm:h-[560px]">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#07090F] overflow-hidden h-[480px] sm:h-[560px]">
               <KLineChartAdapter
                 isPrimary
                 paneId="ai-workstation-chart"
@@ -764,11 +764,11 @@ export default function AIPage() {
             />
 
             {/* Collapsible Position R:R Sizer */}
-            <div className="rounded-xl border border-border bg-surface overflow-hidden">
+            <div className="rounded-2xl glass-panel overflow-hidden">
               <button
                 type="button"
                 onClick={() => setSizerOpen((v) => !v)}
-                className="w-full px-3 py-2.5 bg-surface-2/60 border-b border-border/70 flex items-center justify-between text-xs font-semibold text-text"
+                className="w-full px-3 py-2.5 bg-white/[0.025] border-b border-border flex items-center justify-between text-xs font-semibold text-text"
               >
                 <span className="inline-flex items-center gap-1.5">
                   <Calculator className="w-3.5 h-3.5 text-accent" />
@@ -786,7 +786,7 @@ export default function AIPage() {
                         step="any"
                         value={calcEntry}
                         onChange={(e) => setCalcEntry(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-accent"
+                        className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums outline-none"
                       />
                     </label>
                     <label className="space-y-1">
@@ -796,7 +796,7 @@ export default function AIPage() {
                         step="any"
                         value={calcStop}
                         onChange={(e) => setCalcStop(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-down"
+                        className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums outline-none focus:border-down"
                       />
                     </label>
                     <label className="space-y-1">
@@ -806,7 +806,7 @@ export default function AIPage() {
                         step="any"
                         value={calcTarget}
                         onChange={(e) => setCalcTarget(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-up"
+                        className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums outline-none focus:border-up"
                       />
                     </label>
                     <label className="space-y-1">
@@ -816,11 +816,11 @@ export default function AIPage() {
                         step="any"
                         value={calcRisk}
                         onChange={(e) => setCalcRisk(e.target.value)}
-                        className="w-full rounded-lg border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-accent"
+                        className="w-full rounded-lg glass-input px-2.5 py-1.5 font-mono tabular-nums outline-none"
                       />
                     </label>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 p-2.5 rounded-lg border border-border bg-surface-2/60 font-mono text-xs">
+                  <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl glass-surface font-mono tabular-nums text-xs">
                     <div>
                       <div className="text-muted font-sans">R:R</div>
                       <div className="text-accent font-bold">1 : {rrRatio.toFixed(2)}</div>
@@ -872,7 +872,7 @@ export default function AIPage() {
         </section>
 
         {/* Full Searchable / Filterable AI History Manager */}
-        <section className="rounded-xl border border-border bg-surface p-3.5 space-y-3">
+        <section className="rounded-2xl glass-panel p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm font-bold text-text">
               <History className="w-4 h-4 text-accent" />
@@ -887,14 +887,14 @@ export default function AIPage() {
                   value={historyQuery}
                   onChange={(e) => setHistoryQuery(e.target.value)}
                   placeholder={tx("بحث بالرمز أو الملخص…", "Filter by symbol or thesis…")}
-                  className="h-8 ps-8 pe-2.5 rounded-lg border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent"
+                  className="h-8 ps-8 pe-2.5 rounded-lg glass-input text-xs outline-none"
                 />
               </div>
               <select
                 value={historySchoolFilter}
                 onChange={(e) => setHistorySchoolFilter(e.target.value)}
                 aria-label={tx("تصفية حسب المدرسة", "Filter by school")}
-                className="h-8 px-2.5 rounded-lg border border-border bg-surface-2 text-xs text-text outline-none focus:border-accent"
+                className="h-8 px-2.5 rounded-lg glass-input text-xs outline-none"
               >
                 <option value="all">{tx("كل المدارس", "All Schools")}</option>
                 {SCHOOL_OPTIONS.map((opt) => (
@@ -908,7 +908,7 @@ export default function AIPage() {
 
           {aiHistory.length > 0 && (
             <div
-              className="rounded-xl border border-border/80 bg-surface-2/50 p-3 space-y-2 text-xs"
+              className="rounded-xl glass-surface p-3 space-y-2 text-xs"
               data-testid="ai-accuracy-summary"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -975,7 +975,7 @@ export default function AIPage() {
                         handleRestoreHistory(item);
                       }
                     }}
-                    className="rounded-xl border border-border bg-surface-2/60 hover:border-accent/60 p-3 space-y-1.5 text-start cursor-pointer transition-colors"
+                    className="rounded-xl glass-surface glass-surface-hover p-3 space-y-1.5 text-start cursor-pointer transition-colors"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 min-w-0 flex-wrap">

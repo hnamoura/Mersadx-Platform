@@ -105,7 +105,7 @@ export const DerivativesSubPanes: React.FC<DerivativesSubPanesProps> = ({ symbol
   return (
     <div
       data-testid="derivatives-subpanes"
-      className="relative shrink-0 z-20 border-t border-border/70 bg-surface/95 backdrop-blur px-2.5 py-1 hidden md:block"
+      className="relative shrink-0 z-20 border-t border-border glass-bar px-2.5 py-1 hidden md:block"
     >
       <div className="flex items-center justify-between gap-2 text-[11px]">
         <div className="flex items-center gap-1.5 min-w-0">

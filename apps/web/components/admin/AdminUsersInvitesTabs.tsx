@@ -346,11 +346,11 @@ export function AdminUsersTab({
 
       {actionUser && (
         <div
-          className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 glass-backdrop flex items-center justify-center p-4"
           onClick={() => setActionUser(null)}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-border bg-surface-2 p-5 space-y-3"
+            className="w-full max-w-md rounded-2xl glass-floating p-5 space-y-3"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="font-bold text-sm text-text">
@@ -543,7 +543,7 @@ export function AdminInvitesTab({ apiFetch, isAr }: { apiFetch: AdminApiFn; isAr
     <div className="space-y-4 text-xs">
       <form
         onSubmit={handleCreate}
-        className="rounded-xl border border-border bg-surface-2 p-4 grid grid-cols-2 sm:grid-cols-6 gap-3 items-end"
+        className="rounded-xl glass-surface p-4 grid grid-cols-2 sm:grid-cols-6 gap-3 items-end"
       >
         <div>
           <label className="block text-muted mb-1">{isAr ? "العدد" : "Count"}</label>

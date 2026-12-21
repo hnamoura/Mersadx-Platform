@@ -154,7 +154,7 @@ export default function AdminPage() {
 
   return (
     <div className="flex h-dvh flex-col bg-bg text-text" dir={dir}>
-      <header className="h-12 border-b border-border liquid-glass flex items-center justify-between px-4 shrink-0">
+      <header className="h-12 border-b border-border glass-bar flex items-center justify-between px-4 shrink-0">
         <div className="flex items-center gap-2 font-bold tracking-tight text-accent">
           <Shield className="w-4 h-4" />
           <span className="text-sm">{isAr ? "مركز تحكم MersadX" : "MersadX Control Center"}</span>

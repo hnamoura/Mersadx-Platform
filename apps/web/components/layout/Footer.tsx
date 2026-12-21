@@ -127,7 +127,7 @@ export const Footer: React.FC = () => {
   }, [timeframe, timeZone, delayed, tx]);
 
   return (
-    <footer className="hidden md:flex h-8 border-t border-border liquid-glass shrink-0 items-center justify-between px-3 text-xs text-muted overflow-x-auto no-scrollbar">
+    <footer className="hidden md:flex h-8 border-t border-border glass-bar shrink-0 items-center justify-between px-3 text-xs text-muted overflow-x-auto no-scrollbar tabular-nums">
       <div className="flex items-center gap-2.5 shrink-0">
         <span id="mersadx-connection" className={`font-medium ${connClass}`}>
           {connLabel}

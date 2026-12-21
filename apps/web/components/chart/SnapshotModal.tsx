@@ -245,14 +245,14 @@ export const SnapshotModal: React.FC<SnapshotModalProps> = ({ open, rawDataUrl, 
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center glass-backdrop p-4"
       role="dialog"
       aria-modal="true"
       aria-label={tx("لقطة الشارت الموثقة", "Annotated Chart Snapshot")}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-3xl rounded-2xl border border-border bg-surface text-text shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-3xl rounded-2xl glass-floating text-text overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-surface-2">
@@ -280,7 +280,7 @@ export const SnapshotModal: React.FC<SnapshotModalProps> = ({ open, rawDataUrl, 
             className="w-full rounded-lg border border-border bg-surface-2 px-3 py-1.5 text-xs text-text outline-none focus:border-accent"
           />
 
-          <div className="rounded-xl border border-border bg-surface-2 overflow-hidden flex items-center justify-center min-h-[260px] max-h-[55vh]">
+          <div className="rounded-xl glass-surface overflow-hidden flex items-center justify-center min-h-[260px] max-h-[55vh]">
             {finalUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={finalUrl} alt="Chart snapshot preview" className="max-h-[52vh] w-auto object-contain" />

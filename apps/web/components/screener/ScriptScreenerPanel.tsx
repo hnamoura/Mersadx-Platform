@@ -316,7 +316,7 @@ export function ScriptScreenerPanel({
             rows={6}
             spellCheck={false}
             aria-label={tx("كود MersadScript للفحص", "MersadScript screener source")}
-            className="w-full rounded-lg border border-border bg-black/50 p-2.5 font-mono text-[11px] text-text/95 outline-none focus:border-accent leading-relaxed resize-y"
+            className="w-full rounded-lg glass-input p-2.5 font-mono text-[11px] text-text/95 outline-none leading-relaxed resize-y"
           />
         )}
 
@@ -370,7 +370,7 @@ export function ScriptScreenerPanel({
           </div>
         ) : (
           <table className="w-full text-start border-collapse text-xs">
-            <thead className="border-b border-border/60 text-muted bg-surface-2/95 backdrop-blur sticky top-0 z-10">
+            <thead className="border-b border-border/60 text-muted bg-surface-2 sticky top-0 z-10">
               <tr>
                 <th className="p-2 text-start font-normal">{tx("الرمز", "Symbol")}</th>
                 <th className="p-2 text-end font-normal">{tx("السعر", "Price")}</th>

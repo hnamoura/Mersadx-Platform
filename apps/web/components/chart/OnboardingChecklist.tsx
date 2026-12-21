@@ -127,7 +127,7 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({ onAIAn
     <div
       dir={dir}
       data-testid="onboarding-checklist"
-      className="fixed bottom-12 start-14 z-30 w-64 rounded-xl border border-border liquid-panel shadow-2xl text-xs overflow-hidden hidden md:block"
+      className="fixed bottom-12 start-14 z-30 w-64 rounded-xl glass-floating text-xs overflow-hidden hidden md:block"
     >
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-surface-2/70 border-b border-border/70">
         <div className="flex items-center gap-1.5 min-w-0">

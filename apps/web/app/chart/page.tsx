@@ -957,7 +957,7 @@ export default function ChartPage() {
           if (pipWinRef.current === pipWin) pipWinRef.current = null;
         });
         pipWin.document.body.style.cssText =
-          "margin:0;padding:10px 12px;font-family:system-ui,sans-serif;background:#0f1117;color:#eaeaea;";
+          "margin:0;padding:10px 12px;font-family:system-ui,sans-serif;background:#0b0e18;color:#eef2f7;";
         pipWin.document.body.innerHTML = `<div style="font-size:10px;color:#94a3b8;margin-bottom:4px;letter-spacing:0.05em;">MERSADX LIVE WATCH (MAX 5)</div><div id="pip-list"></div>`;
         return;
       } catch {
@@ -1020,7 +1020,7 @@ export default function ChartPage() {
           {/* Shared split toolbar only when multi-pane is active; in 1x1 mode these live in the single-row canvas header */}
           {count > 1 && (
           <div className="relative shrink-0 z-20">
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-b border-border/70 liquid-glass" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-b border-border glass-bar" />
             <div className="relative flex items-center justify-between gap-2 px-2 py-1 text-xs">
             <FoldChip inline />
             {!simpleChartMode && (
@@ -1119,7 +1119,7 @@ export default function ChartPage() {
             <button
               type="button"
               onClick={() => setZenMode(false)}
-              className="absolute top-3 start-2 z-40 flex items-center gap-1 rounded-lg border border-accent bg-surface/95 backdrop-blur px-2.5 py-1 text-xs text-accent shadow-lg hover:bg-accent hover:text-white transition-colors"
+              className="absolute top-3 start-2 z-40 flex items-center gap-1 rounded-lg border border-accent/40 glass-floating px-2.5 py-1 text-xs text-accent hover:bg-accent hover:text-white transition-colors"
             >
               <Minimize2 className="w-3.5 h-3.5" />
               <span>{tx("خروج من ملء الشاشة", "Exit Fullscreen")}</span>
@@ -1403,7 +1403,7 @@ export default function ChartPage() {
               />
             )}
             {aiAnalysisLoading && (
-              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-accent bg-surface/95 text-accent text-xs shadow-lg">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-accent/40 glass-floating text-accent text-xs">
                 <span className="animate-spin w-3.5 h-3.5 border-2 border-accent rounded-full border-t-transparent" />
                 <span>{tx("تحليل الذكاء الاصطناعي…", "AI Analyzing…")}</span>
               </div>
@@ -1445,7 +1445,7 @@ export default function ChartPage() {
             )}
 
             {replayMode && paperOpen && (
-              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg border border-border bg-surface/95 backdrop-blur text-xs shadow-lg font-mono">
+              <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-lg glass-floating text-xs font-mono tabular-nums">
                 <span className="text-muted">
                   {tx("الرصيد:", "Bal:")}{" "}
                   <strong className="text-text">${(paperAccount.balance + openPaperPnl).toFixed(2)}</strong>
@@ -1500,7 +1500,7 @@ export default function ChartPage() {
           </div>
           {drawingPropertiesModalOpen && <DrawingPropertiesModal />}
           {justTypeTf && (
-            <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent bg-surface/95 backdrop-blur px-3 py-1.5 text-xs shadow-lg flex items-center gap-2">
+            <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent/40 glass-floating px-3 py-1.5 text-xs flex items-center gap-2">
               <span className="text-muted">{tx("الإطار الزمني:", "Timeframe:")}</span>
               <span className="font-mono font-bold text-accent">{justTypeTf}</span>
               <span className="text-xs text-muted">{tx("Enter للتأكيد", "Enter to switch")}</span>
@@ -1571,7 +1571,7 @@ export default function ChartPage() {
           {!zenMode && <DerivativesSubPanes symbol={symbol} timeframe={timeframe} />}
           {!zenMode && (
             <div className="relative shrink-0 z-20 hidden md:block">
-              <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-t border-border/70 liquid-glass" />
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-t border-border glass-bar" />
               <div className="relative flex items-center justify-between gap-2 px-2 py-1">
                 <DateRangeBar onOpenGoToDate={() => setGoToDateOpen(true)} />
                 <ScaleControlsStrip />

@@ -109,7 +109,7 @@ export const ScreenerRailTab: React.FC<ScreenerRailTabProps> = ({
         value={screenerQuery}
         onChange={(e) => setScreenerQuery(e.target.value)}
         placeholder={tx("تصفية الرمز…", "Filter symbol…")}
-        className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-xs outline-none focus:border-accent"
+        className="w-full rounded-md glass-input px-2 py-1 text-xs outline-none"
       />
       <div className="flex-1 overflow-y-auto divide-y divide-border/50">
         {rows.map((t) => (

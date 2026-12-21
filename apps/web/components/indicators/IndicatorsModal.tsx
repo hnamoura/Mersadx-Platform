@@ -1837,11 +1837,11 @@ export const IndicatorsModal: React.FC = () => {
       aria-label="Indicators Modal"
     >
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 glass-backdrop"
         onClick={closeModal}
       />
 
-      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto liquid-panel rounded-2xl overflow-hidden text-text">
+      <div className="relative z-10 flex flex-col h-[90vh] w-full max-w-5xl mx-auto my-auto glass-floating rounded-2xl overflow-hidden text-text">
         {modalBody}
       </div>
     </div>
