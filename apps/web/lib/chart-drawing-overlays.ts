@@ -11,6 +11,7 @@ import {
   isYAxisBadgeEnabled,
 } from "@/lib/drawing-pro";
 import { computeVolumeProfileBins } from "@/lib/chart-indicators";
+import { labelAlreadyContainsPrice, stripDuplicatePriceSuffix } from "@/lib/drawing-helpers";
 
 export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")): void {
   // ── 2. Custom Overlays ───────────────────────────────────────────────────
@@ -1063,21 +1064,43 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
         textAlign?: "start" | "center" | "end";
         textVAlign?: "top" | "middle" | "bottom";
         fontSize?: number;
+        isSelected?: boolean;
+        isHovered?: boolean;
       };
       const val = Number(overlay.points?.[0]?.value ?? 0);
-      const label = (ext.label || (typeof overlay.extendData === "string" ? overlay.extendData : "")).trim();
+      const rawLabel = (ext.label || (typeof overlay.extendData === "string" ? overlay.extendData : "")).trim();
+      const label = stripDuplicatePriceSuffix(rawLabel);
       const figs: any[] = [
         {
           type: "line",
           attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] },
-          styles: { color, size, style, dashedValue },
+          styles: { color: "rgba(255,255,255,0.004)", size: Math.max(16, size + 12), style: "solid" },
         },
       ];
+      if (ext.isSelected) {
+        figs.push({
+          type: "line",
+          ignoreEvent: true,
+          attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] },
+          styles: { color: "rgba(139, 92, 246, 0.35)", size: Math.max(6, size + 4), style: "solid" },
+        });
+      }
+      figs.push({
+        type: "line",
+        attrs: { coordinates: [{ x: 0, y }, { x: bounding.width, y }] },
+        styles: { color, size: ext.isSelected ? Math.max(2, size + 0.5) : size, style, dashedValue },
+      });
       if (label) {
         const align = ext.textAlign === "center" ? "center" : ext.textAlign === "end" ? "right" : "left";
         const xPos = align === "center" ? bounding.width / 2 : align === "right" ? Math.max(12, bounding.width - 12) : 12;
         const yOff = ext.textVAlign === "middle" ? 0 : ext.textVAlign === "bottom" ? 13 : -12;
-        const priceSuffix = Number.isFinite(val) ? ` (${formatDrawingPrice(val, ext.symbol, chart?.getSymbol?.()?.pricePrecision)})` : "";
+        const formattedPrice = Number.isFinite(val)
+          ? formatDrawingPrice(val, ext.symbol, chart?.getSymbol?.()?.pricePrecision)
+          : "";
+        const priceSuffix =
+          formattedPrice && !labelAlreadyContainsPrice(label, formattedPrice)
+            ? ` (${formattedPrice})`
+            : "";
         figs.push({
           type: "text",
           ignoreEvent: true,
@@ -1258,7 +1281,34 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
         isHovered?: boolean;
       };
       const figs: any[] = [
-        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size, style, dashedValue } },
+        {
+          type: "line",
+          attrs: { coordinates: [p1, p2] },
+          styles: { color: "rgba(255,255,255,0.004)", size: Math.max(16, size + 12), style: "solid" },
+        },
+        ...(ext.isSelected
+          ? [
+              {
+                type: "line",
+                ignoreEvent: true,
+                attrs: { coordinates: [p1, p2] },
+                styles: { color: "rgba(139, 92, 246, 0.35)", size: Math.max(6, size + 4), style: "solid" },
+              },
+              {
+                type: "circle",
+                ignoreEvent: true,
+                attrs: { x: p1.x, y: p1.y, r: 5 },
+                styles: { style: "stroke_fill", color: "#ffffff", borderColor: "#8b5cf6", borderSize: 2 },
+              },
+              {
+                type: "circle",
+                ignoreEvent: true,
+                attrs: { x: p2.x, y: p2.y, r: 5 },
+                styles: { style: "stroke_fill", color: "#ffffff", borderColor: "#8b5cf6", borderSize: 2 },
+              },
+            ]
+          : []),
+        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size: ext.isSelected ? Math.max(2, size + 0.5) : size, style, dashedValue } },
         ...buildArrowHeadFigures(p1, p2, ext.arrowHead, color, size),
         buildLineMidHandle(p1, p2, color, Boolean(ext.isSelected || ext.isHovered)),
       ];
@@ -1333,7 +1383,34 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
       const leftPt = { x: p1.x - (dx / len) * scale, y: p1.y - (dy / len) * scale };
       const rightPt = { x: p2.x + (dx / len) * scale, y: p2.y + (dy / len) * scale };
       const figs: any[] = [
-        { type: "line", attrs: { coordinates: [leftPt, rightPt] }, styles: { color, size, style, dashedValue } },
+        {
+          type: "line",
+          attrs: { coordinates: [leftPt, rightPt] },
+          styles: { color: "rgba(255,255,255,0.004)", size: Math.max(16, size + 12), style: "solid" },
+        },
+        ...(ext.isSelected
+          ? [
+              {
+                type: "line",
+                ignoreEvent: true,
+                attrs: { coordinates: [leftPt, rightPt] },
+                styles: { color: "rgba(139, 92, 246, 0.35)", size: Math.max(6, size + 4), style: "solid" },
+              },
+              {
+                type: "circle",
+                ignoreEvent: true,
+                attrs: { x: p1.x, y: p1.y, r: 5 },
+                styles: { style: "stroke_fill", color: "#ffffff", borderColor: "#8b5cf6", borderSize: 2 },
+              },
+              {
+                type: "circle",
+                ignoreEvent: true,
+                attrs: { x: p2.x, y: p2.y, r: 5 },
+                styles: { style: "stroke_fill", color: "#ffffff", borderColor: "#8b5cf6", borderSize: 2 },
+              },
+            ]
+          : []),
+        { type: "line", attrs: { coordinates: [leftPt, rightPt] }, styles: { color, size: ext.isSelected ? Math.max(2, size + 0.5) : size, style, dashedValue } },
         ...buildArrowHeadFigures(p1, p2, ext.arrowHead, color, size),
         buildLineMidHandle(p1, p2, color, Boolean(ext.isSelected || ext.isHovered)),
       ];
@@ -1397,14 +1474,38 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
         textAlign?: "start" | "center" | "end";
         textVAlign?: "top" | "middle" | "bottom";
         fontSize?: number;
+        isSelected?: boolean;
+        isHovered?: boolean;
       };
       const isVert = ext.axis === "vertical";
       const endPt = isVert ? { x: p1.x, y: 0 } : { x: bounding.width, y: p1.y };
       const figs: any[] = [
-        { type: "line", attrs: { coordinates: [p1, endPt] }, styles: { color, size, style, dashedValue } },
+        {
+          type: "line",
+          attrs: { coordinates: [p1, endPt] },
+          styles: { color: "rgba(255,255,255,0.004)", size: Math.max(16, size + 12), style: "solid" },
+        },
+        ...(ext.isSelected
+          ? [
+              {
+                type: "line",
+                ignoreEvent: true,
+                attrs: { coordinates: [p1, endPt] },
+                styles: { color: "rgba(139, 92, 246, 0.35)", size: Math.max(6, size + 4), style: "solid" },
+              },
+              {
+                type: "circle",
+                ignoreEvent: true,
+                attrs: { x: p1.x, y: p1.y, r: 5 },
+                styles: { style: "stroke_fill", color: "#ffffff", borderColor: "#8b5cf6", borderSize: 2 },
+              },
+            ]
+          : []),
+        { type: "line", attrs: { coordinates: [p1, endPt] }, styles: { color, size: ext.isSelected ? Math.max(2, size + 0.5) : size, style, dashedValue } },
         ...buildArrowHeadFigures(p1, endPt, ext.arrowHead, color, size),
       ];
-      const label = (ext.label || "").trim();
+      const rawLabel = (ext.label || "").trim();
+      const label = stripDuplicatePriceSuffix(rawLabel);
       if (label) {
         if (isVert) {
           const yPos = ext.textVAlign === "middle" ? p1.y / 2 : ext.textVAlign === "bottom" ? Math.max(20, p1.y - 16) : 22;
@@ -1431,7 +1532,13 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
           const xPos = align === "center" ? p1.x + spanW / 2 : align === "right" ? Math.max(p1.x + 8, bounding.width - 12) : p1.x + 8;
           const yOff = ext.textVAlign === "middle" ? 0 : ext.textVAlign === "bottom" ? 13 : -12;
           const val = Number(overlay.points?.[0]?.value ?? 0);
-          const priceSuffix = Number.isFinite(val) ? ` (${formatDrawingPrice(val, ext.symbol, chart?.getSymbol?.()?.pricePrecision)})` : "";
+          const formattedPrice = Number.isFinite(val)
+            ? formatDrawingPrice(val, ext.symbol, chart?.getSymbol?.()?.pricePrecision)
+            : "";
+          const priceSuffix =
+            formattedPrice && !labelAlreadyContainsPrice(label, formattedPrice)
+              ? ` (${formattedPrice})`
+              : "";
           figs.push({
             type: "text",
             ignoreEvent: true,
@@ -2126,15 +2233,31 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
         label?: string;
         symbol?: string;
         fontSize?: number;
+        isSelected?: boolean;
       };
       const figs: any[] = [
-        { type: "line", attrs: { coordinates: [{ x: 0, y: p.y }, { x: bounding.width, y: p.y }] }, styles: { color, size, style, dashedValue } },
-        { type: "line", attrs: { coordinates: [{ x: p.x, y: 0 }, { x: p.x, y: bounding.height }] }, styles: { color, size, style, dashedValue } },
+        { type: "line", attrs: { coordinates: [{ x: 0, y: p.y }, { x: bounding.width, y: p.y }] }, styles: { color: "rgba(255,255,255,0.004)", size: Math.max(16, size + 12), style: "solid" } },
+        { type: "line", attrs: { coordinates: [{ x: p.x, y: 0 }, { x: p.x, y: bounding.height }] }, styles: { color: "rgba(255,255,255,0.004)", size: Math.max(16, size + 12), style: "solid" } },
+        ...(ext.isSelected
+          ? [
+              { type: "line", ignoreEvent: true, attrs: { coordinates: [{ x: 0, y: p.y }, { x: bounding.width, y: p.y }] }, styles: { color: "rgba(139, 92, 246, 0.35)", size: Math.max(6, size + 4), style: "solid" } },
+              { type: "line", ignoreEvent: true, attrs: { coordinates: [{ x: p.x, y: 0 }, { x: p.x, y: bounding.height }] }, styles: { color: "rgba(139, 92, 246, 0.35)", size: Math.max(6, size + 4), style: "solid" } },
+            ]
+          : []),
+        { type: "line", attrs: { coordinates: [{ x: 0, y: p.y }, { x: bounding.width, y: p.y }] }, styles: { color, size: ext.isSelected ? Math.max(2, size + 0.5) : size, style, dashedValue } },
+        { type: "line", attrs: { coordinates: [{ x: p.x, y: 0 }, { x: p.x, y: bounding.height }] }, styles: { color, size: ext.isSelected ? Math.max(2, size + 0.5) : size, style, dashedValue } },
       ];
-      const label = (ext.label || (typeof overlay.extendData === "string" ? overlay.extendData : "")).trim();
+      const rawLabel = (ext.label || (typeof overlay.extendData === "string" ? overlay.extendData : "")).trim();
+      const label = stripDuplicatePriceSuffix(rawLabel);
       if (label) {
         const val = Number(overlay.points?.[0]?.value ?? 0);
-        const priceSuffix = Number.isFinite(val) ? ` (${formatDrawingPrice(val, ext.symbol, chart?.getSymbol?.()?.pricePrecision)})` : "";
+        const formattedPrice = Number.isFinite(val)
+          ? formatDrawingPrice(val, ext.symbol, chart?.getSymbol?.()?.pricePrecision)
+          : "";
+        const priceSuffix =
+          formattedPrice && !labelAlreadyContainsPrice(label, formattedPrice)
+            ? ` (${formattedPrice})`
+            : "";
         figs.push({
           type: "text",
           ignoreEvent: true,
@@ -2789,7 +2912,34 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
         isHovered?: boolean;
       };
       const figs: any[] = [
-        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size, style, dashedValue } },
+        {
+          type: "line",
+          attrs: { coordinates: [p1, p2] },
+          styles: { color: "rgba(255,255,255,0.004)", size: Math.max(16, size + 12), style: "solid" },
+        },
+        ...(ext.isSelected
+          ? [
+              {
+                type: "line",
+                ignoreEvent: true,
+                attrs: { coordinates: [p1, p2] },
+                styles: { color: "rgba(139, 92, 246, 0.35)", size: Math.max(6, size + 4), style: "solid" },
+              },
+              {
+                type: "circle",
+                ignoreEvent: true,
+                attrs: { x: p1.x, y: p1.y, r: 5 },
+                styles: { style: "stroke_fill", color: "#ffffff", borderColor: "#8b5cf6", borderSize: 2 },
+              },
+              {
+                type: "circle",
+                ignoreEvent: true,
+                attrs: { x: p2.x, y: p2.y, r: 5 },
+                styles: { style: "stroke_fill", color: "#ffffff", borderColor: "#8b5cf6", borderSize: 2 },
+              },
+            ]
+          : []),
+        { type: "line", attrs: { coordinates: [p1, p2] }, styles: { color, size: ext.isSelected ? Math.max(2, size + 0.5) : size, style, dashedValue } },
         ...buildArrowHeadFigures(p1, p2, ext.arrowHead, color, size),
         buildLineMidHandle(p1, p2, color, Boolean(ext.isSelected || ext.isHovered)),
       ];

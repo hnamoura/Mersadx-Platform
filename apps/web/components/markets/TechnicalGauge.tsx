@@ -44,7 +44,7 @@ export const TechnicalGauge: React.FC<TechnicalGaugeProps> = ({ symbol }) => {
 
   const angleDeg = React.useMemo(() => {
     if (!ta) return 0;
-    const norm = Math.max(-5, Math.min(5, ta.score)) / 5;
+    const norm = Math.max(-100, Math.min(100, ta.score)) / 100;
     return norm * 72;
   }, [ta]);
 

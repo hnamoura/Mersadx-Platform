@@ -3,12 +3,18 @@
 import * as React from "react";
 import { X } from "lucide-react";
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface Toast {
   id: string;
   title: string;
   description?: string;
   type: "info" | "success" | "warning" | "error";
   duration?: number;
+  action?: ToastAction;
 }
 
 interface ToastState {
@@ -61,7 +67,7 @@ function ToastContainer() {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg border shadow-lg text-sm min-w-[300px] bg-surface/95 backdrop-blur-md text-text ${
+          className={`pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-lg glass-floating text-sm min-w-[300px] text-text border ${
             t.type === "success"
               ? "border-up/60 [&>div:first-child]:text-up"
               : t.type === "warning"
@@ -79,11 +85,23 @@ function ToastContainer() {
           </div>
           <div className="flex-1 min-w-0">
             <div className="font-medium">{t.title}</div>
-            {t.description && <div className="text-xs text-opacity-80">{t.description}</div>}
+            {t.description && <div className="text-xs text-muted">{t.description}</div>}
           </div>
+          {t.action && (
+            <button
+              type="button"
+              onClick={() => {
+                t.action?.onClick();
+                remove(t.id);
+              }}
+              className="px-2.5 py-1 rounded-md border border-accent/45 bg-accent/15 text-accent text-xs font-semibold hover:bg-accent/25 transition-colors shrink-0"
+            >
+              {t.action.label}
+            </button>
+          )}
           <button
             onClick={() => remove(t.id)}
-            className="ms-2 w-5 h-5 rounded hover:bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
+            className="ms-1 w-5 h-5 rounded hover:bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
             aria-label="Dismiss"
           >
             <X className="w-3 h-3" />

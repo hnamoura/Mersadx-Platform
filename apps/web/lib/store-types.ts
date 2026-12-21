@@ -116,6 +116,7 @@ export type RightRailTabId =
   | "alerts"
   | "ai"
   | "objects"
+  | "drawings"
   | "data"
   | "portfolio"
   | "news"
@@ -125,6 +126,7 @@ export const DEFAULT_PINNED_RIGHT_RAIL_TABS: RightRailTabId[] = [
   "watchlist",
   "dom",
   "qa",
+  "drawings",
   "objects",
   "alerts",
 ];
@@ -456,7 +458,9 @@ export interface ChartState {
   defaultDrawingStyles: Partial<Record<DrawingTool, DrawingDefaultStyle>>;
   saveDrawingAsDefault: (drawing: Drawing) => void;
   selectedDrawingIds: string[];
+  setSelectedDrawingIds: (next: string[] | ((prev: string[]) => string[])) => void;
   toggleSelectDrawing: (id: string) => void;
+  clearDrawingSelection: () => void;
   drawingGroups: DrawingGroup[];
   groupSelectedDrawings: (name: string) => void;
   toggleDrawingGroupVisibility: (groupId: string) => void;
@@ -482,9 +486,33 @@ export interface ChartState {
   addDrawing: (drawing: Drawing) => void;
   cloneDrawing: (id: string) => string | null;
   updateDrawing: (id: string, partial: Partial<Drawing>) => void;
+  bulkUpdateDrawings: (ids: string[], partial: Partial<Drawing>) => number;
   removeDrawing: (id: string) => void;
+  removeDrawings: (
+    ids: string[],
+    opts?: { includeLocked?: boolean }
+  ) => { deletedIds: string[]; skippedLockedCount: number };
+  deleteAllDrawingsOnSymbol: (opts?: { includeLocked?: boolean }) => {
+    deletedIds: string[];
+    skippedLockedCount: number;
+  };
+  deleteDrawingsOfType: (tool: DrawingTool, opts?: { includeLocked?: boolean }) => {
+    deletedIds: string[];
+    skippedLockedCount: number;
+  };
+  deleteAiPromotedDrawings: (
+    targetSymbol?: string,
+    opts?: { includeLocked?: boolean }
+  ) => { deletedIds: string[]; skippedLockedCount: number };
+  clearDrawingsAndAI: (opts?: { includeLocked?: boolean }) => {
+    deletedIds: string[];
+    skippedLockedCount: number;
+  };
   toggleDrawing: (id: string) => void;
-  clearDrawings: () => void;
+  clearDrawings: (opts?: { includeLocked?: boolean }) => {
+    deletedIds: string[];
+    skippedLockedCount: number;
+  };
   undo: () => void;
   redo: () => void;
   canUndo: boolean;

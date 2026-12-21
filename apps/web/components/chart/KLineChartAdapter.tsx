@@ -244,11 +244,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     selectedDrawingId,
     selectedDrawingIds,
     setSelectedDrawingId,
+    setSelectedDrawingIds,
+    clearDrawingSelection,
     setDrawingPropertiesModalOpen,
     addDrawing,
     cloneDrawing,
     updateDrawing,
     removeDrawing,
+    deleteDrawingsOfType,
+    deleteAllDrawingsOnSymbol,
     toggleSelectDrawing,
     magnetEnabled,
     magnetMode,
@@ -387,6 +391,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     bars: number;
     vol: number;
   } | null>(null);
+  const [marqueeBox, setMarqueeBox] = React.useState<{
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null>(null);
+  const marqueeStartRef = React.useRef<{ x: number; y: number } | null>(null);
+  const lastDrawingClickTsRef = React.useRef<number>(0);
   const shiftDragStartRef = React.useRef<{ x: number; y: number; value: number; timestamp: number } | null>(null);
   const [mobileHudExpanded, setMobileHudExpanded] = React.useState(false);
   const [syncedCrosshairX, setSyncedCrosshairX] = React.useState<{ x: number; label: string } | null>(null);
@@ -437,6 +449,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       ctrlKeyRef.current = e.ctrlKey || e.metaKey;
       if (e.key === "Escape") {
         setShiftMeasure(null);
+        setMarqueeBox(null);
+        marqueeStartRef.current = null;
+        setContextMenu(null);
+        clearDrawingSelection();
         if (activeScriptToolId) {
           setActiveScriptToolId(null);
           setScriptPointIdx(0);
@@ -449,7 +465,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onKey);
     };
-  }, [activeScriptToolId, setActiveScriptToolId]);
+  }, [activeScriptToolId, setActiveScriptToolId, clearDrawingSelection]);
   const [hoverMenuOpen, setHoverMenuOpen] = React.useState(false);
   const [macroPins, setMacroPins] = React.useState<Array<MacroChartEvent & { x: number }>>([]);
   const [hoveredMacroId, setHoveredMacroId] = React.useState<string | null>(null);
@@ -3296,11 +3312,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           },
         },
         onClick: (ev: any) => {
+          lastDrawingClickTsRef.current = Date.now();
           if (selectedToolRef.current === "eraser") {
             removeDrawingRef.current(d.id);
             return;
           }
-          if (ev?.ctrlKey || ev?.metaKey || ev?.shiftKey) {
+          if (ev?.ctrlKey || ev?.metaKey || ev?.shiftKey || ctrlKeyRef.current || shiftKeyRef.current) {
             toggleSelectDrawingRef.current(d.id);
           } else {
             setSelectedDrawingIdRef.current(d.id);
@@ -3854,6 +3871,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             }
             return;
           }
+          if ((selectedTool === "select-box" || (e.shiftKey && !selectedTool)) && e.button === 0) {
+            marqueeStartRef.current = { x: relX, y: relY };
+            setMarqueeBox({ x1: relX, y1: relY, x2: relX, y2: relY });
+            setShiftMeasure(null);
+            chartRef.current.setScrollEnabled?.(false);
+            return;
+          }
           if (e.shiftKey && !selectedTool && e.button === 0) {
             try {
               const converted = chartRef.current.convertFromPixel?.(
@@ -3876,6 +3900,54 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           }
         }}
         onMouseUp={(e) => {
+          if (marqueeStartRef.current && chartRef.current) {
+            const start = marqueeStartRef.current;
+            marqueeStartRef.current = null;
+            chartRef.current.setScrollEnabled?.(true);
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = e.clientX - rect.left;
+            const relY = e.clientY - rect.top;
+            const minX = Math.min(start.x, relX);
+            const maxX = Math.max(start.x, relX);
+            const minY = Math.min(start.y, relY);
+            const maxY = Math.max(start.y, relY);
+            setMarqueeBox(null);
+            if (maxX - minX > 6 || maxY - minY > 6) {
+              const matchedIds: string[] = [];
+              const chart = chartRef.current;
+              for (const d of drawings) {
+                if (!d.visible || d.locked) continue;
+                if ((d.symbol ?? storeSymbol) !== symbol) continue;
+                if (!Array.isArray(d.points) || d.points.length === 0) continue;
+                const inside = d.points.some((rawPt) => {
+                  if (typeof rawPt !== "object" || rawPt === null) return false;
+                  try {
+                    const conv = chart.convertToPixel?.(
+                      [{ timestamp: rawPt.timestamp, value: rawPt.value }],
+                      { paneId: "candle_pane" }
+                    );
+                    const px = Array.isArray(conv) ? conv[0] : conv;
+                    if (!px || typeof px.x !== "number" || typeof px.y !== "number") return false;
+                    // For full-width horizontal lines, match if Y falls within marquee box
+                    if (d.tool === "horizontal-line") {
+                      return px.y >= minY && px.y <= maxY;
+                    }
+                    if (d.tool === "vertical-line") {
+                      return px.x >= minX && px.x <= maxX;
+                    }
+                    return px.x >= minX && px.x <= maxX && px.y >= minY && px.y <= maxY;
+                  } catch {
+                    return false;
+                  }
+                });
+                if (inside) matchedIds.push(d.id);
+              }
+              if (matchedIds.length > 0) {
+                lastDrawingClickTsRef.current = Date.now();
+                setSelectedDrawingIds(matchedIds);
+              }
+            }
+          }
           shiftDragStartRef.current = null;
           const stepDown = stepClickDownRef.current;
           stepClickDownRef.current = null;
@@ -4062,6 +4134,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           } else if (magnetMode === "off" && magnetSnapDot) {
             setMagnetSnapDot(null);
           }
+          if (marqueeStartRef.current && e.buttons === 1) {
+            setMarqueeBox({
+              x1: marqueeStartRef.current.x,
+              y1: marqueeStartRef.current.y,
+              x2: relX,
+              y2: relY,
+            });
+            return;
+          }
           if (shiftDragStartRef.current && e.buttons === 1) {
             try {
               const converted = chartRef.current.convertFromPixel?.(
@@ -4123,6 +4204,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }}
         onMouseLeave={() => {
           shiftDragStartRef.current = null;
+          if (marqueeStartRef.current) {
+            marqueeStartRef.current = null;
+            setMarqueeBox(null);
+            chartRef.current?.setScrollEnabled?.(true);
+          }
           if (drawDragRef.current && chartRef.current) {
             chartRef.current.setScrollEnabled?.(drawDragRef.current.wasScrollEnabled);
             drawDragRef.current = null;
@@ -4133,6 +4219,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         onClick={(e) => {
           if (shiftMeasure && !e.shiftKey) setShiftMeasure(null);
           if (contextMenu) setContextMenu(null);
+          if (
+            !selectedTool &&
+            !activeToolScript &&
+            !e.shiftKey &&
+            !e.ctrlKey &&
+            !e.metaKey &&
+            Date.now() - lastDrawingClickTsRef.current > 180
+          ) {
+            if (selectedDrawingIds.length > 0 || selectedDrawingId) {
+              clearDrawingSelection();
+            }
+          }
           if (activeToolScript && activeToolPoints.length > 0 && isPrimary && chartRef.current) {
             const rect = e.currentTarget.getBoundingClientRect();
             const relX = e.clientX - rect.left;
@@ -4490,6 +4588,21 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             )}
           </div>
         )}
+        {marqueeBox &&
+          (() => {
+            const x = Math.min(marqueeBox.x1, marqueeBox.x2);
+            const y = Math.min(marqueeBox.y1, marqueeBox.y2);
+            const w = Math.max(2, Math.abs(marqueeBox.x2 - marqueeBox.x1));
+            const h = Math.max(2, Math.abs(marqueeBox.y2 - marqueeBox.y1));
+            return (
+              <div
+                data-testid="drawing-marquee-rect"
+                className="pointer-events-none absolute z-30 rounded-sm border border-accent/80 bg-accent/15 shadow-sm"
+                style={{ left: x, top: y, width: w, height: h }}
+                aria-hidden="true"
+              />
+            );
+          })()}
         {shiftMeasure &&
           (() => {
             const x = Math.min(shiftMeasure.x1, shiftMeasure.x2);
@@ -5291,11 +5404,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             </div>
           )}
 
-        {/* Inline Hover Controls on Indicator/Script Legend Rows */}
+        {/* Inline Hover Controls on Indicator/Script Legend Rows (always opposite 1-Click Buy/Sell pill) */}
         {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
           <div
             data-testid="chart-legend-rows"
-            className="pointer-events-auto absolute top-2 start-2 z-20 hidden md:flex flex-col gap-1 max-w-xs"
+            className="pointer-events-auto absolute top-2 z-20 hidden md:flex flex-col gap-1 max-w-[230px]"
+            style={{
+              left: priceAxisPosition === "left" ? canvasPalette.yAxisWidth + 8 : 8,
+            }}
+            dir={dir}
           >
             <div className="flex items-center gap-1">
               <button
@@ -6066,7 +6183,25 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                       setContextMenu(null);
                     }}
                   >
-                    {tx("نسخ الرسم المحدد", "Clone Drawing")}
+                    {tx("تكرار", "Duplicate")}
+                  </button>
+                  <button
+                    className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+                    onClick={() => {
+                      updateDrawing(targetDrawing.id, { locked: !targetDrawing.locked });
+                      setContextMenu(null);
+                    }}
+                  >
+                    {targetDrawing.locked ? tx("إلغاء القفل", "Unlock") : tx("قفل", "Lock")}
+                  </button>
+                  <button
+                    className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-text"
+                    onClick={() => {
+                      updateDrawing(targetDrawing.id, { visible: false });
+                      setContextMenu(null);
+                    }}
+                  >
+                    {tx("إخفاء", "Hide")}
                   </button>
                   <button
                     className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-down"
@@ -6075,7 +6210,47 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                       setContextMenu(null);
                     }}
                   >
-                    {tx("حذف الرسم", "Delete Drawing")}
+                    {tx("حذف", "Delete")}
+                  </button>
+                  <button
+                    className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-rose-400"
+                    onClick={() => {
+                      const res = deleteDrawingsOfType(targetDrawing.tool);
+                      if (res.deletedIds.length > 0) {
+                        addToast({
+                          title: tx(
+                            `تم حذف ${res.deletedIds.length} من هذا النوع`,
+                            `Deleted ${res.deletedIds.length} of this type`
+                          ),
+                          type: "info",
+                          duration: 5000,
+                          action: { label: tx("تراجع", "Undo"), onClick: () => undo() },
+                        });
+                      }
+                      setContextMenu(null);
+                    }}
+                  >
+                    {tx("حذف كل رسومات هذا النوع", "Delete all of this type")}
+                  </button>
+                  <button
+                    className="w-full text-start px-3 py-1.5 hover:bg-surface-2 text-rose-400"
+                    onClick={() => {
+                      const res = deleteAllDrawingsOnSymbol();
+                      if (res.deletedIds.length > 0) {
+                        addToast({
+                          title: tx(
+                            `تم حذف ${res.deletedIds.length} رسومات من الرمز`,
+                            `Deleted ${res.deletedIds.length} drawings on symbol`
+                          ),
+                          type: "info",
+                          duration: 5000,
+                          action: { label: tx("تراجع", "Undo"), onClick: () => undo() },
+                        });
+                      }
+                      setContextMenu(null);
+                    }}
+                  >
+                    {tx("حذف جميع رسومات الرمز", "Delete all drawings on symbol")}
                   </button>
                 </div>
               );

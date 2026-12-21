@@ -26,6 +26,8 @@ import { getApiBaseUrl } from "@/lib/api";
 import { getSupabaseClient } from "@/lib/supabase";
 import { fetchMarketCalendar, fetchUnifiedKlines, type LiveMacroEvent } from "@/lib/market-data";
 import { formatAIPrice, roundAIPrice } from "@/lib/ai/format";
+import { isDrawingDuplicate, stripDuplicatePriceSuffix } from "@/lib/drawing-helpers";
+import { useDrawingStore } from "@/lib/stores/drawing-store";
 import {
   answerLocalQuestion,
   computeMtfConfluence,
@@ -158,6 +160,7 @@ export function ChartAIInspector({
     setAIAnalysisPayload,
     drawings,
     addDrawing,
+    deleteAiPromotedDrawings,
     setSelectedDrawingId,
     addAlert,
     placePaperOrder,
@@ -293,9 +296,27 @@ export function ChartAIInspector({
     chartActionsRef.current?.scrollToTimestamp?.(ts);
   };
 
-  const promoteZoneToDrawing = (z: AIZone, idx: number) => {
+  // Shared helper: tags all AI-promoted drawings, strips duplicate price suffixes, and deduplicates
+  const saveAiDrawing = (payload: Omit<Parameters<typeof addDrawing>[0], "source" | "symbol">) => {
+    const cleanLabel = payload.label ? stripDuplicatePriceSuffix(payload.label) : undefined;
+    const candidate = {
+      ...payload,
+      symbol: targetSymbol,
+      label: cleanLabel,
+      source: "ai-promoted" as const,
+      timeframe: payload.timeframe ?? targetTimeframe,
+    };
+    const latestDrawings = useDrawingStore.getState().drawings;
+    if (isDrawingDuplicate(latestDrawings, candidate, targetSymbol)) {
+      return null;
+    }
+    addDrawing(candidate);
+    return candidate.id;
+  };
+
+  const promoteZoneToDrawing = (z: AIZone, idx: number, silent = false) => {
     const id = `draw-ai-${Date.now()}-${idx}`;
-    addDrawing({
+    const saved = saveAiDrawing({
       id,
       tool: "rectangle",
       points: [
@@ -307,19 +328,24 @@ export function ChartAIInspector({
       label: z.label,
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تمت الترقية لرسم قابل للتعديل", "Promoted to Drawing"),
-      description: z.label,
-      type: "success",
-      duration: 2500,
-    });
+    if (saved) setSelectedDrawingId(saved);
+    if (!silent) {
+      addToast({
+        title: saved
+          ? tx("تم الحفظ كرسم قابل للتعديل", "Saved as Drawing")
+          : tx("المستوى محفوظ مسبقاً", "Already saved as drawing"),
+        description: stripDuplicatePriceSuffix(z.label),
+        type: saved ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return Boolean(saved);
   };
 
-  const promoteWaveToDrawing = (wave: AIElliottCount) => {
+  const promoteWaveToDrawing = (wave: AIElliottCount, silent = false) => {
     const id = `draw-ew-${Date.now()}`;
     const isImpulse = wave.pattern === "impulse" || wave.pattern === "forming_impulse";
-    addDrawing({
+    const saved = saveAiDrawing({
       id,
       tool: isImpulse ? "elliott-wave" : "elliott-abc",
       points: wave.points.slice(0, isImpulse ? 6 : 4).map((pt) => ({
@@ -332,19 +358,24 @@ export function ChartAIInspector({
       degree: wave.degree,
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تم نسخ العد الموجي للرسم", "Wave Count Promoted to Drawing"),
-      description: wave.activeWave,
-      type: "success",
-      duration: 2500,
-    });
+    if (saved) setSelectedDrawingId(saved);
+    if (!silent) {
+      addToast({
+        title: saved
+          ? tx("تم نسخ العد الموجي للرسم", "Wave Count Saved as Drawing")
+          : tx("الموجة محفوظة مسبقاً", "Wave already saved"),
+        description: wave.activeWave,
+        type: saved ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return Boolean(saved);
   };
 
-  const promoteHarmonicToDrawing = (pat: AIHarmonicPattern) => {
+  const promoteHarmonicToDrawing = (pat: AIHarmonicPattern, silent = false) => {
     const id = `draw-harm-${Date.now()}`;
     const isAbcd = pat.pattern === "AB=CD";
-    addDrawing({
+    const saved = saveAiDrawing({
       id,
       tool: isAbcd ? "abcd" : "xabcd",
       points: pat.points.slice(0, isAbcd ? 4 : 5).map((pt) => ({
@@ -356,20 +387,25 @@ export function ChartAIInspector({
       label: `${pat.direction === "bullish" ? "Bull" : "Bear"} ${pat.pattern} (${pat.accuracyScore}%)`,
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تم نسخ نموذج الهارمونيك للرسم", "Harmonic Pattern Promoted"),
-      description: `${pat.pattern} (${pat.accuracyScore}%)`,
-      type: "success",
-      duration: 2500,
-    });
+    if (saved) setSelectedDrawingId(saved);
+    if (!silent) {
+      addToast({
+        title: saved
+          ? tx("تم نسخ نموذج الهارمونيك للرسم", "Harmonic Pattern Saved")
+          : tx("النموذج محفوظ مسبقاً", "Harmonic already saved"),
+        description: `${pat.pattern} (${pat.accuracyScore}%)`,
+        type: saved ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return Boolean(saved);
   };
 
   const calendarEvents = externalCalendarEvents ?? fetchedCalendarEvents;
 
-  const promoteSetupToDrawing = (setup: AITradeSetup) => {
+  const promoteSetupToDrawing = (setup: AITradeSetup, silent = false) => {
     const id = `draw-setup-${Date.now()}`;
-    addDrawing({
+    const saved = saveAiDrawing({
       id,
       tool: "long-short",
       points: [
@@ -382,19 +418,24 @@ export function ChartAIInspector({
       label: `R:R 1:${setup.riskReward}`,
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تمت إضافة أداة الصفقة للرسم", "Trade Setup Promoted"),
-      type: "success",
-      duration: 2500,
-    });
+    if (saved) setSelectedDrawingId(saved);
+    if (!silent) {
+      addToast({
+        title: saved
+          ? tx("تمت إضافة أداة الصفقة للرسم", "Trade Setup Saved as Drawing")
+          : tx("الصفقة محفوظة مسبقاً", "Setup already saved"),
+        type: saved ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return Boolean(saved);
   };
 
-  const promoteWaveChannelToDrawing = (wave: AIElliottCount) => {
-    if (!wave.channel) return;
+  const promoteWaveChannelToDrawing = (wave: AIElliottCount, silent = false) => {
+    if (!wave.channel) return false;
     const ch = wave.channel;
     const id = `draw-ew-ch-${Date.now()}`;
-    addDrawing({
+    const saved = saveAiDrawing({
       id,
       tool: "parallel-channel",
       points: [
@@ -408,22 +449,27 @@ export function ChartAIInspector({
       label: ch.label,
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تمت ترقية قناة إليوت للرسم", "Elliott Channel Promoted"),
-      description: ch.label,
-      type: "success",
-      duration: 2400,
-    });
+    if (saved) setSelectedDrawingId(saved);
+    if (!silent) {
+      addToast({
+        title: saved
+          ? tx("تم حفظ قناة إليوت للرسم", "Elliott Channel Saved")
+          : tx("القناة محفوظة مسبقاً", "Channel already saved"),
+        description: ch.label,
+        type: saved ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return Boolean(saved);
   };
 
-  const promoteFibToDrawing = (levels: AIFibLevel[]) => {
-    if (!levels.length) return;
+  const promoteFibToDrawing = (levels: AIFibLevel[], silent = false) => {
+    if (!levels.length) return false;
     const sorted = [...levels].sort((a, b) => a.ratio - b.ratio);
     const p0 = sorted[0];
     const p1 = sorted[sorted.length - 1];
     const id = `draw-fib-${Date.now()}`;
-    addDrawing({
+    const saved = saveAiDrawing({
       id,
       tool: "fib-retracement",
       points: [
@@ -435,21 +481,27 @@ export function ChartAIInspector({
       label: "AI Fib Retracement",
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تمت ترقية مستويات فيبوناتشي", "Fibonacci Promoted to Drawing"),
-      type: "success",
-      duration: 2400,
-    });
+    if (saved) setSelectedDrawingId(saved);
+    if (!silent) {
+      addToast({
+        title: saved
+          ? tx("تم حفظ مستويات فيبوناتشي", "Fibonacci Saved as Drawing")
+          : tx("فيبوناتشي محفوظ مسبقاً", "Fib already saved"),
+        type: saved ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return Boolean(saved);
   };
 
-  const promotePatternToDrawing = (pat: AIChartPattern) => {
+  const promotePatternToDrawing = (pat: AIChartPattern, silent = false) => {
     const id = `draw-pat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const isHS =
       (pat.name === "Head & Shoulders" || pat.name === "Inverse Head & Shoulders") &&
       (pat.points?.length ?? 0) >= 5;
+    let saved: string | null = null;
     if (isHS && pat.points) {
-      addDrawing({
+      saved = saveAiDrawing({
         id,
         tool: "head-shoulders",
         points: pat.points.slice(0, 7).map((pt) => ({ timestamp: pt.timestamp, value: pt.price })),
@@ -459,7 +511,7 @@ export function ChartAIInspector({
         timeframe: targetTimeframe,
       });
     } else if (pat.points && pat.points.length >= 2) {
-      addDrawing({
+      saved = saveAiDrawing({
         id,
         tool: "polyline",
         points: pat.points.map((pt) => ({ timestamp: pt.timestamp, value: pt.price })),
@@ -470,7 +522,7 @@ export function ChartAIInspector({
       });
     } else if (pat.upperTrendline || pat.necklineLine) {
       const seg = pat.upperTrendline ?? pat.necklineLine!;
-      addDrawing({
+      saved = saveAiDrawing({
         id,
         tool: "trendline",
         points: [
@@ -483,20 +535,25 @@ export function ChartAIInspector({
         timeframe: targetTimeframe,
       });
     } else {
-      return;
+      return false;
     }
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تمت ترقية النموذج للرسم", "Pattern Promoted to Drawing"),
-      description: locale === "ar" ? pat.nameAr : pat.name,
-      type: "success",
-      duration: 2400,
-    });
+    if (saved) setSelectedDrawingId(saved);
+    if (!silent) {
+      addToast({
+        title: saved
+          ? tx("تم حفظ النموذج للرسم", "Pattern Saved as Drawing")
+          : tx("النموذج محفوظ مسبقاً", "Pattern already saved"),
+        description: locale === "ar" ? pat.nameAr : pat.name,
+        type: saved ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return Boolean(saved);
   };
 
-  const promoteWyckoffToDrawing = (wy: AIWyckoffAnalysis) => {
+  const promoteWyckoffToDrawing = (wy: AIWyckoffAnalysis, silent = false) => {
     const id = `draw-wy-${Date.now()}`;
-    addDrawing({
+    const savedRect = saveAiDrawing({
       id,
       tool: "rectangle",
       points: [
@@ -508,7 +565,7 @@ export function ChartAIInspector({
       label: `Wyckoff ${wy.schematic} (Phase ${wy.phase})`,
       timeframe: targetTimeframe,
     });
-    addDrawing({
+    const savedCreek = saveAiDrawing({
       id: `${id}-creek`,
       tool: "horizontal-line",
       points: [{ timestamp: wy.timeStart, value: wy.creekOrIce }],
@@ -518,20 +575,25 @@ export function ChartAIInspector({
       label: wy.direction === "bullish" ? "Creek" : "Ice",
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تمت ترقية نطاق وايكوف", "Wyckoff Range Promoted"),
-      type: "success",
-      duration: 2400,
-    });
+    if (savedRect) setSelectedDrawingId(savedRect);
+    if (!silent) {
+      addToast({
+        title: savedRect || savedCreek
+          ? tx("تم حفظ نطاق وايكوف", "Wyckoff Range Saved")
+          : tx("النطاق محفوظ مسبقاً", "Wyckoff already saved"),
+        type: savedRect || savedCreek ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return Boolean(savedRect || savedCreek);
   };
 
-  const promoteLiquidityToDrawing = (liq: AILiquidityAnalysis) => {
-    let firstId = "";
+  const promoteLiquidityToDrawing = (liq: AILiquidityAnalysis, silent = false) => {
+    let firstId: string | null = null;
+    let added = 0;
     liq.equalLevels.slice(0, 4).forEach((eq, idx) => {
       const id = `draw-liq-${Date.now()}-${idx}`;
-      if (!firstId) firstId = id;
-      addDrawing({
+      const saved = saveAiDrawing({
         id,
         tool: "horizontal-line",
         points: [{ timestamp: eq.timeStart, value: eq.price }],
@@ -541,11 +603,13 @@ export function ChartAIInspector({
         label: `${eq.kind} ${fmt(eq.price)}`,
         timeframe: targetTimeframe,
       });
+      if (saved) {
+        added++;
+        if (!firstId) firstId = saved;
+      }
     });
-    const eqId = `draw-liq-eq50-${Date.now()}`;
-    if (!firstId) firstId = eqId;
-    addDrawing({
-      id: eqId,
+    const eqSaved = saveAiDrawing({
+      id: `draw-liq-eq50-${Date.now()}`,
       tool: "horizontal-line",
       points: [{ timestamp: liq.equilibrium.timeStart, value: liq.equilibrium.eq50 }],
       color: "#06b6d4",
@@ -554,17 +618,26 @@ export function ChartAIInspector({
       label: "EQ 50%",
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(firstId);
-    addToast({
-      title: tx("تمت ترقية مستويات السيولة", "Liquidity Levels Promoted"),
-      type: "success",
-      duration: 2400,
-    });
+    if (eqSaved) {
+      added++;
+      if (!firstId) firstId = eqSaved;
+    }
+    if (firstId) setSelectedDrawingId(firstId);
+    if (!silent) {
+      addToast({
+        title: added > 0
+          ? tx("تم حفظ مستويات السيولة", "Liquidity Levels Saved")
+          : tx("مستويات السيولة محفوظة مسبقاً", "Liquidity levels already saved"),
+        type: added > 0 ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return added > 0;
   };
 
-  const promoteDivergenceToDrawing = (div: AIDivergenceSignal) => {
+  const promoteDivergenceToDrawing = (div: AIDivergenceSignal, silent = false) => {
     const id = `draw-div-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-    addDrawing({
+    const saved = saveAiDrawing({
       id,
       tool: "trendline",
       points: [
@@ -577,25 +650,30 @@ export function ChartAIInspector({
       label: `${div.kind === "hidden" ? "HID" : "REG"} ${div.indicator} Div`,
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تمت ترقية خط الدايفرجنس", "Divergence Line Promoted"),
-      type: "success",
-      duration: 2400,
-    });
+    if (saved) setSelectedDrawingId(saved);
+    if (!silent) {
+      addToast({
+        title: saved
+          ? tx("تم حفظ خط الدايفرجنس", "Divergence Line Saved")
+          : tx("الخط محفوظ مسبقاً", "Divergence already saved"),
+        type: saved ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return Boolean(saved);
   };
 
-  const promoteVolumeProfileToDrawing = (vp: AIVolumeProfileAnalysis) => {
+  const promoteVolumeProfileToDrawing = (vp: AIVolumeProfileAnalysis, silent = false) => {
     const levels: Array<{ price: number; label: string; color: string }> = [
       { price: vp.poc, label: "POC", color: "#ec4899" },
       { price: vp.vah, label: "VAH", color: "#3b82f6" },
       { price: vp.val, label: "VAL", color: "#3b82f6" },
     ];
-    let firstId = "";
+    let firstId: string | null = null;
+    let added = 0;
     levels.forEach((lv, idx) => {
       const id = `draw-vp-${Date.now()}-${idx}`;
-      if (!firstId) firstId = id;
-      addDrawing({
+      const saved = saveAiDrawing({
         id,
         tool: "horizontal-line",
         points: [{ timestamp: vp.timeStart, value: lv.price }],
@@ -605,18 +683,28 @@ export function ChartAIInspector({
         label: `${lv.label} ${fmt(lv.price)}`,
         timeframe: targetTimeframe,
       });
+      if (saved) {
+        added++;
+        if (!firstId) firstId = saved;
+      }
     });
-    setSelectedDrawingId(firstId);
-    addToast({
-      title: tx("تمت ترقية مستويات بروفايل الحجم", "Volume Profile Levels Promoted"),
-      type: "success",
-      duration: 2400,
-    });
+    if (firstId) setSelectedDrawingId(firstId);
+    if (!silent) {
+      addToast({
+        title: added > 0
+          ? tx("تم حفظ مستويات بروفايل الحجم", "Volume Profile Levels Saved")
+          : tx("المستويات محفوظة مسبقاً", "VP levels already saved"),
+        type: added > 0 ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return added > 0;
   };
 
-  const promoteGannToDrawing = (gc: AIGannCyclesAnalysis) => {
+  const promoteGannToDrawing = (gc: AIGannCyclesAnalysis, silent = false) => {
     const id = `draw-gann-${Date.now()}`;
-    addDrawing({
+    let added = 0;
+    const savedCycle = saveAiDrawing({
       id,
       tool: "fib-time",
       points: [
@@ -628,8 +716,9 @@ export function ChartAIInspector({
       label: `Cycle ${gc.dominantCycleBars}b`,
       timeframe: targetTimeframe,
     });
+    if (savedCycle) added++;
     gc.squareOf9Levels.slice(0, 2).forEach((sq, idx) => {
-      addDrawing({
+      const savedSq = saveAiDrawing({
         id: `${id}-sq-${idx}`,
         tool: "horizontal-line",
         points: [{ timestamp: gc.anchorTime, value: sq.price }],
@@ -639,18 +728,24 @@ export function ChartAIInspector({
         label: `Sq9 ${sq.label}`,
         timeframe: targetTimeframe,
       });
+      if (savedSq) added++;
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تمت ترقية دورات جان للرسم", "Gann Cycles Promoted"),
-      type: "success",
-      duration: 2400,
-    });
+    if (savedCycle) setSelectedDrawingId(savedCycle);
+    if (!silent) {
+      addToast({
+        title: added > 0
+          ? tx("تم حفظ دورات جان للرسم", "Gann Cycles Saved")
+          : tx("الدورات محفوظة مسبقاً", "Gann levels already saved"),
+        type: added > 0 ? "success" : "info",
+        duration: 2400,
+      });
+    }
+    return added > 0;
   };
 
-  const promoteBreakToDrawing = (brk: AIStructureBreak) => {
+  const promoteBreakToDrawing = (brk: AIStructureBreak, silent = false) => {
     const id = `draw-brk-${Date.now()}`;
-    addDrawing({
+    const saved = saveAiDrawing({
       id,
       tool: "trendline",
       points: [
@@ -663,68 +758,82 @@ export function ChartAIInspector({
       label: `${brk.kind} ${fmt(brk.price)}`,
       timeframe: targetTimeframe,
     });
-    setSelectedDrawingId(id);
-    addToast({
-      title: tx("تمت ترقية كسر الهيكل للرسم", "Structure Break Promoted"),
-      description: brk.kind,
-      type: "success",
-      duration: 2200,
-    });
+    if (saved) setSelectedDrawingId(saved);
+    if (!silent) {
+      addToast({
+        title: saved
+          ? tx("تم حفظ كسر الهيكل للرسم", "Structure Break Saved")
+          : tx("كسر الهيكل محفوظ مسبقاً", "Break already saved"),
+        description: brk.kind,
+        type: saved ? "success" : "info",
+        duration: 2200,
+      });
+    }
+    return Boolean(saved);
   };
 
   const promoteAllActiveOverlays = () => {
     if (!aiAnalysis) return;
-    let count = 0;
+    let added = 0;
+    let skipped = 0;
+    const track = (ok: boolean) => {
+      if (ok) added++;
+      else skipped++;
+    };
     if (aiLayerVisibility.waves && aiAnalysis.primaryWave) {
-      promoteWaveToDrawing(aiAnalysis.primaryWave);
-      if (aiAnalysis.primaryWave.channel) promoteWaveChannelToDrawing(aiAnalysis.primaryWave);
-      count++;
+      track(promoteWaveToDrawing(aiAnalysis.primaryWave, true));
+      if (aiAnalysis.primaryWave.channel) {
+        track(promoteWaveChannelToDrawing(aiAnalysis.primaryWave, true));
+      }
     }
     if (aiLayerVisibility.harmonics && aiAnalysis.primaryHarmonic) {
-      promoteHarmonicToDrawing(aiAnalysis.primaryHarmonic);
-      count++;
+      track(promoteHarmonicToDrawing(aiAnalysis.primaryHarmonic, true));
     }
     if (aiLayerVisibility.zones && scopedZones.length > 0) {
-      scopedZones.forEach((z, idx) => promoteZoneToDrawing(z, idx));
-      count += scopedZones.length;
+      scopedZones.forEach((z, idx) => track(promoteZoneToDrawing(z, idx, true)));
     }
     if (aiLayerVisibility.fib && aiAnalysis.fibLevels.length > 0) {
-      promoteFibToDrawing(aiAnalysis.fibLevels);
-      count++;
+      track(promoteFibToDrawing(aiAnalysis.fibLevels, true));
     }
     if (aiLayerVisibility.patterns && aiAnalysis.chartPatterns?.length) {
-      aiAnalysis.chartPatterns.slice(0, 3).forEach(promotePatternToDrawing);
-      count += Math.min(3, aiAnalysis.chartPatterns.length);
+      aiAnalysis.chartPatterns.slice(0, 3).forEach((p) => track(promotePatternToDrawing(p, true)));
     }
     if (aiLayerVisibility.wyckoff && aiAnalysis.wyckoff) {
-      promoteWyckoffToDrawing(aiAnalysis.wyckoff);
-      count++;
+      track(promoteWyckoffToDrawing(aiAnalysis.wyckoff, true));
     }
     if (aiLayerVisibility.liquidity && aiAnalysis.liquidity) {
-      promoteLiquidityToDrawing(aiAnalysis.liquidity);
-      count++;
+      track(promoteLiquidityToDrawing(aiAnalysis.liquidity, true));
     }
     if (aiLayerVisibility.divergences && aiAnalysis.divergences?.length) {
-      aiAnalysis.divergences.slice(0, 2).forEach(promoteDivergenceToDrawing);
-      count += Math.min(2, aiAnalysis.divergences.length);
+      aiAnalysis.divergences.slice(0, 2).forEach((d) => track(promoteDivergenceToDrawing(d, true)));
     }
     if (aiLayerVisibility.volumeProfile && aiAnalysis.volumeProfile) {
-      promoteVolumeProfileToDrawing(aiAnalysis.volumeProfile);
-      count++;
+      track(promoteVolumeProfileToDrawing(aiAnalysis.volumeProfile, true));
     }
     if (aiLayerVisibility.cycles && aiAnalysis.gannCycles) {
-      promoteGannToDrawing(aiAnalysis.gannCycles);
-      count++;
+      track(promoteGannToDrawing(aiAnalysis.gannCycles, true));
     }
     if (aiLayerVisibility.setup && aiAnalysis.tradeSetup) {
-      promoteSetupToDrawing(aiAnalysis.tradeSetup);
-      count++;
+      track(promoteSetupToDrawing(aiAnalysis.tradeSetup, true));
     }
-    if (count > 0) {
+    if (added > 0) {
       addToast({
-        title: tx(`تم تحويل ${count} طبقة لرسومات قابلة للتعديل`, `Promoted ${count} AI overlays to editable drawings`),
+        title: tx(
+          `تم حفظ ${added} عنصر كرسومات قابلة للتعديل`,
+          `Saved ${added} AI levels as editable drawings`
+        ),
+        description:
+          skipped > 0
+            ? tx(`تم تخطي ${skipped} مكرر`, `Skipped ${skipped} duplicate${skipped === 1 ? "" : "s"}`)
+            : undefined,
         type: "success",
         duration: 2800,
+      });
+    } else if (skipped > 0) {
+      addToast({
+        title: tx("جميع المستويات محفوظة مسبقاً", "All active AI levels are already saved"),
+        type: "info",
+        duration: 2500,
       });
     }
   };
@@ -1120,11 +1229,22 @@ export function ChartAIInspector({
           <button
             type="button"
             onClick={() => {
+              const removed = deleteAiPromotedDrawings(targetSymbol);
               setAIAnalysisPayload(null);
               setQaReply(null);
+              if (removed.deletedIds.length > 0) {
+                addToast({
+                  title: tx(
+                    `تم مسح التحليل و ${removed.deletedIds.length} رسومات ذكاء محفوظة`,
+                    `Cleared AI analysis and ${removed.deletedIds.length} saved AI drawing${removed.deletedIds.length === 1 ? "" : "s"}`
+                  ),
+                  type: "info",
+                  duration: 3000,
+                });
+              }
             }}
             className="p-1 rounded text-muted hover:text-rose-400 hover:bg-surface"
-            title={tx("مسح التحليل", "Clear all AI overlays")}
+            title={tx("مسح التحليل والرسومات المحفوظة", "Clear AI overlays & saved AI drawings")}
           >
             <Trash2 className="w-3.5 h-3.5" />
           </button>
@@ -1313,10 +1433,13 @@ export function ChartAIInspector({
                   type="button"
                   onClick={promoteAllActiveOverlays}
                   className="px-2 py-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 text-xs font-medium text-text flex items-center gap-1"
-                  title={tx("تحويل جميع طبقات AI إلى رسومات قابلة للتعديل", "Promote all active AI overlays to editable drawings")}
+                  title={tx(
+                    "يحفظ مستويات الذكاء النشطة كرسومات قابلة للتعديل على الشارت",
+                    "Saves active AI levels as editable chart drawings"
+                  )}
                 >
                   <PencilRuler className="w-3 h-3 text-accent" />
-                  <span className="hidden sm:inline">{tx("ترقية الكل", "Promote All")}</span>
+                  <span className="hidden sm:inline">{tx("حفظ كرسومات", "Save as Drawings")}</span>
                 </button>
               )}
             </div>

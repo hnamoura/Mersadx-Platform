@@ -130,8 +130,9 @@ export default function ChartPage() {
     setDrawingsVisible,
     addToWatchlist,
     selectedDrawingId,
+    selectedDrawingIds,
     setSelectedDrawingId,
-    removeDrawing,
+    removeDrawings,
     priceInverted,
     setPriceInverted,
     addIndicator,
@@ -584,9 +585,42 @@ export default function ChartPage() {
       ) {
         e.preventDefault();
         redo();
-      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedDrawingId) {
-        e.preventDefault();
-        removeDrawing(selectedDrawingId);
+      } else if (e.key === "Delete" || e.key === "Backspace") {
+        const idsToDelete =
+          selectedDrawingIds.length > 0
+            ? selectedDrawingIds
+            : selectedDrawingId
+              ? [selectedDrawingId]
+              : [];
+        if (idsToDelete.length > 0) {
+          e.preventDefault();
+          const { deletedIds, skippedLockedCount } = removeDrawings(idsToDelete);
+          if (deletedIds.length > 0) {
+            add({
+              title: tx(
+                `تم حذف ${deletedIds.length} ${deletedIds.length === 1 ? "رسم" : "رسومات"}`,
+                `Deleted ${deletedIds.length} drawing${deletedIds.length === 1 ? "" : "s"}`
+              ),
+              description:
+                skippedLockedCount > 0
+                  ? tx(
+                      `تم تخطي ${skippedLockedCount} مقفلة`,
+                      `Skipped ${skippedLockedCount} locked`
+                    )
+                  : undefined,
+              type: "info",
+              duration: 5000,
+              action: { label: tx("تراجع", "Undo"), onClick: () => undo() },
+            });
+          } else if (skippedLockedCount > 0) {
+            add({
+              title: tx("الرسم مقفل", "Drawing is locked"),
+              description: tx("قم بإلغاء القفل قبل الحذف.", "Unlock it before deleting."),
+              type: "warning",
+              duration: 2600,
+            });
+          }
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -618,7 +652,8 @@ export default function ChartPage() {
     undo,
     redo,
     selectedDrawingId,
-    removeDrawing,
+    selectedDrawingIds,
+    removeDrawings,
   ]);
 
   // Auto-advance replay bar timer scaled by speed & auto-stop at end

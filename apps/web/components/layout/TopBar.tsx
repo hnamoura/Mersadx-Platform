@@ -966,18 +966,37 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
-            <select
-              className="rounded-md glass-input px-2 h-7 text-xs text-text outline-none"
-              value={timeframe}
-              onChange={(e) => setTimeframe(e.target.value as any)}
-              aria-label="Timeframe"
-            >
-              {BINANCE_INTERVALS.map((iv) => (
-                <option key={iv.value} value={iv.value}>
-                  {iv.label}
-                </option>
-              ))}
-            </select>
+            {uniquePinnedTimeframes.includes(timeframe) ? (
+              <div className="relative flex items-center shrink-0">
+                <select
+                  className="xl:w-8 xl:px-1 xl:text-transparent xl:appearance-none rounded-md glass-input px-2 h-7 text-xs text-text outline-none cursor-pointer"
+                  value={timeframe}
+                  onChange={(e) => setTimeframe(e.target.value as any)}
+                  aria-label="Timeframe"
+                  title={tx(`كل الأطر الزمنية (${timeframe})`, `All timeframes (${timeframe})`)}
+                >
+                  {BINANCE_INTERVALS.map((iv) => (
+                    <option key={iv.value} value={iv.value} className="text-text bg-surface">
+                      {iv.label}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown className="hidden xl:block w-3.5 h-3.5 text-muted pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" />
+              </div>
+            ) : (
+              <select
+                className="rounded-md glass-input px-2 h-7 text-xs text-text outline-none"
+                value={timeframe}
+                onChange={(e) => setTimeframe(e.target.value as any)}
+                aria-label="Timeframe"
+              >
+                {BINANCE_INTERVALS.map((iv) => (
+                  <option key={iv.value} value={iv.value}>
+                    {iv.label}
+                  </option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               onClick={() => togglePinnedTimeframe(timeframe)}

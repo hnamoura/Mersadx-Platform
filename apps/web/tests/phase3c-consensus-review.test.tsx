@@ -363,9 +363,9 @@ describe("Phase 3C — Consensus Scorecard, Setup Review, Outcome Tracker & UX P
     fireEvent.click(screen.getByRole("button", { name: /Visible|المرئي/i }));
     expect(regionSpy).toHaveBeenCalledWith("visible");
 
-    // Promote all active AI overlays into editable user drawings
+    // Save all active AI overlays as editable user drawings
     const before = latestDrawingsCount;
-    fireEvent.click(screen.getByRole("button", { name: /Promote All|ترقية الكل/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Save as Drawings|حفظ كرسومات/i }));
     expect(latestDrawingsCount).toBeGreaterThan(before);
   });
 });

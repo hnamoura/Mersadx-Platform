@@ -83,6 +83,7 @@ export function serializeDrawingStyles(d: Drawing): Record<string, any> {
     textVAlign: d.textVAlign,
     riskPct: d.riskPct,
     accountSize: d.accountSize,
+    source: d.source,
     updatedAt: d.updatedAt,
   };
 }
@@ -155,6 +156,7 @@ export function hydrateDrawingRow(d: any): Drawing {
         : undefined,
     riskPct: typeof s.riskPct === "number" ? s.riskPct : undefined,
     accountSize: typeof s.accountSize === "number" ? s.accountSize : undefined,
+    source: s.source === "ai-promoted" || s.source === "user" ? s.source : undefined,
     updatedAt:
       typeof s.updatedAt === "number" && Number.isFinite(s.updatedAt)
         ? s.updatedAt

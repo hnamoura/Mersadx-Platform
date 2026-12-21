@@ -475,7 +475,7 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
         </div>
       </div>
       <div
-        className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pb-3 pe-0.5"
+        className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pb-4 pe-0.5"
         role="grid"
         aria-label="Watchlist symbols"
       >
@@ -592,11 +592,11 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
       {(activeFullTicker ||
         tickerMap.get(stripSymbolWorkspaceTag(activeSymbol)) ||
         tickerMap.get(activeSymbol)) && (
-        <div className="mt-0 pt-2 border-t border-border bg-[var(--glass-panel-bg)] shrink-0 z-10 text-xs">
+        <div className="mt-0 pt-2 border-t border-border bg-surface shrink-0 relative z-20 text-xs">
           <button
             type="button"
             onClick={() => setDetailsOpen((p) => !p)}
-            className="w-full flex items-center justify-between px-1 py-1 text-muted hover:text-text"
+            className="w-full flex items-center justify-between px-1 py-1 bg-surface text-muted hover:text-text"
           >
             <span className="font-semibold text-xs font-mono text-text">
               {activeSymbol} · {tx("تفاصيل الرمز", "Details")}

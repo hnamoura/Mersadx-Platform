@@ -23,6 +23,7 @@ export const ELLIOTT_DEGREES = [
 
 export type DrawingTool =
   | "crosshair"
+  | "select-box"
   | "trendline"
   | "horizontal-line"
   | "vertical-line"
@@ -139,6 +140,7 @@ export interface Drawing {
   textVAlign?: "top" | "middle" | "bottom";
   riskPct?: number;
   accountSize?: number;
+  source?: "user" | "ai-promoted";
   updatedAt?: number;
 }
 
@@ -275,6 +277,7 @@ export interface DrawingStoreState {
   deleteDrawingTemplate: (id: string) => void;
   saveDrawingAsDefault: (drawing: Drawing) => void;
   toggleSelectDrawing: (id: string) => void;
+  clearSelection: () => void;
   groupSelectedDrawings: (name: string) => Drawing[];
   toggleDrawingGroupVisibility: (groupId: string) => void;
   toggleDrawingGroupLock: (groupId: string) => void;
@@ -286,9 +289,22 @@ export interface DrawingStoreState {
   addDrawing: (drawing: Drawing, defaultSymbol?: string) => Drawing;
   cloneDrawing: (id: string) => Drawing | null;
   updateDrawing: (id: string, partial: Partial<Drawing>) => Drawing | null;
+  bulkUpdateDrawings: (ids: string[], partial: Partial<Drawing>, activeSymbol?: string) => Drawing[];
   removeDrawing: (id: string) => void;
+  removeDrawings: (
+    ids: string[],
+    opts?: { activeSymbol?: string; includeLocked?: boolean }
+  ) => { deletedIds: string[]; skippedLockedCount: number; previous: Drawing[] };
+  deleteDrawingsByFilter: (
+    predicate: (d: Drawing) => boolean,
+    opts?: { activeSymbol?: string; includeLocked?: boolean }
+  ) => { deletedIds: string[]; skippedLockedCount: number; previous: Drawing[] };
   toggleDrawing: (id: string) => Drawing | null;
-  clearDrawings: () => void;
+  clearDrawings: (activeSymbol?: string, opts?: { includeLocked?: boolean }) => {
+    deletedIds: string[];
+    skippedLockedCount: number;
+    previous: Drawing[];
+  };
   undo: () => { previous: Drawing[]; current: Drawing[] } | null;
   redo: () => { next: Drawing[]; current: Drawing[] } | null;
   resetDrawings: () => void;
@@ -331,10 +347,15 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
         typeof next === "function" ? next(state.defaultDrawingStyles) : next,
     })),
   setSelectedDrawingIds: (next) =>
-    set((state) => ({
-      selectedDrawingIds:
-        typeof next === "function" ? next(state.selectedDrawingIds) : next,
-    })),
+    set((state) => {
+      const resolved = Array.from(
+        new Set(typeof next === "function" ? next(state.selectedDrawingIds) : next)
+      );
+      return {
+        selectedDrawingIds: resolved,
+        selectedDrawingId: resolved.length > 0 ? resolved[resolved.length - 1] : null,
+      };
+    }),
   setDrawingGroups: (next) =>
     set((state) => ({
       drawingGroups:
@@ -360,7 +381,11 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
       redoStack: typeof next === "function" ? next(state.redoStack) : next,
     })),
   setSelectedTool: (tool) => set({ selectedTool: tool }),
-  setSelectedDrawingId: (id) => set({ selectedDrawingId: id }),
+  setSelectedDrawingId: (id) =>
+    set({
+      selectedDrawingId: id,
+      selectedDrawingIds: id ? [id] : [],
+    }),
 
   toggleLockAllDrawings: () =>
     set((state) => {
@@ -464,11 +489,17 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
       },
     })),
   toggleSelectDrawing: (id) =>
-    set((state) => ({
-      selectedDrawingIds: state.selectedDrawingIds.includes(id)
+    set((state) => {
+      const exists = state.selectedDrawingIds.includes(id);
+      const nextIds = exists
         ? state.selectedDrawingIds.filter((x) => x !== id)
-        : [...state.selectedDrawingIds, id],
-    })),
+        : [...state.selectedDrawingIds, id];
+      return {
+        selectedDrawingIds: nextIds,
+        selectedDrawingId: nextIds.length > 0 ? nextIds[nextIds.length - 1] : null,
+      };
+    }),
+  clearSelection: () => set({ selectedDrawingIds: [], selectedDrawingId: null }),
   groupSelectedDrawings: (name) => {
     const state = get();
     if (state.selectedDrawingIds.length < 2) return [];
@@ -488,6 +519,7 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
       ],
       drawings: nextDrawings,
       selectedDrawingIds: [],
+      selectedDrawingId: null,
     });
     return updatedRows;
   },
@@ -607,6 +639,7 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
       redoStack: [],
       drawings: [...state.drawings, cloned],
       selectedDrawingId: cloneId,
+      selectedDrawingIds: [cloneId],
     });
     return cloned;
   },
@@ -630,14 +663,110 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
     });
     return updatedDrawing;
   },
-  removeDrawing: (id) =>
-    set((state) => ({
-      undoStack: [...state.undoStack, state.drawings],
+  bulkUpdateDrawings: (ids, partial, activeSymbol) => {
+    const state = get();
+    const idSet = new Set(ids);
+    if (idSet.size === 0) return [];
+    const now = Date.now();
+    const updatedRows: Drawing[] = [];
+    const nextDrawings = state.drawings.map((d) => {
+      if (!idSet.has(d.id)) return d;
+      if (activeSymbol && (d.symbol ?? activeSymbol) !== activeSymbol) return d;
+      const next = { ...d, ...partial, updatedAt: partial.updatedAt ?? now };
+      updatedRows.push(next);
+      return next;
+    });
+    if (updatedRows.length === 0) return [];
+    set({
+      undoStack: [...state.undoStack.slice(-29), state.drawings],
       redoStack: [],
-      drawings: state.drawings.filter((d) => d.id !== id),
-      selectedDrawingId:
-        state.selectedDrawingId === id ? null : state.selectedDrawingId,
-    })),
+      drawings: nextDrawings,
+    });
+    return updatedRows;
+  },
+  removeDrawing: (id) =>
+    set((state) => {
+      const nextSelectedIds = state.selectedDrawingIds.filter((x) => x !== id);
+      return {
+        undoStack: [...state.undoStack.slice(-29), state.drawings],
+        redoStack: [],
+        drawings: state.drawings.filter((d) => d.id !== id),
+        selectedDrawingIds: nextSelectedIds,
+        selectedDrawingId:
+          state.selectedDrawingId === id
+            ? nextSelectedIds.length > 0
+              ? nextSelectedIds[nextSelectedIds.length - 1]
+              : null
+            : state.selectedDrawingId,
+      };
+    }),
+  removeDrawings: (ids, opts) => {
+    const state = get();
+    const idSet = new Set(ids);
+    const activeSymbol = opts?.activeSymbol;
+    const includeLocked = Boolean(opts?.includeLocked);
+    const previous = state.drawings;
+    const deletedIds: string[] = [];
+    let skippedLockedCount = 0;
+
+    const nextDrawings = state.drawings.filter((d) => {
+      if (!idSet.has(d.id)) return true;
+      if (activeSymbol && (d.symbol ?? activeSymbol) !== activeSymbol) return true;
+      if (d.locked && !includeLocked) {
+        skippedLockedCount += 1;
+        return true;
+      }
+      deletedIds.push(d.id);
+      return false;
+    });
+
+    if (deletedIds.length === 0) {
+      return { deletedIds, skippedLockedCount, previous };
+    }
+    const delSet = new Set(deletedIds);
+    const nextSelectedIds = state.selectedDrawingIds.filter((x) => !delSet.has(x));
+    set({
+      undoStack: [...state.undoStack.slice(-29), previous],
+      redoStack: [],
+      drawings: nextDrawings,
+      selectedDrawingIds: nextSelectedIds,
+      selectedDrawingId: nextSelectedIds.length > 0 ? nextSelectedIds[nextSelectedIds.length - 1] : null,
+    });
+    return { deletedIds, skippedLockedCount, previous };
+  },
+  deleteDrawingsByFilter: (predicate, opts) => {
+    const state = get();
+    const activeSymbol = opts?.activeSymbol;
+    const includeLocked = Boolean(opts?.includeLocked);
+    const previous = state.drawings;
+    const deletedIds: string[] = [];
+    let skippedLockedCount = 0;
+
+    const nextDrawings = state.drawings.filter((d) => {
+      if (activeSymbol && (d.symbol ?? activeSymbol) !== activeSymbol) return true;
+      if (!predicate(d)) return true;
+      if (d.locked && !includeLocked) {
+        skippedLockedCount += 1;
+        return true;
+      }
+      deletedIds.push(d.id);
+      return false;
+    });
+
+    if (deletedIds.length === 0) {
+      return { deletedIds, skippedLockedCount, previous };
+    }
+    const delSet = new Set(deletedIds);
+    const nextSelectedIds = state.selectedDrawingIds.filter((x) => !delSet.has(x));
+    set({
+      undoStack: [...state.undoStack.slice(-29), previous],
+      redoStack: [],
+      drawings: nextDrawings,
+      selectedDrawingIds: nextSelectedIds,
+      selectedDrawingId: nextSelectedIds.length > 0 ? nextSelectedIds[nextSelectedIds.length - 1] : null,
+    });
+    return { deletedIds, skippedLockedCount, previous };
+  },
   toggleDrawing: (id) => {
     const state = get();
     let updatedDrawing: Drawing | null = null;
@@ -649,22 +778,59 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
     set({ drawings: nextDrawings });
     return updatedDrawing;
   },
-  clearDrawings: () =>
-    set((state) => ({
-      undoStack: [...state.undoStack, state.drawings],
+  clearDrawings: (activeSymbol, opts) => {
+    const state = get();
+    const previous = state.drawings;
+    const includeLocked = Boolean(opts?.includeLocked);
+    const deletedIds: string[] = [];
+    let skippedLockedCount = 0;
+
+    const nextDrawings = activeSymbol
+      ? state.drawings.filter((d) => {
+          if ((d.symbol ?? activeSymbol) !== activeSymbol) return true;
+          if (d.locked && !includeLocked) {
+            skippedLockedCount += 1;
+            return true;
+          }
+          deletedIds.push(d.id);
+          return false;
+        })
+      : state.drawings.filter((d) => {
+          if (d.locked && !includeLocked) {
+            skippedLockedCount += 1;
+            return true;
+          }
+          deletedIds.push(d.id);
+          return false;
+        });
+
+    if (deletedIds.length === 0) {
+      return { deletedIds, skippedLockedCount, previous };
+    }
+    const delSet = new Set(deletedIds);
+    const nextSelectedIds = state.selectedDrawingIds.filter((x) => !delSet.has(x));
+    set({
+      undoStack: [...state.undoStack.slice(-29), previous],
       redoStack: [],
-      drawings: [],
-      selectedDrawingId: null,
-    })),
+      drawings: nextDrawings,
+      selectedDrawingIds: nextSelectedIds,
+      selectedDrawingId: nextSelectedIds.length > 0 ? nextSelectedIds[nextSelectedIds.length - 1] : null,
+    });
+    return { deletedIds, skippedLockedCount, previous };
+  },
   undo: () => {
     const state = get();
     if (state.undoStack.length === 0) return null;
     const previous = state.undoStack[state.undoStack.length - 1];
     const current = state.drawings;
+    const validIds = new Set(previous.map((d) => d.id));
+    const nextSelectedIds = state.selectedDrawingIds.filter((id) => validIds.has(id));
     set({
       redoStack: [...state.redoStack, current],
       undoStack: state.undoStack.slice(0, -1),
       drawings: previous,
+      selectedDrawingIds: nextSelectedIds,
+      selectedDrawingId: nextSelectedIds.length > 0 ? nextSelectedIds[nextSelectedIds.length - 1] : null,
     });
     return { previous, current };
   },
@@ -673,10 +839,14 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
     if (state.redoStack.length === 0) return null;
     const next = state.redoStack[state.redoStack.length - 1];
     const current = state.drawings;
+    const validIds = new Set(next.map((d) => d.id));
+    const nextSelectedIds = state.selectedDrawingIds.filter((id) => validIds.has(id));
     set({
       undoStack: [...state.undoStack, current],
       redoStack: state.redoStack.slice(0, -1),
       drawings: next,
+      selectedDrawingIds: nextSelectedIds,
+      selectedDrawingId: nextSelectedIds.length > 0 ? nextSelectedIds[nextSelectedIds.length - 1] : null,
     });
     return { next, current };
   },

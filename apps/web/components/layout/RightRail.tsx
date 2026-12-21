@@ -4,7 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import {
   Activity, Bell, Briefcase, Calendar, Filter, HelpCircle, Layers, List,
-  Newspaper, Pin, Plus, Sparkles, Table2, X,
+  Newspaper, PencilRuler, Pin, Plus, Sparkles, Table2, X,
 } from "lucide-react";
 import {
   detectAssetClass,
@@ -23,6 +23,8 @@ import { NewsRailTab } from "@/components/layout/NewsRailTab";
 import { CalendarRailTab } from "@/components/layout/CalendarRailTab";
 import { AlertsRailTab } from "@/components/layout/AlertsRailTab";
 import { ObjectsRailTab } from "@/components/layout/ObjectsRailTab";
+import { DrawingsManagerTab } from "@/components/layout/DrawingsManagerTab";
+import { isDrawingOnSymbol } from "@/lib/drawing-helpers";
 import { ScreenerRailTab } from "@/components/layout/ScreenerRailTab";
 import { PortfolioRailTab } from "@/components/layout/PortfolioRailTab";
 import { useLocale } from "@/lib/locale";
@@ -238,6 +240,11 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     }
   };
 
+  const activeSymbolDrawingsCount = React.useMemo(
+    () => drawings.filter((d) => isDrawingOnSymbol(d, activeSymbol)).length,
+    [drawings, activeSymbol]
+  );
+
   const RAIL_BUTTONS: Array<{
     id: typeof tab;
     icon: React.ElementType;
@@ -249,6 +256,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     { id: "dom", icon: Activity, ar: "دفتر الأوامر والصفقات", en: "Order Book & Tape" },
     { id: "screener", icon: Filter, ar: "فرز السوق المباشر", en: "In-Chart Screener" },
     { id: "qa", icon: HelpCircle, ar: "اسأل الشارت", en: "Ask the Chart" },
+    { id: "drawings", icon: PencilRuler, ar: "إدارة الرسومات", en: "Drawings Manager", badge: activeSymbolDrawingsCount },
     { id: "objects", icon: Layers, ar: "شجرة الرسومات", en: "Object Tree", badge: drawings.length },
     { id: "alerts", icon: Bell, ar: "التنبيهات", en: "Alerts", badge: alerts.length },
     { id: "data", icon: Table2, ar: "نافذة البيانات", en: "Data Window" },
@@ -263,8 +271,8 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           dir={dir}
           className={
             isMobileViewport && mobileOpen
-              ? "w-full flex-1 flex flex-col p-3 overflow-hidden"
-              : "w-[260px] lg:w-[276px] border-s border-border glass-panel shrink-0 flex flex-col p-2 overflow-hidden"
+              ? "w-full flex-1 min-h-0 flex flex-col p-3 overflow-hidden"
+              : "w-[260px] lg:w-[276px] min-h-0 border-s border-border glass-panel shrink-0 flex flex-col p-2 overflow-hidden"
           }
           aria-label="Watchlist"
           tabIndex={0}
@@ -346,6 +354,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
           onCloseMobile={onCloseMobile}
         />
       )}
+      {tab === "drawings" && <DrawingsManagerTab />}
       {tab === "objects" && <ObjectsRailTab />}
 
       {tab === "screener" && (

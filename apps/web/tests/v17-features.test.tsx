@@ -122,7 +122,7 @@ describe("v1.7.0 — Technical Gauge Component & Portfolio/Ideas Helpers", () =>
     await waitFor(() => {
       expect(screen.getByText(/Show Indicator Table/i)).toBeTruthy();
     });
-    expect(screen.getByText(/Buy/i)).toBeTruthy();
+    expect(screen.getAllByText(/Buy/i).length).toBeGreaterThanOrEqual(1);
   });
 
   it("calculates Portfolio unrealized, realized, fees and RFC-4180 CSV roundtrip", () => {

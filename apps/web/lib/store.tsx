@@ -14,6 +14,10 @@ import {
   serializeDrawingStyles,
 } from "@/lib/drawing-persistence";
 import {
+  isAiPromotedDrawing,
+  persistDrawingsToLocalStorage,
+} from "@/lib/drawing-helpers";
+import {
   useMarketStore,
   DEFAULT_SYMBOL,
   DEFAULT_TIMEFRAME,
@@ -235,7 +239,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [priceScaleMode, setPriceScaleMode] = React.useState<PriceScaleMode>("normal");
   const [candleUpColor, setCandleUpColor] = React.useState<string | null>(null);
   const [candleDownColor, setCandleDownColor] = React.useState<string | null>(null);
-  const [glassCandles, setGlassCandles] = React.useState(false);
+  const [glassCandles, setGlassCandles] = React.useState(true);
   const [gridStyle, setGridStyle] = React.useState<"solid" | "dashed">("solid");
   const [gridOpacity, setGridOpacity] = React.useState<number>(1);
   const [crosshairVisible, setCrosshairVisible] = React.useState(true);
@@ -325,7 +329,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const setDefaultDrawingStyles = useDrawingStore((s) => s.setDefaultDrawingStyles);
   const saveDrawingAsDefaultAction = useDrawingStore((s) => s.saveDrawingAsDefault);
   const selectedDrawingIds = useDrawingStore((s) => s.selectedDrawingIds);
+  const setSelectedDrawingIdsAction = useDrawingStore((s) => s.setSelectedDrawingIds);
   const toggleSelectDrawingAction = useDrawingStore((s) => s.toggleSelectDrawing);
+  const clearSelectionAction = useDrawingStore((s) => s.clearSelection);
   const drawingGroups = useDrawingStore((s) => s.drawingGroups);
   const setDrawingGroups = useDrawingStore((s) => s.setDrawingGroups);
   const groupSelectedDrawingsAction = useDrawingStore((s) => s.groupSelectedDrawings);
@@ -355,7 +361,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const addDrawingAction = useDrawingStore((s) => s.addDrawing);
   const cloneDrawingAction = useDrawingStore((s) => s.cloneDrawing);
   const updateDrawingAction = useDrawingStore((s) => s.updateDrawing);
+  const bulkUpdateDrawingsAction = useDrawingStore((s) => s.bulkUpdateDrawings);
   const removeDrawingAction = useDrawingStore((s) => s.removeDrawing);
+  const removeDrawingsAction = useDrawingStore((s) => s.removeDrawings);
+  const deleteDrawingsByFilterAction = useDrawingStore((s) => s.deleteDrawingsByFilter);
   const toggleDrawingAction = useDrawingStore((s) => s.toggleDrawing);
   const clearDrawingsAction = useDrawingStore((s) => s.clearDrawings);
   const undoAction = useDrawingStore((s) => s.undo);
@@ -2653,7 +2662,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       defaultDrawingStyles,
       saveDrawingAsDefault: saveDrawingAsDefaultAction,
       selectedDrawingIds,
+      setSelectedDrawingIds: setSelectedDrawingIdsAction,
       toggleSelectDrawing: toggleSelectDrawingAction,
+      clearDrawingSelection: clearSelectionAction,
       drawingGroups,
       groupSelectedDrawings: (name) => {
         const updatedRows = groupSelectedDrawingsAction(name);
@@ -2718,10 +2729,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const styledDrawing = addDrawingAction(
           {
             ...drawing,
+            symbol: drawing.symbol ?? symbol,
             timeframe: drawing.timeframe ?? timeframe,
           },
           symbol
         );
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
         if (profile) {
           void upsertCloudDrawings(
             [styledDrawing],
@@ -2734,6 +2747,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       cloneDrawing: (id) => {
         const cloned = cloneDrawingAction(id);
         if (!cloned) return null;
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
         if (profile) {
           void upsertCloudDrawings(
             [cloned],
@@ -2746,6 +2760,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       },
       updateDrawing: (id, partial) => {
         const updated = updateDrawingAction(id, partial);
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const updatePayload: Record<string, any> = {};
@@ -2775,7 +2790,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               partial.fillColor !== undefined ||
               partial.fillOpacity !== undefined ||
               partial.fontSize !== undefined ||
-              partial.arrowHead !== undefined)
+              partial.arrowHead !== undefined ||
+              partial.source !== undefined)
           ) {
             updatePayload.styles_json = serializeDrawingStyles(updated);
           }
@@ -2804,8 +2820,32 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           }
         }
       },
+      bulkUpdateDrawings: (ids, partial) => {
+        const updatedRows = bulkUpdateDrawingsAction(ids, partial, symbol);
+        if (updatedRows.length === 0) return 0;
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
+        const supabase = getSupabaseClient();
+        if (supabase && profile) {
+          void (async () => {
+            for (const d of updatedRows) {
+              try {
+                const { error } = await supabase
+                  .from("drawings")
+                  .update({ styles_json: serializeDrawingStyles(d) })
+                  .eq("id", d.id)
+                  .eq("user_id", profile.id);
+                if (error) reportDrawingSyncError("bulk update", error);
+              } catch (err) {
+                reportDrawingSyncError("bulk update", err);
+              }
+            }
+          })();
+        }
+        return updatedRows.length;
+      },
       removeDrawing: (id) => {
         removeDrawingAction(id);
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const pending = pendingDrawingSyncIdsRef.current;
@@ -2821,8 +2861,140 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           })();
         }
       },
+      removeDrawings: (ids, opts) => {
+        const { deletedIds, skippedLockedCount } = removeDrawingsAction(ids, {
+          activeSymbol: symbol,
+          includeLocked: opts?.includeLocked,
+        });
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
+        const supabase = getSupabaseClient();
+        if (supabase && profile && deletedIds.length > 0) {
+          const pending = pendingDrawingSyncIdsRef.current;
+          for (const did of deletedIds) pending.delete(did);
+          persistPendingDrawingIds(profile.id, pending);
+          void (async () => {
+            try {
+              const { error } = await supabase
+                .from("drawings")
+                .delete()
+                .eq("user_id", profile.id)
+                .in("id", deletedIds);
+              if (error) reportDrawingSyncError("bulk delete", error);
+            } catch (err) {
+              reportDrawingSyncError("bulk delete", err);
+            }
+          })();
+        }
+        return { deletedIds, skippedLockedCount };
+      },
+      deleteAllDrawingsOnSymbol: (opts) => {
+        const { deletedIds, skippedLockedCount } = clearDrawingsAction(symbol, {
+          includeLocked: opts?.includeLocked,
+        });
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
+        const supabase = getSupabaseClient();
+        if (supabase && profile && deletedIds.length > 0) {
+          const pending = pendingDrawingSyncIdsRef.current;
+          for (const did of deletedIds) pending.delete(did);
+          persistPendingDrawingIds(profile.id, pending);
+          void (async () => {
+            try {
+              const { error } = await supabase
+                .from("drawings")
+                .delete()
+                .eq("user_id", profile.id)
+                .in("id", deletedIds);
+              if (error) reportDrawingSyncError("clear symbol", error);
+            } catch (err) {
+              reportDrawingSyncError("clear symbol", err);
+            }
+          })();
+        }
+        return { deletedIds, skippedLockedCount };
+      },
+      deleteDrawingsOfType: (tool, opts) => {
+        const { deletedIds, skippedLockedCount } = deleteDrawingsByFilterAction(
+          (d) => d.tool === tool,
+          { activeSymbol: symbol, includeLocked: opts?.includeLocked }
+        );
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
+        const supabase = getSupabaseClient();
+        if (supabase && profile && deletedIds.length > 0) {
+          const pending = pendingDrawingSyncIdsRef.current;
+          for (const did of deletedIds) pending.delete(did);
+          persistPendingDrawingIds(profile.id, pending);
+          void (async () => {
+            try {
+              const { error } = await supabase
+                .from("drawings")
+                .delete()
+                .eq("user_id", profile.id)
+                .in("id", deletedIds);
+              if (error) reportDrawingSyncError("delete by type", error);
+            } catch (err) {
+              reportDrawingSyncError("delete by type", err);
+            }
+          })();
+        }
+        return { deletedIds, skippedLockedCount };
+      },
+      deleteAiPromotedDrawings: (targetSymbol, opts) => {
+        const activeSym = targetSymbol || symbol;
+        const { deletedIds, skippedLockedCount } = deleteDrawingsByFilterAction(
+          (d) => isAiPromotedDrawing(d),
+          { activeSymbol: activeSym, includeLocked: opts?.includeLocked }
+        );
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, activeSym, timeframe);
+        const supabase = getSupabaseClient();
+        if (supabase && profile && deletedIds.length > 0) {
+          const pending = pendingDrawingSyncIdsRef.current;
+          for (const did of deletedIds) pending.delete(did);
+          persistPendingDrawingIds(profile.id, pending);
+          void (async () => {
+            try {
+              const { error } = await supabase
+                .from("drawings")
+                .delete()
+                .eq("user_id", profile.id)
+                .in("id", deletedIds);
+              if (error) reportDrawingSyncError("delete ai drawings", error);
+            } catch (err) {
+              reportDrawingSyncError("delete ai drawings", err);
+            }
+          })();
+        }
+        return { deletedIds, skippedLockedCount };
+      },
+      clearDrawingsAndAI: (opts) => {
+        const { deletedIds, skippedLockedCount } = clearDrawingsAction(symbol, {
+          includeLocked: opts?.includeLocked,
+        });
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
+        clearAIAnalysis();
+        chartActionsRef.current?.clearOverlays();
+        const supabase = getSupabaseClient();
+        if (supabase && profile && deletedIds.length > 0) {
+          const pending = pendingDrawingSyncIdsRef.current;
+          for (const did of deletedIds) pending.delete(did);
+          persistPendingDrawingIds(profile.id, pending);
+          void (async () => {
+            try {
+              const { error } = await supabase
+                .from("drawings")
+                .delete()
+                .eq("user_id", profile.id)
+                .in("id", deletedIds);
+              if (error) reportDrawingSyncError("clear all", error);
+            } catch (err) {
+              reportDrawingSyncError("clear all", err);
+            }
+          })();
+        }
+        return { deletedIds, skippedLockedCount };
+      },
       toggleDrawing: (id) => {
         const updated = toggleDrawingAction(id);
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
         const supabase = getSupabaseClient();
         if (supabase && profile && updated) {
           void (async () => {
@@ -2839,30 +3011,39 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           })();
         }
       },
-      clearDrawings: () => {
-        clearDrawingsAction();
-        chartActionsRef.current?.clearOverlays();
+      clearDrawings: (opts) => {
+        const { deletedIds, skippedLockedCount } = clearDrawingsAction(symbol, {
+          includeLocked: opts?.includeLocked,
+        });
+        persistDrawingsToLocalStorage(useDrawingStore.getState().drawings, symbol, timeframe);
+        if (skippedLockedCount === 0) {
+          chartActionsRef.current?.clearOverlays();
+        }
         const supabase = getSupabaseClient();
-        if (supabase && profile) {
+        if (supabase && profile && deletedIds.length > 0) {
+          const pending = pendingDrawingSyncIdsRef.current;
+          for (const did of deletedIds) pending.delete(did);
+          persistPendingDrawingIds(profile.id, pending);
           void (async () => {
             try {
               const { error } = await supabase
                 .from("drawings")
                 .delete()
                 .eq("user_id", profile.id)
-                .eq("symbol", symbol)
-                .in("timeframe", [timeframe, "all"]);
+                .in("id", deletedIds);
               if (error) reportDrawingSyncError("clear", error);
             } catch (err) {
               reportDrawingSyncError("clear", err);
             }
           })();
         }
+        return { deletedIds, skippedLockedCount };
       },
       undo: () => {
         const res = undoAction();
         if (!res) return;
         const { previous, current } = res;
+        persistDrawingsToLocalStorage(previous, symbol, timeframe);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const prevIds = new Set(previous.map((d) => d.id));
@@ -2886,6 +3067,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const res = redoAction();
         if (!res) return;
         const { next, current } = res;
+        persistDrawingsToLocalStorage(next, symbol, timeframe);
         const supabase = getSupabaseClient();
         if (supabase && profile) {
           const nextIds = new Set(next.map((d) => d.id));
@@ -4484,13 +4666,17 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       updateCustomScriptSourceAction,
       updateIndicatorParamsAction,
       addDrawingAction,
+      bulkUpdateDrawingsAction,
+      clearSelectionAction,
       cloneDrawingAction,
       clearDrawingsAction,
       deleteDrawingGroupAction,
+      deleteDrawingsByFilterAction,
       deleteDrawingTemplateAction,
       groupSelectedDrawingsAction,
       redoAction,
       removeDrawingAction,
+      removeDrawingsAction,
       renameDrawingGroupAction,
       reorderDrawingAction,
       saveDrawingAsDefaultAction,
@@ -4500,6 +4686,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setFavoritesBarOpen,
       setMagnetMode,
       setSelectedDrawingId,
+      setSelectedDrawingIdsAction,
       setSelectedToolAction,
       toggleDrawingAction,
       toggleDrawingGroupLockAction,

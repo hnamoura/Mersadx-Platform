@@ -6,8 +6,10 @@ import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { DRAWING_CATEGORIES } from "@/lib/drawing-catalog";
+import { isAiPromotedDrawing, isDrawingOnSymbol } from "@/lib/drawing-helpers";
 import {
   Crosshair,
+  MousePointer2,
   TrendingUp,
   Columns2,
   SlidersHorizontal,
@@ -67,6 +69,7 @@ import {
 
 const TOOL_ICONS: Record<DrawingTool, React.ElementType> = {
   crosshair: Crosshair,
+  "select-box": MousePointer2,
   magnet: Magnet,
   eraser: Eraser,
   spotlight: Sparkles,
@@ -145,9 +148,11 @@ const CATEGORY_ICONS: Record<string, React.ElementType> = {
 export const DrawingRail: React.FC = () => {
   const {
     theme,
+    symbol: activeSymbol,
     selectedTool,
     setSelectedTool,
     drawings,
+    selectedDrawingIds,
     drawingsVisible,
     setDrawingsVisible,
     allDrawingsLocked,
@@ -158,7 +163,13 @@ export const DrawingRail: React.FC = () => {
     setFavoritesBarOpen,
     magnetMode,
     cycleMagnetMode,
-    clearDrawings,
+    removeDrawings,
+    deleteAllDrawingsOnSymbol,
+    deleteAiPromotedDrawings,
+    clearDrawingsAndAI,
+    undo,
+    aiAnalysis,
+    aiZones,
     stayInDrawingMode,
     setStayInDrawingMode,
     showDrawingPriceOnYAxis,
@@ -223,6 +234,8 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
   );
   const [openCategoryId, setOpenCategoryId] = React.useState<string | null>(null);
   const [flyoutTop, setFlyoutTop] = React.useState<number>(8);
+  const [trashMenuOpen, setTrashMenuOpen] = React.useState(false);
+  const [includeLockedDelete, setIncludeLockedDelete] = React.useState(false);
   const [activeToolPerCat, setActiveToolPerCat] = React.useState<Record<string, DrawingTool>>({
     lines: "trendline",
     channels: "parallel-channel",
@@ -239,17 +252,68 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
     const maxTop = parentRect ? Math.max(8, parentRect.height - 350) : 240;
     return Math.max(8, Math.min(maxTop, raw));
   };
-  const count = drawings.length;
+  const symbolDrawings = React.useMemo(
+    () => drawings.filter((d) => isDrawingOnSymbol(d, activeSymbol)),
+    [drawings, activeSymbol]
+  );
+  const count = symbolDrawings.length;
+  const lockedCount = React.useMemo(
+    () => symbolDrawings.filter((d) => Boolean(d.locked)).length,
+    [symbolDrawings]
+  );
+  const aiPromotedCount = React.useMemo(
+    () => symbolDrawings.filter((d) => isAiPromotedDrawing(d)).length,
+    [symbolDrawings]
+  );
+  const selectedOnSymbolCount = React.useMemo(() => {
+    const ids = new Set(symbolDrawings.map((d) => d.id));
+    return selectedDrawingIds.filter((id) => ids.has(id)).length;
+  }, [symbolDrawings, selectedDrawingIds]);
+  const hasAnyAiState = Boolean(aiAnalysis || aiZones.length > 0 || aiPromotedCount > 0);
+
+  const notifyBulkDelete = (
+    deletedIds: string[],
+    skippedLockedCount: number,
+    labelAr: string,
+    labelEn: string
+  ) => {
+    if (deletedIds.length > 0) {
+      addToast({
+        title: tx(`${labelAr} (${deletedIds.length})`, `${labelEn} (${deletedIds.length})`),
+        description:
+          skippedLockedCount > 0
+            ? tx(
+                `تم تخطي ${skippedLockedCount} رسومات مقفلة`,
+                `Skipped ${skippedLockedCount} locked`
+              )
+            : undefined,
+        type: "info",
+        duration: 5000,
+        action: { label: tx("تراجع", "Undo"), onClick: () => undo() },
+      });
+    } else if (skippedLockedCount > 0) {
+      addToast({
+        title: tx("جميع الرسومات المقصودة مقفلة", "Target drawings are locked"),
+        description: tx("فعّل خيار تضمين المقفلة أو افتح قفلها.", "Enable include locked or unlock them first."),
+        type: "warning",
+        duration: 3200,
+      });
+    }
+  };
 
   React.useEffect(() => {
-    if (!openCategoryId) return;
+    if (!openCategoryId && !trashMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       if (railRef.current && !railRef.current.contains(e.target as Node)) {
         setOpenCategoryId(null);
+        setTrashMenuOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpenCategoryId(null);
+      if (e.key === "Escape") {
+        setOpenCategoryId(null);
+        setTrashMenuOpen(false);
+      }
     };
     document.addEventListener("mousedown", onDown);
     window.addEventListener("keydown", onKey);
@@ -257,7 +321,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       document.removeEventListener("mousedown", onDown);
       window.removeEventListener("keydown", onKey);
     };
-  }, [openCategoryId]);
+  }, [openCategoryId, trashMenuOpen]);
 
   if (drawingRailCollapsed) {
     return (
@@ -295,6 +359,20 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           aria-label={tx("المؤشر المتقاطع", "Crosshair")}
         >
           <Crosshair className="w-4 h-4" />
+        </button>
+
+        <button
+          type="button"
+          className={`w-8 h-7 rounded-md flex items-center justify-center transition-colors ${
+            selectedTool === "select-box"
+              ? "glass-chip-active"
+              : "border border-transparent bg-transparent text-muted hover:text-text hover:bg-white/[0.06]"
+          }`}
+          onClick={() => setSelectedTool(selectedTool === "select-box" ? null : "select-box")}
+          title={tx("مربع التحديد (Shift + سحب)", "Select Box (Shift + Drag)")}
+          aria-label={tx("مربع التحديد", "Select Box")}
+        >
+          <MousePointer2 className="w-3.5 h-3.5" />
         </button>
 
         <div className="w-6 h-px bg-border/80 my-0.5 shrink-0" aria-hidden="true" />
@@ -500,13 +578,23 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         </button>
 
         <button
-          className="w-8 h-7 rounded-md text-muted hover:text-down hover:bg-white/[0.06] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
-          title={tx("حذف كل الرسومات", "Clear all drawings")}
-          aria-label={tx("حذف كل الرسومات", "Clear all drawings")}
-          disabled={count === 0}
-          onClick={clearDrawings}
+          type="button"
+          className={`relative w-8 h-7 rounded-md flex items-center justify-center transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
+            trashMenuOpen
+              ? "bg-rose-500/20 text-rose-400"
+              : "text-muted hover:text-down hover:bg-white/[0.06]"
+          }`}
+          title={tx("خيارات حذف الرسومات", "Delete drawings menu")}
+          aria-label={tx("خيارات حذف الرسومات", "Delete drawings menu")}
+          aria-expanded={trashMenuOpen}
+          disabled={count === 0 && !hasAnyAiState}
+          onClick={() => {
+            setOpenCategoryId(null);
+            setTrashMenuOpen((v) => !v);
+          }}
         >
           <Trash2 className="w-3.5 h-3.5" />
+          <ChevronRight className="w-2 h-2 absolute bottom-0.5 end-0.5 opacity-60 rtl:rotate-180" />
         </button>
 
         <button
@@ -520,6 +608,105 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         </button>
       </div>
     </aside>
+
+      {/* Smart Bulk-Delete Flyout (sibling outside aside so contain:paint never clips it) */}
+      {trashMenuOpen && (
+        <div
+          data-testid="drawing-trash-flyout"
+          className="absolute bottom-8 start-full ms-2 z-[85] w-68 rounded-xl glass-floating p-2 text-xs space-y-1"
+          role="menu"
+          aria-label={tx("خيارات حذف الرسومات", "Delete drawings menu")}
+        >
+          <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
+            <span className="font-semibold text-text">
+              {tx(`تنظيف ${activeSymbol}`, `Clean ${activeSymbol}`)}
+            </span>
+            <span className="text-[11px] font-mono tabular-nums text-muted">{count}</span>
+          </div>
+
+          <button
+            type="button"
+            disabled={selectedOnSymbolCount === 0}
+            onClick={() => {
+              const res = removeDrawings(selectedDrawingIds, { includeLocked: includeLockedDelete });
+              notifyBulkDelete(res.deletedIds, res.skippedLockedCount, "تم حذف المحدد", "Deleted selected");
+              setTrashMenuOpen(false);
+            }}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-white/[0.07] text-text disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+          >
+            <span>{tx("حذف المحدد", "Delete Selected")}</span>
+            <span className="font-mono tabular-nums text-muted">({selectedOnSymbolCount})</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={count === 0}
+            onClick={() => {
+              const res = deleteAllDrawingsOnSymbol({ includeLocked: includeLockedDelete });
+              notifyBulkDelete(res.deletedIds, res.skippedLockedCount, "تم حذف رسومات الرمز", "Deleted symbol drawings");
+              setTrashMenuOpen(false);
+            }}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-white/[0.07] text-text disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+          >
+            <span>{tx("حذف جميع الرسومات", "Delete All Drawings")}</span>
+            <span className="font-mono tabular-nums text-muted">({count})</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={aiPromotedCount === 0}
+            onClick={() => {
+              const res = deleteAiPromotedDrawings(activeSymbol, { includeLocked: includeLockedDelete });
+              notifyBulkDelete(res.deletedIds, res.skippedLockedCount, "تم حذف رسومات الذكاء", "Deleted AI drawings");
+              setTrashMenuOpen(false);
+            }}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-white/[0.07] text-accent disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+          >
+            <span>{tx("حذف رسومات الذكاء المحفوظة", "Delete AI-Saved Drawings")}</span>
+            <span className="font-mono tabular-nums opacity-80">({aiPromotedCount})</span>
+          </button>
+
+          <div className="h-px bg-border/60 my-1" />
+
+          <button
+            type="button"
+            disabled={count === 0 && !hasAnyAiState}
+            onClick={() => {
+              const res = clearDrawingsAndAI({ includeLocked: includeLockedDelete });
+              if (res.deletedIds.length > 0) {
+                notifyBulkDelete(res.deletedIds, res.skippedLockedCount, "تم مسح الكل + التحليل", "Cleared all + AI");
+              } else {
+                addToast({
+                  title: tx("تم مسح تحليل الذكاء", "Cleared AI analysis"),
+                  type: "info",
+                  duration: 2800,
+                });
+              }
+              setTrashMenuOpen(false);
+            }}
+            className="w-full flex items-center justify-between px-2 py-1.5 rounded-lg hover:bg-rose-500/15 text-rose-400 font-semibold disabled:opacity-35 disabled:cursor-not-allowed transition-colors"
+          >
+            <span>{tx("مسح الكل (الرسومات + التحليل)", "Clear All (Drawings + AI)")}</span>
+          </button>
+
+          {lockedCount > 0 && (
+            <label className="flex items-center gap-1.5 px-2 pt-1.5 border-t border-border/60 text-[11px] text-amber-400 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeLockedDelete}
+                onChange={(e) => setIncludeLockedDelete(e.target.checked)}
+                className="accent-amber-400 w-3 h-3"
+              />
+              <span>
+                {tx(
+                  `تضمين ${lockedCount} رسومات مقفلة (افتراضياً يتم تخطيها)`,
+                  `Include ${lockedCount} locked (skipped by default)`
+                )}
+              </span>
+            </label>
+          )}
+        </div>
+      )}
 
       {/* Mersad Tools Flyout (sibling outside aside so contain:paint never clips it) */}
       {openCategoryId === "__script_tools__" && (

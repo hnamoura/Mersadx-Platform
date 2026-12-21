@@ -41,11 +41,15 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     selectedDrawingId,
     setSelectedDrawingId,
     selectedDrawingIds,
+    clearDrawingSelection,
     toggleSelectDrawing,
     groupSelectedDrawings,
     cloneDrawing,
     updateDrawing,
+    bulkUpdateDrawings,
     removeDrawing,
+    removeDrawings,
+    undo,
     toggleDrawing,
     drawingTemplates,
     saveDrawingTemplate,
@@ -76,6 +80,117 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
     () => drawings.find((d) => d.id === selectedDrawingId) ?? null,
     [drawings, selectedDrawingId]
   );
+
+  const selectedDrawings = React.useMemo(
+    () => drawings.filter((d) => selectedDrawingIds.includes(d.id) && (d.symbol ?? activeSymbol) === activeSymbol),
+    [drawings, selectedDrawingIds, activeSymbol]
+  );
+
+  // Multi-select Bulk Action Bar mode (N > 1)
+  if (selectedDrawings.length > 1) {
+    const allLocked = selectedDrawings.every((d) => Boolean(d.locked));
+    const allVisible = selectedDrawings.every((d) => d.visible);
+    const ids = selectedDrawings.map((d) => d.id);
+
+    const handleBulkDelete = () => {
+      const { deletedIds, skippedLockedCount } = removeDrawings(ids);
+      if (deletedIds.length > 0) {
+        addToast({
+          title: tx(
+            `تم حذف ${deletedIds.length} رسومات`,
+            `Deleted ${deletedIds.length} drawings`
+          ),
+          description:
+            skippedLockedCount > 0
+              ? tx(
+                  `تم تخطي ${skippedLockedCount} رسومات مقفلة`,
+                  `Skipped ${skippedLockedCount} locked`
+                )
+              : undefined,
+          type: "info",
+          duration: 5000,
+          action: { label: tx("تراجع", "Undo"), onClick: () => undo() },
+        });
+      } else if (skippedLockedCount > 0) {
+        addToast({
+          title: tx("جميع الرسومات المحددة مقفلة", "All selected drawings are locked"),
+          type: "warning",
+          duration: 2800,
+        });
+      }
+    };
+
+    return (
+      <div
+        data-testid="drawing-bulk-action-bar"
+        className={`${
+          inline ? "relative" : "absolute top-[58px] left-1/2 -translate-x-1/2 z-30"
+        } flex flex-nowrap items-center gap-2 max-w-[calc(100%-1rem)] overflow-x-auto no-scrollbar px-3 py-1.5 rounded-xl glass-floating text-xs`}
+        aria-label={tx("شريط الإجراءات الجماعية للرسومات", "Bulk drawing actions")}
+      >
+        <span className="font-semibold text-accent px-2 py-0.5 rounded-md bg-accent/15 whitespace-nowrap tabular-nums">
+          {tx(`محدد ${selectedDrawings.length}`, `${selectedDrawings.length} selected`)}
+        </span>
+
+        <div className="flex items-center gap-1 border-s border-border ps-2">
+          {QUICK_COLORS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => bulkUpdateDrawings(ids, { color: c })}
+              className="w-4 h-4 rounded-full border border-border hover:scale-110 transition-transform"
+              style={{ backgroundColor: c }}
+              aria-label={`Color ${c}`}
+            />
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => bulkUpdateDrawings(ids, { locked: !allLocked })}
+          className={`px-2 py-1 rounded-md border flex items-center gap-1 whitespace-nowrap ${
+            allLocked
+              ? "border-amber-500/50 bg-amber-500/15 text-amber-400"
+              : "border-border bg-surface-2 text-text hover:border-accent/50"
+          }`}
+          title={allLocked ? tx("إلغاء قفل الكل", "Unlock all") : tx("قفل الكل", "Lock all")}
+        >
+          {allLocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+          <span>{allLocked ? tx("إلغاء القفل", "Unlock") : tx("قفل", "Lock")}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => bulkUpdateDrawings(ids, { visible: !allVisible })}
+          className="px-2 py-1 rounded-md border border-border bg-surface-2 text-text hover:border-accent/50 flex items-center gap-1 whitespace-nowrap"
+          title={allVisible ? tx("إخفاء الكل", "Hide all") : tx("إظهار الكل", "Show all")}
+        >
+          {allVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+          <span>{allVisible ? tx("إخفاء", "Hide") : tx("إظهار", "Show")}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleBulkDelete}
+          className="px-2.5 py-1 rounded-md border border-rose-500/50 bg-rose-500/15 text-rose-400 font-semibold hover:bg-rose-500/25 flex items-center gap-1 whitespace-nowrap tabular-nums"
+          aria-label={tx(`حذف (${selectedDrawings.length})`, `Delete (${selectedDrawings.length})`)}
+        >
+          <Trash2 className="w-3.5 h-3.5" />
+          <span>{tx(`حذف (${selectedDrawings.length})`, `Delete (${selectedDrawings.length})`)}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={clearDrawingSelection}
+          className="p-1 rounded text-muted hover:text-text"
+          title={tx("إلغاء التحديد", "Clear Selection")}
+          aria-label={tx("إلغاء التحديد", "Clear Selection")}
+        >
+          <X className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    );
+  }
 
   if (!drawing) return null;
 

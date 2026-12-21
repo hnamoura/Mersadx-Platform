@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { useRouter, usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
@@ -42,6 +43,8 @@ import {
   Check,
   Activity,
   Code2,
+  HelpCircle,
+  X,
 } from "lucide-react";
 
 const SCREENER_TIMEFRAMES: ScreenerTimeframe[] = ["15m", "1h", "4h", "1d"];
@@ -55,6 +58,11 @@ const VOL_FILTERS = [
 
 const FILTER_OPTIONS = [
   { labelAr: "الكل", labelEn: "All", value: "all" },
+  { labelAr: "شراء قوي", labelEn: "Strong Buy", value: "strong-buy" },
+  { labelAr: "بيع قوي", labelEn: "Strong Sell", value: "strong-sell" },
+  { labelAr: "حجم نسبي مرتفع (>2x)", labelEn: "High RVOL (>2x)", value: "high-rvol" },
+  { labelAr: "أعلى VWAP + اتجاه صاعد", labelEn: "Above VWAP + Bull Trend", value: "above-vwap-bull" },
+  { labelAr: "تدفق سيولة متشبع بيعياً", labelEn: "MFI Oversold", value: "mfi-oversold" },
   { labelAr: "الصاعدون", labelEn: "Gainers", value: "gainers" },
   { labelAr: "الهابطون", labelEn: "Losers", value: "losers" },
   { labelAr: "تشبع بيعي (RSI < 30)", labelEn: "RSI < 30", value: "rsi-oversold" },
@@ -70,18 +78,46 @@ const FILTER_OPTIONS = [
   { labelAr: "قريب من القاع", labelEn: "Near Low", value: "near-low" },
 ];
 
-type SortKey = "change" | "volume" | "price" | "symbol" | "rsi" | "rating";
+type SortKey = "change" | "volume" | "price" | "symbol" | "rsi" | "rating" | "score" | "rvol";
 
 const SORT_OPTIONS: { labelAr: string; labelEn: string; value: SortKey }[] = [
   { labelAr: "التغيير", labelEn: "Change", value: "change" },
+  { labelAr: "النقاط", labelEn: "Score", value: "score" },
   { labelAr: "التقييم الفني", labelEn: "TA Rating", value: "rating" },
+  { labelAr: "الحجم النسبي RVOL", labelEn: "RVOL", value: "rvol" },
   { labelAr: "مؤشر RSI", labelEn: "RSI(14)", value: "rsi" },
   { labelAr: "الحجم", labelEn: "Volume", value: "volume" },
   { labelAr: "السعر", labelEn: "Price", value: "price" },
   { labelAr: "الرمز", labelEn: "Symbol", value: "symbol" },
 ];
 
-const VALID_SORT_KEYS: SortKey[] = ["change", "volume", "price", "symbol", "rsi", "rating"];
+const VALID_SORT_KEYS: SortKey[] = ["change", "volume", "price", "symbol", "rsi", "rating", "score", "rvol"];
+
+function formatRegimeLabel(regime: ScreenerTAResult["regime"], tx: (ar: string, en: string) => string): string {
+  switch (regime) {
+    case "trending":
+      return tx("اتجاهي", "Trending");
+    case "squeeze":
+      return tx("انضغاط", "Squeeze");
+    case "stretched":
+      return tx("متشبع", "Stretched");
+    default:
+      return tx("تذبذب عرضي", "Chop");
+  }
+}
+
+function regimeBadgeClass(regime: ScreenerTAResult["regime"]): string {
+  switch (regime) {
+    case "trending":
+      return "bg-emerald-500/15 text-emerald-400 border-emerald-500/35";
+    case "squeeze":
+      return "bg-amber-500/15 text-amber-400 border-amber-500/35";
+    case "stretched":
+      return "bg-rose-500/15 text-rose-400 border-rose-500/35";
+    default:
+      return "bg-surface-2 text-muted border-border";
+  }
+}
 
 function formatRatingLabel(rating: ScreenerRating, tx: (ar: string, en: string) => string): string {
   switch (rating) {
@@ -151,9 +187,28 @@ export default function ScreenerPage() {
   );
   const [taTimeframe, setTaTimeframe] = React.useState<ScreenerTimeframe>("1h");
   const [taMap, setTaMap] = React.useState<Record<string, ScreenerTAResult>>({});
-  const taCacheRef = React.useRef<Record<string, ScreenerTAResult>>({});
+  const taCacheRef = React.useRef<Record<string, { lastBarTime: number; result: ScreenerTAResult }>>({});
   const [scanningTa, setScanningTa] = React.useState(false);
   const [scanTrigger, setScanTrigger] = React.useState(0);
+  const [ratingHelpOpen, setRatingHelpOpen] = React.useState(false);
+  const [popoverState, setPopoverState] = React.useState<{
+    symbol: string;
+    ta: ScreenerTAResult;
+    left: number;
+    top: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!popoverState && !ratingHelpOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPopoverState(null);
+        setRatingHelpOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [popoverState, ratingHelpOpen]);
   const [minVolStr, setMinVolStr] = React.useState(() => readSearchParam("minVol", "0"));
   const [sort, setSort] = React.useState<SortKey>(initialSort.sort);
   const [order, setOrder] = React.useState<"asc" | "desc">(initialSort.order);
@@ -270,6 +325,25 @@ export default function ScreenerPage() {
       list = list.filter((t) => t.priceChangePercent > 0);
     } else if (filter === "losers") {
       list = list.filter((t) => t.priceChangePercent < 0);
+    } else if (filter === "strong-buy") {
+      list = list.filter((t) => taMap[`${t.symbol}:${taTimeframe}`]?.rating === "strong_buy");
+    } else if (filter === "strong-sell") {
+      list = list.filter((t) => taMap[`${t.symbol}:${taTimeframe}`]?.rating === "strong_sell");
+    } else if (filter === "high-rvol") {
+      list = list.filter((t) => {
+        const ta = taMap[`${t.symbol}:${taTimeframe}`];
+        return ta?.rvol !== null && ta?.rvol !== undefined && ta.rvol >= 2;
+      });
+    } else if (filter === "above-vwap-bull") {
+      list = list.filter((t) => {
+        const ta = taMap[`${t.symbol}:${taTimeframe}`];
+        return ta?.aboveVwap === true && ta?.superTrendDir === "bull";
+      });
+    } else if (filter === "mfi-oversold") {
+      list = list.filter((t) => {
+        const ta = taMap[`${t.symbol}:${taTimeframe}`];
+        return ta?.mfi14 !== null && ta?.mfi14 !== undefined && ta.mfi14 < 25;
+      });
     } else if (filter === "rsi-oversold") {
       list = list.filter((t) => {
         const ta = taMap[`${t.symbol}:${taTimeframe}`];
@@ -327,10 +401,15 @@ export default function ScreenerPage() {
         const rb = taMap[`${b.symbol}:${taTimeframe}`]?.rsi14 ?? (order === "desc" ? -999 : 999);
         return (ra - rb) * dir;
       }
-      if (sort === "rating") {
+      if (sort === "rating" || sort === "score") {
         const sa = taMap[`${a.symbol}:${taTimeframe}`]?.score ?? (order === "desc" ? -999 : 999);
         const sb = taMap[`${b.symbol}:${taTimeframe}`]?.score ?? (order === "desc" ? -999 : 999);
         return (sa - sb) * dir;
+      }
+      if (sort === "rvol") {
+        const ra = taMap[`${a.symbol}:${taTimeframe}`]?.rvol ?? (order === "desc" ? -999 : 999);
+        const rb = taMap[`${b.symbol}:${taTimeframe}`]?.rvol ?? (order === "desc" ? -999 : 999);
+        return (ra - rb) * dir;
       }
       const fieldMap: Record<"change" | "volume" | "price", keyof typeof a> = {
         change: "priceChangePercent",
@@ -385,6 +464,11 @@ export default function ScreenerPage() {
 
   const visibleSymbolsKey = React.useMemo(() => {
     const isTaFilter =
+      filter === "strong-buy" ||
+      filter === "strong-sell" ||
+      filter === "high-rvol" ||
+      filter === "above-vwap-bull" ||
+      filter === "mfi-oversold" ||
       filter === "rsi-oversold" ||
       filter === "rsi-overbought" ||
       filter === "golden-cross" ||
@@ -412,14 +496,21 @@ export default function ScreenerPage() {
       const BATCH_SIZE = 5;
       for (let i = 0; i < missing.length && active; i += BATCH_SIZE) {
         const batch = missing.slice(i, i + BATCH_SIZE);
-        const batchEntries: Array<[string, ScreenerTAResult]> = [];
+        const batchEntries: Array<[string, number, ScreenerTAResult]> = [];
         await Promise.all(
           batch.map(async (sym) => {
             try {
               const { klines } = await fetchUnifiedKlines(sym, taTimeframe, 220);
               if (klines && klines.length >= 20) {
-                const ta = computeScreenerTA(klines);
-                batchEntries.push([`${sym}:${taTimeframe}`, ta]);
+                const lastBarTime = Number(klines[klines.length - 1]?.openTime ?? 0);
+                const cacheKey = `${sym}:${taTimeframe}`;
+                const cached = taCacheRef.current[cacheKey];
+                if (cached && cached.lastBarTime === lastBarTime) {
+                  batchEntries.push([cacheKey, lastBarTime, cached.result]);
+                } else {
+                  const ta = computeScreenerTA(klines);
+                  batchEntries.push([cacheKey, lastBarTime, ta]);
+                }
               }
             } catch {
               // ignore unavailable symbol history cleanly
@@ -428,12 +519,12 @@ export default function ScreenerPage() {
         );
         if (!active) break;
         if (batchEntries.length > 0) {
-          for (const [k, v] of batchEntries) {
-            taCacheRef.current[k] = v;
+          for (const [k, lastBarTime, v] of batchEntries) {
+            taCacheRef.current[k] = { lastBarTime, result: v };
           }
           setTaMap((prev) => {
             const next = { ...prev };
-            for (const [k, v] of batchEntries) next[k] = v;
+            for (const [k, , v] of batchEntries) next[k] = v;
             return next;
           });
         }
@@ -452,6 +543,10 @@ export default function ScreenerPage() {
       "Price",
       "Change%",
       "Volume",
+      "Score",
+      "RVOL",
+      "SuperTrend",
+      "VWAP",
       "RSI14",
       "EMA_Trend",
       "MACD",
@@ -465,6 +560,10 @@ export default function ScreenerPage() {
         t.lastPrice,
         t.priceChangePercent.toFixed(2),
         Math.round(t.quoteVolume),
+        ta?.score ?? "",
+        ta?.rvol !== null && ta?.rvol !== undefined ? ta.rvol.toFixed(2) : "",
+        ta?.superTrendDir ?? "",
+        ta?.vwap !== null && ta?.vwap !== undefined ? ta.vwap.toFixed(4) : "",
         ta?.rsi14 !== null && ta?.rsi14 !== undefined ? ta.rsi14.toFixed(1) : "",
         ta?.emaTrend ?? "",
         ta?.macdCross ?? "",
@@ -912,10 +1011,42 @@ export default function ScreenerPage() {
                     MACD
                   </th>
                   <th
-                    className="p-2 font-normal text-center cursor-pointer hover:text-text hidden md:table-cell"
+                    className="p-2 font-normal text-center cursor-pointer hover:text-text hidden md:table-cell whitespace-nowrap"
                     onClick={() => toggleSort("rating")}
                   >
-                    {tx("التقييم", "Rating")}{sort === "rating" ? (order === "asc" ? " ▲" : " ▼") : ""}
+                    <div className="inline-flex items-center gap-1 justify-center">
+                      <span>{tx("التقييم", "Rating")}{sort === "rating" ? (order === "asc" ? " ▲" : " ▼") : ""}</span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRatingHelpOpen((v) => !v);
+                        }}
+                        className="text-muted hover:text-accent p-0.5"
+                        aria-label={tx("شرح أوزان التقييم", "Explain rating weights")}
+                        title={tx(
+                          "محرك 4 ركائز: الاتجاه 35% · الزخم 30% · الحجم والسيولة 20% (يعاد توزيعه تلقائياً للفوركس والمؤشرات) · التقلب 15%",
+                          "4-Pillar Engine: Trend 35% · Momentum 30% · Volume & Flow 20% (auto re-weighted if 0 volume) · Volatility 15%"
+                        )}
+                      >
+                        <HelpCircle className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </th>
+                  <th
+                    className="p-2 font-normal text-end cursor-pointer hover:text-text hidden md:table-cell whitespace-nowrap"
+                    onClick={() => toggleSort("score")}
+                  >
+                    {tx("النقاط", "Score")}{sort === "score" ? (order === "asc" ? " ▲" : " ▼") : ""}
+                  </th>
+                  <th
+                    className="p-2 font-normal text-end cursor-pointer hover:text-text hidden xl:table-cell whitespace-nowrap"
+                    onClick={() => toggleSort("rvol")}
+                  >
+                    RVOL{sort === "rvol" ? (order === "asc" ? " ▲" : " ▼") : ""}
+                  </th>
+                  <th className="p-2 font-normal text-center hidden xl:table-cell whitespace-nowrap">
+                    ST/VWAP
                   </th>
                   <th className="p-2 font-normal text-end hidden xl:table-cell">
                     ATR%
@@ -1043,15 +1174,85 @@ export default function ScreenerPage() {
                           <span className="text-muted">--</span>
                         )}
                       </td>
-                      <td className="p-2 text-center hidden md:table-cell">
+                      <td className="p-2 text-center hidden md:table-cell whitespace-nowrap">
                         {ta ? (
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded border text-xs font-semibold whitespace-nowrap ${ratingBadgeClass(ta.rating)}`}
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const popW = 300;
+                              const popH = 310;
+                              const vw = typeof window !== "undefined" ? window.innerWidth : 1280;
+                              const vh = typeof window !== "undefined" ? window.innerHeight : 720;
+                              const left = Math.max(8, Math.min(vw - popW - 8, rect.left + rect.width / 2 - popW / 2));
+                              const top =
+                                rect.bottom + popH + 10 > vh
+                                  ? Math.max(8, rect.top - popH - 6)
+                                  : Math.min(vh - popH - 8, rect.bottom + 6);
+                              setPopoverState({ symbol: t.symbol, ta, left, top });
+                            }}
+                            className={`inline-block px-2 py-0.5 rounded border text-xs font-semibold whitespace-nowrap cursor-pointer hover:brightness-110 transition-all ${ratingBadgeClass(ta.rating)}`}
+                            title={tx("اضغط لعرض تفصيل الركائز الأربع", "Click for 4-pillar breakdown")}
                           >
                             {formatRatingLabel(ta.rating, tx)}
-                          </span>
+                          </button>
                         ) : (
                           <span className="text-xs text-muted">--</span>
+                        )}
+                      </td>
+                      <td
+                        dir="ltr"
+                        className={`p-2 font-mono text-end text-xs font-semibold tabular-nums hidden md:table-cell whitespace-nowrap ${
+                          ta
+                            ? ta.score >= 20
+                              ? "text-up"
+                              : ta.score <= -20
+                                ? "text-down"
+                                : "text-muted"
+                            : "text-muted"
+                        }`}
+                      >
+                        {ta ? `${ta.score > 0 ? "+" : ""}${ta.score}` : "--"}
+                      </td>
+                      <td
+                        dir="ltr"
+                        className={`p-2 font-mono text-end text-xs tabular-nums hidden xl:table-cell whitespace-nowrap ${
+                          ta?.rvol !== null && ta?.rvol !== undefined && ta.rvol >= 2
+                            ? "text-amber-400 font-semibold"
+                            : "text-muted"
+                        }`}
+                      >
+                        {ta?.rvol !== null && ta?.rvol !== undefined ? `${ta.rvol.toFixed(1)}x` : "N/A"}
+                      </td>
+                      <td className="p-2 text-center hidden xl:table-cell text-[11px] font-mono whitespace-nowrap">
+                        {ta ? (
+                          <div className="inline-flex items-center gap-1">
+                            <span
+                              className={`px-1 py-0.5 rounded border ${
+                                ta.superTrendDir === "bull"
+                                  ? "border-up/35 bg-up/15 text-up"
+                                  : ta.superTrendDir === "bear"
+                                    ? "border-down/35 bg-down/15 text-down"
+                                    : "border-border bg-surface-2 text-muted"
+                              }`}
+                            >
+                              {ta.superTrendDir === "bull" ? "ST▲" : ta.superTrendDir === "bear" ? "ST▼" : "ST—"}
+                            </span>
+                            <span
+                              className={`px-1 py-0.5 rounded border ${
+                                ta.aboveVwap === true
+                                  ? "border-up/35 bg-up/15 text-up"
+                                  : ta.aboveVwap === false
+                                    ? "border-down/35 bg-down/15 text-down"
+                                    : "border-border bg-surface-2 text-muted"
+                              }`}
+                            >
+                              {ta.aboveVwap === true ? "VW▲" : ta.aboveVwap === false ? "VW▼" : "VW—"}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-muted">--</span>
                         )}
                       </td>
                       <td dir="ltr" className="p-2 font-mono text-end text-xs text-muted hidden xl:table-cell">
@@ -1165,7 +1366,7 @@ export default function ScreenerPage() {
             </table>
             </div>
           </div>
-          <div className="px-3 py-2 text-xs text-muted border-t border-border glass-bar flex flex-wrap items-center justify-between gap-2">
+          <div className="px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] text-xs text-muted border-t border-border glass-bar flex flex-wrap items-center justify-between gap-2 shrink-0">
             <span>
               {isCrypto
                 ? tx("بيانات مباشرة من Binance Vision لأزواج USDT · للأغراض التعليمية فقط.", "Live Binance Vision USDT spot data · For information & learning only.")
@@ -1202,6 +1403,138 @@ export default function ScreenerPage() {
       </div>
       </>
       )}
+      {ratingHelpOpen &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-[88] bg-transparent"
+              onClick={() => setRatingHelpOpen(false)}
+            />
+            <div className="fixed top-24 left-1/2 -translate-x-1/2 z-[90] w-80 max-w-[calc(100vw-1.5rem)] rounded-xl glass-floating p-3 text-xs space-y-2">
+              <div className="flex items-center justify-between border-b border-border/70 pb-1.5">
+                <span className="font-semibold text-text">
+                  {tx("محرك التقييم المؤسسي (4 ركائز)", "Institutional 4-Pillar Engine")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setRatingHelpOpen(false)}
+                  className="text-muted hover:text-text"
+                  aria-label={tx("إغلاق", "Close")}
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <ul className="space-y-1 text-muted">
+                <li><strong className="text-text">35%</strong> {tx("الاتجاه والهيكل: EMA 20/50/200، SuperTrend، VWAP، ADX/DI", "Trend & Structure: EMA 20/50/200, SuperTrend, VWAP, ADX/DI")}</li>
+                <li><strong className="text-text">30%</strong> {tx("الزخم ومنع التشبع: MACD، RSI، Stoch/StochRSI، MFI", "Momentum & Exhaustion: MACD, RSI, Stoch/StochRSI, MFI")}</li>
+                <li><strong className="text-text">20%</strong> {tx("الحجم والسيولة: RVOL، OBV، CMF (يعاد توزيع الوزن للفوركس/المؤشرات)", "Volume & Flow: RVOL, OBV, CMF (auto re-weighted if zero volume)")}</li>
+                <li><strong className="text-text">15%</strong> {tx("التقلب والانفجار: BB/Keltner Squeeze، Donchian، كبح ADX < 18", "Volatility & Regime: BB/KC Squeeze, Donchian, ADX < 18 chop dampener")}</li>
+              </ul>
+            </div>
+          </>,
+          document.body
+        )}
+
+      {popoverState &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <>
+            <div
+              className="fixed inset-0 z-[88] bg-transparent"
+              onClick={() => setPopoverState(null)}
+            />
+            <div
+              data-testid="screener-rating-popover"
+              style={{ left: popoverState.left, top: popoverState.top }}
+              className="fixed z-[90] w-[300px] max-w-[calc(100vw-1rem)] rounded-xl glass-floating p-3 text-xs space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="font-mono font-bold text-text truncate">{popoverState.symbol}</span>
+                  <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${regimeBadgeClass(popoverState.ta.regime)}`}>
+                    {formatRegimeLabel(popoverState.ta.regime, tx)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span dir="ltr" className={`font-mono font-bold tabular-nums ${popoverState.ta.score >= 20 ? "text-up" : popoverState.ta.score <= -20 ? "text-down" : "text-muted"}`}>
+                    {popoverState.ta.score > 0 ? "+" : ""}{popoverState.ta.score} / 100
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPopoverState(null)}
+                    className="text-muted hover:text-text"
+                    aria-label={tx("إغلاق", "Close")}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                {(
+                  [
+                    [tx("الاتجاه والهيكل", "Trend & Structure"), popoverState.ta.pillars.trend],
+                    [tx("الزخم والإنهاك", "Momentum & Exhaustion"), popoverState.ta.pillars.momentum],
+                    [tx("الحجم والسيولة", "Volume & Flow"), popoverState.ta.pillars.volume],
+                    [tx("التقلب والنظام", "Volatility & Regime"), popoverState.ta.pillars.volatility],
+                  ] as const
+                ).map(([label, p]) => {
+                  const pct = p.available ? Math.round(((p.score + 100) / 200) * 100) : 50;
+                  const barColor = !p.available
+                    ? "bg-border"
+                    : p.score >= 20
+                      ? "bg-up"
+                      : p.score <= -20
+                        ? "bg-down"
+                        : "bg-amber-400";
+                  return (
+                    <div key={p.id} className="space-y-0.5">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-text font-medium truncate">
+                          {label}{" "}
+                          <span className="text-muted font-mono">
+                            ({p.available ? `${Math.round(p.activeWeight * 100)}%` : tx("غير متاح", "N/A")})
+                          </span>
+                        </span>
+                        <span dir="ltr" className="font-mono tabular-nums text-muted">
+                          {p.available ? `${p.score > 0 ? "+" : ""}${p.score}` : "—"}
+                        </span>
+                      </div>
+                      <div className="h-1.5 rounded-full bg-surface-2 overflow-hidden">
+                        <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {popoverState.ta.conflicts.length > 0 && (
+                <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-2 py-1 text-[10px] text-amber-300">
+                  {popoverState.ta.conflicts[0]}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-1 pt-1 border-t border-border/60">
+                {popoverState.ta.indicatorBadges.map((b) => (
+                  <span
+                    key={b.id}
+                    className={`px-1.5 py-0.5 rounded border text-[10px] font-mono ${
+                      b.state === "bull"
+                        ? "border-up/35 bg-up/15 text-up"
+                        : b.state === "bear"
+                          ? "border-down/35 bg-down/15 text-down"
+                          : "border-border bg-surface-2 text-muted"
+                    }`}
+                  >
+                    {b.label}{b.value ? ` ${b.value}` : ""}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </>,
+          document.body
+        )}
       <MobileNav />
     </div>
   );

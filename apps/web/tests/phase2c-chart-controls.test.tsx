@@ -217,7 +217,10 @@ describe("Phase 2C — Chart Controls, Grouped Chrome & Daily QoL", () => {
       expect(screen.getByRole("tab", { name: tabLabel })).toBeTruthy();
     }
 
-    // Glass Candles toggle updates store & buildChartStyles
+    // Glass Candles defaults to true (Liquid Glass) and toggles cleanly
+    expect(screen.getByTestId("glass-flag").textContent).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: /Glass Candles/i }));
+    expect(screen.getByTestId("glass-flag").textContent).toBe("false");
     fireEvent.click(screen.getByRole("button", { name: /Glass Candles/i }));
     expect(screen.getByTestId("glass-flag").textContent).toBe("true");
     const glassStyles = buildChartStyles(
