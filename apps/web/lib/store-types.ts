@@ -4,7 +4,7 @@ import type * as React from "react";
 import type { TickerView } from "@mersadx/shared";
 import type { ChartType, Timeframe, SplitLayout, ConnectionStatus, WatchlistItem, NamedWatchlist } from "@/lib/stores/market-store";
 import type { PaperTerminalTab } from "@/lib/stores/paper-store";
-import type { CustomChartScript } from "@/lib/stores/custom-scripts-store";
+import type { CustomChartScript, ScriptRuntimeMeta } from "@/lib/stores/custom-scripts-store";
 import type { ActiveIndicator, IndicatorCategory, IndicatorDef, IndicatorSource, IndicatorTemplate, IndicatorView } from "@/lib/stores/indicator-store";
 import type { Drawing, DrawingDefaultStyle, DrawingGroup, DrawingTemplate, DrawingTool, MagnetMode } from "@/lib/stores/drawing-store";
 import type { Profile, AIAnalysis, Script } from "@/lib/supabase";
@@ -423,7 +423,17 @@ export interface ChartState {
   removeCustomScriptFromChart: (id: string) => void;
   toggleCustomScript: (id: string) => void;
   updateCustomScriptInputs: (id: string, inputs: Record<string, number | string | boolean>) => void;
-  updateCustomScriptResult: (id: string, result: EvalResult, timestamps?: number[]) => void;
+  updateCustomScriptResult: (
+    id: string,
+    result: EvalResult,
+    timestamps?: number[],
+    meta?: ScriptRuntimeMeta
+  ) => void;
+  setCustomScriptRuntimeError: (
+    id: string,
+    error: string | null,
+    meta?: Omit<ScriptRuntimeMeta, "error">
+  ) => void;
   updateCustomScriptSource: (
     id: string,
     patch: Partial<Omit<CustomChartScript, "id">>

@@ -95,6 +95,11 @@ interface ScriptEditorProps {
     inputs?: Record<string, number | string | boolean>;
     inputDefs?: ScriptInputDef[];
     timestamps?: number[];
+    lastError?: string | null;
+    lastLogs?: string[];
+    lastEvalSymbol?: string;
+    lastEvalTimeframe?: string;
+    lastEvalTimeMs?: number;
   }) => void;
 }
 
@@ -379,7 +384,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     let active = true;
     (async () => {
       try {
-        const pts = await fetchUnifiedKlineChartPoints(symbol, timeframe, 300);
+        const pts = await fetchUnifiedKlineChartPoints(symbol, timeframe, 500);
         if (active) setCandles(pts);
       } catch {
         // handled on Run if empty
@@ -389,6 +394,59 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       active = false;
     };
   }, [open, symbol, timeframe]);
+
+  // Keep Console Diagnostics & Bar Inspector (`متغيرات آخر شمعة`) synced with automatic chart re-runs
+  const syncedChartScript = React.useMemo(() => {
+    if (editingChartScriptId) {
+      return customScripts.find((s) => s.id === editingChartScriptId) ?? null;
+    }
+    if (editingScriptId) {
+      return customScripts.find((s) => s.scriptId === editingScriptId) ?? null;
+    }
+    const trimmed = source.trim();
+    if (!trimmed) return null;
+    return customScripts.find((s) => s.source?.trim() === trimmed) ?? null;
+  }, [customScripts, editingChartScriptId, editingScriptId, source]);
+
+  const lastSyncedStampRef = React.useRef<string>("");
+  React.useEffect(() => {
+    if (!open || !syncedChartScript) return;
+    const stamp = JSON.stringify([
+      syncedChartScript.id,
+      syncedChartScript.lastEvalSymbol ?? "",
+      syncedChartScript.lastEvalTimeframe ?? "",
+      syncedChartScript.lastEvalTimeMs ?? 0,
+      syncedChartScript.lastError ?? "",
+      syncedChartScript.lastLogs?.length ?? 0,
+      syncedChartScript.timestamps?.[syncedChartScript.timestamps.length - 1] ?? 0,
+      syncedChartScript.result?.lastBarEnv ?? null,
+    ]);
+    if (stamp === lastSyncedStampRef.current) return;
+    lastSyncedStampRef.current = stamp;
+
+    if (syncedChartScript.result) {
+      setResult(syncedChartScript.result);
+    }
+    if (syncedChartScript.lastEvalTimeMs !== undefined) {
+      setEvalTime(syncedChartScript.lastEvalTimeMs);
+    }
+    if (syncedChartScript.lastError) {
+      setError(syncedChartScript.lastError);
+      setConsoleLogs((prev) => {
+        const entry = `Error: ${syncedChartScript.lastError}`;
+        return prev[prev.length - 1] === entry ? prev : [...prev, entry];
+      });
+    } else if (syncedChartScript.lastEvalSymbol) {
+      setError(null);
+      const nextLogs: string[] = [
+        `Auto-synced ${syncedChartScript.lastEvalSymbol} (${syncedChartScript.lastEvalTimeframe ?? timeframe})${syncedChartScript.lastEvalTimeMs !== undefined ? ` in ${syncedChartScript.lastEvalTimeMs}ms` : ""}`,
+      ];
+      for (const lg of syncedChartScript.lastLogs ?? syncedChartScript.result?.logs ?? []) {
+        nextLogs.push(lg.startsWith("[WARN]") || lg.startsWith("[ERROR]") ? lg : `[LOG] ${lg}`);
+      }
+      setConsoleLogs(nextLogs);
+    }
+  }, [open, syncedChartScript, timeframe]);
 
   // Load user's saved scripts from Supabase
   const loadMyScripts = React.useCallback(async () => {
@@ -515,12 +573,20 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
           `Completed in ${res.evalTimeMs}ms (${res.result.series.length} series, ${res.result.markers.length} markers, ${histAlerts.length} alerts)`
         );
         for (const lg of res.result.logs ?? []) {
-          addConsoleLog(`[LOG] ${lg}`);
+          addConsoleLog(lg.startsWith("[WARN]") || lg.startsWith("[ERROR]") ? lg : `[LOG] ${lg}`);
         }
         for (const a of histAlerts) {
           const tsMs = a.time > 1e11 ? a.time : a.time * 1000;
           const dt = new Date(tsMs).toISOString().slice(0, 16).replace("T", " ");
-          addConsoleLog(`[ALERT] ${dt} @ ${Number(a.price).toFixed(2)} — ${a.message}`);
+          const pxFmt =
+            Math.abs(Number(a.price)) >= 1
+              ? Number(a.price).toFixed(2)
+              : Math.abs(Number(a.price)) >= 0.001
+                ? Number(a.price).toFixed(5)
+                : Math.abs(Number(a.price)) >= 1e-8
+                  ? Number(a.price).toFixed(10).replace(/\.?0+$/, "")
+                  : Number(a.price).toPrecision(5);
+          addConsoleLog(`[ALERT] ${dt} @ ${pxFmt} — ${a.message}`);
         }
         add({
           title: tx("تم التشغيل", "Script executed"),
@@ -802,6 +868,11 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       inputs: resolvedInputs,
       inputDefs: parsedInputDefs,
       timestamps: candles.map((c) => c.time),
+      lastError: null,
+      lastLogs: result.logs ?? [],
+      lastEvalSymbol: symbol,
+      lastEvalTimeframe: timeframe,
+      lastEvalTimeMs: evalTime,
     });
     onClose();
   };
@@ -1709,18 +1780,20 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                   if (consoleFilter === "all") return true;
                   if (consoleFilter === "log") return lg.startsWith("[LOG]");
                   if (consoleFilter === "alert") return lg.startsWith("[ALERT]");
-                  return lg.startsWith("Error");
+                  return lg.startsWith("Error") || lg.startsWith("[WARN]") || lg.startsWith("[ERROR]");
                 });
                 return visibleLogs.length > 0 ? (
                   visibleLogs.map((log, i) => (
                     <div
                       key={i}
                       className={
-                        log.startsWith("Error")
+                        log.startsWith("Error") || log.startsWith("[ERROR]")
                           ? "text-down"
-                          : log.startsWith("[ALERT]")
-                            ? "text-accent"
-                            : "text-text/80"
+                          : log.startsWith("[WARN]")
+                            ? "text-amber-400"
+                            : log.startsWith("[ALERT]")
+                              ? "text-accent"
+                              : "text-text/80"
                       }
                     >
                       {log}

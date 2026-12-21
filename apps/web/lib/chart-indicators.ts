@@ -2225,7 +2225,11 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
                 ? rawVal.toFixed(2)
                 : Math.abs(rawVal) >= 1
                   ? rawVal.toFixed(3)
-                  : rawVal.toFixed(5)
+                  : Math.abs(rawVal) >= 0.001
+                    ? rawVal.toFixed(5)
+                    : Math.abs(rawVal) >= 1e-8
+                      ? rawVal.toFixed(10).replace(/\.?0+$/, "")
+                      : rawVal.toPrecision(5)
               : "--";
           return {
             title: { text: fig.title!, color },
@@ -2288,10 +2292,11 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const range = chart.getVisibleRange();
       const from = Math.max(0, Math.floor(range.from));
       const to = Math.min(dataList.length - 1, Math.ceil(range.to));
-      const barStep =
+      const rawBarStep =
         to > from
-          ? Math.max(2, Math.abs(xAxis.convertToPixel(from + 1) - xAxis.convertToPixel(from)))
+          ? Math.abs(xAxis.convertToPixel(from + 1) - xAxis.convertToPixel(from))
           : 8;
+      const barStep = Number.isFinite(rawBarStep) && rawBarStep > 0 ? Math.max(2, rawBarStep) : 8;
 
       const extTs = ext?.timestamps;
       const tsIndexMap =
@@ -2299,14 +2304,20 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ? new Map<number, number>(extTs.map((t, i) => [t, i]))
           : null;
       const dataTsMap = new Map<number, number>(dataList.map((d, i) => [d.timestamp, i]));
-      const stepMs =
-        dataList.length >= 2
-          ? Math.max(1000, dataList[dataList.length - 1].timestamp - dataList[dataList.length - 2].timestamp)
-          : 60_000;
+      const stepGaps: number[] = [];
+      const gapStart = Math.max(1, dataList.length - 50);
+      for (let gi = gapStart; gi < dataList.length; gi++) {
+        const g = dataList[gi].timestamp - dataList[gi - 1].timestamp;
+        if (Number.isFinite(g) && g > 0) stepGaps.push(g);
+      }
+      stepGaps.sort((a, b) => a - b);
+      const stepMs = stepGaps.length > 0 ? Math.max(1000, stepGaps[stepGaps.length >> 1]) : 60_000;
 
       const resolveBarX = (barTime: number, barIdxHint?: number): number => {
-        const exactIdx = dataTsMap.get(barTime);
-        if (exactIdx !== undefined) return xAxis.convertToPixel(exactIdx);
+        if (typeof barTime === "number" && Number.isFinite(barTime)) {
+          const exactIdx = dataTsMap.get(barTime);
+          if (exactIdx !== undefined) return xAxis.convertToPixel(exactIdx);
+        }
         if (typeof barIdxHint === "number" && Number.isFinite(barIdxHint) && extTs?.length) {
           const dataIdx = barIdxHint + (dataList.length - extTs.length);
           if (dataIdx >= 0 && dataIdx < dataList.length) {
@@ -2317,10 +2328,13 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           }
           return xAxis.convertToPixel(0) + dataIdx * barStep;
         }
-        return (
-          xAxis.convertToPixel(dataList.length - 1) +
-          ((barTime - dataList[dataList.length - 1].timestamp) / stepMs) * barStep
-        );
+        if (typeof barTime === "number" && Number.isFinite(barTime)) {
+          return (
+            xAxis.convertToPixel(dataList.length - 1) +
+            ((barTime - dataList[dataList.length - 1].timestamp) / stepMs) * barStep
+          );
+        }
+        return Number.NaN;
       };
 
       ctx.save();
@@ -2538,121 +2552,135 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const bottomEdge = bounding.top + bounding.height;
       for (const obj of ext?.drawings ?? []) {
         ctx.save();
-        ctx.strokeStyle = obj.color || "#3b82f6";
-        ctx.lineWidth = Math.max(1, obj.width || 1);
-        applyDashPattern(ctx, obj.style);
+        try {
+          ctx.strokeStyle = obj.color || "#3b82f6";
+          ctx.lineWidth = Math.max(1, obj.width || 1);
+          applyDashPattern(ctx, obj.style);
 
-        if (obj.type === "line") {
-          const x1 = resolveBarX(obj.t1, obj.x1);
-          const y1 = yAxis.convertToPixel(obj.y1);
-          const x2 = resolveBarX(obj.t2, obj.x2);
-          const y2 = yAxis.convertToPixel(obj.y2);
-          const [lx1, ly1, lx2, ly2] = extendLineToBounds(
-            x1,
-            y1,
-            x2,
-            y2,
-            bounding.left,
-            rightEdge,
-            obj.extend
-          );
-          ctx.beginPath();
-          ctx.moveTo(lx1, ly1);
-          ctx.lineTo(lx2, ly2);
-          ctx.stroke();
-        } else if (obj.type === "box") {
-          const px1 = resolveBarX(obj.t1, obj.x1);
-          const py1 = yAxis.convertToPixel(obj.y1);
-          const px2 = resolveBarX(obj.t2, obj.x2);
-          const py2 = yAxis.convertToPixel(obj.y2);
-          const bx = Math.min(px1, px2);
-          const by = Math.min(py1, py2);
-          const bw = Math.max(2, Math.abs(px2 - px1));
-          const bh = Math.max(2, Math.abs(py2 - py1));
-          if (obj.fill) {
-            ctx.fillStyle = obj.fill;
-            ctx.fillRect(bx, by, bw, bh);
-          }
-          ctx.strokeRect(bx, by, bw, bh);
-          if (obj.text) {
-            ctx.font = "11px sans-serif";
-            ctx.fillStyle = obj.textColor || obj.color || "#e5e7eb";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(obj.text, bx + bw / 2, by + bh / 2, Math.max(16, bw - 6));
-          }
-        } else if (obj.type === "vline") {
-          const vx = resolveBarX(obj.t1, obj.x1);
-          ctx.beginPath();
-          ctx.moveTo(vx, bounding.top);
-          ctx.lineTo(vx, bottomEdge);
-          ctx.stroke();
-          if (obj.text) {
-            ctx.font = "10px monospace";
-            ctx.fillStyle = obj.color || "#e5e7eb";
-            ctx.textAlign = "left";
-            ctx.textBaseline = "top";
-            ctx.fillText(obj.text, vx + 4, Math.max(bounding.top + 58, bounding.top + 4));
-          }
-        } else if (obj.type === "hline") {
-          const hy = yAxis.convertToPixel(obj.y1);
-          if (hy >= bounding.top - 12 && hy <= bottomEdge + 12) {
-            const startX = obj.extend === "right" ? Math.max(bounding.left, resolveBarX(obj.t1, obj.x1)) : bounding.left;
+          if (obj.type === "line") {
+            const x1 = resolveBarX(obj.t1, obj.x1);
+            const y1 = yAxis.convertToPixel(obj.y1);
+            const x2 = resolveBarX(obj.t2, obj.x2);
+            const y2 = yAxis.convertToPixel(obj.y2);
+            if (!Number.isFinite(x1) || !Number.isFinite(y1) || !Number.isFinite(x2) || !Number.isFinite(y2)) continue;
+            const [lx1, ly1, lx2, ly2] = extendLineToBounds(
+              x1,
+              y1,
+              x2,
+              y2,
+              bounding.left,
+              rightEdge,
+              obj.extend
+            );
+            if (!Number.isFinite(lx1) || !Number.isFinite(ly1) || !Number.isFinite(lx2) || !Number.isFinite(ly2)) continue;
             ctx.beginPath();
-            ctx.moveTo(startX, hy);
-            ctx.lineTo(rightEdge, hy);
+            ctx.moveTo(lx1, ly1);
+            ctx.lineTo(lx2, ly2);
+            ctx.stroke();
+          } else if (obj.type === "box") {
+            const px1 = resolveBarX(obj.t1, obj.x1);
+            const py1 = yAxis.convertToPixel(obj.y1);
+            const px2 = resolveBarX(obj.t2, obj.x2);
+            const py2 = yAxis.convertToPixel(obj.y2);
+            if (!Number.isFinite(px1) || !Number.isFinite(py1) || !Number.isFinite(px2) || !Number.isFinite(py2)) continue;
+            const bx = Math.min(px1, px2);
+            const by = Math.min(py1, py2);
+            const bw = Math.max(2, Math.abs(px2 - px1));
+            const bh = Math.max(2, Math.abs(py2 - py1));
+            if (obj.fill) {
+              ctx.fillStyle = obj.fill;
+              ctx.fillRect(bx, by, bw, bh);
+            }
+            ctx.strokeRect(bx, by, bw, bh);
+            if (obj.text) {
+              ctx.font = "11px sans-serif";
+              ctx.fillStyle = obj.textColor || obj.color || "#e5e7eb";
+              ctx.textAlign = "center";
+              ctx.textBaseline = "middle";
+              ctx.fillText(obj.text, bx + bw / 2, by + bh / 2, Math.max(16, bw - 6));
+            }
+          } else if (obj.type === "vline") {
+            const vx = resolveBarX(obj.t1, obj.x1);
+            if (!Number.isFinite(vx)) continue;
+            ctx.beginPath();
+            ctx.moveTo(vx, bounding.top);
+            ctx.lineTo(vx, bottomEdge);
             ctx.stroke();
             if (obj.text) {
               ctx.font = "10px monospace";
               ctx.fillStyle = obj.color || "#e5e7eb";
-              ctx.textAlign = "right";
-              ctx.textBaseline = "bottom";
-              const clampedHy = Math.max(bounding.top + 58, Math.min(bottomEdge - 60, hy - 3));
-              ctx.fillText(obj.text, rightEdge - 8, clampedHy);
+              ctx.textAlign = "left";
+              ctx.textBaseline = "top";
+              ctx.fillText(obj.text, vx + 4, Math.max(bounding.top + 58, bounding.top + 4));
             }
+          } else if (obj.type === "hline") {
+            const hy = yAxis.convertToPixel(obj.y1);
+            if (!Number.isFinite(hy)) continue;
+            if (hy >= bounding.top - 12 && hy <= bottomEdge + 12) {
+              const rawStartX = obj.extend === "right" ? resolveBarX(obj.t1, obj.x1) : bounding.left;
+              const startX = Number.isFinite(rawStartX) ? Math.max(bounding.left, rawStartX) : bounding.left;
+              ctx.beginPath();
+              ctx.moveTo(startX, hy);
+              ctx.lineTo(rightEdge, hy);
+              ctx.stroke();
+              if (obj.text) {
+                ctx.font = "10px monospace";
+                ctx.fillStyle = obj.color || "#e5e7eb";
+                ctx.textAlign = "right";
+                ctx.textBaseline = "bottom";
+                const clampedHy = Math.max(bounding.top + 58, Math.min(bottomEdge - 60, hy - 3));
+                ctx.fillText(obj.text, rightEdge - 8, clampedHy);
+              }
+            }
+          } else if (obj.type === "circle") {
+            const cx = resolveBarX(obj.t1, obj.x1);
+            const cy = yAxis.convertToPixel(obj.y1);
+            const edgeX = resolveBarX(obj.t2, obj.x2);
+            const edgeY = yAxis.convertToPixel(obj.y2);
+            if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(edgeX) || !Number.isFinite(edgeY)) continue;
+            const radius = Math.max(3, Math.hypot(edgeX - cx, edgeY - cy));
+            if (!Number.isFinite(radius)) continue;
+            ctx.beginPath();
+            ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+            if (obj.fill) {
+              ctx.fillStyle = obj.fill;
+              ctx.fill();
+            }
+            ctx.stroke();
+          } else if (obj.type === "label" && obj.text) {
+            const lx = resolveBarX(obj.t1, obj.x1);
+            const ly = yAxis.convertToPixel(obj.y1);
+            if (!Number.isFinite(lx) || !Number.isFinite(ly)) continue;
+            const fPx = fontPxForLabelSize(obj.size);
+            ctx.font = `600 ${fPx}px sans-serif`;
+            const tw = ctx.measureText(obj.text).width;
+            const padX = 6;
+            const padY = 3;
+            const boxW = tw + padX * 2;
+            const boxH = fPx + padY * 2;
+            const offsetY = obj.where === "above" ? -boxH / 2 - 8 : obj.where === "below" ? boxH / 2 + 8 : 0;
+            const cy = Math.max(
+              bounding.top + 58 + boxH / 2,
+              Math.min(bottomEdge - 60 - boxH / 2, ly + offsetY)
+            );
+            const transparentBg = !obj.color || obj.color === "#00000000";
+            if (!transparentBg) {
+              drawRoundedRectPath(ctx, lx - boxW / 2, cy - boxH / 2, boxW, boxH, 4);
+              ctx.fillStyle = obj.color;
+              ctx.fill();
+            }
+            ctx.fillStyle =
+              obj.textColor ||
+              (transparentBg ? (ext?.theme === "light" ? "#17161a" : "#e5e7eb") : "#ffffff");
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(obj.text, lx, cy);
           }
-        } else if (obj.type === "circle") {
-          const cx = resolveBarX(obj.t1, obj.x1);
-          const cy = yAxis.convertToPixel(obj.y1);
-          const edgeX = resolveBarX(obj.t2, obj.x2);
-          const edgeY = yAxis.convertToPixel(obj.y2);
-          const radius = Math.max(3, Math.hypot(edgeX - cx, edgeY - cy));
-          ctx.beginPath();
-          ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-          if (obj.fill) {
-            ctx.fillStyle = obj.fill;
-            ctx.fill();
-          }
-          ctx.stroke();
-        } else if (obj.type === "label" && obj.text) {
-          const lx = resolveBarX(obj.t1, obj.x1);
-          const ly = yAxis.convertToPixel(obj.y1);
-          const fPx = fontPxForLabelSize(obj.size);
-          ctx.font = `600 ${fPx}px sans-serif`;
-          const tw = ctx.measureText(obj.text).width;
-          const padX = 6;
-          const padY = 3;
-          const boxW = tw + padX * 2;
-          const boxH = fPx + padY * 2;
-          const offsetY = obj.where === "above" ? -boxH / 2 - 8 : obj.where === "below" ? boxH / 2 + 8 : 0;
-          const cy = Math.max(
-            bounding.top + 58 + boxH / 2,
-            Math.min(bottomEdge - 60 - boxH / 2, ly + offsetY)
-          );
-          const transparentBg = !obj.color || obj.color === "#00000000";
-          if (!transparentBg) {
-            drawRoundedRectPath(ctx, lx - boxW / 2, cy - boxH / 2, boxW, boxH, 4);
-            ctx.fillStyle = obj.color;
-            ctx.fill();
-          }
-          ctx.fillStyle =
-            obj.textColor ||
-            (transparentBg ? (ext?.theme === "light" ? "#17161a" : "#e5e7eb") : "#ffffff");
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(obj.text, lx, cy);
+        } catch {
+          // isolate individual malformed drawing primitives without breaking remaining drawings
+        } finally {
+          ctx.restore();
         }
-        ctx.restore();
       }
 
       ctx.restore();

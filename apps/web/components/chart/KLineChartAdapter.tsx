@@ -141,6 +141,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     unsubscribeBar: () => void;
   } | null>(null);
   const renderedEvalSigRef = React.useRef<Map<string, string>>(new Map());
+  const inflightEvalSigRef = React.useRef<Map<string, string>>(new Map());
+  const scriptRunGenRef = React.useRef<Map<string, number>>(new Map());
   const notifiedScriptErrsRef = React.useRef<Map<string, string>>(new Map());
   const barsLoadSeqRef = React.useRef<number>(0);
   const replayVisibleCountRef = React.useRef<number>(50);
@@ -210,6 +212,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     reorderCustomScripts,
     updateCustomScriptInputs,
     updateCustomScriptResult,
+    setCustomScriptRuntimeError,
     updateCustomScriptSource,
     setSelectedCustomScriptId,
     openCustomScriptEditor,
@@ -528,6 +531,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   stayInDrawingModeRef.current = stayInDrawingMode;
   const customScriptsRef = React.useRef(customScripts);
   customScriptsRef.current = customScripts;
+  const symbolRef = React.useRef(symbol);
+  symbolRef.current = symbol;
+  const intervalRef = React.useRef(interval);
+  intervalRef.current = interval;
   const lastWsScriptEvalRef = React.useRef<number>(0);
   const delayed = isDelayedSymbol(symbol);
 
@@ -1247,6 +1254,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       loadKlinesRef.current = null;
       allKlinesRef.current = [];
       evalSigMap.clear();
+      inflightEvalSigRef.current.clear();
+      notifiedScriptErrsRef.current.clear();
+      for (const [sid, gen] of scriptRunGenRef.current.entries()) {
+        scriptRunGenRef.current.set(sid, gen + 1);
+      }
       if (!isPrimary) setPaneScriptResults({});
       chartRef.current = null;
       indMap.clear();
@@ -1954,23 +1966,43 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     const replaySig = replayMode ? `r:${visibleRaw.length}:${replayCutoffTs ?? 0}` : "live";
     const timestampsStd = candleSliceStd.map((c) => c.time);
     const timestampsDeep = candleSliceDeep.map((c) => c.time);
-    let cancelled = false;
+    const reqSymbol = symbol;
+    const reqInterval = interval;
+    const reqBarsSeq = barsLoadSeqRef.current;
 
     const evalTheme: "dark" | "light" = theme === "light" ? "light" : "dark";
+    const evalLocale: "ar" | "en" = localeRef.current === "ar" ? "ar" : "en";
     for (const scr of customScripts) {
       const candleSlice = scr.deepBacktest ? candleSliceDeep : candleSliceStd;
       const timestamps = scr.deepBacktest ? timestampsDeep : timestampsStd;
       if (scr.isPrivateRuntime && scr.scriptId) {
         const lastBarTime = candleSlice[candleSlice.length - 1]?.time ?? 0;
-        const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${lastBarTime}:${replaySig}:${scr.deepBacktest ? "deep" : "std"}:private:${scr.scriptId}:${JSON.stringify(scr.otherNeeds ?? [])}:${JSON.stringify(scr.inputs ?? {})}`;
-        if (renderedEvalSigRef.current.get(scr.id) === evalSig) continue;
-        renderedEvalSigRef.current.set(scr.id, evalSig);
+        const evalSig = `${reqSymbol}:${reqInterval}:${evalTheme}:${reqBarsSeq}:${lastBarTime}:${replaySig}:${scr.deepBacktest ? "deep" : "std"}:private:${scr.scriptId}:${JSON.stringify(scr.otherNeeds ?? [])}:${JSON.stringify(scr.inputs ?? {})}`;
+        if (
+          renderedEvalSigRef.current.get(scr.id) === evalSig ||
+          inflightEvalSigRef.current.get(scr.id) === evalSig
+        ) {
+          continue;
+        }
+        const runGen = (scriptRunGenRef.current.get(scr.id) ?? 0) + 1;
+        scriptRunGenRef.current.set(scr.id, runGen);
+        inflightEvalSigRef.current.set(scr.id, evalSig);
+        const isStaleRun = () =>
+          symbolRef.current !== reqSymbol ||
+          intervalRef.current !== reqInterval ||
+          barsLoadSeqRef.current !== reqBarsSeq ||
+          scriptRunGenRef.current.get(scr.id) !== runGen;
+
         void (async () => {
           try {
             const sb = getSupabaseClient();
             const token = (await sb?.auth.getSession())?.data.session?.access_token;
+            if (isStaleRun()) return;
             if (!token) {
               const msg = tx("سجّل الدخول لتشغيل السكربتات الخاصة.", "Sign in to execute private scripts.");
+              if (isPrimary) {
+                setCustomScriptRuntimeError(scr.id, msg, { symbol: reqSymbol, timeframe: reqInterval });
+              }
               if (notifiedScriptErrsRef.current.get(scr.id) !== msg) {
                 notifiedScriptErrsRef.current.set(scr.id, msg);
                 addToast({ title: scr.title, description: msg, type: "warning", duration: 4000 });
@@ -1978,10 +2010,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               return;
             }
             const otherMap = scr.source
-              ? await loadOtherCandlesForScript(scr.source, interval, candleSlice.length, undefined, scr.inputs)
+              ? await loadOtherCandlesForScript(scr.source, reqInterval, candleSlice.length, undefined, scr.inputs)
               : scr.otherNeeds && scr.otherNeeds.length > 0
-                ? await loadOtherCandlesByRefs(scr.otherNeeds, interval, candleSlice.length, undefined, scr.inputs)
+                ? await loadOtherCandlesByRefs(scr.otherNeeds, reqInterval, candleSlice.length, undefined, scr.inputs)
                 : {};
+            if (isStaleRun()) return;
             const serializedOther: Record<string, Array<{ timestamp: number; open: number; high: number; low: number; close: number; volume: number }>> = {};
             for (const [kSym, bars] of Object.entries(otherMap)) {
               serializedOther[kSym] = bars.map((b) => ({
@@ -1998,8 +2031,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
               body: JSON.stringify({
                 script_id: scr.scriptId,
-                symbol,
-                timeframe: interval,
+                symbol: reqSymbol,
+                timeframe: reqInterval,
                 inputs: scr.inputs ?? {},
                 other_candles: serializedOther,
                 candles: candleSlice.map((c) => ({
@@ -2012,10 +2045,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 })),
               }),
             });
-            if (cancelled) return;
+            if (isStaleRun()) return;
             if (!resp.ok) {
               const errJson = await resp.json().catch(() => ({}));
               const errMsg = errJson.detail || `Server error (${resp.status})`;
+              if (isPrimary) {
+                setCustomScriptRuntimeError(scr.id, errMsg, { symbol: reqSymbol, timeframe: reqInterval });
+              }
               if (notifiedScriptErrsRef.current.get(scr.id) !== errMsg) {
                 notifiedScriptErrsRef.current.set(scr.id, errMsg);
                 addToast({ title: scr.title, description: errMsg, type: "error", duration: 4000 });
@@ -2023,6 +2059,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               return;
             }
             const result = await resp.json();
+            if (isStaleRun()) return;
+            renderedEvalSigRef.current.set(scr.id, evalSig);
             notifiedScriptErrsRef.current.delete(scr.id);
             if (isPrimary) {
               if (
@@ -2032,42 +2070,65 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               ) {
                 updateCustomScriptSource(scr.id, { otherNeeds: result.otherNeeds });
               }
-              updateCustomScriptResult(scr.id, result, timestamps);
+              updateCustomScriptResult(scr.id, result, timestamps, {
+                symbol: reqSymbol,
+                timeframe: reqInterval,
+                error: null,
+                logs: result.logs ?? [],
+              });
             } else {
               setPaneScriptResults((prev) => ({ ...prev, [scr.id]: { result, timestamps } }));
             }
           } catch (err: any) {
-            if (!isPrimary) return;
+            if (isStaleRun() || !isPrimary) return;
             const errMsg = err?.message || tx("فشل تشغيل السكربت الخاص.", "Private script request failed.");
+            setCustomScriptRuntimeError(scr.id, errMsg, { symbol: reqSymbol, timeframe: reqInterval });
             if (notifiedScriptErrsRef.current.get(scr.id) !== errMsg) {
               notifiedScriptErrsRef.current.set(scr.id, errMsg);
               addToast({ title: scr.title, description: errMsg, type: "error", duration: 4000 });
+            }
+          } finally {
+            if (inflightEvalSigRef.current.get(scr.id) === evalSig) {
+              inflightEvalSigRef.current.delete(scr.id);
             }
           }
         })();
         continue;
       }
       if (!scr.source || !scr.language) continue;
-      const evalSig = `${symbol}:${interval}:${evalTheme}:${barsLoadSeqRef.current}:${scriptEvalTick}:${replaySig}:${scr.barMagnifier ? "bm" : "nobm"}:${scr.deepBacktest ? "deep" : "std"}:${scr.language}:${fnv1aHash(scr.source)}:${JSON.stringify(scr.inputs ?? {})}`;
-      if (renderedEvalSigRef.current.get(scr.id) === evalSig) continue;
-      renderedEvalSigRef.current.set(scr.id, evalSig);
+      const evalSig = `${reqSymbol}:${reqInterval}:${evalTheme}:${reqBarsSeq}:${scriptEvalTick}:${replaySig}:${scr.barMagnifier ? "bm" : "nobm"}:${scr.deepBacktest ? "deep" : "std"}:${scr.language}:${fnv1aHash(scr.source)}:${JSON.stringify(scr.inputs ?? {})}`;
+      if (
+        renderedEvalSigRef.current.get(scr.id) === evalSig ||
+        inflightEvalSigRef.current.get(scr.id) === evalSig
+      ) {
+        continue;
+      }
+      const runGen = (scriptRunGenRef.current.get(scr.id) ?? 0) + 1;
+      scriptRunGenRef.current.set(scr.id, runGen);
+      inflightEvalSigRef.current.set(scr.id, evalSig);
+      const isStaleRun = () =>
+        symbolRef.current !== reqSymbol ||
+        intervalRef.current !== reqInterval ||
+        barsLoadSeqRef.current !== reqBarsSeq ||
+        scriptRunGenRef.current.get(scr.id) !== runGen;
 
       void (async () => {
         try {
           const otherCandles = await loadOtherCandlesForScript(
             scr.source!,
-            interval,
+            reqInterval,
             candleSlice.length,
             undefined,
             scr.inputs
           );
+          if (isStaleRun()) return;
           let subCandles: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }> | undefined;
           if (scr.barMagnifier && scr.language === "mersadscript") {
             const ltfMap: Record<string, string> = { "15m": "1m", "30m": "1m", "1h": "5m", "4h": "15m", "1d": "1h" };
-            const ltf = ltfMap[interval];
+            const ltf = ltfMap[reqInterval];
             if (ltf) {
               try {
-                const { klines: subRaw } = await fetchUnifiedKlines(symbol, ltf, 1000);
+                const { klines: subRaw } = await fetchUnifiedKlines(reqSymbol, ltf, 1000);
                 const clippedSub = replayMode && replayCutoffTs ? subRaw.filter((k) => k.openTime <= replayCutoffTs) : subRaw;
                 subCandles = clippedSub.map((k) => ({
                   time: k.openTime,
@@ -2082,23 +2143,38 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               }
             }
           }
+          if (isStaleRun()) return;
           const res = await scriptEngine.run(scr.language!, scr.source!, {
             candles: candleSlice,
             inputs: scr.inputs ?? {},
-            symbol,
+            symbol: reqSymbol,
             otherCandles,
             subCandles,
             theme: evalTheme,
+            locale: evalLocale,
           });
-          if (cancelled) return;
+          if (isStaleRun()) return;
           if (res.ok && res.result) {
+            renderedEvalSigRef.current.set(scr.id, evalSig);
             notifiedScriptErrsRef.current.delete(scr.id);
             if (isPrimary) {
-              updateCustomScriptResult(scr.id, res.result, timestamps);
+              updateCustomScriptResult(scr.id, res.result, timestamps, {
+                symbol: reqSymbol,
+                timeframe: reqInterval,
+                evalTimeMs: res.evalTimeMs,
+                error: null,
+                logs: res.result.logs ?? [],
+              });
             } else {
               setPaneScriptResults((prev) => ({ ...prev, [scr.id]: { result: res.result!, timestamps } }));
             }
           } else if (res.error && isPrimary) {
+            renderedEvalSigRef.current.set(scr.id, evalSig);
+            setCustomScriptRuntimeError(scr.id, res.error, {
+              symbol: reqSymbol,
+              timeframe: reqInterval,
+              evalTimeMs: res.evalTimeMs,
+            });
             const prevErr = notifiedScriptErrsRef.current.get(scr.id);
             if (prevErr !== res.error) {
               notifiedScriptErrsRef.current.set(scr.id, res.error);
@@ -2111,8 +2187,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             }
           }
         } catch (err: any) {
-          if (cancelled || !isPrimary) return;
+          if (isStaleRun() || !isPrimary) return;
           const msg = err?.message || tx("تعذر تشغيل السكربت", "Script evaluation failed");
+          setCustomScriptRuntimeError(scr.id, msg, { symbol: reqSymbol, timeframe: reqInterval });
           const prevErr = notifiedScriptErrsRef.current.get(scr.id);
           if (prevErr !== msg) {
             notifiedScriptErrsRef.current.set(scr.id, msg);
@@ -2123,14 +2200,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               duration: 4000,
             });
           }
+        } finally {
+          if (inflightEvalSigRef.current.get(scr.id) === evalSig) {
+            inflightEvalSigRef.current.delete(scr.id);
+          }
         }
       })();
     }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [isPrimary, symbol, interval, theme, chartReadyTick, scriptEvalTick, replayMode, replayVisibleCount, replayCutoffTs, customScripts, updateCustomScriptResult, updateCustomScriptSource, addToast, tx]);
+  }, [isPrimary, symbol, interval, theme, chartReadyTick, scriptEvalTick, replayMode, replayVisibleCount, replayCutoffTs, customScripts, updateCustomScriptResult, setCustomScriptRuntimeError, updateCustomScriptSource, addToast, tx]);
 
   const paperForwardRef = React.useRef({
     liveLastPrice,
@@ -2150,7 +2227,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
 
     const visibleScripts = customScripts.filter((s) => {
       if (!s.visible) return false;
-      return isPrimary || Boolean(paneScriptResults[s.id]);
+      if (!isPrimary) return Boolean(paneScriptResults[s.id]);
+      if (s.lastEvalSymbol && s.lastEvalSymbol !== symbol) return false;
+      if (s.lastEvalTimeframe && s.lastEvalTimeframe !== interval) return false;
+      return true;
     });
     const wanted = new Set(visibleScripts.map((s) => s.id));
 
@@ -2346,7 +2426,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
     }
-  }, [customScripts, paneScriptResults, isPrimary, symbol, theme, glassCandles, chartType, chartReadyTick, strategyMarkersVisible, updateCustomScriptInputs, addToast, tx]);
+  }, [customScripts, paneScriptResults, isPrimary, symbol, interval, theme, glassCandles, chartType, chartReadyTick, strategyMarkersVisible, updateCustomScriptInputs, addToast, tx]);
 
   // Sync Compare Symbols onto the chart
   React.useEffect(() => {
@@ -4710,8 +4790,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             bottom_center: "bottom-10 left-1/2 -translate-x-1/2 items-center",
             bottom_right: "bottom-10 end-16 items-end",
           };
-          const getRes = (scr: (typeof customScripts)[number]) =>
-            isPrimary ? scr.result : (paneScriptResults[scr.id]?.result ?? null);
+          const getRes = (scr: (typeof customScripts)[number]) => {
+            if (!isPrimary) return paneScriptResults[scr.id]?.result ?? null;
+            if (scr.lastEvalSymbol && scr.lastEvalSymbol !== symbol) return null;
+            if (scr.lastEvalTimeframe && scr.lastEvalTimeframe !== interval) return null;
+            return scr.result;
+          };
           const groupedPanels = new Map<string, Array<{ title: string; panel: ScriptPanelOutput }>>();
           for (const scr of customScripts) {
             const scrRes = getRes(scr);

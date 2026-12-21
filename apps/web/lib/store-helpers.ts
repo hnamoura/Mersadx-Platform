@@ -31,6 +31,8 @@ export function hydrateCustomScript(scr: any): CustomChartScript {
     inputDefs: Array.isArray(scr?.inputDefs) ? scr.inputDefs : [],
     timestamps: [],
     result: { series: [], markers: [], alerts: [] },
+    lastError: null,
+    lastLogs: [],
   };
 }
 

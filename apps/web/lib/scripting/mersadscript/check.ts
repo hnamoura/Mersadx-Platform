@@ -499,12 +499,19 @@ export function check(def: IndicatorDef): MersadScriptDiagnostic[] {
   let inBlockFn = false;
 
   const checkBlock = (list: Statement[], top: boolean, locals: Set<string>): void => {
+    const blockLocals = new Set(locals);
+    const declaredHere = new Set<string>();
     for (const s of list) {
-      checkStmt(s, top, locals);
+      checkStmt(s, top, blockLocals, declaredHere);
     }
   };
 
-  const checkStmt = (s: Statement, top: boolean, locals: Set<string>): void => {
+  const checkStmt = (
+    s: Statement,
+    top: boolean,
+    locals: Set<string>,
+    declaredHere: Set<string>
+  ): void => {
     const pos: SourcePos = { line: s.line ?? 1, col: s.col ?? 1 };
     const topOnly = (what: string) => {
       if (!top) pushErr("top_only", pos, { what });
@@ -563,22 +570,22 @@ export function check(def: IndicatorDef): MersadScriptDiagnostic[] {
         const names = s.names ?? [s.name];
         checkExpr(s.value, locals, false, names.length > 1 ? names.length : 0, pos);
         for (const n of names) {
-          if (inBlockFn) {
-            if (reservedVar(n) || Object.prototype.hasOwnProperty.call(LEXER_KEYWORDS, n)) {
-              pushErr("reserved", pos, { name: n });
-            } else if (locals.has(n) || globals.has(n) || userFns.has(n)) {
+          if (reservedVar(n) || Object.prototype.hasOwnProperty.call(LEXER_KEYWORDS, n)) {
+            pushErr("reserved", pos, { name: n });
+          } else if (top) {
+            if (globals.has(n) || userFns.has(n)) {
               pushErr("redefined", pos, { name: n });
             }
-            locals.add(n);
-            continue;
-          }
-          if (locals.size > 0 && locals.has(n)) {
-            pushErr("redefined", pos, { name: n });
-          } else if (!globals.has(n)) {
-            define(n, pos, globals);
+            globals.add(n);
             letNames.add(n);
           } else {
-            pushErr("redefined", pos, { name: n });
+            // Block-scoped local: only collide within the same block or with globals/functions.
+            // Sibling `if` / `else` / `repeat` / `for` / `while` blocks never collide.
+            if (declaredHere.has(n) || globals.has(n) || userFns.has(n)) {
+              pushErr("redefined", pos, { name: n });
+            }
+            declaredHere.add(n);
+            locals.add(n);
           }
         }
         return;
@@ -660,25 +667,27 @@ export function check(def: IndicatorDef): MersadScriptDiagnostic[] {
         checkExpr(s.endExpr, locals, false, 0, pos);
         if (s.stepExpr) checkExpr(s.stepExpr, locals, false, 0, pos);
         const inner = new Set(locals);
+        const innerDeclared = new Set<string>();
         if (!s.countOnly) {
-          if (
-            globals.has(s.varName) ||
-            reservedVar(s.varName) ||
-            Object.prototype.hasOwnProperty.call(LEXER_KEYWORDS, s.varName)
-          ) {
+          if (reservedVar(s.varName) || Object.prototype.hasOwnProperty.call(LEXER_KEYWORDS, s.varName)) {
+            pushErr("reserved", pos, { name: s.varName });
+          } else if (globals.has(s.varName) || userFns.has(s.varName)) {
             pushErr("redefined", pos, { name: s.varName });
           }
           inner.add(s.varName);
+          innerDeclared.add(s.varName);
         }
         loops++;
-        checkBlock(s.body, false, inner);
+        for (const innerStmt of s.body) {
+          checkStmt(innerStmt, false, inner, innerDeclared);
+        }
         loops--;
         return;
       }
       case "while": {
         checkExpr(s.condition, locals, false, 0, pos);
         loops++;
-        checkBlock(s.body, false, inBlockFn ? locals : new Set(locals));
+        checkBlock(s.body, false, locals);
         loops--;
         return;
       }

@@ -297,6 +297,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const toggleCustomScriptAction = useCustomScriptsStore((s) => s.toggleCustomScript);
   const updateCustomScriptInputsAction = useCustomScriptsStore((s) => s.updateCustomScriptInputs);
   const updateCustomScriptResultAction = useCustomScriptsStore((s) => s.updateCustomScriptResult);
+  const setCustomScriptRuntimeErrorAction = useCustomScriptsStore((s) => s.setCustomScriptRuntimeError);
   const updateCustomScriptSourceAction = useCustomScriptsStore((s) => s.updateCustomScriptSource);
   const reorderCustomScriptsAction = useCustomScriptsStore((s) => s.reorderCustomScripts);
   const toggleCustomScriptOverlayAction = useCustomScriptsStore((s) => s.toggleCustomScriptOverlay);
@@ -1350,7 +1351,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   React.useEffect(() => {
     if (typeof window === "undefined" || !localHydrated || suppressAccountPersistRef.current) return;
     try {
-      const serializable = customScripts.map(({ result: _r, timestamps: _t, ...rest }) => rest);
+      const serializable = customScripts.map(
+        ({
+          result: _r,
+          timestamps: _t,
+          lastError: _e,
+          lastLogs: _l,
+          lastEvalSymbol: _s,
+          lastEvalTimeframe: _tf,
+          lastEvalTimeMs: _ms,
+          ...rest
+        }) => rest
+      );
       localStorage.setItem("mersadx:customScripts", JSON.stringify(serializable));
     } catch {
       // ignore
@@ -1685,7 +1697,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               // ignore storage quota errors
             }
           }
-          if (Array.isArray(prefs.custom_scripts_json)) {
+          if (
+            Array.isArray(prefs.custom_scripts_json) &&
+            !cloudHydratedRef.current &&
+            useCustomScriptsStore.getState().customScripts.length === 0
+          ) {
             setCustomScripts(prefs.custom_scripts_json.map(hydrateCustomScript));
           }
         }
@@ -1894,11 +1910,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       }
     })();
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (!active) return;
       if (session?.user) {
+        // Never overwrite active/unsaved workspace or scripts on token refreshes or same-user re-emissions
+        if (
+          event === "TOKEN_REFRESHED" ||
+          (cloudHydratedRef.current && lastHydratedUserIdRef.current === session.user.id)
+        ) {
+          return;
+        }
         void hydrateUserCloud(session.user);
-      } else {
+      } else if (event === "SIGNED_OUT") {
         resetAccountScopedState(true);
       }
     });
@@ -2080,7 +2103,18 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         drawing_templates_json: drawingTemplates,
         indicator_templates_json: indicatorTemplates,
         replay_progress_json: replayProgressMap,
-        custom_scripts_json: customScripts.map(({ result: _r, timestamps: _t, ...rest }) => rest),
+        custom_scripts_json: customScripts.map(
+          ({
+            result: _r,
+            timestamps: _t,
+            lastError: _e,
+            lastLogs: _l,
+            lastEvalSymbol: _s,
+            lastEvalTimeframe: _tf,
+            lastEvalTimeMs: _ms,
+            ...rest
+          }) => rest
+        ),
       });
       const pendingIds = readPendingDrawingIds(profile.id);
       for (const id of pendingDrawingSyncIdsRef.current) pendingIds.add(id);
@@ -2604,6 +2638,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       toggleCustomScript: toggleCustomScriptAction,
       updateCustomScriptInputs: updateCustomScriptInputsAction,
       updateCustomScriptResult: updateCustomScriptResultAction,
+      setCustomScriptRuntimeError: setCustomScriptRuntimeErrorAction,
       updateCustomScriptSource: updateCustomScriptSourceAction,
       reorderCustomScripts: reorderCustomScriptsAction,
       toggleCustomScriptOverlay: toggleCustomScriptOverlayAction,
@@ -4663,6 +4698,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       toggleScriptAutoPaperAction,
       updateCustomScriptInputsAction,
       updateCustomScriptResultAction,
+      setCustomScriptRuntimeErrorAction,
       updateCustomScriptSourceAction,
       updateIndicatorParamsAction,
       addDrawingAction,

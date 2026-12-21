@@ -119,6 +119,10 @@ const ERROR_TEMPLATES: Record<string, (p: ErrorParams) => { en: string; ar: stri
     en: `too many ${p.what ?? ""} (max ${p.max ?? ""})`,
     ar: `عدد كبير جدًا من ${p.what ?? ""} (الحد ${p.max ?? ""})`,
   }),
+  loop_limit: (p) => ({
+    en: `loop exceeded the per-bar turn limit (${p.max ?? 5000} turns)`,
+    ar: `تجاوزت الحلقة حد الدورات المسموح لكل شمعة (${p.max ?? 5000} دورة)`,
+  }),
   not_in_loop: (p) => ({
     en: `"${p.what ?? ""}" can only be used inside a for, repeat or while loop`,
     ar: `"${p.what ?? ""}" يُستخدم داخل حلقة for أو repeat أو while فقط`,

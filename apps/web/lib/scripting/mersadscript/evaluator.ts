@@ -13,6 +13,7 @@ import {
   isRetrogradeAt,
   resolveAstroBody,
 } from "./astro";
+import { makeError, MersadScriptFail } from "./errors";
 
 export interface Candle {
   time: number;
@@ -169,6 +170,7 @@ export interface EvaluateOptions {
   otherCandles?: Record<string, Candle[]>;
   subCandles?: Candle[];
   theme?: "dark" | "light";
+  locale?: "ar" | "en";
 }
 
 const DEFAULT_COLORS = ["#3b82f6", "#ffffff", "#22c55e", "#ef4444", "#f59e0b", "#a855f7"];
@@ -320,6 +322,12 @@ const FUNC_AR: Record<string, string> = {
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const truthy = (v: unknown): boolean => v === true || (isNum(v) && v !== 0) || (typeof v === "string" && v !== "");
 
+function safeInt(raw: unknown, fallback: number, min = 1, max = 5000): number {
+  const num = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(num)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(num)));
+}
+
 function toTextVal(v: unknown, digits?: number): string {
   if (v === null || v === undefined) return "—";
   if (typeof v === "boolean") return v ? "yes" : "no";
@@ -327,6 +335,11 @@ function toTextVal(v: unknown, digits?: number): string {
   if (Array.isArray(v)) return `[${v.map((x) => toTextVal(x, digits)).join(", ")}]`;
   if (!isNum(v)) return "—";
   if (digits !== undefined) return v.toFixed(Math.max(0, Math.min(10, Math.floor(digits))));
+  const abs = Math.abs(v);
+  if (abs > 0 && abs < 0.001) {
+    if (abs >= 1e-8) return v.toFixed(10).replace(/\.?0+$/, "");
+    return v.toPrecision(6);
+  }
   return String(Math.round(v * 1e6) / 1e6);
 }
 
@@ -382,13 +395,14 @@ function wmaArr(vals: number[]): number {
   return sum / ((n * (n + 1)) / 2);
 }
 
-const MAX_LOOP_ITER = 1000;
+const MAX_LOOP_ITER = 5000;
 const MAX_CALL_DEPTH = 24;
 const MAX_OBJECTS = 500;
 const MAX_PANELS = 8;
 const MAX_CELL_ROWS = 30;
 const MAX_CELL_COLS = 12;
 const MAX_MARKS = 500;
+const MAX_SCRIPT_LOGS = 64;
 
 export function evaluate(
   def: IndicatorDef,
@@ -404,6 +418,7 @@ export function evaluate(
   const closes = candles.map((c) => c.close);
   const volumes = candles.map((c) => c.volume);
   const theme = options?.theme;
+  const errLocale: "ar" | "en" = options?.locale === "ar" ? "ar" : "en";
   const symbol = (options?.symbol ?? "BTCUSDT").toUpperCase();
 
   // Initialize inputs & point auxiliary inputs (<name>_price, <name>_bar)
@@ -516,6 +531,19 @@ export function evaluate(
     line: [], box: [], label: [], vline: [], hline: [], circle: [],
   };
   let nextObjId = 1;
+  const scriptLogs: string[] = [];
+  const objectLimitWarned = new Set<string>();
+  let invalidDrawWarnCount = 0;
+  let barLoopTurns = 0;
+  const pushLog = (msg: string) => {
+    if (scriptLogs.length < MAX_SCRIPT_LOGS) scriptLogs.push(msg);
+  };
+  const warnInvalidDraw = (fnName: string, reason: string) => {
+    if (invalidDrawWarnCount < 10) {
+      invalidDrawWarnCount++;
+      pushLog(`[WARN] ${fnName}: ${reason}`);
+    }
+  };
 
   // Multi-panel corner grid HUD states
   type PanelInternal = {
@@ -722,6 +750,15 @@ export function evaluate(
 
   const addDrawingObj = (obj: Omit<ScriptDrawingObject, "id" | "t1" | "t2">): number => {
     if (def.kind === "tool" && curBar < n - 1) return 0;
+    if (
+      !Number.isFinite(obj.x1) ||
+      !Number.isFinite(obj.y1) ||
+      !Number.isFinite(obj.x2) ||
+      !Number.isFinite(obj.y2)
+    ) {
+      warnInvalidDraw(`new_${obj.type}`, "skipped drawing with non-finite coordinates");
+      return 0;
+    }
     const id = nextObjId++;
     const full: ScriptDrawingObject = {
       ...obj,
@@ -735,11 +772,16 @@ export function evaluate(
     if (q.length > MAX_OBJECTS) {
       const oldest = q.shift()!;
       objectsMap.delete(oldest);
+      if (!objectLimitWarned.has(obj.type)) {
+        objectLimitWarned.add(obj.type);
+        pushLog(`[WARN] Object limit (${MAX_OBJECTS}) reached for "${obj.type}"; oldest objects evicted.`);
+      }
     }
     return id;
   };
 
   const eraseDrawingObj = (id: any) => {
+    if (id === null || id === undefined) return;
     if (Array.isArray(id)) {
       for (const item of id) eraseDrawingObj(item);
       id.length = 0;
@@ -756,11 +798,17 @@ export function evaluate(
 
   const writePanelCell = (pIdRaw: number, args: any[], startIdx: number) => {
     const pIdx = Math.trunc(pIdRaw);
-    const panel = panelStates[pIdx];
-    if (!panel) return;
+    const panel = Number.isFinite(pIdx) ? panelStates[pIdx] : undefined;
+    if (!panel) {
+      warnInvalidDraw("cell", `invalid panel id "${String(pIdRaw)}"`);
+      return;
+    }
     const row = Math.trunc(Number(args[startIdx] ?? 0));
     const col = Math.trunc(Number(args[startIdx + 1] ?? 0));
-    if (row < 0 || col < 0 || row >= MAX_CELL_ROWS || col >= MAX_CELL_COLS) return;
+    if (!Number.isFinite(row) || !Number.isFinite(col) || row < 0 || col < 0 || row >= MAX_CELL_ROWS || col >= MAX_CELL_COLS) {
+      warnInvalidDraw("cell", `cell coordinates (${args[startIdx]}, ${args[startIdx + 1]}) out of bounds`);
+      return;
+    }
     const key = `${row}:${col}`;
     if (!panel.cells.has(key) && panel.cells.size >= MAX_CELL_ROWS * MAX_CELL_COLS) return;
     const alignVal = args[startIdx + 5];
@@ -815,14 +863,15 @@ export function evaluate(
     };
 
     const windowNums = (argIdx: number, lenRaw: any): number[] | null => {
-      const len = Math.max(1, Math.min(5000, Math.round(Number(lenRaw ?? 1))));
+      if (!isNum(lenRaw)) return null;
+      const len = safeInt(lenRaw, 1, 1, 5000);
       const out: number[] = [];
       for (let k = 0; k < len; k++) {
         const v = argHistoryAt(argIdx, k);
         if (!isNum(v)) return null;
         out.push(v);
       }
-      return out;
+      return out.length === len ? out : null;
     };
 
     const userFn = userFns.get(fn) ?? userFns.get(expr.callee);
@@ -845,7 +894,7 @@ export function evaluate(
     const st = slot.st;
 
     const evalWarmupMa = (lenRaw: any, v: any, alphaForLen: (len: number) => number): number | null => {
-      const len = Math.max(1, Math.round(Number(lenRaw ?? 14)));
+      const len = safeInt(lenRaw, 14, 1, 5000);
       if (!isNum(v)) return st.val ?? null;
       if (st.bar !== curBar) {
         st.prevCount = st.count ?? 0;
@@ -886,7 +935,7 @@ export function evaluate(
       }
       case "hull":
       case "hma": {
-        const len = Math.max(2, Math.round(Number(args[1] ?? 9)));
+        const len = safeInt(args[1], 9, 2, 5000);
         const half = Math.max(1, Math.floor(len / 2));
         const sq = Math.max(1, Math.round(Math.sqrt(len)));
         const winFull = windowNums(0, len);
@@ -954,11 +1003,11 @@ export function evaluate(
         return win ? win.indexOf(Math.min(...win)) : null;
       }
       case "prev": {
-        const k = args.length > 1 ? Math.max(0, Math.round(Number(args[1] ?? 1))) : 1;
+        const k = args.length > 1 ? safeInt(args[1], 1, 0, 5000) : 1;
         return argHistoryAt(0, k);
       }
       case "change": {
-        const k = args.length > 1 ? Math.max(1, Math.round(Number(args[1] ?? 1))) : 1;
+        const k = args.length > 1 ? safeInt(args[1], 1, 1, 5000) : 1;
         const cur = argHistoryAt(0, 0);
         const prv = argHistoryAt(0, k);
         return isNum(cur) && isNum(prv) ? cur - prv : null;
@@ -966,7 +1015,7 @@ export function evaluate(
       case "roc":
       case "pct": {
         const defLen = fn === "pct" ? 1 : 9;
-        const k = args.length > 1 ? Math.max(1, Math.round(Number(args[1] ?? defLen))) : defLen;
+        const k = args.length > 1 ? safeInt(args[1], defLen, 1, 5000) : defLen;
         const cur = argHistoryAt(0, 0);
         const prv = argHistoryAt(0, k);
         return isNum(cur) && isNum(prv) && prv !== 0 ? ((cur - prv) / prv) * 100 : null;
@@ -986,14 +1035,14 @@ export function evaluate(
         return isNum(x0) && isNum(y0) && isNum(x1) && isNum(y1) && x1 >= y1 && x0 < y0;
       }
       case "rising": {
-        const len = Math.max(1, Math.round(Number(args[1] ?? 1)));
+        const len = safeInt(args[1], 1, 1, 5000);
         const v = windowNums(0, len + 1);
         if (!v) return false;
         for (let k = 0; k < len; k++) if (!(v[k] > v[k + 1])) return false;
         return true;
       }
       case "falling": {
-        const len = Math.max(1, Math.round(Number(args[1] ?? 1)));
+        const len = safeInt(args[1], 1, 1, 5000);
         const v = windowNums(0, len + 1);
         if (!v) return false;
         for (let k = 0; k < len; k++) if (!(v[k] < v[k + 1])) return false;
@@ -1018,7 +1067,7 @@ export function evaluate(
       case "na":
         return args[0] === null || args[0] === undefined || (typeof args[0] === "number" && !Number.isFinite(args[0]));
       case "rsi": {
-        const len = Math.max(1, Math.round(Number(args[1] ?? 14)));
+        const len = safeInt(args[1], 14, 1, 5000);
         const v0 = argHistoryAt(0, 0);
         const v1 = argHistoryAt(0, 1);
         if (curBar === 0 || !isNum(v0) || !isNum(v1)) return null;
@@ -1044,7 +1093,7 @@ export function evaluate(
       }
       case "atr": {
         const lenRaw = args.length >= 2 ? args[args.length - 1] : args[0];
-        const len = Math.max(1, Math.min(1000, Math.round(Number(lenRaw ?? 14))));
+        const len = safeInt(lenRaw, 14, 1, 1000);
         if (curBar < len) return null;
         let sum = 0;
         for (let k = 0; k < len; k++) {
@@ -1056,9 +1105,9 @@ export function evaluate(
         return sum / len;
       }
       case "macd": {
-        const f = Math.max(1, Math.round(Number(args[1] ?? 12)));
-        const sl = Math.max(1, Math.round(Number(args[2] ?? 26)));
-        const sg = Math.max(1, Math.round(Number(args[3] ?? 9)));
+        const f = safeInt(args[1], 12, 1, 5000);
+        const sl = safeInt(args[2], 26, 1, 5000);
+        const sg = safeInt(args[3], 9, 1, 5000);
         const v = args[0];
         if (!isNum(v)) return [null, null, null];
         if (st.bar !== curBar) {
@@ -1075,8 +1124,8 @@ export function evaluate(
         return [line, st.sig, line - st.sig];
       }
       case "bands": {
-        const len = Math.max(1, Math.round(Number(args[1] ?? 20)));
-        const mult = Number(args[2] ?? 2);
+        const len = safeInt(args[1], 20, 1, 5000);
+        const mult = isNum(args[2]) ? args[2] : 2;
         const win = windowNums(0, len);
         if (!win) return [null, null, null];
         const m = win.reduce((s, x) => s + x, 0) / win.length;
@@ -1085,9 +1134,9 @@ export function evaluate(
       }
       case "stoch": {
         const stochArgs = args.length >= 6 ? args.slice(-3) : args;
-        const len = Math.max(1, Math.min(1000, Math.round(Number(stochArgs[0] ?? 14))));
-        const ks = Math.max(1, Math.round(Number(stochArgs[1] ?? 3)));
-        const ds = Math.max(1, Math.round(Number(stochArgs[2] ?? 3)));
+        const len = safeInt(stochArgs[0], 14, 1, 1000);
+        const ks = safeInt(stochArgs[1], 3, 1, 500);
+        const ds = safeInt(stochArgs[2], 3, 1, 500);
         if (curBar < len - 1) return [null, null];
         let hh = -Infinity, ll = Infinity;
         for (let j = curBar - len + 1; j <= curBar; j++) {
@@ -1109,7 +1158,7 @@ export function evaluate(
         return [kv, kArr.length === ds ? kArr.reduce((s, x) => s + x, 0) / ds : null];
       }
       case "adx": {
-        const len = Math.max(1, Math.round(Number(args[0] ?? 14)));
+        const len = safeInt(args[0], 14, 1, 1000);
         if (curBar === 0) return [null, null, null];
         if (st.bar !== curBar) {
           st.pTr = st.tr ?? null;
@@ -1135,7 +1184,7 @@ export function evaluate(
         return curBar < len ? [null, pDi, mDi] : [st.dx, pDi, mDi];
       }
       case "cci": {
-        const len = Math.max(1, Math.round(Number(args[0] ?? 20)));
+        const len = safeInt(args[0], 20, 1, 5000);
         if (curBar < len - 1) return null;
         const tps: number[] = [];
         for (let j = curBar - len + 1; j <= curBar; j++) {
@@ -1146,7 +1195,7 @@ export function evaluate(
         return md === 0 ? 0 : (tps[len - 1] - m) / (0.015 * md);
       }
       case "mfi": {
-        const len = Math.max(1, Math.round(Number(args[0] ?? 14)));
+        const len = safeInt(args[0], 14, 1, 5000);
         if (curBar < len) return null;
         let pos = 0, neg = 0;
         for (let j = curBar - len + 1; j <= curBar; j++) {
@@ -1169,7 +1218,7 @@ export function evaluate(
         return st.val;
       }
       case "willr": {
-        const len = Math.max(1, Math.round(Number(args[0] ?? 14)));
+        const len = safeInt(args[0], 14, 1, 5000);
         if (curBar < len - 1) return null;
         let hh = -Infinity, ll = Infinity;
         for (let j = curBar - len + 1; j <= curBar; j++) {
@@ -1179,7 +1228,7 @@ export function evaluate(
         return hh === ll ? -50 : ((hh - closes[curBar]) / (hh - ll)) * -100;
       }
       case "momentum": {
-        const k = Math.max(1, Math.round(Number(args[1] ?? 10)));
+        const k = safeInt(args[1], 10, 1, 5000);
         const cur = argHistoryAt(0, 0);
         const prv = argHistoryAt(0, k);
         return isNum(cur) && isNum(prv) ? cur - prv : null;
@@ -1289,7 +1338,7 @@ export function evaluate(
         const field = (["open", "high", "low", "close", "volume"].includes(fieldRaw)
           ? fieldRaw
           : "close") as "open" | "high" | "low" | "close" | "volume";
-        const mins = Math.max(1, Math.round(Number(args[1] ?? 60)));
+        const mins = safeInt(args[1], 60, 1, 43_200);
         const back = isNum(args[2]) ? Math.max(0, Math.trunc(args[2])) : 0;
         const msUnit = mins * 60_000;
         const shift = msUnit % (7 * 864e5) === 0 ? 4 * 864e5 : 0;
@@ -1379,26 +1428,35 @@ export function evaluate(
       case "list_sum":
         return Array.isArray(args[0]) ? args[0].filter(isNum).reduce((s, x) => s + x, 0) : 0;
       // Chart Drawing Objects
-      case "new_line":
+      case "new_line": {
+        if (!isNum(args[0]) || !isNum(args[1]) || !isNum(args[2]) || !isNum(args[3])) {
+          warnInvalidDraw("new_line", "expected finite numeric (x1, y1, x2, y2)");
+          return 0;
+        }
         return addDrawingObj({
           type: "line",
-          x1: Math.round(Number(args[0] ?? curBar)),
-          y1: Number(args[1] ?? 0),
-          x2: Math.round(Number(args[2] ?? curBar)),
-          y2: Number(args[3] ?? 0),
+          x1: Math.round(args[0]),
+          y1: args[1],
+          x2: Math.round(args[2]),
+          y2: args[3],
           color: resolveColor(args[4], 0, theme),
           width: isNum(args[5]) ? Math.max(1, Math.min(4, Math.round(args[5]))) : 1,
           style: args[6] === "dashed" || args[6] === "dotted" ? args[6] : "solid",
           extend: args[7] === "right" || args[7] === "left" || args[7] === "both" ? args[7] : "none",
         });
+      }
       case "new_box": {
+        if (!isNum(args[0]) || !isNum(args[1]) || !isNum(args[2]) || !isNum(args[3])) {
+          warnInvalidDraw("new_box", "expected finite numeric (x1, y1, x2, y2)");
+          return 0;
+        }
         const col = resolveColor(args[4], 0, theme);
         return addDrawingObj({
           type: "box",
-          x1: Math.round(Number(args[0] ?? curBar)),
-          y1: Number(args[1] ?? 0),
-          x2: Math.round(Number(args[2] ?? curBar)),
-          y2: Number(args[3] ?? 0),
+          x1: Math.round(args[0]),
+          y1: args[1],
+          x2: Math.round(args[2]),
+          y2: args[3],
           color: col,
           fill: typeof args[5] === "string" ? resolveColor(args[5], 0, theme) : hexFade(col, 0.2),
           width: 1,
@@ -1407,13 +1465,17 @@ export function evaluate(
           text: args[6] !== undefined && args[6] !== null ? toTextVal(args[6]) : undefined,
         });
       }
-      case "new_label":
+      case "new_label": {
+        if (!isNum(args[0]) || !isNum(args[1])) {
+          warnInvalidDraw("new_label", "expected finite numeric (x, y)");
+          return 0;
+        }
         return addDrawingObj({
           type: "label",
-          x1: Math.round(Number(args[0] ?? curBar)),
-          y1: Number(args[1] ?? 0),
-          x2: Math.round(Number(args[0] ?? curBar)),
-          y2: Number(args[1] ?? 0),
+          x1: Math.round(args[0]),
+          y1: args[1],
+          x2: Math.round(args[0]),
+          y2: args[1],
           text: toTextVal(args[2]),
           color: args[3] === null ? "#00000000" : resolveColor(args[3], 0, theme),
           where: typeof args[4] === "string" ? args[4] : "center",
@@ -1423,12 +1485,17 @@ export function evaluate(
           style: "solid",
           extend: "none",
         });
-      case "vline":
+      }
+      case "vline": {
+        if (!isNum(args[0])) {
+          warnInvalidDraw("vline", "expected finite numeric bar index");
+          return 0;
+        }
         return addDrawingObj({
           type: "vline",
-          x1: Math.round(Number(args[0] ?? curBar)),
+          x1: Math.round(args[0]),
           y1: 0,
-          x2: Math.round(Number(args[0] ?? curBar)),
+          x2: Math.round(args[0]),
           y2: 0,
           text: args[1] !== undefined && args[1] !== null ? toTextVal(args[1]) : undefined,
           color: resolveColor(args[2], 0, theme),
@@ -1436,8 +1503,13 @@ export function evaluate(
           width: isNum(args[4]) ? Math.max(1, Math.min(4, Math.round(args[4]))) : 1,
           extend: "both",
         });
+      }
       case "hline": {
-        const y = Number(args[0] ?? 0);
+        if (!isNum(args[0])) {
+          warnInvalidDraw("hline", "expected finite numeric price");
+          return 0;
+        }
+        const y = args[0];
         const fromBar = isNum(args[5]) ? Math.round(args[5]) : null;
         return addDrawingObj({
           type: "hline",
@@ -1453,13 +1525,17 @@ export function evaluate(
         });
       }
       case "new_circle": {
+        if (!isNum(args[0]) || !isNum(args[1]) || !isNum(args[2]) || !isNum(args[3])) {
+          warnInvalidDraw("new_circle", "expected finite numeric (x1, y1, x2, y2)");
+          return 0;
+        }
         const col = resolveColor(args[4], 0, theme);
         return addDrawingObj({
           type: "circle",
-          x1: Math.round(Number(args[0] ?? curBar)),
-          y1: Number(args[1] ?? 0),
-          x2: Math.round(Number(args[2] ?? curBar)),
-          y2: Number(args[3] ?? 0),
+          x1: Math.round(args[0]),
+          y1: args[1],
+          x2: Math.round(args[2]),
+          y2: args[3],
           color: col,
           fill: typeof args[5] === "string" ? resolveColor(args[5], 0, theme) : undefined,
           width: 1,
@@ -1549,8 +1625,12 @@ export function evaluate(
       case "cell": writePanelCell(0, args, 0); return null;
       case "cell_in": writePanelCell(Number(args[0] ?? 0), args, 1); return null;
       case "cell_style": {
-        const p = panelStates[Math.trunc(Number(args[0] ?? 0))];
-        if (!p) return null;
+        const pId = Math.trunc(Number(args[0] ?? 0));
+        const p = Number.isFinite(pId) ? panelStates[pId] : undefined;
+        if (!p) {
+          warnInvalidDraw("cell_style", `invalid panel id "${String(args[0])}"`);
+          return null;
+        }
         const key = `${Math.trunc(Number(args[1] ?? 0))}:${Math.trunc(Number(args[2] ?? 0))}`;
         const cell = p.cells.get(key) ?? { row: Math.trunc(Number(args[1] ?? 0)), col: Math.trunc(Number(args[2] ?? 0)), text: "" };
         if (args[3] === "left" || args[3] === "center" || args[3] === "right") cell.align = args[3];
@@ -1560,8 +1640,12 @@ export function evaluate(
         return null;
       }
       case "merge_cells": {
-        const p = panelStates[Math.trunc(Number(args[0] ?? 0))];
-        if (!p) return null;
+        const pId = Math.trunc(Number(args[0] ?? 0));
+        const p = Number.isFinite(pId) ? panelStates[pId] : undefined;
+        if (!p) {
+          warnInvalidDraw("merge_cells", `invalid panel id "${String(args[0])}"`);
+          return null;
+        }
         const r1 = Math.trunc(Number(args[1] ?? 0)), c1 = Math.trunc(Number(args[2] ?? 0));
         const r2 = Math.trunc(Number(args[3] ?? 0)), c2 = Math.trunc(Number(args[4] ?? 0));
         const rows = Math.abs(r2 - r1) + 1, cols = Math.abs(c2 - c1) + 1;
@@ -1569,8 +1653,12 @@ export function evaluate(
         return null;
       }
       case "panel_frame": {
-        const p = panelStates[Math.trunc(Number(args[0] ?? 0))];
-        if (!p) return null;
+        const pId = Math.trunc(Number(args[0] ?? 0));
+        const p = Number.isFinite(pId) ? panelStates[pId] : undefined;
+        if (!p) {
+          warnInvalidDraw("panel_frame", `invalid panel id "${String(args[0])}"`);
+          return null;
+        }
         if (args[1] || isNum(args[2])) {
           p.frame = {
             color: typeof args[1] === "string" ? resolveColor(args[1], 0, theme) : undefined,
@@ -1586,8 +1674,14 @@ export function evaluate(
         return null;
       }
       case "panel_clear": {
-        const p = panelStates[Math.trunc(Number(args[0] ?? 0))];
-        if (p) { p.cells.clear(); p.merges.clear(); }
+        const pId = Math.trunc(Number(args[0] ?? 0));
+        const p = Number.isFinite(pId) ? panelStates[pId] : undefined;
+        if (p) {
+          p.cells.clear();
+          p.merges.clear();
+        } else {
+          warnInvalidDraw("panel_clear", `invalid panel id "${String(args[0])}"`);
+        }
         return null;
       }
     }
@@ -1697,7 +1791,11 @@ export function evaluate(
     locals: Map<string, any> | null,
     path: string
   ): { type: "break" | "continue" | "return"; value?: any } | null => {
-    for (let sIdx = 0; sIdx < stmts.length; sIdx++) {
+    const isRoot = path === "root";
+    const blockCreatedEnv: string[] = [];
+    const blockCreatedLocals: string[] = [];
+    try {
+      for (let sIdx = 0; sIdx < stmts.length; sIdx++) {
       const stmt = stmts[sIdx];
       const sp = `${path}/${sIdx}`;
       if (stmt.kind === "fn") continue;
@@ -1724,10 +1822,16 @@ export function evaluate(
         if (stmt.name === "__expr_tmp") continue;
         const put = (nm: string, v: any) => {
           if (locals && (locals.has(nm) || !stmt.isReassign)) {
+            if (!isRoot && !stmt.isReassign && !locals.has(nm)) {
+              blockCreatedLocals.push(nm);
+            }
             locals.set(nm, v);
             const kKey = locals.get(`__keep_${nm}`);
             if (typeof kKey === "string") callState.set(kKey, v);
           } else {
+            if (!isRoot && !stmt.isReassign && !keeps.has(nm) && !env.has(nm)) {
+              blockCreatedEnv.push(nm);
+            }
             env.set(nm, v);
           }
         };
@@ -1860,11 +1964,18 @@ export function evaluate(
         continue;
       }
       if (stmt.kind === "for") {
+        const loopPos = { line: stmt.line ?? 1, col: stmt.col ?? 1 };
         if (stmt.countOnly) {
           const cntRaw = evalExpr(stmt.endExpr, locals, `${sp}/c`);
           if (!isNum(cntRaw)) continue;
-          const cnt = Math.min(MAX_LOOP_ITER, Math.floor(cntRaw));
+          const cnt = Math.floor(cntRaw);
+          if (cnt > MAX_LOOP_ITER) {
+            throw new MersadScriptFail(makeError("loop_limit", loopPos, { max: MAX_LOOP_ITER }), errLocale);
+          }
           for (let k = 0; k < cnt; k++) {
+            if (++barLoopTurns > MAX_LOOP_ITER) {
+              throw new MersadScriptFail(makeError("loop_limit", loopPos, { max: MAX_LOOP_ITER }), errLocale);
+            }
             const sig = execBlock(stmt.body, locals, `${sp}#${k}`);
             if (sig?.type === "return") return sig;
             if (sig?.type === "break") break;
@@ -1882,28 +1993,45 @@ export function evaluate(
           if (!isNum(stepRaw) || Math.round(stepRaw) === 0) continue;
           step = Math.round(stepRaw);
         }
+        const targetMap = locals ?? env;
+        const hadPrev = targetMap.has(stmt.varName);
+        const prevVal = hadPrev ? targetMap.get(stmt.varName) : undefined;
         let guard = 0;
-        for (let k = sIdx; step > 0 ? k <= eIdx : k >= eIdx; k += step) {
-          if (++guard > MAX_LOOP_ITER) break;
-          if (locals) locals.set(stmt.varName, k);
-          else env.set(stmt.varName, k);
-          const sig = execBlock(stmt.body, locals, `${sp}#${guard}`);
-          if (sig?.type === "return") return sig;
-          if (sig?.type === "break") break;
+        try {
+          for (let k = sIdx; step > 0 ? k <= eIdx : k >= eIdx; k += step) {
+            if (++guard > MAX_LOOP_ITER || ++barLoopTurns > MAX_LOOP_ITER) {
+              throw new MersadScriptFail(makeError("loop_limit", loopPos, { max: MAX_LOOP_ITER }), errLocale);
+            }
+            targetMap.set(stmt.varName, k);
+            const sig = execBlock(stmt.body, locals, `${sp}#${guard}`);
+            if (sig?.type === "return") return sig;
+            if (sig?.type === "break") break;
+          }
+        } finally {
+          if (hadPrev) targetMap.set(stmt.varName, prevVal);
+          else targetMap.delete(stmt.varName);
         }
         continue;
       }
       if (stmt.kind === "while") {
+        const loopPos = { line: stmt.line ?? 1, col: stmt.col ?? 1 };
         let guard = 0;
-        while (guard++ < MAX_LOOP_ITER && truthy(evalExpr(stmt.condition, locals, `${sp}/w`))) {
+        while (truthy(evalExpr(stmt.condition, locals, `${sp}/w`))) {
+          if (++guard > MAX_LOOP_ITER || ++barLoopTurns > MAX_LOOP_ITER) {
+            throw new MersadScriptFail(makeError("loop_limit", loopPos, { max: MAX_LOOP_ITER }), errLocale);
+          }
           const sig = execBlock(stmt.body, locals, `${sp}#${guard}`);
           if (sig?.type === "return") return sig;
           if (sig?.type === "break") break;
         }
         continue;
       }
+      }
+      return null;
+    } finally {
+      for (const nm of blockCreatedLocals) locals?.delete(nm);
+      for (const nm of blockCreatedEnv) env.delete(nm);
     }
-    return null;
   };
 
   const toMs = (t: number) => (t > 1e11 ? t : t * 1000);
@@ -1969,6 +2097,7 @@ export function evaluate(
     }
 
     for (const nm of lets) env.delete(nm);
+    barLoopTurns = 0;
     execBlock(def.statements, null, "root");
     for (const [nm, hArr] of hist) {
       hArr[curBar] = env.get(nm) ?? null;
@@ -2114,15 +2243,20 @@ export function evaluate(
   const drawingsOut = Array.from(objectsMap.values());
   const lastBarEnv: Record<string, string | number | boolean | null> = {};
   if (n > 0) {
+    lastBarEnv.bar = n - 1;
     lastBarEnv.close = Number(closes[n - 1].toPrecision(6));
     lastBarEnv.open = Number(opens[n - 1].toPrecision(6));
     lastBarEnv.high = Number(highs[n - 1].toPrecision(6));
     lastBarEnv.low = Number(lows[n - 1].toPrecision(6));
+    lastBarEnv.volume = Number(volumes[n - 1].toPrecision(6));
     let count = 0;
     for (const [k, v] of env.entries()) {
-      if (count >= 24) break;
+      if (count >= 64) break;
       if (typeof v === "number" || typeof v === "boolean" || typeof v === "string" || v === null) {
         lastBarEnv[k] = typeof v === "number" && Number.isFinite(v) ? Number(v.toPrecision(6)) : v;
+        count++;
+      } else if (Array.isArray(v)) {
+        lastBarEnv[k] = `list(${v.length})`;
         count++;
       }
     }
@@ -2139,6 +2273,7 @@ export function evaluate(
     ...(paintBars.length > 0 ? { paintBars } : {}),
     ...(tables.length > 0 ? { tables } : {}),
     ...(Object.keys(def.info).length > 0 ? { info: def.info } : {}),
+    ...(scriptLogs.length > 0 ? { logs: scriptLogs } : {}),
     ...(Object.keys(lastBarEnv).length > 0 ? { lastBarEnv } : {}),
     strategy,
   };

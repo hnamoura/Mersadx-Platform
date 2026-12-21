@@ -1506,7 +1506,13 @@ export const IndicatorsModal: React.FC = () => {
                           updateCustomScriptResult(
                             selectedCustomScript.id,
                             result,
-                            candles.map((c) => c.time)
+                            candles.map((c) => c.time),
+                            {
+                              symbol,
+                              timeframe,
+                              error: null,
+                              logs: result.logs ?? [],
+                            }
                           );
                           add({ title: tx("تم التحديث", "Script Updated"), type: "success", duration: 2000 });
                         } else if (selectedCustomScript.source && selectedCustomScript.language) {
@@ -1532,7 +1538,14 @@ export const IndicatorsModal: React.FC = () => {
                             updateCustomScriptResult(
                               selectedCustomScript.id,
                               res.result,
-                              candles.map((c) => c.time)
+                              candles.map((c) => c.time),
+                              {
+                                symbol,
+                                timeframe,
+                                evalTimeMs: res.evalTimeMs,
+                                error: null,
+                                logs: res.result.logs ?? [],
+                              }
                             );
                             add({ title: tx("تم التحديث", "Script Updated"), type: "success", duration: 2000 });
                           } else if (res.error) {

@@ -34,6 +34,19 @@ export interface CustomChartScript {
   inputs?: Record<string, number | string | boolean>;
   inputDefs?: ScriptInputDef[];
   timestamps?: number[];
+  lastError?: string | null;
+  lastLogs?: string[];
+  lastEvalSymbol?: string;
+  lastEvalTimeframe?: string;
+  lastEvalTimeMs?: number;
+}
+
+export interface ScriptRuntimeMeta {
+  symbol?: string;
+  timeframe?: string;
+  evalTimeMs?: number;
+  error?: string | null;
+  logs?: string[];
 }
 
 export interface CustomScriptsStoreState {
@@ -60,7 +73,17 @@ export interface CustomScriptsStoreState {
     id: string,
     inputs: Record<string, number | string | boolean>
   ) => void;
-  updateCustomScriptResult: (id: string, result: EvalResult, timestamps?: number[]) => void;
+  updateCustomScriptResult: (
+    id: string,
+    result: EvalResult,
+    timestamps?: number[],
+    meta?: ScriptRuntimeMeta
+  ) => void;
+  setCustomScriptRuntimeError: (
+    id: string,
+    error: string | null,
+    meta?: Omit<ScriptRuntimeMeta, "error">
+  ) => void;
   updateCustomScriptSource: (
     id: string,
     patch: Partial<Omit<CustomChartScript, "id">>
@@ -180,10 +203,36 @@ export const useCustomScriptsStore = create<CustomScriptsStoreState>((set, get) 
         s.id === id ? { ...s, inputs: { ...(s.inputs ?? {}), ...inputs } } : s
       ),
     })),
-  updateCustomScriptResult: (id, result, timestamps) =>
+  updateCustomScriptResult: (id, result, timestamps, meta) =>
     set((state) => ({
       customScripts: state.customScripts.map((s) =>
-        s.id === id ? { ...s, result, ...(timestamps ? { timestamps } : {}) } : s
+        s.id === id
+          ? {
+              ...s,
+              result,
+              ...(timestamps ? { timestamps } : {}),
+              lastError: meta?.error ?? null,
+              lastLogs: meta?.logs ?? result.logs ?? [],
+              ...(meta?.symbol ? { lastEvalSymbol: meta.symbol } : {}),
+              ...(meta?.timeframe ? { lastEvalTimeframe: meta.timeframe } : {}),
+              ...(meta?.evalTimeMs !== undefined ? { lastEvalTimeMs: meta.evalTimeMs } : {}),
+            }
+          : s
+      ),
+    })),
+  setCustomScriptRuntimeError: (id, error, meta) =>
+    set((state) => ({
+      customScripts: state.customScripts.map((s) =>
+        s.id === id
+          ? {
+              ...s,
+              lastError: error,
+              ...(meta?.logs ? { lastLogs: meta.logs } : {}),
+              ...(meta?.symbol ? { lastEvalSymbol: meta.symbol } : {}),
+              ...(meta?.timeframe ? { lastEvalTimeframe: meta.timeframe } : {}),
+              ...(meta?.evalTimeMs !== undefined ? { lastEvalTimeMs: meta.evalTimeMs } : {}),
+            }
+          : s
       ),
     })),
   updateCustomScriptSource: (id, patch) =>

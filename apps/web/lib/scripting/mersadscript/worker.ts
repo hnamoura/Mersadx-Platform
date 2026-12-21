@@ -44,7 +44,13 @@ self.onmessage = (e: MessageEvent<ScriptRequest>) => {
       (self as unknown as any).postMessage(response);
       return;
     }
-    const result = evaluate(def, candles, inputs, { symbol, otherCandles, subCandles, theme });
+    const result = evaluate(def, candles, inputs, {
+      symbol,
+      otherCandles,
+      subCandles,
+      theme,
+      locale: locale === "ar" ? "ar" : "en",
+    });
     const response: ScriptResponse = {
       id,
       result,
