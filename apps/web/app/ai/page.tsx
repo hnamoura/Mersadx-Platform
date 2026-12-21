@@ -733,7 +733,7 @@ export default function AIPage() {
             </div>
 
             {/* Live Chart */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#07090F] overflow-hidden h-[480px] sm:h-[560px]">
+            <div className="rounded-2xl border border-white/[0.08] bg-[var(--canvas-obsidian)] overflow-hidden h-[480px] sm:h-[560px]">
               <KLineChartAdapter
                 isPrimary
                 paneId="ai-workstation-chart"

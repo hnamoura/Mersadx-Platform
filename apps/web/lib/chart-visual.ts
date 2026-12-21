@@ -70,17 +70,17 @@ export function resolveCanvasPalette(options: {
       : isMidnight
         ? "#1e293b"
         : isDark
-          ? "#232938"
+          ? "rgba(255, 255, 255, 0.08)"
           : "#cbd5e1";
   const gridLineColor = isPaper
     ? `rgba(120, 113, 108, ${0.24 * gridOpacity})`
     : isOled
-      ? `rgba(255, 255, 255, ${0.08 * gridOpacity})`
+      ? `rgba(255, 255, 255, ${0.06 * gridOpacity})`
       : isMidnight
-        ? `rgba(148, 163, 184, ${0.14 * gridOpacity})`
+        ? `rgba(148, 163, 184, ${0.08 * gridOpacity})`
         : isDark
-          ? `rgba(148, 163, 184, ${0.11 * gridOpacity})`
-          : `rgba(15, 23, 42, ${0.08 * gridOpacity})`;
+          ? `rgba(255, 255, 255, ${0.032 * gridOpacity})`
+          : `rgba(15, 23, 42, ${0.06 * gridOpacity})`;
 
   const bgSurface = isPaper
     ? "#fbf7ee"
@@ -104,10 +104,10 @@ export function resolveCanvasPalette(options: {
   const crosshairLineColor = isPaper
     ? "#57534e"
     : isOled
-      ? "#a1a1aa"
+      ? "rgba(161, 161, 170, 0.35)"
       : isDark
-        ? "#94a3b8"
-        : "#475569";
+        ? "rgba(148, 163, 184, 0.28)"
+        : "rgba(71, 85, 105, 0.38)";
   const crosshairTextBg = isPaper
     ? "#f3ecdd"
     : isOled
@@ -115,14 +115,14 @@ export function resolveCanvasPalette(options: {
       : isMidnight
         ? "#111a30"
         : isDark
-          ? "#1a1f2c"
+          ? "#111624"
           : "#f8fafc";
   const crosshairTextBorder = isPaper
     ? "#cbbda6"
     : isOled
       ? "#3f3f46"
       : isDark
-        ? "#334155"
+        ? "rgba(255, 255, 255, 0.14)"
         : "#94a3b8";
 
   const accentColor = isDark ? "#7c3aed" : "#6d28d9";

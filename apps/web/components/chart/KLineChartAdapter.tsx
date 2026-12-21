@@ -3685,23 +3685,23 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <div
             data-testid="ohlc-status-line"
-            className="liquid-pill rounded-full px-2.5 py-0.5 flex items-center gap-2 min-w-0 max-w-full overflow-x-auto no-scrollbar text-xs"
+            className="liquid-pill rounded-full px-2.5 py-0.5 flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full overflow-x-auto no-scrollbar text-[11px] sm:text-xs"
           >
             <span className="font-mono font-semibold shrink-0">{cleanDisplaySymbol}</span>
             <span className="font-mono tabular-nums text-muted shrink-0">{interval}</span>
             <span
               className={`inline-flex items-center gap-1 px-1.5 py-0 rounded-full text-[11px] font-medium shrink-0 ${marketStatusMeta.tone === "green"
-                  ? "bg-up/15 text-up"
+                  ? "glass-badge-live"
                   : marketStatusMeta.tone === "amber"
-                    ? "bg-amber-500/15 text-amber-500"
-                    : "bg-surface-3 text-muted"
+                    ? "glass-badge-warn"
+                    : "glass-badge-neutral"
                 }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full ${marketStatusMeta.tone === "green"
-                    ? "bg-up"
+                    ? "glass-live-dot"
                     : marketStatusMeta.tone === "amber"
-                      ? "bg-amber-500"
+                      ? "bg-amber-400"
                       : "bg-muted"
                   }`}
               />
@@ -3710,7 +3710,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             {legendVisible && activeOhlcBar && (
               <div
                 dir="ltr"
-                className="flex items-center gap-2 font-mono tabular-nums text-[11px] shrink-0"
+                className="flex items-center gap-1.5 sm:gap-2 font-mono tabular-nums text-[11px] shrink-0 whitespace-nowrap"
               >
                 <span>
                   <span className="text-muted">O</span>{" "}
@@ -4729,7 +4729,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         {isPrimary && quickTradeVisible && liveLastPrice !== null && liveLastPrice > 0 && (
           <div
             data-testid="quick-trade-pill"
-            className="pointer-events-auto absolute top-2 z-20 hidden sm:flex items-center rounded-full liquid-pill overflow-hidden text-xs font-mono shadow-md"
+            className="pointer-events-auto absolute top-2 z-20 hidden sm:flex items-center gap-1 rounded-xl glass-floating p-1 text-xs font-mono tabular-nums"
             style={{
               right: priceAxisPosition === "right" ? canvasPalette.yAxisWidth + 8 : 8,
             }}
@@ -4757,11 +4757,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   duration: 2500,
                 });
               }}
-              className="px-2.5 py-1 bg-down text-white hover:opacity-90 transition-opacity flex flex-col items-center leading-tight"
+              className="px-2.5 py-1 rounded-lg glass-trade-sell flex flex-col items-center leading-tight"
               title={tx("بيع فوري بالماركت", "One-Click Market Sell")}
             >
-              <span className="text-xs font-sans opacity-90">{tx("بيع", "SELL")}</span>
-              <span className="font-bold">{formatAssetPrice(liveLastPrice, symbol)}</span>
+              <span className="text-[10px] font-sans opacity-90">{tx("بيع", "SELL")}</span>
+              <span className="font-bold tabular-nums">{formatAssetPrice(liveLastPrice, symbol)}</span>
             </button>
             <button
               type="button"
@@ -4785,16 +4785,16 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   duration: 2500,
                 });
               }}
-              className="px-2.5 py-1 bg-up text-white hover:opacity-90 transition-opacity flex flex-col items-center leading-tight"
+              className="px-2.5 py-1 rounded-lg glass-trade-buy flex flex-col items-center leading-tight"
               title={tx("شراء فوري بالماركت", "One-Click Market Buy")}
             >
-              <span className="text-xs font-sans opacity-90">{tx("شراء", "BUY")}</span>
-              <span className="font-bold">{formatAssetPrice(liveLastPrice, symbol)}</span>
+              <span className="text-[10px] font-sans opacity-90">{tx("شراء", "BUY")}</span>
+              <span className="font-bold tabular-nums">{formatAssetPrice(liveLastPrice, symbol)}</span>
             </button>
             <button
               type="button"
               onClick={() => setQuickTradeVisible(false)}
-              className="px-1.5 py-2 text-muted hover:text-text border-s border-border/50"
+              className="px-1.5 py-2 rounded-md text-muted hover:text-text hover:bg-white/5 transition-colors"
               title={tx("إخفاء أزرار الشراء/البيع السريعة", "Hide 1-Click Trade Bar")}
               aria-label={tx("إخفاء", "Hide 1-click trade")}
             >
@@ -5282,7 +5282,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               <button
                 type="button"
                 onClick={() => setLegendCollapsed((p) => !p)}
-                className="px-1.5 py-0.5 rounded bg-surface/85 border border-border/70 text-[10px] font-mono text-muted hover:text-text flex items-center gap-1"
+                className="px-2 py-0.5 rounded-md glass-floating text-[10px] font-mono text-muted hover:text-text flex items-center gap-1"
                 aria-label={legendCollapsed ? tx("توسيع دليل المؤشرات", "Expand legend rows") : tx("طي دليل المؤشرات", "Collapse legend rows")}
               >
                 <span>{tx("المؤشرات", "Indicators")} ({activeIndicators.length + customScripts.length})</span>
@@ -5307,9 +5307,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                         setLegendDragIdx(null);
                       }}
                       onDragEnd={() => setLegendDragIdx(null)}
-                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors ${inst.visible
-                          ? "border-border/70 bg-surface/85 text-text"
-                          : "border-border/40 bg-surface/50 text-muted opacity-60"
+                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-colors ${inst.visible
+                          ? "glass-chip text-text"
+                          : "glass-surface text-muted opacity-55"
                         }`}
                     >
                       {inst.color && (
@@ -5375,9 +5375,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   return (
                     <div
                       key={`leg-scr-${scr.id}`}
-                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] transition-colors ${scr.visible
-                          ? "border-accent/40 bg-surface/85 text-text"
-                          : "border-border/40 bg-surface/50 text-muted opacity-60"
+                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-colors ${scr.visible
+                          ? "glass-chip-active"
+                          : "glass-surface text-muted opacity-55"
                         }`}
                     >
                       <span className={`font-mono truncate max-w-[130px] ${scr.visible ? "text-accent" : "text-muted line-through"}`}>{scr.title}</span>

@@ -179,13 +179,13 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       aria-label="Drawing tools"
     >
       {/* Top Scrollable Tool Categories */}
-      <div className="flex flex-col items-center gap-1.5 w-full overflow-y-auto overflow-x-hidden no-scrollbar">
+      <div className="flex flex-col items-center gap-1 w-full overflow-y-auto overflow-x-hidden no-scrollbar">
         <button
           type="button"
-          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
             selectedTool === "crosshair"
-              ? "bg-accent text-white border-accent shadow-sm"
-              : "border-transparent bg-transparent text-muted hover:text-text hover:bg-surface-2"
+              ? "glass-chip-active"
+              : "border border-transparent bg-transparent text-muted hover:text-text hover:bg-white/[0.06]"
           }`}
           onClick={() => setSelectedTool(selectedTool === "crosshair" ? null : "crosshair")}
           title={tx("المؤشر المتقاطع", "Crosshair")}
@@ -194,13 +194,15 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           <Crosshair className="w-4 h-4" />
         </button>
 
+        <div className="w-6 h-px bg-border/80 my-0.5 shrink-0" aria-hidden="true" />
+
         <div className="flex flex-col items-center gap-1 w-full">
           <button
             type="button"
-            className={`w-8 h-7 rounded-md border flex items-center justify-center transition-colors ${
+            className={`w-8 h-7 rounded-md flex items-center justify-center transition-colors ${
               selectedTool === "eraser"
-                ? "bg-down/20 text-down border-down"
-                : "border-transparent bg-transparent text-muted hover:text-down hover:bg-surface-2"
+                ? "glass-badge-bear"
+                : "border border-transparent bg-transparent text-muted hover:text-down hover:bg-white/[0.06]"
             }`}
             onClick={() => setSelectedTool(selectedTool === "eraser" ? null : "eraser")}
             title={tx("ممحاة الرسومات (اضغط على الرسم لحذفه)", "Drawing Eraser (click drawing to delete)")}
@@ -210,10 +212,10 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           </button>
           <button
             type="button"
-            className={`w-8 h-7 rounded-md border flex items-center justify-center transition-colors ${
+            className={`w-8 h-7 rounded-md flex items-center justify-center transition-colors ${
               selectedTool === "spotlight"
-                ? "bg-amber-500/20 text-amber-400 border-amber-500"
-                : "border-transparent bg-transparent text-muted hover:text-amber-400 hover:bg-surface-2"
+                ? "glass-badge-warn"
+                : "border border-transparent bg-transparent text-muted hover:text-amber-400 hover:bg-white/[0.06]"
             }`}
             onClick={() => setSelectedTool(selectedTool === "spotlight" ? null : "spotlight")}
             title={tx("مؤشر التركيز للعرض التقديمي", "Presentation Spotlight")}
@@ -223,6 +225,8 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           </button>
         </div>
 
+        <div className="w-6 h-px bg-border/80 my-0.5 shrink-0" aria-hidden="true" />
+
         {(simpleChartMode
           ? DRAWING_CATEGORIES.filter((c) => c.id === "lines" || c.id === "shapes" || c.id === "forecast")
           : DRAWING_CATEGORIES
@@ -231,42 +235,50 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           const catActiveTool = activeToolPerCat[cat.id] ?? cat.tools[0].tool;
           const isCatSelected = cat.tools.some((t) => t.tool === selectedTool);
           const isMenuOpen = openCategoryId === cat.id;
+          const showDividerAfter = cat.id === "channels" || cat.id === "elliott-harmonics" || cat.id === "shapes";
 
           return (
-            <div key={cat.id} className="relative flex items-center justify-center w-full">
-              <button
-                type="button"
-                className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
-                  isCatSelected || isMenuOpen
-                    ? "bg-accent text-white border-accent shadow-sm"
-                    : "border-transparent bg-transparent text-muted hover:text-text hover:bg-surface-2"
-                }`}
-                onClick={(e) => {
-                  if (isMenuOpen) {
-                    setOpenCategoryId(null);
-                  } else {
-                    setFlyoutTop(computeFlyoutTop(e.currentTarget));
-                    setOpenCategoryId(cat.id);
-                    setSelectedTool(catActiveTool);
-                  }
-                }}
-                title={`${tx(cat.ar, cat.en)} (${cat.tools.length})`}
-                aria-label={tx(cat.ar, cat.en)}
-              >
-                <Icon className="w-4 h-4" />
-                <ChevronRight className="w-2.5 h-2.5 absolute bottom-0.5 end-0.5 opacity-70 rtl:rotate-180" />
-              </button>
-            </div>
+            <React.Fragment key={cat.id}>
+              <div className="relative flex items-center justify-center w-full">
+                <button
+                  type="button"
+                  className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
+                    isCatSelected || isMenuOpen
+                      ? "glass-chip-active"
+                      : "border border-transparent bg-transparent text-muted hover:text-text hover:bg-white/[0.06]"
+                  }`}
+                  onClick={(e) => {
+                    if (isMenuOpen) {
+                      setOpenCategoryId(null);
+                    } else {
+                      setFlyoutTop(computeFlyoutTop(e.currentTarget));
+                      setOpenCategoryId(cat.id);
+                      setSelectedTool(catActiveTool);
+                    }
+                  }}
+                  title={`${tx(cat.ar, cat.en)} (${cat.tools.length})`}
+                  aria-label={tx(cat.ar, cat.en)}
+                >
+                  <Icon className="w-4 h-4" />
+                  <ChevronRight className="w-2.5 h-2.5 absolute bottom-0.5 end-0.5 opacity-60 rtl:rotate-180" />
+                </button>
+              </div>
+              {showDividerAfter && (
+                <div className="w-6 h-px bg-border/80 my-0.5 shrink-0" aria-hidden="true" />
+              )}
+            </React.Fragment>
           );
         })}
 
-        <div className="relative flex items-center justify-center w-full pt-1 border-t border-border/50">
+        <div className="w-6 h-px bg-border/80 my-0.5 shrink-0" aria-hidden="true" />
+
+        <div className="relative flex items-center justify-center w-full">
           <button
             type="button"
-            className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+            className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
               activeScriptToolId || openCategoryId === "__script_tools__"
-                ? "bg-amber-500 text-white border-amber-500 shadow-sm"
-                : "border-amber-500/40 bg-amber-500/10 text-amber-400 hover:bg-amber-500/20"
+                ? "glass-badge-warn shadow-sm"
+                : "border border-amber-500/30 bg-amber-500/10 text-amber-400 hover:bg-amber-500/15"
             }`}
             onClick={(e) => {
               if (openCategoryId === "__script_tools__") {
@@ -280,19 +292,19 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
             aria-label={tx("أدوات مرصاد", "Mersad Tools")}
           >
             <Wand2 className="w-4 h-4" />
-            <ChevronRight className="w-2.5 h-2.5 absolute bottom-0.5 end-0.5 opacity-80 rtl:rotate-180" />
+            <ChevronRight className="w-2.5 h-2.5 absolute bottom-0.5 end-0.5 opacity-75 rtl:rotate-180" />
           </button>
         </div>
       </div>
 
       {/* Bottom Fixed Controls (Never Scroll Away) */}
-      <div className="mt-2 flex flex-col items-center gap-1 w-full pt-2 border-t border-border shrink-0 overflow-x-hidden">
+      <div className="mt-2 flex flex-col items-center gap-1 w-full pt-2 border-t border-border/80 shrink-0 overflow-x-hidden">
         <button
           type="button"
-          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
             favoritesBarOpen
-              ? "border-amber-400 bg-amber-400/15 text-amber-400"
-              : "border-border bg-surface-2 text-muted hover:text-text"
+              ? "glass-badge-warn"
+              : "text-muted hover:text-text hover:bg-white/[0.06]"
           }`}
           title={tx("شريط الأدوات المفضلة", "Favorites floating bar")}
           aria-label={tx("شريط الأدوات المفضلة", "Favorites floating bar")}
@@ -303,12 +315,12 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
 
         <button
           type="button"
-          className={`relative w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+          className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
             magnetMode === "strong"
-              ? "border-accent bg-accent text-white"
+              ? "glass-chip-active"
               : magnetMode === "weak"
-                ? "border-accent bg-accent/15 text-accent"
-                : "border-border bg-surface-2 text-muted hover:text-text"
+                ? "glass-badge-accent"
+                : "text-muted hover:text-text hover:bg-white/[0.06]"
           }`}
           title={
             magnetMode === "strong"
@@ -322,7 +334,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         >
           <Magnet className="w-4 h-4" />
           {magnetMode !== "off" && (
-            <span className="absolute -bottom-0.5 -end-0.5 text-xs leading-none font-mono font-bold px-0.5 rounded bg-bg text-accent">
+            <span className="absolute -bottom-0.5 -end-0.5 text-[10px] leading-none font-mono font-bold px-0.5 rounded bg-bg text-accent">
               {magnetMode === "strong" ? "S" : "W"}
             </span>
           )}
@@ -330,10 +342,10 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
 
         <button
           type="button"
-          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
             stayInDrawingMode
-              ? "border-accent bg-accent/15 text-accent"
-              : "border-border bg-surface-2 text-muted hover:text-text"
+              ? "glass-chip-active"
+              : "text-muted hover:text-text hover:bg-white/[0.06]"
           }`}
           title={tx("البقاء في وضع الرسم", "Stay in drawing mode")}
           aria-label={tx("البقاء في وضع الرسم", "Stay in drawing mode")}
@@ -344,10 +356,10 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
 
         <button
           type="button"
-          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
             showDrawingPriceOnYAxis
-              ? "border-accent bg-accent/15 text-accent"
-              : "border-border bg-surface-2 text-muted hover:text-text"
+              ? "glass-chip-active"
+              : "text-muted hover:text-text hover:bg-white/[0.06]"
           }`}
           title={tx("إظهار أسعار الرسومات على محور Y", "Show drawing prices on Y-axis")}
           aria-label={tx("إظهار أسعار الرسومات على محور Y", "Show drawing prices on Y-axis")}
@@ -358,10 +370,10 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
 
         <button
           type="button"
-          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
             allDrawingsLocked
-              ? "border-accent bg-accent/15 text-accent"
-              : "border-border bg-surface-2 text-muted hover:text-text"
+              ? "glass-chip-active"
+              : "text-muted hover:text-text hover:bg-white/[0.06]"
           }`}
           title={allDrawingsLocked ? tx("فك قفل كل الرسومات", "Unlock all drawings") : tx("قفل كل الرسومات", "Lock all drawings")}
           aria-label={tx("قفل كل الرسومات", "Lock all drawings")}
@@ -372,10 +384,10 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
 
         <button
           type="button"
-          className={`w-8 h-8 rounded-md border flex items-center justify-center transition-colors ${
+          className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
             !drawingsVisible
-              ? "border-accent/60 bg-accent/15 text-accent"
-              : "border-border bg-surface-2 text-muted hover:text-text"
+              ? "glass-chip-active"
+              : "text-muted hover:text-text hover:bg-white/[0.06]"
           }`}
           title={drawingsVisible ? tx("إخفاء الرسومات", "Hide drawings") : tx("إظهار الرسومات", "Show drawings")}
           aria-label={tx("تبديل ظهور الرسومات", "Toggle drawings visibility")}
@@ -385,7 +397,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         </button>
 
         <button
-          className="w-8 h-7 rounded-md text-muted hover:text-down hover:bg-surface-2 disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
+          className="w-8 h-7 rounded-md text-muted hover:text-down hover:bg-white/[0.06] disabled:opacity-35 disabled:cursor-not-allowed flex items-center justify-center transition-colors"
           title={tx("حذف كل الرسومات", "Clear all drawings")}
           aria-label={tx("حذف كل الرسومات", "Clear all drawings")}
           disabled={count === 0}
@@ -397,7 +409,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         <button
           type="button"
           onClick={() => setDrawingRailCollapsed(true)}
-          className="w-8 h-7 rounded-md text-muted hover:text-text hover:bg-surface-2 flex items-center justify-center transition-colors"
+          className="w-8 h-7 rounded-md text-muted hover:text-text hover:bg-white/[0.06] flex items-center justify-center transition-colors"
           title={tx("طي شريط الرسم", "Collapse drawing bar")}
           aria-label={tx("طي شريط الرسم", "Collapse drawing bar")}
         >

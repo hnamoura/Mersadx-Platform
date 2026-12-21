@@ -207,7 +207,7 @@ export default function TradeIdeasPage() {
   };
 
   return (
-    <div className="flex min-h-dvh flex-col overflow-x-clip bg-bg text-text">
+    <div className="flex min-h-dvh flex-col overflow-x-clip glass-app-bg text-text tabular-nums">
       <MarketingNav activePath="/ideas" />
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -230,7 +230,7 @@ export default function TradeIdeasPage() {
         </div>
 
         <div className="grid lg:grid-cols-3 gap-5">
-          <section className="lg:col-span-2 rounded-xl border border-border bg-surface/50 p-4 space-y-3">
+          <section className="lg:col-span-2 rounded-xl glass-surface p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold flex items-center gap-1.5">
                 <PlusCircle size={16} className="text-accent" />
@@ -252,14 +252,14 @@ export default function TradeIdeasPage() {
                   onChange={(e) => setSymInput(e.target.value)}
                   placeholder="BTCUSDT"
                   dir="ltr"
-                  className="rounded border border-border bg-bg px-2 py-1.5 font-mono"
+                  className="rounded-md glass-input px-2 py-1.5 font-mono"
                   required
                 />
                 <select
                   value={tfInput}
                   onChange={(e) => setTfInput(e.target.value)}
                   dir="ltr"
-                  className="rounded border border-border bg-bg px-2 py-1.5 font-mono"
+                  className="rounded-md glass-input px-2 py-1.5 font-mono"
                 >
                   {TIMEFRAME_OPTIONS.map((t) => (
                     <option key={t} value={t}>{t}</option>
@@ -268,7 +268,7 @@ export default function TradeIdeasPage() {
                 <select
                   value={dirInput}
                   onChange={(e) => setDirInput(e.target.value as "long" | "short")}
-                  className="rounded border border-border bg-bg px-2 py-1.5 font-semibold"
+                  className="rounded-md glass-input px-2 py-1.5 font-semibold"
                 >
                   <option value="long">{tx("شراء LONG", "LONG")}</option>
                   <option value="short">{tx("بيع SHORT", "SHORT")}</option>
@@ -280,7 +280,7 @@ export default function TradeIdeasPage() {
                   onChange={(e) => setEntryInput(e.target.value)}
                   placeholder={tx("سعر الدخول", "Entry")}
                   dir="ltr"
-                  className="rounded border border-border bg-bg px-2 py-1.5 font-mono"
+                  className="rounded-md glass-input px-2 py-1.5 font-mono"
                   required
                 />
                 <input
@@ -290,7 +290,7 @@ export default function TradeIdeasPage() {
                   onChange={(e) => setStopInput(e.target.value)}
                   placeholder={tx("وقف الخسارة", "Stop")}
                   dir="ltr"
-                  className="rounded border border-border bg-bg px-2 py-1.5 font-mono"
+                  className="rounded-md glass-input px-2 py-1.5 font-mono"
                   required
                 />
                 <input
@@ -300,7 +300,7 @@ export default function TradeIdeasPage() {
                   onChange={(e) => setTargetInput(e.target.value)}
                   placeholder={tx("الهدف", "Target")}
                   dir="ltr"
-                  className="rounded border border-border bg-bg px-2 py-1.5 font-mono"
+                  className="rounded-md glass-input px-2 py-1.5 font-mono"
                   required
                 />
               </div>
@@ -310,7 +310,7 @@ export default function TradeIdeasPage() {
                 rows={2}
                 maxLength={600}
                 placeholder={tx("اشرح سبب الدخول، هيكل السوق، ومستويات السيولة…", "Outline market structure thesis, key liquidity levels, and invalidation…")}
-                className="w-full rounded border border-border bg-bg px-2.5 py-1.5 outline-none focus:border-accent"
+                className="w-full rounded-md glass-input px-2.5 py-1.5 outline-none"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-1.5 text-muted cursor-pointer">
@@ -333,7 +333,7 @@ export default function TradeIdeasPage() {
             </form>
           </section>
 
-          <aside className="rounded-xl border border-border bg-surface/50 p-4 space-y-2.5">
+          <aside className="rounded-xl glass-surface p-4 space-y-2.5">
             <h2 className="text-sm font-semibold flex items-center gap-1.5">
               <Award size={16} className="text-amber-400" />
               <span>{tx("أفضل المحللين الموثقين", "Top Verified Analysts")}</span>
@@ -374,7 +374,7 @@ export default function TradeIdeasPage() {
                   key={k}
                   type="button"
                   onClick={() => setFilterDir(k)}
-                  className={`px-3 py-1 rounded-md border ${filterDir === k ? "border-accent bg-accent/15 text-accent font-semibold" : "border-border text-muted"}`}
+                  className={`px-3 py-1 rounded-md text-xs transition-colors ${filterDir === k ? "glass-chip-active font-semibold" : "glass-chip"}`}
                 >
                   {lbl}
                 </button>
@@ -388,7 +388,7 @@ export default function TradeIdeasPage() {
                   key={k}
                   type="button"
                   onClick={() => setFilterStatus(k)}
-                  className={`px-3 py-1 rounded-md border ${filterStatus === k ? "border-primary bg-primary/15 text-primary font-semibold" : "border-border text-muted"}`}
+                  className={`px-3 py-1 rounded-md text-xs transition-colors ${filterStatus === k ? "glass-chip-active font-semibold" : "glass-chip"}`}
                 >
                   {lbl}
                 </button>
@@ -398,14 +398,14 @@ export default function TradeIdeasPage() {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={tx("بحث بالرمز أو المحلل…", "Filter by symbol or author…")}
-              className="rounded-md border border-border bg-surface px-3 py-1 w-full sm:w-56"
+              className="rounded-md glass-input px-3 py-1.5 w-full sm:w-56"
             />
           </div>
 
           {loading ? (
             <div className="py-10 text-center text-xs text-muted">{tx("جاري تحميل الأفكار…", "Loading trade ideas…")}</div>
           ) : filteredIdeas.length === 0 ? (
-            <div className="py-10 text-center text-xs text-muted rounded-xl border border-border bg-surface/40">
+            <div className="py-10 text-center text-xs text-muted rounded-xl glass-surface">
               {tx("لا توجد أفكار مطابقة للتصفية الحالية.", "No trade ideas match your filters.")}
             </div>
           ) : (
@@ -427,7 +427,7 @@ export default function TradeIdeasPage() {
                         : { txt: tx("مفتوح", "OPEN"), cls: "bg-accent/15 text-accent" };
 
                 return (
-                  <article key={p.id} className="rounded-xl border border-border bg-surface/60 p-4 flex flex-col justify-between gap-3 text-xs">
+                  <article key={p.id} className="rounded-xl glass-surface glass-surface-hover p-4 flex flex-col justify-between gap-3 text-xs">
                     <div className="space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <button
@@ -446,7 +446,7 @@ export default function TradeIdeasPage() {
                         </span>
                       </div>
 
-                      <div dir="ltr" className="grid grid-cols-3 gap-1.5 rounded-lg bg-bg/70 p-2 font-mono">
+                      <div dir="ltr" className="grid grid-cols-3 gap-1.5 rounded-lg glass-surface-elevated p-2 font-mono tabular-nums">
                         <div>
                           <div className="text-muted">Entry</div>
                           <div className="text-text font-semibold">{formatAssetPrice(p.entry_price, p.symbol)}</div>

@@ -241,8 +241,8 @@ export default function MarketClient({ symbol }: MarketClientProps) {
   const fundingCountdown = formatFundingCountdown(futuresInfo?.nextFundingTime, nowMs);
 
   return (
-    <div className="flex h-dvh flex-col overflow-x-clip bg-surface text-text">
-      <header className="h-12 border-b border-border bg-surface flex items-center justify-between px-4 shrink-0 gap-2">
+    <div className="flex h-dvh flex-col overflow-x-clip glass-app-bg text-text tabular-nums">
+      <header className="h-12 border-b border-border glass-bar flex items-center justify-between px-4 shrink-0 gap-2">
         <div className="flex items-center gap-3 min-w-0">
           <button
             className="w-8 h-8 rounded border border-border bg-surface-2 flex items-center justify-center text-muted hover:text-text shrink-0"
@@ -329,7 +329,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
               setSymbol(decodedSymbol);
               router.push(`/chart?symbol=${encodeURIComponent(decodedSymbol)}`);
             }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-accent bg-accent/10 text-xs text-accent hover:bg-accent hover:text-white transition-colors"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md glass-chip-active text-xs transition-colors"
             title={tx("فتح في الرسم البياني", "Open in Chart")}
             aria-label={tx("فتح في الشارت", "Open in Chart")}
           >
@@ -361,7 +361,7 @@ export default function MarketClient({ symbol }: MarketClientProps) {
       </div>
 
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden min-h-0">
-        <aside className={`${mobileTab === "chart" ? "hidden md:flex" : "flex flex-1 md:flex-none"} w-full md:w-80 border-b md:border-b-0 md:border-e border-border bg-surface-2 shrink-0 flex-col p-4 overflow-y-auto`}>
+        <aside className={`${mobileTab === "chart" ? "hidden md:flex" : "flex flex-1 md:flex-none"} w-full md:w-80 border-b md:border-b-0 md:border-e border-border glass-panel shrink-0 flex-col p-4 overflow-y-auto`}>
           <div className="space-y-4">
             <div className={mobileTab === "book" ? "hidden md:block space-y-4" : "space-y-4"}>
             <div>

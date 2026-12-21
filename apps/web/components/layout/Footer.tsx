@@ -127,9 +127,12 @@ export const Footer: React.FC = () => {
   }, [timeframe, timeZone, delayed, tx]);
 
   return (
-    <footer className="hidden md:flex h-8 border-t border-border glass-bar shrink-0 items-center justify-between px-3 text-xs text-muted overflow-x-auto no-scrollbar tabular-nums">
-      <div className="flex items-center gap-2.5 shrink-0">
-        <span id="mersadx-connection" className={`font-medium ${connClass}`}>
+    <footer className="hidden md:flex h-8 border-t border-border glass-bar shrink-0 items-center justify-between gap-2 px-3 text-xs text-muted overflow-x-auto no-scrollbar tabular-nums">
+      <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+        <span id="mersadx-connection" className={`inline-flex items-center gap-1.5 font-medium shrink-0 ${connClass}`}>
+          {connectionStatus !== "delayed" && connectionStatus !== "reconnecting" && (
+            <span className="glass-live-dot" aria-hidden="true" />
+          )}
           {connLabel}
         </span>
         {syncStatus === "error" ? (
@@ -172,7 +175,7 @@ export const Footer: React.FC = () => {
             <span>{workspaceName}</span>
           </button>
         )}
-        <span dir="ltr" className="hidden lg:inline font-mono">
+        <span dir="ltr" className="hidden lg:inline font-mono border-s border-border/70 ps-2.5 truncate max-w-[260px]">
           {sourceLabel} · {symbol} ({timeframe})
         </span>
         {countdown && countdownVisible && (

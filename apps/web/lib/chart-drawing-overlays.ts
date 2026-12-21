@@ -320,7 +320,7 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
               size: 11,
               weight: "bold",
               family: '"IBM Plex Mono", ui-monospace, monospace',
-              backgroundColor: isLight ? "rgba(241, 245, 249, 0.94)" : "rgba(15, 17, 23, 0.88)",
+              backgroundColor: isLight ? "rgba(241, 245, 249, 0.94)" : "rgba(10, 13, 22, 0.88)",
               borderColor: baseColor,
               borderSize: 1,
               paddingLeft: 5,
@@ -508,7 +508,7 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
               size: 10,
               weight: "bold",
               family: '"IBM Plex Mono", ui-monospace, monospace',
-              backgroundColor: isLight ? "rgba(248, 250, 252, 0.92)" : "rgba(15, 17, 23, 0.88)",
+              backgroundColor: isLight ? "rgba(248, 250, 252, 0.92)" : "rgba(10, 13, 22, 0.88)",
               borderColor: baseColor,
               borderSize: 1,
               paddingLeft: 4,
@@ -672,7 +672,7 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
       const y = coordinates[0].y;
       const val = Number(overlay.points?.[0]?.value ?? 0);
       const ext = (overlay.extendData || {}) as { labelOffsetY?: number; symbol?: string; theme?: "dark" | "light" };
-      const labelY = y - 10 + (ext.labelOffsetY ?? 0);
+      const labelY = Math.max(46, y - 10 + (ext.labelOffsetY ?? 0));
       const isLight = ext.theme === "light";
       return [
         {
@@ -774,7 +774,7 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
             size: 11,
             weight: "bold",
             family: '"IBM Plex Mono", ui-monospace, monospace',
-            backgroundColor: isLight ? "rgba(255, 255, 255, 0.92)" : "rgba(15, 17, 23, 0.88)",
+            backgroundColor: isLight ? "rgba(255, 255, 255, 0.92)" : "rgba(10, 13, 22, 0.88)",
             borderColor: color,
             borderSize: 1,
             paddingLeft: 5,
@@ -852,12 +852,13 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
             dashedValue: [4, 4],
           },
         });
+        const clampedFibY = Math.max(48, y + offsetY - 9);
         figures.push({
           type: "text",
           ignoreEvent: true,
           attrs: {
             x: x2 - 6,
-            y: y + offsetY - 9,
+            y: clampedFibY,
             text: `${lv.label} · ${formatAIPricePlain(lv.price, ext.symbol)}`,
             align: "right",
           },
@@ -867,12 +868,14 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
             size: 11,
             weight: lv.isGolden ? "bold" : "normal",
             family: '"IBM Plex Mono", ui-monospace, monospace',
-            backgroundColor: isLight ? "rgba(248, 250, 252, 0.9)" : "rgba(15, 17, 23, 0.84)",
-            paddingLeft: 5,
-            paddingRight: 5,
-            paddingTop: 1,
-            paddingBottom: 1,
-            borderRadius: 3,
+            backgroundColor: isLight ? "rgba(248, 250, 252, 0.92)" : "rgba(10, 13, 22, 0.88)",
+            borderColor: lv.isGolden ? "rgba(167, 139, 250, 0.42)" : "rgba(255, 255, 255, 0.12)",
+            borderSize: 1,
+            paddingLeft: 6,
+            paddingRight: 6,
+            paddingTop: 2,
+            paddingBottom: 2,
+            borderRadius: 4,
           },
         });
       });
@@ -947,7 +950,7 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
           type: "text",
           ignoreEvent: true,
           attrs: { x: x2 - 6, y: yTP1 + (offs.tp1 ?? 0), text: `TP1 ${fmtP(ext.tp1)}`, align: "right", baseline: "middle" },
-          styles: { style: "fill", color: isLight ? "#15803d" : "#4ade80", size: 11, weight: "bold", family: '"IBM Plex Mono", ui-monospace, monospace', backgroundColor: isLight ? "rgba(240, 253, 244, 0.94)" : "rgba(15, 17, 23, 0.88)", paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2, borderRadius: 4 },
+          styles: { style: "fill", color: isLight ? "#15803d" : "#4ade80", size: 11, weight: "bold", family: '"IBM Plex Mono", ui-monospace, monospace', backgroundColor: isLight ? "rgba(240, 253, 244, 0.94)" : "rgba(10, 13, 22, 0.88)", borderColor: isLight ? "rgba(21,128,61,0.35)" : "rgba(52,211,153,0.40)", borderSize: 1, paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2, borderRadius: 4 },
         },
         {
           type: "text",

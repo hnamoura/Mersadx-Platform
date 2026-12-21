@@ -10,7 +10,7 @@ export default function StandaloneScriptStudioPage() {
   const { addCustomScriptToChart } = useChartStore();
 
   return (
-    <div className="h-dvh w-full bg-surface text-text flex flex-col">
+    <div className="h-dvh w-full glass-app-bg text-text flex flex-col">
       <ScriptEditor
         standalone
         open

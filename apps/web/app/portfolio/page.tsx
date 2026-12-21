@@ -287,7 +287,7 @@ export default function PortfolioPage() {
   ];
 
   return (
-    <div className="flex min-h-dvh flex-col overflow-x-clip bg-bg text-text">
+    <div className="flex min-h-dvh flex-col overflow-x-clip glass-app-bg text-text tabular-nums">
       <MarketingNav activePath="/portfolio" />
       <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 py-6 pb-24 md:pb-8 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -329,7 +329,7 @@ export default function PortfolioPage() {
 
         <section className="grid grid-cols-2 lg:grid-cols-5 gap-3">
           {statCards.map((c) => (
-            <div key={c.label} className="rounded-lg border border-border bg-surface/50 p-3">
+            <div key={c.label} className="rounded-lg glass-surface p-3 tabular-nums">
               <div className="text-xs text-muted">{c.label}</div>
               <div dir="ltr" className={`mt-1 text-lg font-semibold font-mono ${c.cls ?? ""}`}>
                 {c.value}
@@ -344,7 +344,7 @@ export default function PortfolioPage() {
         </section>
 
         <section className="grid gap-4 lg:grid-cols-3">
-          <div className="rounded-lg border border-border bg-surface/50 p-4">
+          <div className="rounded-lg glass-surface p-4">
             <div className="flex items-center justify-between mb-3">
               <h2 className="text-sm font-semibold">{tx("توزيع الأصول", "Allocation")}</h2>
               <div className="flex gap-1">
@@ -384,7 +384,7 @@ export default function PortfolioPage() {
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-surface/50 p-4 lg:col-span-2">
+          <div className="rounded-lg glass-surface p-4 lg:col-span-2">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <h2 className="text-sm font-semibold flex items-center gap-1.5">
                 <LineChart size={16} /> {tx("الأداء مقابل المؤشرات (30 يوم)", "Performance vs Benchmarks (30D)")}
@@ -416,7 +416,7 @@ export default function PortfolioPage() {
           </div>
         </section>
 
-        <section className="rounded-lg border border-border bg-surface/50 p-4">
+        <section className="rounded-lg glass-surface p-4">
           <h2 className="text-sm font-semibold mb-3 flex items-center gap-1.5">
             <Plus size={16} /> {tx("إضافة صفقة", "Add Lot")}
           </h2>
@@ -425,7 +425,7 @@ export default function PortfolioPage() {
               value={form.symbol}
               onChange={(e) => setForm((f) => ({ ...f, symbol: e.target.value }))}
               placeholder={tx("الرمز (BTCUSDT)", "Symbol (BTCUSDT)")}
-              className="rounded border border-border bg-bg px-2 py-1.5"
+              className="rounded-md glass-input px-2 py-1.5"
               dir="ltr"
               required
             />
@@ -436,7 +436,7 @@ export default function PortfolioPage() {
               type="number"
               step="any"
               min="0"
-              className="rounded border border-border bg-bg px-2 py-1.5"
+              className="rounded-md glass-input px-2 py-1.5"
               dir="ltr"
               required
             />
@@ -447,7 +447,7 @@ export default function PortfolioPage() {
               type="number"
               step="any"
               min="0"
-              className="rounded border border-border bg-bg px-2 py-1.5"
+              className="rounded-md glass-input px-2 py-1.5"
               dir="ltr"
               required
             />
@@ -458,14 +458,14 @@ export default function PortfolioPage() {
               type="number"
               step="any"
               min="0"
-              className="rounded border border-border bg-bg px-2 py-1.5"
+              className="rounded-md glass-input px-2 py-1.5"
               dir="ltr"
             />
             <input
               value={form.date}
               onChange={(e) => setForm((f) => ({ ...f, date: e.target.value }))}
               type="date"
-              className="rounded border border-border bg-bg px-2 py-1.5"
+              className="rounded-md glass-input px-2 py-1.5"
               dir="ltr"
               aria-label={tx("تاريخ الشراء", "Buy date")}
             />
@@ -474,7 +474,7 @@ export default function PortfolioPage() {
               onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))}
               placeholder={tx("ملاحظة", "Note")}
               maxLength={200}
-              className="rounded border border-border bg-bg px-2 py-1.5"
+              className="rounded-md glass-input px-2 py-1.5"
             />
             <button type="submit" className="rounded bg-primary px-3 py-1.5 font-semibold text-white hover:opacity-90">
               {tx("إضافة", "Add")}
@@ -482,14 +482,14 @@ export default function PortfolioPage() {
           </form>
         </section>
 
-        <section className="rounded-lg border border-border bg-surface/50">
+        <section className="rounded-lg glass-surface overflow-hidden">
           <div className="flex items-center gap-2 border-b border-border px-4 py-2">
             {(["open", "closed"] as const).map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setTab(t)}
-                className={`rounded px-3 py-1 text-xs font-semibold ${tab === t ? "bg-primary/15 text-primary" : "text-muted hover:text-text"}`}
+                className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors ${tab === t ? "glass-chip-active" : "glass-chip"}`}
               >
                 {t === "open"
                   ? `${tx("مفتوحة", "Open")} (${summary.openLots.length})`
@@ -552,7 +552,7 @@ export default function PortfolioPage() {
                                 step="any"
                                 min="0"
                                 dir="ltr"
-                                className="w-24 rounded border border-border bg-bg px-1.5 py-1"
+                                className="w-24 rounded-md glass-input px-1.5 py-1"
                                 aria-label={tx("سعر البيع", "Sell price")}
                               />
                               <button

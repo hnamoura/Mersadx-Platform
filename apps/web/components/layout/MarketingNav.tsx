@@ -86,10 +86,10 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`px-2 xl:px-2.5 py-1.5 rounded-lg whitespace-nowrap transition-colors ${
+                className={`px-2 xl:px-2.5 py-1.5 rounded-md whitespace-nowrap transition-colors ${
                   active
-                    ? "bg-accent/15 text-accent font-medium"
-                    : "hover:text-text hover:bg-surface-2/60"
+                    ? "glass-chip-active font-medium"
+                    : "border border-transparent hover:text-text hover:bg-white/[0.06]"
                 }`}
               >
                 {locale === "ar" ? item.ar : item.en}
@@ -103,17 +103,17 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
               aria-haspopup="menu"
               aria-expanded={ecoOpen}
               onClick={() => setEcoOpen((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg transition-colors ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md transition-colors ${
                 ecoActive || ecoOpen
-                  ? "bg-accent/15 text-accent font-medium"
-                  : "hover:text-text hover:bg-surface-2/60"
+                  ? "glass-chip-active font-medium"
+                  : "border border-transparent hover:text-text hover:bg-white/[0.06]"
               }`}
             >
               <span>{locale === "ar" ? "المزيد" : "Explore"}</span>
               <ChevronDown className={`w-3.5 h-3.5 transition-transform ${ecoOpen ? "rotate-180" : ""}`} />
             </button>
             {ecoOpen && (
-              <div className="absolute top-full start-0 mt-2 w-56 rounded-xl glass-floating p-1.5 grid grid-cols-1 gap-0.5 z-50">
+              <div className="absolute top-full start-0 mt-2 w-56 rounded-xl glass-floating p-1.5 grid grid-cols-1 gap-0.5 z-[70]">
                 {ECOSYSTEM_NAV.map((item) => {
                   const active = activePath === item.href;
                   return (
@@ -123,8 +123,8 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
                       onClick={() => setEcoOpen(false)}
                       className={`px-3 py-1.5 rounded-lg text-xs transition-colors ${
                         active
-                          ? "bg-accent/15 text-accent font-semibold"
-                          : "text-muted hover:text-text hover:bg-surface-2"
+                          ? "glass-chip-active font-semibold"
+                          : "text-muted hover:text-text hover:bg-white/[0.06]"
                       }`}
                     >
                       {locale === "ar" ? item.ar : item.en}
@@ -153,7 +153,7 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
           <button
             type="button"
             onClick={() => setSymbolSearchOpen(true)}
-            className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-2/80 px-2 py-1 text-xs text-muted hover:text-text hover:border-accent transition-colors"
+            className="hidden sm:inline-flex items-center gap-1.5 rounded-md glass-chip px-2 py-1 text-xs transition-colors"
             aria-label={locale === "ar" ? "بحث (Ctrl+K)" : "Search (Ctrl+K)"}
             title="Ctrl+K"
           >
@@ -225,7 +225,7 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
       </div>
 
       {mobileOpen && (
-        <div className="lg:hidden border-b border-border bg-surface px-4 py-3 space-y-3 text-sm">
+        <div className="lg:hidden border-b border-border glass-floating px-4 py-3 space-y-3 text-sm z-[70]">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
             {ALL_NAV_ITEMS.map((item) => (
               <Link

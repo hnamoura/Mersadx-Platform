@@ -1350,7 +1350,7 @@ export default function ChartPage() {
                 <div
                   key={`col-split-${bIdx}`}
                   onMouseDown={(e) => startColDrag(bIdx, e)}
-                  className="absolute top-0 bottom-0 w-1.5 -translate-x-1/2 z-30 cursor-col-resize hover:bg-accent/40 transition-colors"
+                  className="absolute top-0 bottom-0 w-1.5 -translate-x-1/2 z-30 cursor-col-resize glass-resizer"
                   style={{ left: `${pct}%` }}
                   aria-label="Resize columns"
                 />
@@ -1367,7 +1367,7 @@ export default function ChartPage() {
                 <div
                   key={`row-split-${bIdx}`}
                   onMouseDown={(e) => startRowDrag(bIdx, e)}
-                  className="absolute left-0 right-0 h-1.5 -translate-y-1/2 z-30 cursor-row-resize hover:bg-accent/40 transition-colors"
+                  className="absolute left-0 right-0 h-1.5 -translate-y-1/2 z-30 cursor-row-resize glass-resizer"
                   style={{ top: `${pct}%` }}
                   aria-label="Resize rows"
                 />

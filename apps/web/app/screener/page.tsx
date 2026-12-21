@@ -594,10 +594,8 @@ export default function ScreenerPage() {
                   if (filter === "high-liquidity") setFilter("all");
                 }
               }}
-              className={`whitespace-nowrap px-3 py-1 rounded text-xs font-medium transition-colors ${
-                active
-                  ? "bg-accent/15 text-accent border border-accent"
-                  : "bg-surface-2 text-muted border border-transparent hover:text-text"
+              className={`whitespace-nowrap px-3 py-1 rounded-md text-xs font-medium transition-colors ${
+                active ? "glass-chip-active" : "glass-chip"
               }`}
             >
               {locale === "ar" ? c.labelAr : c.labelEn}
@@ -678,10 +676,8 @@ export default function ScreenerPage() {
                 setSector(opt.key);
                 syncUrl({ sector: opt.key });
               }}
-              className={`whitespace-nowrap px-2.5 py-0.5 rounded text-xs font-medium transition-colors ${
-                sector === opt.key
-                  ? "bg-accent text-white"
-                  : "bg-surface border border-border text-muted hover:text-text"
+              className={`whitespace-nowrap px-2.5 py-0.5 rounded-md text-xs font-medium transition-colors ${
+                sector === opt.key ? "glass-chip-active" : "glass-chip"
               }`}
             >
               {locale === "ar" ? opt.ar : opt.en}
@@ -717,10 +713,10 @@ export default function ScreenerPage() {
                           setMinVolStr(f.value);
                           syncUrl({ minVol: f.value });
                         }}
-                        className={`w-full py-1.5 px-2.5 rounded border text-start text-xs transition-colors ${
+                        className={`w-full py-1.5 px-2.5 rounded-md text-start text-xs transition-colors ${
                           active
-                            ? "bg-accent/15 text-accent border-accent"
-                            : "bg-surface text-muted border-transparent hover:text-text"
+                            ? "glass-chip-active font-medium"
+                            : "border border-transparent text-muted hover:text-text hover:bg-white/[0.045]"
                         }`}
                       >
                         {locale === "ar" ? f.labelAr : f.labelEn}
@@ -745,10 +741,10 @@ export default function ScreenerPage() {
                         setFilter(f.value);
                         syncUrl({ filter: f.value });
                       }}
-                      className={`w-full py-1.5 px-2.5 rounded border text-start text-xs transition-colors ${
+                      className={`w-full py-1.5 px-2.5 rounded-md text-start text-xs transition-colors ${
                         active
-                          ? "bg-accent/15 text-accent border-accent"
-                          : "bg-surface text-muted border-transparent hover:text-text"
+                          ? "glass-chip-active font-medium"
+                          : "border border-transparent text-muted hover:text-text hover:bg-white/[0.045]"
                       }`}
                     >
                       {locale === "ar" ? f.labelAr : f.labelEn}
@@ -769,10 +765,10 @@ export default function ScreenerPage() {
                     <button
                       key={f.value}
                       onClick={() => toggleSort(f.value)}
-                      className={`w-full py-1.5 px-2.5 rounded border text-start text-xs transition-colors ${
+                      className={`w-full py-1.5 px-2.5 rounded-md text-start text-xs transition-colors ${
                         active
-                          ? "bg-accent/15 text-accent border-accent"
-                          : "bg-surface text-muted border-transparent hover:text-text"
+                          ? "glass-chip-active font-medium"
+                          : "border border-transparent text-muted hover:text-text hover:bg-white/[0.045]"
                       }`}
                     >
                       <div className="flex justify-between items-center">
@@ -791,7 +787,7 @@ export default function ScreenerPage() {
             </div>
           </div>
 
-          <div className="mt-4 p-2.5 rounded border border-border bg-surface text-xs text-muted space-y-2">
+          <div className="mt-4 p-2.5 rounded-lg glass-surface text-xs text-muted space-y-2">
             <div>
               <p className="mb-1">{tx("النتائج", "Results")}</p>
               <p className="font-medium text-text font-mono">{data.length}</p>
@@ -881,8 +877,9 @@ export default function ScreenerPage() {
 
         <main className="flex-1 min-w-0 overflow-hidden flex flex-col">
           <div className="overflow-y-auto p-3 flex-1">
-            <table className="w-full text-start border-collapse">
-              <thead className="border-b border-border/60 text-xs text-muted bg-surface-2 sticky top-0 z-10">
+            <div className="rounded-lg glass-surface overflow-x-auto">
+            <table className="w-full text-start border-collapse tabular-nums">
+              <thead className="border-b border-border/70 text-xs text-muted bg-surface/90 sticky top-0 z-10">
                 <tr>
                   <th
                     className="p-2 text-start font-normal cursor-pointer hover:text-text"
@@ -964,7 +961,7 @@ export default function ScreenerPage() {
                   const ta = taMap[`${t.symbol}:${taTimeframe}`];
                   const inWl = watchlistSymbols.has(t.symbol);
                   return (
-                    <tr key={t.symbol} className="hover:bg-surface-2/50 transition-colors">
+                    <tr key={t.symbol} className="group border-s-2 border-s-transparent hover:border-s-accent hover:bg-white/[0.04] transition-colors">
                       <td className="p-2 text-text">
                         <div className="flex items-center gap-2 min-w-0">
                           <AssetIcon symbol={t.symbol} size={24} />
@@ -1098,17 +1095,15 @@ export default function ScreenerPage() {
                       <td className="p-2">
                         <div className="flex gap-1">
                           <button
-                            className="flex-1 py-1 px-2 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white transition-colors"
+                            className="flex-1 py-1 px-2 rounded-md glass-chip text-xs hover:text-text transition-colors"
                             onClick={() => router.push(`/market/${encodeURIComponent(t.symbol)}`)}
                           >
                             {tx("عرض", "View")}
                           </button>
                           <button
                             type="button"
-                            className={`w-8 py-1 rounded border text-xs flex items-center justify-center transition-colors ${
-                              inWl
-                                ? "border-up/40 bg-up/15 text-up"
-                                : "border-border bg-surface text-muted hover:bg-accent hover:text-white"
+                            className={`w-8 py-1 rounded-md text-xs flex items-center justify-center transition-colors ${
+                              inWl ? "glass-badge-bull" : "glass-chip"
                             }`}
                             onClick={() => {
                               if (!inWl) {
@@ -1125,7 +1120,7 @@ export default function ScreenerPage() {
                             {inWl ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
                           </button>
                           <button
-                            className="w-8 py-1 rounded border border-border bg-surface text-xs text-muted hover:bg-accent hover:text-white flex items-center justify-center transition-colors"
+                            className="w-8 py-1 rounded-md glass-chip text-xs flex items-center justify-center transition-colors"
                             onClick={() => {
                               setPrefillSymbol(t.symbol);
                               setAlertsModalOpen(true);
@@ -1168,8 +1163,9 @@ export default function ScreenerPage() {
                 )}
               </tbody>
             </table>
+            </div>
           </div>
-          <div className="px-3 py-2 text-xs text-muted border-t border-border flex flex-wrap items-center justify-between gap-2">
+          <div className="px-3 py-2 text-xs text-muted border-t border-border glass-bar flex flex-wrap items-center justify-between gap-2">
             <span>
               {isCrypto
                 ? tx("بيانات مباشرة من Binance Vision لأزواج USDT · للأغراض التعليمية فقط.", "Live Binance Vision USDT spot data · For information & learning only.")
@@ -1182,18 +1178,18 @@ export default function ScreenerPage() {
                     type="button"
                     disabled={page <= 0}
                     onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    className="px-2 py-0.5 rounded border border-border bg-surface hover:border-accent disabled:opacity-40"
+                    className="px-2.5 py-1 rounded-md glass-chip text-text font-medium disabled:opacity-40"
                   >
                     {tx("السابق", "Prev")}
                   </button>
-                  <span className="font-mono">
+                  <span className="font-mono tabular-nums text-text">
                     {page + 1}/{Math.ceil(data.length / PAGE_SIZE)}
                   </span>
                   <button
                     type="button"
                     disabled={(page + 1) * PAGE_SIZE >= data.length}
                     onClick={() => setPage((p) => p + 1)}
-                    className="px-2 py-0.5 rounded border border-border bg-surface hover:border-accent disabled:opacity-40"
+                    className="px-2.5 py-1 rounded-md glass-chip text-text font-medium disabled:opacity-40"
                   >
                     {tx("التالي", "Next")}
                   </button>

@@ -442,8 +442,8 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
                     setWlSortDir(key === "symbol" ? "asc" : "desc");
                   }
                 }}
-                className={`px-2 py-0.5 rounded text-xs border transition-colors ${
-                  active ? "border-accent text-accent bg-accent/10" : "border-border text-muted hover:text-text"
+                className={`px-2 py-0.5 rounded-md text-xs transition-colors ${
+                  active ? "glass-chip-active" : "glass-chip"
                 }`}
               >
                 {label}
@@ -475,7 +475,7 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
         </div>
       </div>
       <div
-        className="flex-1 overflow-y-auto space-y-1"
+        className="flex-1 min-h-0 overflow-y-auto space-y-0.5 pb-2 pe-0.5"
         role="grid"
         aria-label="Watchlist symbols"
       >

@@ -8,9 +8,10 @@ import { useLocale } from "@/lib/locale";
 export default function TermsPage() {
   const { tx } = useLocale();
   return (
-    <div className="min-h-screen bg-surface text-text flex flex-col">
+    <div className="min-h-screen glass-app-bg text-text flex flex-col">
       <MarketingNav activePath="/terms" />
-      <main className="max-w-3xl mx-auto px-6 py-12 space-y-6 flex-1 w-full">
+      <main className="max-w-3xl mx-auto px-6 py-12 flex-1 w-full">
+        <div className="rounded-xl glass-surface p-6 sm:p-8 space-y-6">
         <div className="space-y-1">
           <p className="text-xs font-mono text-accent">
             {tx("تاريخ السريان: 2026-12-01", "Effective Date: 2026-12-01")}
@@ -36,6 +37,7 @@ export default function TermsPage() {
           <Link href="/privacy" className="hover:text-text underline">
             {tx("سياسة الخصوصية", "Privacy Policy")}
           </Link>
+        </div>
         </div>
       </main>
       <MobileNav />

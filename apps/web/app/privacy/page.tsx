@@ -8,9 +8,10 @@ import { useLocale } from "@/lib/locale";
 export default function PrivacyPage() {
   const { tx } = useLocale();
   return (
-    <div className="min-h-screen bg-surface text-text flex flex-col">
+    <div className="min-h-screen glass-app-bg text-text flex flex-col">
       <MarketingNav activePath="/privacy" />
-      <main className="max-w-3xl mx-auto px-6 py-12 space-y-6 flex-1 w-full">
+      <main className="max-w-3xl mx-auto px-6 py-12 flex-1 w-full">
+        <div className="rounded-xl glass-surface p-6 sm:p-8 space-y-6">
         <div className="space-y-1">
           <p className="text-xs font-mono text-accent">
             {tx("تاريخ السريان: 2026-12-01", "Effective Date: 2026-12-01")}
@@ -36,6 +37,7 @@ export default function PrivacyPage() {
           <Link href="/terms" className="hover:text-text underline">
             {tx("شروط الاستخدام", "Terms of Use")}
           </Link>
+        </div>
         </div>
       </main>
       <MobileNav />

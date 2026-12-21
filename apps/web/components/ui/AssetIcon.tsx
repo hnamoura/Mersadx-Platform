@@ -133,7 +133,7 @@ export const AssetIcon: React.FC<AssetIconProps> = ({
     return (
       <span
         style={{ width: size, height: size }}
-        className={`rounded-full bg-violet-500/20 border border-violet-400/45 flex items-center justify-center shrink-0 ${className}`}
+        className={`rounded-full glass-badge-accent flex items-center justify-center shrink-0 ${className}`}
         aria-hidden="true"
       >
         <svg viewBox="0 0 24 24" className="w-[62%] h-[62%] stroke-violet-300 fill-none" strokeWidth="2">

@@ -412,9 +412,13 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         const r = rows[i];
         if (!r || !r.vol) continue;
         const x = xAxis.convertToPixel(i);
-        const h = (r.vol / maxVol) * zoneH;
-        ctx.fillStyle = r.up ? "rgba(34, 197, 94, 0.30)" : "rgba(239, 68, 68, 0.30)";
-        ctx.fillRect(x - barW / 2, bottomY - h, barW, h);
+        const h = Math.max(1.5, (r.vol / maxVol) * zoneH);
+        const topY = bottomY - h;
+        ctx.fillStyle = r.up ? "rgba(16, 185, 129, 0.22)" : "rgba(244, 63, 94, 0.22)";
+        ctx.fillRect(x - barW / 2, topY, barW, h);
+        // Subtle 1px specular glass top cap
+        ctx.fillStyle = r.up ? "rgba(52, 211, 153, 0.55)" : "rgba(251, 113, 133, 0.55)";
+        ctx.fillRect(x - barW / 2, topY, barW, 1);
       }
 
       const drawMa = (key: "ma1" | "ma2" | "ma3", color: string) => {

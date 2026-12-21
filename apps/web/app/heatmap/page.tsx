@@ -741,7 +741,7 @@ export default function HeatmapPage() {
                   width: sec.width,
                   height: sec.height,
                 }}
-                className="absolute border border-border/70 bg-surface/40 overflow-hidden"
+                className="absolute border border-border/70 bg-surface/80 overflow-hidden"
               >
                 {sec.headerH > 0 && (
                   <button

@@ -888,7 +888,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </Link>
 
           <button
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-text hover:border-accent transition-colors"
+            className="flex items-center gap-1.5 rounded-md glass-chip px-2 h-7 text-xs text-text transition-colors"
             aria-label="Symbol search"
             onClick={() => setSymbolSearchOpen(true)}
             title={tx("بحث عن رمز (Ctrl+K)", "Symbol Search (Ctrl+K)")}
@@ -901,7 +901,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           {headerQuote && (
             <div
               dir="ltr"
-              className="hidden md:flex items-center gap-1.5 rounded-lg border border-border bg-surface-2/80 px-2 h-7 font-mono tabular-nums text-xs shrink-0"
+              className="hidden md:flex items-center gap-1.5 rounded-md glass-surface px-2 h-7 font-mono tabular-nums text-xs shrink-0"
             >
               <span className="text-text font-semibold tabular-nums">
                 {formatAssetPrice(headerQuote.price, symbol)}
@@ -909,8 +909,8 @@ export const TopBar: React.FC<TopBarProps> = ({
               <span
                 className={`px-1.5 py-0.5 rounded text-xs font-semibold tabular-nums ${
                   headerQuote.pct >= 0
-                    ? "bg-up/15 text-up"
-                    : "bg-down/15 text-down"
+                    ? "glass-badge-bull"
+                    : "glass-badge-bear"
                 }`}
               >
                 {formatSignedPercent(headerQuote.pct)}
@@ -939,10 +939,10 @@ export const TopBar: React.FC<TopBarProps> = ({
                 key={tf}
                 type="button"
                 onClick={() => setTimeframe(tf)}
-                className={`px-2 h-7 rounded-lg border text-xs font-mono tabular-nums transition-colors ${
+                className={`px-2 h-7 rounded-md text-xs font-mono tabular-nums transition-colors ${
                   timeframe === tf
-                    ? "border-accent bg-accent text-white"
-                    : "border-border bg-surface-2 text-muted hover:text-text"
+                    ? "glass-chip-active"
+                    : "border border-transparent text-muted hover:text-text hover:bg-white/[0.06]"
                 }`}
                 title={tx(`تبديل إلى ${tf}`, `Switch to ${tf}`)}
               >
@@ -953,7 +953,7 @@ export const TopBar: React.FC<TopBarProps> = ({
 
           <div className="flex items-center gap-0.5 shrink-0">
             <select
-              className="rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-text outline-none"
+              className="rounded-md glass-input px-2 h-7 text-xs text-text outline-none"
               value={timeframe}
               onChange={(e) => setTimeframe(e.target.value as any)}
               aria-label="Timeframe"
@@ -967,10 +967,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             <button
               type="button"
               onClick={() => togglePinnedTimeframe(timeframe)}
-              className={`hidden xl:flex w-7 h-7 rounded-lg border items-center justify-center transition-colors ${
+              className={`hidden xl:flex w-7 h-7 rounded-md items-center justify-center transition-colors ${
                 pinnedTimeframes.includes(timeframe)
-                  ? "border-amber-500/50 bg-amber-500/10 text-amber-400"
-                  : "border-border bg-surface-2 text-muted hover:text-text"
+                  ? "glass-badge-warn"
+                  : "border border-transparent text-muted hover:text-text hover:bg-white/[0.06]"
               }`}
               title={
                 pinnedTimeframes.includes(timeframe)
@@ -986,8 +986,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           </div>
 
+          <div className="w-px h-4 bg-border/70 mx-0.5 hidden sm:block shrink-0" aria-hidden="true" />
+
           <select
-            className="hidden sm:block rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-text outline-none"
+            className="hidden sm:block rounded-md glass-input px-2 h-7 text-xs text-text outline-none"
             value={chartType}
             onChange={(e) => setChartType(e.target.value as any)}
             aria-label="Chart type"
@@ -1000,7 +1002,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </select>
 
           <button
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-muted hover:text-text transition-colors"
+            className="flex items-center gap-1.5 rounded-md px-2 h-7 text-xs text-muted hover:text-text hover:bg-white/[0.06] transition-colors"
             onClick={() => setIndicatorsModalOpen(true)}
             aria-label={`${tx("المؤشرات", "Indicators")} (${activeIndicators.length})`}
             title={`${tx("المؤشرات", "Indicators")} (${activeIndicators.length})`}
@@ -1008,14 +1010,14 @@ export const TopBar: React.FC<TopBarProps> = ({
             <Plus className="w-3.5 h-3.5" />
             <span className="hidden md:inline">{tx("المؤشرات", "Indicators")}</span>
             {activeIndicators.length > 0 && (
-              <span className="px-1.5 rounded-full bg-accent text-white text-xs font-mono tabular-nums">
+              <span className="px-1.5 rounded-full glass-chip-active text-[11px] font-mono tabular-nums">
                 {activeIndicators.length}
               </span>
             )}
           </button>
 
           <button
-            className="flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-muted hover:text-text transition-colors"
+            className="flex items-center gap-1.5 rounded-md px-2 h-7 text-xs text-muted hover:text-text hover:bg-white/[0.06] transition-colors"
             onClick={() => setScriptEditorOpen(true)}
             aria-label={tx("فتح محرر السكربت", "Open Script Editor")}
             title={tx("محرر السكربت", "Script Editor")}
@@ -1024,8 +1026,10 @@ export const TopBar: React.FC<TopBarProps> = ({
             <span className="hidden md:inline">{tx("سكريبت", "Script")}</span>
           </button>
 
+          <div className="w-px h-4 bg-border/70 mx-0.5 hidden lg:block shrink-0" aria-hidden="true" />
+
           <select
-            className="hidden lg:block rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-muted outline-none"
+            className="hidden lg:block rounded-md glass-input px-2 h-7 text-xs text-muted outline-none"
             value={splitLayout}
             onChange={(e) => setSplitLayout(e.target.value as any)}
             aria-label="Split layout"
@@ -1051,7 +1055,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 setLayoutsOpen((p) => !p);
                 setMoreTopOpen(false);
               }}
-              className="flex items-center gap-1 rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs text-muted hover:text-text transition-colors"
+              className="flex items-center gap-1 rounded-md px-2 h-7 text-xs text-muted hover:text-text hover:bg-white/[0.06] transition-colors"
               title={tx("المساحات المحفوظة", "Saved Layouts")}
               aria-label={tx("المساحات المحفوظة", "Saved Layouts")}
             >
@@ -1165,10 +1169,10 @@ export const TopBar: React.FC<TopBarProps> = ({
           <button
             type="button"
             onClick={() => setSimpleChartMode(!simpleChartMode)}
-            className={`hidden md:flex items-center gap-1 rounded-lg border px-2 h-7 text-xs font-medium transition-colors ${
+            className={`hidden md:flex items-center gap-1 rounded-md px-2 h-7 text-xs font-medium transition-colors ${
               simpleChartMode
-                ? "border-accent bg-accent/15 text-accent"
-                : "border-border bg-surface-2 text-muted hover:text-text"
+                ? "glass-chip-active"
+                : "border border-transparent text-muted hover:text-text hover:bg-white/[0.06]"
             }`}
             title={tx("التبديل بين الوضع البسيط والمتقدم", "Toggle Simple / Advanced Mode")}
           >
@@ -1273,7 +1277,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               <button
                 type="button"
                 onClick={() => onAIAnalysis?.()}
-                className="flex items-center gap-1.5 rounded-s-lg border border-accent/40 bg-accent/10 px-2 h-7 text-xs font-medium text-accent hover:bg-accent/20 transition-colors"
+                className="flex items-center gap-1.5 rounded-s-md glass-chip-active px-2 h-7 text-xs font-medium transition-colors"
                 aria-label={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
                 title={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
               >
@@ -1303,7 +1307,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 }}
                 aria-expanded={aiMenuOpen}
                 aria-label={tx("قائمة الذكاء والتحليل", "AI & Analysis menu")}
-                className="flex items-center justify-center rounded-e-lg border border-s-0 border-accent/40 bg-accent/10 px-1.5 h-7 text-accent hover:bg-accent/20 transition-colors"
+                className="flex items-center justify-center rounded-e-md glass-chip-active border-s-0 px-1.5 h-7 transition-colors"
               >
                 <ChevronDown className={`w-3 h-3 transition-transform ${aiMenuOpen ? "rotate-180" : ""}`} />
               </button>
@@ -1434,10 +1438,10 @@ export const TopBar: React.FC<TopBarProps> = ({
               }}
               aria-expanded={replayMenuOpen}
               aria-label={tx("الإعادة والاختبار الخلفي", "Replay & Backtest")}
-              className={`flex items-center gap-1 rounded-lg border px-2 h-7 text-xs font-medium transition-colors ${
+              className={`flex items-center gap-1 rounded-md px-2 h-7 text-xs font-medium transition-colors ${
                 replayMode || replayMenuOpen
-                  ? "border-accent bg-accent/15 text-accent"
-                  : "border-border bg-surface-2 text-muted hover:text-text"
+                  ? "glass-chip-active"
+                  : "border border-transparent text-muted hover:text-text hover:bg-white/[0.06]"
               }`}
             >
               {replayMode ? <Square className="w-3 h-3" /> : <Play className="w-3 h-3" />}

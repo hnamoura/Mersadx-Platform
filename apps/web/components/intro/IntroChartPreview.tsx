@@ -422,8 +422,8 @@ export function IntroChartPreview({
             onClick={() => setShowElliott((v) => !v)}
             className={`px-2 py-1 rounded-md border inline-flex items-center gap-1 transition-colors ${
               showElliott
-                ? "border-violet-500/50 bg-violet-500/15 text-violet-700 dark:text-violet-300"
-                : "border-border text-muted hover:text-text"
+                ? "glass-chip-active"
+                : "glass-chip"
             }`}
           >
             <Waves className="w-3 h-3" />

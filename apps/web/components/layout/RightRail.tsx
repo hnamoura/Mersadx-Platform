@@ -424,8 +424,8 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               }}
               className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors shrink-0 ${
                 active
-                  ? "bg-accent/15 text-accent border border-accent/40"
-                  : "text-muted hover:text-text hover:bg-surface-2"
+                  ? "glass-chip-active"
+                  : "border border-transparent text-muted hover:text-text hover:bg-white/[0.06]"
               }`}
               title={tx(btn.ar, btn.en)}
               aria-label={tx(btn.ar, btn.en)}
@@ -451,8 +451,8 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               onClick={() => setDrawerOpen((o) => !o)}
               className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors shrink-0 ${
                 drawerOpen
-                  ? "bg-accent/15 text-accent border border-accent/40"
-                  : "text-muted hover:text-text hover:bg-surface-2"
+                  ? "glass-chip-active"
+                  : "border border-transparent text-muted hover:text-text hover:bg-white/[0.06]"
               }`}
               title={tx(activeExtra.ar, activeExtra.en)}
               aria-label={tx(activeExtra.ar, activeExtra.en)}

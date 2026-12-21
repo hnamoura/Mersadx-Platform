@@ -335,15 +335,23 @@ export function buildChartStyles(
     candle: {
       type: CANDLE_TYPE_MAP[chartType],
       bar: {
-        upColor: glassCandles ? hexToRgbaString(upColor, 0.36) : upColor,
-        downColor: glassCandles ? hexToRgbaString(downColor, 0.36) : downColor,
-        noChangeColor: textColor,
-        upBorderColor: upColor,
-        downBorderColor: downColor,
-        noChangeBorderColor: textColor,
-        upWickColor: upColor,
-        downWickColor: downColor,
-        noChangeWickColor: textColor,
+        upColor: glassCandles
+          ? hexToRgbaString(upColor, 0.42)
+          : palette.isDark && !candleUpColor
+            ? "rgba(16, 185, 129, 0.38)"
+            : upColor,
+        downColor: glassCandles
+          ? hexToRgbaString(downColor, 0.38)
+          : palette.isDark && !candleDownColor
+            ? "rgba(244, 63, 94, 0.34)"
+            : downColor,
+        noChangeColor: palette.isDark ? "rgba(226, 232, 240, 0.72)" : textColor,
+        upBorderColor: glassCandles || (palette.isDark && !candleUpColor) ? (candleUpColor || "#34D399") : upColor,
+        downBorderColor: glassCandles || (palette.isDark && !candleDownColor) ? (candleDownColor || "#FB7185") : downColor,
+        noChangeBorderColor: palette.isDark ? "rgba(226, 232, 240, 0.72)" : textColor,
+        upWickColor: glassCandles || (palette.isDark && !candleUpColor) ? hexToRgbaString(candleUpColor || "#34D399", 0.85) : upColor,
+        downWickColor: glassCandles || (palette.isDark && !candleDownColor) ? hexToRgbaString(candleDownColor || "#FB7185", 0.85) : downColor,
+        noChangeWickColor: palette.isDark ? "rgba(226, 232, 240, 0.72)" : textColor,
       },
       area:
         chartType === "baseline" ||
@@ -417,7 +425,8 @@ export function buildChartStyles(
         text: { color: "#ffffff", size: canvasTextSize },
       },
       tooltip: {
-        showRule: legendVisible ? "always" : "none",
+        // Show indicator values on crosshair follow so titles never triple-stack with the collapsible legend
+        showRule: legendVisible ? "follow_cross" : "none",
         title: { color: strongText, size: canvasTextSize, family: bilingualFontFamily },
         legend: { color: textColor, size: canvasTextSize, family: bilingualFontFamily },
         features: createIndicatorTooltipFeatures({ textColor, accentColor, bgSurface2 }),

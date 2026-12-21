@@ -57,10 +57,10 @@ export const WatchlistRow: React.FC<WatchlistRowProps> = React.memo(
         onDragOver={(e) => e.preventDefault()}
         onDrop={onDrop}
         onClick={onSelect}
-        className={`relative flex items-center justify-between gap-2 px-2 py-1.5 rounded border cursor-pointer text-xs group select-none overflow-hidden transition-colors ${
+        className={`relative flex items-center justify-between gap-2 px-2 py-1.5 rounded-md cursor-pointer text-xs group select-none overflow-hidden transition-colors border-s-2 ${
           isSelected
-            ? "border-accent/60 bg-accent/10"
-            : "border-transparent hover:border-border hover:bg-surface-2"
+            ? "border-s-accent bg-accent/12"
+            : "border-s-transparent hover:border-s-accent/50 hover:bg-white/[0.045]"
         }`}
       >
         <div className="flex items-center gap-1.5 min-w-0 flex-1">

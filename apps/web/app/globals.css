@@ -23,6 +23,7 @@
 }
 
 :root,
+.dark,
 [data-theme="dark"] {
   color-scheme: dark;
   --bg: #06080e;
@@ -42,59 +43,59 @@
   /* Canonical Obsidian Liquid Glass Tokens */
   --glass-app-radial-1: rgba(79, 70, 229, 0.055);
   --glass-app-radial-2: rgba(51, 65, 85, 0.05);
-  --glass-app-radial-3: rgba(124, 58, 237, 0.04);
+  --glass-app-radial-3: rgba(124, 58, 237, 0.042);
 
-  --glass-bar-bg: rgba(10, 13, 22, 0.74);
+  --glass-bar-bg: rgba(10, 13, 22, 0.78);
   --glass-bar-border: rgba(255, 255, 255, 0.08);
-  --glass-bar-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --glass-bar-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
 
-  --glass-panel-bg: rgba(11, 14, 24, 0.78);
-  --glass-panel-border: rgba(255, 255, 255, 0.07);
-  --glass-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --glass-panel-bg: rgba(11, 14, 24, 0.80);
+  --glass-panel-border: rgba(255, 255, 255, 0.08);
+  --glass-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 
-  --glass-floating-bg: rgba(14, 18, 30, 0.84);
-  --glass-floating-border: rgba(255, 255, 255, 0.11);
+  --glass-floating-bg: rgba(10, 13, 22, 0.93);
+  --glass-floating-border: rgba(255, 255, 255, 0.13);
   --glass-floating-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --glass-floating-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+  --glass-floating-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
 
-  --glass-surface-bg: rgba(255, 255, 255, 0.03);
-  --glass-surface-hover-bg: rgba(255, 255, 255, 0.048);
+  --glass-surface-bg: rgba(255, 255, 255, 0.032);
+  --glass-surface-hover-bg: rgba(255, 255, 255, 0.052);
   --glass-surface-elevated-bg: rgba(255, 255, 255, 0.055);
-  --glass-surface-elevated-hover-bg: rgba(255, 255, 255, 0.08);
-  --glass-surface-border: rgba(255, 255, 255, 0.075);
-  --glass-surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --glass-surface-elevated-hover-bg: rgba(255, 255, 255, 0.085);
+  --glass-surface-border: rgba(255, 255, 255, 0.08);
+  --glass-surface-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.055);
 
-  --glass-chip-bg: rgba(255, 255, 255, 0.035);
-  --glass-chip-hover-bg: rgba(255, 255, 255, 0.065);
-  --glass-chip-border: rgba(255, 255, 255, 0.08);
-  --glass-chip-active-bg: rgba(124, 58, 237, 0.16);
-  --glass-chip-active-border: rgba(139, 92, 246, 0.44);
-  --glass-chip-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(124, 58, 237, 0.12);
+  --glass-chip-bg: rgba(255, 255, 255, 0.038);
+  --glass-chip-hover-bg: rgba(255, 255, 255, 0.075);
+  --glass-chip-border: rgba(255, 255, 255, 0.085);
+  --glass-chip-active-bg: rgba(139, 92, 246, 0.16);
+  --glass-chip-active-border: rgba(167, 139, 250, 0.38);
+  --glass-chip-active-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 
-  --glass-input-bg: rgba(4, 6, 12, 0.55);
+  --glass-input-bg: rgba(4, 6, 12, 0.58);
   --glass-input-border: rgba(255, 255, 255, 0.09);
-  --glass-input-focus-border: rgba(139, 92, 246, 0.58);
-  --glass-input-focus-ring: rgba(124, 58, 237, 0.22);
+  --glass-input-focus-border: rgba(167, 139, 250, 0.55);
+  --glass-input-focus-ring: rgba(139, 92, 246, 0.22);
 
-  --glass-modal-backdrop: rgba(3, 5, 10, 0.68);
+  --glass-modal-backdrop: rgba(3, 5, 10, 0.72);
   --glass-scrollbar: rgba(255, 255, 255, 0.12);
   --glass-scrollbar-hover: rgba(255, 255, 255, 0.24);
 
   /* Semantic Glass Badge Tokens */
-  --badge-bull-bg: rgba(16, 185, 129, 0.12);
-  --badge-bull-border: rgba(16, 185, 129, 0.30);
+  --badge-bull-bg: rgba(16, 185, 129, 0.13);
+  --badge-bull-border: rgba(52, 211, 153, 0.32);
   --badge-bull-text: #34d399;
 
-  --badge-bear-bg: rgba(244, 63, 94, 0.12);
-  --badge-bear-border: rgba(244, 63, 94, 0.30);
+  --badge-bear-bg: rgba(244, 63, 94, 0.13);
+  --badge-bear-border: rgba(251, 113, 133, 0.32);
   --badge-bear-text: #fb7185;
 
-  --badge-warn-bg: rgba(245, 158, 11, 0.12);
-  --badge-warn-border: rgba(245, 158, 11, 0.30);
+  --badge-warn-bg: rgba(245, 158, 11, 0.13);
+  --badge-warn-border: rgba(251, 191, 36, 0.32);
   --badge-warn-text: #fbbf24;
 
-  --badge-accent-bg: rgba(124, 58, 237, 0.14);
-  --badge-accent-border: rgba(139, 92, 246, 0.36);
+  --badge-accent-bg: rgba(139, 92, 246, 0.16);
+  --badge-accent-border: rgba(167, 139, 250, 0.38);
   --badge-accent-text: #c4b5fd;
 
   --badge-neutral-bg: rgba(255, 255, 255, 0.045);
@@ -117,6 +118,7 @@
   --skeleton-shine: rgba(255, 255, 255, 0.09);
 }
 
+.light,
 [data-theme="light"] {
   color-scheme: light;
   --bg: #f4f6fa;
@@ -408,38 +410,75 @@ html[lang="ar"][data-ui-density="large"] {
   /* Top bars, /ai header, bottom status bar */
   .glass-bar {
     background: var(--glass-bar-bg);
-    backdrop-filter: blur(16px) saturate(150%);
-    -webkit-backdrop-filter: blur(16px) saturate(150%);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
     border-color: var(--glass-bar-border);
     box-shadow: var(--glass-bar-highlight);
-    transition: background-color 220ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   /* Docked sidebars (ChartAIInspector, Watchlist, Symbol Details, Left Drawing Rail) */
   .glass-panel {
     background: var(--glass-panel-bg);
-    backdrop-filter: blur(18px) saturate(140%);
-    -webkit-backdrop-filter: blur(18px) saturate(140%);
+    backdrop-filter: blur(20px) saturate(145%);
+    -webkit-backdrop-filter: blur(20px) saturate(145%);
     border-color: var(--glass-panel-border);
     box-shadow: var(--glass-panel-highlight);
     scrollbar-width: thin;
     scrollbar-color: var(--glass-scrollbar) transparent;
-    transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 220ms ease,
-      opacity 220ms ease;
+    transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 150ms ease,
+      opacity 150ms ease;
   }
 
   /* Modals, dropdowns, indicator/MersadScript dialogs, replay bar, floating toolbars */
   .glass-floating {
     background: var(--glass-floating-bg);
-    backdrop-filter: blur(24px) saturate(160%);
-    -webkit-backdrop-filter: blur(24px) saturate(160%);
+    backdrop-filter: blur(28px) saturate(165%);
+    -webkit-backdrop-filter: blur(28px) saturate(165%);
     border: 1px solid var(--glass-floating-border);
     box-shadow: var(--glass-floating-highlight), var(--glass-floating-shadow);
-    transition: background-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
-      border-color 200ms cubic-bezier(0.22, 1, 0.36, 1),
-      box-shadow 200ms cubic-bezier(0.22, 1, 0.36, 1);
+    animation: mxMenuEnter 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    transition: background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Refined frosted trade pills (Buy / Sell) */
+  .glass-trade-buy {
+    background: rgba(16, 185, 129, 0.16);
+    border: 1px solid rgba(52, 211, 153, 0.42);
+    color: #ecfdf5;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+  .glass-trade-buy:hover {
+    background: rgba(16, 185, 129, 0.28);
+    border-color: rgba(52, 211, 153, 0.65);
+  }
+  .glass-trade-sell {
+    background: rgba(244, 63, 94, 0.16);
+    border: 1px solid rgba(251, 113, 133, 0.42);
+    color: #fff1f2;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+  .glass-trade-sell:hover {
+    background: rgba(244, 63, 94, 0.28);
+    border-color: rgba(251, 113, 133, 0.65);
+  }
+  [data-theme="light"] .glass-trade-buy,
+  .light .glass-trade-buy {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(4, 120, 87, 0.38);
+    color: #065f46;
+  }
+  [data-theme="light"] .glass-trade-sell,
+  .light .glass-trade-sell {
+    background: rgba(244, 63, 94, 0.13);
+    border-color: rgba(190, 18, 60, 0.36);
+    color: #9f1239;
   }
 
   /* Modal scrim (subtle dark glass veil behind floating dialogs) */
@@ -515,6 +554,31 @@ html[lang="ar"][data-ui-density="large"] {
     outline: none;
     border-color: var(--glass-input-focus-border);
     box-shadow: 0 0 0 3px var(--glass-input-focus-ring), inset 0 1px 2px rgba(0, 0, 0, 0.16);
+  }
+
+  /* Semantic Live badge + pulsing dot */
+  .glass-badge-live {
+    background: var(--badge-bull-bg);
+    border: 1px solid var(--badge-bull-border);
+    color: var(--badge-bull-text);
+  }
+  .glass-live-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 9999px;
+    background-color: var(--up);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55);
+    animation: mxLivePulse 2s ease-out infinite;
+  }
+
+  /* Subtle 1px resize handle glow */
+  .glass-resizer {
+    background: transparent;
+    transition: background-color 150ms ease, box-shadow 150ms ease;
+  }
+  .glass-resizer:hover {
+    background: rgba(139, 92, 246, 0.35);
+    box-shadow: 0 0 10px rgba(139, 92, 246, 0.35);
   }
 
   /* Standardized Semantic Glass Badges — ZERO backdrop-filter */
@@ -679,6 +743,23 @@ html[lang="ar"][data-ui-density="large"] {
   animation: mxScanSweep 1.6s ease-in-out infinite;
 }
 
+@keyframes mxMenuEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes mxLivePulse {
+  0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.55); }
+  70% { box-shadow: 0 0 0 5px rgba(16, 185, 129, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+}
+
 @keyframes mxFadeUp {
   from {
     opacity: 0;
@@ -774,6 +855,8 @@ html[lang="ar"][data-ui-density="large"] {
   .glass-bar,
   .glass-panel,
   .glass-floating,
+  .glass-live-dot,
+  .glass-resizer,
   .glass-surface,
   .glass-surface-elevated,
   .glass-chip,

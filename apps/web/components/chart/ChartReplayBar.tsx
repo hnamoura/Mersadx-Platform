@@ -46,7 +46,7 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
   const total = Math.max(20, chartActionsRef.current?.getReplayState?.().totalBars ?? 250);
 
   return (
-    <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl border border-accent/45 glass-floating text-xs tabular-nums">
+    <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl glass-floating text-xs tabular-nums">
       <span className="font-mono text-accent font-semibold">
         {tx(`الإعادة (${replayVisibleCount} شمعة)`, `Replay (${replayVisibleCount} bars)`)}
       </span>
@@ -95,7 +95,7 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
             chartActionsRef.current?.jumpToReplayDate?.(ts);
           }
         }}
-        className="hidden sm:inline-block rounded border border-border bg-surface-2 px-1 py-0.5 text-xs font-mono text-text outline-none focus:border-accent"
+        className="hidden sm:inline-block rounded-md glass-input px-1.5 py-0.5 text-xs font-mono outline-none"
         title={tx("الانتقال لتاريخ البداية", "Jump replay to date")}
         aria-label="Replay start date"
       />
@@ -118,10 +118,8 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
       <button
         type="button"
         onClick={() => setReplayPickingBar(!replayPickingBar)}
-        className={`flex items-center gap-1 px-1.5 py-0.5 rounded border text-xs transition-colors ${
-          replayPickingBar
-            ? "border-accent bg-accent text-white"
-            : "border-border bg-surface-2 text-muted hover:text-text"
+        className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-xs transition-colors ${
+          replayPickingBar ? "glass-chip-active" : "glass-chip"
         }`}
         title={tx("اضغط على أي شمعة بالشارت للبدء منها", "Click any historical bar on chart to start")}
         aria-label={tx("اختيار شمعة البداية", "Pick start bar")}
@@ -162,10 +160,8 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
       </button>
       <button
         onClick={() => setPaperOpen((p) => !p)}
-        className={`px-2 py-0.5 rounded border text-xs font-medium transition-colors ${
-          paperOpen
-            ? "border-accent bg-accent/15 text-accent"
-            : "border-border bg-surface-2 text-muted hover:text-text"
+        className={`px-2 py-0.5 rounded-md text-xs font-medium transition-colors ${
+          paperOpen ? "glass-chip-active" : "glass-chip"
         }`}
       >
         {tx("ورقي", "Paper")}
@@ -173,10 +169,8 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
       <button
         type="button"
         onClick={() => setReplayTesterOpen((v) => !v)}
-        className={`px-2 py-0.5 rounded border text-xs font-medium transition-colors ${
-          replayTesterOpen
-            ? "border-accent bg-accent/15 text-accent"
-            : "border-border bg-surface-2 text-muted hover:text-text"
+        className={`px-2 py-0.5 rounded-md text-xs font-medium transition-colors ${
+          replayTesterOpen ? "glass-chip-active" : "glass-chip"
         }`}
         title={tx("اختبار مؤشر أو استراتيجية على الشموع المغلقة", "Test Indicator / Strategy in Replay")}
       >
