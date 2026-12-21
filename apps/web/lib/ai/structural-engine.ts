@@ -16,6 +16,8 @@ import { detectDivergences } from "./divergence-engine";
 import { computeVolumeProfile } from "./volume-profile-engine";
 import { analyzeGannCycles, classifyMarketRegime } from "./regime-gann-engine";
 import { formatAIPricePlain } from "./format";
+import { runMultiSchoolConsensus } from "./consensus-engine";
+import { SELECTABLE_SCHOOLS, normalizeSelectedSchools } from "./types";
 import { detectCandlePatterns } from "@/lib/candle-patterns";
 import type {
   AIAnalysisPayload,
@@ -439,7 +441,7 @@ function aggregateBars(bars: SimpleBar[], factor: number): SimpleBar[] {
   return out;
 }
 
-function synthesizeMtfSignals(baseTf: string, bars: SimpleBar[]): MtfTimeframeSignal[] {
+export function synthesizeMtfSignals(baseTf: string, bars: SimpleBar[]): MtfTimeframeSignal[] {
   const specs: Array<{ tf: string; factor: number }> = [
     { tf: "15m", factor: 1 },
     { tf: "1h", factor: 2 },
@@ -575,29 +577,50 @@ function buildHarmonicTradeSetup(
   };
 }
 
+function wyckoffToZone(wyckoff: AIWyckoffAnalysis): AIZone {
+  return {
+    id: `wy-range-${wyckoff.timeStart}`,
+    type: wyckoff.direction === "bullish" ? "DEMAND" : "SUPPLY",
+    label: `Wyckoff ${wyckoff.schematic} (Phase ${wyckoff.phase})`,
+    price_high: wyckoff.rangeHigh,
+    price_low: wyckoff.rangeLow,
+    time_start: wyckoff.timeStart,
+    time_end: wyckoff.timeEnd,
+    color: wyckoff.direction === "bullish" ? "#10b981" : "#f43f5e",
+    status: "fresh",
+    confidence: wyckoff.confidence,
+    rationale: wyckoff.effortVsResultLabelEn,
+  };
+}
+
 /**
  * Full zero-cost client structural + Elliott Wave + Harmonic + Phase 3B analyzer.
- * Strictly isolates each school while reserving unified multi-methodology synthesis for `confluence`.
+ * Accepts a single school or a multi-select list. Single school keeps strict isolation;
+ * multi-school (2..15) derives the headline verdict strictly from the shared consensus.
  */
 export function analyzeChartLocally(
   bars: SimpleBar[],
-  school: AISchool,
+  schoolOrSchools: AISchool | readonly AISchool[],
   symbol: string,
   timeframe: string
 ): AIAnalysisPayload {
   const windowBars = bars.slice(-220);
-  const isConfluence = school === "confluence" || school === "general";
-  const includeElliott = school === "elliott" || isConfluence;
-  const includeHarmonic = school === "harmonic" || isConfluence;
+  const selectedSchools = normalizeSelectedSchools(schoolOrSchools);
+  const selectedSet = new Set<AISchool>(selectedSchools);
+  const has = (s: AISchool) => selectedSet.has(s);
+  const isMulti = selectedSchools.length > 1;
+  const isAll = selectedSchools.length >= SELECTABLE_SCHOOLS.length;
+  const school: AISchool = isMulti ? "confluence" : selectedSchools[0];
+  const includeElliott = has("elliott");
+  const includeHarmonic = has("harmonic");
   const includeStructure =
-    school === "ict" ||
-    school === "smc" ||
-    school === "sr" ||
-    school === "liquidity" ||
-    school === "mtf" ||
-    school === "regime" ||
-    isConfluence;
-  const includeFib = school === "fibonacci" || school === "ict" || isConfluence;
+    has("ict") ||
+    has("smc") ||
+    has("sr") ||
+    has("liquidity") ||
+    has("mtf") ||
+    has("regime");
+  const includeFib = has("fibonacci") || has("ict");
 
   const { primary: rawPrimaryWave, alternate: rawAlternateWave } = includeElliott
     ? detectElliottWaves(windowBars, symbol)
@@ -627,27 +650,53 @@ export function analyzeChartLocally(
     : { levels: [], oteZone: null, trend: trend };
 
   const wyckoff: AIWyckoffAnalysis | null =
-    school === "wyckoff" ? detectWyckoffStructure(windowBars, symbol) : null;
+    has("wyckoff") ? detectWyckoffStructure(windowBars, symbol) : null;
   const priceAction: AIPriceActionAnalysis | null =
-    school === "price_action" ? detectPriceActionAndSD(windowBars, symbol) : null;
+    has("price_action") ? detectPriceActionAndSD(windowBars, symbol) : null;
   const liquidity: AILiquidityAnalysis | null =
-    school === "liquidity" ? detectLiquidityAndOrderFlow(windowBars, symbol) : null;
+    has("liquidity") ? detectLiquidityAndOrderFlow(windowBars, symbol) : null;
   const divergences: AIDivergenceSignal[] | undefined =
-    school === "divergence" || isConfluence
+    has("divergence")
       ? detectDivergences(windowBars, symbol)
       : undefined;
   const volumeProfile: AIVolumeProfileAnalysis | null =
-    school === "volume_profile" ? computeVolumeProfile(windowBars, symbol) : null;
+    has("volume_profile") ? computeVolumeProfile(windowBars, symbol) : null;
   const regime: AIRegimeAnalysis | null =
-    school === "regime" || isConfluence ? classifyMarketRegime(windowBars) : null;
+    has("regime") ? classifyMarketRegime(windowBars) : null;
   const gannCycles: AIGannCyclesAnalysis | null =
-    school === "gann_cycles" ? analyzeGannCycles(windowBars, symbol) : null;
+    has("gann_cycles") ? analyzeGannCycles(windowBars, symbol) : null;
   const mtfSignals: MtfTimeframeSignal[] | undefined =
-    school === "mtf" ? synthesizeMtfSignals(timeframe, windowBars) : undefined;
+    has("mtf") ? synthesizeMtfSignals(timeframe, windowBars) : undefined;
 
-  // Filter zones strictly to the active school so methods never mix unexpectedly
+  // Filter zones strictly to the active school(s) so methods never mix unexpectedly
   let filteredZones: AIZone[] = [];
-  if (
+  if (isMulti && !isAll) {
+    const pool: AIZone[] = [];
+    if (wyckoff) pool.push(wyckoffToZone(wyckoff));
+    if (priceAction) pool.push(...priceAction.zones);
+    if (liquidity) pool.push(...liquidity.zones);
+    if (has("ict")) {
+      pool.push(
+        ...(oteZone ? [oteZone] : []),
+        ...baseZones.filter((z) => z.type === "FVG" || z.type === "OB" || z.type === "LIQ").slice(0, 4)
+      );
+    }
+    if (has("smc")) {
+      pool.push(
+        ...baseZones.filter((z) => z.type === "OB" || z.type === "SUPPLY" || z.type === "DEMAND").slice(0, 4)
+      );
+    }
+    if (has("sr")) pool.push(...baseZones.filter((z) => z.type === "SR").slice(0, 4));
+    if (has("mtf")) pool.push(...baseZones.slice(0, 3));
+    const seen = new Set<string>();
+    for (const z of pool) {
+      const key = z.id ?? `${z.type}-${z.price_low}-${z.price_high}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      filteredZones.push(z);
+    }
+    filteredZones = filteredZones.slice(0, 10);
+  } else if (
     school === "elliott" ||
     school === "harmonic" ||
     school === "patterns" ||
@@ -699,27 +748,29 @@ export function analyzeChartLocally(
   }
 
   const structureBreaks =
-    school === "ict" ||
-    school === "smc" ||
-    school === "liquidity" ||
-    school === "price_action" ||
-    school === "mtf" ||
-    school === "regime" ||
-    isConfluence
+    has("ict") ||
+    has("smc") ||
+    has("liquidity") ||
+    has("price_action") ||
+    has("mtf") ||
+    has("regime")
       ? rawBreaks
       : [];
-  const fibLevels = school === "fibonacci" || school === "ict" || isConfluence ? rawFibLevels : [];
+  const fibLevels = has("fibonacci") || has("ict") ? rawFibLevels : [];
 
   const { chartPatterns, candleConfirmations } = detectPatternsAndCandles(windowBars, filteredZones);
 
   const waveBias = primaryWave ? (primaryWave.actionableBias ?? primaryWave.direction) : null;
+  const consensus = runMultiSchoolConsensus(windowBars, symbol, timeframe, selectedSchools, {
+    mtfSignals,
+  });
   const harmonicBias = primaryHarmonic ? primaryHarmonic.direction : null;
   const topPattern = chartPatterns[0];
   const topDiv = divergences && divergences[0];
   const mtfBull = mtfSignals ? mtfSignals.filter((m) => m.bias === "bullish").length : 0;
   const mtfBear = mtfSignals ? mtfSignals.filter((m) => m.bias === "bearish").length : 0;
 
-  const bias: "bullish" | "bearish" | "neutral" =
+  const legacyBias: "bullish" | "bearish" | "neutral" =
     school === "elliott" && waveBias
       ? waveBias
       : school === "harmonic" && harmonicBias
@@ -752,11 +803,9 @@ export function analyzeChartLocally(
                               : "neutral"
                           : school === "gann_cycles" && gannCycles
                             ? gannCycles.direction
-                            : isConfluence && primaryWave && primaryWave.confidence >= 74 && waveBias
-                              ? waveBias
-                              : isConfluence && primaryHarmonic && primaryHarmonic.accuracyScore >= 76 && harmonicBias
-                                ? harmonicBias
                                 : trend;
+
+  const bias: "bullish" | "bearish" | "neutral" = isMulti ? consensus.overallBias : legacyBias;
 
   const lastClose = windowBars[windowBars.length - 1]?.close ?? 0;
   const waveInv =
@@ -836,7 +885,7 @@ export function analyzeChartLocally(
   const tradeSetup =
     harmonicSetup ?? buildTradeSetup(windowBars, bias, filteredZones, invalidationPrice, targetHint, symbol);
 
-  const confidence = Math.round(
+  const legacyConfidence = Math.round(
     school === "harmonic" && primaryHarmonic
       ? primaryHarmonic.accuracyScore
       : school === "harmonic"
@@ -863,16 +912,14 @@ export function analyzeChartLocally(
                           ? regime.confidence
                           : school === "gann_cycles" && gannCycles
                             ? gannCycles.confidence
-                            : syncedPrimaryWave
-                              ? syncedPrimaryWave.confidence * 0.55 + (structureBreaks.length > 0 ? 32 : 20)
-                              : primaryHarmonic
-                                ? primaryHarmonic.accuracyScore * 0.6 + (structureBreaks.length > 0 ? 28 : 18)
                                 : structureBreaks.length > 0
                                   ? 74
                                   : filteredZones.length > 0 || fibLevels.length > 0
                                     ? 68
                                     : 58
   );
+
+  const confidence = isMulti ? Math.round(consensus.agreementPct) : legacyConfidence;
 
   const freshCount = filteredZones.filter((z) => z.status === "fresh").length;
   const bosCount = structureBreaks.filter((b) => b.kind === "BOS").length;
@@ -979,17 +1026,30 @@ export function analyzeChartLocally(
         : `التحليل الشامل لـ ${symbol} (${timeframe}) (${biasAr}، ثقة ${confidence}%): ${freshCount} مناطق سيولة نشطة مع ${bosCount} BOS و${chochCount} CHoCH.`;
   }
 
+  if (isMulti) {
+    const vs = consensus.verdictStatus ?? bias;
+    const verdictEn = vs === "mixed" ? "MIXED" : bias.toUpperCase();
+    const verdictAr = vs === "mixed" ? "متباين" : biasAr;
+    const nVotes = consensus.votes.length;
+    const lead = consensus.overallBias === "bearish" ? consensus.bearishCount : consensus.overallBias === "bullish" ? consensus.bullishCount : Math.max(consensus.bullishCount, consensus.bearishCount);
+    summaryEn = `${symbol} (${timeframe}) ${nVotes}-school consensus (${verdictEn}, ${confidence}%): ${lead}/${nVotes} schools ${consensus.overallBias === "neutral" ? "lead" : consensus.overallBias} (${consensus.bullishCount} bullish / ${consensus.bearishCount} bearish / ${consensus.neutralCount} neutral).${consensus.counterTrendWarning ? ` ${consensus.counterTrendWarning.en}.` : ""}`;
+    summaryAr = `إجماع ${nVotes} مدارس لـ ${symbol} (${timeframe}) (${verdictAr}، ثقة ${confidence}%): ${lead}/${nVotes} مدارس ${biasAr} (${consensus.bullishCount} صاعدة / ${consensus.bearishCount} هابطة / ${consensus.neutralCount} محايدة).${consensus.counterTrendWarning ? ` ${consensus.counterTrendWarning.ar}.` : ""}`;
+  }
+
   const lastPrice = windowBars[windowBars.length - 1]?.close ?? 0;
   const atrSeries = computeATRSeries(windowBars, 14);
   const curAtr = atrSeries[atrSeries.length - 1] ?? Math.max(1e-6, lastPrice * 0.01);
   const atrPct = lastPrice > 0 ? (curAtr / lastPrice) * 100 : 1.0;
 
-  const bullProb =
+  const legacyBullProb =
     bias === "bullish"
       ? Math.max(54, Math.min(82, confidence))
       : bias === "bearish"
         ? Math.max(18, Math.min(46, 100 - confidence))
         : 50;
+  const multiW = consensus.bullishWeightPct + consensus.bearishWeightPct;
+  const multiBullProb = multiW > 0 ? Math.max(5, Math.min(95, Math.round((consensus.bullishWeightPct / multiW) * 100))) : 50;
+  const bullProb = isMulti ? multiBullProb : legacyBullProb;
   const bearProb = 100 - bullProb;
   const upTarget =
     bias === "bullish" && tradeSetup
@@ -1061,6 +1121,9 @@ export function analyzeChartLocally(
     symbol,
     timeframe,
     school,
+    selectedSchools,
+    consensus,
+    verdictStatus: isMulti ? (consensus.verdictStatus ?? bias) : bias,
     bias,
     confidence,
     summaryAr,
@@ -1108,6 +1171,20 @@ export function answerLocalQuestion(
   const q = query.toLowerCase();
   const lastClose = bars[bars.length - 1].close;
 
+  if (
+    analysis.consensus &&
+    (q.includes("consensus") || q.includes("conflict") || q.includes("verdict") || q.includes("overall") || q.includes("agree") || q.includes("إجماع") || q.includes("اجماع") || q.includes("تضارب") || q.includes("تعارض"))
+  ) {
+    const c = analysis.consensus;
+    const status = c.verdictStatus ?? c.overallBias;
+    const conflictsEn = c.conflicts.length > 0 ? ` Conflicts: ${c.conflicts.map((x) => x.titleEn).join(" | ")}.` : "";
+    const conflictsAr = c.conflicts.length > 0 ? ` التضارب: ${c.conflicts.map((x) => x.titleAr).join(" | ")}.` : "";
+    return tx(
+      `إجماع ${c.votes.length} مدرسة: ${status === "mixed" ? "متباين" : c.overallBias === "bullish" ? "صاعد" : c.overallBias === "bearish" ? "هابط" : "محايد"} (${c.agreementPct}%) — ${c.bullishCount} صاعدة / ${c.bearishCount} هابطة / ${c.neutralCount} محايدة.${conflictsAr}${c.counterTrendWarning ? ` ${c.counterTrendWarning.ar}.` : ""}`,
+      `${c.votes.length}-school consensus: ${status === "mixed" ? "MIXED" : c.overallBias.toUpperCase()} (${c.agreementPct}%) — ${c.bullishCount} bullish / ${c.bearishCount} bearish / ${c.neutralCount} neutral.${conflictsEn}${c.counterTrendWarning ? ` ${c.counterTrendWarning.en}.` : ""}`
+    );
+  }
+
   if (q.includes("wyckoff") || q.includes("spring") || q.includes("utad") || q.includes("وايكوف") || q.includes("تجميع") || q.includes("تصريف")) {
     const wy = analysis.wyckoff;
     if (wy) {
@@ -1140,7 +1217,7 @@ export function answerLocalQuestion(
     return tx("لا توجد إشارات دايفرجنس نشطة في النطاق الحالي.", "No active divergence signals in the current window.");
   }
 
-  if (q.includes("poc") || q.includes("npoc") || q.includes("vah") || q.includes("val") || q.includes("vwap") || q.includes("volume profile") || q.includes("بروفايل") || q.includes("حجم")) {
+  if (q.includes("poc") || q.includes("npoc") || q.includes("vah") || /\bval\b/.test(q) || q.includes("vwap") || q.includes("volume profile") || q.includes("بروفايل") || q.includes("حجم")) {
     const vp = analysis.volumeProfile;
     if (vp) {
       return tx(vp.summaryAr, vp.summaryEn);

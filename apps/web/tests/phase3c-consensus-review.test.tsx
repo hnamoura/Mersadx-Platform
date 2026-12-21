@@ -84,7 +84,7 @@ describe("Phase 3C — Consensus Scorecard, Setup Review, Outcome Tracker & UX P
   beforeEach(() => {
     useDrawingStore.getState().resetDrawings();
   });
-  it("runs all 14 schools locally in <100ms and surfaces opposing-school conflicts", () => {
+  it("runs all 15 schools locally in <100ms and surfaces opposing-school conflicts", () => {
     const bars = buildBarsFromAnchors([
       { idx: 0, price: 100 },
       { idx: 18, price: 130 },
@@ -97,12 +97,12 @@ describe("Phase 3C — Consensus Scorecard, Setup Review, Outcome Tracker & UX P
     ]);
 
     const report = runMultiSchoolConsensus(bars, "BTCUSDT", "1h");
-    expect(report.votes).toHaveLength(14);
-    expect(report.votes.map((v) => v.school)).toEqual([...CONSENSUS_SCHOOLS]);
+    expect(report.votes).toHaveLength(15);
+    expect(report.votes.map((v) => v.school).sort()).toEqual([...CONSENSUS_SCHOOLS].sort());
     expect(report.elapsedMs).toBeLessThan(100);
     expect(
       report.bullishCount + report.bearishCount + report.neutralCount
-    ).toBe(14);
+    ).toBe(15);
     expect(
       report.bullishWeightPct +
         report.bearishWeightPct +

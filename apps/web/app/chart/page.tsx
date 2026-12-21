@@ -10,6 +10,7 @@ import {
   type AISchool,
 } from "@/lib/store";
 import { analyzeChartLocally } from "@/lib/ai/structural-engine";
+import { SELECTABLE_SCHOOLS } from "@/lib/ai/types";
 import type { SimpleBar } from "@/lib/ai/elliott-engine";
 import { useLocale } from "@/lib/locale";
 import { useIsMobileViewport, useIsMobileLandscape } from "@/lib/mobile-chart-ux";
@@ -106,6 +107,7 @@ export default function ChartPage() {
     addCompareSymbol,
     removeCompareSymbol,
     aiSchool,
+    selectedSchools,
     aiBias,
     aiZones,
     aiAnalysis,
@@ -729,8 +731,11 @@ export default function ChartPage() {
     return sliced;
   };
 
-  const runLocalAIScan = async (schoolOverride?: AISchool, limitOverride?: 30 | 60 | 120 | 200) => {
-    const targetSchool = schoolOverride ?? aiSchool;
+  const runLocalAIScan = async (
+    schoolOverride?: AISchool | readonly AISchool[],
+    limitOverride?: 30 | 60 | 120 | 200
+  ) => {
+    const targetSchool = schoolOverride ?? selectedSchools;
     try {
       const candles = await loadAICandles(limitOverride);
       if (!candles.length) {
@@ -787,6 +792,7 @@ export default function ChartPage() {
           symbol,
           timeframe,
           school: aiSchool,
+          selected_schools: selectedSchools,
           locale,
           candles,
           structural_context: {
@@ -1089,9 +1095,17 @@ export default function ChartPage() {
                 className="flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-0.5 text-xs font-medium text-accent hover:bg-accent/20 transition-colors shrink-0"
                 title={tx("فتح لوحة التحليل الذكي", "Open Chart AI Inspector")}
               >
-                <span className="font-mono uppercase">{aiSchool}</span>
+                <span className="font-mono uppercase">
+                  {selectedSchools.length >= SELECTABLE_SCHOOLS.length
+                    ? "all"
+                    : selectedSchools.length === 1
+                      ? aiSchool
+                      : `${selectedSchools.length}/${SELECTABLE_SCHOOLS.length}`}
+                </span>
                 <span>·</span>
-                <span className="font-mono uppercase">{aiBias}</span>
+                <span className={`font-mono uppercase ${aiAnalysis?.verdictStatus === "mixed" ? "text-amber-400" : ""}`}>
+                  {aiAnalysis?.verdictStatus === "mixed" ? tx("متباين", "MIXED") : aiBias}
+                </span>
                 {aiAnalysis?.confidence ? <span className="font-mono tabular-nums">{aiAnalysis.confidence}%</span> : null}
               </button>
             )}
@@ -1187,9 +1201,17 @@ export default function ChartPage() {
                               className="flex items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-0.5 text-xs font-medium text-accent hover:bg-accent/20 transition-colors shrink-0"
                               title={tx("فتح لوحة التحليل الذكي", "Open Chart AI Inspector")}
                             >
-                              <span className="font-mono uppercase">{aiSchool}</span>
+                              <span className="font-mono uppercase">
+                                {selectedSchools.length >= SELECTABLE_SCHOOLS.length
+                                  ? "all"
+                                  : selectedSchools.length === 1
+                                    ? aiSchool
+                                    : `${selectedSchools.length}/${SELECTABLE_SCHOOLS.length}`}
+                              </span>
                               <span>·</span>
-                              <span className="font-mono uppercase">{aiBias}</span>
+                              <span className={`font-mono uppercase ${aiAnalysis?.verdictStatus === "mixed" ? "text-amber-400" : ""}`}>
+                                {aiAnalysis?.verdictStatus === "mixed" ? tx("متباين", "MIXED") : aiBias}
+                              </span>
                               {aiAnalysis?.confidence ? <span className="font-mono tabular-nums">{aiAnalysis.confidence}%</span> : null}
                             </button>
                           )}

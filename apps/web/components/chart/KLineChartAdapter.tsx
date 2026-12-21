@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { getAllowedLayerKeysForSchools } from "@/lib/ai/types";
 import {
   klineWsUrl,
   isDelayedSymbol,
@@ -218,7 +219,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     compareSymbols,
     aiZones,
     aiAnalysis,
-    aiLayerVisibility,
+    aiLayerVisibility: aiLayerVisibilityRaw,
+    selectedSchools,
     selectedAIOverlayId,
     setSelectedAIOverlayId,
     aiShowAlternateWave,
@@ -266,6 +268,16 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     setMobileAngleLock,
     chartActionsRef,
   } = useChartStore();
+
+  // Overlay scoping: a layer only renders when its toggle is on AND an active school owns it
+  const aiLayerVisibility = React.useMemo(() => {
+    const allowed = getAllowedLayerKeysForSchools(selectedSchools);
+    const scoped = { ...aiLayerVisibilityRaw } as Record<string, boolean | undefined>;
+    for (const key of Object.keys(scoped)) {
+      if (!allowed.has(key as keyof typeof aiLayerVisibilityRaw)) scoped[key] = false;
+    }
+    return scoped as unknown as typeof aiLayerVisibilityRaw;
+  }, [aiLayerVisibilityRaw, selectedSchools]);
   const isMatchingPrimary = isPrimary || symbol === storeSymbol;
   const { locale, dir, tx } = useLocale();
   const isMobileViewport = useIsMobileViewport();
@@ -2878,65 +2890,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           },
           onClick: () => {
             setSelectedAIOverlayId(selectedAIOverlayId === aw.id ? null : aw.id);
-            return true;
-          },
-        });
-      }
-    }
-
-    if (aiLayerVisibility.harmonics && aiAnalysis?.primaryHarmonic && aiAnalysis.primaryHarmonic.points.length >= 4) {
-      const ph = aiAnalysis.primaryHarmonic;
-      chart.createOverlay({
-        id: `ai-harmonic-${ph.id}`,
-        name: "aiHarmonicPattern",
-        groupId: "ai-harmonics",
-        lock: true,
-        points: [
-          { timestamp: ph.points[0].timestamp, value: ph.points[0].price },
-          {
-            timestamp: ph.points[ph.points.length - 1].timestamp,
-            value: ph.points[ph.points.length - 1].price,
-          },
-        ],
-        extendData: {
-          ...ph,
-          isAlternate: false,
-          showInvalidation: aiLayerVisibility.invalidation,
-          hideInvalidationLabel: Boolean(aiLayerVisibility.invalidation && aiAnalysis.invalidationPrice && aiAnalysis.invalidationPrice > 0),
-          symbol,
-          theme,
-          selected: selectedAIOverlayId === ph.id,
-        },
-        onClick: () => {
-          setSelectedAIOverlayId(selectedAIOverlayId === ph.id ? null : ph.id);
-          return true;
-        },
-      });
-
-      if (aiShowAlternateHarmonic && aiAnalysis.alternateHarmonic && aiAnalysis.alternateHarmonic.points.length >= 4) {
-        const ah = aiAnalysis.alternateHarmonic;
-        chart.createOverlay({
-          id: `ai-harmonic-${ah.id}`,
-          name: "aiHarmonicPattern",
-          groupId: "ai-harmonics",
-          lock: true,
-          points: [
-            { timestamp: ah.points[0].timestamp, value: ah.points[0].price },
-            {
-              timestamp: ah.points[ah.points.length - 1].timestamp,
-              value: ah.points[ah.points.length - 1].price,
-            },
-          ],
-          extendData: {
-            ...ah,
-            isAlternate: true,
-            showInvalidation: false,
-            symbol,
-            theme,
-            selected: selectedAIOverlayId === ah.id,
-          },
-          onClick: () => {
-            setSelectedAIOverlayId(selectedAIOverlayId === ah.id ? null : ah.id);
             return true;
           },
         });

@@ -3,7 +3,12 @@
 import { create } from "zustand";
 import type { AIAnalysis } from "@/lib/supabase";
 import {
+  deriveLegacySchool,
   getDefaultLayersForSchool,
+  getDefaultLayersForSchools,
+  nextSelectedSchools,
+  normalizeSelectedSchools,
+  SELECTABLE_SCHOOLS,
   type AIAnalysisPayload,
   type AILayerVisibility,
   type AISchool,
@@ -16,6 +21,8 @@ export interface AIStoreState {
   aiSummaryAr: string;
   aiSummaryEn: string;
   aiSchool: AISchool;
+  /** Multi-select active schools (all 15 = الشامل / All). */
+  selectedSchools: AISchool[];
   aiAnalysisLoading: boolean;
   aiBannerVisible: boolean;
   aiHistory: AIAnalysis[];
@@ -31,6 +38,11 @@ export interface AIStoreState {
   setAISummaryEn: (summaryEn: string) => void;
   setAISchoolState: (school: AISchool) => void;
   setAISchool: (school: AISchool) => void;
+  setSelectedSchools: (schools: readonly AISchool[]) => void;
+  /** Sync selection without resetting layer visibility (history restore). */
+  setSelectedSchoolsState: (schools: readonly AISchool[]) => void;
+  toggleSchool: (school: AISchool) => void;
+  selectAllSchools: () => void;
   setAIAnalysisLoading: (loading: boolean) => void;
   setAIBannerVisible: (visible: boolean) => void;
   setAIHistory: (history: AIAnalysis[]) => void;
@@ -60,6 +72,7 @@ function createInitialAIState() {
     aiSummaryAr: "",
     aiSummaryEn: "",
     aiSchool: "confluence" as AISchool,
+    selectedSchools: [...SELECTABLE_SCHOOLS] as AISchool[],
     aiAnalysisLoading: false,
     aiBannerVisible: true,
     aiHistory: [] as AIAnalysis[],
@@ -79,17 +92,57 @@ function createInitialAIState() {
  * without subscribing to the monolithic ChartContext, while `useChartStore()`
  * continues to mirror every field and action for 100% backwards compatibility.
  */
-export const useAIStore = create<AIStoreState>((set) => ({
+export const useAIStore = create<AIStoreState>((set, get) => ({
   ...createInitialAIState(),
   setAIZones: (zones) => set({ aiZones: zones }),
   setAIBias: (bias) => set({ aiBias: bias }),
   setAISummaryAr: (summaryAr) => set({ aiSummaryAr: summaryAr }),
   setAISummaryEn: (summaryEn) => set({ aiSummaryEn: summaryEn }),
-  setAISchoolState: (school) => set({ aiSchool: school }),
+  setAISchoolState: (school) =>
+    set(() => {
+      const schools = normalizeSelectedSchools(school);
+      return { aiSchool: deriveLegacySchool(schools), selectedSchools: schools };
+    }),
   setAISchool: (next) =>
-    set({
-      aiSchool: next,
-      aiLayerVisibility: getDefaultLayersForSchool(next),
+    set(() => {
+      const schools = normalizeSelectedSchools(next);
+      return {
+        aiSchool: deriveLegacySchool(schools),
+        selectedSchools: schools,
+        aiLayerVisibility: getDefaultLayersForSchools(schools),
+      };
+    }),
+  setSelectedSchools: (next) =>
+    set(() => {
+      const schools = normalizeSelectedSchools(next);
+      return {
+        aiSchool: deriveLegacySchool(schools),
+        selectedSchools: schools,
+        aiLayerVisibility: getDefaultLayersForSchools(schools),
+      };
+    }),
+  setSelectedSchoolsState: (next) =>
+    set(() => {
+      const schools = normalizeSelectedSchools(next);
+      return { aiSchool: deriveLegacySchool(schools), selectedSchools: schools };
+    }),
+  toggleSchool: (school) =>
+    set((state) => {
+      const schools = nextSelectedSchools(state.selectedSchools, school);
+      return {
+        aiSchool: deriveLegacySchool(schools),
+        selectedSchools: schools,
+        aiLayerVisibility: getDefaultLayersForSchools(schools),
+      };
+    }),
+  selectAllSchools: () =>
+    set(() => {
+      const schools: AISchool[] = [...SELECTABLE_SCHOOLS];
+      return {
+        aiSchool: "confluence" as AISchool,
+        selectedSchools: schools,
+        aiLayerVisibility: getDefaultLayersForSchools(schools),
+      };
     }),
   setAIAnalysisLoading: (loading) => set({ aiAnalysisLoading: loading }),
   setAIBannerVisible: (visible) => set({ aiBannerVisible: visible }),
@@ -136,8 +189,13 @@ export const useAIStore = create<AIStoreState>((set) => ({
       });
       return;
     }
-    const nextLayers = getDefaultLayersForSchool(payload.school);
-    if (payload.school === "fibonacci" && payload.zones.length > 0) {
+    const derived = normalizeSelectedSchools(payload.selectedSchools ?? payload.school);
+    // Keep array identity when unchanged so effects keyed on it don't re-fire (scan loops)
+    const cur = get().selectedSchools;
+    const nextSchools =
+      cur.length === derived.length && cur.every((s, i) => s === derived[i]) ? cur : derived;
+    const nextLayers = getDefaultLayersForSchools(nextSchools);
+    if (nextSchools.length === 1 && nextSchools[0] === "fibonacci" && payload.zones.length > 0) {
       nextLayers.zones = true;
     }
     set({
@@ -145,7 +203,8 @@ export const useAIStore = create<AIStoreState>((set) => ({
       selectedAIOverlayId: null,
       aiShowAlternateWave: false,
       aiShowAlternateHarmonic: false,
-      aiSchool: payload.school,
+      aiSchool: deriveLegacySchool(nextSchools),
+      selectedSchools: nextSchools,
       aiLayerVisibility: nextLayers,
       aiZones: payload.zones,
       aiBias: payload.bias,

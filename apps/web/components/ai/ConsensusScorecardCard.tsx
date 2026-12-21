@@ -2,65 +2,68 @@
 
 import * as React from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, Scale } from "lucide-react";
-import {
-  CONSENSUS_SCHOOLS,
-  runMultiSchoolConsensus,
-} from "@/lib/ai/consensus-engine";
+import { runMultiSchoolConsensus } from "@/lib/ai/consensus-engine";
 import type { SimpleBar } from "@/lib/ai/elliott-engine";
-import type { AISchool } from "@/lib/ai/types";
+import { SELECTABLE_SCHOOLS, type AIConsensusReport, type AISchool } from "@/lib/ai/types";
 
 interface ConsensusScorecardCardProps {
-  bars: SimpleBar[];
+  /** Shared consensus from `aiAnalysis.consensus` (single source of truth). */
+  report?: AIConsensusReport | null;
+  /** Fallback inputs, only used when `report` is not provided. */
+  bars?: SimpleBar[];
   symbol: string;
   timeframe: string;
-  activeSchool: AISchool;
-  onSelectSchool: (school: AISchool) => void;
+  selectedSchools: readonly AISchool[];
+  onToggleSchool: (school: AISchool) => void;
   locale: "ar" | "en";
   tx: (ar: string, en: string) => string;
 }
 
 export function ConsensusScorecardCard({
-  bars,
+  report: externalReport,
+  bars = [],
   symbol,
   timeframe,
-  activeSchool,
-  onSelectSchool,
+  selectedSchools,
+  onToggleSchool,
   locale,
   tx,
 }: ConsensusScorecardCardProps) {
-  const [expanded, setExpanded] = React.useState(
-    activeSchool === "confluence" || activeSchool === "general"
-  );
+  const isAll = selectedSchools.length >= SELECTABLE_SCHOOLS.length;
+  const [expanded, setExpanded] = React.useState(isAll);
   React.useEffect(() => {
-    setExpanded(activeSchool === "confluence" || activeSchool === "general");
-  }, [activeSchool]);
-  const [enabledSchools, setEnabledSchools] = React.useState<AISchool[]>([
-    ...CONSENSUS_SCHOOLS,
-  ]);
-  const [filterOpen, setFilterOpen] = React.useState(false);
+    setExpanded(isAll);
+  }, [isAll]);
 
-  const report = React.useMemo(() => {
+  // Fallback computation only when no shared report was supplied.
+  const report = React.useMemo<AIConsensusReport | null>(() => {
+    if (externalReport) return externalReport;
     if (bars.length < 15) return null;
-    return runMultiSchoolConsensus(bars, symbol, timeframe, enabledSchools);
-  }, [bars, symbol, timeframe, enabledSchools]);
+    return runMultiSchoolConsensus(bars, symbol, timeframe, selectedSchools);
+  }, [externalReport, bars, symbol, timeframe, selectedSchools]);
 
   if (!report) return null;
 
-  const toggleSchool = (s: AISchool) => {
-    setEnabledSchools((prev) => {
-      if (prev.includes(s)) {
-        return prev.length <= 2 ? prev : prev.filter((x) => x !== s);
-      }
-      return [...prev, s];
-    });
-  };
-
+  const n = report.votes.length;
+  const verdict = report.verdictStatus ?? report.overallBias;
   const biasBadgeClass =
-    report.overallBias === "bullish"
+    verdict === "bullish"
       ? "bg-up/15 text-up border-up/40"
-      : report.overallBias === "bearish"
+      : verdict === "bearish"
         ? "bg-down/15 text-down border-down/40"
         : "bg-amber-500/15 text-amber-400 border-amber-500/40";
+  const verdictLabel =
+    verdict === "mixed" ? tx("متباين", "MIXED") : report.overallBias;
+  const title = isAll
+    ? tx(`إجماع ${n} مدرسة`, `${n}-School Consensus`)
+    : n === 1
+      ? tx("إشارة المدرسة", "School Signal")
+      : tx(`إجماع ${n} مدارس`, `${n}-School Consensus`);
+  const warning = report.counterTrendWarning
+    ? locale === "ar"
+      ? report.counterTrendWarning.ar
+      : report.counterTrendWarning.en
+    : null;
 
   return (
     <div
@@ -74,7 +77,7 @@ export function ConsensusScorecardCard({
           className="flex items-center gap-1.5 font-semibold text-text hover:text-accent text-start"
         >
           <Scale className="w-3.5 h-3.5 text-accent shrink-0" />
-          <span>{tx("إجماع المدارس التحليلية", "Multi-School Consensus")}</span>
+          <span>{title}</span>
           {expanded ? (
             <ChevronUp className="w-3 h-3 text-muted" />
           ) : (
@@ -89,7 +92,7 @@ export function ConsensusScorecardCard({
           <span
             className={`px-1.5 py-0.5 rounded border font-mono text-[11px] font-bold uppercase ${biasBadgeClass}`}
           >
-            {report.overallBias} · {report.agreementPct}%
+            {verdictLabel} · {report.agreementPct}%
           </span>
         </div>
       </div>
@@ -132,52 +135,27 @@ export function ConsensusScorecardCard({
         </div>
       </div>
 
+      {warning && (
+        <div
+          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-400"
+          data-testid="counter-trend-warning"
+        >
+          {warning}
+        </div>
+      )}
+
       {expanded && (
         <div className="space-y-2 pt-1 border-t border-border/50">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-muted">
-              {tx(
-                `${report.votes.length} مدرسة مفعّلة`,
-                `${report.votes.length} active schools`
-              )}
+              {tx(`${n} مدرسة مفعّلة`, `${n} active schools`)}
             </span>
-            <button
-              type="button"
-              onClick={() => setFilterOpen((v) => !v)}
-              className="text-accent hover:underline"
-            >
-              {filterOpen
-                ? tx("إخفاء التخصيص", "Done")
-                : tx("تخصيص المدارس", "Configure")}
-            </button>
           </div>
 
-          {filterOpen && (
-            <div className="flex flex-wrap gap-1 p-1.5 rounded-lg bg-surface-2/60 border border-border/60">
-              {CONSENSUS_SCHOOLS.map((s) => {
-                const on = enabledSchools.includes(s);
-                return (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => toggleSchool(s)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase border ${
-                      on
-                        ? "border-accent/50 bg-accent/15 text-accent"
-                        : "border-border/50 text-muted opacity-60"
-                    }`}
-                  >
-                    {s}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Matrix Grid */}
+          {/* Matrix Grid — rows are the same multi-select used by the top chips */}
           <div className="grid grid-cols-2 gap-1">
             {report.votes.map((v) => {
-              const isSelected = activeSchool === v.school;
+              const isSelected = selectedSchools.includes(v.school) && !isAll;
               const pillColor =
                 v.bias === "bullish"
                   ? "text-up border-up/30 bg-up/5"
@@ -188,7 +166,7 @@ export function ConsensusScorecardCard({
                 <button
                   key={v.school}
                   type="button"
-                  onClick={() => onSelectSchool(v.school)}
+                  onClick={() => onToggleSchool(v.school)}
                   title={locale === "ar" ? v.signalAr : v.signalEn}
                   className={`flex items-center justify-between gap-1 px-2 py-1 rounded-md border text-start transition-colors ${
                     isSelected ? "ring-1 ring-accent " : ""
@@ -206,8 +184,8 @@ export function ConsensusScorecardCard({
             })}
           </div>
 
-          {/* Explicit Conflicts */}
-          {report.conflicts.length > 0 && (
+          {/* Explicit Conflicts (hidden for a single school) */}
+          {n > 1 && report.conflicts.length > 0 && (
             <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2 space-y-1">
               <div className="flex items-center gap-1 text-[11px] font-semibold text-amber-400">
                 <AlertTriangle className="w-3.5 h-3.5 shrink-0" />

@@ -17,6 +17,76 @@ export type AISchool =
   | "confluence"
   | "general";
 
+/**
+ * Canonical list of the 15 individually selectable analysis schools (UI chips).
+ * Every entry participates as a voting school in the multi-school consensus.
+ */
+export const SELECTABLE_SCHOOLS = [
+  "elliott",
+  "harmonic",
+  "wyckoff",
+  "patterns",
+  "price_action",
+  "liquidity",
+  "divergence",
+  "volume_profile",
+  "mtf",
+  "regime",
+  "gann_cycles",
+  "smc",
+  "ict",
+  "fibonacci",
+  "sr",
+] as const satisfies readonly AISchool[];
+
+export type SelectableSchool = (typeof SELECTABLE_SCHOOLS)[number];
+
+export type AIVerdictStatus = "bullish" | "bearish" | "neutral" | "mixed";
+
+export function isSelectableSchool(s: string): s is SelectableSchool {
+  return (SELECTABLE_SCHOOLS as readonly string[]).includes(s);
+}
+
+/** Normalize any school input into a unique, ordered, non-empty list of selectable schools. */
+export function normalizeSelectedSchools(
+  input: AISchool | readonly AISchool[] | null | undefined
+): AISchool[] {
+  const arr: readonly AISchool[] = Array.isArray(input)
+    ? (input as readonly AISchool[])
+    : input
+      ? [input as AISchool]
+      : [];
+  if (arr.some((s) => s === "confluence" || s === "general")) return [...SELECTABLE_SCHOOLS];
+  const set = new Set(arr.filter(isSelectableSchool));
+  const ordered = SELECTABLE_SCHOOLS.filter((s) => set.has(s));
+  return ordered.length > 0 ? ordered : [...SELECTABLE_SCHOOLS];
+}
+
+/**
+ * Ergonomic multi-select transition.
+ * - All active (الشامل): clicking a chip focuses exactly that school.
+ * - Subset mode: clicking toggles; never allows 0 active.
+ */
+export function nextSelectedSchools(
+  current: readonly AISchool[],
+  clicked: AISchool
+): AISchool[] {
+  if (!isSelectableSchool(clicked)) return [...SELECTABLE_SCHOOLS];
+  const cur = normalizeSelectedSchools(current);
+  if (cur.length >= SELECTABLE_SCHOOLS.length) return [clicked];
+  if (cur.includes(clicked)) {
+    if (cur.length <= 1) return cur;
+    return cur.filter((s) => s !== clicked);
+  }
+  return SELECTABLE_SCHOOLS.filter((s) => s === clicked || cur.includes(s));
+}
+
+/** Legacy single-value school derived from a multi-select list. */
+export function deriveLegacySchool(schools: readonly AISchool[]): AISchool {
+  const n = normalizeSelectedSchools(schools);
+  return n.length === 1 ? n[0] : "confluence";
+}
+
 export type AIZoneType =
   | "OB"
   | "FVG"
@@ -299,6 +369,65 @@ export function getDefaultLayersForSchool(school: AISchool): AILayerVisibility {
 }
 
 export const DEFAULT_AI_LAYERS: AILayerVisibility = getDefaultLayersForSchool("confluence");
+
+const LAYER_KEYS: Array<keyof AILayerVisibility> = [
+  "waves", "harmonics", "zones", "fib", "structure", "setup", "invalidation",
+  "wyckoff", "patterns", "liquidity", "divergences", "volumeProfile", "cycles",
+];
+
+/** Layer keys that make sense for a given school (what its single-school preset enables). */
+const SCHOOL_LAYER_KEYS: Partial<Record<AISchool, Array<keyof AILayerVisibility>>> = {
+  elliott: ["waves"],
+  harmonic: ["harmonics"],
+  wyckoff: ["wyckoff", "zones"],
+  patterns: ["patterns"],
+  price_action: ["zones", "structure"],
+  liquidity: ["liquidity", "zones", "structure"],
+  divergence: ["divergences"],
+  volume_profile: ["volumeProfile"],
+  mtf: ["zones", "structure"],
+  regime: ["structure"],
+  gann_cycles: ["cycles"],
+  smc: ["zones", "structure"],
+  ict: ["zones", "structure", "fib"],
+  fibonacci: ["fib"],
+  sr: ["zones"],
+};
+
+/** Layer keys allowed (toggleable / drawable) for the given active schools. */
+export function getAllowedLayerKeysForSchools(
+  schools: readonly AISchool[]
+): Set<keyof AILayerVisibility> {
+  const allowed = new Set<keyof AILayerVisibility>(["setup", "invalidation"]);
+  for (const s of normalizeSelectedSchools(schools)) {
+    for (const k of SCHOOL_LAYER_KEYS[s] ?? []) allowed.add(k);
+  }
+  return allowed;
+}
+
+/**
+ * Default layer visibility for a school set.
+ * All schools → the clean confluence preset; single → its own preset;
+ * subset → union of the member presets.
+ */
+export function getDefaultLayersForSchools(schools: readonly AISchool[]): AILayerVisibility {
+  const n = normalizeSelectedSchools(schools);
+  if (n.length >= SELECTABLE_SCHOOLS.length) return getDefaultLayersForSchool("confluence");
+  if (n.length === 1) return getDefaultLayersForSchool(n[0]);
+  const out: AILayerVisibility = {
+    waves: false, harmonics: false, zones: false, fib: false, structure: false,
+    setup: false, invalidation: true,
+    wyckoff: false, patterns: false, liquidity: false, divergences: false,
+    volumeProfile: false, cycles: false,
+  };
+  for (const s of n) {
+    const l = getDefaultLayersForSchool(s);
+    for (const k of LAYER_KEYS) {
+      if (l[k]) (out as unknown as Record<string, boolean>)[k] = true;
+    }
+  }
+  return out;
+}
 
 export interface AIScenarioCase {
   probability: number;
@@ -607,6 +736,10 @@ export interface AIConsensusReport {
   symbol: string;
   timeframe: string;
   overallBias: "bullish" | "bearish" | "neutral";
+  /** Headline verdict: `mixed` when neutral or when a high-severity conflict has heavy opposing weight. */
+  verdictStatus?: AIVerdictStatus;
+  /** Set when the opposing side carries >= 20% of the weight. */
+  counterTrendWarning?: { en: string; ar: string } | null;
   agreementPct: number;
   bullishCount: number;
   bearishCount: number;
@@ -730,6 +863,8 @@ export interface AIAnalysisPayload {
   gannCycles?: AIGannCyclesAnalysis | null;
   mtfSignals?: MtfTimeframeSignal[];
   consensus?: AIConsensusReport | null;
+  selectedSchools?: AISchool[];
+  verdictStatus?: AIVerdictStatus;
   analysisRange?: AIAnalysisRangeMeta;
   structureBreaks: AIStructureBreak[];
   fibLevels: AIFibLevel[];

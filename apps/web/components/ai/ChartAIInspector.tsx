@@ -52,6 +52,11 @@ import { ElliottWaveCard } from "./ElliottWaveCard";
 import { HarmonicPatternCard } from "./HarmonicPatternCard";
 import { TradeSetupCard } from "./TradeSetupCard";
 import { ConsensusScorecardCard } from "./ConsensusScorecardCard";
+import {
+  SELECTABLE_SCHOOLS,
+  getAllowedLayerKeysForSchools,
+  nextSelectedSchools,
+} from "@/lib/ai/types";
 import { SetupReviewCard } from "./SetupReviewCard";
 
 const SCHOOL_OPTIONS: Array<{ id: AISchool; labelEn: string; labelAr: string }> = [
@@ -91,7 +96,10 @@ const LAYER_META: Array<{ key: keyof AILayerVisibility; en: string; ar: string }
 
 interface ChartAIInspectorProps {
   bars?: SimpleBar[];
-  onRunLocalScan?: (schoolOverride?: AISchool, limitOverride?: 30 | 60 | 120 | 200) => void;
+  onRunLocalScan?: (
+    schoolOverride?: AISchool | readonly AISchool[],
+    limitOverride?: 30 | 60 | 120 | 200
+  ) => void;
   onEnhanceCloud?: () => void;
   aiBarsLimit?: 30 | 60 | 120 | 200;
   onChangeBarsLimit?: (limit: 30 | 60 | 120 | 200) => void;
@@ -131,6 +139,9 @@ export function ChartAIInspector({
     aiSummaryEn,
     aiSchool,
     setAISchool,
+    selectedSchools,
+    setSelectedSchools,
+    selectAllSchools,
     aiAnalysis,
     aiAnalysisLoading,
     aiBannerVisible,
@@ -211,21 +222,19 @@ export function ChartAIInspector({
   };
 
   const activeSchool = aiAnalysis?.school ?? aiSchool;
+  const activeSchools = selectedSchools;
+  const isAllSchools = activeSchools.length >= SELECTABLE_SCHOOLS.length;
   const targetSymbol = aiAnalysis?.symbol || symbol;
   const targetTimeframe = aiAnalysis?.timeframe || timeframe;
 
-  const allowWaves = activeSchool === "elliott" || activeSchool === "confluence" || activeSchool === "general";
-  const allowHarmonics = activeSchool === "harmonic" || activeSchool === "confluence" || activeSchool === "general";
-  const allowBreaks =
-    activeSchool === "ict" ||
-    activeSchool === "smc" ||
-    activeSchool === "liquidity" ||
-    activeSchool === "price_action" ||
-    activeSchool === "mtf" ||
-    activeSchool === "regime" ||
-    activeSchool === "confluence" ||
-    activeSchool === "general";
+  const allowWaves = activeSchools.includes("elliott");
+  const allowHarmonics = activeSchools.includes("harmonic");
+  const allowBreaks = ["ict", "smc", "liquidity", "price_action", "mtf", "regime"].some((s) =>
+    activeSchools.includes(s as AISchool)
+  );
   const scopedZones = React.useMemo(() => {
+    // Multi-school: the engine already scopes aiZones to the union of active schools
+    if (activeSchools.length > 1) return aiZones;
     if (
       activeSchool === "elliott" ||
       activeSchool === "harmonic" ||
@@ -244,7 +253,7 @@ export function ChartAIInspector({
     if (activeSchool === "sr") return aiZones.filter((z) => z.type === "SR");
     if (activeSchool === "fibonacci") return aiZones.filter((z) => z.type === "OTE");
     return aiZones;
-  }, [activeSchool, aiZones]);
+  }, [activeSchool, activeSchools, aiZones]);
 
   const activeBarsForEngines = React.useMemo(() => {
     if (bars.length > 0) return bars;
@@ -848,6 +857,7 @@ export function ChartAIInspector({
         symbol: targetSymbol,
         timeframe: targetTimeframe,
         school: activeSchool,
+        selected_schools: activeSchools,
         locale,
         question: clean,
         candles: sourceBars,
@@ -930,30 +940,27 @@ export function ChartAIInspector({
     }
   };
 
+  const allowedLayerKeys = getAllowedLayerKeysForSchools(activeSchools);
   const visibleLayerMeta = LAYER_META.filter((l) => {
-    if (activeSchool === "confluence" || activeSchool === "general") {
+    if (isAllSchools) {
       return ["waves", "harmonics", "patterns", "liquidity", "divergences", "zones", "fib", "structure", "setup", "invalidation"].includes(l.key);
     }
-    if (activeSchool === "elliott") return l.key === "waves" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "harmonic") return l.key === "harmonics" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "wyckoff") return l.key === "wyckoff" || l.key === "zones" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "patterns") return l.key === "patterns" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "price_action") return l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "liquidity") return l.key === "liquidity" || l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "divergence") return l.key === "divergences" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "volume_profile") return l.key === "volumeProfile" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "mtf") return l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "regime") return l.key === "structure" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "gann_cycles") return l.key === "cycles" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "ict") return l.key === "zones" || l.key === "fib" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "smc") return l.key === "zones" || l.key === "structure" || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "fibonacci") return l.key === "fib" || (scopedZones.length > 0 && l.key === "zones") || l.key === "setup" || l.key === "invalidation";
-    if (activeSchool === "sr") return l.key === "zones" || l.key === "setup" || l.key === "invalidation";
-    return true;
+    if (activeSchools.length === 1 && activeSchools[0] === "fibonacci" && l.key === "zones") {
+      return scopedZones.length > 0;
+    }
+    return allowedLayerKeys.has(l.key);
   });
 
   const qaChips =
-    activeSchool === "elliott"
+    activeSchools.length > 1
+      ? [
+          tx("ما إجماع المدارس والتضارب؟", "Consensus & conflicts?"),
+          tx("أين الإلغاء؟", "Where is invalidation?"),
+          ...(allowWaves ? [tx("ما هدف الموجة؟", "Next wave target?")] : []),
+          ...(allowHarmonics ? [tx("ما منطقة الانعكاس PRZ؟", "Where is the PRZ?")] : []),
+          tx("أفضل دخول R:R؟", "Best R:R setup?"),
+        ]
+      : activeSchool === "elliott"
       ? [
           tx("أين الإلغاء؟", "Where is invalidation?"),
           tx("ما هدف الموجة؟", "Next wave target?"),
@@ -1082,7 +1089,13 @@ export function ChartAIInspector({
             className="font-mono text-xs font-bold uppercase px-1.5 py-0.5 rounded bg-bg/70"
             style={{ color: biasColor }}
           >
-            {aiBias}
+            {aiAnalysis?.verdictStatus === "mixed" ? (
+              <span className="text-amber-400" title={aiAnalysis.consensus?.counterTrendWarning?.[locale === "ar" ? "ar" : "en"] ?? undefined}>
+                {tx("متباين", "MIXED")}
+              </span>
+            ) : (
+              aiBias
+            )}
             {aiAnalysis?.confidence ? ` · ${aiAnalysis.confidence}%` : ""}
           </span>
         </div>
@@ -1134,14 +1147,26 @@ export function ChartAIInspector({
           <div className="space-y-1.5">
             <div className="flex flex-wrap gap-1">
               {SCHOOL_OPTIONS.map((opt) => {
-                const active = aiSchool === opt.id;
+                const isAllChip = opt.id === "confluence";
+                // All chip is active only in full mode; individual chips only in subset mode
+                const active = isAllChip
+                  ? isAllSchools
+                  : !isAllSchools && activeSchools.includes(opt.id);
                 return (
                   <button
                     key={opt.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => {
-                      setAISchool(opt.id);
-                      onRunLocalScan?.(opt.id);
+                      if (isAllChip) {
+                        selectAllSchools();
+                        onRunLocalScan?.([...SELECTABLE_SCHOOLS]);
+                        return;
+                      }
+                      // All → [that school]; subset → toggle (never 0)
+                      const next = nextSelectedSchools(activeSchools, opt.id);
+                      setSelectedSchools(next);
+                      onRunLocalScan?.(next);
                     }}
                     className={`px-2 py-0.5 rounded-md text-xs font-medium border transition-colors ${
                       active
@@ -1150,6 +1175,11 @@ export function ChartAIInspector({
                     }`}
                   >
                     {locale === "ar" ? opt.labelAr : opt.labelEn}
+                    {isAllChip && !isAllSchools && (
+                      <span className="ms-1 font-mono text-[10px] opacity-70">
+                        {activeSchools.length}/{SELECTABLE_SCHOOLS.length}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -1354,13 +1384,15 @@ export function ChartAIInspector({
 
           {/* Phase 3C: Multi-School Consensus Scorecard */}
           <ConsensusScorecardCard
+            report={aiAnalysis?.consensus ?? null}
             bars={activeBarsForEngines}
             symbol={targetSymbol}
             timeframe={targetTimeframe}
-            activeSchool={activeSchool}
-            onSelectSchool={(sc) => {
-              setAISchool(sc);
-              onRunLocalScan?.(sc);
+            selectedSchools={activeSchools}
+            onToggleSchool={(sc) => {
+              const next = nextSelectedSchools(activeSchools, sc);
+              setSelectedSchools(next);
+              onRunLocalScan?.(next);
             }}
             locale={locale}
             tx={tx}
@@ -1415,18 +1447,28 @@ export function ChartAIInspector({
 
           {/* Actionable Trade Setup Card */}
           {aiAnalysis?.tradeSetup && (
-            <TradeSetupCard
-              setup={aiAnalysis.tradeSetup}
-              showOnChart={aiLayerVisibility.setup}
-              onToggleChart={() => setAILayerVisibility({ setup: !aiLayerVisibility.setup })}
-              onPromoteSetup={promoteSetupToDrawing}
-              onSendPaperTrade={handlePaperTrade}
-              onAlertPrice={(px, lbl, dir) => triggerAlert(px, lbl, dir)}
-              onAlertBundle={handleAlertBundle}
-              symbol={targetSymbol}
-              tx={tx}
-              locale={locale}
-            />
+            <div className="space-y-1.5">
+              {aiAnalysis.verdictStatus === "mixed" && (
+                <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] text-amber-400">
+                  {tx(
+                    "تنبيه: إشارات المدارس متباينة — تعامل مع الصفقة بحذر وبحجم مركز مخفف.",
+                    "Caution: Signals are MIXED — treat this setup as lower-conviction with reduced risk."
+                  )}
+                </div>
+              )}
+              <TradeSetupCard
+                setup={aiAnalysis.tradeSetup}
+                showOnChart={aiLayerVisibility.setup}
+                onToggleChart={() => setAILayerVisibility({ setup: !aiLayerVisibility.setup })}
+                onPromoteSetup={promoteSetupToDrawing}
+                onSendPaperTrade={handlePaperTrade}
+                onAlertPrice={(px, lbl, dir) => triggerAlert(px, lbl, dir)}
+                onAlertBundle={handleAlertBundle}
+                symbol={targetSymbol}
+                tx={tx}
+                locale={locale}
+              />
+            </div>
           )}
 
           {/* Phase 3B: Wyckoff Card */}

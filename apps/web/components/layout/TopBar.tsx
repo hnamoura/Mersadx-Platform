@@ -6,6 +6,7 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useChartStore, type AISchool } from "@/lib/store";
+import { SELECTABLE_SCHOOLS } from "@/lib/ai/types";
 import { getSupabaseClient } from "@/lib/supabase";
 import { findSimilarMoments, type SimilarMomentMatch } from "@/lib/similar-moments";
 import { useLocale } from "@/lib/locale";
@@ -129,7 +130,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     editingChartScriptId,
     setEditingChartScriptId,
     aiSchool,
-    setAISchool,
+    selectedSchools,
+    toggleSchool,
+    selectAllSchools,
     aiZones,
     aiSummaryAr,
     aiSummaryEn,
@@ -1276,7 +1279,14 @@ export const TopBar: React.FC<TopBarProps> = ({
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">AI</span>
-                <span className="hidden lg:inline font-mono text-xs uppercase opacity-80">· {aiSchool}</span>
+                <span className="hidden lg:inline font-mono text-xs uppercase opacity-80">
+                  ·{" "}
+                  {selectedSchools.length >= SELECTABLE_SCHOOLS.length
+                    ? "all"
+                    : selectedSchools.length === 1
+                      ? aiSchool
+                      : `${selectedSchools.length}/${SELECTABLE_SCHOOLS.length}`}
+                </span>
                 <span className="hidden xl:inline text-xs font-mono tabular-nums text-muted">
                   {quotaUsed}/{quotaLimit}
                 </span>
@@ -1322,7 +1332,14 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <span>{tx("تشغيل التحليل الآن", "Run Chart AI Scan")}</span>
                   </button>
                   <div className="px-1.5 py-1 space-y-1">
-                    <div className="text-[11px] text-muted">{tx("المدرسة التحليلية", "Analysis School")}</div>
+                    <div className="text-[11px] text-muted">
+                      {tx("المدارس التحليلية", "Analysis Schools")}
+                      {selectedSchools.length < SELECTABLE_SCHOOLS.length && (
+                        <span className="ms-1 font-mono">
+                          {selectedSchools.length}/{SELECTABLE_SCHOOLS.length}
+                        </span>
+                      )}
+                    </div>
                     <div className="grid grid-cols-3 gap-1">
                       {(
                         [
@@ -1343,21 +1360,27 @@ export const TopBar: React.FC<TopBarProps> = ({
                           "fibonacci",
                           "sr",
                         ] as AISchool[]
-                      ).map((sc) => (
-                        <button
-                          key={sc}
-                          type="button"
-                          onClick={() => setAISchool(sc)}
-                          title={sc}
-                          className={`px-1.5 py-0.5 rounded border text-[10px] font-mono uppercase truncate ${
-                            aiSchool === sc
-                              ? "border-accent bg-accent text-white"
-                              : "border-border bg-surface-2 text-muted hover:text-text"
-                          }`}
-                        >
-                          {sc}
-                        </button>
-                      ))}
+                      ).map((sc) => {
+                        const isAllChip = sc === "confluence";
+                        const allActive = selectedSchools.length >= SELECTABLE_SCHOOLS.length;
+                        const active = isAllChip ? allActive : !allActive && selectedSchools.includes(sc);
+                        return (
+                          <button
+                            key={sc}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => (isAllChip ? selectAllSchools() : toggleSchool(sc))}
+                            title={sc}
+                            className={`px-1.5 py-0.5 rounded border text-[10px] font-mono uppercase truncate ${
+                              active
+                                ? "border-accent bg-accent text-white"
+                                : "border-border bg-surface-2 text-muted hover:text-text"
+                            }`}
+                          >
+                            {sc}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                   <button

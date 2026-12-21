@@ -593,6 +593,10 @@ export interface ChartState {
   aiSummaryAr: string;
   aiSummaryEn: string;
   aiSchool: AISchool;
+  selectedSchools: AISchool[];
+  setSelectedSchools: (schools: readonly AISchool[]) => void;
+  toggleSchool: (school: AISchool) => void;
+  selectAllSchools: () => void;
   setAISchool: (school: AISchool) => void;
   aiAnalysisLoading: boolean;
   aiBannerVisible: boolean;

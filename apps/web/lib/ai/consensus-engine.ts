@@ -10,31 +10,26 @@ import {
   computeFibLadder,
   detectPatternsAndCandles,
   detectStructureAndZones,
+  synthesizeMtfSignals,
 } from "./structural-engine";
 import { formatAIPricePlain } from "./format";
 import type {
   AIConsensusConflict,
   AIConsensusReport,
   AIConsensusSchoolVote,
+  AIVerdictStatus,
   AISchool,
+  MtfTimeframeSignal,
 } from "./types";
+import { SELECTABLE_SCHOOLS } from "./types";
 
-export const CONSENSUS_SCHOOLS: readonly AISchool[] = [
-  "elliott",
-  "harmonic",
-  "wyckoff",
-  "patterns",
-  "price_action",
-  "liquidity",
-  "divergence",
-  "volume_profile",
-  "smc",
-  "ict",
-  "fibonacci",
-  "sr",
-  "regime",
-  "gann_cycles",
-] as const;
+/** All 15 voting schools (every UI chip participates, MTF included). */
+export const CONSENSUS_SCHOOLS: readonly AISchool[] = SELECTABLE_SCHOOLS;
+
+export interface ConsensusOptions {
+  /** Pre-computed multi-timeframe signals (otherwise synthesized from the bars). */
+  mtfSignals?: MtfTimeframeSignal[];
+}
 
 const SCHOOL_LABELS: Record<string, { en: string; ar: string }> = {
   elliott: { en: "Elliott", ar: "إليوت" },
@@ -51,6 +46,7 @@ const SCHOOL_LABELS: Record<string, { en: string; ar: string }> = {
   sr: { en: "S/R", ar: "دعم/مقاومة" },
   regime: { en: "Regime", ar: "نظام السوق" },
   gann_cycles: { en: "Gann Cycles", ar: "جان/الدورات" },
+  mtf: { en: "MTF", ar: "الأطر الزمنية" },
 };
 
 function nowMsPrecise(): number {
@@ -68,7 +64,8 @@ export function runMultiSchoolConsensus(
   bars: SimpleBar[],
   symbol: string,
   timeframe: string,
-  enabledSchools?: readonly AISchool[]
+  enabledSchools?: readonly AISchool[],
+  options?: ConsensusOptions
 ): AIConsensusReport {
   const t0 = nowMsPrecise();
   const windowBars = bars.slice(-220);
@@ -89,6 +86,9 @@ export function runMultiSchoolConsensus(
     activeSet.has("ict") ||
     activeSet.has("sr") ||
     activeSet.has("patterns");
+  const mtfSignals = activeSet.has("mtf")
+    ? (options?.mtfSignals ?? synthesizeMtfSignals(timeframe, windowBars))
+    : [];
   const structRes = needStructure
     ? detectStructureAndZones(windowBars)
     : { zones: [], breaks: [], trend: "neutral" as const };
@@ -143,7 +143,7 @@ export function runMultiSchoolConsensus(
       labelEn: lbl.en,
       labelAr: lbl.ar,
       bias,
-      confidence: Math.max(25, Math.min(98, Math.round(confidence))),
+      confidence: Math.max(25, Math.min(100, Math.round(confidence))),
       signalEn,
       signalAr,
     });
@@ -235,12 +235,32 @@ export function runMultiSchoolConsensus(
   }
 
   if (activeSet.has("divergence")) {
-    const topDiv = divRes[0];
+    // Aggregate ALL detected divergences (weighted) instead of only the first one
+    let dBull = 0;
+    let dBear = 0;
+    for (const d of divRes) {
+      if (d.direction === "bullish") dBull += d.confidence;
+      else if (d.direction === "bearish") dBear += d.confidence;
+    }
+    const dirTotal = dBull + dBear;
+    const winDir: "bullish" | "bearish" | "neutral" =
+      dBull > dBear * 1.1 ? "bullish" : dBear > dBull * 1.1 ? "bearish" : "neutral";
+    const topDiv =
+      winDir === "neutral"
+        ? undefined
+        : divRes
+            .filter((d) => d.direction === winDir)
+            .sort((a, b2) => b2.confidence - a.confidence)[0];
     const b = topDiv ? topDiv.direction : "neutral";
+    const divConf = topDiv
+      ? topDiv.confidence * (dirTotal > 0 ? 0.6 + 0.4 * (Math.max(dBull, dBear) / dirTotal) : 1)
+      : divRes.length > 0
+        ? 50
+        : 45;
     pushVote(
       "divergence",
       b,
-      topDiv ? topDiv.confidence : 45,
+      divConf,
       topDiv ? `${topDiv.direction === "bullish" ? "Bullish" : "Bearish"} ${topDiv.indicator} div` : "No divergence",
       topDiv ? `دايفرجنس ${topDiv.indicator} ${topDiv.direction === "bullish" ? "صاعد" : "هابط"}` : "لا يوجد دايفرجنس"
     );
@@ -258,31 +278,73 @@ export function runMultiSchoolConsensus(
     );
   }
 
+  // Zone side relative to price: demand/support-like below, supply/resistance-like above.
+  const zoneSide = (z: { price_low: number; price_high: number }): 1 | -1 | 0 => {
+    if (lastClose <= 0) return 0;
+    if (z.price_high < lastClose) return 1;
+    if (z.price_low > lastClose) return -1;
+    return 0;
+  };
+  const proximityWeight = (z: { price_low: number; price_high: number }): number => {
+    const mid = (z.price_low + z.price_high) / 2;
+    const distPct = lastClose > 0 ? Math.abs(mid - lastClose) / lastClose : 1;
+    return distPct <= 0.01 ? 1.5 : distPct <= 0.03 ? 1 : 0.5;
+  };
+  const sign = (n: number, eps = 0.5): "bullish" | "bearish" | "neutral" =>
+    n > eps ? "bullish" : n < -eps ? "bearish" : "neutral";
+
+  // SMC = market structure (BOS/CHoCH) + Order Block positioning.
+  // ICT = FVG + liquidity draw + OTE alignment. They deliberately do NOT share the
+  // same break-direction input, so market structure is not double-weighted.
   if (activeSet.has("smc")) {
     const lastBrk = structRes.breaks[structRes.breaks.length - 1];
-    const smcZones = structRes.zones.filter((z) => z.type === "OB" || z.type === "SUPPLY" || z.type === "DEMAND");
-    const b = lastBrk ? lastBrk.direction : structRes.trend;
-    const conf = lastBrk ? 74 + Math.min(14, smcZones.length * 4) : 56;
+    const obs = structRes.zones.filter(
+      (z) => z.type === "OB" || z.type === "SUPPLY" || z.type === "DEMAND"
+    );
+    const brkScore = lastBrk ? (lastBrk.direction === "bullish" ? 1 : -1) * (lastBrk.kind === "CHoCH" ? 2 : 1.5) : 0;
+    const obScore = obs.reduce((acc, z) => acc + zoneSide(z) * proximityWeight(z) * 0.6, 0);
+    const total = brkScore + obScore;
+    const b = sign(total);
+    const conf = (lastBrk ? 66 : 52) + Math.min(18, obs.length * 3 + Math.abs(total) * 3);
     pushVote(
       "smc",
       b,
-      conf,
-      lastBrk ? `${b === "bullish" ? "Bullish" : "Bearish"} ${lastBrk.kind}` : `${smcZones.length} Order Blocks`,
-      lastBrk ? `${lastBrk.kind} ${b === "bullish" ? "صاعد" : "هابط"}` : `${smcZones.length} كتل أوامر`
+      b === "neutral" ? 50 : conf,
+      lastBrk ? `${lastBrk.kind} ${lastBrk.direction} + ${obs.length} OB` : `${obs.length} Order Blocks`,
+      lastBrk ? `${lastBrk.kind} ${lastBrk.direction === "bullish" ? "صاعد" : "هابط"} + ${obs.length} كتل أوامر` : `${obs.length} كتل أوامر`
     );
   }
 
   if (activeSet.has("ict")) {
-    const lastBrk = structRes.breaks[structRes.breaks.length - 1];
-    const fvgCount = structRes.zones.filter((z) => z.type === "FVG" || z.type === "OB" || z.type === "LIQ").length;
-    const b = lastBrk ? lastBrk.direction : structRes.trend;
-    const conf = (fibRes.oteZone ? 68 : 60) + Math.min(18, fvgCount * 4);
+    const fvgs = structRes.zones.filter((z) => z.type === "FVG" || z.type === "IFVG");
+    const liqZones = structRes.zones.filter((z) => z.type === "LIQ");
+    const fvgScore = fvgs.reduce((acc, z) => acc + zoneSide(z) * proximityWeight(z) * 0.7, 0);
+    // Draw on liquidity: nearest liquidity pool above = bullish draw, below = bearish draw
+    let liqScore = 0;
+    let nearest = Infinity;
+    for (const z of liqZones) {
+      const mid = (z.price_low + z.price_high) / 2;
+      const d = Math.abs(mid - lastClose);
+      if (d < nearest && lastClose > 0) {
+        nearest = d;
+        liqScore = mid > lastClose ? 1 : -1;
+      }
+    }
+    const ote = fibRes.oteZone;
+    const inOte = Boolean(
+      ote && lastClose >= Math.min(ote.price_low, ote.price_high) * 0.998 && lastClose <= Math.max(ote.price_low, ote.price_high) * 1.002
+    );
+    const oteScore = inOte ? (fibRes.trend === "bullish" ? 2 : -2) : 0;
+    const total = fvgScore + liqScore + oteScore;
+    const b = sign(total);
+    const fvgCount = fvgs.length;
+    const conf = (inOte ? 70 : 58) + Math.min(18, fvgCount * 3 + liqZones.length * 2 + Math.abs(total) * 2);
     pushVote(
       "ict",
       b,
-      conf,
-      lastBrk ? `${lastBrk.kind} + ${fvgCount} FVG/OB` : `${fvgCount} FVG/OTE zones`,
-      lastBrk ? `${lastBrk.kind} مع ${fvgCount} فجوات` : `${fvgCount} مناطق FVG/OTE`
+      b === "neutral" ? 50 : conf,
+      `${fvgCount} FVG + ${liqZones.length} liquidity${inOte ? " + OTE" : ""}`,
+      `${fvgCount} فجوات FVG + ${liqZones.length} سيولة${inOte ? " + OTE" : ""}`
     );
   }
 
@@ -304,8 +366,16 @@ export function runMultiSchoolConsensus(
 
   if (activeSet.has("sr")) {
     const srZones = structRes.zones.filter((z) => z.type === "SR");
-    const nearSupport = srZones.find((z) => lastClose >= z.price_low && lastClose <= z.price_high * 1.008);
-    const nearRes = srZones.find((z) => lastClose <= z.price_high && lastClose >= z.price_low * 0.992);
+    const isResZone = (z: { label?: string; id?: string; price_low: number; price_high: number }) =>
+      /resist/i.test(z.label ?? "") ||
+      /sr-res/i.test(z.id ?? "") ||
+      (!/support/i.test(z.label ?? "") && !/sr-sup/i.test(z.id ?? "") && (z.price_low + z.price_high) / 2 > lastClose);
+    const nearSupport = srZones.find(
+      (z) => !isResZone(z) && lastClose >= z.price_low * 0.992 && lastClose <= z.price_high * 1.008
+    );
+    const nearRes = srZones.find(
+      (z) => isResZone(z) && lastClose <= z.price_high * 1.008 && lastClose >= z.price_low * 0.992
+    );
     const b: "bullish" | "bearish" | "neutral" = nearSupport
       ? "bullish"
       : nearRes
@@ -334,6 +404,20 @@ export function runMultiSchoolConsensus(
       rg ? rg.confidence : 50,
       rg ? `${rg.labelEn} (ADX ${rg.adx14})` : "Neutral regime",
       rg ? `${rg.labelAr} (ADX ${rg.adx14})` : "نظام محايد"
+    );
+  }
+
+  if (activeSet.has("mtf")) {
+    const mBull = mtfSignals.filter((m) => m.bias === "bullish").length;
+    const mBear = mtfSignals.filter((m) => m.bias === "bearish").length;
+    const b: "bullish" | "bearish" | "neutral" =
+      mBull > mBear ? "bullish" : mBear > mBull ? "bearish" : "neutral";
+    pushVote(
+      "mtf",
+      b,
+      b === "neutral" ? 48 : Math.min(92, 54 + Math.max(mBull, mBear) * 9),
+      `${mBull} bullish / ${mBear} bearish TFs`,
+      `${mBull} أطر صاعدة / ${mBear} أطر هابطة`
     );
   }
 
@@ -419,6 +503,26 @@ export function runMultiSchoolConsensus(
     }
   }
   conflicts.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "high" ? -1 : 1));
+  const finalConflicts = votes.length <= 1 ? [] : conflicts.slice(0, 4);
+
+  const opposingWeightPct =
+    overallBias === "bullish" ? bearishWeightPct : overallBias === "bearish" ? bullishWeightPct : 0;
+  const hasHighConflict = finalConflicts.some((c) => c.severity === "high");
+  const verdictStatus: AIVerdictStatus =
+    overallBias === "neutral" || (opposingWeightPct >= 30 && hasHighConflict)
+      ? "mixed"
+      : overallBias;
+  const opposers = votes
+    .filter((v) => v.bias !== "neutral" && v.bias !== overallBias && v.confidence >= 55)
+    .sort((a, b) => b.confidence - a.confidence)
+    .slice(0, 3);
+  const counterTrendWarning =
+    votes.length > 1 && overallBias !== "neutral" && opposingWeightPct >= 20 && opposers.length > 0
+      ? {
+          en: `Counter-trend note: ${opposers.map((v) => `${v.labelEn} ${v.signalEn}`).join("; ")}`,
+          ar: `تنبيه ضد الاتجاه: ${opposers.map((v) => `${v.labelAr} (${v.signalAr})`).join("؛ ")}`,
+        }
+      : null;
 
   const elapsedMs = Number((nowMsPrecise() - t0).toFixed(2));
 
@@ -426,6 +530,8 @@ export function runMultiSchoolConsensus(
     symbol,
     timeframe,
     overallBias,
+    verdictStatus,
+    counterTrendWarning,
     agreementPct: Math.max(0, Math.min(100, dominantPct)),
     bullishCount,
     bearishCount,
@@ -434,7 +540,7 @@ export function runMultiSchoolConsensus(
     bearishWeightPct,
     neutralWeightPct,
     votes,
-    conflicts: conflicts.slice(0, 4),
+    conflicts: finalConflicts,
     elapsedMs,
   };
 }

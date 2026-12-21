@@ -437,6 +437,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const aiSummaryEn = useAIStore((s) => s.aiSummaryEn);
   const setAISummaryEn = useAIStore((s) => s.setAISummaryEn);
   const aiSchool = useAIStore((s) => s.aiSchool);
+  const selectedSchools = useAIStore((s) => s.selectedSchools);
+  const setSelectedSchools = useAIStore((s) => s.setSelectedSchools);
+  const setSelectedSchoolsState = useAIStore((s) => s.setSelectedSchoolsState);
+  const toggleSchool = useAIStore((s) => s.toggleSchool);
+  const selectAllSchools = useAIStore((s) => s.selectAllSchools);
   const setAISchoolState = useAIStore((s) => s.setAISchoolState);
   const setAISchool = useAIStore((s) => s.setAISchool);
   const aiAnalysisLoading = useAIStore((s) => s.aiAnalysisLoading);
@@ -881,7 +886,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           const restored = last.payload as AIAnalysisPayload;
           setAIAnalysisState(restored);
           if (restored.school) {
-            setAISchoolState(restored.school);
+            setSelectedSchoolsState(restored.selectedSchools ?? [restored.school]);
             const layers = getDefaultLayersForSchool(restored.school);
             if (restored.school === "fibonacci" && Array.isArray(restored.zones) && restored.zones.length > 0) {
               layers.zones = true;
@@ -3127,6 +3132,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       aiSummaryAr,
       aiSummaryEn,
       aiSchool,
+      selectedSchools,
+      setSelectedSchools,
+      toggleSchool,
+      selectAllSchools,
       setAISchool,
       aiAnalysisLoading,
       aiBannerVisible,
@@ -4360,6 +4369,10 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       aiSummaryAr,
       aiSummaryEn,
       aiSchool,
+      selectedSchools,
+      setSelectedSchools,
+      toggleSchool,
+      selectAllSchools,
       setAISchool,
       aiAnalysisLoading,
       setAIAnalysisLoadingState,

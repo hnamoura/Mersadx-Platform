@@ -306,8 +306,15 @@ export function analyzeGannCycles(
   }
   squareOf9Levels.sort((a, b) => a.price - b.price);
 
+  // A weak cycle (< 25%) carries no directional edge
   const direction: "bullish" | "bearish" | "neutral" =
-    latestPivot.kind === "low" ? "bullish" : latestPivot.kind === "high" ? "bearish" : "neutral";
+    cycleStrength < 0.25
+      ? "neutral"
+      : latestPivot.kind === "low"
+        ? "bullish"
+        : latestPivot.kind === "high"
+          ? "bearish"
+          : "neutral";
   const nearestRes = squareOf9Levels.find((l) => l.kind === "resistance")?.price ?? refPrice;
   const nearestSup = [...squareOf9Levels].reverse().find((l) => l.kind === "support")?.price ?? refPrice;
 
@@ -320,7 +327,7 @@ export function analyzeGannCycles(
     anchorTime: anchorPivot.timestamp,
     anchorPrice: anchorPivot.price,
     direction,
-    confidence: Math.min(88, Math.round(58 + cycleStrength * 28)),
+    confidence: cycleStrength < 0.25 ? 45 : Math.min(88, Math.round(58 + cycleStrength * 28)),
     summaryEn: `Gann & Cycles: Dominant cycle ${dominantCycleBars} bars (strength ${(cycleStrength * 100).toFixed(0)}%), Sq9 Support ${formatAIPricePlain(nearestSup, symbol)} / Resistance ${formatAIPricePlain(nearestRes, symbol)}.`,
     summaryAr: `جان والدورات الزمنية: الدورة المهيمنة ${dominantCycleBars} شمعة (قوة ${(cycleStrength * 100).toFixed(0)}%)، مربع التسعة دعم ${formatAIPricePlain(nearestSup, symbol)} ومقاومة ${formatAIPricePlain(nearestRes, symbol)}.`,
   };

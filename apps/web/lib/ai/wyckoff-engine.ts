@@ -96,7 +96,8 @@ export function detectWyckoffStructure(
     2;
 
   const bullishTilt =
-    (priorDown && lastClose >= slice[scIdx].low) ||
+    // Prior markdown alone is not accumulation: require effort/result confirmation AND price recovery
+    (priorDown && lastClose >= slice[scIdx].low && upEffortResult >= downEffortResult && lastClose >= midPrice) ||
     upEffortResult > downEffortResult * 1.06 ||
     (overallDelta >= 0 && lastClose >= midPrice);
 

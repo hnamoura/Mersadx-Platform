@@ -452,10 +452,34 @@ class CandlePoint(BaseModel):
     volume: float
 
 
+ALLOWED_SCHOOLS = (
+    "elliott", "harmonic", "wyckoff", "patterns", "price_action", "liquidity",
+    "divergence", "volume_profile", "mtf", "regime", "gann_cycles",
+    "smc", "ict", "fibonacci", "sr",
+)
+SCHOOL_PATTERN = "^(" + "|".join(ALLOWED_SCHOOLS) + "|confluence|general)$"
+
+
+def _clean_selected_schools(values: Optional[List[str]]) -> List[str]:
+    """Keep only known schools, de-duplicated, preserving order."""
+    out: List[str] = []
+    for v in values or []:
+        k = str(v).lower()
+        if k in ALLOWED_SCHOOLS and k not in out:
+            out.append(k)
+    return out
+
+
+def _schools_suffix(req: Any) -> str:
+    active = _clean_selected_schools(getattr(req, "selected_schools", None))
+    return f" restricted to schools: {', '.join(active)}" if active else ""
+
+
 class ChartAnalyzeRequest(BaseModel):
     symbol: str
     timeframe: str
-    school: str = Field(default="confluence", pattern="^(smc|ict|sr|fibonacci|elliott|confluence|general)$")
+    school: str = Field(default="confluence", pattern=SCHOOL_PATTERN)
+    selected_schools: Optional[List[str]] = Field(default=None, max_length=15)
     locale: str = Field(default="en", pattern="^(ar|en)$")
     candles: List[CandlePoint] = Field(..., max_length=2000)
     structural_context: Optional[Dict[str, Any]] = None
@@ -495,7 +519,8 @@ class ChartAnalyzeResponse(BaseModel):
 class CopilotRequest(BaseModel):
     symbol: str
     timeframe: str
-    school: str = Field(default="confluence", pattern="^(smc|ict|sr|fibonacci|elliott|confluence|general)$")
+    school: str = Field(default="confluence", pattern=SCHOOL_PATTERN)
+    selected_schools: Optional[List[str]] = Field(default=None, max_length=15)
     locale: str = Field(default="en", pattern="^(ar|en)$")
     question: str = Field(..., min_length=1, max_length=800)
     candles: List[CandlePoint] = Field(default_factory=list, max_length=250)
@@ -1175,6 +1200,7 @@ async def _execute_chart_analyze(
     candles = req.candles
 
     school_key = (req.school or "confluence").lower()
+    active_schools = _clean_selected_schools(req.selected_schools)
     SCHOOL_SPECS: Dict[str, Dict[str, Any]] = {
         "elliott": {
             "focus": "strictly Elliott Wave impulse/corrective wave count, cardinal rules, invalidation, and next wave target",
@@ -1286,7 +1312,7 @@ If structural_context is provided, anchor your thesis, invalidation, and zones c
 Provide concise, actionable bilingual explanation in BOTH summary_ar and summary_en strictly matching the requested {req.school.upper()} methodology.
 Colors: #22c55e (bullish), #ef4444 (bearish), #f59e0b (neutral), #a855f7 (OTE)."""
 
-    user_prompt = f"""Analyze {req.symbol} on {req.timeframe} timeframe using strictly {req.school.upper()} methodology.
+    user_prompt = f"""Analyze {req.symbol} on {req.timeframe} timeframe using strictly {req.school.upper()} methodology.{(' Restrict reasoning strictly to these active schools: ' + ', '.join(active_schools) + '.') if active_schools else ''}
 Locale: {req.locale}. Total bars analyzed: {len(candles)}.
 Window range ms: {candles[0].timestamp} to {candles[-1].timestamp}.
 Swing High: {swing_high_candle.high} @ {swing_high_candle.timestamp}, Swing Low: {swing_low_candle.low} @ {swing_low_candle.timestamp}.
@@ -1680,7 +1706,7 @@ async def ai_copilot_ask(
     compact_bars = [[c.timestamp, round(c.open, 6), round(c.high, 6), round(c.low, 6), round(c.close, 6), round(c.volume, 2)] for c in tail]
     hist_txt = _format_copilot_history(req.history)
     sys_prompt = (
-        f"You are an institutional market copilot on MersadX analyzing {req.symbol} ({req.timeframe}, {req.school.upper()}). "
+        f"You are an institutional market copilot on MersadX analyzing {req.symbol} ({req.timeframe}, {req.school.upper()}{_schools_suffix(req)}). "
         "Anchor every level strictly to the supplied structural context and candles; never invent prices. "
         'Return ONLY valid JSON with keys: answer_ar, answer_en, suggested_bias ("bullish"|"bearish"|"neutral").'
     )
@@ -1746,7 +1772,7 @@ async def ai_copilot_stream(
     hist_txt = _format_copilot_history(req.history)
     lang_label = "Arabic" if req.locale == "ar" else "English"
     sys_prompt = (
-        f"You are an institutional market copilot on MersadX analyzing {req.symbol} ({req.timeframe}, {req.school.upper()}). "
+        f"You are an institutional market copilot on MersadX analyzing {req.symbol} ({req.timeframe}, {req.school.upper()}{_schools_suffix(req)}). "
         f"Respond concisely in {lang_label}. Anchor every price strictly to supplied telemetry; never invent levels. "
         "At the very end on a new line append `BIAS: bullish`, `BIAS: bearish`, or `BIAS: neutral`."
     )

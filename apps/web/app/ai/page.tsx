@@ -16,6 +16,7 @@ import {
   type SimpleBar,
 } from "@/lib/ai/structural-engine";
 import { evaluateAIHistoryOutcomes } from "@/lib/ai/outcome-tracker";
+import { SELECTABLE_SCHOOLS } from "@/lib/ai/types";
 import type {
   AIAnalysisPayload,
   AISchool,
@@ -72,6 +73,8 @@ export default function AIPage() {
     timeframe,
     setTimeframe: setStoreTimeframe,
     aiSchool: school,
+    selectedSchools,
+    selectAllSchools,
     setAISchool,
     aiAnalysis,
     aiAnalysisLoading,
@@ -91,6 +94,10 @@ export default function AIPage() {
   } = useChartStore();
 
   const { locale, setLocale, tx } = useLocale();
+  // Stable identity keyed by content so scan effects don't loop on equal selections
+  const schoolsKey = selectedSchools.join("|");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const stableSchools = React.useMemo(() => selectedSchools, [schoolsKey]);
   const { add: addToast } = useToast();
 
   const [symbolInput, setSymbolInput] = React.useState(symbol);
@@ -186,7 +193,7 @@ export default function AIPage() {
           [symbol.split("#")[0].trim().toUpperCase()]: mappedAll,
         }));
         const simple = toSimpleBars(rows, barsLimit, aiRegionMode);
-        const localPayload = analyzeChartLocally(simple, school, symbol, timeframe);
+        const localPayload = analyzeChartLocally(simple, stableSchools, symbol, timeframe);
         setAIAnalysisPayload(localPayload);
       })
       .catch(() => {
@@ -195,7 +202,7 @@ export default function AIPage() {
     return () => {
       active = false;
     };
-  }, [symbol, timeframe, barsLimit, aiRegionMode, school, toSimpleBars, setAIAnalysisPayload, tx]);
+  }, [symbol, timeframe, barsLimit, aiRegionMode, stableSchools, toSimpleBars, setAIAnalysisPayload, tx]);
 
   // Fetch subsequent price bars for saved history symbols to evaluate past AI outcomes
   React.useEffect(() => {
@@ -285,8 +292,8 @@ export default function AIPage() {
   );
 
   const runLocalScan = React.useCallback(
-    async (schoolOverride?: AISchool, limitOverride?: 30 | 60 | 120 | 200) => {
-      const activeSch = schoolOverride ?? school;
+    async (schoolOverride?: AISchool | readonly AISchool[], limitOverride?: 30 | 60 | 120 | 200) => {
+      const activeSch = schoolOverride ?? stableSchools;
       const activeLim = limitOverride ?? barsLimit;
       const effMode = limitOverride ? "bars" : aiRegionMode;
       let sourceRows = candles;
@@ -309,7 +316,7 @@ export default function AIPage() {
       };
       setAIAnalysisPayload(payload);
     },
-    [candles, school, barsLimit, aiRegionMode, symbol, timeframe, toSimpleBars, setAIAnalysisPayload, tx]
+    [candles, stableSchools, barsLimit, aiRegionMode, symbol, timeframe, toSimpleBars, setAIAnalysisPayload, tx]
   );
 
   const runCloudEnhance = React.useCallback(async () => {
@@ -320,7 +327,7 @@ export default function AIPage() {
       return;
     }
 
-    const localPayload = analyzeChartLocally(localBars, school, symbol, timeframe);
+    const localPayload = analyzeChartLocally(localBars, stableSchools, symbol, timeframe);
     setAIAnalysisPayload(localPayload);
 
     const supabase = getSupabaseClient();
@@ -350,6 +357,7 @@ export default function AIPage() {
           symbol,
           timeframe,
           school,
+          selected_schools: stableSchools,
           locale,
           candles: localBars,
           structural_context: localPayload,
@@ -396,7 +404,7 @@ export default function AIPage() {
     } finally {
       setAIAnalysisLoading(false);
     }
-  }, [simpleBars, toSimpleBars, symbol, timeframe, barsLimit, school, setAIAnalysisPayload, profile, setAIAnalysisLoading, locale, addToast, tx, refreshProfile, refreshAIHistory]);
+  }, [simpleBars, toSimpleBars, symbol, timeframe, barsLimit, stableSchools, school, setAIAnalysisPayload, profile, setAIAnalysisLoading, locale, addToast, tx, refreshProfile, refreshAIHistory]);
 
   const applySymbolSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -633,18 +641,23 @@ export default function AIPage() {
               ))}
             </div>
 
-            <select
-              value={school}
-              onChange={(e) => setAISchool(e.target.value as AISchool)}
-              aria-label={tx("المدرسة التحليلية", "Analysis methodology")}
-              className="h-8 px-2.5 rounded-lg border border-border bg-surface-2 text-xs font-medium text-text outline-none focus:border-accent"
+            <button
+              type="button"
+              onClick={() => {
+                selectAllSchools();
+                void runLocalScan([...SELECTABLE_SCHOOLS]);
+              }}
+              aria-label={tx("المدارس التحليلية", "Analysis schools")}
+              title={tx("اضغط للعودة إلى الشامل", "Click to reset to All schools")}
+              className="h-8 px-2.5 rounded-lg border border-border bg-surface-2 text-xs font-medium text-text hover:border-accent"
             >
-              {SCHOOL_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {locale === "ar" ? opt.labelAr : opt.labelEn}
-                </option>
-              ))}
-            </select>
+              {selectedSchools.length >= SELECTABLE_SCHOOLS.length
+                ? tx(`الشامل (${SELECTABLE_SCHOOLS.length})`, `All (${SELECTABLE_SCHOOLS.length})`)
+                : tx(
+                    `${selectedSchools.length}/${SELECTABLE_SCHOOLS.length} مدارس · إعادة للشامل`,
+                    `${selectedSchools.length}/${SELECTABLE_SCHOOLS.length} schools · reset to All`
+                  )}
+            </button>
 
             <button
               type="button"

@@ -11,7 +11,10 @@ export function AIOverlay() {
 
 interface AIAnalysisBannerProps {
   bars?: SimpleBar[];
-  onRunLocalScan?: (schoolOverride?: AISchool, limitOverride?: 30 | 60 | 120 | 200) => void;
+  onRunLocalScan?: (
+    schoolOverride?: AISchool | readonly AISchool[],
+    limitOverride?: 30 | 60 | 120 | 200
+  ) => void;
   onEnhanceCloud?: () => void;
   aiBarsLimit?: 30 | 60 | 120 | 200;
   onChangeBarsLimit?: (n: 30 | 60 | 120 | 200) => void;
