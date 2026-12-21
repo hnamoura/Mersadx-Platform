@@ -699,8 +699,8 @@ export default function AIPage() {
 
         {/* Two-Column Workstation */}
         <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          {/* Left / Main: MTF Matrix + Live Interactive Chart */}
-          <div className="lg:col-span-8 space-y-3 min-w-0">
+          {/* Left / Main: Sticky MTF Matrix + Live Interactive Chart */}
+          <div className="lg:col-span-8 lg:sticky lg:top-16 lg:self-start space-y-3 min-w-0">
             {/* MTF Confluence Strip */}
             <div className="rounded-2xl glass-panel p-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-semibold text-text">

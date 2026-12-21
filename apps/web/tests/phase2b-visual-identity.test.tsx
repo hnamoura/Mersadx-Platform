@@ -191,7 +191,7 @@ describe("Phase 2B — Visual Identity & Adaptive 60fps Liquid Glass UI", () => 
     expect(css).toContain(".glass-input");
     expect(css).toContain("backdrop-filter: blur(18px) saturate(150%);");
     expect(css).toContain("backdrop-filter: blur(20px) saturate(145%);");
-    expect(css).toContain("backdrop-filter: blur(28px) saturate(165%);");
+    expect(css).toContain("backdrop-filter: blur(28px) saturate(160%);");
     expect(css).toContain("@supports not (backdrop-filter: blur(1px))");
     expect(css).toContain("@media (prefers-reduced-transparency: reduce)");
     expect(css).toContain('[data-surface-style="solid"]');

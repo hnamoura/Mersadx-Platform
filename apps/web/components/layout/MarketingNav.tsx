@@ -5,7 +5,28 @@ import Link from "next/link";
 import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { BrandLogo } from "@/components/ui/BrandLogo";
-import { Sun, Moon, Lock, User, Menu, X, ChevronDown, Search } from "lucide-react";
+import {
+  Sun,
+  Moon,
+  Lock,
+  User,
+  Menu,
+  X,
+  ChevronDown,
+  Search,
+  Wallet,
+  Lightbulb,
+  LayoutGrid,
+  Trophy,
+  Store,
+  BookOpen,
+  Radio,
+  FileText,
+  Sparkles,
+  History,
+  Smartphone,
+  LifeBuoy,
+} from "lucide-react";
 
 const PRIMARY_NAV = [
   { href: "/intro", ar: "الجولة", en: "Intro" },
@@ -17,18 +38,18 @@ const PRIMARY_NAV = [
 ];
 
 const ECOSYSTEM_NAV = [
-  { href: "/portfolio", ar: "المحفظة", en: "Portfolio" },
-  { href: "/ideas", ar: "أفكار التداول", en: "Trade Ideas" },
-  { href: "/heatmap", ar: "الخريطة الحرارية", en: "Heatmap" },
-  { href: "/challenges", ar: "التحديات", en: "Challenges" },
-  { href: "/store", ar: "المتجر", en: "Store" },
-  { href: "/library", ar: "المكتبة", en: "Library" },
-  { href: "/live", ar: "البث المباشر", en: "Live" },
-  { href: "/docs", ar: "التوثيق", en: "Docs" },
-  { href: "/features", ar: "الميزات", en: "Features" },
-  { href: "/changelog", ar: "سجل التحديثات", en: "Changelog" },
-  { href: "/app", ar: "تطبيق الويب", en: "App" },
-  { href: "/support", ar: "الدعم الفني", en: "Support" },
+  { href: "/portfolio", ar: "المحفظة", en: "Portfolio", icon: Wallet },
+  { href: "/ideas", ar: "أفكار التداول", en: "Trade Ideas", icon: Lightbulb },
+  { href: "/heatmap", ar: "الخريطة الحرارية", en: "Heatmap", icon: LayoutGrid },
+  { href: "/challenges", ar: "التحديات", en: "Challenges", icon: Trophy },
+  { href: "/store", ar: "المتجر", en: "Store", icon: Store },
+  { href: "/library", ar: "المكتبة", en: "Library", icon: BookOpen },
+  { href: "/live", ar: "البث المباشر", en: "Live", icon: Radio },
+  { href: "/docs", ar: "التوثيق", en: "Docs", icon: FileText },
+  { href: "/features", ar: "الميزات", en: "Features", icon: Sparkles },
+  { href: "/changelog", ar: "سجل التحديثات", en: "Changelog", icon: History },
+  { href: "/app", ar: "تطبيق الويب", en: "App", icon: Smartphone },
+  { href: "/support", ar: "الدعم الفني", en: "Support", icon: LifeBuoy },
 ];
 
 const ALL_NAV_ITEMS = [...PRIMARY_NAV, ...ECOSYSTEM_NAV];
@@ -71,10 +92,10 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
   const ecoActive = ECOSYSTEM_NAV.some((item) => item.href === activePath);
 
   return (
-    <header className="sticky top-0 z-50 relative">
+    <header className="sticky top-0 z-50">
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 border-b border-border glass-bar" />
       <nav className="relative h-14">
-      <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full gap-3 overflow-x-clip">
+      <div className="max-w-7xl mx-auto px-4 flex items-center justify-between h-full gap-3">
         <Link href="/" className="shrink-0">
           <BrandLogo />
         </Link>
@@ -113,21 +134,36 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
               <ChevronDown className={`w-3.5 h-3.5 transition-transform ${ecoOpen ? "rotate-180" : ""}`} />
             </button>
             {ecoOpen && (
-              <div className="absolute top-full start-0 mt-2 w-56 rounded-xl glass-floating p-1.5 grid grid-cols-1 gap-0.5 z-[70]">
+              <div
+                role="menu"
+                className="absolute top-full end-0 mt-2 w-[360px] rounded-xl glass-floating p-2 grid grid-cols-2 gap-1 z-[80]"
+              >
                 {ECOSYSTEM_NAV.map((item) => {
                   const active = activePath === item.href;
+                  const Icon = item.icon;
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
                       onClick={() => setEcoOpen(false)}
-                      className={`px-3 py-1.5 rounded-lg text-xs transition-colors ${
+                      className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors ${
                         active
                           ? "glass-chip-active font-semibold"
-                          : "text-muted hover:text-text hover:bg-white/[0.06]"
+                          : theme === "dark"
+                            ? "text-slate-100 hover:text-white hover:bg-white/[0.08]"
+                            : "text-slate-800 hover:text-slate-950 hover:bg-slate-900/[0.06]"
                       }`}
                     >
-                      {locale === "ar" ? item.ar : item.en}
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          active
+                            ? "text-accent"
+                            : theme === "dark"
+                              ? "text-slate-300"
+                              : "text-slate-600"
+                        }`}
+                      />
+                      <span className="truncate">{locale === "ar" ? item.ar : item.en}</span>
                     </Link>
                   );
                 })}
@@ -140,8 +176,14 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
               href="/admin"
               className={
                 activePath === "/admin"
-                  ? "px-2.5 py-1.5 rounded-lg bg-amber-500/15 text-amber-400 font-medium"
-                  : "px-2.5 py-1.5 rounded-lg text-amber-400 hover:bg-amber-500/10 transition-colors"
+                  ? `px-2.5 py-1.5 rounded-lg bg-amber-500/15 font-medium ${
+                      theme === "dark" ? "text-amber-400" : "text-amber-800"
+                    }`
+                  : `px-2.5 py-1.5 rounded-lg font-medium hover:bg-amber-500/10 transition-colors ${
+                      theme === "dark"
+                        ? "text-amber-400 hover:text-amber-300"
+                        : "text-amber-700 hover:text-amber-800"
+                    }`
               }
             >
               {locale === "ar" ? "الإدارة" : "Admin"}
@@ -245,7 +287,11 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
               <Link
                 href="/admin"
                 onClick={() => setMobileOpen(false)}
-                className="min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400 text-xs font-medium flex items-center transition-colors"
+                className={`min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 text-xs font-medium flex items-center transition-colors ${
+                  theme === "dark"
+                    ? "text-amber-400 hover:text-amber-300"
+                    : "text-amber-700 hover:text-amber-800"
+                }`}
               >
                 {locale === "ar" ? "لوحة الإدارة" : "Admin"}
               </Link>

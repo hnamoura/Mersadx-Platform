@@ -29,7 +29,109 @@ import {
   Repeat,
   Star,
   Tag,
+  Minus,
+  MoveRight,
+  ArrowUpDown,
+  MoveHorizontal,
+  Plus,
+  Info,
+  GitCommitHorizontal,
+  AlignJustify,
+  BarChart3,
+  Layers,
+  Clock,
+  GitFork,
+  Grid3X3,
+  Compass,
+  Waves,
+  Circle,
+  Triangle,
+  PenTool,
+  Highlighter,
+  Type,
+  MessageSquare,
+  MapPin,
+  Smile,
+  Table2,
+  Image as ImageIcon,
+  Calendar,
+  CalendarRange,
+  Copy,
+  Ghost,
+  Spline,
+  RotateCw,
+  Hexagon,
+  TrendingDown,
+  LineChart,
 } from "lucide-react";
+
+const TOOL_ICONS: Record<DrawingTool, React.ElementType> = {
+  crosshair: Crosshair,
+  magnet: Magnet,
+  eraser: Eraser,
+  spotlight: Sparkles,
+  trendline: TrendingUp,
+  "horizontal-line": Minus,
+  "horizontal-ray": MoveRight,
+  "vertical-line": ArrowUpDown,
+  "vertical-ray": ArrowUpDown,
+  "cross-line": Plus,
+  "extended-line": MoveHorizontal,
+  "info-line": Info,
+  "parallel-channel": Columns2,
+  "price-channel": AlignJustify,
+  "regression-channel": LineChart,
+  "flat-channel": Square,
+  "disjoint-channel": GitCommitHorizontal,
+  "fib-retracement": SlidersHorizontal,
+  "fib-extension": Layers,
+  "fib-time": Clock,
+  pitchfork: GitFork,
+  "gann-box": Grid3X3,
+  "gann-star": Compass,
+  "anchored-vwap": Activity,
+  "fixed-vp": BarChart3,
+  "elliott-wave": Waves,
+  "elliott-abc": TrendingDown,
+  "elliott-wxy": Activity,
+  xabcd: Hexagon,
+  abcd: TrendingUp,
+  "head-shoulders": Waves,
+  rectangle: Square,
+  circle: Circle,
+  ellipse: Circle,
+  triangle: Triangle,
+  "rotated-rect": RotateCw,
+  polyline: Spline,
+  arc: Spline,
+  brush: PenTool,
+  highlighter: Highlighter,
+  "long-short": Ruler,
+  "price-range": ArrowUpDown,
+  "date-range": Calendar,
+  "date-price-range": CalendarRange,
+  "bars-pattern": Copy,
+  "ghost-feed": Ghost,
+  text: Type,
+  callout: MessageSquare,
+  pin: MapPin,
+  emoji: Smile,
+  "table-note": Table2,
+  "image-overlay": ImageIcon,
+};
+
+function formatArabicToolCount(count: number, tx: (ar: string, en: string) => string): string {
+  const ar =
+    count === 1
+      ? "أداة واحدة"
+      : count === 2
+        ? "أداتان"
+        : count >= 3 && count <= 10
+          ? `${count} أدوات`
+          : `${count} أداة`;
+  const en = count === 1 ? "1 tool" : `${count} tools`;
+  return tx(ar, en);
+}
 
 const CATEGORY_ICONS: Record<string, React.ElementType> = {
   lines: TrendingUp,
@@ -42,6 +144,7 @@ const CATEGORY_ICONS: Record<string, React.ElementType> = {
 
 export const DrawingRail: React.FC = () => {
   const {
+    theme,
     selectedTool,
     setSelectedTool,
     drawings,
@@ -523,25 +626,46 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       {openCat && (
         <div
           style={{ top: flyoutTop }}
-          className="absolute start-full ms-1.5 z-50 w-60 rounded-xl glass-floating p-2 text-xs space-y-1.5"
+          className="absolute start-full ms-2 z-[80] w-68 rounded-xl glass-floating p-2 text-xs space-y-1.5 overflow-hidden"
           role="menu"
           aria-label={tx(openCat.ar, openCat.en)}
         >
-          <div className="flex items-center justify-between px-2 py-1 border-b border-border/70">
-            <span className="font-semibold text-text">{tx(openCat.ar, openCat.en)}</span>
-            <span className="text-xs font-mono tabular-nums text-muted">
-              {openCat.tools.length} {tx("أداة", "tools")}
+          <div className="flex items-center justify-between px-2 py-1.5 border-b border-border/70">
+            <span className={`font-semibold ${theme === "dark" ? "text-slate-100" : "text-slate-900"}`}>
+              {tx(openCat.ar, openCat.en)}
+            </span>
+            <span className="text-[11px] font-mono tabular-nums text-muted">
+              {formatArabicToolCount(openCat.tools.length, tx)}
             </span>
           </div>
-          <div className="max-h-72 overflow-y-auto space-y-0.5">
+          <div className="max-h-72 overflow-y-auto space-y-0.5 pe-0.5">
             {openCat.tools.map((item) => {
               const active = selectedTool === item.tool;
               const isFav = favoriteDrawingTools.includes(item.tool);
+              const ToolIcon = TOOL_ICONS[item.tool] ?? TrendingUp;
+              const rowStyle: React.CSSProperties | undefined = active
+                ? theme === "dark"
+                  ? {
+                      backgroundColor: "rgba(139, 92, 246, 0.32)",
+                      borderColor: "rgba(167, 139, 250, 0.55)",
+                    }
+                  : {
+                      backgroundColor: "rgba(139, 92, 246, 0.14)",
+                      borderColor: "rgba(109, 40, 217, 0.40)",
+                    }
+                : undefined;
               return (
                 <div
                   key={item.tool}
-                  className={`flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors ${
-                    active ? "bg-accent/15 text-accent" : "hover:bg-surface-2 text-text"
+                  style={rowStyle}
+                  className={`flex items-center justify-between gap-1 rounded-lg border px-2 py-1.5 transition-colors ${
+                    active
+                      ? theme === "dark"
+                        ? "text-white"
+                        : "text-violet-950"
+                      : theme === "dark"
+                        ? "border-transparent text-slate-100 hover:bg-white/[0.07]"
+                        : "border-transparent text-slate-900 hover:bg-slate-900/[0.06]"
                   }`}
                 >
                   <button
@@ -551,11 +675,35 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                       setSelectedTool(item.tool);
                       setOpenCategoryId(null);
                     }}
-                    className="flex-1 text-start flex items-center justify-between gap-2"
+                    className="flex-1 min-w-0 text-start flex items-center justify-between gap-2"
                   >
-                    <span className="font-medium">{tx(item.ar, item.en)}</span>
+                    <span className="flex items-center gap-2 min-w-0">
+                      <ToolIcon
+                        className={`w-4 h-4 shrink-0 ${
+                          active
+                            ? theme === "dark"
+                              ? "text-violet-200"
+                              : "text-violet-700"
+                            : theme === "dark"
+                              ? "text-slate-300"
+                              : "text-slate-600"
+                        }`}
+                      />
+                      <span className="font-medium truncate">{tx(item.ar, item.en)}</span>
+                    </span>
                     {item.shortcut && (
-                      <kbd className="text-xs font-mono text-muted border border-border px-1 rounded">
+                      <kbd
+                        dir="ltr"
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${
+                          active
+                            ? theme === "dark"
+                              ? "border-violet-300/40 bg-violet-500/25 text-violet-100"
+                              : "border-violet-400/50 bg-violet-100 text-violet-900"
+                            : theme === "dark"
+                              ? "border-white/12 bg-white/[0.04] text-slate-300"
+                              : "border-slate-300 bg-slate-100 text-slate-600"
+                        }`}
+                      >
                         {item.shortcut}
                       </kbd>
                     )}
@@ -566,8 +714,12 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                       e.stopPropagation();
                       toggleFavoriteDrawingTool(item.tool);
                     }}
-                    className={`ms-1.5 p-0.5 rounded transition-colors ${
-                      isFav ? "text-amber-400" : "text-muted hover:text-amber-300"
+                    className={`ms-0.5 p-0.5 rounded transition-colors shrink-0 ${
+                      isFav
+                        ? "text-amber-400"
+                        : theme === "dark"
+                          ? "text-slate-400 hover:text-amber-300"
+                          : "text-slate-400 hover:text-amber-500"
                     }`}
                     title={isFav ? tx("إزالة من المفضلة", "Remove favorite") : tx("إضافة للمفضلة", "Add favorite")}
                     aria-label={tx("تفضيل الأداة", "Favorite tool")}

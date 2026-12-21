@@ -127,7 +127,7 @@ export const Footer: React.FC = () => {
   }, [timeframe, timeZone, delayed, tx]);
 
   return (
-    <footer className="hidden md:flex h-8 border-t border-border glass-bar shrink-0 items-center justify-between gap-2 px-3 text-xs text-muted overflow-x-auto no-scrollbar tabular-nums">
+    <footer className="hidden md:flex h-9 border-t border-border glass-bar shrink-0 items-center justify-between gap-2 px-3 pe-3.5 text-xs text-muted overflow-x-auto no-scrollbar tabular-nums leading-none">
       <div className="flex items-center gap-2.5 shrink-0 min-w-0">
         <span id="mersadx-connection" className={`inline-flex items-center gap-1.5 font-medium shrink-0 ${connClass}`}>
           {connectionStatus !== "delayed" && connectionStatus !== "reconnecting" && (
@@ -172,7 +172,11 @@ export const Footer: React.FC = () => {
             title={tx("تغيير اسم مساحة العمل", "Rename workspace")}
           >
             <Pencil className="w-3 h-3" />
-            <span>{workspaceName}</span>
+            <span className="whitespace-nowrap">
+              {workspaceName === "تحليلي الرئيسي" || workspaceName === "Main Layout"
+                ? tx("تحليلي الرئيسي", "Main Layout")
+                : workspaceName}
+            </span>
           </button>
         )}
         <span dir="ltr" className="hidden lg:inline font-mono border-s border-border/70 ps-2.5 truncate max-w-[260px]">
@@ -208,12 +212,12 @@ export const Footer: React.FC = () => {
         <Link href="/changelog" className="hover:text-text hidden xl:inline">
           {tx("الجديد", "New")}
         </Link>
-        <div className="flex items-center gap-1 border-s border-border ps-2 font-mono text-xs text-text">
-          <Clock className="w-3.5 h-3.5 text-muted" />
+        <div className="flex items-center gap-1.5 border-s border-border ps-2 font-mono text-xs text-text shrink-0 whitespace-nowrap">
+          <Clock className="w-3.5 h-3.5 text-muted shrink-0" />
           <select
             value={timeZone}
             onChange={(e) => setTimeZone(e.target.value as TimeZoneOption)}
-            className="bg-transparent text-text outline-none cursor-pointer text-xs"
+            className="bg-transparent text-text outline-none cursor-pointer text-xs shrink-0"
             aria-label={tx("اختيار المنطقة الزمنية", "Select timezone")}
           >
             {TIMEZONE_OPTIONS.map((tz) => (
@@ -222,10 +226,18 @@ export const Footer: React.FC = () => {
               </option>
             ))}
           </select>
-          <span dir="ltr" className="text-text tabular-nums" data-testid="footer-local-clock">
+          <span
+            dir="ltr"
+            className={timeZone === "UTC" ? "sr-only" : "text-text tabular-nums shrink-0 whitespace-nowrap"}
+            data-testid="footer-local-clock"
+          >
             {clockText}
           </span>
-          <span dir="ltr" className="text-muted tabular-nums border-s border-border ps-1.5" data-testid="footer-utc-clock">
+          <span
+            dir="ltr"
+            className={`text-muted tabular-nums shrink-0 whitespace-nowrap ${timeZone === "UTC" ? "" : "border-s border-border ps-1.5"}`}
+            data-testid="footer-utc-clock"
+          >
             UTC {utcClockText}
           </span>
         </div>

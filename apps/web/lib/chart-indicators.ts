@@ -169,20 +169,36 @@ function calcEMA(values: number[], period: number): number[] {
   return out;
 }
 
+function parseColorRgb(color: string): [number, number, number] | null {
+  const s = color.trim();
+  const hex = s.startsWith("#") ? s.slice(1) : null;
+  if (hex) {
+    if (hex.length === 3 || hex.length === 4) {
+      const r = parseInt(hex[0] + hex[0], 16);
+      const g = parseInt(hex[1] + hex[1], 16);
+      const b = parseInt(hex[2] + hex[2], 16);
+      if ([r, g, b].every(Number.isFinite)) return [r, g, b];
+    }
+    if (hex.length === 6 || hex.length === 8) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      if ([r, g, b].every(Number.isFinite)) return [r, g, b];
+    }
+  }
+  const m = s.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (m) {
+    const r = Math.min(255, Math.max(0, Math.round(Number(m[1]))));
+    const g = Math.min(255, Math.max(0, Math.round(Number(m[2]))));
+    const b = Math.min(255, Math.max(0, Math.round(Number(m[3]))));
+    if ([r, g, b].every(Number.isFinite)) return [r, g, b];
+  }
+  return null;
+}
+
 function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace("#", "").trim();
-  if (clean.length === 3) {
-    const r = parseInt(clean[0] + clean[0], 16);
-    const g = parseInt(clean[1] + clean[1], 16);
-    const b = parseInt(clean[2] + clean[2], 16);
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
-  if (clean.length === 6) {
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    if ([r, g, b].every(Number.isFinite)) return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-  }
+  const rgb = parseColorRgb(hex);
+  if (rgb) return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha})`;
   return hex;
 }
 
@@ -1457,6 +1473,140 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     },
   });
 
+  // True Multi-Layer 60fps Liquid Glass Candlesticks (zero shadowBlur, preserves custom barcolor)
+  kc.registerIndicator({
+    name: "MX_GLASS_CANDLES",
+    shortName: "",
+    series: "price",
+    calcParams: [],
+    figures: [],
+    createTooltipDataSource: () => ({ name: "", calcParamsText: "", features: [], legends: [] }),
+    calc: (dataList) =>
+      dataList.map((d) => ({
+        timestamp: d.timestamp,
+        open: d.open,
+        high: d.high,
+        low: d.low,
+        close: d.close,
+      })),
+    draw: ({ ctx, chart, indicator, bounding, xAxis, yAxis }) => {
+      const dataList = chart.getDataList();
+      if (!dataList.length) return true;
+      const range = chart.getVisibleRange();
+      const from = Math.max(0, Math.floor(range.from));
+      const to = Math.min(dataList.length - 1, Math.ceil(range.to));
+      if (to < from) return true;
+
+      const ext = (indicator.extendData ?? {}) as {
+        theme?: "dark" | "light";
+        upColor?: string | null;
+        downColor?: string | null;
+        paintBars?: PaintBarResult[];
+      };
+      const isLight = ext.theme === "light";
+      const customUp = ext.upColor || null;
+      const customDown = ext.downColor || null;
+      const paintByTs =
+        ext.paintBars && ext.paintBars.length > 0
+          ? new Map<number, string>(ext.paintBars.map((p) => [p.time, p.color]))
+          : null;
+
+      const barStep =
+        to > from
+          ? Math.max(2, Math.abs(xAxis.convertToPixel(from + 1) - xAxis.convertToPixel(from)))
+          : 8;
+      const bodyW = Math.max(2, Math.min(22, Math.floor(barStep * 0.68)));
+      const halfW = bodyW / 2;
+
+      const bullTopDefault = isLight ? "rgba(5, 150, 105, 0.72)" : "rgba(52, 211, 153, 0.56)";
+      const bullBotDefault = isLight ? "rgba(5, 150, 105, 0.24)" : "rgba(16, 185, 129, 0.16)";
+      const bullRimDefault = isLight ? "#059669" : "#34D399";
+      const bearTopDefault = isLight ? "rgba(225, 29, 72, 0.70)" : "rgba(251, 113, 133, 0.54)";
+      const bearBotDefault = isLight ? "rgba(225, 29, 72, 0.22)" : "rgba(244, 63, 94, 0.15)";
+      const bearRimDefault = isLight ? "#E11D48" : "#FB7185";
+      const dojiColor = isLight ? "rgba(71, 85, 105, 0.85)" : "rgba(226, 232, 240, 0.88)";
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(bounding.left, bounding.top, bounding.width, bounding.height);
+      ctx.clip();
+
+      for (let i = from; i <= to; i++) {
+        const bar = dataList[i];
+        if (!bar) continue;
+        const x = Math.round(xAxis.convertToPixel(i)) + 0.5;
+        const yHi = yAxis.convertToPixel(bar.high);
+        const yLo = yAxis.convertToPixel(bar.low);
+        const yOp = yAxis.convertToPixel(bar.open);
+        const yCl = yAxis.convertToPixel(bar.close);
+        const isDoji = Math.abs(bar.close - bar.open) <= Math.max(1e-12, (bar.high - bar.low) * 0.004);
+        const isBull = bar.close >= bar.open;
+        const overrideColor = paintByTs?.get(bar.timestamp) ?? null;
+
+        let gradTop: string;
+        let gradBot: string;
+        let rimColor: string;
+        let reflectionAlpha: number;
+
+        if (overrideColor) {
+          gradTop = hexToRgba(overrideColor, isLight ? 0.68 : 0.56);
+          gradBot = hexToRgba(overrideColor, isLight ? 0.22 : 0.16);
+          rimColor = overrideColor;
+          reflectionAlpha = isLight ? 0.42 : 0.28;
+        } else if (isBull) {
+          gradTop = customUp ? hexToRgba(customUp, isLight ? 0.70 : 0.56) : bullTopDefault;
+          gradBot = customUp ? hexToRgba(customUp, isLight ? 0.24 : 0.16) : bullBotDefault;
+          rimColor = customUp || bullRimDefault;
+          reflectionAlpha = isLight ? 0.42 : 0.30;
+        } else {
+          gradTop = customDown ? hexToRgba(customDown, isLight ? 0.68 : 0.54) : bearTopDefault;
+          gradBot = customDown ? hexToRgba(customDown, isLight ? 0.22 : 0.15) : bearBotDefault;
+          rimColor = customDown || bearRimDefault;
+          reflectionAlpha = isLight ? 0.36 : 0.24;
+        }
+
+        // Crisp 1px wick
+        ctx.strokeStyle = isDoji && !overrideColor ? dojiColor : rimColor;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(x, yHi);
+        ctx.lineTo(x, yLo);
+        ctx.stroke();
+
+        const bx = Math.round(x - halfW);
+        const topY = Math.min(yOp, yCl);
+        const rawH = Math.abs(yCl - yOp);
+
+        if (isDoji && !overrideColor && rawH < 1.5) {
+          ctx.fillStyle = dojiColor;
+          ctx.fillRect(bx, Math.round(topY), bodyW, 1.5);
+          continue;
+        }
+
+        const bh = Math.max(1.5, rawH);
+        const grad = ctx.createLinearGradient(0, topY, 0, topY + bh);
+        grad.addColorStop(0, gradTop);
+        grad.addColorStop(1, gradBot);
+        ctx.fillStyle = grad;
+        ctx.fillRect(bx, topY, bodyW, bh);
+
+        // Crisp 1px bright rim border
+        ctx.strokeStyle = rimColor;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx + 0.5, Math.round(topY) + 0.5, Math.max(1, bodyW - 1), Math.max(1, bh - 1));
+
+        // Subtle 1px inner top glass reflection on bodies >= 4px tall
+        if (bh >= 4 && bodyW >= 4) {
+          ctx.fillStyle = `rgba(255, 255, 255, ${reflectionAlpha})`;
+          ctx.fillRect(bx + 1, Math.round(topY) + 1, Math.max(1, bodyW - 2), 1);
+        }
+      }
+
+      ctx.restore();
+      return true;
+    },
+  });
+
   // Volume candles: body width scales with bar volume
   kc.registerIndicator({
     name: "MX_CHART_VOLCANDLES",
@@ -1939,6 +2089,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     drawings?: ScriptDrawingObject[];
     theme?: "dark" | "light";
     canEdit?: boolean;
+    glassCandles?: boolean;
   };
 
   function resolveSeriesSourceIdx(
@@ -2181,7 +2332,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       const isPricePane = (indicator as any).paneId === "candle_pane" || !indicator.paneId || indicator.paneId === "candle_pane";
       const candleStyleType = String((chart.getStyles?.() as any)?.candle?.type ?? "candle_solid");
       const canPaintCandleBars =
-        isPricePane && candleStyleType !== "area" && candleStyleType !== "line";
+        isPricePane && !ext?.glassCandles && candleStyleType !== "area" && candleStyleType !== "line";
       if (canPaintCandleBars && ext?.paintBars?.length) {
         const paintByTs = new Map<number, string>(ext.paintBars.map((p) => [p.time, p.color]));
         const w = Math.max(2, Math.min(18, barStep * 0.72));
@@ -2208,8 +2359,11 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         ctx.globalAlpha = 1;
       }
 
-      // 2. Horizontal levels with labels
+      // 2. Horizontal levels with collision-staggered labels clamped clear of Buy/Sell & zoom pills
       if (ext?.levels?.length) {
+        const minLabelY = bounding.top + 58;
+        const maxLabelY = bounding.top + bounding.height - 60;
+        const placedLevelYs: number[] = [];
         ctx.font = "10px monospace";
         ctx.textBaseline = "bottom";
         ctx.textAlign = "right";
@@ -2229,7 +2383,14 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           if (lv.name) {
             ctx.setLineDash([]);
             ctx.fillStyle = lv.color || "#94a3b8";
-            ctx.fillText(lv.name, bounding.left + bounding.width - 6, y - 3);
+            let labelY = Math.max(minLabelY, Math.min(maxLabelY, y - 3));
+            for (const py of placedLevelYs) {
+              if (Math.abs(labelY - py) < 14) {
+                labelY = Math.min(maxLabelY, py + 15);
+              }
+            }
+            placedLevelYs.push(labelY);
+            ctx.fillText(lv.name, bounding.left + bounding.width - 8, labelY);
           }
           ctx.restore();
         }
@@ -2431,7 +2592,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
             ctx.fillStyle = obj.color || "#e5e7eb";
             ctx.textAlign = "left";
             ctx.textBaseline = "top";
-            ctx.fillText(obj.text, vx + 4, bounding.top + 4);
+            ctx.fillText(obj.text, vx + 4, Math.max(bounding.top + 58, bounding.top + 4));
           }
         } else if (obj.type === "hline") {
           const hy = yAxis.convertToPixel(obj.y1);
@@ -2446,7 +2607,8 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
               ctx.fillStyle = obj.color || "#e5e7eb";
               ctx.textAlign = "right";
               ctx.textBaseline = "bottom";
-              ctx.fillText(obj.text, rightEdge - 6, hy - 3);
+              const clampedHy = Math.max(bounding.top + 58, Math.min(bottomEdge - 60, hy - 3));
+              ctx.fillText(obj.text, rightEdge - 8, clampedHy);
             }
           }
         } else if (obj.type === "circle") {
@@ -2473,7 +2635,10 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           const boxW = tw + padX * 2;
           const boxH = fPx + padY * 2;
           const offsetY = obj.where === "above" ? -boxH / 2 - 8 : obj.where === "below" ? boxH / 2 + 8 : 0;
-          const cy = ly + offsetY;
+          const cy = Math.max(
+            bounding.top + 58 + boxH / 2,
+            Math.min(bottomEdge - 60 - boxH / 2, ly + offsetY)
+          );
           const transparentBg = !obj.color || obj.color === "#00000000";
           if (!transparentBg) {
             drawRoundedRectPath(ctx, lx - boxW / 2, cy - boxH / 2, boxW, boxH, 4);

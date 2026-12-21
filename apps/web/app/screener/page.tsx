@@ -1001,7 +1001,7 @@ export default function ScreenerPage() {
                       <td className="p-2 text-center hidden lg:table-cell">
                         {ta ? (
                           <span
-                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium border ${
+                            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-xs font-medium border whitespace-nowrap ${
                               ta.emaTrend === "bullish"
                                 ? "bg-up/15 text-up border-up/30"
                                 : ta.emaTrend === "bearish"
@@ -1046,7 +1046,7 @@ export default function ScreenerPage() {
                       <td className="p-2 text-center hidden md:table-cell">
                         {ta ? (
                           <span
-                            className={`inline-block px-2 py-0.5 rounded border text-xs font-semibold ${ratingBadgeClass(ta.rating)}`}
+                            className={`inline-block px-2 py-0.5 rounded border text-xs font-semibold whitespace-nowrap ${ratingBadgeClass(ta.rating)}`}
                           >
                             {formatRatingLabel(ta.rating, tx)}
                           </span>
@@ -1083,9 +1083,9 @@ export default function ScreenerPage() {
                       <td dir="ltr" className="p-2 font-mono text-muted text-end hidden sm:table-cell">
                         {volStr}
                       </td>
-                      <td className="p-2 text-xs text-muted hidden lg:table-cell">
+                      <td className="p-2 text-xs text-muted hidden lg:table-cell whitespace-nowrap">
                         {secOpt ? (
-                          <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border text-xs">
+                          <span className="inline-block px-1.5 py-0.5 rounded bg-surface-2 border border-border text-xs whitespace-nowrap">
                             {locale === "ar" ? secOpt.ar : secOpt.en}
                           </span>
                         ) : (
@@ -1178,18 +1178,18 @@ export default function ScreenerPage() {
                     type="button"
                     disabled={page <= 0}
                     onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    className="px-2.5 py-1 rounded-md glass-chip text-text font-medium disabled:opacity-40"
+                    className="px-3 py-1 rounded-md border border-border/90 bg-surface-2 text-text font-medium hover:border-accent hover:bg-surface-3 disabled:opacity-55 disabled:text-muted transition-colors"
                   >
                     {tx("السابق", "Prev")}
                   </button>
-                  <span className="font-mono tabular-nums text-text">
+                  <span className="font-mono tabular-nums text-text font-semibold px-1">
                     {page + 1}/{Math.ceil(data.length / PAGE_SIZE)}
                   </span>
                   <button
                     type="button"
                     disabled={(page + 1) * PAGE_SIZE >= data.length}
                     onClick={() => setPage((p) => p + 1)}
-                    className="px-2.5 py-1 rounded-md glass-chip text-text font-medium disabled:opacity-40"
+                    className="px-3 py-1 rounded-md border border-border/90 bg-surface-2 text-text font-medium hover:border-accent hover:bg-surface-3 disabled:opacity-55 disabled:text-muted transition-colors"
                   >
                     {tx("التالي", "Next")}
                   </button>

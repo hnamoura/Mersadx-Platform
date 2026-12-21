@@ -90,6 +90,7 @@ import {
   PRIMARY_CHART_ID,
   fnv1aHash,
   hexToRgbaAlpha,
+  isGlassCandleChartType,
   TOOL_TO_OVERLAY,
   TWO_STEP_DRAG_TOOLS,
   normalizeDrawingPoints,
@@ -1584,18 +1585,31 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       "kagi-style": "MX_CHART_KAGI",
       "volume-candles": "MX_CHART_VOLCANDLES",
     };
-    const customSeriesInd = customChartSeriesMap[chartType];
+    const customSeriesInd =
+      customChartSeriesMap[chartType] ??
+      (glassCandles && isGlassCandleChartType(chartType) ? "MX_GLASS_CANDLES" : undefined);
     if (customSeriesInd) {
       const palette = resolveCanvasPalette({ theme, preset: chartThemePreset, surfaceStyle });
+      const mergedPaintBars =
+        customSeriesInd === "MX_GLASS_CANDLES"
+          ? customScripts
+              .filter((s) => s.visible && (s.overlay || s.scriptKind === "tool"))
+              .flatMap((s) => {
+                const res = isPrimary ? s.result : (paneScriptResults[s.id]?.result ?? s.result);
+                return res?.paintBars ?? [];
+              })
+          : undefined;
       chart.createIndicator(
         {
           id: "chart_custom_series",
           name: customSeriesInd,
           paneId: "candle_pane",
           extendData: {
-            upColor: candleUpColor || palette.upColor,
-            downColor: candleDownColor || palette.downColor,
+            theme: palette.isDark ? "dark" : "light",
+            upColor: candleUpColor || (customSeriesInd === "MX_GLASS_CANDLES" ? null : palette.upColor),
+            downColor: candleDownColor || (customSeriesInd === "MX_GLASS_CANDLES" ? null : palette.downColor),
             accentColor: palette.accentColor,
+            ...(mergedPaintBars ? { paintBars: mergedPaintBars } : {}),
           },
         },
         true
@@ -1615,6 +1629,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     gridOpacity,
     crosshairVisible,
     glassCandles,
+    customScripts,
+    paneScriptResults,
+    isPrimary,
     chartReadyTick,
   ]);
 
@@ -2141,6 +2158,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         JSON.stringify([
           renderTheme,
           canEditScript,
+          glassCandles,
           scrTimestamps?.length ?? 0,
           scrTimestamps?.[scrTimestamps.length - 1] ?? 0,
           scrResult.paintBars ?? [],
@@ -2170,6 +2188,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               drawings: scrResult.drawings,
               theme: renderTheme,
               canEdit: canEditScript,
+              glassCandles: Boolean(glassCandles && isGlassCandleChartType(chartType)),
             },
           },
           true
@@ -2311,7 +2330,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
     }
-  }, [customScripts, paneScriptResults, isPrimary, symbol, theme, chartReadyTick, strategyMarkersVisible, updateCustomScriptInputs, addToast, tx]);
+  }, [customScripts, paneScriptResults, isPrimary, symbol, theme, glassCandles, chartType, chartReadyTick, strategyMarkersVisible, updateCustomScriptInputs, addToast, tx]);
 
   // Sync Compare Symbols onto the chart
   React.useEffect(() => {
@@ -3685,7 +3704,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         <div className="flex items-center gap-1.5 min-w-0 flex-1">
           <div
             data-testid="ohlc-status-line"
-            className="liquid-pill rounded-full px-2.5 py-0.5 flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-full overflow-x-auto no-scrollbar text-[11px] sm:text-xs"
+            className="liquid-pill rounded-full px-2.5 py-0.5 flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-fit text-[11px] sm:text-xs"
           >
             <span className="font-mono font-semibold shrink-0">{cleanDisplaySymbol}</span>
             <span className="font-mono tabular-nums text-muted shrink-0">{interval}</span>
@@ -5276,7 +5295,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
           <div
             data-testid="chart-legend-rows"
-            className="pointer-events-auto absolute top-7 start-2 z-20 hidden md:flex flex-col gap-1 max-w-xs"
+            className="pointer-events-auto absolute top-2 start-2 z-20 hidden md:flex flex-col gap-1 max-w-xs"
           >
             <div className="flex items-center gap-1">
               <button

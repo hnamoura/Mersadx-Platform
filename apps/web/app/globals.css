@@ -53,10 +53,10 @@
   --glass-panel-border: rgba(255, 255, 255, 0.08);
   --glass-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 
-  --glass-floating-bg: rgba(10, 13, 22, 0.93);
-  --glass-floating-border: rgba(255, 255, 255, 0.13);
+  --glass-floating-bg: rgba(8, 11, 19, 0.96);
+  --glass-floating-border: rgba(255, 255, 255, 0.14);
   --glass-floating-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  --glass-floating-shadow: 0 24px 60px rgba(0, 0, 0, 0.75);
+  --glass-floating-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
 
   --glass-surface-bg: rgba(255, 255, 255, 0.032);
   --glass-surface-hover-bg: rgba(255, 255, 255, 0.052);
@@ -147,8 +147,8 @@
   --glass-panel-border: rgba(15, 23, 42, 0.09);
   --glass-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.90);
 
-  --glass-floating-bg: rgba(255, 255, 255, 0.92);
-  --glass-floating-border: rgba(15, 23, 42, 0.12);
+  --glass-floating-bg: rgba(255, 255, 255, 0.96);
+  --glass-floating-border: rgba(15, 23, 42, 0.14);
   --glass-floating-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.95);
   --glass-floating-shadow: 0 20px 50px rgba(15, 23, 42, 0.16);
 
@@ -365,6 +365,9 @@ html[lang="ar"][data-ui-density="large"] {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--glass-scrollbar-hover);
 }
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
 
 /* Prevent text selection on chart chrome during drawing interactions */
 .no-select {
@@ -435,8 +438,8 @@ html[lang="ar"][data-ui-density="large"] {
   /* Modals, dropdowns, indicator/MersadScript dialogs, replay bar, floating toolbars */
   .glass-floating {
     background: var(--glass-floating-bg);
-    backdrop-filter: blur(28px) saturate(165%);
-    -webkit-backdrop-filter: blur(28px) saturate(165%);
+    backdrop-filter: blur(28px) saturate(160%);
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
     border: 1px solid var(--glass-floating-border);
     box-shadow: var(--glass-floating-highlight), var(--glass-floating-shadow);
     animation: mxMenuEnter 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -669,6 +672,22 @@ html[lang="ar"][data-ui-density="large"] {
     border-color: rgba(139, 92, 246, 0.38);
     box-shadow: var(--glass-surface-highlight), 0 16px 36px -14px rgba(124, 58, 237, 0.22);
   }
+}
+
+/* Unlayered cascade guarantee: no Tailwind bg-* utility can override .glass-floating opacity */
+:is(:root, .dark, [data-theme="dark"]) .glass-floating {
+  background: rgba(8, 11, 19, 0.96);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+:is(.light, [data-theme="light"]) .glass-floating {
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 /* Hard guardrail: never stack backdrop-filter inside an already blurred shell */

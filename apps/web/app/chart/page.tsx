@@ -1166,7 +1166,9 @@ export default function ChartPage() {
                     headerRight={
                       count === 1 && i === 0 ? (
                         <>
-                          <FoldChip inline />
+                          <div className="md:hidden">
+                            <FoldChip inline />
+                          </div>
                           {!simpleChartMode && (
                             <div className="hidden xl:flex items-center gap-1 px-2 py-0.5 rounded-full border border-border bg-surface text-xs text-muted shrink-0">
                               <span>{tx("نطاق AI:", "AI Region:")}</span>
@@ -1375,7 +1377,7 @@ export default function ChartPage() {
             });
           })()}
 
-          <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[calc(100%-1rem)]">
+          <div className="pointer-events-none absolute top-[58px] left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 max-w-[calc(100%-1rem)]">
             {liveViewerRoom && (
               <LiveRoomPanel
                 roomId={liveViewerRoom}

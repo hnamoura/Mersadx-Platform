@@ -128,9 +128,9 @@ export function resolveCanvasPalette(options: {
   const accentColor = isDark ? "#7c3aed" : "#6d28d9";
   const upColor = candleUpColor || (isDark ? "#10b981" : "#047857");
   const downColor = candleDownColor || (isDark ? "#f43f5e" : "#be123c");
-  const canvasTextSize = uiDensity === "compact" ? 11 : uiDensity === "large" ? 13 : 12;
-  // Constrained within 58px-72px Y-axis terminal spec
-  const yAxisWidth = uiDensity === "compact" ? 60 : uiDensity === "large" ? 68 : 64;
+  const canvasTextSize = uiDensity === "compact" ? 10 : uiDensity === "large" ? 12 : 11;
+  // Constrained within 58px-72px Y-axis terminal spec with breathing room for trailing digits
+  const yAxisWidth = uiDensity === "compact" ? 68 : 72;
 
   return {
     preset,

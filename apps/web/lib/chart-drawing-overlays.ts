@@ -343,7 +343,7 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
     needDefaultPointFigure: false,
     needDefaultXAxisFigure: false,
     needDefaultYAxisFigure: false,
-    createPointFigures: ({ chart, coordinates, overlay, xAxis, yAxis }) => {
+    createPointFigures: ({ chart, coordinates, overlay, xAxis, yAxis, bounding }) => {
       if (!chart || !xAxis || !yAxis) return [];
       const dataList = chart.getDataList?.() ?? [];
       if (!dataList.length) return [];
@@ -492,12 +492,13 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
           const pA = coords[pair[0]];
           const pB = coords[pair[1]];
           if (!pA || !pB) return;
+          const clampedRatioY = Math.max(58, Math.min(bounding.height - 60, (pA.y + pB.y) / 2 - 8));
           figures.push({
             type: "text",
             ignoreEvent: true,
             attrs: {
               x: (pA.x + pB.x) / 2,
-              y: (pA.y + pB.y) / 2 - 8,
+              y: clampedRatioY,
               text: `${r.leg} ${r.actual.toFixed(3)}`,
               align: "center",
               baseline: "middle",
@@ -535,12 +536,13 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
           idx === pts.length - 1 && ext.pattern
             ? `${pt.label}${isProj ? "*" : ""} · ${ext.pattern} ${ext.accuracyScore ?? ""}%`
             : pt.label;
+        const clampedBadgeY = Math.max(58, Math.min(bounding.height - 60, isHigh ? c.y - 18 : c.y + 12));
         figures.push({
           type: "text",
           ignoreEvent: true,
           attrs: {
             x: c.x,
-            y: isHigh ? c.y - 18 : c.y + 12,
+            y: clampedBadgeY,
             text: badgeText.trim(),
             align: "center",
           },
@@ -672,7 +674,7 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
       const y = coordinates[0].y;
       const val = Number(overlay.points?.[0]?.value ?? 0);
       const ext = (overlay.extendData || {}) as { labelOffsetY?: number; symbol?: string; theme?: "dark" | "light" };
-      const labelY = Math.max(46, y - 10 + (ext.labelOffsetY ?? 0));
+      const labelY = Math.max(58, Math.min(bounding.height - 60, y - 10 + (ext.labelOffsetY ?? 0)));
       const isLight = ext.theme === "light";
       return [
         {
@@ -795,7 +797,7 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
     needDefaultPointFigure: false,
     needDefaultXAxisFigure: false,
     needDefaultYAxisFigure: false,
-    createPointFigures: ({ chart, coordinates, overlay, xAxis, yAxis }) => {
+    createPointFigures: ({ chart, coordinates, overlay, xAxis, yAxis, bounding }) => {
       if (!chart || !xAxis || !yAxis || coordinates.length < 2) return [];
       const ext = (overlay.extendData || {}) as {
         levels?: Array<{ ratio: number; label: string; price: number; isGolden?: boolean }>;
@@ -852,7 +854,7 @@ export function registerCustomDrawingOverlays(kc: typeof import("klinecharts")):
             dashedValue: [4, 4],
           },
         });
-        const clampedFibY = Math.max(48, y + offsetY - 9);
+        const clampedFibY = Math.max(58, Math.min(bounding.height - 60, y + offsetY - 9));
         figures.push({
           type: "text",
           ignoreEvent: true,

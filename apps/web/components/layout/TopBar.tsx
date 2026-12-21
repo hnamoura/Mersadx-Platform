@@ -110,6 +110,8 @@ export const TopBar: React.FC<TopBarProps> = ({
     togglePinnedTimeframe,
     chartType,
     setChartType,
+    glassCandles,
+    setGlassCandles,
     splitLayout,
     setSplitLayout,
     activeIndicators,
@@ -129,7 +131,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     updateCustomScriptSource,
     editingChartScriptId,
     setEditingChartScriptId,
-    aiSchool,
     selectedSchools,
     toggleSchool,
     selectAllSchools,
@@ -532,6 +533,10 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, [topBarTickerMatch, delayedQuote]);
 
   const isAdmin = profile?.role === "admin";
+  const uniquePinnedTimeframes = React.useMemo(
+    () => Array.from(new Set(pinnedTimeframes)).slice(0, 3),
+    [pinnedTimeframes]
+  );
   const activeAlertsCount = alerts.filter((a) => a.active).length;
   const quotaLimit = PLAN_DAILY_QUOTA[profile?.plan_tier ?? "free"] ?? "10";
   const quotaUsed = profile?.ai_daily_used ?? 0;
@@ -728,11 +733,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="text-muted font-medium">{tx("نوع الشموع", "Chart Type")}</span>
             <select
-              value={chartType}
-              onChange={(e) => setChartType(e.target.value as any)}
+              value={chartType === "candles" && glassCandles ? "liquid-glass" : chartType}
+              onChange={(e) => {
+                if (e.target.value === "liquid-glass") {
+                  setChartType("candles");
+                  setGlassCandles(true);
+                } else {
+                  setGlassCandles(false);
+                  setChartType(e.target.value as any);
+                }
+              }}
               className="min-h-10 rounded-lg border border-border bg-surface-2 px-2.5 text-xs text-text outline-none"
               aria-label="Mobile chart type"
             >
+              <option value="liquid-glass">{tx("شموع زجاجية", "Liquid Glass")}</option>
               {Object.entries(CHART_TYPE_LABELS).map(([value, label]) => (
                 <option key={value} value={value}>
                   {label[locale]}
@@ -875,33 +889,33 @@ export const TopBar: React.FC<TopBarProps> = ({
               headerScrollRef.current.scrollLeft += locale === "ar" ? -e.deltaY : e.deltaY;
             }
           }}
-          className="flex-1 min-w-0 h-10 flex items-center justify-between px-2.5 gap-1.5 overflow-x-auto overflow-y-hidden no-scrollbar"
+          className="flex-1 min-w-0 h-10 flex items-center justify-between px-2 gap-1 overflow-x-auto overflow-y-hidden no-scrollbar"
         >
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           <Link
             href="/"
-            className="flex items-center me-1"
+            className="flex items-center me-0.5 shrink-0"
             title={tx("الرئيسية", "Home")}
           >
-            <BrandLogo compact className="sm:hidden" />
-            <BrandLogo className="hidden sm:inline-flex" />
+            <BrandLogo compact className="lg:hidden" />
+            <BrandLogo className="hidden lg:inline-flex" />
           </Link>
 
           <button
-            className="flex items-center gap-1.5 rounded-md glass-chip px-2 h-7 text-xs text-text transition-colors"
+            className="flex items-center gap-1 rounded-md glass-chip px-2 h-7 text-xs text-text transition-colors shrink-0"
             aria-label="Symbol search"
             onClick={() => setSymbolSearchOpen(true)}
             title={tx("بحث عن رمز (Ctrl+K)", "Symbol Search (Ctrl+K)")}
           >
             <AssetIcon symbol={symbol} size={16} />
-            <span className="font-mono font-semibold">{symbol}</span>
-            <Search className="w-3.5 h-3.5 text-muted" />
+            <span className="font-mono font-semibold whitespace-nowrap">{symbol}</span>
+            <Search className="w-3.5 h-3.5 text-muted shrink-0" />
           </button>
 
           {headerQuote && (
             <div
               dir="ltr"
-              className="hidden md:flex items-center gap-1.5 rounded-md glass-surface px-2 h-7 font-mono tabular-nums text-xs shrink-0"
+              className="hidden 2xl:flex items-center gap-1.5 rounded-md glass-surface px-2 h-7 font-mono tabular-nums text-xs shrink-0"
             >
               <span className="text-text font-semibold tabular-nums">
                 {formatAssetPrice(headerQuote.price, symbol)}
@@ -934,12 +948,12 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
 
           <div className="hidden xl:flex items-center gap-0.5 shrink-0">
-            {pinnedTimeframes.map((tf) => (
+            {uniquePinnedTimeframes.map((tf) => (
               <button
                 key={tf}
                 type="button"
                 onClick={() => setTimeframe(tf)}
-                className={`px-2 h-7 rounded-md text-xs font-mono tabular-nums transition-colors ${
+                className={`px-1.5 h-7 rounded-md text-xs font-mono tabular-nums transition-colors whitespace-nowrap shrink-0 ${
                   timeframe === tf
                     ? "glass-chip-active"
                     : "border border-transparent text-muted hover:text-text hover:bg-white/[0.06]"
@@ -989,11 +1003,20 @@ export const TopBar: React.FC<TopBarProps> = ({
           <div className="w-px h-4 bg-border/70 mx-0.5 hidden sm:block shrink-0" aria-hidden="true" />
 
           <select
-            className="hidden sm:block rounded-md glass-input px-2 h-7 text-xs text-text outline-none"
-            value={chartType}
-            onChange={(e) => setChartType(e.target.value as any)}
+            className="hidden sm:block rounded-md glass-input px-1.5 h-7 text-xs text-text outline-none shrink-0"
+            value={chartType === "candles" && glassCandles ? "liquid-glass" : chartType}
+            onChange={(e) => {
+              if (e.target.value === "liquid-glass") {
+                setChartType("candles");
+                setGlassCandles(true);
+              } else {
+                setGlassCandles(false);
+                setChartType(e.target.value as any);
+              }
+            }}
             aria-label="Chart type"
           >
+            <option value="liquid-glass">{tx("شموع زجاجية", "Liquid Glass")}</option>
             {Object.entries(CHART_TYPE_LABELS).map(([value, label]) => (
               <option key={value} value={value}>
                 {label[locale]}
@@ -1281,17 +1304,18 @@ export const TopBar: React.FC<TopBarProps> = ({
                 aria-label={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
                 title={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">AI</span>
-                <span className="hidden lg:inline font-mono text-xs uppercase opacity-80">
-                  ·{" "}
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden sm:inline whitespace-nowrap shrink-0">AI</span>
+                <span className="hidden lg:inline opacity-60 shrink-0">·</span>
+                <span
+                  dir={selectedSchools.length >= SELECTABLE_SCHOOLS.length ? undefined : "ltr"}
+                  className="hidden lg:inline font-mono text-xs whitespace-nowrap shrink-0 opacity-95"
+                >
                   {selectedSchools.length >= SELECTABLE_SCHOOLS.length
-                    ? "all"
-                    : selectedSchools.length === 1
-                      ? aiSchool
-                      : `${selectedSchools.length}/${SELECTABLE_SCHOOLS.length}`}
+                    ? tx(`الشامل (${SELECTABLE_SCHOOLS.length})`, `ALL (${SELECTABLE_SCHOOLS.length})`)
+                    : `${selectedSchools.length}/${SELECTABLE_SCHOOLS.length}`}
                 </span>
-                <span className="hidden xl:inline text-xs font-mono tabular-nums text-muted">
+                <span dir="ltr" className="hidden 2xl:inline text-xs font-mono tabular-nums text-muted whitespace-nowrap shrink-0">
                   {quotaUsed}/{quotaLimit}
                 </span>
               </button>

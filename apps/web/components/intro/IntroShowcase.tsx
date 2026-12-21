@@ -381,8 +381,8 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
 
               <p className="text-sm sm:text-base text-muted leading-relaxed">
                 {tx(
-                  "منصة تحليل مالي عربية-إنجليزية فائقة السرعة بواجهة Liquid Glass / OLED متكيّفة، تجمع الكريبتو متعدد المنصات، مؤشرات الهيمنة BTC.D وTOTAL، السوق السعودي تداول (.SR)، المصري، الأسهم الأمريكية، الفوركس والذهب — مع أكثر من 10 مدارس AI محلية (هارمونيك، إليوت، وايكوف، SMC، سيولة، دايفرجنس)، مراجعة الصفقات A–F، لغة MersadScript وتنبيهات خادم 24/7.",
-                  "Fast bilingual RTL/LTR terminal with adaptive Liquid Glass / OLED UI uniting multi-exchange crypto, BTC.D & TOTAL, Tadawul (.SR), EGX, US stocks, FX & metals — powered by 10+ local AI schools (Harmonics, Elliott, Wyckoff, SMC, Liquidity, Divergence), A–F Setup Review, MersadScript, and 24/7 cloud alerts."
+                  "منصة تحليل مالي عربية-إنجليزية فائقة السرعة بواجهة Liquid Glass / OLED متكيّفة، تجمع الكريبتو متعدد المنصات، مؤشرات الهيمنة BTC.D وTOTAL، السوق السعودي تداول (.SR)، المصري، الأسهم الأمريكية، الفوركس والذهب — مع 15 مدرسة تحليل AI محلية (هارمونيك، إليوت، وايكوف، SMC، سيولة، دايفرجنس)، مراجعة الصفقات A–F، لغة MersadScript وتنبيهات خادم 24/7.",
+                  "Fast bilingual RTL/LTR terminal with adaptive Liquid Glass / OLED UI uniting multi-exchange crypto, BTC.D & TOTAL, Tadawul (.SR), EGX, US stocks, FX & metals — powered by 15 local AI analysis schools (Harmonics, Elliott, Wyckoff, SMC, Liquidity, Divergence), A–F Setup Review, MersadScript, and 24/7 cloud alerts."
                 )}
               </p>
 
@@ -532,7 +532,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
               {[
                 { val: "66+", labelAr: "مؤشر ودراسة فنية", labelEn: "Built-in Studies" },
                 { val: "50", labelAr: "أداة رسم وهارمونيك", labelEn: "Pro Drawing Tools" },
-                { val: "10+", labelAr: "مدرسة AI محلية (إجماع)", labelEn: "Local AI Schools" },
+                { val: "15", labelAr: "مدرسة تحليل AI محلية", labelEn: "Local AI Analysis Schools" },
                 { val: "$0", labelAr: "تكلفة شهرية بلا مفاتيح", labelEn: "Monthly Core Cost" },
               ].map((stat) => (
                 <div key={stat.val} className="space-y-0.5">
@@ -614,7 +614,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
 
                 <div className="space-y-1">
                   <h3 className="font-bold text-lg text-text">
-                    {tx("10+ مدارس AI محلية، إجماع ومراجعة A–F", "10+ Local AI Schools & A–F Setup Review")}
+                    {tx("15 مدرسة تحليل AI محلية، إجماع ومراجعة A–F", "15 Local AI Analysis Schools & A–F Setup Review")}
                   </h3>
                   <p className="text-xs text-muted leading-relaxed">
                     {tx(

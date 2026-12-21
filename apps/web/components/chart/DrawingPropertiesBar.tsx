@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useChartStore, ELLIOTT_DEGREES } from "@/lib/store";
+import { getDrawingToolMeta } from "@/lib/drawing-catalog";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
 import { computePositionSizing } from "@/lib/drawing-pro";
@@ -78,14 +79,17 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
 
   if (!drawing) return null;
 
+  const toolMeta = getDrawingToolMeta(drawing.tool);
+  const localizedToolName = tx(toolMeta.ar, toolMeta.en);
+
   const handleClone = () => {
     cloneDrawing(drawing.id);
   };
 
   const propertiesContent = (
     <>
-      <span className="font-mono text-xs text-accent px-1.5 py-0.5 rounded bg-accent/10">
-        {drawing.tool}
+      <span className="text-xs font-semibold text-accent px-2 py-0.5 rounded bg-accent/15 whitespace-nowrap shrink-0">
+        {localizedToolName}
       </span>
 
       <div className="flex items-center gap-1 border-s border-border ps-1.5">
@@ -260,7 +264,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
           type="text"
           value={drawing.label ?? ""}
           onChange={(e) => updateDrawing(drawing.id, { label: e.target.value })}
-          placeholder={tx("تسمية / BOS…", "Label / BOS…")}
+          placeholder={tx("تسمية الرسم…", "Label / BOS…")}
           className="w-24 rounded border border-border bg-surface-2 px-1.5 py-0.5 text-xs text-text outline-none focus:border-accent"
           aria-label={tx("تسمية الرسم", "Drawing label")}
         />
@@ -1030,7 +1034,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
             className="w-3.5 h-3.5 rounded-full border border-border shrink-0"
             style={{ backgroundColor: drawing.color || "#7c3aed" }}
           />
-          <span className="font-mono text-accent font-medium truncate max-w-[90px]">{drawing.tool}</span>
+          <span className="text-accent font-medium truncate max-w-[110px]">{localizedToolName}</span>
           <button
             type="button"
             onClick={() => setMobileSheetOpen(true)}
@@ -1069,7 +1073,7 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
         <MobileBottomSheet
           open={mobileSheetOpen}
           onClose={() => setMobileSheetOpen(false)}
-          title={`${tx("خصائص الرسم", "Drawing Style")} · ${drawing.tool}`}
+          title={`${tx("خصائص الرسم", "Drawing Style")} · ${localizedToolName}`}
           testId="mobile-drawing-properties-sheet"
           dir={dir}
         >
@@ -1082,8 +1086,8 @@ export const DrawingPropertiesBar: React.FC<{ inline?: boolean }> = ({ inline = 
   return (
     <div
       className={`${
-        inline ? "relative" : "absolute top-12 left-1/2 -translate-x-1/2 z-30"
-      } flex flex-wrap items-center gap-1.5 max-w-[calc(100%-1rem)] px-2.5 py-1.5 rounded-lg glass-floating text-xs`}
+        inline ? "relative" : "absolute top-[58px] left-1/2 -translate-x-1/2 z-30"
+      } flex flex-nowrap items-center gap-1.5 max-w-[calc(100%-1rem)] overflow-x-auto no-scrollbar px-2.5 py-1.5 rounded-lg glass-floating text-xs`}
       aria-label="Drawing properties"
     >
       {propertiesContent}

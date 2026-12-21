@@ -725,7 +725,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (typeof p.lockTerminalRails === "boolean") setLockTerminalRails(p.lockTerminalRails);
         if (typeof p.simpleChartMode === "boolean") setSimpleChartMode(p.simpleChartMode);
         if (typeof p.pinnedTimeframes !== "undefined" && Array.isArray(p.pinnedTimeframes)) {
-          setPinnedTimeframes(p.pinnedTimeframes.slice(0, 3));
+          setPinnedTimeframes(Array.from(new Set<Timeframe>(p.pinnedTimeframes as Timeframe[])).slice(0, 3));
         }
         if (typeof p.drawingRailCollapsed === "boolean") {
           setDrawingRailCollapsed(p.drawingRailCollapsed);
@@ -1651,7 +1651,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (typeof cs.linkPaneTimeframe === "boolean") setLinkPaneTimeframe(cs.linkPaneTimeframe);
           if (typeof cs.lockTerminalRails === "boolean") setLockTerminalRails(cs.lockTerminalRails);
           if (typeof cs.simpleChartMode === "boolean") setSimpleChartMode(cs.simpleChartMode);
-          if (Array.isArray(cs.pinnedTimeframes)) setPinnedTimeframes(cs.pinnedTimeframes.slice(0, 3));
+          if (Array.isArray(cs.pinnedTimeframes)) setPinnedTimeframes(Array.from(new Set<Timeframe>(cs.pinnedTimeframes as Timeframe[])).slice(0, 3));
           if (typeof cs.stayInDrawingMode === "boolean") setStayInDrawingMode(cs.stayInDrawingMode);
           if (typeof cs.showDrawingPriceOnYAxis === "boolean") setShowDrawingPriceOnYAxis(cs.showDrawingPriceOnYAxis);
           if (typeof cs.drawingRailCollapsed === "boolean") setDrawingRailCollapsed(cs.drawingRailCollapsed);
@@ -2430,8 +2430,9 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       pinnedTimeframes,
       togglePinnedTimeframe: (tf) => {
         setPinnedTimeframes((prev) => {
-          if (prev.includes(tf)) return prev.filter((item) => item !== tf);
-          const next = [...prev, tf];
+          const unique = Array.from(new Set(prev));
+          if (unique.includes(tf)) return unique.filter((item) => item !== tf);
+          const next = [...unique, tf];
           return next.slice(-3);
         });
       },

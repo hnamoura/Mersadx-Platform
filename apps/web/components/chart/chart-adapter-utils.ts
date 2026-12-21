@@ -273,6 +273,18 @@ export function connectWithBackoff(
   return marketFeedBus.subscribeKlineStream(url, onMessage, onStatus);
 }
 
+export const GLASS_CANDLE_CHART_TYPES = new Set<ChartType>([
+  "candles",
+  "heikin-ashi",
+  "range-bar",
+  "renko-style",
+  "point-figure",
+]);
+
+export function isGlassCandleChartType(ct: ChartType): boolean {
+  return GLASS_CANDLE_CHART_TYPES.has(ct);
+}
+
 export function buildChartStyles(
   chartType: ChartType,
   theme: "dark" | "light",
@@ -334,25 +346,36 @@ export function buildChartStyles(
     },
     candle: {
       type: CANDLE_TYPE_MAP[chartType],
-      bar: {
-        upColor: glassCandles
-          ? hexToRgbaString(upColor, 0.42)
-          : palette.isDark && !candleUpColor
-            ? "rgba(16, 185, 129, 0.38)"
-            : upColor,
-        downColor: glassCandles
-          ? hexToRgbaString(downColor, 0.38)
-          : palette.isDark && !candleDownColor
-            ? "rgba(244, 63, 94, 0.34)"
-            : downColor,
-        noChangeColor: palette.isDark ? "rgba(226, 232, 240, 0.72)" : textColor,
-        upBorderColor: glassCandles || (palette.isDark && !candleUpColor) ? (candleUpColor || "#34D399") : upColor,
-        downBorderColor: glassCandles || (palette.isDark && !candleDownColor) ? (candleDownColor || "#FB7185") : downColor,
-        noChangeBorderColor: palette.isDark ? "rgba(226, 232, 240, 0.72)" : textColor,
-        upWickColor: glassCandles || (palette.isDark && !candleUpColor) ? hexToRgbaString(candleUpColor || "#34D399", 0.85) : upColor,
-        downWickColor: glassCandles || (palette.isDark && !candleDownColor) ? hexToRgbaString(candleDownColor || "#FB7185", 0.85) : downColor,
-        noChangeWickColor: palette.isDark ? "rgba(226, 232, 240, 0.72)" : textColor,
-      },
+      bar: (() => {
+        const useTrueGlass = glassCandles && isGlassCandleChartType(chartType);
+        const effUp = candleUpColor || (palette.isDark ? "#34D399" : "#059669");
+        const effDown = candleDownColor || (palette.isDark ? "#FB7185" : "#E11D48");
+        if (useTrueGlass) {
+          // Native bars hidden transparently so MX_GLASS_CANDLES renders crisp multi-layer 60fps glass depth
+          return {
+            upColor: hexToRgbaString(effUp, 0),
+            downColor: hexToRgbaString(effDown, 0),
+            noChangeColor: "rgba(226, 232, 240, 0)",
+            upBorderColor: hexToRgbaString(effUp, 0),
+            downBorderColor: hexToRgbaString(effDown, 0),
+            noChangeBorderColor: "rgba(226, 232, 240, 0)",
+            upWickColor: hexToRgbaString(effUp, 0),
+            downWickColor: hexToRgbaString(effDown, 0),
+            noChangeWickColor: "rgba(226, 232, 240, 0)",
+          };
+        }
+        return {
+          upColor: glassCandles ? hexToRgbaString(effUp, 0.42) : upColor,
+          downColor: glassCandles ? hexToRgbaString(effDown, 0.38) : downColor,
+          noChangeColor: palette.isDark ? "rgba(226, 232, 240, 0.88)" : textColor,
+          upBorderColor: glassCandles ? effUp : upColor,
+          downBorderColor: glassCandles ? effDown : downColor,
+          noChangeBorderColor: palette.isDark ? "rgba(226, 232, 240, 0.88)" : textColor,
+          upWickColor: glassCandles ? effUp : upColor,
+          downWickColor: glassCandles ? effDown : downColor,
+          noChangeWickColor: palette.isDark ? "rgba(226, 232, 240, 0.88)" : textColor,
+        };
+      })(),
       area:
         chartType === "baseline" ||
         chartType === "step-line" ||
@@ -440,8 +463,14 @@ export function buildChartStyles(
     yAxis: {
       size: yAxisWidth,
       axisLine: { color: lineColor },
-      tickLine: { color: lineColor },
-      tickText: { color: textColor, size: canvasTextSize, family: monoFontFamily },
+      tickLine: { color: lineColor, size: 3 },
+      tickText: {
+        color: textColor,
+        size: canvasTextSize,
+        family: monoFontFamily,
+        marginStart: 3,
+        marginEnd: 4,
+      },
     },
     separator: {
       color: lineColor,
