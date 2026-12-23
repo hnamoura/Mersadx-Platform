@@ -1,7 +1,18 @@
 export type PaperOrderSide = "buy" | "sell";
 export type PaperOrderType = "market" | "limit" | "stop";
 export type PaperOrderStatus = "pending" | "open" | "closed" | "cancelled";
-export type SizingMode = "risk_pct" | "fixed_qty";
+export type SizingMode =
+  | "units"
+  | "cash_value"
+  | "equity_pct"
+  | "cash_at_risk"
+  | "risk_pct"
+  | "fixed_qty";
+
+export type SizingValidationError =
+  | "INVALID_ENTRY"
+  | "SL_REQUIRED_FOR_RISK_SIZING"
+  | "INVALID_AMOUNT";
 
 export type PaperCloseReason = "sl" | "tp" | "liquidation" | "manual" | "reverse" | "cancel" | "insufficient_margin";
 
@@ -97,25 +108,66 @@ export function calcPaperLiquidationPrice(
 export interface OrderSizingPreview {
   qty: number;
   orderValue: number;
+  requiredMargin: number;
   riskDollars: number;
   riskPct: number;
   expectedProfit: number;
   rr: number;
+  valid: boolean;
+  validationError?: SizingValidationError;
 }
 
 export function calcOrderSizing(params: {
   balance: number;
+  equity?: number;
   entryPrice: number;
   sl?: number;
   tp?: number;
   side: PaperOrderSide;
   sizingMode: SizingMode;
-  riskPct: number;
-  fixedQty: number;
+  leverage?: number;
+  riskPct?: number;
+  fixedQty?: number;
+  units?: number;
+  cashValue?: number;
+  equityPct?: number;
+  cashAtRisk?: number;
 }): OrderSizingPreview {
-  const { balance, entryPrice, sl, tp, side, sizingMode, riskPct, fixedQty } = params;
+  const {
+    balance,
+    equity,
+    entryPrice,
+    sl,
+    tp,
+    side,
+    sizingMode,
+    leverage = 1,
+    riskPct,
+    fixedQty,
+    units,
+    cashValue,
+    equityPct,
+    cashAtRisk,
+  } = params;
+
+  const baseEquity =
+    typeof equity === "number" && Number.isFinite(equity) && equity > 0
+      ? equity
+      : Math.max(0, Number.isFinite(balance) ? balance : 0);
+  const lev = Math.max(1, Math.min(20, Math.round(Number.isFinite(leverage) ? leverage : 1)));
+
   if (!Number.isFinite(entryPrice) || entryPrice <= 0) {
-    return { qty: 0, orderValue: 0, riskDollars: 0, riskPct: 0, expectedProfit: 0, rr: 0 };
+    return {
+      qty: 0,
+      orderValue: 0,
+      requiredMargin: 0,
+      riskDollars: 0,
+      riskPct: 0,
+      expectedProfit: 0,
+      rr: 0,
+      valid: false,
+      validationError: "INVALID_ENTRY",
+    };
   }
 
   const hasValidSl =
@@ -133,27 +185,76 @@ export function calcOrderSizing(params: {
   const tpDist = hasValidTp ? Math.abs(tp! - entryPrice) : 0;
 
   let qty = 0;
+  let valid = true;
+  let validationError: SizingValidationError | undefined;
+
   if (sizingMode === "risk_pct") {
-    const safePct = Math.max(0.05, Math.min(25, Number.isFinite(riskPct) ? riskPct : 1));
+    const safePct = Math.max(0.05, Math.min(25, Number.isFinite(riskPct) ? riskPct! : 1));
     const desiredRisk = Math.max(1, balance * (safePct / 100));
     qty = slDist > 0 ? desiredRisk / slDist : desiredRisk / (entryPrice * 0.01);
-  } else {
-    qty = Math.max(0, Number.isFinite(fixedQty) ? fixedQty : 0);
+    valid = qty > 0;
+    if (!valid) validationError = "INVALID_AMOUNT";
+  } else if (sizingMode === "units" || sizingMode === "fixed_qty") {
+    const rawUnits = units !== undefined ? units : fixedQty;
+    qty = Math.max(0, Number.isFinite(rawUnits) ? rawUnits! : 0);
+    if (qty <= 0) {
+      valid = false;
+      validationError = "INVALID_AMOUNT";
+    }
+  } else if (sizingMode === "cash_value") {
+    const notional = Math.max(0, Number.isFinite(cashValue) ? cashValue! : 0);
+    if (notional <= 0) {
+      qty = 0;
+      valid = false;
+      validationError = "INVALID_AMOUNT";
+    } else {
+      qty = notional / entryPrice;
+    }
+  } else if (sizingMode === "equity_pct") {
+    const rawPct = Number.isFinite(equityPct) ? equityPct! : 0;
+    const clampedPct = Math.max(0, Math.min(100, rawPct));
+    if (clampedPct <= 0 || baseEquity <= 0) {
+      qty = 0;
+      valid = false;
+      validationError = "INVALID_AMOUNT";
+    } else {
+      const margin = baseEquity * (clampedPct / 100);
+      qty = (margin * lev) / entryPrice;
+    }
+  } else if (sizingMode === "cash_at_risk") {
+    if (!hasValidSl || slDist <= 0) {
+      qty = 0;
+      valid = false;
+      validationError = "SL_REQUIRED_FOR_RISK_SIZING";
+    } else {
+      const targetRisk = Number.isFinite(cashAtRisk) ? cashAtRisk! : 0;
+      if (targetRisk <= 0) {
+        qty = 0;
+        valid = false;
+        validationError = "INVALID_AMOUNT";
+      } else {
+        qty = targetRisk / slDist;
+      }
+    }
   }
 
   const orderValue = qty * entryPrice;
-  const riskDollars = slDist > 0 ? qty * slDist : 0;
-  const effectiveRiskPct = balance > 0 && riskDollars > 0 ? (riskDollars / balance) * 100 : 0;
-  const expectedProfit = tpDist > 0 ? qty * tpDist : 0;
-  const rr = slDist > 0 && tpDist > 0 ? tpDist / slDist : 0;
+  const requiredMargin = calcPaperMarginRequired(entryPrice, qty, lev);
+  const riskDollars = hasValidSl ? qty * slDist : 0;
+  const effectiveRiskPct = baseEquity > 0 && riskDollars > 0 ? (riskDollars / baseEquity) * 100 : 0;
+  const expectedProfit = hasValidTp ? qty * tpDist : 0;
+  const rr = hasValidSl && hasValidTp ? tpDist / slDist : 0;
 
   return {
     qty,
     orderValue,
+    requiredMargin,
     riskDollars,
     riskPct: effectiveRiskPct,
     expectedProfit,
     rr,
+    valid,
+    ...(validationError ? { validationError } : {}),
   };
 }
 

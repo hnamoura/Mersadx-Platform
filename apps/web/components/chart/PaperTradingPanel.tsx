@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useChartStore, type PaperTerminalTab } from "@/lib/store";
 import { StrategyTesterView } from "@/components/scripting/StrategyTesterView";
 import { useLocale } from "@/lib/locale";
@@ -10,7 +11,6 @@ import { detectAssetClass, formatAssetPrice, isDelayedSymbol, type NonCryptoAsse
 import {
   calcOrderSizing,
   calcOpenMarginUsed,
-  calcPaperMarginRequired,
   calcUnrealizedPnl,
   calcPaperStats,
   runMonteCarlo,
@@ -19,6 +19,15 @@ import {
   type PaperOrderType,
   type SizingMode,
 } from "@/lib/paper-trading";
+import {
+  EMOTION_TAG_OPTIONS,
+  MISTAKE_TAG_OPTIONS,
+  SETUP_TAG_OPTIONS,
+  computeJournalAnalytics,
+  getTagLabel,
+  projectJournalEntries,
+} from "@/lib/trade-journal";
+import { useJournalStore } from "@/lib/stores/journal-store";
 import {
   ChevronUp,
   ChevronDown,
@@ -32,10 +41,9 @@ import {
   Check,
   X,
   RefreshCw,
+  AlertTriangle,
+  ExternalLink,
 } from "lucide-react";
-
-const SETUP_TAGS = ["Breakout", "Pullback", "Reversal", "SMC", "Elliott", "Scalp"] as const;
-const MISTAKE_TAGS = ["FOMO", "Early Exit", "Moved SL", "Over-sized", "Revenge"] as const;
 
 export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePriceHint }) => {
   const {
@@ -73,8 +81,17 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     setAlertsModalOpen,
     setScriptEditorOpen,
   } = useChartStore();
-  const { tx } = useLocale();
+  const { locale, tx } = useLocale();
   const { tickers } = useBinanceTickers();
+  const journalHydrated = useJournalStore((s) => s.hydrated);
+  const manualJournalEntries = useJournalStore((s) => s.manualEntries);
+  const journalOverrides = useJournalStore((s) => s.overridesByOrderId);
+  const hydrateJournal = useJournalStore((s) => s.hydrateFromStorage);
+  const setOrderOverride = useJournalStore((s) => s.setOrderOverride);
+
+  React.useEffect(() => {
+    if (!journalHydrated) hydrateJournal();
+  }, [journalHydrated, hydrateJournal]);
 
   const [height, setHeight] = React.useState(258);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
@@ -101,15 +118,18 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
   // Order ticket inputs
   const [side, setSide] = React.useState<PaperOrderSide>("buy");
   const [orderType, setOrderType] = React.useState<PaperOrderType>("market");
-  const [sizingMode, setSizingMode] = React.useState<SizingMode>("risk_pct");
-  const [riskPct, setRiskPct] = React.useState("1");
-  const [fixedQty, setFixedQty] = React.useState("1");
+  const [sizingMode, setSizingMode] = React.useState<SizingMode>("equity_pct");
+  const [unitsInput, setUnitsInput] = React.useState("1");
+  const [cashValueInput, setCashValueInput] = React.useState("1000");
+  const [equityPctInput, setEquityPctInput] = React.useState("25");
+  const [cashAtRiskInput, setCashAtRiskInput] = React.useState("100");
   const [limitPrice, setLimitPrice] = React.useState("");
   const [slInput, setSlInput] = React.useState("");
   const [tpInput, setTpInput] = React.useState("");
   const [trailingStop, setTrailingStop] = React.useState(false);
   const [note, setNote] = React.useState("");
   const [setupTag, setSetupTag] = React.useState("");
+  const [emotionTag, setEmotionTag] = React.useState("");
   const [mistakeTag, setMistakeTag] = React.useState("");
   const [editingOrderId, setEditingOrderId] = React.useState<string | null>(null);
   const [editSl, setEditSl] = React.useState("");
@@ -223,15 +243,43 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     () =>
       calcOrderSizing({
         balance: paperAccount.balance,
+        equity: equity > 0 ? equity : paperAccount.balance,
         entryPrice: entryRef,
         sl: parsedSl,
         tp: parsedTp,
         side,
         sizingMode,
-        riskPct: Number(riskPct),
-        fixedQty: Number(fixedQty),
+        leverage: paperLeverage,
+        units: Number(unitsInput),
+        fixedQty: Number(unitsInput),
+        cashValue: Number(cashValueInput),
+        equityPct: Number(equityPctInput),
+        cashAtRisk: Number(cashAtRiskInput),
       }),
-    [paperAccount.balance, entryRef, parsedSl, parsedTp, side, sizingMode, riskPct, fixedQty]
+    [
+      paperAccount.balance,
+      equity,
+      entryRef,
+      parsedSl,
+      parsedTp,
+      side,
+      sizingMode,
+      paperLeverage,
+      unitsInput,
+      cashValueInput,
+      equityPctInput,
+      cashAtRiskInput,
+    ]
+  );
+
+  const journalEntries = React.useMemo(
+    () => projectJournalEntries(paperOrders, manualJournalEntries, journalOverrides),
+    [paperOrders, manualJournalEntries, journalOverrides]
+  );
+
+  const journalAnalytics = React.useMemo(
+    () => computeJournalAnalytics(journalEntries),
+    [journalEntries]
   );
 
   const stats = React.useMemo(
@@ -271,9 +319,9 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
   const handleSubmitOrder = (e: React.FormEvent) => {
     e.preventDefault();
     setOrderError(null);
-    if (entryRef <= 0 || sizing.qty <= 0) return;
+    if (!sizing.valid || entryRef <= 0 || sizing.qty <= 0) return;
     const qtyRounded = Number(sizing.qty.toFixed(entryRef > 100 ? 4 : 2));
-    const reqMargin = calcPaperMarginRequired(entryRef, qtyRounded, paperLeverage);
+    const reqMargin = sizing.requiredMargin;
     const freeMargin = Math.max(0, paperAccount.balance - calcOpenMarginUsed(paperOrders));
     if (orderType === "market" && reqMargin > freeMargin + 1e-6) {
       setOrderError(
@@ -303,8 +351,17 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
       slippageBps: paperSlippageBps,
     });
     if (id) {
+      if (setupTag || emotionTag || mistakeTag || note.trim()) {
+        setOrderOverride(id, {
+          ...(setupTag ? { setupTags: [setupTag] } : {}),
+          ...(emotionTag ? { emotionTags: [emotionTag] } : {}),
+          ...(mistakeTag ? { mistakeTags: [mistakeTag] } : {}),
+          ...(note.trim() ? { notes: note.trim() } : {}),
+        });
+      }
       setNote("");
       setSetupTag("");
+      setEmotionTag("");
       setMistakeTag("");
       setPaperTerminalTab(orderType === "market" ? "open" : "pending");
     } else {
@@ -711,58 +768,184 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                 </div>
               </div>
 
-              {/* Column 2: Sizing mode, Trailing stop, Journal */}
-              <div className="lg:col-span-4 space-y-2.5">
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setSizingMode("risk_pct")}
-                    className={`py-1.5 rounded text-xs border ${
-                      sizingMode === "risk_pct"
-                        ? "border-accent bg-accent/15 text-accent font-medium"
-                        : "border-border bg-surface-2 text-muted hover:text-text"
-                    }`}
-                  >
-                    {tx("حسب المخاطرة %", "By Risk %")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSizingMode("fixed_qty")}
-                    className={`py-1.5 rounded text-xs border ${
-                      sizingMode === "fixed_qty"
-                        ? "border-accent bg-accent/15 text-accent font-medium"
-                        : "border-border bg-surface-2 text-muted hover:text-text"
-                    }`}
-                  >
-                    {tx("كمية ثابتة", "Fixed Qty")}
-                  </button>
+              {/* Column 2: Unified 4-Mode Sizing, Presets, Trailing Stop, Journal Tags */}
+              <div className="lg:col-span-4 space-y-2">
+                <div className="grid grid-cols-4 gap-1" role="tablist" aria-label={tx("وضع تحديد الحجم", "Order sizing mode")}>
+                  {(
+                    [
+                      { id: "units", ar: "وحدات", en: "Units" },
+                      { id: "cash_value", ar: "قيمة $", en: "Cash $" },
+                      { id: "equity_pct", ar: "% الرصيد", en: "Equity %" },
+                      { id: "cash_at_risk", ar: "مخاطرة $", en: "Risk $" },
+                    ] as const
+                  ).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={sizingMode === m.id}
+                      data-testid={`sizing-mode-${m.id}`}
+                      onClick={() => setSizingMode(m.id)}
+                      className={`py-1.5 px-1 rounded text-[11px] font-medium transition-colors ${
+                        sizingMode === m.id
+                          ? "glass-chip-active"
+                          : "glass-chip text-muted hover:text-text"
+                      }`}
+                    >
+                      {tx(m.ar, m.en)}
+                    </button>
+                  ))}
                 </div>
 
-                {sizingMode === "risk_pct" ? (
-                  <label className="block space-y-1">
-                    <span className="text-xs text-muted">{tx("المخاطرة % من الحساب", "Account Risk %")}</span>
-                    <input
-                      type="number"
-                      step="0.25"
-                      min="0.1"
-                      max="25"
-                      value={riskPct}
-                      onChange={(e) => setRiskPct(e.target.value)}
-                      className="w-full rounded border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-accent"
-                    />
-                  </label>
-                ) : (
-                  <label className="block space-y-1">
-                    <span className="text-xs text-muted">{tx("الكمية الثابتة", "Fixed Quantity")}</span>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0.0001"
-                      value={fixedQty}
-                      onChange={(e) => setFixedQty(e.target.value)}
-                      className="w-full rounded border border-border bg-surface-2 px-2.5 py-1.5 font-mono text-text outline-none focus:border-accent"
-                    />
-                  </label>
+                {sizingMode === "units" && (
+                  <div className="space-y-1.5">
+                    <label className="block space-y-1">
+                      <span className="text-xs text-muted">{tx("الكمية (وحدات)", "Units (Quantity)")}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.0001"
+                        dir="ltr"
+                        data-testid="sizing-input-units"
+                        value={unitsInput}
+                        onChange={(e) => setUnitsInput(e.target.value)}
+                        className="w-full rounded px-2.5 py-1.5 font-mono tabular-nums text-text outline-none glass-input"
+                      />
+                    </label>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {[0.1, 0.5, 1, 5].map((u) => (
+                        <button
+                          key={u}
+                          type="button"
+                          onClick={() => setUnitsInput(String(u))}
+                          className={`px-2 py-0.5 rounded font-mono tabular-nums text-[11px] ${
+                            Number(unitsInput) === u ? "glass-chip-active" : "glass-chip text-muted hover:text-text"
+                          }`}
+                        >
+                          {u}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {sizingMode === "cash_value" && (
+                  <div className="space-y-1.5">
+                    <label className="block space-y-1">
+                      <span className="text-xs text-muted">{tx("قيمة الصفقة الاسمية ($)", "Notional Cash Value ($)")}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="1"
+                        dir="ltr"
+                        data-testid="sizing-input-cash_value"
+                        value={cashValueInput}
+                        onChange={(e) => setCashValueInput(e.target.value)}
+                        className="w-full rounded px-2.5 py-1.5 font-mono tabular-nums text-text outline-none glass-input"
+                      />
+                    </label>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {[25, 50, 75, 100].map((pct) => {
+                        const baseEq = equity > 0 ? equity : paperAccount.balance;
+                        const fillVal = Number((baseEq * (pct / 100)).toFixed(2));
+                        return (
+                          <button
+                            key={pct}
+                            type="button"
+                            onClick={() => setCashValueInput(String(fillVal))}
+                            title={`$${fillVal.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+                            className="px-2 py-0.5 rounded font-mono tabular-nums text-[11px] glass-chip text-muted hover:text-text"
+                          >
+                            {pct}%
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {sizingMode === "equity_pct" && (
+                  <div className="space-y-1.5">
+                    <label className="block space-y-1">
+                      <span className="text-xs text-muted">{tx("نسبة الرصيد كهامش (%)", "Equity % (Margin Deployed)")}</span>
+                      <input
+                        type="number"
+                        step="1"
+                        min="0.1"
+                        max="100"
+                        dir="ltr"
+                        data-testid="sizing-input-equity_pct"
+                        value={equityPctInput}
+                        onChange={(e) => setEquityPctInput(e.target.value)}
+                        className="w-full rounded px-2.5 py-1.5 font-mono tabular-nums text-text outline-none glass-input"
+                      />
+                    </label>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {[25, 50, 75, 100].map((pct) => (
+                        <button
+                          key={pct}
+                          type="button"
+                          onClick={() => setEquityPctInput(String(pct))}
+                          className={`px-2 py-0.5 rounded font-mono tabular-nums text-[11px] ${
+                            Number(equityPctInput) === pct ? "glass-chip-active" : "glass-chip text-muted hover:text-text"
+                          }`}
+                        >
+                          {pct}%
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {sizingMode === "cash_at_risk" && (
+                  <div className="space-y-1.5">
+                    <label className="block space-y-1">
+                      <span className="text-xs text-muted">{tx("المخاطرة النقدية عند الوقف ($)", "Cash at Risk at SL ($)")}</span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="1"
+                        dir="ltr"
+                        data-testid="sizing-input-cash_at_risk"
+                        value={cashAtRiskInput}
+                        onChange={(e) => setCashAtRiskInput(e.target.value)}
+                        className="w-full rounded px-2.5 py-1.5 font-mono tabular-nums text-text outline-none glass-input"
+                      />
+                    </label>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {[0.5, 1, 2].map((rp) => {
+                        const baseEq = equity > 0 ? equity : paperAccount.balance;
+                        const fillRisk = Number((baseEq * (rp / 100)).toFixed(2));
+                        return (
+                          <button
+                            key={rp}
+                            type="button"
+                            onClick={() => setCashAtRiskInput(String(fillRisk))}
+                            title={`$${fillRisk.toLocaleString(undefined, { maximumFractionDigits: 2 })}`}
+                            className="px-2 py-0.5 rounded font-mono tabular-nums text-[11px] glass-chip text-muted hover:text-text"
+                          >
+                            {rp}%
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {sizingMode === "cash_at_risk" && sizing.validationError === "SL_REQUIRED_FOR_RISK_SIZING" && (
+                  <div
+                    role="alert"
+                    data-testid="sizing-sl-warning"
+                    className="flex items-start gap-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-[11px] text-amber-400 leading-snug"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    <span>
+                      {tx(
+                        "أدخل وقف خسارة (SL) صالح في الاتجاه الصحيح لحساب الحجم حسب المخاطرة $.",
+                        "Enter a valid Stop Loss on the correct side of entry to size by Cash at Risk."
+                      )}
+                    </span>
+                  </div>
                 )}
 
                 <label className="flex items-center gap-2 text-xs text-muted cursor-pointer">
@@ -775,25 +958,54 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   <span>{tx("وقف خسارة متحرك (بمسافة الوقف نفسها)", "Trailing stop (by initial SL distance)")}</span>
                 </label>
 
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-3 gap-1.5">
                   <select
                     value={setupTag}
                     onChange={(e) => setSetupTag(e.target.value)}
                     aria-label={tx("نموذج الإعداد", "Setup Tag")}
-                    className="rounded border border-border bg-surface-2 px-2 py-1.5 text-xs text-text outline-none focus:border-accent"
+                    className="rounded px-1.5 py-1.5 text-[11px] text-text outline-none glass-input"
                   >
-                    <option value="">{tx("الإعداد: عام", "Setup: None")}</option>
-                    {SETUP_TAGS.map((tag) => (
-                      <option key={tag} value={tag}>
-                        {tag}
+                    <option value="">{tx("الإعداد", "Setup")}</option>
+                    {SETUP_TAG_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {locale === "ar" ? opt.labelAr : opt.labelEn}
                       </option>
                     ))}
                   </select>
                   <select
+                    value={emotionTag}
+                    onChange={(e) => setEmotionTag(e.target.value)}
+                    aria-label={tx("الحالة النفسية", "Emotion Tag")}
+                    className="rounded px-1.5 py-1.5 text-[11px] text-text outline-none glass-input"
+                  >
+                    <option value="">{tx("المشاعر", "Emotion")}</option>
+                    {EMOTION_TAG_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {locale === "ar" ? opt.labelAr : opt.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={mistakeTag}
+                    onChange={(e) => setMistakeTag(e.target.value)}
+                    aria-label={tx("وسم الخطأ", "Mistake Tag")}
+                    className="rounded px-1.5 py-1.5 text-[11px] text-text outline-none glass-input"
+                  >
+                    <option value="">{tx("الخطأ", "Mistake")}</option>
+                    {MISTAKE_TAG_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {locale === "ar" ? opt.labelAr : opt.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5 items-center">
+                  <select
                     value={paperLeverage}
                     onChange={(e) => setPaperLeverage(Number(e.target.value))}
                     aria-label={tx("الرافعة", "Leverage")}
-                    className="rounded border border-border bg-surface-2 px-2 py-1.5 font-mono text-xs text-text outline-none focus:border-accent"
+                    className="rounded px-1.5 py-1.5 font-mono tabular-nums text-[11px] text-text outline-none glass-input"
                   >
                     {[1, 2, 3, 5, 10, 20].map((lv) => (
                       <option key={lv} value={lv}>
@@ -801,28 +1013,33 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                       </option>
                     ))}
                   </select>
+                  <input
+                    type="text"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder={tx("ملاحظة سبب الدخول...", "Why enter? (Journal note)")}
+                    className="col-span-2 rounded px-2.5 py-1.5 text-xs text-text outline-none glass-input"
+                  />
                 </div>
-
-                <input
-                  type="text"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder={tx("لماذا تدخل هذه الصفقة؟ (ملاحظة السجل)", "Why are you entering this trade? (Journal note)")}
-                  className="w-full rounded border border-border bg-surface-2 px-2.5 py-1.5 text-xs text-text outline-none focus:border-accent"
-                />
               </div>
 
               {/* Column 3: Live Summary + Submit */}
-              <div className="lg:col-span-3 rounded-lg border border-border bg-surface-2/60 p-2.5 flex flex-col justify-between gap-2">
-                <div className="space-y-1 text-xs font-mono">
+              <div className="lg:col-span-3 rounded-lg glass-surface p-2.5 flex flex-col justify-between gap-2">
+                <div className="space-y-1 text-xs font-mono tabular-nums">
                   <div className="flex justify-between">
                     <span className="text-muted font-sans">{tx("الكمية", "Qty")}</span>
                     <span dir="ltr" className="text-text">{sizing.qty.toFixed(entryRef > 100 ? 4 : 2)}</span>
                   </div>
                   <div className="flex justify-between">
+                    <span className="text-muted font-sans">{tx("القيمة الاسمية", "Notional")}</span>
+                    <span dir="ltr" className="text-text">
+                      ${sizing.orderValue.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
                     <span className="text-muted font-sans">{tx("الهامش", "Margin")}</span>
                     <span dir="ltr" className="text-text">
-                      ${(sizing.orderValue / Math.max(1, paperLeverage)).toLocaleString(undefined, { maximumFractionDigits: 2 })} ({paperLeverage}×)
+                      ${sizing.requiredMargin.toLocaleString(undefined, { maximumFractionDigits: 2 })} ({paperLeverage}×)
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -863,8 +1080,9 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   )}
                   <button
                     type="submit"
-                    disabled={entryRef <= 0 || sizing.qty <= 0}
-                    className={`w-full py-2 rounded font-semibold text-xs transition-colors disabled:opacity-40 ${
+                    data-testid="paper-submit-order"
+                    disabled={!sizing.valid || entryRef <= 0 || sizing.qty <= 0}
+                    className={`w-full py-2 rounded font-semibold text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                       side === "buy"
                         ? "bg-up text-white hover:opacity-90"
                         : "bg-down text-white hover:opacity-90"
@@ -1157,16 +1375,46 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                       </button>
                     ))}
                   </div>
-                  {closedOrders.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={exportHistoryCsv}
-                      className="flex items-center gap-1 px-2 py-1 rounded border border-border bg-surface-2 hover:border-accent text-xs"
+                  <div className="flex items-center gap-1.5">
+                    {journalAnalytics.totalTrades > 0 && (
+                      <div className="hidden sm:flex items-center gap-1.5 me-1 font-mono tabular-nums text-[11px]">
+                        <span
+                          dir="ltr"
+                          className={`px-1.5 py-0.5 rounded glass-chip ${
+                            journalAnalytics.expectancyDollars >= 0 ? "text-up" : "text-down"
+                          }`}
+                        >
+                          Exp {journalAnalytics.expectancyDollars >= 0 ? "+" : "-"}$
+                          {Math.abs(journalAnalytics.expectancyDollars).toFixed(0)}
+                        </span>
+                        <span dir="ltr" className="px-1.5 py-0.5 rounded glass-chip text-accent">
+                          PF{" "}
+                          {journalAnalytics.profitFactor === null
+                            ? "--"
+                            : journalAnalytics.profitFactor === Infinity
+                            ? "∞"
+                            : journalAnalytics.profitFactor.toFixed(2)}
+                        </span>
+                      </div>
+                    )}
+                    <Link
+                      href="/journal"
+                      className="flex items-center gap-1 px-2 py-1 rounded glass-chip-active text-xs font-medium hover:opacity-90"
                     >
-                      <Download className="w-3 h-3" />
-                      CSV
-                    </button>
-                  )}
+                      <ExternalLink className="w-3 h-3" />
+                      <span>{tx("العرض الكامل", "Full View")}</span>
+                    </Link>
+                    {closedOrders.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={exportHistoryCsv}
+                        className="flex items-center gap-1 px-2 py-1 rounded glass-chip hover:text-text text-xs"
+                      >
+                        <Download className="w-3 h-3" />
+                        CSV
+                      </button>
+                    )}
+                  </div>
                 </div>
                 {filteredClosed.length === 0 ? (
                   <div className="py-8 text-center text-muted">
@@ -1203,24 +1451,45 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                           </td>
                           <td dir="ltr" className="py-1 text-end text-accent">{o.rMultiple !== undefined ? `${o.rMultiple}R` : "--"}</td>
                           <td className="py-1 ps-2 font-sans">
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1 flex-wrap">
                               {o.setupTag && (
                                 <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent text-xs">
-                                  {o.setupTag}
+                                  {getTagLabel(o.setupTag, SETUP_TAG_OPTIONS, locale)}
                                 </span>
                               )}
                               <select
-                                value={o.mistakeTag ?? ""}
+                                value={journalOverrides[o.id]?.emotionTags?.[0] ?? ""}
                                 onChange={(e) =>
-                                  updatePaperOrder(o.id, { mistakeTag: e.target.value || undefined })
+                                  setOrderOverride(o.id, {
+                                    emotionTags: e.target.value ? [e.target.value] : [],
+                                  })
                                 }
+                                aria-label={tx("الحالة النفسية", "Emotion Tag")}
+                                className="rounded glass-input px-1 py-0.5 text-[11px] text-muted hover:text-text outline-none"
+                              >
+                                <option value="">{tx("+ شعور", "+ Emotion")}</option>
+                                {EMOTION_TAG_OPTIONS.map((em) => (
+                                  <option key={em.value} value={em.value}>
+                                    {locale === "ar" ? em.labelAr : em.labelEn}
+                                  </option>
+                                ))}
+                              </select>
+                              <select
+                                value={journalOverrides[o.id]?.mistakeTags?.[0] ?? o.mistakeTag ?? ""}
+                                onChange={(e) => {
+                                  const val = e.target.value || undefined;
+                                  updatePaperOrder(o.id, { mistakeTag: val });
+                                  setOrderOverride(o.id, {
+                                    mistakeTags: val ? [val] : [],
+                                  });
+                                }}
                                 aria-label={tx("وسم الخطأ", "Mistake Tag")}
-                                className="rounded border border-border bg-surface-2 px-1 py-0.5 text-xs text-muted hover:text-text outline-none"
+                                className="rounded glass-input px-1 py-0.5 text-[11px] text-muted hover:text-text outline-none"
                               >
                                 <option value="">{tx("+ خطأ", "+ Mistake")}</option>
-                                {MISTAKE_TAGS.map((m) => (
-                                  <option key={m} value={m}>
-                                    {m}
+                                {MISTAKE_TAG_OPTIONS.map((m) => (
+                                  <option key={m.value} value={m.value}>
+                                    {locale === "ar" ? m.labelAr : m.labelEn}
                                   </option>
                                 ))}
                               </select>
@@ -1231,7 +1500,9 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                               <form
                                 onSubmit={(e) => {
                                   e.preventDefault();
-                                  updatePaperOrder(o.id, { note: editNoteText.trim() || undefined });
+                                  const cleanNote = editNoteText.trim();
+                                  updatePaperOrder(o.id, { note: cleanNote || undefined });
+                                  setOrderOverride(o.id, { notes: cleanNote });
                                   setEditingNoteId(null);
                                 }}
                                 className="flex items-center gap-1"

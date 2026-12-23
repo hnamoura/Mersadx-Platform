@@ -4043,12 +4043,23 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           if (patch.entryPrice !== undefined) dbPatch.entry_price = patch.entryPrice;
           if (patch.limitPrice !== undefined) dbPatch.limit_price = patch.limitPrice;
           if (patch.note !== undefined) dbPatch.note = patch.note;
+          if (patch.setupTag !== undefined) dbPatch.setup_tag = patch.setupTag || null;
+          if (patch.mistakeTag !== undefined) dbPatch.mistake_tag = patch.mistakeTag || null;
           const nextSlVal = patch.sl !== undefined ? (patch.sl > 0 ? patch.sl : undefined) : targetOrder?.sl;
           if (targetOrder?.trailingStop && nextSlVal && nextSlVal > 0) {
             dbPatch.trailing_distance = Math.abs((patch.entryPrice ?? targetOrder.entryPrice) - nextSlVal);
           }
           if (Object.keys(dbPatch).length > 0) {
-            void supabase.from("paper_orders").update(dbPatch).eq("id", id).eq("user_id", profile.id);
+            const req = supabase.from("paper_orders").update(dbPatch).eq("id", id).eq("user_id", profile.id);
+            void Promise.resolve(req).then((res: any) => {
+              // Tolerate pre-migration DBs missing setup_tag / mistake_tag columns
+              if (res?.error && (dbPatch.setup_tag !== undefined || dbPatch.mistake_tag !== undefined)) {
+                const { setup_tag: _st, mistake_tag: _mt, ...corePatch } = dbPatch;
+                if (Object.keys(corePatch).length > 0) {
+                  void supabase.from("paper_orders").update(corePatch).eq("id", id).eq("user_id", profile.id);
+                }
+              }
+            }).catch(() => {});
           }
         }
       },
@@ -4066,7 +4077,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
 
         const nextOrders = paperState.paperOrders.map((o) =>
           o.id === id && o.status === "open"
-            ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt }
+            ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt, closeReason: "manual" as const }
             : o
         );
         setPaperOrders(nextOrders);
@@ -4086,6 +4097,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               realized_pnl: pnl,
               r_multiple: rRounded ?? null,
               closed_at: new Date(closedAt).toISOString(),
+              close_reason: "manual",
             })
             .eq("id", id)
             .eq("user_id", profile.id);
@@ -4126,7 +4138,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           reversedOrder,
           ...paperState.paperOrders.map((o) =>
             o.id === id && o.status === "open"
-              ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt }
+              ? { ...o, status: "closed" as const, exitPrice, realizedPnl: pnl, commissionPaid: totalComm, rMultiple: rRounded, closedAt, closeReason: "reverse" as const }
               : o
           ),
         ];
@@ -4147,6 +4159,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
               realized_pnl: pnl,
               r_multiple: rRounded ?? null,
               closed_at: new Date(closedAt).toISOString(),
+              close_reason: "reverse",
             })
             .eq("id", id)
             .eq("user_id", profile.id);

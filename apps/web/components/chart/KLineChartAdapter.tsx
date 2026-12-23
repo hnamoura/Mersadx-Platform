@@ -29,6 +29,12 @@ import {
   resolveCanvasPalette,
   snapToNearestEdge,
 } from "@/lib/chart-visual";
+import {
+  canMoveToBreakEven,
+  computeBracketDragPreview,
+  validateBracketPrice,
+  type BracketDragPreview,
+} from "@/lib/chart-order-brackets";
 import { getIndicatorName } from "@/lib/indicators";
 import {
   Activity,
@@ -194,6 +200,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     paperAccount,
     placePaperOrder,
     updatePaperOrder,
+    closePaperOrder,
+    reversePaperOrder,
+    cancelPaperOrder,
     quickTradeVisible,
     setQuickTradeVisible,
     evaluatePaperTick,
@@ -352,9 +361,19 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     entryPrice: number;
     side: "buy" | "sell";
     qty: number;
+    existingSl?: number;
+    pointerId?: number;
     currentY: number;
     targetPrice: number;
+    preview: BracketDragPreview;
   } | null>(null);
+  const activeBracketDragRef = React.useRef<{ cleanup: () => void } | null>(null);
+  React.useEffect(() => {
+    return () => {
+      activeBracketDragRef.current?.cleanup();
+    };
+  }, []);
+  const [paperOverlayTick, setPaperOverlayTick] = React.useState(0);
   const [orderEntryPixels, setOrderEntryPixels] = React.useState<Record<string, number>>({});
   const [latestBarSnap, setLatestBarSnap] = React.useState<{
     timestamp: number;
@@ -2570,7 +2589,19 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           onPressedMoveEnd: (ev: any) => {
             const val = ev?.overlay?.points?.[0]?.value;
             if (typeof val === "number" && Number.isFinite(val)) {
-              updatePaperOrder(o.id, { tp: roundAssetValue(val, symbol) });
+              const rounded = roundAssetValue(val, symbol);
+              const check = validateBracketPrice(o.side, "tp", entryP, rounded);
+              if (!check.valid) {
+                addToast({
+                  title: tx("تم رفض موضع الهدف", "Invalid Take Profit"),
+                  description: tx(check.reasonAr ?? "", check.reasonEn ?? ""),
+                  type: "warning",
+                  duration: 2800,
+                });
+                setPaperOverlayTick((t) => t + 1);
+                return;
+              }
+              updatePaperOrder(o.id, { tp: rounded });
             }
           },
         });
@@ -2590,13 +2621,25 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           onPressedMoveEnd: (ev: any) => {
             const val = ev?.overlay?.points?.[0]?.value;
             if (typeof val === "number" && Number.isFinite(val)) {
-              updatePaperOrder(o.id, { sl: roundAssetValue(val, symbol) });
+              const rounded = roundAssetValue(val, symbol);
+              const check = validateBracketPrice(o.side, "sl", entryP, rounded);
+              if (!check.valid) {
+                addToast({
+                  title: tx("تم رفض موضع الوقف", "Invalid Stop Loss"),
+                  description: tx(check.reasonAr ?? "", check.reasonEn ?? ""),
+                  type: "warning",
+                  duration: 2800,
+                });
+                setPaperOverlayTick((t) => t + 1);
+                return;
+              }
+              updatePaperOrder(o.id, { sl: rounded });
             }
           },
         });
       }
     }
-  }, [paperOrders, symbol, isMatchingPrimary, chartReadyTick, updatePaperOrder]);
+  }, [paperOrders, symbol, isMatchingPrimary, chartReadyTick, paperOverlayTick, updatePaperOrder, addToast, tx]);
 
   // Sync Active Price Alert Lines onto KLineChart
   React.useEffect(() => {
@@ -5929,7 +5972,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           </>
         )}
 
-        {/* Drag-from-Position SL / TP Bracket Creation Handles */}
+        {/* Drag-from-Position SL / TP Bracket Handles & Inline [BE] / [Rev] / [×] Pills (Zero backdrop-filter over canvas) */}
         {isMatchingPrimary &&
           paperOrders
             .filter((o) => o.symbol === symbol && (o.status === "open" || o.status === "pending"))
@@ -5939,18 +5982,36 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               if (typeof yPx !== "number" || !Number.isFinite(yPx)) return null;
               const missingSl = !ord.sl || ord.sl <= 0;
               const missingTp = !ord.tp || ord.tp <= 0;
-              if (!missingSl && !missingTp) return null;
-              const startBracketDrag = (kind: "sl" | "tp", e: React.MouseEvent) => {
-                e.preventDefault();
-                e.stopPropagation();
+              const liveMarkPrice =
+                (latestBarSnap && Number.isFinite(latestBarSnap.close) && latestBarSnap.close > 0
+                  ? latestBarSnap.close
+                  : undefined) ??
+                (allKlinesRef.current.length > 0
+                  ? allKlinesRef.current[allKlinesRef.current.length - 1]?.close
+                  : undefined) ??
+                ep;
+              const beCheck = canMoveToBreakEven(ord, liveMarkPrice);
+
+              const startBracketSession = (
+                kind: "sl" | "tp",
+                clientY: number,
+                mode: "pointer" | "mouse",
+                captureEl?: HTMLElement | null,
+                pointerId?: number
+              ) => {
+                if (activeBracketDragRef.current) return;
                 const stage = stageRef.current;
                 if (!stage) return;
                 const rect = stage.getBoundingClientRect();
-                const updateTargetFromClientY = (clientY: number) => {
-                  const relY = Math.max(8, Math.min(rect.height - 8, clientY - rect.top));
+                const paneMaxY = Math.max(40, candlePaneHeight - 8);
+                const computeFromClientY = (cy: number) => {
+                  const relY = Math.max(8, Math.min(paneMaxY, cy - rect.top));
                   let targetPrice = ep;
                   try {
-                    const conv = chartRef.current?.convertFromPixel?.([{ x: rect.width / 2, y: relY }], { paneId: "candle_pane" });
+                    const conv = chartRef.current?.convertFromPixel?.(
+                      [{ x: rect.width / 2, y: relY }],
+                      { paneId: "candle_pane" }
+                    );
                     const pt = Array.isArray(conv) ? conv[0] : conv;
                     if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
                       targetPrice = roundAssetValue(pt.value, symbol);
@@ -5958,46 +6019,211 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   } catch {
                     // ignore
                   }
+                  const preview = computeBracketDragPreview({
+                    side: ord.side,
+                    kind,
+                    entryPrice: ep,
+                    targetPrice,
+                    qty: ord.qty,
+                    existingSl: ord.sl,
+                  });
+                  return { relY, targetPrice, preview };
+                };
+
+                const initial = computeFromClientY(clientY);
+                if (mode === "pointer" && captureEl && typeof pointerId === "number") {
+                  try {
+                    captureEl.setPointerCapture?.(pointerId);
+                  } catch {
+                    // ignore in jsdom
+                  }
+                }
+                setBracketDrag({
+                  orderId: ord.id,
+                  kind,
+                  entryPrice: ep,
+                  side: ord.side,
+                  qty: ord.qty,
+                  existingSl: ord.sl,
+                  pointerId,
+                  currentY: initial.relY,
+                  targetPrice: initial.targetPrice,
+                  preview: initial.preview,
+                });
+
+                const cleanup = () => {
+                  if (mode === "pointer") {
+                    window.removeEventListener("pointermove", onPointerMove);
+                    window.removeEventListener("pointerup", onPointerUp);
+                    window.removeEventListener("pointercancel", onCancel);
+                    if (captureEl && typeof pointerId === "number") {
+                      try {
+                        captureEl.releasePointerCapture?.(pointerId);
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  } else {
+                    window.removeEventListener("mousemove", onMouseMove);
+                    window.removeEventListener("mouseup", onMouseUp);
+                  }
+                  window.removeEventListener("keydown", onKeyDown);
+                  activeBracketDragRef.current = null;
+                };
+
+                const commitAtY = (cy: number) => {
+                  const { targetPrice: finalPrice, preview } = computeFromClientY(cy);
+                  cleanup();
+                  setBracketDrag(null);
+                  if (finalPrice === ep) return;
+                  if (preview.valid && finalPrice > 0) {
+                    updatePaperOrder(ord.id, kind === "sl" ? { sl: finalPrice } : { tp: finalPrice });
+                    addToast({
+                      title:
+                        kind === "sl"
+                          ? tx("تم تحديد وقف الخسارة", "Stop Loss Created")
+                          : tx("تم تحديد جني الأرباح", "Take Profit Created"),
+                      description: `${symbol} @ ${formatAssetPrice(finalPrice, symbol)}`,
+                      type: "success",
+                      duration: 2400,
+                    });
+                  } else {
+                    addToast({
+                      title:
+                        kind === "sl"
+                          ? tx("تم رفض موضع الوقف", "Invalid Stop Loss")
+                          : tx("تم رفض موضع الهدف", "Invalid Take Profit"),
+                      description: tx(
+                        preview.reasonAr ?? "السعر في الاتجاه غير الصحيح",
+                        preview.reasonEn ?? "Price is on the wrong side of entry"
+                      ),
+                      type: "warning",
+                      duration: 2800,
+                    });
+                  }
+                };
+
+                const onCancel = () => {
+                  cleanup();
+                  setBracketDrag(null);
+                };
+
+                const onKeyDown = (ev: KeyboardEvent) => {
+                  if (ev.key === "Escape") {
+                    ev.preventDefault();
+                    onCancel();
+                  }
+                };
+
+                const updateAtY = (cy: number) => {
+                  const next = computeFromClientY(cy);
                   setBracketDrag({
                     orderId: ord.id,
                     kind,
                     entryPrice: ep,
                     side: ord.side,
                     qty: ord.qty,
-                    currentY: relY,
-                    targetPrice,
+                    existingSl: ord.sl,
+                    pointerId,
+                    currentY: next.relY,
+                    targetPrice: next.targetPrice,
+                    preview: next.preview,
                   });
                 };
-                updateTargetFromClientY(e.clientY);
-                const onMove = (ev: MouseEvent) => updateTargetFromClientY(ev.clientY);
-                const onUp = (ev: MouseEvent) => {
-                  window.removeEventListener("mousemove", onMove);
-                  window.removeEventListener("mouseup", onUp);
-                  const relY = Math.max(8, Math.min(rect.height - 8, ev.clientY - rect.top));
-                  let finalPrice = ep;
-                  try {
-                    const conv = chartRef.current?.convertFromPixel?.([{ x: rect.width / 2, y: relY }], { paneId: "candle_pane" });
-                    const pt = Array.isArray(conv) ? conv[0] : conv;
-                    if (typeof pt?.value === "number" && Number.isFinite(pt.value)) {
-                      finalPrice = roundAssetValue(pt.value, symbol);
-                    }
-                  } catch {
-                    // ignore
-                  }
-                  setBracketDrag(null);
-                  if (finalPrice > 0 && finalPrice !== ep) {
-                    updatePaperOrder(ord.id, kind === "sl" ? { sl: finalPrice } : { tp: finalPrice });
-                    addToast({
-                      title: kind === "sl" ? tx("تم تحديد وقف الخسارة", "Stop Loss Created") : tx("تم تحديد جني الأرباح", "Take Profit Created"),
-                      description: `${symbol} @ ${formatAssetPrice(finalPrice, symbol)}`,
-                      type: "success",
-                      duration: 2400,
-                    });
-                  }
+
+                const onPointerMove = (ev: PointerEvent) => {
+                  if (typeof pointerId === "number" && ev.pointerId !== pointerId) return;
+                  ev.stopPropagation();
+                  updateAtY(ev.clientY);
                 };
-                window.addEventListener("mousemove", onMove);
-                window.addEventListener("mouseup", onUp);
+                const onPointerUp = (ev: PointerEvent) => {
+                  if (typeof pointerId === "number" && ev.pointerId !== pointerId) return;
+                  ev.stopPropagation();
+                  commitAtY(ev.clientY);
+                };
+                const onMouseMove = (ev: MouseEvent) => {
+                  ev.stopPropagation();
+                  updateAtY(ev.clientY);
+                };
+                const onMouseUp = (ev: MouseEvent) => {
+                  ev.stopPropagation();
+                  commitAtY(ev.clientY);
+                };
+
+                activeBracketDragRef.current = { cleanup };
+                if (mode === "pointer") {
+                  window.addEventListener("pointermove", onPointerMove);
+                  window.addEventListener("pointerup", onPointerUp);
+                  window.addEventListener("pointercancel", onCancel);
+                } else {
+                  window.addEventListener("mousemove", onMouseMove);
+                  window.addEventListener("mouseup", onMouseUp);
+                }
+                window.addEventListener("keydown", onKeyDown);
               };
+
+              const handlePointerDown = (kind: "sl" | "tp", e: React.PointerEvent<HTMLButtonElement>) => {
+                if (e.button !== 0 && e.pointerType === "mouse") return;
+                e.preventDefault();
+                e.stopPropagation();
+                startBracketSession(kind, e.clientY, "pointer", e.currentTarget, e.pointerId);
+              };
+
+              const handleMouseDown = (kind: "sl" | "tp", e: React.MouseEvent<HTMLButtonElement>) => {
+                e.preventDefault();
+                e.stopPropagation();
+                startBracketSession(kind, e.clientY, "mouse");
+              };
+
+              const handleMoveToBe = (e: React.MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!beCheck.enabled) return;
+                updatePaperOrder(ord.id, { sl: ord.entryPrice });
+                addToast({
+                  title: tx("تم نقل الوقف لنقطة الدخول", "Moved SL to Break-Even"),
+                  description: `${symbol} @ ${formatAssetPrice(ord.entryPrice, symbol)}`,
+                  type: "success",
+                  duration: 2200,
+                });
+              };
+
+              const handleReverse = (e: React.MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!Number.isFinite(liveMarkPrice) || liveMarkPrice <= 0) return;
+                reversePaperOrder(ord.id, liveMarkPrice);
+                addToast({
+                  title: tx("تم عكس الصفقة", "Position Reversed"),
+                  description: `${symbol} @ ${formatAssetPrice(liveMarkPrice, symbol)}`,
+                  type: "info",
+                  duration: 2200,
+                });
+              };
+
+              const handleCloseOrCancel = (e: React.MouseEvent) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (ord.status === "open") {
+                  if (!Number.isFinite(liveMarkPrice) || liveMarkPrice <= 0) return;
+                  closePaperOrder(ord.id, liveMarkPrice);
+                  addToast({
+                    title: tx("تم إغلاق الصفقة", "Position Closed"),
+                    description: `${symbol} @ ${formatAssetPrice(liveMarkPrice, symbol)}`,
+                    type: "info",
+                    duration: 2200,
+                  });
+                } else {
+                  cancelPaperOrder(ord.id);
+                  addToast({
+                    title: tx("تم إلغاء الأمر المعلق", "Order Cancelled"),
+                    description: symbol,
+                    type: "info",
+                    duration: 2200,
+                  });
+                }
+              };
+
               return (
                 <div
                   key={`bkt-${ord.id}`}
@@ -6008,13 +6234,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                       ? { left: canvasPalette.yAxisWidth + 8 }
                       : { right: canvasPalette.yAxisWidth + 8 }),
                   }}
-                  className="pointer-events-auto absolute z-20 flex items-center gap-1"
+                  className="pointer-events-auto absolute z-20 flex items-center gap-1 rounded bg-surface border border-border px-1 py-0.5 shadow-md"
                 >
                   {missingTp && (
                     <button
                       type="button"
-                      onMouseDown={(e) => startBracketDrag("tp", e)}
-                      className="px-1.5 py-0.5 rounded bg-blue-600/90 text-white font-mono text-[10px] font-bold shadow cursor-ns-resize hover:bg-blue-500"
+                      onPointerDown={(e) => handlePointerDown("tp", e)}
+                      onMouseDown={(e) => handleMouseDown("tp", e)}
+                      className="px-1.5 py-0.5 rounded bg-blue-600 text-white font-mono text-[10px] font-bold cursor-ns-resize hover:bg-blue-500 touch-none"
                       title={tx("اسحب لإنشاء هدف TP", "Drag from position to set TP")}
                       aria-label={tx("سحب لإنشاء هدف TP", "Drag to create TP")}
                     >
@@ -6024,29 +6251,97 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   {missingSl && (
                     <button
                       type="button"
-                      onMouseDown={(e) => startBracketDrag("sl", e)}
-                      className="px-1.5 py-0.5 rounded bg-down/90 text-white font-mono text-[10px] font-bold shadow cursor-ns-resize hover:bg-down"
+                      onPointerDown={(e) => handlePointerDown("sl", e)}
+                      onMouseDown={(e) => handleMouseDown("sl", e)}
+                      className="px-1.5 py-0.5 rounded bg-down text-white font-mono text-[10px] font-bold cursor-ns-resize hover:opacity-90 touch-none"
                       title={tx("اسحب لإنشاء وقف خسارة SL", "Drag from position to set SL")}
                       aria-label={tx("سحب لإنشاء وقف خسارة SL", "Drag to create SL")}
                     >
                       +SL
                     </button>
                   )}
+                  {ord.status === "open" && (
+                    <>
+                      <button
+                        type="button"
+                        data-testid={`order-pill-be-${ord.id}`}
+                        disabled={!beCheck.enabled}
+                        onClick={handleMoveToBe}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="px-1.5 py-0.5 rounded border border-border bg-surface-2 font-mono text-[10px] font-bold text-text hover:border-accent disabled:opacity-40 disabled:cursor-not-allowed"
+                        title={
+                          beCheck.enabled
+                            ? tx("نقل الوقف لنقطة الدخول", "Move SL to Break-Even")
+                            : tx(beCheck.reasonAr ?? "غير متاح", beCheck.reasonEn ?? "Unavailable")
+                        }
+                        aria-label={tx("نقل الوقف لنقطة الدخول", "Move SL to Break-Even")}
+                      >
+                        BE
+                      </button>
+                      <button
+                        type="button"
+                        data-testid={`order-pill-rev-${ord.id}`}
+                        onClick={handleReverse}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="px-1.5 py-0.5 rounded border border-accent/50 bg-accent/15 font-mono text-[10px] font-bold text-accent hover:bg-accent hover:text-white"
+                        title={tx("عكس الصفقة فوراً", "Reverse position")}
+                        aria-label={tx("عكس الصفقة", "Reverse position")}
+                      >
+                        Rev
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    data-testid={`order-pill-close-${ord.id}`}
+                    onClick={handleCloseOrCancel}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    className="px-1.5 py-0.5 rounded bg-down/15 border border-down/50 font-mono text-[10px] font-bold text-down hover:bg-down hover:text-white"
+                    title={ord.status === "open" ? tx("إغلاق الصفقة", "Close position") : tx("إلغاء الأمر", "Cancel order")}
+                    aria-label={ord.status === "open" ? tx("إغلاق الصفقة", "Close position") : tx("إلغاء الأمر", "Cancel order")}
+                  >
+                    ×
+                  </button>
                 </div>
               );
             })}
         {bracketDrag && (
           <div
-            className={`pointer-events-none absolute inset-x-0 z-30 border-t-2 border-dashed ${bracketDrag.kind === "tp" ? "border-blue-500" : "border-down"
-              }`}
+            data-testid="bracket-drag-preview"
+            className={`pointer-events-none absolute inset-x-0 z-30 border-t-2 border-dashed ${
+              !bracketDrag.preview.valid
+                ? "border-amber-500"
+                : bracketDrag.kind === "tp"
+                ? "border-blue-500"
+                : "border-down"
+            }`}
             style={{ top: bracketDrag.currentY }}
             aria-hidden="true"
           >
             <span
-              className={`absolute end-20 -top-5 px-2 py-0.5 rounded text-[11px] font-mono font-bold text-white shadow ${bracketDrag.kind === "tp" ? "bg-blue-600" : "bg-down"
-                }`}
+              dir="ltr"
+              className={`absolute end-20 -top-6 px-2 py-0.5 rounded text-[11px] font-mono font-bold text-white shadow tabular-nums whitespace-nowrap ${
+                !bracketDrag.preview.valid
+                  ? "bg-amber-600"
+                  : bracketDrag.kind === "tp"
+                  ? "bg-blue-600"
+                  : "bg-down"
+              }`}
             >
-              {bracketDrag.kind.toUpperCase()} @ {formatAssetPrice(bracketDrag.targetPrice, symbol)}
+              {!bracketDrag.preview.valid
+                ? `⚠ ${tx(bracketDrag.preview.reasonAr ?? "موضع غير صالح", bracketDrag.preview.reasonEn ?? "Invalid price")}`
+                : `${bracketDrag.kind.toUpperCase()} @ ${formatAssetPrice(bracketDrag.targetPrice, symbol)} · ${
+                    bracketDrag.preview.projectedPnlDollars >= 0 ? "+" : "-"
+                  }$${Math.abs(bracketDrag.preview.projectedPnlDollars).toFixed(2)} (${
+                    bracketDrag.preview.projectedPnlPct >= 0 ? "+" : ""
+                  }${bracketDrag.preview.projectedPnlPct.toFixed(2)}%)${
+                    bracketDrag.preview.projectedR !== null
+                      ? ` · ${bracketDrag.preview.projectedR >= 0 ? "+" : ""}${bracketDrag.preview.projectedR.toFixed(2)}R`
+                      : ""
+                  }`}
             </span>
           </div>
         )}

@@ -40,6 +40,7 @@ const PRIMARY_NAV = [
 
 const ECOSYSTEM_NAV = [
   { href: "/tools", ar: "الأدوات والحاسبات", en: "Tools & Clock", icon: Calculator },
+  { href: "/journal", ar: "سجل الصفقات", en: "Trade Journal", icon: BookOpen },
   { href: "/portfolio", ar: "المحفظة", en: "Portfolio", icon: Wallet },
   { href: "/ideas", ar: "أفكار التداول", en: "Trade Ideas", icon: Lightbulb },
   { href: "/heatmap", ar: "الخريطة الحرارية", en: "Heatmap", icon: LayoutGrid },

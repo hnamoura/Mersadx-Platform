@@ -1696,6 +1696,14 @@ export const TopBar: React.FC<TopBarProps> = ({
                     <Calculator className="w-3.5 h-3.5 text-accent" />
                     <span>{tx("الأدوات والحاسبات", "Trading Calculators")}</span>
                   </Link>
+                  <Link
+                    href="/journal"
+                    onClick={() => setMoreTopOpen(false)}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                  >
+                    <BookOpen className="w-3.5 h-3.5 text-accent" />
+                    <span>{tx("سجل الصفقات", "Trade Journal")}</span>
+                  </Link>
                   <button
                     type="button"
                     onClick={() => {

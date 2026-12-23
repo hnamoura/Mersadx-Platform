@@ -268,6 +268,14 @@ export const MobileNav: React.FC = () => {
               <Calculator className="w-4 h-4 text-accent shrink-0" />
               <span className="truncate">{tx("الحاسبات", "Tools")}</span>
             </Link>
+            <Link
+              href="/journal"
+              onClick={() => setMoreOpen(false)}
+              className="min-h-11 flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-border bg-surface text-text"
+            >
+              <BookOpen className="w-4 h-4 text-accent shrink-0" />
+              <span className="truncate">{tx("السجل", "Journal")}</span>
+            </Link>
             {!mobileSimpleMode && (
               <>
                 <Link

@@ -8,6 +8,7 @@ const STATIC_ROUTES = [
   "/screener",
   "/heatmap",
   "/tools",
+  "/journal",
   "/portfolio",
   "/ideas",
   "/ai",
