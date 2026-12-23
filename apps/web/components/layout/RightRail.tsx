@@ -681,7 +681,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               <div
                 dir={dir}
                 data-testid="rail-overflow-popover"
-                className={`fixed ${isStartDocked ? "start-14" : "end-14"} top-14 z-[90] w-64 max-h-[75vh] overflow-y-auto rounded-xl glass-floating p-2 space-y-1 text-xs`}
+                className={`fixed ${isVisuallyRight ? "right-14" : "left-14"} top-14 z-[90] w-64 max-h-[75vh] overflow-y-auto rounded-xl glass-floating p-2 space-y-1 text-xs`}
                 onMouseDown={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between px-1.5 pb-1 border-b border-border/60">

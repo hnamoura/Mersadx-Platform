@@ -94,8 +94,8 @@ export default function MarketsPage() {
   });
 
   const newsQuery = useQuery({
-    queryKey: ["market-news", newsLang],
-    queryFn: () => fetchMarketNewsPayload(undefined, newsLang),
+    queryKey: ["market-news", activeClass, newsLang],
+    queryFn: () => fetchMarketNewsPayload(undefined, newsLang, activeClass),
     refetchInterval: 180000,
     retry: 1,
   });
@@ -346,23 +346,27 @@ export default function MarketsPage() {
                 </button>
               </div>
               {newsLang === "ar" && newsQuery.data.translationUnavailable && (
-                <p className="text-[10px] text-amber-400">
+                <p className="text-[10px] text-amber-700 dark:text-amber-400">
                   {tx("الترجمة غير متاحة — عرض الأصل.", "Translation unavailable — showing EN.")}
                 </p>
               )}
               <div className="space-y-1.5">
-                {newsQuery.data.articles.slice(0, 4).map((art, i) => (
-                  <a
-                    key={`${art.url}-${i}`}
-                    href={art.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    dir={newsLang === "ar" && art.titleAr ? "rtl" : undefined}
-                    className="block text-[13px] text-text hover:text-accent line-clamp-2 leading-snug"
-                  >
-                    • {newsLang === "ar" && art.titleAr ? art.titleAr : art.title}
-                  </a>
-                ))}
+                {newsQuery.data.articles.slice(0, 4).map((art, i) => {
+                  const displayTitle = newsLang === "ar" && art.titleAr ? art.titleAr : art.title;
+                  const isArTitle = /[\u0600-\u06FF]/.test(displayTitle || "");
+                  return (
+                    <a
+                      key={`${art.url}-${i}`}
+                      href={art.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      dir={isArTitle ? "rtl" : "ltr"}
+                      className="block text-[13px] text-text hover:text-accent line-clamp-2 leading-snug"
+                    >
+                      • {displayTitle}
+                    </a>
+                  );
+                })}
               </div>
             </div>
           )}

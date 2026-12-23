@@ -5199,14 +5199,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               {activeScriptPointKey ? (
                 <>
                   {tx("انقر لتحديث النقطة:", "Click to move point:")}{" "}
-                  <strong className="font-mono text-amber-300">
+                  <strong className="font-mono text-amber-700 dark:text-amber-300">
                     {activeToolPoints.find((p) => p.key === activeScriptPointKey)?.label || activeScriptPointKey}
                   </strong>
                 </>
               ) : (
                 <>
                   {tx("انقر لتحديد النقطة", "Click point")} {scriptPointIdx + 1}/{activeToolPoints.length}:{" "}
-                  <strong className="font-mono text-amber-300">
+                  <strong className="font-mono text-amber-700 dark:text-amber-300">
                     {activeToolPoints[scriptPointIdx]?.label || activeToolPoints[scriptPointIdx]?.key}
                   </strong>
                 </>
@@ -5498,8 +5498,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             </button>
             {hoverMenuOpen && (
               <div
-                className={`absolute top-6 w-48 rounded-xl glass-floating py-1 text-xs ${priceAxisPosition === "left" ? "start-0" : "end-0"
-                  }`}
+                className={`absolute top-6 w-48 rounded-xl glass-floating py-1 text-xs ${
+                  priceAxisPosition === "left" ? "left-0" : "right-0"
+                }`}
                 onClick={(e) => e.stopPropagation()}
               >
                 <button

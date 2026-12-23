@@ -27,6 +27,7 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({ onAIAn
     setOnboardingDismissed,
     onboardingStepsDone,
     markOnboardingStep,
+    lockTerminalRails,
   } = useChartStore();
   const { dir, tx } = useLocale();
   const [collapsed, setCollapsed] = React.useState(false);
@@ -123,11 +124,13 @@ export const OnboardingChecklist: React.FC<OnboardingChecklistProps> = ({ onAIAn
   const completedCount = steps.filter((s) => s.done).length;
   const pct = Math.round((completedCount / steps.length) * 100);
 
+  const anchorClass = lockTerminalRails || dir === "ltr" ? "left-14" : "right-14";
+
   return (
     <div
       dir={dir}
       data-testid="onboarding-checklist"
-      className="fixed bottom-12 start-14 z-30 w-64 rounded-xl glass-floating text-xs overflow-hidden hidden md:block"
+      className={`fixed bottom-12 ${anchorClass} z-30 w-64 rounded-xl glass-floating text-xs overflow-hidden hidden md:block`}
     >
       <div className="flex items-center justify-between gap-2 px-3 py-2 bg-surface-2/70 border-b border-border/70">
         <div className="flex items-center gap-1.5 min-w-0">

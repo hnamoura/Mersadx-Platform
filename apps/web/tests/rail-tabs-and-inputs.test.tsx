@@ -7,6 +7,8 @@ import { ToastProvider } from "@/lib/toast";
 import { ChartProvider, useChartStore } from "@/lib/store";
 import { NewsRailTab } from "@/components/layout/NewsRailTab";
 import { CalendarRailTab, formatMacroCountdown } from "@/components/layout/CalendarRailTab";
+import { OnboardingChecklist } from "@/components/chart/OnboardingChecklist";
+import { Watchlist } from "@/components/layout/RightRail";
 
 const fetchMarketNewsPayloadMock = vi.fn();
 const fetchMarketCalendarMock = vi.fn();
@@ -74,12 +76,53 @@ describe("NewsRailTab & CalendarRailTab (react-query)", () => {
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
 
     await waitFor(() => {
-      expect(fetchMarketNewsPayloadMock).toHaveBeenCalledWith("BTCUSDT", "ar");
+      expect(fetchMarketNewsPayloadMock).toHaveBeenCalledWith("BTCUSDT", "ar", "crypto");
     });
 
     const headline = await screen.findByText("البيتكوين يخترق المقاومة");
     expect(headline.getAttribute("dir")).toBe("rtl");
     expect(screen.getByTestId("news-trans-note")).toBeTruthy();
+  });
+
+  it("strips exchange prefix/tags, forwards asset_class, sets explicit dir=ltr on untranslated EN titles, and shows native AR pill", async () => {
+    fetchMarketNewsPayloadMock.mockResolvedValue({
+      articles: [
+        {
+          title: "SOL/USD breaks $200 resistance!",
+          url: "https://coindesk.com/sol",
+          source: "CoinDesk Global Markets Daily",
+          seendate: new Date().toISOString(),
+        },
+        {
+          title: "سولانا تسجل ارتفاعاً قوياً",
+          titleAr: "سولانا تسجل ارتفاعاً قوياً",
+          nativeAr: true,
+          url: "https://ar.cointelegraph.com/sol",
+          source: "كوينتيليغراف",
+          seendate: new Date().toISOString(),
+        },
+      ],
+      translated: true,
+    });
+
+    const Wrapper = createWrapper("ar");
+    render(
+      <Wrapper>
+        <NewsRailTab activeSymbol="BINANCE:SOLUSDT#swing" />
+      </Wrapper>
+    );
+
+    await waitFor(() => {
+      expect(fetchMarketNewsPayloadMock).toHaveBeenCalledWith("SOLUSDT", "ar", "crypto");
+    });
+
+    const enHeadline = await screen.findByText("SOL/USD breaks $200 resistance!");
+    expect(enHeadline.getAttribute("dir")).toBe("ltr");
+
+    const arHeadline = screen.getByText("سولانا تسجل ارتفاعاً قوياً");
+    expect(arHeadline.getAttribute("dir")).toBe("rtl");
+    expect(screen.getByText("أصلي")).toBeTruthy();
+    expect(screen.getByText("CoinDesk Global Markets Daily").parentElement?.className).toContain("min-w-0");
   });
 
   it("shows fallback translation notice in AR mode when backend returns untranslated English headlines", async () => {
@@ -102,7 +145,9 @@ describe("NewsRailTab & CalendarRailTab (react-query)", () => {
       </Wrapper>
     );
 
-    expect(await screen.findByText("Macro rally boosts indices")).toBeTruthy();
+    const headline = await screen.findByText("Macro rally boosts indices");
+    expect(headline.getAttribute("dir")).toBe("ltr");
+    expect(fetchMarketNewsPayloadMock).toHaveBeenCalledWith("SPY", "ar", "us");
     expect(screen.getByTestId("news-trans-note")).toBeTruthy();
   });
 
@@ -128,7 +173,7 @@ describe("NewsRailTab & CalendarRailTab (react-query)", () => {
     );
 
     await waitFor(() => {
-      expect(fetchMarketNewsPayloadMock).toHaveBeenCalledWith("ETHUSDT", "en");
+      expect(fetchMarketNewsPayloadMock).toHaveBeenCalledWith("ETHUSDT", "en", "crypto");
     });
 
     const toggle = screen.getByTestId("news-lang-toggle");
@@ -281,5 +326,51 @@ describe("ScriptEditor collapsible inputs drawer", () => {
     expect(getToggle().getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(getToggle());
     expect(getToggle().getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("RTL News & Rail physical anchoring", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+  });
+
+  it("anchors OnboardingChecklist with physical left-14 in RTL when lockTerminalRails is enabled", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <LocaleProvider defaultLocale="ar">
+            <ChartProvider>
+              <OnboardingChecklist />
+            </ChartProvider>
+          </LocaleProvider>
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+
+    const checklist = screen.getByTestId("onboarding-checklist");
+    expect(checklist.className).toContain("left-14");
+    expect(checklist.className).not.toContain("start-14");
+  });
+
+  it("anchors RightRail overflow popover with physical right-14 in RTL when visually right-docked", () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ToastProvider>
+          <LocaleProvider defaultLocale="ar">
+            <ChartProvider>
+              <Watchlist />
+            </ChartProvider>
+          </LocaleProvider>
+        </ToastProvider>
+      </QueryClientProvider>
+    );
+
+    const moreBtn = screen.getByRole("button", { name: "المزيد وتخصيص الشريط" });
+    fireEvent.click(moreBtn);
+    const popover = screen.getByTestId("rail-overflow-popover");
+    expect(popover.className).toContain("right-14");
+    expect(popover.className).not.toContain("end-14");
   });
 });

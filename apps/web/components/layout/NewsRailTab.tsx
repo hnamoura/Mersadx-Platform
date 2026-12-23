@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Newspaper, RefreshCw } from "lucide-react";
+import { detectAssetClass, parseSymbolDescriptor } from "@mersadx/shared";
 import { useLocale } from "@/lib/locale";
 import { fetchMarketNewsPayload, type MarketNewsPayload } from "@/lib/market-data";
 
@@ -50,11 +51,14 @@ export const NewsRailTab: React.FC<NewsRailTabProps> = ({ activeSymbol }) => {
     }
   }, [locale, newsLangTouched]);
 
-  const cleanTopic = activeSymbol || "BTCUSDT";
+  const rawSymbol = activeSymbol || "BTCUSDT";
+  const parsedSymbol = React.useMemo(() => parseSymbolDescriptor(rawSymbol), [rawSymbol]);
+  const cleanTopic = parsedSymbol.symbolWithoutPrefix || "BTCUSDT";
+  const assetClass = React.useMemo(() => detectAssetClass(rawSymbol), [rawSymbol]);
 
   const newsQuery = useQuery<MarketNewsPayload>({
-    queryKey: ["market-news", cleanTopic, newsLang],
-    queryFn: () => fetchMarketNewsPayload(cleanTopic, newsLang),
+    queryKey: ["market-news", cleanTopic, assetClass, newsLang],
+    queryFn: () => fetchMarketNewsPayload(cleanTopic, newsLang, assetClass),
     staleTime: 60_000,
     retry: false,
   });
@@ -119,7 +123,7 @@ export const NewsRailTab: React.FC<NewsRailTabProps> = ({ activeSymbol }) => {
       {newsLang === "ar" && newsTransNote && (
         <div
           data-testid="news-trans-note"
-          className="mx-1 px-2 py-1 rounded border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-400"
+          className="mx-1 px-2 py-1 rounded border border-amber-500/30 bg-amber-500/10 text-[11px] text-amber-700 dark:text-amber-400"
         >
           {tx(
             "الترجمة الآلية غير متاحة حالياً — تم عرض العناوين الأصلية.",
@@ -137,6 +141,7 @@ export const NewsRailTab: React.FC<NewsRailTabProps> = ({ activeSymbol }) => {
         newsArticles.map((art, idx) => {
           const relTime = formatNewsTimeAgo(art.seendate, tx);
           const displayTitle = newsLang === "ar" && art.titleAr ? art.titleAr : art.title;
+          const isArTitle = /[\u0600-\u06FF]/.test(displayTitle || "");
           return (
             <a
               key={`${art.url}-${idx}`}
@@ -145,15 +150,20 @@ export const NewsRailTab: React.FC<NewsRailTabProps> = ({ activeSymbol }) => {
               rel="noopener noreferrer"
               className="block p-2 rounded-lg glass-surface glass-surface-hover transition-colors space-y-1"
             >
-              <div className="flex items-center justify-between gap-2 text-xs text-muted font-mono">
-                <span className="inline-flex items-center gap-1 text-accent truncate">
+              <div className="flex items-center justify-between gap-2 text-xs text-muted font-mono min-w-0">
+                <span className="inline-flex items-center gap-1 text-accent truncate min-w-0">
                   <Newspaper className="w-3.5 h-3.5 shrink-0" />
-                  {art.source}
+                  <span className="truncate">{art.source}</span>
+                  {art.nativeAr && (
+                    <span className="shrink-0 rounded px-1 py-0.5 bg-up/15 text-up text-[9px] font-sans font-semibold">
+                      {tx("أصلي", "AR")}
+                    </span>
+                  )}
                 </span>
                 {relTime && <span className="shrink-0 text-muted">{relTime}</span>}
               </div>
               <p
-                dir={newsLang === "ar" && art.titleAr ? "rtl" : undefined}
+                dir={isArTitle ? "rtl" : "ltr"}
                 className="text-[13px] text-text line-clamp-3 leading-relaxed"
               >
                 {displayTitle}

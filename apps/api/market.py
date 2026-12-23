@@ -1296,68 +1296,19 @@ def _to_yahoo_news_tickers(query: str) -> str:
     return ",".join(out) if out else "BTC-USD,ETH-USD,EURUSD=X,GC=F,^GSPC"
 
 
-async def fetch_market_news(query: str = "BTCUSDT") -> Dict[str, Any]:
-    yahoo_syms = _to_yahoo_news_tickers(query)
-    cache_key = f"news:{yahoo_syms}:{query[:32]}"
-    cached = _cache_get(cache_key)
-    if cached is not None:
-        return cached
-    import urllib.parse
-    import xml.etree.ElementTree as ET
+async def fetch_market_news(
+    query: str = "BTCUSDT",
+    asset_class: Optional[str] = None,
+    lang: str = "en",
+) -> Dict[str, Any]:
+    from news_feeds import fetch_aggregated_news
 
-    url = (
-        f"https://feeds.finance.yahoo.com/rss/2.0/headline"
-        f"?s={urllib.parse.quote(yahoo_syms)}&region=US&lang=en-US"
+    return await fetch_aggregated_news(
+        query=query,
+        asset_class=asset_class,
+        lang=lang,
+        client_factory=lambda timeout=4.5: _http_client(timeout=timeout),
     )
-    articles: List[Dict[str, Any]] = []
-    try:
-        async with _http_client(timeout=10.0) as client:
-            resp = await client.get(url)
-            if resp.status_code == 200 and resp.text:
-                root = ET.fromstring(resp.text)
-                for item in root.findall(".//item")[:14]:
-                    title = (item.findtext("title") or "").strip()
-                    link = (item.findtext("link") or "").strip()
-                    if not title or not link:
-                        continue
-                    articles.append(
-                        {
-                            "title": title,
-                            "url": link,
-                            "source": (item.findtext("source") or "Yahoo Finance").strip(),
-                            "seendate": (item.findtext("pubDate") or "").strip(),
-                            "sentiment": _headline_sentiment(title),
-                        }
-                    )
-            if not articles:
-                q_term = (query or "crypto bitcoin markets").split(",")[0].strip()
-                g_url = (
-                    "https://news.google.com/rss/search"
-                    f"?q={urllib.parse.quote(q_term)}&hl=en-US&gl=US&ceid=US:en"
-                )
-                g_resp = await client.get(g_url)
-                if g_resp.status_code == 200 and g_resp.text:
-                    root = ET.fromstring(g_resp.text)
-                    for item in root.findall(".//item")[:12]:
-                        title = (item.findtext("title") or "").strip()
-                        link = (item.findtext("link") or "").strip()
-                        if not title or not link:
-                            continue
-                        articles.append(
-                            {
-                                "title": title,
-                                "url": link,
-                                "source": (item.findtext("source") or "Market News").strip(),
-                                "seendate": (item.findtext("pubDate") or "").strip(),
-                                "sentiment": _headline_sentiment(title),
-                            }
-                        )
-    except Exception:
-        articles = []
-
-    payload = {"query": yahoo_syms, "articles": articles}
-    _cache_set(cache_key, payload, SLOW_TTL if articles else 30.0)
-    return payload
 
 
 @router.get("/global", dependencies=[Depends(_require_market_access)])
@@ -1369,8 +1320,12 @@ async def market_global():
 async def market_news(
     q: str = Query("crypto OR bitcoin OR forex OR gold", description="Headline search query"),
     lang: str = Query("en", description="en | ar (optional cached free-LLM Arabic translation)"),
+    asset_class: Optional[str] = Query(
+        None,
+        description="Optional asset class filter: crypto | forex | metals | us | sa | eg | index",
+    ),
 ):
-    data = await fetch_market_news(q)
+    data = await fetch_market_news(q, asset_class=asset_class, lang=lang)
     if lang.lower() != "ar" or not data.get("articles"):
         return data
     from llm import build_free_llm_router

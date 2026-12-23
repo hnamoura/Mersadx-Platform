@@ -274,6 +274,7 @@ export interface MarketNewsArticle {
   summary?: string;
   titleAr?: string;
   summaryAr?: string;
+  nativeAr?: boolean;
   sentiment?: "bullish" | "bearish" | "neutral";
 }
 
@@ -400,13 +401,25 @@ export async function fetchDerivativesHistory(
   return (await res.json()) as DerivativesHistoryPayload;
 }
 
+function normalizeNewsAssetClass(assetClass?: string): string | undefined {
+  if (!assetClass) return undefined;
+  const low = assetClass.trim().toLowerCase();
+  if (low === "tadawul") return "sa";
+  if (low === "egx") return "eg";
+  if (low === "indices") return "index";
+  return low || undefined;
+}
+
 export async function fetchMarketNewsPayload(
   query?: string,
-  lang: "en" | "ar" = "en"
+  lang: "en" | "ar" = "en",
+  assetClass?: string
 ): Promise<MarketNewsPayload> {
   const params = new URLSearchParams();
   if (query) params.set("q", query);
   if (lang === "ar") params.set("lang", "ar");
+  const normClass = normalizeNewsAssetClass(assetClass);
+  if (normClass) params.set("asset_class", normClass);
   const qs = params.toString() ? `?${params.toString()}` : "";
   try {
     const bRes = await fetch(`${marketApiBase()}/api/v1/market/news${qs}`, {
@@ -428,22 +441,35 @@ export async function fetchMarketNewsPayload(
   } catch {
     // fallback cleanly
   }
-  const fallbackQs = query ? `?${new URLSearchParams({ q: query })}` : "";
+  const fallbackParams = new URLSearchParams();
+  if (query) fallbackParams.set("q", query);
+  if (lang === "ar") fallbackParams.set("lang", "ar");
+  if (normClass) fallbackParams.set("asset_class", normClass);
+  const fallbackQs = fallbackParams.toString() ? `?${fallbackParams.toString()}` : "";
   const res = await fetch(`/api/market/news${fallbackQs}`);
   if (!res.ok) throw new Error(`News proxy ${res.status}`);
   const data = await res.json();
+  const articles = (data.articles ?? []) as MarketNewsArticle[];
+  const hasNativeOrTranslatedAr =
+    lang === "ar" &&
+    articles.some((a) => Boolean(a.nativeAr || a.titleAr || /[\u0600-\u06FF]/.test(a.title || "")));
+  const hasUntranslatedEn =
+    lang === "ar" &&
+    articles.some((a) => !a.nativeAr && !a.titleAr && !/[\u0600-\u06FF]/.test(a.title || ""));
   return {
-    articles: (data.articles ?? []) as MarketNewsArticle[],
-    translated: false,
-    translationUnavailable: lang === "ar" ? "unconfigured" : undefined,
+    articles,
+    translated: Boolean(data.translated) || hasNativeOrTranslatedAr,
+    translationUnavailable:
+      lang === "ar" && hasUntranslatedEn && !hasNativeOrTranslatedAr ? "unconfigured" : undefined,
   };
 }
 
 export async function fetchMarketNews(
   query?: string,
-  lang: "en" | "ar" = "en"
+  lang: "en" | "ar" = "en",
+  assetClass?: string
 ): Promise<MarketNewsArticle[]> {
-  const payload = await fetchMarketNewsPayload(query, lang);
+  const payload = await fetchMarketNewsPayload(query, lang, assetClass);
   return payload.articles;
 }
 
