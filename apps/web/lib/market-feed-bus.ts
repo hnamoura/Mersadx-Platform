@@ -2,8 +2,13 @@
 
 import type { TickerView } from "@mersadx/shared";
 import { allMiniTickerWsUrl, isSupportedBinanceQuote } from "@mersadx/shared";
+import {
+  shouldTriggerGapRecovery,
+  type GapRecoveryReason,
+} from "@/lib/chart-gap-recovery";
 
 export type MiniTickerListener = (tickers: Map<string, Partial<TickerView>>) => void;
+export type RecoveryListener = (reason: GapRecoveryReason, hiddenMs: number) => void;
 
 type KlineSubscriber = {
   onMessage: (data: any) => void;
@@ -32,6 +37,117 @@ class MarketFeedBus {
   private miniDelayMs = 1000;
 
   private klineChannels = new Map<string, KlineChannel>();
+  private recoveryListeners = new Set<RecoveryListener>();
+  private lifecycleBound = false;
+  private hiddenAtMs: number | null = null;
+
+  private readonly onVisibilityChange = () => {
+    if (typeof document === "undefined") return;
+    if (document.visibilityState === "hidden") {
+      if (this.hiddenAtMs === null) {
+        this.hiddenAtMs = Date.now();
+      }
+      return;
+    }
+    if (document.visibilityState === "visible") {
+      const hiddenMs = this.hiddenAtMs !== null ? Math.max(0, Date.now() - this.hiddenAtMs) : 0;
+      this.hiddenAtMs = null;
+      if (shouldTriggerGapRecovery(hiddenMs, "visibility")) {
+        this.triggerRecovery("visibility", hiddenMs);
+      }
+    }
+  };
+
+  private readonly onOnline = () => {
+    const hiddenMs = this.hiddenAtMs !== null ? Math.max(0, Date.now() - this.hiddenAtMs) : 0;
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      this.hiddenAtMs = null;
+    }
+    if (shouldTriggerGapRecovery(hiddenMs, "online")) {
+      this.triggerRecovery("online", hiddenMs);
+    }
+  };
+
+  private ensureLifecycleListeners() {
+    if (this.lifecycleBound) return;
+    if (typeof window === "undefined" || typeof document === "undefined") return;
+    this.lifecycleBound = true;
+    document.addEventListener("visibilitychange", this.onVisibilityChange);
+    window.addEventListener("online", this.onOnline);
+    if (document.visibilityState === "hidden" && this.hiddenAtMs === null) {
+      this.hiddenAtMs = Date.now();
+    }
+  }
+
+  private reconnectStaleSockets() {
+    if (typeof window === "undefined" || typeof WebSocket === "undefined") return;
+
+    if (this.miniListeners.size > 0) {
+      if (this.miniReconnectTimer) {
+        clearTimeout(this.miniReconnectTimer);
+        this.miniReconnectTimer = null;
+      }
+      this.miniDelayMs = 1000;
+      if (this.miniWs) {
+        const oldMini = this.miniWs;
+        this.miniWs = null;
+        oldMini.onopen = null;
+        oldMini.onmessage = null;
+        oldMini.onclose = null;
+        oldMini.onerror = null;
+        try {
+          oldMini.close();
+        } catch {
+          // ignore close errors on stale sockets
+        }
+      }
+      this.ensureMiniWs();
+    }
+
+    for (const [url, ch] of this.klineChannels.entries()) {
+      if (ch.subscribers.size === 0) continue;
+      if (ch.reconnectTimer) {
+        clearTimeout(ch.reconnectTimer);
+        ch.reconnectTimer = null;
+      }
+      ch.delayMs = 1000;
+      ch.lastStatus = "reconnecting";
+      for (const sub of ch.subscribers) sub.onStatus?.("reconnecting");
+      if (ch.ws) {
+        const oldWs = ch.ws;
+        ch.ws = null;
+        oldWs.onopen = null;
+        oldWs.onmessage = null;
+        oldWs.onclose = null;
+        oldWs.onerror = null;
+        try {
+          oldWs.close();
+        } catch {
+          // ignore close errors on stale sockets
+        }
+      }
+      this.connectKlineChannel(url, ch);
+    }
+  }
+
+  private triggerRecovery(reason: GapRecoveryReason, hiddenMs: number) {
+    this.reconnectStaleSockets();
+    for (const listener of Array.from(this.recoveryListeners)) {
+      try {
+        listener(reason, hiddenMs);
+      } catch {
+        // isolate subscriber errors
+      }
+    }
+  }
+
+  subscribeRecovery(cb: RecoveryListener): () => void {
+    this.ensureLifecycleListeners();
+    this.recoveryListeners.add(cb);
+    return () => {
+      this.recoveryListeners.delete(cb);
+    };
+  }
 
   getSnapshot(): Map<string, Partial<TickerView>> {
     return this.miniPrices;
@@ -104,6 +220,7 @@ class MarketFeedBus {
   }
 
   subscribeMiniTickers(listener: MiniTickerListener): () => void {
+    this.ensureLifecycleListeners();
     this.miniListeners.add(listener);
     this.ensureMiniWs();
     if (this.miniPrices.size > 0) {
@@ -175,6 +292,7 @@ class MarketFeedBus {
     onMessage: (data: any) => void,
     onStatus?: (status: "connected" | "reconnecting") => void
   ): () => void {
+    this.ensureLifecycleListeners();
     let ch = this.klineChannels.get(wsUrl);
     if (!ch) {
       ch = {

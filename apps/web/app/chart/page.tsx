@@ -70,14 +70,13 @@ const OnboardingChecklist = dynamic(
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { fetchUnifiedKlines } from "@/lib/market-data";
+import { formatLiveTabTitle } from "@/lib/chart-gap-recovery";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { useToast } from "@/lib/toast";
 import {
   CRYPTO_ASSETS,
   CRYPTO_INDEX_ASSETS,
-  formatAssetPrice,
-  stripSymbolWorkspaceTag,
 } from "@mersadx/shared";
 import { Minimize2, Link2, Unlink } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
@@ -241,7 +240,6 @@ export default function ChartPage() {
   const [justTypeTf, setJustTypeTf] = React.useState("");
   const [floatingCardOpen, setFloatingCardOpen] = React.useState(false);
   const [liveFloatPrice, setLiveFloatPrice] = React.useState<number | null>(null);
-  const pipWinRef = React.useRef<Window | null>(null);
   const [paneSymbolTargetIdx, setPaneSymbolTargetIdx] = React.useState<number | null>(null);
   const [paneSymbolDraft, setPaneSymbolDraft] = React.useState("");
   const [paperOpen, setPaperOpen] = React.useState(false);
@@ -695,19 +693,55 @@ export default function ChartPage() {
   }, [replayMode, replayPlaying, replaySpeed, setReplayVisibleCount, setReplayPlaying, chartActionsRef]);
 
   // Mask browser URL & document title while Blind Replay is active (G-14)
+  // and update document.title with live price on a throttled ~1500ms cadence.
+  const baseTitleRef = React.useRef<string | null>(null);
   const blindSavedMetaRef = React.useRef<{ url: string; title: string } | null>(null);
+  const lastTabTitleUpdateRef = React.useRef<number>(0);
+  const activeTickerForTitle = React.useMemo(() => {
+    return allTickers.find((t) => t.symbol === symbol) ?? null;
+  }, [allTickers, symbol]);
+  const liveTitleRef = React.useRef({
+    symbol,
+    replayMode,
+    isBlind: replayMode && replayBlindMode,
+    price: liveFloatPrice ?? activeTickerForTitle?.lastPrice ?? null,
+    changePct:
+      typeof activeTickerForTitle?.priceChangePercent === "number"
+        ? activeTickerForTitle.priceChangePercent
+        : null,
+  });
+  liveTitleRef.current = {
+    symbol,
+    replayMode,
+    isBlind: replayMode && replayBlindMode,
+    price: liveFloatPrice ?? activeTickerForTitle?.lastPrice ?? null,
+    changePct:
+      typeof activeTickerForTitle?.priceChangePercent === "number"
+        ? activeTickerForTitle.priceChangePercent
+        : null,
+  };
+
   React.useEffect(() => {
     if (typeof window === "undefined") return;
+    if (baseTitleRef.current === null) {
+      baseTitleRef.current = document.title || "MersadX";
+    }
     const isBlind = replayMode && replayBlindMode;
     if (isBlind) {
       if (!blindSavedMetaRef.current) {
         blindSavedMetaRef.current = {
           url: `${window.location.pathname}${window.location.search}${window.location.hash}`,
-          title: document.title,
+          title: baseTitleRef.current || document.title || "MersadX",
         };
       }
       window.history.replaceState(null, "", "/chart?mode=blind");
-      document.title = "Blind Replay | MersadX";
+      document.title = formatLiveTabTitle({
+        symbol,
+        price: null,
+        changePct: null,
+        isBlindReplay: true,
+      });
+      lastTabTitleUpdateRef.current = Date.now();
       return;
     }
     if (blindSavedMetaRef.current) {
@@ -716,20 +750,66 @@ export default function ChartPage() {
       window.history.replaceState(null, "", saved.url);
       document.title = saved.title;
     }
-  }, [replayMode, replayBlindMode]);
+  }, [replayMode, replayBlindMode, symbol]);
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (baseTitleRef.current === null) {
+      baseTitleRef.current = document.title || "MersadX";
+    }
+    const applyLiveTitle = (force = false) => {
+      const info = liveTitleRef.current;
+      if (info.isBlind) {
+        const blindTitle = formatLiveTabTitle({
+          symbol: info.symbol,
+          price: null,
+          changePct: null,
+          isBlindReplay: true,
+        });
+        if (document.title !== blindTitle) document.title = blindTitle;
+        return;
+      }
+      const now = Date.now();
+      if (!force && now - lastTabTitleUpdateRef.current < 1500) return;
+      lastTabTitleUpdateRef.current = now;
+      const chartPrice = info.replayMode
+        ? chartActionsRef.current?.getReplayState?.().currentPrice
+        : chartActionsRef.current?.getSnapshot?.()?.bars?.slice(-1)[0]?.close;
+      const effectivePrice =
+        typeof chartPrice === "number" && Number.isFinite(chartPrice)
+          ? chartPrice
+          : info.price;
+      const nextTitle = formatLiveTabTitle({
+        symbol: info.symbol,
+        price: typeof effectivePrice === "number" && Number.isFinite(effectivePrice) ? effectivePrice : null,
+        changePct: info.changePct,
+        isBlindReplay: false,
+      });
+      if (document.title !== nextTitle) document.title = nextTitle;
+    };
+
+    applyLiveTitle(true);
+    const titleTimer = setInterval(() => applyLiveTitle(false), 1500);
+    return () => clearInterval(titleTimer);
+  }, [symbol, replayMode, replayBlindMode, chartActionsRef]);
 
   React.useEffect(() => {
     return () => {
-      if (typeof window !== "undefined" && blindSavedMetaRef.current) {
+      if (typeof window === "undefined") return;
+      if (blindSavedMetaRef.current) {
         const saved = blindSavedMetaRef.current;
         blindSavedMetaRef.current = null;
         window.history.replaceState(null, "", saved.url);
-        document.title = saved.title;
+        document.title = baseTitleRef.current ?? saved.title;
+        return;
+      }
+      if (baseTitleRef.current !== null) {
+        document.title = baseTitleRef.current;
       }
     };
   }, []);
 
-  // Keep Document PiP and floating price card updated live
+  // Keep floating price card (and Document PiP React portal) updated live
   React.useEffect(() => {
     const syncPrice = () => {
       const px = replayMode
@@ -737,32 +817,12 @@ export default function ChartPage() {
         : chartActionsRef.current?.getSnapshot?.()?.bars?.slice(-1)[0]?.close;
       if (typeof px === "number" && Number.isFinite(px)) {
         setLiveFloatPrice(px);
-        const pip = pipWinRef.current;
-        if (pip && !pip.closed) {
-          const listEl = pip.document.getElementById("pip-list");
-          if (listEl) {
-            listEl.innerHTML = pipSymbols
-              .slice(0, 5)
-              .map((ps) => {
-                const clean = stripSymbolWorkspaceTag(ps).toUpperCase();
-                const t = allTickers.find((x) => x.symbol === ps || x.symbol === clean);
-                const val = ps === symbol ? px : t?.lastPrice;
-                const pct = t?.priceChangePercent;
-                const pctStr = typeof pct === "number" ? `${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%` : "";
-                const pctCol = typeof pct === "number" && pct < 0 ? "#ef4444" : "#22c55e";
-                return `<div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px solid rgba(148,163,184,0.15);"><span style="font-size:11px;color:#cbd5e1;font-weight:600;">${clean}</span><span style="font-family:ui-monospace,monospace;font-size:12px;font-weight:700;">${val ? formatAssetPrice(val, ps) : "--"} <span style="font-size:10px;color:${pctCol};">${pctStr}</span></span></div>`;
-              })
-              .join("");
-          }
-        } else if (pip?.closed) {
-          pipWinRef.current = null;
-        }
       }
     };
     syncPrice();
     const timer = setInterval(syncPrice, 750);
     return () => clearInterval(timer);
-  }, [symbol, timeframe, replayMode, floatingCardOpen, replayVisibleCount, chartActionsRef, pipSymbols, allTickers]);
+  }, [symbol, timeframe, replayMode, floatingCardOpen, replayVisibleCount, chartActionsRef]);
 
   const supabase = getSupabaseClient();
   const configured = isSupabaseConfigured();
@@ -1032,27 +1092,7 @@ export default function ChartPage() {
     }
   };
 
-  const handleOpenFloatingPrice = async () => {
-    const pipApi = (window as unknown as {
-      documentPictureInPicture?: {
-        requestWindow: (opts: { width: number; height: number }) => Promise<Window>;
-      };
-    }).documentPictureInPicture;
-    if (pipApi) {
-      try {
-        const pipWin = await pipApi.requestWindow({ width: 290, height: 190 });
-        pipWinRef.current = pipWin;
-        pipWin.addEventListener("pagehide", () => {
-          if (pipWinRef.current === pipWin) pipWinRef.current = null;
-        });
-        pipWin.document.body.style.cssText =
-          "margin:0;padding:10px 12px;font-family:system-ui,sans-serif;background:#0b0e18;color:#eef2f7;";
-        pipWin.document.body.innerHTML = `<div style="font-size:10px;color:#94a3b8;margin-bottom:4px;letter-spacing:0.05em;">MERSADX LIVE WATCH (MAX 5)</div><div id="pip-list"></div>`;
-        return;
-      } catch {
-        // fallback to in-app floating badge
-      }
-    }
+  const handleOpenFloatingPrice = () => {
     setFloatingCardOpen((p) => !p);
   };
 
@@ -1098,7 +1138,7 @@ export default function ChartPage() {
         <TopBar
           onAIAnalysis={() => void runAIAnalysis()}
           onExportImage={handleExportImage}
-          onFloatingPrice={() => void handleOpenFloatingPrice()}
+          onFloatingPrice={handleOpenFloatingPrice}
           watchlistMobileOpen={mobileWatchlistOpen}
           onToggleMobileWatchlist={() => setMobileWatchlistOpen(!mobileWatchlistOpen)}
         />

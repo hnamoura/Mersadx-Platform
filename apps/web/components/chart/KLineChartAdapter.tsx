@@ -94,6 +94,13 @@ import {
   type OrderflowStreamSnapshot,
 } from "@/lib/orderflow-stream-manager";
 import { scriptEngine } from "@/lib/scripting/engine";
+import { marketFeedBus } from "@/lib/market-feed-bus";
+import {
+  RECOVERY_COOLDOWN_MS,
+  computeBackfillLimit,
+  mergeBackfilledKlines,
+  type GapRecoveryReason,
+} from "@/lib/chart-gap-recovery";
 import { loadOtherCandlesByRefs, loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
 import type { EvalResult, ScriptPanelOutput } from "@/lib/scripting/mersadscript/evaluator";
 import { useToast } from "@/lib/toast";
@@ -343,7 +350,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     drawingId?: string;
   } | null>(null);
   const contextMenuRef = React.useRef<HTMLDivElement>(null);
+  const paneRootRef = React.useRef<HTMLDivElement>(null);
+  const headerRef = React.useRef<HTMLDivElement>(null);
   const stageRef = React.useRef<HTMLDivElement>(null);
+  const recoveryStateRef = React.useRef<Map<string, { inFlight: boolean; lastStartedAt: number }>>(new Map());
+  const [paneWidth, setPaneWidth] = React.useState<number>(960);
+  const [headerHeight, setHeaderHeight] = React.useState<number>(36);
+  const [ohlcExpanded, setOhlcExpanded] = React.useState(false);
   const [drawCycle, setDrawCycle] = React.useState(0);
   const [liveLastPrice, setLiveLastPrice] = React.useState<number | null>(null);
   const [lastPricePixelY, setLastPricePixelY] = React.useState<number | null>(null);
@@ -1018,6 +1031,118 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           if (prevCleanup) prevCleanup();
           const { callback } = params;
 
+          const feedLiveTick = (bar: Kline) => {
+            const ct = chartTypeRef.current;
+            if (
+              ct === "heikin-ashi" ||
+              ct === "hollow-heikin" ||
+              ct === "renko-style" ||
+              ct === "range-bar" ||
+              ct === "line-break" ||
+              ct === "point-figure"
+            ) {
+              const tTick = stepTransformedTick(
+                allKlinesRef.current,
+                transformedTailRef.current,
+                bar,
+                ct,
+                renkoBoxSizeRef.current
+              );
+              if (tTick) {
+                callback({
+                  timestamp: tTick.openTime,
+                  open: tTick.open,
+                  high: tTick.high,
+                  low: tTick.low,
+                  close: tTick.close,
+                  volume: tTick.volume,
+                  takerBuyBaseVolume: bar.takerBuyBaseVolume,
+                  takerBuyVolume: bar.takerBuyBaseVolume,
+                  tradesCount: bar.trades,
+                });
+              }
+              return;
+            }
+            callback({
+              timestamp: bar.openTime,
+              open: bar.open,
+              high: bar.high,
+              low: bar.low,
+              close: bar.close,
+              volume: bar.volume,
+              takerBuyBaseVolume: bar.takerBuyBaseVolume,
+              takerBuyVolume: bar.takerBuyBaseVolume,
+              tradesCount: bar.trades,
+            });
+          };
+
+          const runGapRecovery = (_reason: GapRecoveryReason, _hiddenMs: number) => {
+            if (disposed || delayed || replayModeRef.current) return;
+            const key = `${symbol}::${interval}`;
+            const nowMs = Date.now();
+            const state = recoveryStateRef.current.get(key) ?? { inFlight: false, lastStartedAt: 0 };
+            if (state.inFlight) return;
+            if (state.lastStartedAt > 0 && nowMs - state.lastStartedAt < RECOVERY_COOLDOWN_MS) return;
+
+            state.inFlight = true;
+            state.lastStartedAt = nowMs;
+            recoveryStateRef.current.set(key, state);
+
+            const existingBefore = allKlinesRef.current;
+            const lastExisting = existingBefore[existingBefore.length - 1];
+            const intervalMs = INTERVAL_MS_MAP[interval] ?? 60_000;
+            const limit = computeBackfillLimit(lastExisting?.openTime, nowMs, intervalMs);
+
+            void fetchUnifiedKlines(symbol, interval, limit)
+              .then(({ klines }) => {
+                if (disposed || delayed || replayModeRef.current || klines.length === 0) return;
+                const currentExisting = allKlinesRef.current;
+                const prevLastTs = currentExisting[currentExisting.length - 1]?.openTime;
+                const { merged, appendedOrUpdated } = mergeBackfilledKlines(currentExisting, klines);
+                allKlinesRef.current = merged;
+
+                const toFeed =
+                  prevLastTs !== undefined
+                    ? appendedOrUpdated.filter((b) => b.openTime >= prevLastTs)
+                    : appendedOrUpdated;
+
+                if (toFeed.length === 0) return;
+                for (const bar of toFeed) {
+                  feedLiveTick(bar);
+                }
+
+                const latest = merged[merged.length - 1];
+                if (latest && !disposed) {
+                  setLiveLastPrice(latest.close);
+                  setLatestBarSnap({
+                    timestamp: latest.openTime,
+                    open: latest.open,
+                    high: latest.high,
+                    low: latest.low,
+                    close: latest.close,
+                    volume: latest.volume,
+                    changePct: latest.open > 0 ? ((latest.close - latest.open) / latest.open) * 100 : 0,
+                  });
+                  if (isPrimary) {
+                    evaluatePaperTick(symbol, latest.close, latest.high, latest.low);
+                  }
+                  if (customScriptsRef.current.length > 0) {
+                    lastWsScriptEvalRef.current = Date.now();
+                    setScriptEvalTick((n) => n + 1);
+                  }
+                }
+              })
+              .catch(() => {
+                // Keep existing candles intact on transient recovery fetch errors
+              })
+              .finally(() => {
+                const cur = recoveryStateRef.current.get(key);
+                if (cur) cur.inFlight = false;
+              });
+          };
+
+          const unsubRecovery = marketFeedBus.subscribeRecovery(runGapRecovery);
+
           // Live non-Binance symbols (MEXC/Bybit/OKX/Gate/CoinGecko/Crypto Indices) poll proxy smoothly
           if (!wsEligible) {
             setConnectionStatus("live");
@@ -1051,23 +1176,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     lastWsScriptEvalRef.current = Date.now();
                     setScriptEvalTick((n) => n + 1);
                   }
-                  const ct = chartTypeRef.current;
-                  const tickBar =
-                    ct === "heikin-ashi" || ct === "hollow-heikin" || ct === "renko-style" || ct === "range-bar" || ct === "line-break" || ct === "point-figure"
-                      ? stepTransformedTick(existing, transformedTailRef.current, latest, ct, renkoBoxSizeRef.current)
-                      : latest;
-                  callback({
-                    timestamp: tickBar.openTime,
-                    open: tickBar.open,
-                    high: tickBar.high,
-                    low: tickBar.low,
-                    close: tickBar.close,
-                    volume: tickBar.volume,
-                  });
+                  feedLiveTick(latest);
                 })
                 .catch(() => { });
             }, 15000);
-            (chart as any).__wsCleanup = () => clearInterval(pollId);
+            (chart as any).__wsCleanup = () => {
+              unsubRecovery();
+              clearInterval(pollId);
+            };
             return;
           }
 
@@ -1143,35 +1259,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   }
                 }
               }
-              const ct = chartTypeRef.current;
-              if (ct === "heikin-ashi" || ct === "hollow-heikin" || ct === "renko-style" || ct === "range-bar" || ct === "line-break" || ct === "point-figure") {
-                const tTick = stepTransformedTick(existing, transformedTailRef.current, mergedBar, ct, renkoBoxSizeRef.current);
-                if (tTick) {
-                  callback({
-                    timestamp: tTick.openTime,
-                    open: tTick.open,
-                    high: tTick.high,
-                    low: tTick.low,
-                    close: tTick.close,
-                    volume: tTick.volume,
-                    takerBuyBaseVolume: mergedBar.takerBuyBaseVolume,
-                    takerBuyVolume: mergedBar.takerBuyBaseVolume,
-                    tradesCount: mergedBar.trades,
-                  });
-                }
-                return;
-              }
-              callback({
-                timestamp: mergedBar.openTime,
-                open: mergedBar.open,
-                high: mergedBar.high,
-                low: mergedBar.low,
-                close: mergedBar.close,
-                volume: mergedBar.volume,
-                takerBuyBaseVolume: mergedBar.takerBuyBaseVolume,
-                takerBuyVolume: mergedBar.takerBuyBaseVolume,
-                tradesCount: mergedBar.trades,
-              });
+              feedLiveTick(mergedBar);
             },
             (status) => {
               if (disposed || replayModeRef.current) return;
@@ -1181,7 +1269,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             }
           );
 
-          (chart as any).__wsCleanup = cleanup;
+          (chart as any).__wsCleanup = () => {
+            unsubRecovery();
+            cleanup();
+          };
         },
         unsubscribeBar: () => {
           const cleanup = (chart as any).__wsCleanup;
@@ -4004,6 +4095,27 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
     };
   }, []);
+  React.useEffect(() => {
+    const rootEl = paneRootRef.current;
+    const hdrEl = headerRef.current;
+    if (!rootEl) return;
+
+    const measure = () => {
+      const rw = rootEl.getBoundingClientRect().width;
+      if (rw > 0) setPaneWidth(Math.round(rw));
+      if (hdrEl) {
+        const hh = hdrEl.getBoundingClientRect().height;
+        if (hh > 0) setHeaderHeight(Math.round(hh));
+      }
+    };
+    measure();
+
+    if (typeof ResizeObserver === "undefined") return;
+    const obs = new ResizeObserver(() => measure());
+    obs.observe(rootEl);
+    if (hdrEl) obs.observe(hdrEl);
+    return () => obs.disconnect();
+  }, []);
   const activeOhlcBar = paneHoveredBar ?? latestBarSnap;
   const marketStatusMeta = getMarketStatusMeta(symbol, connectionStatus);
   const clusteredMacroPins = React.useMemo(
@@ -4020,23 +4132,39 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   );
   const cleanDisplaySymbol = stripSymbolWorkspaceTag(symbol);
   const isBlindReplay = replayMode && replayBlindMode;
+  const isNarrowPane = paneWidth > 0 && paneWidth < 520;
+  const isCompactPane = paneWidth > 0 && paneWidth < 360;
+  const showQuickTradePill = isPrimary && quickTradeVisible && liveLastPrice !== null && liveLastPrice > 0;
+  const showFullOhlc = !isNarrowPane || ohlcExpanded;
+  const legendTopOffsetPx = isNarrowPane && showQuickTradePill ? 56 : 8;
+  const desktopLegendMaxWidthPx =
+    showQuickTradePill && !isNarrowPane
+      ? Math.min(230, Math.max(120, paneWidth - canvasPalette.yAxisWidth - 220))
+      : isCompactPane
+        ? Math.max(120, paneWidth - canvasPalette.yAxisWidth - 24)
+        : 230;
   const legendItemCount = activeIndicators.length + customScripts.length;
   const hasDesktopLegend = isFocusedPane && legendItemCount > 0;
-  const legendAvoidWidth = (priceAxisPosition === "left" ? canvasPalette.yAxisWidth + 8 : 8) + 230;
+  const legendAvoidWidth = (priceAxisPosition === "left" ? canvasPalette.yAxisWidth + 8 : 8) + desktopLegendMaxWidthPx;
   const legendClearTopPx = hasDesktopLegend
     ? legendCollapsed
-      ? 40
-      : Math.min(296, 40 + legendItemCount * 24)
+      ? legendTopOffsetPx + 32
+      : Math.min(296, legendTopOffsetPx + 32 + legendItemCount * 24)
     : 12;
 
   return (
     <div
+      ref={paneRootRef}
+      data-narrow-pane={isNarrowPane ? "true" : "false"}
+      data-compact-pane={isCompactPane ? "true" : "false"}
       className="relative w-full h-full min-h-[280px] flex flex-col overflow-hidden"
       style={{ backgroundColor: canvasPalette.bgSurface }}
     >
       {/* Unified Single-Row Canvas Header with Translucent OHLC Status Pill */}
       <div
-        className="relative shrink-0 z-20 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1 border-b text-xs"
+        ref={headerRef}
+        data-header-height={headerHeight}
+        className="relative shrink-0 z-20 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1 border-b text-xs min-w-0"
         style={{
           backgroundColor: canvasPalette.bgSurface,
           borderColor: canvasPalette.lineColor,
@@ -4046,9 +4174,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
           <div
             data-testid="ohlc-status-line"
-            className="liquid-pill rounded-full px-2.5 py-0.5 flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-fit text-[11px] sm:text-xs"
+            className={`liquid-pill rounded-full px-2 py-0.5 flex items-center gap-x-1.5 gap-y-0.5 min-w-0 max-w-full ${
+              isNarrowPane ? "flex-wrap rounded-xl" : "flex-nowrap"
+            } text-[11px] sm:text-xs`}
           >
-            <span className="font-mono font-semibold shrink-0">
+            <span className="font-mono font-semibold shrink-0 truncate max-w-[110px]">
               {isBlindReplay ? tx("مخفي", "BLIND") : cleanDisplaySymbol}
             </span>
             <span className="font-mono tabular-nums text-muted shrink-0">{interval}</span>
@@ -4059,50 +4189,59 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     ? "glass-badge-warn"
                     : "glass-badge-neutral"
                 }`}
+              title={tx(marketStatusMeta.ar, marketStatusMeta.en)}
             >
               <span
-                className={`w-1.5 h-1.5 rounded-full ${marketStatusMeta.tone === "green"
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${marketStatusMeta.tone === "green"
                     ? "glass-live-dot"
                     : marketStatusMeta.tone === "amber"
                       ? "bg-amber-400"
                       : "bg-muted"
                   }`}
               />
-              <span>{tx(marketStatusMeta.ar, marketStatusMeta.en)}</span>
+              {!isCompactPane && <span>{tx(marketStatusMeta.ar, marketStatusMeta.en)}</span>}
             </span>
             {legendVisible && activeOhlcBar && (
               <div
                 dir="ltr"
-                className="flex items-center gap-1.5 sm:gap-2 font-mono tabular-nums text-[11px] shrink-0 whitespace-nowrap"
+                className={`flex items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-[11px] min-w-0 ${
+                  isNarrowPane && ohlcExpanded ? "flex-wrap" : "whitespace-nowrap"
+                }`}
               >
-                <span>
-                  <span className="text-muted">O</span>{" "}
-                  <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
-                    {formatAssetPrice(activeOhlcBar.open, symbol)}
-                  </span>
-                </span>
-                <span>
-                  <span className="text-muted">H</span>{" "}
-                  <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
-                    {formatAssetPrice(activeOhlcBar.high, symbol)}
-                  </span>
-                </span>
-                <span>
-                  <span className="text-muted">L</span>{" "}
-                  <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
-                    {formatAssetPrice(activeOhlcBar.low, symbol)}
-                  </span>
-                </span>
+                {showFullOhlc && (
+                  <>
+                    <span>
+                      <span className="text-muted">O</span>{" "}
+                      <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
+                        {formatAssetPrice(activeOhlcBar.open, symbol)}
+                      </span>
+                    </span>
+                    <span>
+                      <span className="text-muted">H</span>{" "}
+                      <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
+                        {formatAssetPrice(activeOhlcBar.high, symbol)}
+                      </span>
+                    </span>
+                    <span>
+                      <span className="text-muted">L</span>{" "}
+                      <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
+                        {formatAssetPrice(activeOhlcBar.low, symbol)}
+                      </span>
+                    </span>
+                  </>
+                )}
                 <span>
                   <span className="text-muted">C</span>{" "}
                   <span className={activeOhlcBar.close >= activeOhlcBar.open ? "text-up" : "text-down"}>
                     {formatAssetPrice(activeOhlcBar.close, symbol)}
                   </span>
                 </span>
-                <span className="hidden sm:inline">
-                  <span className="text-muted">V</span>{" "}
-                  <span className="text-text">{formatCompactVolume(activeOhlcBar.volume)}</span>
-                </span>
+                {showFullOhlc && (
+                  <span className={ohlcExpanded ? "inline" : "hidden sm:inline"}>
+                    <span className="text-muted">V</span>{" "}
+                    <span className="text-text">{formatCompactVolume(activeOhlcBar.volume)}</span>
+                  </span>
+                )}
                 <span
                   className={`font-semibold ${activeOhlcBar.changePct >= 0 ? "text-up" : "text-down"
                     }`}
@@ -4110,6 +4249,22 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   {activeOhlcBar.changePct >= 0 ? "+" : ""}
                   {activeOhlcBar.changePct.toFixed(2)}%
                 </span>
+                {isNarrowPane && (
+                  <button
+                    type="button"
+                    data-testid="ohlc-expand-toggle"
+                    onClick={() => setOhlcExpanded((prev) => !prev)}
+                    aria-expanded={ohlcExpanded}
+                    aria-label={
+                      ohlcExpanded
+                        ? tx("طي تفاصيل OHLC", "Collapse OHLC details")
+                        : tx("عرض تفاصيل OHLC", "Expand OHLC details")
+                    }
+                    className="ms-0.5 inline-flex items-center justify-center rounded-full p-0.5 text-muted hover:text-text"
+                  >
+                    {ohlcExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -5443,7 +5598,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               type="button"
               data-testid="mobile-legend-pill"
               onClick={() => setMobileLegendOpen(true)}
-              className="md:hidden pointer-events-auto absolute top-7 start-2 z-20 flex items-center gap-1.5 max-w-[calc(100%-5rem)] px-2.5 py-1 rounded-full glass-floating text-[11px] font-mono tabular-nums text-text"
+              style={{
+                top: legendTopOffsetPx,
+                backgroundColor: hexToRgbaAlpha(canvasPalette.bgSurface, 0.92),
+              }}
+              className={`md:hidden pointer-events-auto absolute start-2 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-chip text-[11px] font-mono tabular-nums text-text shadow-sm ${
+                showQuickTradePill && !isNarrowPane
+                  ? "max-w-[calc(100%-15rem)]"
+                  : "max-w-[calc(100%-5rem)]"
+              }`}
               aria-label={tx("عرض دليل المؤشرات", "Open indicators legend")}
             >
               <span className="w-2 h-2 rounded-full bg-accent shrink-0" />
@@ -5796,9 +5959,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
           <div
             data-testid="chart-legend-rows"
-            className="pointer-events-auto absolute top-2 z-[25] hidden md:flex flex-col gap-1 max-w-[230px] max-h-[calc(100%-2.75rem)]"
+            className="pointer-events-auto absolute z-[25] hidden md:flex flex-col gap-1 max-h-[calc(100%-2.75rem)]"
             style={{
+              top: legendTopOffsetPx,
               left: priceAxisPosition === "left" ? canvasPalette.yAxisWidth + 8 : 8,
+              maxWidth: desktopLegendMaxWidthPx,
             }}
             dir={dir}
           >
