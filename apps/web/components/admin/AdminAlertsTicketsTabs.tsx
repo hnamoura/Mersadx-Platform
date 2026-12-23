@@ -102,12 +102,20 @@ export function AdminAlertsTab({
                 <button
                   type="button"
                   onClick={async () => {
-                    await apiFetch(`/alerts/${a.id}`, {
-                      method: "PATCH",
-                      body: JSON.stringify({ status: a.status === "active" ? "paused" : "active" }),
-                    });
-                    await loadAll();
-                    onStatsChanged();
+                    setError(null);
+                    try {
+                      await apiFetch(`/alerts/${a.id}`, {
+                        method: "PATCH",
+                        body: JSON.stringify({ status: a.status === "active" ? "paused" : "active" }),
+                      });
+                      await loadAll();
+                      onStatsChanged();
+                    } catch (e) {
+                      setError(
+                        (e as Error).message ||
+                          (isAr ? "تعذر تحديث حالة التنبيه" : "Failed to update alert status")
+                      );
+                    }
                   }}
                   className="px-2 py-1 rounded border border-border bg-surface text-muted hover:text-text"
                 >
@@ -127,7 +135,11 @@ export function AdminAlertsTab({
                 <span>eval={r.evaluated} trig={r.triggered} err={r.errors_count}</span>
               </div>
             ))}
-            {runs.length === 0 && <div className="text-muted">No worker runs yet</div>}
+            {runs.length === 0 && (
+              <div className="text-muted">
+                {isAr ? "لا توجد دورات worker بعد" : "No worker runs yet"}
+              </div>
+            )}
           </div>
           <div className="max-h-40 overflow-y-auto divide-y divide-border font-mono text-xs">
             {logs.map((l) => (
@@ -242,20 +254,30 @@ export function AdminTicketsAuditTab({
                 <td className="py-2 px-2">
                   <select
                     value={t.status}
+                    aria-label={isAr ? "تغيير حالة التذكرة" : "Change ticket status"}
                     onChange={async (e) => {
-                      await apiFetch(`/tickets/${t.id}`, {
-                        method: "PATCH",
-                        body: JSON.stringify({ status: e.target.value }),
-                      });
-                      await loadData();
-                      onStatsChanged();
+                      const nextStatus = e.target.value;
+                      setError(null);
+                      try {
+                        await apiFetch(`/tickets/${t.id}`, {
+                          method: "PATCH",
+                          body: JSON.stringify({ status: nextStatus }),
+                        });
+                        await loadData();
+                        onStatsChanged();
+                      } catch (err) {
+                        setError(
+                          (err as Error).message ||
+                            (isAr ? "تعذر تحديث حالة التذكرة" : "Failed to update ticket status")
+                        );
+                      }
                     }}
                     className="rounded border border-border bg-surface px-2 py-1 text-text"
                   >
-                    <option value="open">open</option>
-                    <option value="in_progress">in_progress</option>
-                    <option value="resolved">resolved</option>
-                    <option value="closed">closed</option>
+                    <option value="open">{isAr ? "مفتوحة" : "open"}</option>
+                    <option value="in_progress">{isAr ? "قيد المعالجة" : "in_progress"}</option>
+                    <option value="resolved">{isAr ? "تم الحل" : "resolved"}</option>
+                    <option value="closed">{isAr ? "مغلقة" : "closed"}</option>
                   </select>
                 </td>
                 <td className="py-2 px-2 flex flex-wrap gap-1">
@@ -276,12 +298,20 @@ export function AdminTicketsAuditTab({
                       <button
                         type="button"
                         onClick={async () => {
-                          await apiFetch(`/tickets/${t.id}`, {
-                            method: "PATCH",
-                            body: JSON.stringify({ status: "resolved", grant_plan_tier: "pro" }),
-                          });
-                          await loadData();
-                          onStatsChanged();
+                          setError(null);
+                          try {
+                            await apiFetch(`/tickets/${t.id}`, {
+                              method: "PATCH",
+                              body: JSON.stringify({ status: "resolved", grant_plan_tier: "pro" }),
+                            });
+                            await loadData();
+                            onStatsChanged();
+                          } catch (err) {
+                            setError(
+                              (err as Error).message ||
+                                (isAr ? "تعذر ترقية المستخدم إلى Pro" : "Failed to grant Pro plan")
+                            );
+                          }
                         }}
                         className="px-2 py-1 rounded border border-accent/40 bg-accent/10 text-accent"
                       >
@@ -290,12 +320,20 @@ export function AdminTicketsAuditTab({
                       <button
                         type="button"
                         onClick={async () => {
-                          await apiFetch(`/tickets/${t.id}`, {
-                            method: "PATCH",
-                            body: JSON.stringify({ status: "resolved", grant_plan_tier: "premium" }),
-                          });
-                          await loadData();
-                          onStatsChanged();
+                          setError(null);
+                          try {
+                            await apiFetch(`/tickets/${t.id}`, {
+                              method: "PATCH",
+                              body: JSON.stringify({ status: "resolved", grant_plan_tier: "premium" }),
+                            });
+                            await loadData();
+                            onStatsChanged();
+                          } catch (err) {
+                            setError(
+                              (err as Error).message ||
+                                (isAr ? "تعذر ترقية المستخدم إلى Premium" : "Failed to grant Premium plan")
+                            );
+                          }
                         }}
                         className="px-2 py-1 rounded border border-up/40 bg-up/10 text-up"
                       >
@@ -325,7 +363,11 @@ export function AdminTicketsAuditTab({
               <span className="text-muted">{new Date(log.created_at).toLocaleString()}</span>
             </div>
           ))}
-          {auditLogs.length === 0 && <div className="text-muted">No audit logs recorded yet</div>}
+          {auditLogs.length === 0 && (
+            <div className="text-muted">
+              {isAr ? "لا توجد سجلات تدقيق بعد" : "No audit logs recorded yet"}
+            </div>
+          )}
         </div>
       </div>
 

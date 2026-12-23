@@ -64,21 +64,39 @@ export default function TradeIdeasPage() {
   const [thesisInput, setThesisInput] = React.useState("");
   const [attachChart, setAttachChart] = React.useState(true);
   const [submitting, setSubmitting] = React.useState(false);
+  const [quoteError, setQuoteError] = React.useState<string | null>(null);
 
   const pullActiveChartSetup = async () => {
     const clean = stripSymbolWorkspaceTag(activeSymbol).toUpperCase();
     setSymInput(clean);
     setTfInput(activeTf);
-    const q = await fetchUnifiedQuote(clean).catch(() => null);
-    if (q && q.price > 0) {
-      const p = q.price;
-      setEntryInput(String(Number(p.toPrecision(6))));
-      const stopMult = dirInput === "long" ? 0.97 : 1.03;
-      const tpMult = dirInput === "long" ? 1.06 : 0.94;
-      setStopInput(String(Number((p * stopMult).toPrecision(6))));
-      setTargetInput(String(Number((p * tpMult).toPrecision(6))));
-    }
     setAttachChart(true);
+    setQuoteError(null);
+    try {
+      const q = await fetchUnifiedQuote(clean);
+      if (q && q.price > 0) {
+        const p = q.price;
+        setEntryInput(String(Number(p.toPrecision(6))));
+        const stopMult = dirInput === "long" ? 0.97 : 1.03;
+        const tpMult = dirInput === "long" ? 1.06 : 0.94;
+        setStopInput(String(Number((p * stopMult).toPrecision(6))));
+        setTargetInput(String(Number((p * tpMult).toPrecision(6))));
+      } else {
+        setQuoteError(
+          tx(
+            `تعذر جلب السعر الحالي للرمز ${clean}. أدخل الأسعار يدوياً أو أعد المحاولة.`,
+            `Unable to fetch live quote for ${clean}. Enter levels manually or retry.`
+          )
+        );
+      }
+    } catch {
+      setQuoteError(
+        tx(
+          `فشل الاتصال بمصدر الأسعار للرمز ${clean}. يرجى إعادة المحاولة.`,
+          `Quote request failed for ${clean}. Please retry.`
+        )
+      );
+    }
   };
 
   const publishIdea = async (e: React.FormEvent) => {
@@ -246,6 +264,19 @@ export default function TradeIdeasPage() {
               </button>
             </div>
             <form onSubmit={publishIdea} className="space-y-2.5 text-xs">
+              {quoteError && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-down/30 bg-down/10 px-2.5 py-1.5 text-down">
+                  <span>{quoteError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void pullActiveChartSetup()}
+                    className="inline-flex items-center gap-1 rounded border border-down/40 bg-surface px-2 py-0.5 font-medium text-text hover:border-accent"
+                  >
+                    <RefreshCw size={12} />
+                    <span>{tx("إعادة المحاولة", "Retry")}</span>
+                  </button>
+                </div>
+              )}
               <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
                 <input
                   value={symInput}

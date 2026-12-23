@@ -11,6 +11,7 @@ import asyncio
 import html
 import inspect
 import json
+import logging
 import math
 import os
 import re
@@ -24,6 +25,7 @@ from market import fetch_ohlcv
 from script_runner import execute_mersadscript
 
 
+logger = logging.getLogger(__name__)
 _ALERTS_CYCLE_LOCK = asyncio.Lock()
 
 
@@ -895,7 +897,7 @@ async def _retry_failed_alert_logs(
                 for row in p_res.json() or []:
                     profiles_map[str(row["id"])] = row
         except Exception:
-            pass
+            logger.debug("Failed to load missing user profiles for dead-letter retry", exc_info=True)
 
     now_iso = now_dt.isoformat()
     for row in rows:
@@ -908,7 +910,7 @@ async def _retry_failed_alert_logs(
                 if due_dt > now_dt:
                     continue
             except Exception:
-                pass
+                logger.debug("Invalid next_retry_at timestamp on alert_log row %s", row.get("id"), exc_info=True)
 
         stats["retried"] += 1
         meta = row.get("payload_json") if isinstance(row.get("payload_json"), dict) else {}
@@ -996,7 +998,7 @@ async def _retry_failed_alert_logs(
                 json=patch_body,
             )
         except Exception:
-            pass
+            logger.debug("Failed to patch alert_log row %s after dead-letter retry", row.get("id"), exc_info=True)
     return stats
 
 
@@ -1254,7 +1256,7 @@ async def evaluate_due_paper_orders(
                 for row in acc_res.json() or []:
                     accounts_map[str(row.get("user_id") or "")] = row
         except Exception:
-            pass
+            logger.debug("Failed to load paper_accounts during worker cycle", exc_info=True)
 
     needed_syms = sorted(
         {
@@ -1337,7 +1339,7 @@ async def evaluate_due_paper_orders(
                         json=patch_body,
                     )
             except Exception:
-                pass
+                logger.debug("Failed to patch paper_order %s during worker cycle", o.get("id"), exc_info=True)
 
         if acct_mutated and uid:
             try:
@@ -1348,7 +1350,7 @@ async def evaluate_due_paper_orders(
                     json={"balance": running_balance, "updated_at": now_iso},
                 )
             except Exception:
-                pass
+                logger.debug("Failed to patch paper_account for user %s during worker cycle", uid, exc_info=True)
 
     return stats
 
@@ -1879,7 +1881,7 @@ async def _run_due_alerts_cycle_locked(
                 },
             )
         except Exception:
-            pass
+            logger.debug("Failed to persist alert_worker_runs telemetry row", exc_info=True)
     return {
         "ok": True,
         "evaluated": evaluated,

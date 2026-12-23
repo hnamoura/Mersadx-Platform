@@ -92,6 +92,25 @@ const PLAN_DAILY_QUOTA: Record<string, string> = {
   premium: "∞",
 };
 
+const SCHOOL_TOOLTIP_LABELS: Record<string, { ar: string; en: string }> = {
+  confluence: { ar: "التحليل الشامل (كل المدارس)", en: "All Schools Confluence" },
+  elliott: { ar: "موجات إليوت", en: "Elliott Wave" },
+  harmonic: { ar: "نماذج الهارمونيك", en: "Harmonic Patterns" },
+  wyckoff: { ar: "منهجية وايكوف", en: "Wyckoff Method" },
+  patterns: { ar: "النماذج السعرية", en: "Chart Patterns" },
+  price_action: { ar: "حركة السعر والعرض والطلب", en: "Price Action / S&D" },
+  liquidity: { ar: "السيولة ومصائد السعر", en: "Liquidity" },
+  divergence: { ar: "الدايفرجنس", en: "Divergence" },
+  volume_profile: { ar: "بروفايل الحجم", en: "Volume Profile" },
+  mtf: { ar: "تحليل الأطر المتعددة", en: "Multi-Timeframe (MTF)" },
+  regime: { ar: "نظام السوق والتذبذب", en: "Market Regime" },
+  gann_cycles: { ar: "زوايا جان والدورات الزمنية", en: "Gann & Cycles" },
+  smc: { ar: "المال الذكي (SMC)", en: "Smart Money Concepts (SMC)" },
+  ict: { ar: "منهجية ICT", en: "ICT Methodology" },
+  fibonacci: { ar: "فيبوناتشي", en: "Fibonacci" },
+  sr: { ar: "الدعم والمقاومة", en: "Support & Resistance" },
+};
+
 export const TopBar: React.FC<TopBarProps> = ({
   onAIAnalysis,
   onExportImage,
@@ -441,6 +460,19 @@ export const TopBar: React.FC<TopBarProps> = ({
     setAiMenuOpen(false);
     setReplayMenuOpen(false);
   }, []);
+
+  const computeMenuPos = React.useCallback(
+    (rect: DOMRect, menuWidth: number) => {
+      const margin = 8;
+      const rawLeft = dir === "rtl" ? rect.right - menuWidth : rect.left;
+      const maxLeft = Math.max(margin, window.innerWidth - menuWidth - margin);
+      return {
+        top: rect.bottom + 6,
+        left: Math.min(maxLeft, Math.max(margin, rawLeft)),
+      };
+    },
+    [dir]
+  );
 
   React.useEffect(() => {
     if (!layoutsOpen && !moreTopOpen && !liveMenuOpen && !aiMenuOpen && !replayMenuOpen) return;
@@ -1117,8 +1149,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               onClick={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
-                const left = Math.min(window.innerWidth - 268, Math.max(8, rect.left));
-                setLayoutsPos({ top: rect.bottom + 6, left });
+                setLayoutsPos(computeMenuPos(rect, 256));
                 setLayoutsOpen((p) => !p);
                 setMoreTopOpen(false);
               }}
@@ -1253,8 +1284,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
-                  const left = Math.min(window.innerWidth - 256, Math.max(8, rect.left));
-                  setLiveMenuPos({ top: rect.bottom + 6, left });
+                  setLiveMenuPos(computeMenuPos(rect, 240));
                   const next = !liveMenuOpen;
                   closeAllTopPopovers();
                   setLiveMenuOpen(next);
@@ -1367,8 +1397,7 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 onClick={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
-                  const left = Math.min(window.innerWidth - 256, Math.max(8, rect.left - 160));
-                  setAiMenuPos({ top: rect.bottom + 6, left });
+                  setAiMenuPos(computeMenuPos(rect, 288));
                   const next = !aiMenuOpen;
                   closeAllTopPopovers();
                   setAiMenuOpen(next);
@@ -1442,7 +1471,11 @@ export const TopBar: React.FC<TopBarProps> = ({
                             type="button"
                             aria-pressed={active}
                             onClick={() => (isAllChip ? selectAllSchools() : toggleSchool(sc))}
-                            title={sc}
+                            title={
+                              SCHOOL_TOOLTIP_LABELS[sc]
+                                ? tx(SCHOOL_TOOLTIP_LABELS[sc].ar, SCHOOL_TOOLTIP_LABELS[sc].en)
+                                : sc
+                            }
                             className={`px-1.5 py-0.5 rounded border text-[10px] font-mono uppercase truncate ${
                               active
                                 ? "border-accent bg-accent text-white"
@@ -1498,8 +1531,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               onClick={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
-                const left = Math.min(window.innerWidth - 256, Math.max(8, rect.left - 110));
-                setReplayMenuPos({ top: rect.bottom + 6, left });
+                setReplayMenuPos(computeMenuPos(rect, 240));
                 const next = !replayMenuOpen;
                 closeAllTopPopovers();
                 setReplayMenuOpen(next);
@@ -1590,8 +1622,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               type="button"
               onClick={(e) => {
                 const rect = e.currentTarget.getBoundingClientRect();
-                const left = Math.min(window.innerWidth - 240, Math.max(8, rect.left));
-                setMorePos({ top: rect.bottom + 6, left });
+                setMorePos(computeMenuPos(rect, 240));
                 const next = !moreTopOpen;
                 closeAllTopPopovers();
                 setMoreTopOpen(next);

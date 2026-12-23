@@ -12,6 +12,7 @@ import {
   CHARTABLE_DOMINANCE_SYMBOLS,
   formatDominancePct,
 } from "@/lib/crypto-dominance";
+import { LocaleContext } from "@/lib/locale";
 import { formatCompactUsd } from "@mersadx/shared";
 
 interface MacroGaugesStripProps {
@@ -26,6 +27,16 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
   className = "",
   dominance: externalDominance,
 }) => {
+  const localeCtx = React.useContext(LocaleContext);
+  const tx = React.useCallback(
+    (ar: string, en: string) =>
+      localeCtx
+        ? localeCtx.tx(ar, en)
+        : typeof document !== "undefined" && document.documentElement.dir === "rtl"
+          ? ar
+          : en,
+    [localeCtx]
+  );
   const [data, setData] = React.useState<MacroGaugesPayload | null>(null);
   const [fetchedDom, setFetchedDom] = React.useState<CryptoDominanceSnapshot | null>(null);
 
@@ -75,13 +86,15 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
 
   const renderDomChip = (
     ticker: "BTC.D" | "ETH.D" | "SOL.D" | "USDT.D" | "OTHERS.D",
-    labelTitle: string,
+    labelAr: string,
+    labelEn: string,
     fallbackVal?: number | null
   ) => {
     const metric = dom?.dominance?.[ticker];
     const value = metric?.value ?? fallbackVal ?? null;
     if (value == null || !Number.isFinite(value)) return null;
     const delta = metric?.change24hPp ?? null;
+    const titleText = tx(`${labelAr} (أساس أعلى 125)`, `${labelEn} (TV Top-125 Basis)`);
     const content = (
       <>
         <span className="text-muted">{ticker}</span>
@@ -106,7 +119,7 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
           key={ticker}
           href={`/chart?symbol=${encodeURIComponent(ticker)}`}
           className={interactiveCls}
-          title={`${labelTitle} (TV Top-125 Basis)`}
+          title={titleText}
         >
           {content}
         </Link>
@@ -117,7 +130,7 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
       <span
         key={ticker}
         className={chipCls}
-        title={`${labelTitle} (TV Top-125 Basis)`}
+        title={titleText}
       >
         {content}
       </span>
@@ -137,7 +150,7 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
       } ${className}`}
     >
       {dxy && (
-        <span className={chipCls} title="US Dollar Index (DXY)">
+        <span className={chipCls} title={tx("مؤشر الدولار الأمريكي (DXY)", "US Dollar Index (DXY)")}>
           <span className="text-muted">DXY</span>
           <strong dir="ltr" className="text-text">
             {dxy.value.toFixed(2)}
@@ -153,16 +166,16 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
           )}
         </span>
       )}
-      {renderDomChip("BTC.D", "Bitcoin Dominance", fallbackBtcD?.value ?? null)}
-      {renderDomChip("ETH.D", "Ethereum Dominance")}
-      {renderDomChip("SOL.D", "Solana Dominance")}
-      {renderDomChip("USDT.D", "Tether Dominance")}
-      {renderDomChip("OTHERS.D", "Others Dominance (Ex. Top 10)")}
+      {renderDomChip("BTC.D", "هيمنة البيتكوين", "Bitcoin Dominance", fallbackBtcD?.value ?? null)}
+      {renderDomChip("ETH.D", "هيمنة الإيثريوم", "Ethereum Dominance")}
+      {renderDomChip("SOL.D", "هيمنة سولانا", "Solana Dominance")}
+      {renderDomChip("USDT.D", "هيمنة التيثر USDT", "Tether Dominance")}
+      {renderDomChip("OTHERS.D", "هيمنة العملات الأخرى (خارج أعلى 10)", "Others Dominance (Ex. Top 10)")}
       {totalUsd != null && totalUsd > 0 && (
         <Link
           href="/chart?symbol=TOTAL"
           className={interactiveCls}
-          title="Total Crypto Market Cap — Top 125 (TOTAL)"
+          title={tx("إجمالي القيمة السوقية للكريبتو — أعلى 125 (TOTAL)", "Total Crypto Market Cap — Top 125 (TOTAL)")}
         >
           <span className="text-muted">TOTAL</span>
           <strong dir="ltr" className="text-text">
@@ -183,7 +196,7 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
         <Link
           href="/chart?symbol=TOTAL3"
           className={interactiveCls}
-          title="Total Market Cap Excl. BTC & ETH — Top 125 (TOTAL3)"
+          title={tx("القيمة السوقية باستثناء BTC وETH — أعلى 125 (TOTAL3)", "Total Market Cap Excl. BTC & ETH — Top 125 (TOTAL3)")}
         >
           <span className="text-muted">TOTAL3</span>
           <strong dir="ltr" className="text-text">

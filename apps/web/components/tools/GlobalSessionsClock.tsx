@@ -137,7 +137,7 @@ export const GlobalSessionsClock: React.FC = () => {
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs transition-colors ${
                   ov.active
                     ? ov.peakLiquidity
-                      ? "bg-amber-500/15 border-amber-500/40 text-amber-400 font-semibold"
+                      ? "bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300 font-semibold"
                       : "bg-up/15 border-up/35 text-up font-medium"
                     : "glass-surface text-muted"
                 }`}
@@ -215,9 +215,13 @@ export const GlobalSessionsClock: React.FC = () => {
                       }`}
                     />
                   ))}
-                  <span className="relative z-10 h-full px-2 flex items-center justify-between text-[10px] font-mono font-semibold text-white drop-shadow">
-                    <span>{s.code}</span>
-                    <span className="tabular-nums">{formatHourRange(s.openHourUtc, s.closeHourUtc)}</span>
+                  <span className="relative z-10 h-full px-1.5 flex items-center justify-between text-[10px] font-mono font-semibold text-slate-900 dark:text-white">
+                    <span className="px-1.5 py-0.5 leading-none rounded bg-white/85 dark:bg-slate-950/65 shadow-sm">
+                      {s.code}
+                    </span>
+                    <span className="px-1.5 py-0.5 leading-none rounded bg-white/85 dark:bg-slate-950/65 shadow-sm tabular-nums">
+                      {formatHourRange(s.openHourUtc, s.closeHourUtc)}
+                    </span>
                   </span>
                 </div>
               );

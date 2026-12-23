@@ -366,7 +366,7 @@ export const PropChallengeSimulator: React.FC<PropChallengeSimulatorProps> = ({
                     <CheckCircle2 className="w-3.5 h-3.5" /> {tx("ناجح", "Passed")}
                   </span>
                 ) : liveState.status === "target_reached_waiting_days" ? (
-                  <span className="text-amber-400">
+                  <span className="text-amber-700 dark:text-amber-300">
                     {tx("بانتظار أيام التداول", "Waiting Min Days")}
                   </span>
                 ) : liveState.status.startsWith("breached") ? (

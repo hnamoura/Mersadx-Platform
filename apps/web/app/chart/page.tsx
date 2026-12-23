@@ -1394,8 +1394,8 @@ export default function ChartPage() {
                               setPaneSymbolDraft(paneSym);
                             }}
                             className="px-1 text-xs text-muted hover:text-accent"
-                            title="Custom symbol for this pane"
-                            aria-label={`Custom symbol for pane ${i + 1}`}
+                            title={tx("رمز مخصص لهذه اللوحة", "Custom symbol for this pane")}
+                            aria-label={tx(`رمز مخصص للوحة ${i + 1}`, `Custom symbol for pane ${i + 1}`)}
                           >
                             ✎
                           </button>

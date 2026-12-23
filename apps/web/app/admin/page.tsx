@@ -132,7 +132,7 @@ export default function AdminPage() {
         <h1 className="text-lg font-bold text-down">{tx("غير مصرح بالدخول", "Admin Access Forbidden")}</h1>
         <button
           type="button"
-          onClick={() => router.replace("/intro")}
+          onClick={() => router.replace("/")}
           className="px-4 py-2 rounded-lg border border-border bg-surface-2 text-xs"
         >
           {tx("العودة للمنصة", "Return")}

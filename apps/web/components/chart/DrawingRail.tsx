@@ -745,7 +745,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                   }}
                   className={`w-full flex items-center justify-between rounded-lg px-2 py-1.5 transition-colors text-start ${
                     isActive
-                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/50"
+                      ? "bg-amber-500/20 text-amber-700 dark:text-amber-300 border border-amber-500/50"
                       : "hover:bg-surface-2 text-text"
                   }`}
                 >

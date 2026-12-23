@@ -109,11 +109,11 @@ function formatRegimeLabel(regime: ScreenerTAResult["regime"], tx: (ar: string, 
 function regimeBadgeClass(regime: ScreenerTAResult["regime"]): string {
   switch (regime) {
     case "trending":
-      return "bg-emerald-500/15 text-emerald-400 border-emerald-500/35";
+      return "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/35";
     case "squeeze":
-      return "bg-amber-500/15 text-amber-400 border-amber-500/35";
+      return "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35";
     case "stretched":
-      return "bg-rose-500/15 text-rose-400 border-rose-500/35";
+      return "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/35";
     default:
       return "bg-surface-2 text-muted border-border";
   }
@@ -137,13 +137,13 @@ function formatRatingLabel(rating: ScreenerRating, tx: (ar: string, en: string) 
 function ratingBadgeClass(rating: ScreenerRating): string {
   switch (rating) {
     case "strong_buy":
-      return "bg-emerald-500/20 text-emerald-400 border-emerald-500/40";
+      return "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400 border-emerald-500/40";
     case "buy":
       return "bg-up/15 text-up border-up/35";
     case "sell":
       return "bg-down/15 text-down border-down/35";
     case "strong_sell":
-      return "bg-rose-500/20 text-rose-400 border-rose-500/40";
+      return "bg-rose-500/20 text-rose-700 dark:text-rose-400 border-rose-500/40";
     default:
       return "bg-surface-2 text-muted border-border";
   }
@@ -1510,7 +1510,7 @@ export default function ScreenerPage() {
               </div>
 
               {popoverState.ta.conflicts.length > 0 && (
-                <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-2 py-1 text-[10px] text-amber-300">
+                <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-2 py-1 text-[10px] text-amber-700 dark:text-amber-300">
                   {popoverState.ta.conflicts[0]}
                 </div>
               )}

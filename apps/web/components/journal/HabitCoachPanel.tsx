@@ -71,12 +71,16 @@ export const HabitCoachPanel: React.FC<HabitCoachPanelProps> = ({ insights, tota
               ? "border-emerald-500/40 bg-emerald-500/10"
               : "border-amber-500/40 bg-amber-500/10";
             const badgeClass = isCrit
-              ? "bg-rose-500/20 text-rose-400"
+              ? "bg-rose-500/20 text-rose-700 dark:text-rose-300"
               : isPos
-              ? "bg-emerald-500/20 text-emerald-400"
-              : "bg-amber-500/20 text-amber-400";
+              ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
+              : "bg-amber-500/20 text-amber-700 dark:text-amber-300";
             const Icon = isCrit ? ShieldAlert : isPos ? Sparkles : AlertTriangle;
-            const iconColor = isCrit ? "text-rose-400" : isPos ? "text-emerald-400" : "text-amber-400";
+            const iconColor = isCrit
+              ? "text-rose-600 dark:text-rose-400"
+              : isPos
+              ? "text-emerald-600 dark:text-emerald-400"
+              : "text-amber-600 dark:text-amber-400";
 
             return (
               <li
