@@ -4136,6 +4136,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const isCompactPane = paneWidth > 0 && paneWidth < 360;
   const showQuickTradePill = isPrimary && quickTradeVisible && liveLastPrice !== null && liveLastPrice > 0;
   const showFullOhlc = !isNarrowPane || ohlcExpanded;
+  const showOhlcVolume = ohlcExpanded || paneWidth === 0 || paneWidth >= 680;
   const legendTopOffsetPx = isNarrowPane && showQuickTradePill ? 56 : 8;
   const desktopLegendMaxWidthPx =
     showQuickTradePill && !isNarrowPane
@@ -4171,10 +4172,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           color: canvasPalette.strongText,
         }}
       >
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-auto max-w-full">
           <div
             data-testid="ohlc-status-line"
-            className={`liquid-pill rounded-full px-2 py-0.5 flex items-center gap-x-1.5 gap-y-0.5 min-w-0 max-w-full ${
+            className={`liquid-pill rounded-full px-2 py-0.5 flex items-center gap-x-1.5 gap-y-0.5 min-w-0 max-w-full overflow-hidden ${
               isNarrowPane ? "flex-wrap rounded-xl" : "flex-nowrap"
             } text-[11px] sm:text-xs`}
           >
@@ -4205,7 +4206,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               <div
                 dir="ltr"
                 className={`flex items-center gap-x-1.5 gap-y-0.5 font-mono tabular-nums text-[11px] min-w-0 ${
-                  isNarrowPane && ohlcExpanded ? "flex-wrap" : "whitespace-nowrap"
+                  isNarrowPane && ohlcExpanded ? "flex-wrap" : "whitespace-nowrap overflow-hidden"
                 }`}
               >
                 {showFullOhlc && (
@@ -4236,7 +4237,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     {formatAssetPrice(activeOhlcBar.close, symbol)}
                   </span>
                 </span>
-                {showFullOhlc && (
+                {showFullOhlc && showOhlcVolume && (
                   <span className={ohlcExpanded ? "inline" : "hidden sm:inline"}>
                     <span className="text-muted">V</span>{" "}
                     <span className="text-text">{formatCompactVolume(activeOhlcBar.volume)}</span>
@@ -4310,7 +4311,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           {paneControls}
         </div>
         {headerRight && (
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">{headerRight}</div>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0 max-w-full">{headerRight}</div>
         )}
       </div>
 

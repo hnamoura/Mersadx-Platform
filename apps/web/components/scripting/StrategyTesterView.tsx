@@ -204,7 +204,7 @@ export const StrategyTesterView: React.FC<StrategyTesterViewProps> = ({
   };
 
   return (
-    <div className="space-y-2.5 text-xs">
+    <div className="@container space-y-2.5 text-xs">
       {/* Action Header & Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1 flex-wrap">
@@ -272,7 +272,7 @@ export const StrategyTesterView: React.FC<StrategyTesterViewProps> = ({
 
       {tab === "overview" && (
         <div className="space-y-2.5">
-          <div className={`grid ${compact ? "grid-cols-3 sm:grid-cols-6" : "grid-cols-2 sm:grid-cols-4"} gap-1.5 font-mono text-xs tabular-nums`}>
+          <div className={`grid ${compact ? "grid-cols-2 @[560px]:grid-cols-6" : "grid-cols-2 sm:grid-cols-4"} gap-1.5 font-mono text-xs tabular-nums`}>
             <div className="p-1.5 rounded glass-surface border border-border">
               <div className="text-muted font-sans">{tx("صافي الربح", "Net Profit")}</div>
               <div dir="ltr" className={strategy.netProfitPct >= 0 ? "text-up font-bold" : "text-down font-bold"}>

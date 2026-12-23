@@ -1437,14 +1437,14 @@ export function ChartAIInspector({
               </div>
             )}
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {onRunLocalScan && (
                 <button
                   type="button"
                   onClick={() => onRunLocalScan()}
-                  className="flex-1 flex items-center justify-center gap-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 px-2 py-1 text-xs font-medium text-text transition-colors"
+                  className="flex-1 min-w-fit whitespace-nowrap flex items-center justify-center gap-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 px-2 py-1 text-xs font-medium text-text transition-colors"
                 >
-                  <RefreshCw className="w-3 h-3" />
+                  <RefreshCw className="w-3 h-3 shrink-0" />
                   <span>{tx("تحديث فوري", "Instant Rescan")}</span>
                 </button>
               )}
@@ -1453,9 +1453,9 @@ export function ChartAIInspector({
                   type="button"
                   onClick={onEnhanceCloud}
                   disabled={aiAnalysisLoading}
-                  className="flex-1 flex items-center justify-center gap-1 rounded-md bg-accent/15 border border-accent/40 hover:bg-accent/25 px-2 py-1 text-xs font-semibold text-accent transition-colors disabled:opacity-50"
+                  className="flex-1 min-w-fit whitespace-nowrap flex items-center justify-center gap-1 rounded-md bg-accent/15 border border-accent/40 hover:bg-accent/25 px-2 py-1 text-xs font-semibold text-accent transition-colors disabled:opacity-50"
                 >
-                  <Sparkles className="w-3 h-3" />
+                  <Sparkles className="w-3 h-3 shrink-0" />
                   <span>
                     {aiAnalysisLoading
                       ? tx("جاري التحليل...", "Enhancing...")
@@ -1469,26 +1469,26 @@ export function ChartAIInspector({
                     type="button"
                     data-testid="ai-auto-draw-btn"
                     onClick={handleAutoDraw}
-                    className="px-2 py-1 rounded-md border border-accent/40 bg-accent/15 hover:bg-accent/25 text-xs font-semibold text-accent flex items-center gap-1"
+                    className="flex-1 min-w-fit whitespace-nowrap px-2 py-1 rounded-md border border-accent/40 bg-accent/15 hover:bg-accent/25 text-xs font-semibold text-accent flex items-center justify-center gap-1"
                     title={tx(
-                      "رسم مستويات الدعم والمقاومة وخطوط الاتجاه تلقائياً بدون تكرار",
-                      "Auto-draw detected S/R levels, trendlines & channels (deduplicated)"
+                      "رسم تلقائي للمستويات والمناطق وكسر الهيكل وخطوط الاتجاه والقنوات والدايفرجنس (بدون تكرار، مستقل عن تفعيل الطبقات)",
+                      "Auto-draw key S/R levels, zones, BOS/CHoCH, trendlines, channels & divergences (deduplicated, ignores layer toggles)"
                     )}
                   >
-                    <Layers className="w-3 h-3" />
-                    <span>{tx("رسم تلقائي", "Auto-Draw")}</span>
+                    <Layers className="w-3 h-3 shrink-0" />
+                    <span>{tx("رسم المستويات", "Auto-Draw Levels")}</span>
                   </button>
                   <button
                     type="button"
                     onClick={promoteAllActiveOverlays}
-                    className="px-2 py-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 text-xs font-medium text-text flex items-center gap-1"
+                    className="flex-1 min-w-fit whitespace-nowrap px-2 py-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 text-xs font-medium text-text flex items-center justify-center gap-1"
                     title={tx(
-                      "يحفظ مستويات الذكاء النشطة كرسومات قابلة للتعديل على الشارت",
-                      "Saves active AI levels as editable chart drawings"
+                      "حفظ جميع طبقات التحليل المفعّلة حالياً (الموجات، الهارمونيك، فيبوناتشي، المناطق، وايكوف، جان، وصفقة التداول) كرسومات قابلة للتعديل",
+                      "Save all currently enabled AI overlay layers (waves, harmonics, fibs, zones, Wyckoff, Gann & setup) as editable chart drawings"
                     )}
                   >
-                    <PencilRuler className="w-3 h-3 text-accent" />
-                    <span className="hidden sm:inline">{tx("حفظ كرسومات", "Save as Drawings")}</span>
+                    <PencilRuler className="w-3 h-3 text-accent shrink-0" />
+                    <span>{tx("حفظ كرسومات", "Save as Drawings")}</span>
                   </button>
                 </>
               )}

@@ -1058,7 +1058,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
         <div className="flex-1 flex flex-col md:flex-row overflow-hidden relative min-h-0">
           <div className="flex-1 min-w-0 min-h-0 flex flex-col md:border-e border-border bg-surface-2/50">
             <div className="min-h-10 border-b border-border bg-surface-2 flex flex-wrap items-center justify-between px-2.5 sm:px-3 py-1.5 shrink-0 gap-2">
-              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted min-w-0 max-w-full">
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
@@ -1249,36 +1249,36 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                 <span className="hidden sm:inline">{evalTime > 0 ? `${evalTime}ms` : ""}</span>
               </div>
 
-              <div className="flex items-center gap-1 shrink-0">
+              <div className="flex flex-wrap items-center gap-1 min-w-0 max-w-full flex-auto justify-end">
                 <button
-                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text"
+                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text whitespace-nowrap shrink-0"
                   onClick={handleNewScript}
                   title={tx("سكربت جديد", "New")}
                 >
-                  <FilePlus className="w-3 h-3" />
+                  <FilePlus className="w-3 h-3 shrink-0" />
                   <span className="hidden md:inline">{tx("جديد", "New")}</span>
                 </button>
                 <button
-                  className="px-2 h-7 rounded border border-accent/40 bg-accent/10 text-xs text-accent flex items-center gap-1 hover:bg-accent/20 transition-colors"
+                  className="px-2 h-7 rounded border border-accent/40 bg-accent/10 text-xs text-accent flex items-center gap-1 hover:bg-accent/20 transition-colors whitespace-nowrap shrink-0"
                   onClick={() => setWizardOpen(true)}
                   title={tx("معالج إنشاء سكربت في 3 خطوات", "New Script in 3 Steps Wizard")}
                   aria-label={tx("معالج إنشاء سكربت في 3 خطوات", "New Script in 3 Steps Wizard")}
                 >
-                  <Sparkles className="w-3 h-3" />
+                  <Sparkles className="w-3 h-3 shrink-0" />
                   <span className="hidden lg:inline">{tx("المعالج", "Wizard")}</span>
                 </button>
                 <button
-                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text"
+                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text whitespace-nowrap shrink-0"
                   onClick={() => setPineModalOpen(true)}
                   title={tx("استيراد سكربت Pine وتحويله إلى MersadScript", "Import Pine Script to MersadScript")}
                   aria-label={tx("استيراد Pine", "Import Pine")}
                   data-testid="open-pine-import-btn"
                 >
-                  <Upload className="w-3 h-3" />
+                  <Upload className="w-3 h-3 shrink-0" />
                   <span className="hidden lg:inline">{tx("استيراد Pine", "Import Pine")}</span>
                 </button>
                 <button
-                  className={`px-2 h-7 rounded border text-xs flex items-center gap-1 transition-colors ${
+                  className={`px-2 h-7 rounded border text-xs flex items-center gap-1 transition-colors whitespace-nowrap shrink-0 ${
                     examplesDrawerOpen
                       ? "border-accent bg-accent/15 text-accent"
                       : "border-border bg-surface text-muted hover:text-text"
@@ -1287,16 +1287,16 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                   title={tx("مكتبة القوالب والأمثلة الجاهزة", "Templates & Examples Catalog")}
                   aria-label="Load examples"
                 >
-                  <Activity className="w-3 h-3" />
+                  <Activity className="w-3 h-3 shrink-0" />
                   <span className="hidden md:inline">{tx("القوالب", "Templates")}</span>
                 </button>
                 <button
-                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text disabled:opacity-50"
+                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text disabled:opacity-50 whitespace-nowrap shrink-0"
                   onClick={() => void handleSave()}
                   disabled={isSaving}
                   title={tx("حفظ", "Save")}
                 >
-                  <Save className="w-3 h-3" />
+                  <Save className="w-3 h-3 shrink-0" />
                   <span className="hidden md:inline">{tx("حفظ", "Save")}</span>
                 </button>
                 <button
@@ -1335,7 +1335,7 @@ let p = new_panel("top_right", "small")
 cell_in(p, 0, 0, "Trend", gray)
 cell_in(p, 0, 1, (f > s ? "BULL" : "BEAR"), (f > s ? mint : rose), none, "right", "small", true)`);
                   }}
-                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-accent hover:border-accent"
+                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-accent hover:border-accent whitespace-nowrap shrink-0"
                   title={tx("قالب استراتيجية تداول آلي (MersadScript Expert)", "Load MersadScript Expert Strategy Example")}
                 >
                   {tx("استراتيجية", "Expert")}
@@ -1365,22 +1365,22 @@ let p = new_panel("top_right", "small")
 cell_in(p, 0, 0, "Anchor Bars", gray)
 cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts"), sky, none, "right", "small", true)`);
                   }}
-                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-amber-400 hover:border-amber-400"
+                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-amber-400 hover:border-amber-400 whitespace-nowrap shrink-0"
                   title={tx("مثال أداة الرسم التفاعلية بنقاط الشارت", "Load Interactive Point Drawing Tool Example")}
                 >
                   {tx("أداة رسم", "Tool")}
                 </button>
-                <div ref={exportMenuRef} className="relative">
+                <div ref={exportMenuRef} className="relative shrink-0">
                   <button
                     type="button"
                     onClick={() => {
                       setExportMenuOpen((p) => !p);
                       setOptionsMenuOpen(false);
                     }}
-                    className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted hover:text-text flex items-center gap-1"
+                    className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted hover:text-text flex items-center gap-1 whitespace-nowrap"
                     title={tx("أدوات ومواصفات التصدير", "Specs & Studio")}
                   >
-                    <Download className="w-3 h-3" />
+                    <Download className="w-3 h-3 shrink-0" />
                     <span className="hidden lg:inline">{tx("تصدير", "More")}</span>
                   </button>
                   {exportMenuOpen && (
@@ -1416,36 +1416,38 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                     </div>
                   )}
                 </div>
-                <button
-                  className="px-2.5 h-7 rounded border border-accent bg-accent text-white text-xs flex items-center gap-1 disabled:opacity-50 hover:bg-accent-hover transition-colors"
-                  onClick={() => void handleRun()}
-                  disabled={isRunning}
-                  title={tx("تشغيل", "Run")}
-                  aria-label="Run script"
-                >
-                  {isRunning ? (
-                    <RotateCw className="w-3 h-3 animate-spin" />
-                  ) : (
-                    <Play className="w-3 h-3" />
-                  )}
-                  <span>{tx("تشغيل", "Run")}</span>
-                </button>
-                <button
-                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text disabled:opacity-40"
-                  onClick={handleAddToChart}
-                  disabled={!result}
-                  title={
-                    editingChartScriptId
-                      ? tx("تحديث السكربت على الشارت", "Update on Chart")
-                      : tx("أضفه إلى الشارت", "Add to Chart")
-                  }
-                  aria-label={editingChartScriptId ? "Update on chart" : "Add to chart"}
-                >
-                  <LineChart className="w-3 h-3 text-accent" />
-                  <span className="hidden md:inline">
-                    {editingChartScriptId ? tx("تحديث", "Update") : tx("للشارت", "To Chart")}
-                  </span>
-                </button>
+                <div className="flex items-center gap-1 shrink-0 ms-auto">
+                  <button
+                    className="px-2.5 h-7 rounded border border-accent bg-accent text-white text-xs flex items-center gap-1 disabled:opacity-50 hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0"
+                    onClick={() => void handleRun()}
+                    disabled={isRunning}
+                    title={tx("تشغيل", "Run")}
+                    aria-label="Run script"
+                  >
+                    {isRunning ? (
+                      <RotateCw className="w-3 h-3 animate-spin shrink-0" />
+                    ) : (
+                      <Play className="w-3 h-3 shrink-0" />
+                    )}
+                    <span>{tx("تشغيل", "Run")}</span>
+                  </button>
+                  <button
+                    className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text disabled:opacity-40 whitespace-nowrap shrink-0"
+                    onClick={handleAddToChart}
+                    disabled={!result}
+                    title={
+                      editingChartScriptId
+                        ? tx("تحديث السكربت على الشارت", "Update on Chart")
+                        : tx("أضفه إلى الشارت", "Add to Chart")
+                    }
+                    aria-label={editingChartScriptId ? "Update on chart" : "Add to chart"}
+                  >
+                    <LineChart className="w-3 h-3 text-accent shrink-0" />
+                    <span className="hidden md:inline">
+                      {editingChartScriptId ? tx("تحديث", "Update") : tx("للشارت", "To Chart")}
+                    </span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1811,6 +1813,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                 {result.strategy && (
                   <div className="p-2.5 rounded-lg border border-accent/40 bg-surface-2">
                     <StrategyTesterView
+                      compact
                       strategy={result.strategy}
                       scriptTitle={title}
                       symbol={symbol}
