@@ -14,6 +14,26 @@ const RELEASES: Array<{
   highlightsEn: string[];
 }> = [
   {
+    version: "v2.6",
+    date: "2026-12-24",
+    titleAr: "أخبار متعددة المصادر بالعربية الأصلية، شعارات أصول موحدة، وأدوات Phases D & E",
+    titleEn: "Multi-Source Arabic News, Universal Asset Logos, Orderflow History & Phase D/E Hardening",
+    highlightsAr: [
+      "إطلاق مجمّع أخبار متعدد المصادر حسب فئة الأصل مع مصادر عربية أصلية وترجمة مالية مدعومة بقاموس متخصص وإزالة التكرار وتصحيح التفاف اللوحات في RTL.",
+      "إضافة خريطة شعارات أصلية موحدة (CoinGecko/CoinPaprika يومية) مع تطبيع الرموز (.P، 1000*، -SWAP، FX، المعادن) وتغطية كاملة لأيقونات الأصول عبر جميع الشاشات.",
+      "دعم تدفق الأوامر التاريخي المجاني aggTrades وبصمة Footprint بوضع Avg Size، وترحيل التنبيهات Trade Relay + قوالب JSON Webhook الآمنة.",
+      "إطلاق حزمة 10/10 أدوات وساعات الجلسات في /tools، إحصائيات Edge Stats ومحاكاة What-If في /journal، مستورد TradingView .txt، الإصلاح التلقائي للسكربت، والرسم التلقائي AI بضغطة واحدة.",
+      "تحسين التباين في الوضع الفاتح وتثبيت قوائم TopBar في RTL وتحصين عمليات الإدارة واستقرار اختبارات E2E.",
+    ],
+    highlightsEn: [
+      "Launched asset-class-filtered multi-source news aggregation with native Arabic feeds, financial-glossary Arabic translation, deduplication, and RTL overlay/clipping fixes.",
+      "Added a 24h server-cached universal coin logo manifest, symbol normalization (.P, 1000*, -SWAP, FX, metals), runtime CG:/GT: registry, and AssetIcon coverage across 7 additional surfaces.",
+      "Shipped $0 paginated historical crypto Orderflow (aggTrades lookback + Footprint Avg Size mode), Alert Trade Relay (auto Paper Orders + SSRF-safe JSON Webhooks), Document PiP, and gapless wake-up recovery.",
+      "Completed the 10/10 /tools hub, /journal Edge Stats & What-If simulator, TradingView .txt watchlist & Pine v5/v6 importers, deterministic 1-click Script Auto-Repair, and 1-click AI Auto-Draw.",
+      "Hardened admin mutation error handling, fixed TopBar RTL viewport clamping, improved light-mode WCAG contrast across badges/bars, and eliminated flaky Playwright E2E waits.",
+    ],
+  },
+  {
     version: "v2.5",
     date: "2026-12-11",
     titleAr: "دعم جميع المنصات بدون مفاتيح، مؤشرات الهيمنة الكاملة، وتوافق MersadScript v2",

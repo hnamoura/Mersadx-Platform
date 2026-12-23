@@ -14,58 +14,111 @@ import {
   Radar,
   Sparkles,
   Trophy,
+  Activity,
+  Calculator,
+  Webhook,
+  Newspaper,
 } from "lucide-react";
 
 const FEATURES = [
   {
     icon: CandlestickChart,
-    titleAr: "20 نوع شارت و21 إطاراً زمنياً",
-    titleEn: "20 Chart Types & 21 Timeframes",
+    titleAr: "22 نوع شارت و21 إطاراً زمنياً",
+    titleEn: "22 Chart Types & 21 Timeframes",
     descAr:
-      "من 1 ثانية إلى 1 سنة بـ 20 نوع رسم بياني، عكس المقياس، محور يسار/يمين، منتقي المنطقة الزمنية (Cairo/UTC/NY/London)، وأحداث الاقتصاد على خط الزمن.",
+      "من 1 ثانية إلى 1 سنة بـ 22 نوع رسم بياني، عكس المقياس، محور يسار/يمين، منتقي المنطقة الزمنية، استعادة لحظية بلا فجوات عند الاستيقاظ، ونافذة عائمة Document PiP.",
     descEn:
-      "From 1s–30s live crypto bars to 1Y across 20 chart styles, selectable timezone axis, Y-axis (+) quick alerts/orders, and timeline macro event pins.",
+      "From 1s–30s live crypto bars to 1Y across 22 chart styles, selectable timezone axis, Y-axis (+) quick alerts/orders, gapless wake-up candle recovery, and floating Document PiP.",
   },
   {
-    icon: Briefcase,
-    titleAr: "منصة التداول التجريبي + مونت كارلو",
-    titleEn: "Docked Paper Trading & Monte Carlo",
-    descAr: "أوامر سوق ومحددة وإيقاف، تحجيم بالمخاطرة %، سحب الوقف والهدف على الشارت، أزرار شراء/بيع عائمة، المدرب التلقائي، ومحاكاة 1000 سيناريو.",
-    descEn: "Market/Limit/Stop tickets, % risk sizing, draggable canvas SL/TP/Entry brackets, floating 1-click Buy/Sell, Automatic Coach, Monte Carlo & What-If grid.",
+    icon: Activity,
+    titleAr: "تدفق الأوامر الفوري والتاريخي",
+    titleEn: "Live & Historical Crypto Orderflow",
+    descAr:
+      "بصمة Footprint بوضع Avg Size وبحث تاريخي مجاني aggTrades، فقاعات الحجم، دلتا الحجم التراكمية CVD، ملف TPO الحرفي، وإحصائيات الشموع Bar Stats مباشرة على الشارت.",
+    descEn:
+      "Footprint with Avg Size mode and $0 historical aggTrades lookback, Volume Bubbles, Cumulative Volume Delta (CVD), letter TPO Market Profile, and Bar Stats directly on the candle pane.",
   },
   {
     icon: PenTool,
-    titleAr: "38+ أداة رسم في فئات + قوالب والمفضلة",
-    titleEn: "Categorized Drawing Tools & Favorites",
+    titleAr: "50 أداة رسم احترافية + Auto-Draw",
+    titleEn: "50 Pro Drawing Tools & Auto-Draw",
     descAr:
-      "قوائم منبثقة للقنوات والهارمونيك وفيبوناتشي وجان وموجات إليوت بـ 15 درجة، مع شريط المفضلة العائم وقفل الكل وقوالب الرسم.",
+      "قوائم مصنّفة للخطوط والقنوات وفيبوناتشي وجان وموجات إليوت والهارمونيك، مع شريط مفضلة عائم وقفل الكل وقوالب، ورسم تلقائي بضغطة واحدة من تحليل AI.",
     descEn:
-      "Flyout groups for Channels, Fib/Gann, 15-degree Elliott waves, Harmonics, Shapes, Bars Pattern, draggable Star Favorites bar, Lock All, and Named Templates.",
+      "Categorized flyouts for Channels, Fib/Gann, Elliott waves, Harmonics, Shapes & Brush, plus a draggable Favorites bar, Lock All, Templates, and 1-click AI Auto-Draw.",
   },
   {
     icon: Code2,
-    titleAr: "66 مؤشراً فنياً ولغة MersadScript",
-    titleEn: "66 Indicators & Bilingual Scripting",
+    titleAr: "63 مؤشراً، MersadScript وPro JS WASM",
+    titleEn: "63 Indicators & Dual Script Engine",
     descAr:
-      "66 مؤشراً مدمجاً (ALMA، VWMA، VRP Volume Profile، Vortex، Fisher، ZigZag، Auto Fib) مع قوالب المؤشرات، دوال fn، قراءة other()، واستراتيجيات الاختبار الخلفي.",
+      "63 مؤشراً مدمجاً (تشمل VRP، Vortex، Fisher، ZigZag، أنماط الشموع والبيفوت) مع محرك MersadScript ثنائي اللغة بإصلاح تلقائي بضغطة ومستورد Pine v5/v6 ومحرك Pro JS (QuickJS-WASM).",
     descEn:
-      "66 built-in technical studies (including VRP binned histogram, ZigZag, STC, Elder Ray) with Indicator Templates plus bilingual Arabic/English MersadScript supporting multi-line fn, other(), moon_phase(), and Strategy Backtesting.",
+      "63 built-in technical studies paired with bilingual MersadScript (deterministic 1-click Auto-Repair + Pine v5/v6 importer) and sandboxed Pro JS (QuickJS-WASM) with 20k deep backtesting.",
+  },
+  {
+    icon: Sparkles,
+    titleAr: "15 مدرسة AI محلية + مراجعة A–F",
+    titleEn: "15 Local AI Schools & A–F Review",
+    descAr:
+      "محرك إجماع من 15 مدرسة تحليلية (هارمونيك، إليوت، وايكوف، SMC/ICT، سيولة، دايفرجنس، بروفايل الحجم، MTF)، رسم تلقائي على الشارت، ومراجعة الصفقات المرسومة A–F.",
+    descEn:
+      "15-school consensus engine (Harmonics, Elliott, Wyckoff, SMC/ICT, Liquidity, Divergence, Volume Profile, MTF), 1-click Auto-Draw, A–F Setup Review, and outcome tracking.",
+  },
+  {
+    icon: Webhook,
+    titleAr: "تنبيهات 24/7 وترحيل Trade Relay",
+    titleEn: "24/7 Cloud Alerts & Trade Relay",
+    descAr:
+      "عامل خادمي 24/7 لتنبيهات السعر والمؤشرات والسكربتات عبر تيليجرام وWeb Push، مع ترحيل تلقائي لأوامر التداول التجريبي وقوالب ويب هوك JSON محمية ضد SSRF.",
+    descEn:
+      "Always-on server worker for price, indicator, and script alerts over Telegram & Web Push — plus Alert Trade Relay for automated Paper Orders and SSRF-safe JSON Webhooks.",
+  },
+  {
+    icon: Calculator,
+    titleAr: "حزمة 10/10 أدوات + Edge Stats وWhat-If",
+    titleEn: "10/10 Tools Hub, Edge Stats & What-If",
+    descAr:
+      "9 حاسبات احترافية (حجم المركز، R:R، بيفوت، نمو مركب، نقطة، تعويض التراجع، خطر الإفلاس، هامش، ربح/خسارة) وساعة جلسات العالم، مع إحصائيات /journal ومحاكاة What-If.",
+    descEn:
+      "9 precision calculators plus the Global Sessions Clock in /tools, paired with /journal Edge Stats, What-If scenario grid, and TradingView .txt watchlist importing.",
+  },
+  {
+    icon: Briefcase,
+    titleAr: "تداول تجريبي ومونت كارلو وتحديات",
+    titleEn: "Paper Trading, Monte Carlo & Challenges",
+    descAr:
+      "أوامر سوق ومحددة وإيقاف، سحب الوقف والهدف على الشارت، محاكاة مونت كارلو للتمويل Prop Firm، إعادة تشغيل 100x، ومبارزات 1v1.",
+    descEn:
+      "Market/Limit/Stop tickets with draggable SL/TP brackets, 100x Replay, Prop Firm Monte Carlo equity simulation, Blind Candle ELO puzzles, and 1v1 Duels.",
+  },
+  {
+    icon: Newspaper,
+    titleAr: "أخبار متعددة المصادر وشعارات موحدة",
+    titleEn: "Multi-Source News & Universal Logos",
+    descAr:
+      "تجميع أخبار حسب فئة الأصل مع مصادر عربية أصلية وترجمة مالية بقاموس متخصص، ومصفوفة شعارات أصلية موحدة للعملات والأسهم والفوركس والسلع.",
+    descEn:
+      "Asset-class-filtered news aggregating crypto, FX, macro & equity feeds with native Arabic sources and financial glossary translation, plus daily-cached universal coin/asset logos.",
   },
   {
     icon: Radar,
-    titleAr: "اللحظات المشابهة، البث المباشر والشريط الجانبي",
-    titleEn: "Similar Moments, Live Broadcast & Screener",
+    titleAr: "البحث، الفرز، الخريطة الحرارية والبث",
+    titleEn: "Screener, Heatmap & Live Broadcast",
     descAr:
-      "اكتشف التطابقات التاريخية المشابهة لحركة السعر الحالية، شارك بثاً حياً للشارت، واستخدم فرز السوق المباشر واسأل الشارت من الشريط الجانبي.",
+      "موجز أسعار مجاني متعدد المنصات (Binance، MEXC، Bybit، OKX، Gate.io، CoinGecko، GeckoTerminal) مع تداول (.SR) ومصر (.CA)، خريطة حرارية، فرز مباشر، وغرف صوتية WebRTC.",
     descEn:
-      "Historical fractal pattern matcher, Go-Live room sharing, 10-icon Right Rail with In-Chart Screener & Ask-Chart Q&A, plus interactive Chart AI Inspector.",
+      "Keyless multi-exchange waterfall (Binance, MEXC, Bybit, OKX, Gate.io, CoinGecko, GeckoTerminal) plus Tadawul (.SR) & EGX (.CA), squarified heatmap, screener & WebRTC voice rooms.",
   },
   {
     icon: Trophy,
-    titleAr: "المتجر، التحديات والمبارزات، والمكتبة",
-    titleEn: "Store, Funded Challenges & Library",
-    descAr: "متجر مؤشرات المجتمع وملفات المطورين، تصويت Crowd Trade وتحديات التمويل ومبارزات 1v1، المكتبة المفتوحة، بيانات الأسهم الأمريكية، الخريطة الحرارية، وتنبيهات Webhook.",
-    descEn: "Community Script Store & Developer Profiles, Crowd Trade, Funded Challenge & 1v1 Duels, Open Library, DXY & US Equity Fundamentals, Squarified Heatmap, and HTTPS Alert Webhooks.",
+    titleAr: "المتجر، الأفكار، المكتبة والمطورون",
+    titleEn: "Store, Ideas, Library & Developers",
+    descAr:
+      "سوق مؤشرات واستراتيجيات المجتمع، صفحات الأفكار والرموز /symbols، المكتبة المفتوحة بنقرة تشغيل على الشارت، وملفات المطورين العامة.",
+    descEn:
+      "Community Script Store & Developer Profiles, Trading Ideas feed, /symbols overview pages, Open Script Library with 1-click chart launch, and full Arabic/English RTL parity.",
   },
 ];
 

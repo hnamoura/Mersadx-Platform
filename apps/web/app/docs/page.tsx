@@ -6,7 +6,7 @@ import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
-import { Download, Terminal, Search, BookOpen, Languages, Cpu } from "lucide-react";
+import { Download, Terminal, Search, BookOpen, Languages, Cpu, Wrench } from "lucide-react";
 
 type DocFunction = {
   signature: string;
@@ -52,7 +52,7 @@ const KEYWORDS_TABLE = [
 
 export default function DocsPage() {
   const { tx } = useLocale();
-  const [activeTab, setActiveTab] = React.useState<"functions" | "series" | "aliases">("functions");
+  const [activeTab, setActiveTab] = React.useState<"functions" | "series" | "aliases" | "platform">("functions");
   const [fnCat, setFnCat] = React.useState("all");
   const [query, setQuery] = React.useState("");
 
@@ -249,6 +249,18 @@ export default function DocsPage() {
                   {tx("القاموس العربي", "Arabic Aliases")} ({catalog.arabicAliases.length})
                 </span>
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("platform")}
+                className={`px-3.5 py-2 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                  activeTab === "platform"
+                    ? "bg-accent text-white border-accent"
+                    : "bg-surface-2 text-muted border-border hover:text-text"
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>{tx("مرجع المنصة والأدوات", "Platform & Tools Guide")}</span>
+              </button>
             </div>
 
             {activeTab === "functions" && (
@@ -386,8 +398,97 @@ export default function DocsPage() {
                 </table>
               </div>
             )}
+            {activeTab === "platform" && (
+              <div className="grid md:grid-cols-2 gap-4">
+                {[
+                  {
+                    titleAr: "إصلاح السكربت التلقائي بضغطة (Auto-Repair)",
+                    titleEn: "1-Click Deterministic Script Auto-Repair",
+                    descAr:
+                      "يعالج أخطاء الصياغة الشائعة في MersadScript تلقائياً دون استهلاك مفاتيح API (موازنة الأقواس/end، أسماء الدوال القديمة، المعاملات المفقودة، وتوافق الإخراج) مباشرة داخل محرر الشارت و/chart/script.",
+                    descEn:
+                      "Deterministically repairs common MersadScript syntax issues locally at zero API cost (unclosed blocks/parens, legacy aliases, missing defaults, output formatting) inside the Script Editor and /chart/script.",
+                  },
+                  {
+                    titleAr: "مستوردات Pine v5/v6 وقوائم TradingView (.txt)",
+                    titleEn: "Pine v5/v6 & TradingView .txt Watchlist Importers",
+                    descAr:
+                      "استورد مؤشرات Pine v5/v6 وحوّلها إلى مسودة MersadScript قابلة للتعديل، أو ارفع ملف قوائم مراقبة TradingView بصيغة .txt لتطبيع الرموز وإضافتها مباشرة إلى قوائمك مع الحفاظ على التصنيفات.",
+                    descEn:
+                      "Convert Pine Script v5/v6 snippets into editable MersadScript drafts, or import TradingView .txt watchlists with automatic symbol normalization and section preservation.",
+                  },
+                  {
+                    titleAr: "البحث التاريخي في تدفق الأوامر (Orderflow Lookback)",
+                    titleEn: "Historical Crypto Orderflow Lookback",
+                    descAr:
+                      "يجلب صفقات aggTrades المجانية تدريجياً مع تخزين مؤقت لبناء بصمة Footprint (بوضع Avg Size) وفقاعات الحجم ودلتا CVD وإحصائيات الشموع Bar Stats حتى للفترات التاريخية على أزواج الكريبتو.",
+                    descEn:
+                      "Paginates $0 aggTrades history with local caching to power Footprint (including Avg Size mode), Volume Bubbles, CVD, and Bar Stats across historical crypto candles.",
+                  },
+                  {
+                    titleAr: "إحصائيات Edge Stats ومحاكاة What-If",
+                    titleEn: "Edge Stats & What-If Simulator",
+                    descAr:
+                      "في /journal حلّل نسبة الفوز، متوسط R:R، أقصى تراجع، وأفضل الجلسات والأزواج، وجرّب محاكاة What-If (تعديل الوقف/الهدف أو حذف أسوأ الصفقات) إلى جانب 9 حاسبات + ساعة الجلسات في /tools.",
+                    descEn:
+                      "Inside /journal, break down win rate, R:R expectancy, max drawdown, and session/pair edge — then test What-If adjustments alongside the 9 calculators + Global Sessions Clock in /tools.",
+                  },
+                  {
+                    titleAr: "الرسم التلقائي بضغطة واحدة (1-Click AI Auto-Draw)",
+                    titleEn: "1-Click AI Auto-Draw",
+                    descAr:
+                      "بعد تحليل الشارت عبر إجماع 15 مدرسة AI محلية، انقر زر الرسم التلقائي لإسقاط مناطق الدعم/المقاومة، FVG/OB، الموجات والنماذج مباشرة كرسومات قابلة للتعديل والقفل على الشارت.",
+                    descEn:
+                      "After running the 15-school AI consensus analyzer, click Auto-Draw to materialize detected S/R levels, OB/FVG zones, wave counts, and pattern pivots directly as editable chart drawings.",
+                  },
+                  {
+                    titleAr: "ترحيل التنبيهات Trade Relay وقوالب Webhook JSON",
+                    titleEn: "Alert Trade Relay & Webhook JSON Templates",
+                    descAr:
+                      "اربط أي تنبيه بتنفيذ أمر Paper Trading تلقائي أو إرسال JSON Webhook محمي ضد SSRF. المتغيرات المدعومة: {{ticker}}, {{symbol}}, {{close}}, {{open}}, {{high}}, {{low}}, {{volume}}, {{price}}, {{target}}, {{side}}, {{action}}, {{interval}}, {{timeframe}}, {{condition}}, {{alert_name}}, {{change_pct}}, {{time}}.",
+                    descEn:
+                      "Attach any alert to auto-trigger a Paper Trading order or dispatch an SSRF-safe JSON Webhook. Supported placeholders: {{ticker}}, {{symbol}}, {{close}}, {{open}}, {{high}}, {{low}}, {{volume}}, {{price}}, {{target}}, {{side}}, {{action}}, {{interval}}, {{timeframe}}, {{condition}}, {{alert_name}}, {{change_pct}}, {{time}}.",
+                  },
+                ].map((item) => (
+                  <div key={item.titleEn} className="rounded-2xl glass-panel p-5 space-y-2">
+                    <h3 className="font-bold text-sm text-text">{tx(item.titleAr, item.titleEn)}</h3>
+                    <p className="text-xs text-muted leading-relaxed">{tx(item.descAr, item.descEn)}</p>
+                  </div>
+                ))}
+              </div>
+            )}
           </section>
         )}
+
+        {/* Standalone Platform & Tools Quick Reference (always accessible even without catalog load) */}
+        <section className="space-y-3">
+          <h2 className="text-lg font-bold text-text flex items-center gap-2">
+            <Wrench className="w-4 h-4 text-accent" />
+            <span>{tx("قالب Webhook JSON جاهز لـ Trade Relay", "Trade Relay Webhook JSON Template")}</span>
+          </h2>
+          <pre
+            dir="ltr"
+            className="rounded-2xl glass-panel p-4 font-mono text-xs text-sky-700 dark:text-sky-300 overflow-x-auto leading-relaxed"
+          >{`{
+  "ticker": "{{ticker}}",
+  "symbol": "{{symbol}}",
+  "side": "{{side}}",
+  "action": "{{action}}",
+  "price": "{{close}}",
+  "target": "{{target}}",
+  "timeframe": "{{timeframe}}",
+  "alert": "{{alert_name}}",
+  "condition": "{{condition}}",
+  "change_pct": "{{change_pct}}",
+  "time": "{{time}}"
+}`}</pre>
+          <p className="text-xs text-muted">
+            {tx(
+              "متغيرات إضافية مدعومة في المحرك الخادمي: {{open}}, {{high}}, {{low}}, {{volume}}, {{interval}}, {{price}}. جميع طلبات الويب هوك تُنفّذ عبر اتصال محمي ضد SSRF.",
+              "Additional server-side placeholders: {{open}}, {{high}}, {{low}}, {{volume}}, {{interval}}, {{price}}. Outbound webhooks execute through SSRF-hardened IP pinning."
+            )}
+          </p>
+        </section>
 
         <section className="space-y-3">
           <h2 className="text-lg font-bold text-text">

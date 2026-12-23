@@ -65,6 +65,7 @@ import { LocaleProvider } from "@/lib/locale";
 import { ToastProvider } from "@/lib/toast";
 import { AlertsChecker } from "@/components/chart/AlertsChecker";
 import { IntroShowcase } from "@/components/intro/IntroShowcase";
+import { MarketingFooter } from "@/components/layout/MarketingFooter";
 import { isPublicRoute, isAdminRoute } from "@/components/auth/AuthGate";
 
 describe("Phase 3.9–6 Hardening, Spec & /intro Showcase", () => {
@@ -285,10 +286,63 @@ describe("Phase 3.9–6 Hardening, Spec & /intro Showcase", () => {
     fireEvent.click(screen.getByRole("button", { name: "EMA 9/21" }));
     fireEvent.click(screen.getByRole("button", { name: /AI Zones/i }));
 
+    // Verify updated repo-truth metrics and absence of stale counts
+    expect(container.textContent).toContain("63");
+    expect(container.textContent).toContain("22");
+    expect(container.textContent).toContain("50");
+    expect(container.textContent).toContain("15");
+    expect(container.textContent).not.toContain("66+");
+    expect(container.textContent).not.toContain("38+");
+
+    // Card 6 ("Alerts, Trade Relay & TOTP 2FA") links to /features, not /store
+    const alertsCardLink = screen.getByRole("link", { name: /Trade Relay/i });
+    expect(alertsCardLink.getAttribute("href")).toBe("/features");
+
     // Ensure rendered showcase contains zero forbidden words
     const forbiddenEn = String.fromCharCode(118, 105, 97);
     const forbiddenAr = String.fromCodePoint(0x0641, 0x064a, 0x0627);
     expect(new RegExp(`(\\b${forbiddenEn}\\b|${forbiddenAr})`, "i").test(container.textContent ?? "")).toBe(false);
+  });
+
+  it("maintains AR/EN parity in IntroShowcase and exposes /tools & /journal in MarketingFooter", () => {
+    const { container } = render(
+      <LocaleProvider defaultLocale="ar">
+        <ToastProvider>
+          <ChartProvider>
+            <IntroShowcase activePath="/intro" />
+          </ChartProvider>
+        </ToastProvider>
+      </LocaleProvider>
+    );
+
+    // Localized Elliott rule chips in Arabic mode
+    expect(container.textContent).toContain("م2 < 100% م1");
+    expect(container.textContent).toContain("م3 ≠ الأقصر");
+    expect(container.textContent).toContain("لا تداخل م4/م1");
+    expect(container.textContent).not.toContain("No W4/W1 Overlap");
+
+    // Switch to harmonic wave mode and check localized PRZ chip
+    fireEvent.click(screen.getByRole("button", { name: /هارمونيك 92%/ }));
+    expect(container.textContent).toContain("جارتلي PRZ");
+
+    // Localized Card 5 & Card 6 chips in Arabic mode
+    expect(container.textContent).toContain("ذهب");
+    expect(container.textContent).toContain("2FA · صوت مباشر");
+    expect(container.textContent).toContain("عامل 24/7 · ترحيل");
+    expect(container.textContent).not.toContain("24/7 WORKER");
+
+    // MarketingFooter includes direct /tools and /journal links
+    const { container: footerContainer } = render(
+      <LocaleProvider defaultLocale="en">
+        <MarketingFooter />
+      </LocaleProvider>
+    );
+    const hrefs = Array.from(footerContainer.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs).toContain("/tools");
+    expect(hrefs).toContain("/journal");
+    expect(hrefs).toContain("/features");
+    expect(hrefs).toContain("/docs");
+    expect(hrefs).toContain("/changelog");
   });
 
   it("enforces AuthGate route access rules and clears account-scoped state cleanly on signOut", async () => {

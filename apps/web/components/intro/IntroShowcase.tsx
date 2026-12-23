@@ -381,8 +381,8 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
 
               <p className="text-sm sm:text-base text-muted leading-relaxed">
                 {tx(
-                  "منصة تحليل مالي عربية-إنجليزية فائقة السرعة بواجهة Liquid Glass / OLED متكيّفة، تجمع الكريبتو متعدد المنصات، مؤشرات الهيمنة BTC.D وTOTAL، السوق السعودي تداول (.SR)، المصري، الأسهم الأمريكية، الفوركس والذهب — مع 15 مدرسة تحليل AI محلية (هارمونيك، إليوت، وايكوف، SMC، سيولة، دايفرجنس)، مراجعة الصفقات A–F، لغة MersadScript وتنبيهات خادم 24/7.",
-                  "Fast bilingual RTL/LTR terminal with adaptive Liquid Glass / OLED UI uniting multi-exchange crypto, BTC.D & TOTAL, Tadawul (.SR), EGX, US stocks, FX & metals — powered by 15 local AI analysis schools (Harmonics, Elliott, Wyckoff, SMC, Liquidity, Divergence), A–F Setup Review, MersadScript, and 24/7 cloud alerts."
+                  "منصة تحليل مالي عربية-إنجليزية فائقة السرعة بواجهة Liquid Glass / OLED متكيّفة، تجمع الكريبتو متعدد المنصات، مؤشرات الهيمنة BTC.D وTOTAL، السوق السعودي (.SR)، المصري (.CA)، الأسهم الأمريكية، الفوركس والذهب — مع تدفق الأوامر الفوري والتاريخي، 15 مدرسة AI محلية مع رسم تلقائي بضغطة واحدة، لغة MersadScript بإصلاح تلقائي وPro JS (WASM)، ترحيل تنبيهات Trade Relay، حزمة 10 أدوات احترافية، أخبار عربية أصلية، وشعارات أصول موحدة.",
+                  "Fast bilingual RTL/LTR terminal with adaptive Liquid Glass / OLED UI uniting multi-exchange crypto, BTC.D & TOTAL, Tadawul (.SR), EGX (.CA), US stocks, FX & metals — powered by live & historical Orderflow, 15 local AI schools with 1-click Auto-Draw, MersadScript with Auto-Repair & Pine importer plus Pro JS (WASM), Alert Trade Relay, 10/10 Tools Hub, native Arabic news, and universal asset logos."
                 )}
               </p>
 
@@ -528,14 +528,15 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
 
           {/* Institutional Metrics Strip */}
           <div className="border-t border-border/60 glass-surface">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 grid grid-cols-2 sm:grid-cols-5 gap-4 text-center">
               {[
-                { val: "66+", labelAr: "مؤشر ودراسة فنية", labelEn: "Built-in Studies" },
+                { val: "63", labelAr: "مؤشر ودراسة فنية", labelEn: "Built-in Indicators" },
+                { val: "22", labelAr: "نوع رسم بياني", labelEn: "Chart Types" },
                 { val: "50", labelAr: "أداة رسم وهارمونيك", labelEn: "Pro Drawing Tools" },
-                { val: "15", labelAr: "مدرسة تحليل AI محلية", labelEn: "Local AI Analysis Schools" },
+                { val: "15", labelAr: "مدرسة AI + رسم تلقائي", labelEn: "AI Schools + Auto-Draw" },
                 { val: "$0", labelAr: "تكلفة شهرية بلا مفاتيح", labelEn: "Monthly Core Cost" },
               ].map((stat) => (
-                <div key={stat.val} className="space-y-0.5">
+                <div key={stat.val + stat.labelEn} className="space-y-0.5 last:col-span-2 sm:last:col-span-1">
                   <div className="font-mono text-xl sm:text-2xl font-extrabold text-text">{stat.val}</div>
                   <div className="text-xs text-muted">{tx(stat.labelAr, stat.labelEn)}</div>
                 </div>
@@ -614,12 +615,12 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
 
                 <div className="space-y-1">
                   <h3 className="font-bold text-lg text-text">
-                    {tx("15 مدرسة تحليل AI محلية، إجماع ومراجعة A–F", "15 Local AI Analysis Schools & A–F Setup Review")}
+                    {tx("15 مدرسة AI محلية + رسم تلقائي بضغطة", "15 Local AI Schools & 1-Click Auto-Draw")}
                   </h3>
                   <p className="text-xs text-muted leading-relaxed">
                     {tx(
-                      "كشف تلقائي لـ 10 نماذج هارمونيك + 3-Drives، موجات إليوت، وايكوف، SMC/ICT، سيولة، دايفرجنس، بروفايل الحجم، مصفوفة MTF ومراجعة صفقاتك المرسومة بتقييم A–F وتتبع دقة التحليلات.",
-                      "Instant local detection for 10 Harmonics + 3-Drives, Elliott, Wyckoff, SMC/ICT, Liquidity, Divergence, Volume Profile & MTF — plus A–F Setup Review and outcome accuracy tracking."
+                      "إجماع 15 مدرسة تحليلية (هارمونيك، إليوت، وايكوف، SMC/ICT، سيولة، دايفرجنس، بروفايل الحجم، MTF) مع رسم تلقائي للنماذج على الشارت بضغطة واحدة ومراجعة الصفقات A–F.",
+                      "15-school AI consensus (Harmonics, Elliott, Wyckoff, SMC/ICT, Liquidity, Divergence, Volume Profile, MTF) with 1-click Auto-Draw onto the chart, A–F Setup Review & outcome tracking."
                     )}
                   </p>
                 </div>
@@ -711,25 +712,25 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                     {waveMode === "harmonic" ? (
                       <>
                         <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> AB/XA 0.618
+                          <CheckCircle2 className="w-3 h-3" /> <span dir="ltr">AB/XA 0.618</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> BC/AB 0.786
+                          <CheckCircle2 className="w-3 h-3" /> <span dir="ltr">BC/AB 0.786</span>
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> Gartley PRZ
+                          <CheckCircle2 className="w-3 h-3" /> {tx("جارتلي PRZ", "Gartley PRZ")}
                         </span>
                       </>
                     ) : (
                       <>
                         <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> W2 &lt; 100% W1
+                          <CheckCircle2 className="w-3 h-3" /> {tx("م2 < 100% م1", "W2 < 100% W1")}
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> W3 ≠ Shortest
+                          <CheckCircle2 className="w-3 h-3" /> {tx("م3 ≠ الأقصر", "W3 ≠ Shortest")}
                         </span>
                         <span className="inline-flex items-center gap-1">
-                          <CheckCircle2 className="w-3 h-3" /> No W4/W1 Overlap
+                          <CheckCircle2 className="w-3 h-3" /> {tx("لا تداخل م4/م1", "No W4/W1 Overlap")}
                         </span>
                       </>
                     )}
@@ -755,7 +756,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-400 flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-600 dark:text-sky-400 flex items-center justify-center">
                     <Code2 className="w-5 h-5" />
                   </div>
                   <div className="flex items-center rounded-lg border border-border/70 bg-bg/60 p-0.5 text-xs font-mono">
@@ -782,12 +783,12 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
 
                 <div className="space-y-1">
                   <h3 className="font-bold text-lg text-text">
-                    {tx("لغة MersadScript ثنائية اللغة", "Bilingual Scripting + Verified AI")}
+                    {tx("محركا سكربت مزدوجان + استيراد Pine", "Dual Script Engine & Pine Importer")}
                   </h3>
                   <p className="text-xs text-muted leading-relaxed">
                     {tx(
-                      "اكتب المؤشرات بالعربية أو الإنجليزية أو QuickJS-WASM مع إصلاح تلقائي من AI واختبار تاريخي.",
-                      "Author studies in Arabic, English, or QuickJS-WASM with AI verification and Bar Magnifier testing."
+                      "اكتب المؤشرات بلغة MersadScript (عربي/إنجليزي) مع إصلاح تلقائي بضغطة واحدة ومستورد Pine v5/v6 أو محرك Pro JS (QuickJS-WASM) مع مكبر الشموع واختبار 20 ألف شمعة.",
+                      "Author studies in bilingual MersadScript with deterministic 1-click Auto-Repair & Pine v5/v6 importer, or Pro JS (QuickJS-WASM) with Bar Magnifier & 20k deep backtesting."
                     )}
                   </p>
                 </div>
@@ -829,17 +830,17 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
             >
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center">
+                  <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 flex items-center justify-center">
                     <Globe2 className="w-5 h-5" />
                   </div>
                   <span className="font-mono text-xs text-up font-semibold">{tx("بث مباشر", "Live Feed")}</span>
                 </div>
                 <div className="space-y-1">
                   <h3 className="font-bold text-lg text-text">
-                    {tx("أسواق العالم المباشرة", "Global Markets Live")}
+                    {tx("أسواق العالم، أخبار عربية وشعارات موحدة", "Global Markets, News & Coin Logos")}
                   </h3>
                   <p className="text-xs text-muted">
-                    {tx("اضغط لأي أصل لعرضه بالشارت أعلى الصفحة.", "Click any ticker to preview live above.")}
+                    {tx("اضغط على أي أصل لمعاينته أعلى الصفحة — مع أخبار متعددة المصادر وشعارات أصلية.", "Click any ticker to preview above — backed by multi-source news & universal asset logos.")}
                   </p>
                 </div>
 
@@ -879,7 +880,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
               <div className="flex items-center justify-end">
                 <Link
                   href="/markets"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-amber-400 hover:underline"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-amber-600 dark:text-amber-400 hover:underline"
                 >
                   <span>{tx("تصفح كل الأسواق", "Explore All Markets")}</span>
                   <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
@@ -923,12 +924,12 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                   </div>
                 </div>
                 <h3 className="font-bold text-base text-text">
-                  {tx("إعادة التشغيل 100x واختبار المؤشرات والتداول الخادمي", "100x Replay, Indicator Tester & Paper Pro")}
+                  {tx("إحصائيات الأداء، What-If وتحدي مونت كارلو", "Edge Stats, What-If & Prop Monte Carlo")}
                 </h3>
                 <p className="text-xs text-muted leading-relaxed">
                   {tx(
-                    "اختبر مؤشرك أو استراتيجيتك على الشموع المغلقة حتى سرعة 100x مع منحنى رأس المال، وتنفيذ SL/TP خادمي مع انزلاق وهامش.",
-                    "Step closed bars up to 100x with a live Replay Indicator Tester equity curve, server-side SL/TP fills, margin & risk sizing."
+                    "تحليل الأداء Edge Stats ومحاكاة What-If وإعادة تشغيل 100x، مع تقييم Prop Firm مونت كارلو وسجل صفقات /journal مرتبط بـ 10 أدوات حساب في /tools.",
+                    "Edge Stats & What-If simulator paired with 100x Replay, Prop Firm Monte Carlo, /journal trade ledger, and the 10/10 /tools calculator & sessions hub."
                   )}
                 </p>
                 <div dir="ltr" className="rounded-xl border border-border/60 bg-bg/70 px-3 py-2 flex items-center justify-between text-xs font-mono">
@@ -937,13 +938,18 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                   <span className="text-up font-bold">TP +${rewardUsd}</span>
                 </div>
               </div>
-              <Link href="/challenges" className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline self-end">
-                <span>{tx("التحديات والتمويل", "Challenges")}</span>
-                <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
-              </Link>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <Link href="/tools" className="inline-flex items-center gap-1 text-xs font-semibold text-muted hover:text-text">
+                  <span>{tx("الأدوات 10/10", "10/10 Tools")}</span>
+                </Link>
+                <Link href="/challenges" className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline">
+                  <span>{tx("التحديات والتمويل", "Challenges")}</span>
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                </Link>
+              </div>
             </div>
 
-            {/* Card 5: Multi-Pane Split Workspace */}
+            {/* Card 5: Multi-Pane Split Workspace & Orderflow */}
             <Link
               href="/chart"
               onMouseMove={handleCardMouseMove}
@@ -953,26 +959,31 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                 <Layers className="w-5 h-5" />
               </div>
               <h3 className="font-bold text-base text-text">
-                {tx("50 أداة رسم، 8 شاشات وواجهة Liquid Glass / OLED", "50 Pro Drawings, 8 Panes & Glass / OLED UI")}
+                {tx("تدفق الأوامر Orderflow، 50 أداة ونافذة PiP", "Real-Time Orderflow, 50 Drawings & PiP")}
               </h3>
               <p className="text-xs text-muted leading-relaxed">
                 {tx(
-                  "شارات أسعار دائمة على المحور Y/X، مغناطيس OHLC، هارمونيك وإليوت، بروفايل الحجم، فحص جوال بالعدسة المكبّرة، وتبديل فوري بين Glass وSolid وOLED.",
-                  "Persistent Y/X axis tags, OHLC Magnet, Harmonics & Elliott, Volume Profile, mobile touch loupe, and instant Liquid Glass / Solid / OLED modes."
+                  "بصمة Footprint بوضع Avg Size وبحث تاريخي مجاني aggTrades، فقاعات الحجم، CVD، TPO، إحصائيات الشموع، استعادة فورية بلا فجوات، ونافذة عائمة Document PiP.",
+                  "Footprint with Avg Size & $0 historical aggTrades lookback, Volume Bubbles, CVD, TPO, Bar Stats, gapless wake-up recovery, and floating Document PiP."
                 )}
               </p>
               <div className="grid grid-cols-4 gap-1 pt-1" dir="ltr">
-                {["BTC", "ETH", "BTC.D", "GOLD"].map((lbl) => (
-                  <div key={lbl} className="rounded border border-border/60 bg-bg/60 py-1.5 text-center font-mono text-xs text-muted">
-                    {lbl}
+                {[
+                  { ar: "BTC", en: "BTC" },
+                  { ar: "ETH", en: "ETH" },
+                  { ar: "BTC.D", en: "BTC.D" },
+                  { ar: "ذهب", en: "GOLD" },
+                ].map((chip) => (
+                  <div key={chip.en} className="rounded border border-border/60 bg-bg/60 py-1.5 text-center font-mono text-xs text-muted">
+                    {tx(chip.ar, chip.en)}
                   </div>
                 ))}
               </div>
             </Link>
 
-            {/* Card 6: 24/7 Cloud Alerts */}
+            {/* Card 6: 24/7 Cloud Alerts & Trade Relay */}
             <Link
-              href="/store"
+              href="/features"
               onMouseMove={handleCardMouseMove}
               className="group rounded-2xl liquid-card p-5 space-y-3"
             >
@@ -980,17 +991,17 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                 <Bell className="w-5 h-5" />
               </div>
               <h3 className="font-bold text-base text-text">
-                {tx("تنبيهات 24/7، غرف صوتية مباشرة وأمان 2FA", "24/7 Alerts, Voice Rooms & TOTP 2FA")}
+                {tx("تنبيهات 24/7، ترحيل Trade Relay وأمان 2FA", "24/7 Alerts, Trade Relay & TOTP 2FA")}
               </h3>
               <p className="text-xs text-muted leading-relaxed">
                 {tx(
-                  "تنبيهات خادم عبر تيليجرام وWeb Push والويب هوك، غرف بث صوتية WebRTC مجانية، وحماية الحساب بتحقق TOTP بخطوتين وإدارة الجلسات.",
-                  "Server-side Telegram/Push/Webhook alerts, peer-to-peer WebRTC voice rooms, free TOTP 2FA, and active-device sign-out."
+                  "ترحيل تلقائي لأوامر التداول التجريبي وويب هوك JSON محمي ضد SSRF، تنبيهات تيليجرام وWeb Push، غرف صوتية WebRTC مجانية، وحماية TOTP بخطوتين.",
+                  "Alert Trade Relay for automated Paper Orders and SSRF-safe JSON Webhooks, Telegram/Web Push delivery, peer-to-peer WebRTC voice rooms, and free TOTP 2FA."
                 )}
               </p>
-              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 font-mono text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between">
-                <span>2FA · WEBRTC</span>
-                <span>24/7 WORKER</span>
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1.5 font-mono text-xs text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2">
+                <span>{tx("2FA · صوت مباشر", "2FA · WEBRTC")}</span>
+                <span>{tx("عامل 24/7 · ترحيل", "24/7 · RELAY")}</span>
               </div>
             </Link>
           </div>
@@ -1000,12 +1011,12 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
               {tx("أحدث الإضافات:", "What's New:")}
             </span>
             {[
-              { href: "/markets", ar: "السوق السعودي تداول (.SR)", en: "Tadawul (.SR)" },
-              { href: "/ai", ar: "10 نماذج هارمونيك + مراجعة A–F", en: "10 Harmonics + A–F Review" },
-              { href: "/chart", ar: "50 أداة رسم ثابتة ومزامنة", en: "50 Synced Pro Drawings" },
-              { href: "/screener", ar: "فرز MersadScript", en: "MersadScript Screener" },
-              { href: "/live", ar: "بث صوتي WebRTC مجاني", en: "Free WebRTC Voice" },
-              { href: "/changelog", ar: "كل التحديثات →", en: "Full Changelog →" },
+              { href: "/chart", ar: "Orderflow + تاريخ aggTrades مجاني", en: "Orderflow + $0 aggTrades History" },
+              { href: "/ai", ar: "15 مدرسة AI + رسم تلقائي بضغطة", en: "15 AI Schools + 1-Click Auto-Draw" },
+              { href: "/tools", ar: "حزمة 10/10 أدوات وساعات الجلسات", en: "10/10 Tools Hub & Sessions" },
+              { href: "/journal", ar: "دفتر الصفقات وEdge Stats وWhat-If", en: "Journal, Edge Stats & What-If" },
+              { href: "/markets", ar: "أخبار عربية أصلية + شعارات موحدة", en: "Native AR News + Universal Logos" },
+              { href: "/changelog", ar: "سجل v2.6 الكامل →", en: "Full v2.6 Changelog →" },
             ].map((pill) => (
               <Link
                 key={pill.href + pill.en}
@@ -1048,7 +1059,7 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
                 href="/plans"
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-border bg-surface text-xs font-semibold hover:border-accent/50"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
+                <ShieldCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                 <span>{tx("الباقات", "Plans")}</span>
               </Link>
               {profile || siteConfig.allow_guest_demo ? (

@@ -16,6 +16,12 @@ export function MarketingFooter() {
           <Link href="/features" className="hover:text-text transition-colors">
             {tx("الميزات", "Features")}
           </Link>
+          <Link href="/tools" className="hover:text-text transition-colors">
+            {tx("الأدوات", "Tools")}
+          </Link>
+          <Link href="/journal" className="hover:text-text transition-colors">
+            {tx("دفتر الصفقات", "Journal")}
+          </Link>
           <Link href="/docs" className="hover:text-text transition-colors">
             {tx("التوثيق", "Docs")}
           </Link>
