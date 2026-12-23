@@ -16,6 +16,7 @@ import {
   formatCompactNotionalUsd,
 } from "@/lib/dom-analytics";
 import { DomHeatmapCanvas } from "@/components/chart/DomHeatmapCanvas";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import {
   CRYPTO_ONLY_BADGE_AR,
   CRYPTO_ONLY_BADGE_EN,
@@ -327,6 +328,7 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
               status === "live" ? "bg-up animate-pulse" : status === "error" ? "bg-down" : "bg-amber-400"
             }`}
           />
+          <AssetIcon symbol={symbol} size={16} />
           <span className="font-semibold text-text font-mono whitespace-nowrap shrink-0">{spotPair}</span>
           <span className="text-muted text-[11px] whitespace-nowrap shrink-0">{status === "live" ? tx("مباشر", "Live") : tx("جاري الاتصال", "Connecting")}</span>
         </div>

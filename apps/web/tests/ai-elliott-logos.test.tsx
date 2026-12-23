@@ -1,9 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { LocaleProvider } from "@/lib/locale";
 import { ToastProvider } from "@/lib/toast";
 import { ChartProvider, useChartStore } from "@/lib/store";
 import { getAssetIconSpec } from "@mersadx/shared";
+import { AssetIcon, __resetFailedLogoUrlsForTests } from "@/components/ui/AssetIcon";
+import {
+  LOGO_MANIFEST_STORAGE_KEY,
+  ensureLogoManifestLoaded,
+  getManifestLogoUrl,
+  getRuntimeLogoUrl,
+  registerRuntimeLogoUrl,
+  resetLogoManifestForTests,
+} from "@/lib/logo-manifest";
 import {
   detectElliottWaves,
   validateImpulseRules,
@@ -64,6 +73,13 @@ function buildImpulseBars(): SimpleBar[] {
 }
 
 describe("Phase 2 & 3 — Elliott Wave Engine, Real Asset Logos & Interactive Chart AI", () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    resetLogoManifestForTests();
+    __resetFailedLogoUrlsForTests();
+    vi.restoreAllMocks();
+  });
+
   it("enforces all 3 cardinal Elliott rules and detects valid 0-5 impulses + targets", () => {
     // Reject invalid impulse where W4 overlaps W1 territory
     const badOverlap: ZigZagPivot[] = [
@@ -190,5 +206,106 @@ describe("Phase 2 & 3 — Elliott Wave Engine, Real Asset Logos & Interactive Ch
 
     fireEvent.click(screen.getByRole("button", { name: /Where is invalidation\?/i }));
     expect(screen.getByText(/Structural invalidation sits at/i)).toBeTruthy();
+  });
+
+  it("hydrates logo manifest once per 24h, persists runtime CG:/GT: logos, and upgrades mounted AssetIcon", async () => {
+    const mockFetch = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        updatedAt: Date.now(),
+        tickers: {
+          PEPE: "https://coin-images.coingecko.com/pepe.png",
+          SUI: "https://coin-images.coingecko.com/sui.png",
+          BAD: "http://insecure.example.com/bad.png",
+        },
+        ids: {
+          "pudgy-penguins": "https://coin-images.coingecko.com/pengu.png",
+        },
+      }),
+    } as Response);
+
+    const { container } = render(<AssetIcon symbol="1000PEPEUSDT.P" size={20} />);
+    await waitFor(() => {
+      const img = container.querySelector("img");
+      expect(img?.getAttribute("src")).toBe("https://coin-images.coingecko.com/pepe.png");
+    });
+
+    // Second call uses in-memory cache without re-fetching
+    await ensureLogoManifestLoaded();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(getManifestLogoUrl("CG:pudgy-penguins")).toBe("https://coin-images.coingecko.com/pengu.png");
+    expect(getManifestLogoUrl("BADUSDT")).toBeNull();
+    expect(window.localStorage.getItem(LOGO_MANIFEST_STORAGE_KEY)).toBeTruthy();
+
+    // Runtime CG:/GT: registration persists and rejects non-HTTPS URLs
+    act(() => {
+      registerRuntimeLogoUrl("CG:niche-coin", "https://coin-images.coingecko.com/niche.png");
+      registerRuntimeLogoUrl("GT:solana/poolABC", "https://assets.geckoterminal.com/dex-logo.png");
+      registerRuntimeLogoUrl("CG:evil-coin", "javascript:alert(1)");
+    });
+    expect(getRuntimeLogoUrl("CG:niche-coin")).toBe("https://coin-images.coingecko.com/niche.png");
+    expect(getRuntimeLogoUrl("GT:solana/poolABC")).toBe("https://assets.geckoterminal.com/dex-logo.png");
+    expect(getRuntimeLogoUrl("CG:evil-coin")).toBeNull();
+
+    const gtView = render(<AssetIcon symbol="GT:solana/poolABC" size={20} />);
+    expect(gtView.container.querySelector("img")?.getAttribute("src")).toBe(
+      "https://assets.geckoterminal.com/dex-logo.png"
+    );
+  });
+
+  it("enforces ordered multi-CDN fallback cascade down to monogram badge", () => {
+    const spec = getAssetIconSpec("HYPEUSDT", null, "https://coin-images.coingecko.com/hype.png");
+    expect(spec.urls).toEqual([
+      "https://coin-images.coingecko.com/hype.png",
+      "https://assets.coincap.io/assets/icons/hype@2x.png",
+      "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@master/128/color/hype.png",
+      "https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/svg/color/hype.svg",
+    ]);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ updatedAt: Date.now(), tickers: {}, ids: {} }),
+    } as Response);
+    const { container } = render(<AssetIcon symbol="HYPEUSDT" logoUrl="https://coin-images.coingecko.com/hype.png" size={20} />);
+    // Tier 1 -> fail -> Tier 2 (coincap)
+    fireEvent.error(container.querySelector("img")!);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("https://assets.coincap.io/assets/icons/hype@2x.png");
+    // Tier 2 -> fail -> Tier 3 (atomiclabs)
+    fireEvent.error(container.querySelector("img")!);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "https://cdn.jsdelivr.net/gh/atomiclabs/cryptocurrency-icons@master/128/color/hype.png"
+    );
+    // Tier 3 -> fail -> Tier 4 (spothq)
+    fireEvent.error(container.querySelector("img")!);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(
+      "https://cdn.jsdelivr.net/gh/spothq/cryptocurrency-icons@master/svg/color/hype.svg"
+    );
+    // Tier 4 -> fail -> Tier 5 (monogram badge)
+    fireEvent.error(container.querySelector("img")!);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toBe("HYP");
+  });
+
+  it("tracks Forex dual-flag errors independently so one failing flag keeps the other", () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({ updatedAt: Date.now(), tickers: {}, ids: {} }),
+    } as Response);
+    const { container } = render(<AssetIcon symbol="EURUSD" size={22} />);
+    let imgs = container.querySelectorAll("img");
+    expect(imgs).toHaveLength(2);
+    expect(imgs[0].getAttribute("src")).toContain("/eu.png");
+    expect(imgs[1].getAttribute("src")).toContain("/us.png");
+
+    // Fail base flag only -> quote flag stays visible
+    fireEvent.error(imgs[0]);
+    imgs = container.querySelectorAll("img");
+    expect(imgs).toHaveLength(1);
+    expect(imgs[0].getAttribute("src")).toContain("/us.png");
+
+    // Fail quote flag as well -> falls back cleanly to monogram badge
+    fireEvent.error(imgs[0]);
+    expect(container.querySelectorAll("img")).toHaveLength(0);
+    expect(container.textContent).toBe("EUR");
   });
 });

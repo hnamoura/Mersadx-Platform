@@ -10,6 +10,7 @@ import {
   type TickerView,
 } from "@mersadx/shared";
 import { useLocale } from "@/lib/locale";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 
 export const FLOATING_PIP_POS_KEY = "mersadx.floating_pip.pos.v1";
 const PIP_MARGIN_PX = 8;
@@ -404,9 +405,10 @@ export const ChartFloatingPip: React.FC<ChartFloatingPipProps> = ({
               <button
                 type="button"
                 onClick={() => setSymbol(ps)}
-                className="font-mono font-semibold text-text hover:text-accent truncate text-start"
+                className="inline-flex items-center gap-1.5 font-mono font-semibold text-text hover:text-accent truncate text-start min-w-0"
               >
-                {clean}
+                <AssetIcon symbol={ps} size={16} />
+                <span className="truncate">{clean}</span>
               </button>
               <div dir="ltr" className="flex items-center gap-1.5 font-mono tabular-nums shrink-0">
                 <span className="text-text font-semibold">

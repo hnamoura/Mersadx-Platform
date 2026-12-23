@@ -3,14 +3,34 @@
 
 import * as React from "react";
 import { getAssetIconSpec } from "@mersadx/shared";
+import {
+  ensureLogoManifestLoaded,
+  getLogoManifestVersion,
+  getManifestLogoUrl,
+  getRuntimeLogoUrl,
+  getServerLogoManifestVersion,
+  subscribeLogoManifest,
+} from "@/lib/logo-manifest";
 
 const FAILED_LOGO_URLS = new Set<string>();
+
+export function __resetFailedLogoUrlsForTests(): void {
+  FAILED_LOGO_URLS.clear();
+}
 
 interface AssetIconProps {
   symbol: string;
   logoUrl?: string | null;
   size?: number;
   className?: string;
+}
+
+function findFirstValidAttempt(urls: string[]): number {
+  let idx = 0;
+  while (idx < urls.length && FAILED_LOGO_URLS.has(urls[idx])) {
+    idx++;
+  }
+  return idx;
 }
 
 function CommodityVector({ base, size }: { base: string; size: number }) {
@@ -68,59 +88,113 @@ export const AssetIcon: React.FC<AssetIconProps> = ({
   size = 22,
   className = "",
 }) => {
-  const spec = React.useMemo(
-    () => getAssetIconSpec(symbol, logoUrl),
-    [symbol, logoUrl]
+  const manifestVersion = React.useSyncExternalStore(
+    subscribeLogoManifest,
+    getLogoManifestVersion,
+    getServerLogoManifestVersion
   );
 
-  const [attemptIdx, setAttemptIdx] = React.useState(0);
-
   React.useEffect(() => {
-    let idx = 0;
-    while (idx < spec.urls.length && FAILED_LOGO_URLS.has(spec.urls[idx])) {
-      idx++;
-    }
-    setAttemptIdx(idx);
-  }, [spec]);
+    void ensureLogoManifestLoaded();
+  }, []);
 
-  if (spec.kind === "forex" && spec.urls.length === 2 && attemptIdx < 2) {
-    const flagSz = Math.max(12, Math.round(size * 0.66));
+  const spec = React.useMemo(() => {
+    const runtimeUrl = getRuntimeLogoUrl(symbol);
+    const manifestUrl = getManifestLogoUrl(symbol);
+    return getAssetIconSpec(symbol, logoUrl || runtimeUrl, manifestUrl);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- manifestVersion triggers re-lookup after manifest/runtime update
+  }, [symbol, logoUrl, manifestVersion]);
+
+  const specKey = React.useMemo(
+    () => `${spec.kind}|${spec.base}|${spec.urls.join("\n")}`,
+    [spec.kind, spec.base, spec.urls]
+  );
+
+  const [attemptIdx, setAttemptIdx] = React.useState<number>(() =>
+    findFirstValidAttempt(spec.urls)
+  );
+  const [forexFailed, setForexFailed] = React.useState<{ base: boolean; quote: boolean }>(() => ({
+    base: spec.kind === "forex" && spec.urls.length === 2 ? FAILED_LOGO_URLS.has(spec.urls[0]) : false,
+    quote: spec.kind === "forex" && spec.urls.length === 2 ? FAILED_LOGO_URLS.has(spec.urls[1]) : false,
+  }));
+
+  const prevSpecKeyRef = React.useRef(specKey);
+  if (prevSpecKeyRef.current !== specKey) {
+    prevSpecKeyRef.current = specKey;
+    const nextIdx = findFirstValidAttempt(spec.urls);
+    if (nextIdx !== attemptIdx) {
+      setAttemptIdx(nextIdx);
+    }
+    const nextBaseFailed =
+      spec.kind === "forex" && spec.urls.length === 2 ? FAILED_LOGO_URLS.has(spec.urls[0]) : false;
+    const nextQuoteFailed =
+      spec.kind === "forex" && spec.urls.length === 2 ? FAILED_LOGO_URLS.has(spec.urls[1]) : false;
+    if (nextBaseFailed !== forexFailed.base || nextQuoteFailed !== forexFailed.quote) {
+      setForexFailed({ base: nextBaseFailed, quote: nextQuoteFailed });
+    }
+  }
+
+  if (spec.kind === "forex" && spec.urls.length === 2) {
+    const showBase = !forexFailed.base;
+    const showQuote = !forexFailed.quote;
+    if (!showBase && !showQuote) {
+      const fontSize = Math.max(8, Math.round(size * 0.36));
+      return (
+        <span
+          style={{ width: size, height: size, backgroundColor: spec.badge.bg, fontSize }}
+          className={`rounded-full text-white font-bold inline-flex items-center justify-center shrink-0 tracking-tight ${className}`}
+          aria-hidden="true"
+        >
+          {spec.badge.label}
+        </span>
+      );
+    }
+    const bothVisible = showBase && showQuote;
+    const flagSz = bothVisible ? Math.max(12, Math.round(size * 0.66)) : Math.max(14, size);
     return (
       <span
         style={{ width: size, height: size }}
-        className={`relative inline-flex items-center shrink-0 ${className}`}
+        className={`relative inline-flex items-center justify-center shrink-0 ${className}`}
         aria-hidden="true"
       >
-        <img
-          src={spec.urls[0]}
-          alt=""
-          width={flagSz}
-          height={flagSz}
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={() => {
-            FAILED_LOGO_URLS.add(spec.urls[0]);
-            setAttemptIdx(2);
-          }}
-          style={{ width: flagSz, height: flagSz }}
-          className="rounded-full object-cover ring-1 ring-bg absolute top-0 start-0"
-        />
-        <img
-          src={spec.urls[1]}
-          alt=""
-          width={flagSz}
-          height={flagSz}
-          loading="lazy"
-          decoding="async"
-          referrerPolicy="no-referrer"
-          onError={() => {
-            FAILED_LOGO_URLS.add(spec.urls[1]);
-            setAttemptIdx(2);
-          }}
-          style={{ width: flagSz, height: flagSz }}
-          className="rounded-full object-cover ring-1 ring-bg absolute bottom-0 end-0 shadow"
-        />
+        {showBase && (
+          <img
+            src={spec.urls[0]}
+            alt=""
+            width={flagSz}
+            height={flagSz}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => {
+              FAILED_LOGO_URLS.add(spec.urls[0]);
+              setForexFailed((prev) => ({ ...prev, base: true }));
+            }}
+            style={{ width: flagSz, height: flagSz }}
+            className={`rounded-full object-cover ring-1 ring-bg ${
+              bothVisible ? "absolute top-0 start-0" : ""
+            }`}
+          />
+        )}
+        {showQuote && (
+          <img
+            src={spec.urls[1]}
+            alt=""
+            width={flagSz}
+            height={flagSz}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            onError={() => {
+              FAILED_LOGO_URLS.add(spec.urls[1]);
+              setForexFailed((prev) => ({ ...prev, quote: true }));
+            }}
+            style={{ width: flagSz, height: flagSz }}
+            className={`rounded-full object-cover ring-1 ring-bg ${
+              bothVisible ? "absolute bottom-0 end-0 shadow" : ""
+            }`}
+          />
+        )}
       </span>
     );
   }

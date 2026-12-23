@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Sparkles } from "lucide-react";
 import { useLocale } from "@/lib/locale";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import type { AIAnalysisPayload, AISchool, AIZone } from "@/lib/store";
 import type { AIAnalysis } from "@/lib/supabase";
 
@@ -118,11 +119,14 @@ export const AIHistoryRailTab: React.FC<AIHistoryRailTabProps> = ({
             }}
             className="w-full text-start p-2 rounded-lg glass-surface glass-surface-hover text-xs space-y-1"
           >
-            <div className="flex items-center justify-between font-mono">
-              <span className="text-text font-semibold">
-                {item.symbol} · {item.timeframe}
+            <div className="flex items-center justify-between gap-2 font-mono">
+              <span className="inline-flex items-center gap-1.5 text-text font-semibold min-w-0">
+                <AssetIcon symbol={item.symbol} size={18} />
+                <span className="truncate">
+                  {item.symbol} · {item.timeframe}
+                </span>
               </span>
-              <span className="text-xs uppercase text-accent">{item.school}</span>
+              <span className="text-xs uppercase text-accent shrink-0">{item.school}</span>
             </div>
             <p className="text-[13px] text-muted line-clamp-2 leading-relaxed">
               {locale === "ar"

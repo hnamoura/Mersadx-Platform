@@ -21,6 +21,8 @@ import {
   isSupportedBinanceQuote,
   filterSupportedBinanceTickers,
   splitBinanceSymbol,
+  getAssetIconSpec,
+  normalizeIconTicker,
 } from "@mersadx/shared";
 
 describe("asset directory", () => {
@@ -190,5 +192,76 @@ describe("asset directory", () => {
         (t) => t.symbol
       )
     ).toEqual(["BTCUSDT", "SOLUSDC"]);
+  });
+
+  it("normalizes perp suffixes, multiplier prefixes, 3-part swaps, FX, metals, and expanded indices", () => {
+    // .P / -SWAP / -PERP / _PERP normalization
+    const perpP = parseSymbolDescriptor("BINANCE:BTCUSDT.P#scalp");
+    expect(perpP.assetClass).toBe("crypto");
+    expect(perpP.base).toBe("BTC");
+    expect(perpP.quote).toBe("USDT");
+    expect(perpP.iconTicker).toBe("BTC");
+    expect(perpP.tag).toBe("scalp");
+
+    expect(detectAssetClass("BTCUSDT.P")).toBe("crypto");
+    expect(detectAssetClass("SOLUSDT-PERP")).toBe("crypto");
+    expect(detectAssetClass("ETH_PERP")).toBe("crypto");
+
+    const okxSwap = parseSymbolDescriptor("OKX:BTC-USDT-SWAP");
+    expect(okxSwap.assetClass).toBe("crypto");
+    expect(okxSwap.base).toBe("BTC");
+    expect(okxSwap.quote).toBe("USDT");
+    expect(okxSwap.iconTicker).toBe("BTC");
+
+    // Multiplier prefix stripping (display symbol stays untouched)
+    expect(normalizeIconTicker("1000PEPE")).toBe("PEPE");
+    expect(normalizeIconTicker("1000SHIB")).toBe("SHIB");
+    expect(normalizeIconTicker("1MBABYDOGE")).toBe("BABYDOGE");
+    expect(normalizeIconTicker("1000000MOG")).toBe("MOG");
+    expect(normalizeIconTicker("1INCH")).toBe("1INCH");
+
+    const pepe1k = parseSymbolDescriptor("1000PEPEUSDT");
+    expect(pepe1k.base).toBe("1000PEPE");
+    expect(pepe1k.iconTicker).toBe("PEPE");
+    expect(getAssetIconSpec("1000PEPEUSDT").urls[0]).toContain("pepe@2x.png");
+
+    // Un-suffixed 6-letter FX pairs & spot metals/oil
+    expect(detectAssetClass("EURUSD")).toBe("forex");
+    expect(detectAssetClass("FX:EURUSD")).toBe("forex");
+    expect(detectAssetClass("OANDA:GBPUSD")).toBe("forex");
+    expect(detectAssetClass("USDJPY")).toBe("forex");
+    expect(getAssetIconSpec("EURUSD").urls).toEqual([
+      "https://flagcdn.com/w40/eu.png",
+      "https://flagcdn.com/w40/us.png",
+    ]);
+
+    expect(detectAssetClass("XAUUSD")).toBe("metals");
+    expect(detectAssetClass("FX:XAUUSD")).toBe("metals");
+    expect(detectAssetClass("XAGUSD")).toBe("metals");
+    expect(detectAssetClass("XPTUSD")).toBe("metals");
+    expect(detectAssetClass("USOIL")).toBe("metals");
+    expect(detectAssetClass("UKOIL")).toBe("metals");
+    expect(getAssetIconSpec("XAUUSD").kind).toBe("commodity");
+    expect(getAssetIconSpec("XAUUSD").base).toBe("GC=F");
+    expect(getAssetIconSpec("USOIL").base).toBe("CL=F");
+
+    // Traditional exchange prefixes
+    expect(detectAssetClass("NASDAQ:AAPL")).toBe("us");
+    expect(detectAssetClass("NYSE:MSFT")).toBe("us");
+    expect(getAssetIconSpec("NASDAQ:AAPL").urls[0]).toContain("assets.parqet.com/logos/symbol/AAPL");
+
+    // Expanded index country flags
+    expect(getAssetIconSpec("^TASI.SR").countryIso2).toBe("sa");
+    expect(getAssetIconSpec("^STOXX50E").countryIso2).toBe("eu");
+    expect(getAssetIconSpec("^HSI").countryIso2).toBe("hk");
+    expect(getAssetIconSpec("INDEX:SPX").countryIso2).toBe("us");
+    expect(getAssetIconSpec("INDEX:NDX").countryIso2).toBe("us");
+    expect(getAssetIconSpec("INDEX:DJI").countryIso2).toBe("us");
+    expect(getAssetIconSpec("INDEX:DXY").countryIso2).toBe("us");
+
+    // Dominance icon coverage for SOL.D, USDC.D, BNB.D, XRP.D
+    expect(getAssetIconSpec("SOL.D").kind).toBe("crypto-index");
+    expect(getAssetIconSpec("SOL.D").urls[0]).toContain("sol@2x.png");
+    expect(getAssetIconSpec("USDC.D").urls[0]).toContain("usdc@2x.png");
   });
 });

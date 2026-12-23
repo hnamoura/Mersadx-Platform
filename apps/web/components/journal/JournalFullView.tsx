@@ -33,6 +33,7 @@ import { MonthlyPnlHeatmap } from "@/components/journal/MonthlyPnlHeatmap";
 import { JournalAnalyticsCards } from "@/components/journal/JournalAnalyticsCards";
 import { HabitCoachPanel } from "@/components/journal/HabitCoachPanel";
 import { JournalTradeFormModal } from "@/components/journal/JournalTradeFormModal";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 
 export interface JournalFullViewProps {
   /** Optional initial calendar year/month for deterministic testing. */
@@ -405,9 +406,12 @@ export const JournalFullView: React.FC<JournalFullViewProps> = ({
                           {toLocalDateKey(entry.closedAt)}
                         </td>
                         <td className="py-2 text-start font-semibold whitespace-nowrap">
-                          <span className="text-text">{entry.symbol}</span>{" "}
-                          <span className={entry.side === "buy" ? "text-up" : "text-down"}>
-                            {entry.side === "buy" ? "L" : "S"}
+                          <span className="inline-flex items-center gap-1.5">
+                            <AssetIcon symbol={entry.symbol} size={18} />
+                            <span className="text-text">{entry.symbol}</span>
+                            <span className={entry.side === "buy" ? "text-up" : "text-down"}>
+                              {entry.side === "buy" ? "L" : "S"}
+                            </span>
                           </span>
                         </td>
                         <td className="py-2 text-start whitespace-nowrap">
@@ -448,7 +452,7 @@ export const JournalFullView: React.FC<JournalFullViewProps> = ({
                             {entry.emotionTags.map((t) => (
                               <span
                                 key={`e-${t}`}
-                                className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 text-[10px] font-medium"
+                                className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[10px] font-medium"
                               >
                                 {getTagLabel(t, EMOTION_TAG_OPTIONS, locale)}
                               </span>
@@ -456,7 +460,7 @@ export const JournalFullView: React.FC<JournalFullViewProps> = ({
                             {entry.mistakeTags.map((t) => (
                               <span
                                 key={`m-${t}`}
-                                className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-400 text-[10px] font-medium"
+                                className="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-medium"
                               >
                                 {getTagLabel(t, MISTAKE_TAG_OPTIONS, locale)}
                               </span>

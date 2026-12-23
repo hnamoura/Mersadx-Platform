@@ -41,6 +41,7 @@ from llm import (
 )
 
 from market import router as market_router, fetch_ohlcv as market_fetch_ohlcv
+from logo_manifest import router as logo_manifest_router
 from migrator import run_startup_migrations, get_migration_status
 from script_runner import execute_mersadscript, validate_mersadscript_strict
 from alerts_worker import run_due_alerts_cycle
@@ -196,6 +197,7 @@ app.add_middleware(
 
 # ── Market Data Proxy (Yahoo Finance, multi-market) ─────────────────────────
 app.include_router(market_router)
+app.include_router(logo_manifest_router)
 
 # ── Environment ─────────────────────────────────────────────────────────────
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")

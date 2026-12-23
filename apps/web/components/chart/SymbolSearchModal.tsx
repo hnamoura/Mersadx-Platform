@@ -15,6 +15,7 @@ import {
   type VenueFilterId,
 } from "@/lib/symbol-search-helpers";
 import { AssetIcon } from "@/components/ui/AssetIcon";
+import { registerRuntimeLogoUrl } from "@/lib/logo-manifest";
 import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
 import { useIsMobileViewport } from "@/lib/mobile-chart-ux";
 import {
@@ -105,11 +106,14 @@ export const SymbolSearchModal: React.FC = () => {
   const previewQuoteCacheRef = React.useRef<Map<string, CachedPreviewQuote>>(new Map());
   const [remoteResults, setRemoteResults] = React.useState<MarketSearchResult[]>([]);
   const [remoteLoading, setRemoteLoading] = React.useState(false);
+  const [remoteError, setRemoteError] = React.useState(false);
+  const [remoteRetrySeq, setRemoteRetrySeq] = React.useState(0);
 
   React.useEffect(() => {
     if (!symbolSearchOpen) {
       setQuery("");
       setRemoteResults([]);
+      setRemoteError(false);
       setPreviewSymbol(null);
       setActiveVenue("ALL");
       if (symbolSearchPrefill) setSymbolSearchPrefill("");
@@ -124,16 +128,19 @@ export const SymbolSearchModal: React.FC = () => {
     if (!symbolSearchOpen || isCommandMode) {
       setRemoteResults([]);
       setRemoteLoading(false);
+      setRemoteError(false);
       return;
     }
     const cleanQ = query.trim();
     if (!cleanQ) {
       setRemoteResults([]);
       setRemoteLoading(false);
+      setRemoteError(false);
       return;
     }
     const ctrl = new AbortController();
     setRemoteLoading(true);
+    setRemoteError(false);
     const kind =
       activeTab === "crypto"
         ? "crypto"
@@ -144,10 +151,20 @@ export const SymbolSearchModal: React.FC = () => {
       void fetchMarketSearch(cleanQ, kind, 24, ctrl.signal)
         .then((rows) => {
           if (!ctrl.signal.aborted) {
+            for (const row of rows) {
+              if (row.logoUrl) {
+                registerRuntimeLogoUrl(row.symbol, row.logoUrl);
+              }
+            }
             setRemoteResults(rows);
+            setRemoteError(false);
           }
         })
-        .catch(() => {})
+        .catch(() => {
+          if (!ctrl.signal.aborted) {
+            setRemoteError(true);
+          }
+        })
         .finally(() => {
           if (!ctrl.signal.aborted) setRemoteLoading(false);
         });
@@ -156,7 +173,7 @@ export const SymbolSearchModal: React.FC = () => {
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [symbolSearchOpen, query, activeTab, isCommandMode]);
+  }, [symbolSearchOpen, query, activeTab, isCommandMode, remoteRetrySeq]);
 
   const tickerMap = React.useMemo(() => {
     const m = new Map<string, { price: number; pct: number; quoteVol: number }>();
@@ -518,7 +535,10 @@ export const SymbolSearchModal: React.FC = () => {
 
   if (!symbolSearchOpen) return null;
 
-  const select = (sym: string) => {
+  const select = (sym: string, logoUrl?: string | null) => {
+    if (logoUrl) {
+      registerRuntimeLogoUrl(sym, logoUrl);
+    }
     setSymbol(sym);
     setSymbolSearchOpen(false);
     if (!onChartRoute) {
@@ -608,6 +628,27 @@ export const SymbolSearchModal: React.FC = () => {
         </div>
       )}
 
+      {!isCommandMode && remoteError && query.trim().length > 0 && (
+        <div
+          data-testid="symbol-search-error"
+          className="flex items-center justify-between gap-2 px-3 py-1.5 mb-1 rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs"
+        >
+          <span>
+            {tx(
+              "تعذّر تحديث نتائج البحث المباشر.",
+              "Unable to reach live symbol search."
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setRemoteRetrySeq((s) => s + 1)}
+            className="underline font-semibold hover:opacity-80 shrink-0"
+          >
+            {tx("إعادة المحاولة", "Retry")}
+          </button>
+        </div>
+      )}
+
       {!isCommandMode &&
         items.map((a, rowIdx) => {
           const active = a.symbol === symbol;
@@ -629,7 +670,7 @@ export const SymbolSearchModal: React.FC = () => {
               } ${kbdFocused ? "ring-1 ring-accent/50 bg-surface-2/80" : ""}`}
             >
               <button
-                onClick={() => select(a.symbol)}
+                onClick={() => select(a.symbol, a.logoUrl)}
                 className="flex-1 flex items-center justify-between text-start min-w-0"
               >
                 <span className="flex items-center gap-2.5 min-w-0">
@@ -661,9 +702,14 @@ export const SymbolSearchModal: React.FC = () => {
                 </span>
               </button>
               <button
-                onClick={() =>
-                  inWatchlist ? removeFromWatchlist(a.symbol) : addToWatchlist(a.symbol)
-                }
+                onClick={() => {
+                  if (inWatchlist) {
+                    removeFromWatchlist(a.symbol);
+                  } else {
+                    if (a.logoUrl) registerRuntimeLogoUrl(a.symbol, a.logoUrl);
+                    addToWatchlist(a.symbol);
+                  }
+                }}
                 className={`ms-2 min-w-7 min-h-7 rounded flex items-center justify-center hover:bg-surface ${
                   inWatchlist ? "text-amber-400" : "text-muted hover:text-text"
                 }`}
@@ -753,7 +799,7 @@ export const SymbolSearchModal: React.FC = () => {
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => select(previewRow.symbol)}
+              onClick={() => select(previewRow.symbol, previewRow.logoUrl)}
               className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-accent text-white text-xs font-semibold hover:opacity-90 transition-opacity"
             >
               <span>{tx("فتح الشارت", "Open Chart")}</span>
@@ -761,11 +807,16 @@ export const SymbolSearchModal: React.FC = () => {
             </button>
             <button
               type="button"
-              onClick={() =>
-                previewInWatchlist
-                  ? removeFromWatchlist(previewRow.symbol)
-                  : addToWatchlist(previewRow.symbol)
-              }
+              onClick={() => {
+                if (previewInWatchlist) {
+                  removeFromWatchlist(previewRow.symbol);
+                } else {
+                  if (previewRow.logoUrl) {
+                    registerRuntimeLogoUrl(previewRow.symbol, previewRow.logoUrl);
+                  }
+                  addToWatchlist(previewRow.symbol);
+                }
+              }}
               className={`px-2.5 py-1.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 ${
                 previewInWatchlist ? "glass-chip-active" : "glass-chip"
               }`}
@@ -792,7 +843,7 @@ export const SymbolSearchModal: React.FC = () => {
                     <button
                       key={`${normalizeVenue(alt)}:${alt.symbol}`}
                       type="button"
-                      onClick={() => select(alt.symbol)}
+                      onClick={() => select(alt.symbol, alt.logoUrl)}
                       className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg glass-surface hover:border-accent transition-colors text-start"
                     >
                       <div className="min-w-0">
@@ -872,7 +923,7 @@ export const SymbolSearchModal: React.FC = () => {
                   runCommand(filteredCommands[commandIdx]);
                 } else if (items.length > 0) {
                   const chosen = items[commandIdx] ?? items[0];
-                  if (chosen) select(chosen.symbol);
+                  if (chosen) select(chosen.symbol, chosen.logoUrl);
                 } else if (freeEntryCandidate) {
                   select(freeEntryCandidate.symbol);
                 } else if (filteredCommands[0]) {

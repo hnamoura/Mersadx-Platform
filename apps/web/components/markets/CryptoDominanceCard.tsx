@@ -4,6 +4,7 @@ import * as React from "react";
 import { Info } from "lucide-react";
 import { formatCompactUsd } from "@mersadx/shared";
 import { useLocale } from "@/lib/locale";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import {
   CHARTABLE_DOMINANCE_SYMBOLS,
   formatDominanceDelta,
@@ -130,11 +131,7 @@ export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
                 <>
                   <div className="flex items-center justify-between gap-1 text-[11px] font-mono tabular-nums">
                     <span className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{ backgroundColor: metric?.color ?? "#64748b" }}
-                        aria-hidden="true"
-                      />
+                      <AssetIcon symbol={ticker} size={15} />
                       <span
                         className={`truncate font-medium ${
                           chartable
@@ -214,8 +211,9 @@ export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
               const inner = (
                 <>
                   <div className="flex items-center justify-between gap-1 text-[10px]">
-                    <span className="font-mono text-muted group-hover:text-accent transition-colors">
-                      {capTicker}
+                    <span className="inline-flex items-center gap-1 font-mono text-muted group-hover:text-accent transition-colors min-w-0">
+                      <AssetIcon symbol={capTicker} size={13} />
+                      <span className="truncate">{capTicker}</span>
                     </span>
                     {chg != null && (
                       <span

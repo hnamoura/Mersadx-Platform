@@ -26,6 +26,7 @@ _PAIR_CHARS_RE = re.compile(r"^[A-Za-z0-9]{1,24}$")
 SUB_MINUTE_INTERVALS = ("5s", "10s", "15s", "30s")
 
 import httpx
+from logo_manifest import get_cached_logo_url, is_safe_https_image_url
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -101,22 +102,30 @@ TARGET_SECONDS: Dict[str, int] = {
 }
 
 
+_PERP_SUFFIX_RE = re.compile(r"(?:\.P|[-_](?:SWAP|PERP|FUT|FUTURE))$", re.IGNORECASE)
+
+
+def _strip_perp_suffix(raw: str) -> str:
+    return _PERP_SUFFIX_RE.sub("", (raw or "").strip())
+
+
 def strip_tag_and_prefix(raw_symbol: str) -> Tuple[Optional[str], str]:
     clean = (raw_symbol or "").split("#", 1)[0].strip()
     if ":" in clean:
         prefix, rest = clean.split(":", 1)
         mapped = EXCHANGE_PREFIXES.get(prefix.strip().upper())
         if mapped:
-            body = rest.strip() if mapped in ("CG", "GT") else rest.strip().upper()
-            return mapped, body
-    return None, clean.upper()
+            if mapped in ("CG", "GT"):
+                return mapped, rest.strip()
+            return mapped, _strip_perp_suffix(rest.strip().upper())
+    return None, _strip_perp_suffix(clean.upper())
 
 
 def split_base_quote(raw_sym: str) -> Tuple[str, str]:
     clean = (raw_sym or "").strip()
     if clean.upper().startswith(("GT:", "CG:")):
         return clean, ""
-    upper = clean.upper()
+    upper = _strip_perp_suffix(clean.upper())
     if "/" in upper and len(upper) > 24:
         # e.g. GeckoTerminal pool path `solana/address...`
         return clean, ""
@@ -126,6 +135,8 @@ def split_base_quote(raw_sym: str) -> Tuple[str, str]:
             if len(parts) >= 3 and parts[-1] in ("SWAP", "PERP", "FUT", "FUTURE", "USDT", "USDC"):
                 return parts[0], parts[1]
             if len(parts) == 2:
+                if parts[1] in ("SWAP", "PERP", "FUT", "FUTURE"):
+                    return parts[0], ""
                 return parts[0], parts[1]
     for q in QUOTE_COOLDOWN_SUFFIXES:
         if len(upper) > len(q) and upper.endswith(q):
@@ -568,15 +579,25 @@ async def search_keyless_crypto(
     scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
     results: List[Dict[str, Any]] = []
     for _, _, item in scored[:limit]:
+        sym_str = str(item["symbol"])
+        raw_logo = item.get("logoUrl")
+        logo_url = raw_logo.strip() if is_safe_https_image_url(raw_logo) else None
+        if not logo_url:
+            cg_id = sym_str[3:].strip().lower() if sym_str.upper().startswith("CG:") else None
+            logo_url = get_cached_logo_url(
+                ticker=str(item.get("base") or ""),
+                coin_id=cg_id,
+            )
         results.append({
-            "symbol": item["symbol"],
-            "displaySymbol": item.get("displaySymbol") or item["symbol"],
-            "nameEn": item.get("nameEn") or f"{item.get('base', item['symbol'])} ({item.get('exchange', 'Crypto')})",
-            "nameAr": item.get("nameAr") or f"{item.get('base', item['symbol'])} ({item.get('exchange', 'كريبتو')})",
+            "symbol": sym_str,
+            "displaySymbol": item.get("displaySymbol") or sym_str,
+            "nameEn": item.get("nameEn") or f"{item.get('base', sym_str)} ({item.get('exchange', 'Crypto')})",
+            "nameAr": item.get("nameAr") or f"{item.get('base', sym_str)} ({item.get('exchange', 'كريبتو')})",
             "assetClass": "crypto",
             "exchange": item.get("exchange") or "CRYPTO",
             "source": item.get("source") or "crypto_proxy",
             "delayed": False,
+            "logoUrl": logo_url,
             "price": item.get("price"),
             "changePercent": item.get("changePercent"),
             "quoteVolume": item.get("quoteVolume"),

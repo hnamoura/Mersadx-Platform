@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useChartStore, type PaperTerminalTab } from "@/lib/store";
 import { StrategyTesterView } from "@/components/scripting/StrategyTesterView";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { fetchMarketQuotes } from "@/lib/market-data";
@@ -1189,10 +1190,13 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                       return (
                         <tr key={o.id} className="hover:bg-surface-2/40">
                           <td className="py-1.5 font-semibold text-text">
-                            {o.symbol}
-                            {o.leverage && o.leverage > 1 && (
-                              <span className="ms-1 text-xs text-accent">{o.leverage}×</span>
-                            )}
+                            <span className="inline-flex items-center gap-1.5">
+                              <AssetIcon symbol={o.symbol} size={16} />
+                              <span>{o.symbol}</span>
+                              {o.leverage && o.leverage > 1 && (
+                                <span className="text-xs text-accent">{o.leverage}×</span>
+                              )}
+                            </span>
                             {o.liquidationPrice && (
                               <div dir="ltr" className="text-[10px] font-normal text-down/80">
                                 Liq {formatAssetPrice(o.liquidationPrice, o.symbol)}
@@ -1322,7 +1326,12 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                   <tbody className="divide-y divide-border/50">
                     {pendingOrders.map((o) => (
                       <tr key={o.id}>
-                        <td className="py-1.5 font-semibold">{o.symbol}</td>
+                        <td className="py-1.5 font-semibold">
+                          <span className="inline-flex items-center gap-1.5">
+                            <AssetIcon symbol={o.symbol} size={16} />
+                            <span>{o.symbol}</span>
+                          </span>
+                        </td>
                         <td className={o.side === "buy" ? "text-up" : "text-down"}>
                           {o.side.toUpperCase()} {o.orderType.toUpperCase()}
                         </td>
@@ -1502,9 +1511,12 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                       {filteredClosed.slice(0, 50).map((o) => (
                         <tr key={o.id}>
                           <td className="py-1 font-semibold">
-                            {o.symbol}{" "}
-                            <span className={o.side === "buy" ? "text-up" : "text-down"}>
-                              ({o.side === "buy" ? "L" : "S"})
+                            <span className="inline-flex items-center gap-1.5">
+                              <AssetIcon symbol={o.symbol} size={16} />
+                              <span>{o.symbol}</span>
+                              <span className={o.side === "buy" ? "text-up" : "text-down"}>
+                                ({o.side === "buy" ? "L" : "S"})
+                              </span>
                             </span>
                           </td>
                           <td dir="ltr" className="py-1 text-end">{formatAssetPrice(o.entryPrice, o.symbol)}</td>
@@ -1787,10 +1799,11 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
                       </div>
                       <div className="space-y-1 font-mono text-xs max-h-24 overflow-y-auto">
                         {stats.perSymbolPnl.map((row) => (
-                          <div key={row.symbol} className="flex items-center justify-between">
-                            <span className="text-text font-semibold">
-                              {row.symbol}{" "}
-                              <span className="text-muted font-normal">
+                          <div key={row.symbol} className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-text font-semibold min-w-0">
+                              <AssetIcon symbol={row.symbol} size={15} />
+                              <span className="truncate">{row.symbol}</span>
+                              <span className="text-muted font-normal shrink-0">
                                 ({row.wins}/{row.trades})
                               </span>
                             </span>

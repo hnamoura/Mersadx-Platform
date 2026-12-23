@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Pencil, Plus, X } from "lucide-react";
 import { useLocale } from "@/lib/locale";
+import { AssetIcon } from "@/components/ui/AssetIcon";
 import type { Alert, AlertCondition } from "@/lib/store";
 
 const CONDITION_SHORT_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
@@ -135,18 +136,21 @@ export const AlertsRailTab: React.FC<AlertsRailTabProps> = ({
                   setSymbol(a.symbol);
                   onCloseMobile?.();
                 }}
-                className="min-w-0 text-start hover:text-accent transition-colors"
+                className="flex items-center gap-2 min-w-0 text-start hover:text-accent transition-colors"
                 title={tx("انتقال للرمز", "Jump to symbol")}
               >
-                <div className="font-mono text-text font-semibold truncate">{a.symbol}</div>
-                <div className="text-xs text-muted">
-                  {CONDITION_SHORT_LABELS[a.condition][locale]} <span dir="ltr">{a.value}</span>
-                </div>
-                {a.expiresAt && (
-                  <div dir="ltr" className="text-xs text-muted font-mono">
-                    ⏳ {new Date(a.expiresAt).toLocaleDateString()}
-                  </div>
-                )}
+                <AssetIcon symbol={a.symbol} size={18} />
+                <span className="min-w-0">
+                  <span className="block font-mono text-text font-semibold truncate">{a.symbol}</span>
+                  <span className="block text-xs text-muted">
+                    {CONDITION_SHORT_LABELS[a.condition][locale]} <span dir="ltr">{a.value}</span>
+                  </span>
+                  {a.expiresAt && (
+                    <span dir="ltr" className="block text-xs text-muted font-mono">
+                      ⏳ {new Date(a.expiresAt).toLocaleDateString()}
+                    </span>
+                  )}
+                </span>
               </button>
               <div className="flex items-center gap-1 shrink-0">
                 <button
