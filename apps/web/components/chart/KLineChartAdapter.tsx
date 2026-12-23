@@ -4005,6 +4005,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   );
   const cleanDisplaySymbol = stripSymbolWorkspaceTag(symbol);
   const isBlindReplay = replayMode && replayBlindMode;
+  const legendItemCount = activeIndicators.length + customScripts.length;
+  const hasDesktopLegend = isFocusedPane && legendItemCount > 0;
+  const legendAvoidWidth = (priceAxisPosition === "left" ? canvasPalette.yAxisWidth + 8 : 8) + 230;
+  const legendClearTopPx = hasDesktopLegend
+    ? legendCollapsed
+      ? 40
+      : Math.min(296, 40 + legendItemCount * 24)
+    : 12;
 
   return (
     <div
@@ -4013,14 +4021,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     >
       {/* Unified Single-Row Canvas Header with Translucent OHLC Status Pill */}
       <div
-        className="relative shrink-0 z-20 flex items-center justify-between gap-2 px-2 py-1 border-b text-xs"
+        className="relative shrink-0 z-20 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 py-1 border-b text-xs"
         style={{
           backgroundColor: canvasPalette.bgSurface,
           borderColor: canvasPalette.lineColor,
           color: canvasPalette.strongText,
         }}
       >
-        <div className="flex items-center gap-1.5 min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
           <div
             data-testid="ohlc-status-line"
             className="liquid-pill rounded-full px-2.5 py-0.5 flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-fit text-[11px] sm:text-xs"
@@ -4104,10 +4112,35 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               <span>{tx("إحصائيات", "Stats")}</span>
             </button>
           )}
+          {hasFootprintActive && isCryptoOrderflow && !delayed && (
+            <div
+              data-testid="orderflow-live-pill"
+              className="glass-surface inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium text-text tabular-nums shrink-0"
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" aria-hidden="true" />
+              <span className="whitespace-nowrap">
+                {tx(
+                  `صفقات حية: ${orderflowMeta.barCount} شمعة`,
+                  `Live Ticks: ${orderflowMeta.barCount} bars`
+                )}
+              </span>
+              {!orderflowMeta.backfilled && !orderflowStreamManager.hasBackfilled(symbol) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void orderflowStreamManager.backfillRecent(symbol);
+                  }}
+                  className="ms-0.5 rounded-full glass-badge-warn px-1.5 py-0 text-[10px] font-semibold hover:brightness-110 transition-all whitespace-nowrap"
+                >
+                  {tx("تحميل آخر 1000 صفقة", "Backfill 1000 ticks")}
+                </button>
+              )}
+            </div>
+          )}
           {paneControls}
         </div>
         {headerRight && (
-          <div className="flex items-center gap-1.5 shrink-0">{headerRight}</div>
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">{headerRight}</div>
         )}
       </div>
 
@@ -5166,6 +5199,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               {otherCorners.map(([where, items]) => (
                 <div
                   key={`hud-corner-${where}`}
+                  style={
+                    where === "top_left" && hasDesktopLegend
+                      ? {
+                          top: legendClearTopPx,
+                          left: priceAxisPosition === "left" ? canvasPalette.yAxisWidth + 8 : 12,
+                        }
+                      : undefined
+                  }
                   className={`pointer-events-none absolute z-20 flex-col gap-1.5 ${panelCorners[where]} ${mobileHudExpanded ? "flex" : "hidden sm:flex"
                     }`}
                 >
@@ -5740,17 +5781,18 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         {isFocusedPane && (activeIndicators.length > 0 || customScripts.length > 0) && (
           <div
             data-testid="chart-legend-rows"
-            className="pointer-events-auto absolute top-2 z-20 hidden md:flex flex-col gap-1 max-w-[230px]"
+            className="pointer-events-auto absolute top-2 z-[25] hidden md:flex flex-col gap-1 max-w-[230px] max-h-[calc(100%-2.75rem)]"
             style={{
               left: priceAxisPosition === "left" ? canvasPalette.yAxisWidth + 8 : 8,
             }}
             dir={dir}
           >
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => setLegendCollapsed((p) => !p)}
-                className="px-2 py-0.5 rounded-md glass-floating text-[10px] font-mono text-muted hover:text-text flex items-center gap-1"
+                style={{ backgroundColor: hexToRgbaAlpha(canvasPalette.bgSurface, 0.92) }}
+                className="px-2 py-0.5 rounded-md glass-chip text-[10px] font-mono text-muted hover:text-text flex items-center gap-1 shadow-sm"
                 aria-label={legendCollapsed ? tx("توسيع دليل المؤشرات", "Expand legend rows") : tx("طي دليل المؤشرات", "Collapse legend rows")}
               >
                 <span>{tx("المؤشرات", "Indicators")} ({activeIndicators.length + customScripts.length})</span>
@@ -5758,7 +5800,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               </button>
             </div>
             {!legendCollapsed && (
-              <div className="flex flex-col gap-0.5">
+              <div className="flex flex-col gap-0.5 min-h-0 max-h-[260px] overflow-y-auto overscroll-contain pe-0.5">
                 {activeIndicators.map((inst, idx) => {
                   const def = indicatorDefs.find((d) => d.id === inst.defId);
                   const label = def ? getIndicatorName(def, locale) : inst.defId;
@@ -5775,7 +5817,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                         setLegendDragIdx(null);
                       }}
                       onDragEnd={() => setLegendDragIdx(null)}
-                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-colors ${inst.visible
+                      style={{ backgroundColor: hexToRgbaAlpha(canvasPalette.bgSurface, 0.92) }}
+                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] shrink-0 transition-colors ${inst.visible
                           ? "glass-chip text-text"
                           : "glass-surface text-muted opacity-55"
                         }`}
@@ -5843,7 +5886,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   return (
                     <div
                       key={`leg-scr-${scr.id}`}
-                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] transition-colors ${scr.visible
+                      style={{ backgroundColor: hexToRgbaAlpha(canvasPalette.bgSurface, 0.92) }}
+                      className={`group flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] shrink-0 transition-colors ${scr.visible
                           ? "glass-chip-active"
                           : "glass-surface text-muted opacity-55"
                         }`}
@@ -6626,7 +6670,14 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             brush: Brush,
             "elliott-wave": Activity,
           };
-          const safePos = favBarPos;
+          const safePos =
+            hasDesktopLegend && favBarPos.x < legendAvoidWidth && favBarPos.y < legendClearTopPx
+              ? {
+                  ...favBarPos,
+                  x: priceAxisPosition === "left" ? Math.max(favBarPos.x, canvasPalette.yAxisWidth + 8) : favBarPos.x,
+                  y: Math.max(favBarPos.y, legendClearTopPx),
+                }
+              : favBarPos;
           const startFavDrag = (e: React.MouseEvent) => {
             e.preventDefault();
             e.stopPropagation();
@@ -6663,7 +6714,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                   pad: 10,
                   rightInset: priceAxisPosition === "right" ? canvasPalette.yAxisWidth + 8 : 8,
                   bottomInset: 34,
-                  avoidTopLeftBox: null,
+                  avoidTopLeftBox: hasDesktopLegend
+                    ? { width: legendAvoidWidth, height: legendClearTopPx }
+                    : null,
                 }
               );
               setFavBarPos(snapped);
@@ -7007,31 +7060,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             >
               {tx("إعادة ضبط العرض", "Reset Chart View")}
             </button>
-          </div>
-        )}
-        {hasFootprintActive && isCryptoOrderflow && !delayed && (
-          <div
-            data-testid="orderflow-live-pill"
-            className="pointer-events-auto absolute bottom-8 start-2 z-20 flex items-center gap-2 rounded-lg border border-border bg-surface/95 px-2.5 py-1 text-[10px] font-medium text-text tabular-nums"
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            <span>
-              {tx(
-                `صفقات حية: ${orderflowMeta.barCount} شمعة`,
-                `Live Ticks: ${orderflowMeta.barCount} bars`
-              )}
-            </span>
-            {!orderflowMeta.backfilled && !orderflowStreamManager.hasBackfilled(symbol) && (
-              <button
-                type="button"
-                onClick={() => {
-                  void orderflowStreamManager.backfillRecent(symbol);
-                }}
-                className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400 hover:bg-amber-500/25"
-              >
-                {tx("تحميل آخر 1000 صفقة", "Backfill 1000 ticks")}
-              </button>
-            )}
           </div>
         )}
         {loadError && (
