@@ -405,6 +405,18 @@ export function calcPaperStats(orders: PaperOrder[], initialBalance: number): Pa
   };
 }
 
+export interface MonteCarloOptions {
+  seed?: number;
+  targetPct?: number;
+  maxDdPct?: number;
+  dailyDdPct?: number;
+  trailingDd?: boolean;
+  lockTrailingAtInitial?: boolean;
+  tradesPerDayEstimate?: number;
+  minTradingDays?: number;
+  minTradesRequired?: number;
+}
+
 export interface MonteCarloSummary {
   runs: number;
   tradesPerRun: number;
@@ -414,13 +426,30 @@ export interface MonteCarloSummary {
   worstDrawdownP95: number;
   ruinOrLossOddsPct: number;
   samplePaths: number[][];
+  passRatePct?: number;
+  ruinRatePct?: number;
+  p5Curve?: number[];
+  p50Curve?: number[];
+  p95Curve?: number[];
+  insufficientData?: boolean;
+}
+
+function mulberry32Mc(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 export function runMonteCarlo(
   closedOrders: PaperOrder[],
   initialBalance: number,
   riskFraction = 0.01,
-  runs = 1000
+  runs = 1000,
+  options?: MonteCarloOptions
 ): MonteCarloSummary {
   const rs = closedOrders
     .filter((o) => o.status === "closed")
@@ -430,7 +459,12 @@ export function runMonteCarlo(
       return (o.realizedPnl ?? 0) / baseRisk;
     });
 
-  if (rs.length === 0) {
+  const enforceMinTrades =
+    typeof options?.minTradesRequired === "number" && options.minTradesRequired > 0
+      ? options.minTradesRequired
+      : 0;
+
+  if (rs.length === 0 || (enforceMinTrades > 0 && rs.length < enforceMinTrades)) {
     return {
       runs: 0,
       tradesPerRun: 0,
@@ -440,6 +474,12 @@ export function runMonteCarlo(
       worstDrawdownP95: 0,
       ruinOrLossOddsPct: 0,
       samplePaths: [[initialBalance]],
+      passRatePct: 0,
+      ruinRatePct: 0,
+      p5Curve: [],
+      p50Curve: [],
+      p95Curve: [],
+      insufficientData: true,
     };
   }
 
@@ -447,26 +487,85 @@ export function runMonteCarlo(
   const finals: number[] = [];
   const dds: number[] = [];
   const samplePaths: number[][] = [];
+  const stepCols: Float64Array[] | null = options
+    ? Array.from({ length: nTrades + 1 }, () => new Float64Array(runs))
+    : null;
 
   let seed = 1337;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
+  const rand =
+    typeof options?.seed === "number" && Number.isFinite(options.seed)
+      ? mulberry32Mc(Math.floor(options.seed))
+      : () => {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+
+  const hasPropRules =
+    typeof options?.targetPct === "number" ||
+    typeof options?.maxDdPct === "number" ||
+    typeof options?.dailyDdPct === "number";
+  const targetLevel =
+    typeof options?.targetPct === "number" && options.targetPct > 0
+      ? initialBalance * (1 + options.targetPct / 100)
+      : Infinity;
+  const dailyDdPct = typeof options?.dailyDdPct === "number" ? options.dailyDdPct : 0;
+  const maxDdPct = typeof options?.maxDdPct === "number" ? options.maxDdPct : 0;
+  const trailingDd = Boolean(options?.trailingDd);
+  const lockTrailingAtInitial = options?.lockTrailingAtInitial ?? true;
+  const tradesPerDay = Math.max(1, Math.round(options?.tradesPerDayEstimate ?? 2));
+  const minTradingDays = Math.max(0, Math.floor(options?.minTradingDays ?? 0));
 
   let lossRuns = 0;
+  let passedRuns = 0;
+  let ruinedRuns = 0;
+
   for (let r = 0; r < runs; r++) {
     let eq = initialBalance;
     let peak = initialBalance;
+    let dayStart = initialBalance;
+    let dailyFloor = dailyDdPct > 0 ? dayStart * (1 - dailyDdPct / 100) : -Infinity;
+    let maxFloor = maxDdPct > 0 ? initialBalance * (1 - maxDdPct / 100) : -Infinity;
     let maxDd = 0;
+    let outcome: "active" | "passed" | "ruined" = "active";
     const path = r < 12 ? [eq] : null;
+    if (stepCols) stepCols[0][r] = eq;
+
     for (let t = 0; t < nTrades; t++) {
+      if (hasPropRules && outcome !== "active") {
+        if (path) path.push(Number(eq.toFixed(2)));
+        if (stepCols) stepCols[t + 1][r] = eq;
+        continue;
+      }
+      if (hasPropRules && t % tradesPerDay === 0) {
+        dayStart = eq;
+        dailyFloor = dailyDdPct > 0 ? dayStart * (1 - dailyDdPct / 100) : -Infinity;
+      }
+
       const sampleR = rs[Math.floor(rand() * rs.length)];
       eq = Math.max(0, eq + eq * riskFraction * sampleR);
-      if (eq > peak) peak = eq;
+      if (eq > peak) {
+        peak = eq;
+        if (trailingDd && maxDdPct > 0) {
+          const rawFloor = peak * (1 - maxDdPct / 100);
+          maxFloor = lockTrailingAtInitial ? Math.min(initialBalance, rawFloor) : rawFloor;
+        }
+      }
       const dd = peak > 0 ? ((peak - eq) / peak) * 100 : 0;
       if (dd > maxDd) maxDd = dd;
+
+      if (hasPropRules) {
+        const simDay = Math.floor(t / tradesPerDay) + 1;
+        if ((dailyDdPct > 0 && eq <= dailyFloor) || (maxDdPct > 0 && eq <= maxFloor)) {
+          outcome = "ruined";
+          ruinedRuns += 1;
+        } else if (eq >= targetLevel && simDay >= minTradingDays) {
+          outcome = "passed";
+          passedRuns += 1;
+        }
+      }
+
       if (path) path.push(Number(eq.toFixed(2)));
+      if (stepCols) stepCols[t + 1][r] = eq;
     }
     finals.push(eq);
     dds.push(maxDd);
@@ -477,7 +576,7 @@ export function runMonteCarlo(
   finals.sort((a, b) => a - b);
   dds.sort((a, b) => a - b);
 
-  return {
+  const summary: MonteCarloSummary = {
     runs,
     tradesPerRun: nTrades,
     medianEquity: finals[Math.floor(finals.length * 0.5)] ?? initialBalance,
@@ -486,7 +585,28 @@ export function runMonteCarlo(
     worstDrawdownP95: dds[Math.floor(dds.length * 0.95)] ?? 0,
     ruinOrLossOddsPct: (lossRuns / runs) * 100,
     samplePaths,
+    insufficientData: rs.length < 5,
   };
+
+  if (stepCols) {
+    summary.p5Curve = stepCols.map((col) => {
+      col.sort();
+      return Number((col[Math.floor((col.length - 1) * 0.05)] ?? initialBalance).toFixed(2));
+    });
+    summary.p50Curve = stepCols.map((col) =>
+      Number((col[Math.floor((col.length - 1) * 0.5)] ?? initialBalance).toFixed(2))
+    );
+    summary.p95Curve = stepCols.map((col) =>
+      Number((col[Math.floor((col.length - 1) * 0.95)] ?? initialBalance).toFixed(2))
+    );
+  }
+
+  if (hasPropRules) {
+    summary.passRatePct = Number(((passedRuns / runs) * 100).toFixed(2));
+    summary.ruinRatePct = Number(((ruinedRuns / runs) * 100).toFixed(2));
+  }
+
+  return summary;
 }
 
 export interface WhatIfCell {

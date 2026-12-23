@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
+import { isSchemaMissingError } from "@/lib/cloud-sync-merge";
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -6,6 +7,11 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const hasSupabase = Boolean(supabaseUrl && supabaseAnonKey);
 
 let sbClient: SupabaseClient | null = null;
+let journalColumnUnsupported = false;
+
+export function resetJournalColumnSupportFlag(): void {
+  journalColumnUnsupported = false;
+}
 
 export function getSupabaseClient(): SupabaseClient | null {
   if (!hasSupabase) return null;
@@ -63,6 +69,7 @@ export type UserPreferencesRow = {
   favorite_tools_json: string[];
   drawing_templates_json: any[];
   indicator_templates_json: any[];
+  journal_data_json?: Record<string, any>;
   replay_progress_json: Record<string, any>;
   custom_scripts_json?: any[];
   updated_at?: string;
@@ -340,15 +347,36 @@ export async function saveUserPreferences(
   userId: string,
   payload: Partial<Omit<UserPreferencesRow, "user_id" | "updated_at">>
 ): Promise<boolean> {
-  const { error } = await supabase
-    .from("user_preferences")
-    .upsert(
-      {
-        user_id: userId,
-        ...payload,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id" }
-    );
-  return !error;
+  const hasJournalField = Object.prototype.hasOwnProperty.call(payload, "journal_data_json");
+  const buildRow = (omitJournal: boolean) => {
+    const rest = { ...payload };
+    if (omitJournal) delete rest.journal_data_json;
+    return {
+      user_id: userId,
+      ...rest,
+      updated_at: new Date().toISOString(),
+    };
+  };
+
+  try {
+    const { error } = await supabase
+      .from("user_preferences")
+      .upsert(buildRow(journalColumnUnsupported), { onConflict: "user_id" });
+
+    if (!error) return true;
+
+    // Graceful pre-migration fallback: if journal_data_json column is missing (42703 / 42P01 / PGRST204),
+    // remember for the session and retry once without journal_data_json so templates keep syncing cleanly.
+    if (hasJournalField && !journalColumnUnsupported && isSchemaMissingError(error)) {
+      journalColumnUnsupported = true;
+      const { error: retryError } = await supabase
+        .from("user_preferences")
+        .upsert(buildRow(true), { onConflict: "user_id" });
+      return !retryError;
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
 }

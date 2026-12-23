@@ -13,6 +13,8 @@ import { fetchUnifiedKlines } from "@/lib/market-data";
 import { getSupabaseClient } from "@/lib/supabase";
 import { useToast } from "@/lib/toast";
 import { computeAnalystStats, type AnalystPrediction, type AnalystStats } from "@/lib/ideas-utils";
+import { PropChallengeSimulator } from "@/components/challenges/PropChallengeSimulator";
+import type { PropChallengeRules } from "@/lib/prop-challenge";
 import {
   Trophy,
   TrendingUp,
@@ -75,6 +77,12 @@ type FundedRunState = {
   visible_bars: Array<{ time: number; open: number; high: number; low: number; close: number; volume: number }>;
   trades?: FundedClosedTrade[];
   equity_history?: number[];
+  current_utc_day?: string;
+  day_start_baseline?: number;
+  daily_loss_floor?: number;
+  max_drawdown_floor?: number;
+  profit_target_level?: number;
+  trading_days_utc?: string[];
 };
 
 type LeaderboardRow = {
@@ -126,6 +134,7 @@ export default function ChallengesPage() {
   const [riskPct, setRiskPct] = React.useState(30);
   const [fundedSlInput, setFundedSlInput] = React.useState("");
   const [fundedTpInput, setFundedTpInput] = React.useState("");
+  const [selectedPropRules, setSelectedPropRules] = React.useState<PropChallengeRules | null>(null);
 
   // Top Traders Leaderboard & Analyst Leaderboard
   const [leaderboard, setLeaderboard] = React.useState<LeaderboardRow[]>([]);
@@ -225,7 +234,23 @@ export default function ChallengesPage() {
         const resp = await fetch(`${getApiBaseUrl()}/api/v1/challenges/funded`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-          body: JSON.stringify({ symbol: sym, timeframe: "1h" }),
+          body: JSON.stringify({
+            symbol: sym,
+            timeframe: "1h",
+            ...(selectedPropRules
+              ? {
+                  rules: {
+                    initial_balance: selectedPropRules.initialBalance,
+                    profit_target_pct: selectedPropRules.profitTargetPct,
+                    daily_dd_pct: selectedPropRules.dailyDdLimitPct,
+                    max_dd_pct: selectedPropRules.maxDdLimitPct,
+                    drawdown_mode: selectedPropRules.drawdownMode,
+                    lock_trailing_at_initial: selectedPropRules.lockTrailingAtInitial,
+                    min_trading_days: selectedPropRules.minTradingDays,
+                  },
+                }
+              : {}),
+          }),
         });
         const json = await resp.json().catch(() => ({}));
         if (!resp.ok) throw new Error(json.detail || `Error ${resp.status}`);
@@ -242,7 +267,7 @@ export default function ChallengesPage() {
         setFundedLoading(false);
       }
     },
-    [fundedSym, getToken, addToast, tx]
+    [fundedSym, getToken, addToast, tx, selectedPropRules]
   );
 
   const loadFundedChallenge = React.useCallback(async () => {
@@ -1030,6 +1055,29 @@ export default function ChallengesPage() {
                 <span dir="ltr">{fundedRun ? fundedRun.idx + 1 : 0} / {fundedRun?.bars_total ?? 0}</span>
               </span>
             </div>
+
+            <PropChallengeSimulator
+              tradeReturnsPct={(fundedRun?.trades ?? []).map((tr) =>
+                fundedRun && fundedRun.initial_balance > 0
+                  ? (tr.pnl / fundedRun.initial_balance) * 100
+                  : 0
+              )}
+              liveAccount={
+                fundedRun
+                  ? {
+                      equity: fundedRun.equity,
+                      balance: fundedRun.cash,
+                      peakEquity: fundedRun.peak_equity,
+                      initialBalance: fundedRun.initial_balance,
+                      currentUtcDay: fundedRun.current_utc_day,
+                      dayStartBaseline: fundedRun.day_start_baseline,
+                      tradingDaysUtc: fundedRun.trading_days_utc,
+                      status: fundedRun.status,
+                    }
+                  : undefined
+              }
+              onRulesChange={setSelectedPropRules}
+            />
 
             {((fundedRun?.equity_history && fundedRun.equity_history.length >= 2) ||
               (fundedRun?.trades && fundedRun.trades.length > 0)) && (

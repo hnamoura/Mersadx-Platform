@@ -97,6 +97,8 @@ export interface DrawingTemplate {
   fibLogScale?: boolean;
   textVAlign?: "top" | "middle" | "bottom";
   riskPct?: number;
+  updatedAt?: number;
+  deletedAt?: number;
 }
 
 export interface DrawingGroup {
@@ -183,6 +185,7 @@ function createInitialDrawingState() {
     favoriteDrawingTools: [...DEFAULT_FAVORITE_DRAWING_TOOLS] as DrawingTool[],
     favoritesBarOpen: false,
     drawingTemplates: [] as DrawingTemplate[],
+    deletedDrawingTemplateIds: {} as Record<string, number>,
     defaultDrawingStyles: {} as Partial<Record<DrawingTool, DrawingDefaultStyle>>,
     selectedDrawingIds: [] as string[],
     drawingGroups: [] as DrawingGroup[],
@@ -230,6 +233,7 @@ export interface DrawingStoreState {
   favoriteDrawingTools: DrawingTool[];
   favoritesBarOpen: boolean;
   drawingTemplates: DrawingTemplate[];
+  deletedDrawingTemplateIds: Record<string, number>;
   defaultDrawingStyles: Partial<Record<DrawingTool, DrawingDefaultStyle>>;
   selectedDrawingIds: string[];
   drawingGroups: DrawingGroup[];
@@ -249,6 +253,7 @@ export interface DrawingStoreState {
   setDrawingTemplates: (
     next: DrawingTemplate[] | ((prev: DrawingTemplate[]) => DrawingTemplate[])
   ) => void;
+  setDeletedDrawingTemplateIds: (next: Record<string, number>) => void;
   setDefaultDrawingStyles: (
     next:
       | Partial<Record<DrawingTool, DrawingDefaultStyle>>
@@ -341,6 +346,8 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
       drawingTemplates:
         typeof next === "function" ? next(state.drawingTemplates) : next,
     })),
+  setDeletedDrawingTemplateIds: (next) =>
+    set({ deletedDrawingTemplateIds: next }),
   setDefaultDrawingStyles: (next) =>
     set((state) => ({
       defaultDrawingStyles:
@@ -404,8 +411,9 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
   saveDrawingTemplate: (name, d) => {
     const clean = name.trim();
     if (!clean) return null;
+    const now = Date.now();
     const tpl: DrawingTemplate = {
-      id: `dtpl-${Date.now()}`,
+      id: `dtpl-${now}`,
       name: clean,
       tool: d.tool,
       color: d.color,
@@ -423,6 +431,7 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
       fibLogScale: d.fibLogScale,
       textVAlign: d.textVAlign,
       riskPct: d.riskPct,
+      updatedAt: now,
     };
     set((state) => ({
       drawingTemplates: [tpl, ...state.drawingTemplates.slice(0, 19)],
@@ -437,6 +446,7 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
         return {
           ...t,
           name: patch.name?.trim() ? patch.name.trim() : t.name,
+          updatedAt: Date.now(),
           ...(d
             ? {
                 tool: d.tool,
@@ -463,6 +473,10 @@ export const useDrawingStore = create<DrawingStoreState>((set, get) => ({
   deleteDrawingTemplate: (id) =>
     set((state) => ({
       drawingTemplates: state.drawingTemplates.filter((t) => t.id !== id),
+      deletedDrawingTemplateIds: {
+        ...state.deletedDrawingTemplateIds,
+        [id]: Date.now(),
+      },
     })),
   saveDrawingAsDefault: (d) =>
     set((state) => ({

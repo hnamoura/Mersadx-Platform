@@ -40,8 +40,10 @@ export const StrategyEquityDock: React.FC = () => {
   const curve = strategy.equityCurve.length > 0 ? strategy.equityCurve : [10000];
   const startEq = curve[0] ?? 10000;
   const endEq = curve[curve.length - 1] ?? startEq;
-  const minEq = Math.min(...curve);
-  const maxEq = Math.max(...curve);
+  const bhEndEq = startEq * (1 + (strategy.buyHoldReturnPct ?? 0) / 100);
+  const alphaPct = Number((strategy.netProfitPct - (strategy.buyHoldReturnPct ?? 0)).toFixed(2));
+  const minEq = Math.min(...curve, startEq, bhEndEq);
+  const maxEq = Math.max(...curve, startEq, bhEndEq);
   const span = Math.max(1e-6, maxEq - minEq);
   const width = 640;
   const height = 84;
@@ -58,6 +60,7 @@ export const StrategyEquityDock: React.FC = () => {
       ? `0,${height} ${polylinePts} ${width},${height}`
       : `0,${height} ${width},${height}`;
   const baseY = padY + (1 - (startEq - minEq) / span) * (height - padY * 2);
+  const bhEndY = padY + (1 - (bhEndEq - minEq) / span) * (height - padY * 2);
   const isUp = strategy.netProfit >= 0;
   const strokeColor = isUp ? "#22c55e" : "#ef4444";
 
@@ -77,7 +80,7 @@ export const StrategyEquityDock: React.FC = () => {
               aria-label={tx("اختر الاستراتيجية", "Select active strategy")}
               value={activeScript.id}
               onChange={(e) => setSelectedId(e.target.value)}
-              className="px-2 py-0.5 rounded border border-border bg-surface-2 text-xs font-medium text-text outline-none focus:border-accent"
+              className="px-2 py-0.5 rounded glass-input text-xs font-medium text-text outline-none focus:border-accent"
             >
               {strategyScripts.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -90,8 +93,8 @@ export const StrategyEquityDock: React.FC = () => {
               {activeScript.title}
             </span>
           )}
-          <div className="hidden sm:flex items-center gap-2 font-mono text-[11px] text-muted">
-            <span className={isUp ? "text-up font-bold" : "text-down font-bold"}>
+          <div className="hidden sm:flex items-center gap-2 font-mono text-[11px] text-muted tabular-nums">
+            <span dir="ltr" className={isUp ? "text-up font-bold" : "text-down font-bold"}>
               {strategy.netProfitPct >= 0 ? "+" : ""}
               {strategy.netProfitPct.toFixed(2)}%
             </span>
@@ -100,13 +103,30 @@ export const StrategyEquityDock: React.FC = () => {
               {tx("صفقات:", "Trades:")} <strong className="text-text">{strategy.totalTrades}</strong>
             </span>
             <span>·</span>
-            <span>
-              {tx("فوز:", "WR:")} <strong className="text-text">{strategy.winRate.toFixed(1)}%</strong>
+            <span
+              data-testid="strategy-dock-ls-pill"
+              dir="ltr"
+              className="px-1.5 py-0.5 rounded glass-chip text-[10px]"
+            >
+              L:{strategy.longTrades} ({strategy.longWinRate.toFixed(0)}%) / S:{strategy.shortTrades} ({strategy.shortWinRate.toFixed(0)}%)
+            </span>
+            <span>·</span>
+            <span
+              data-testid="strategy-dock-alpha-badge"
+              dir="ltr"
+              className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+                alphaPct >= 0
+                  ? "border-up/40 bg-up/10 text-up"
+                  : "border-down/40 bg-down/10 text-down"
+              }`}
+            >
+              vs B&H: {alphaPct >= 0 ? "+" : ""}
+              {alphaPct.toFixed(1)}%
             </span>
             <span>·</span>
             <span>
               {tx("تراجع:", "DD:")}{" "}
-              <strong className="text-down">-{strategy.maxDrawdownPct.toFixed(2)}%</strong>
+              <strong dir="ltr" className="text-down">-{strategy.maxDrawdownPct.toFixed(2)}%</strong>
             </span>
           </div>
         </div>
@@ -117,10 +137,10 @@ export const StrategyEquityDock: React.FC = () => {
             data-testid="toggle-strategy-markers"
             aria-pressed={strategyMarkersVisible}
             onClick={() => setStrategyMarkersVisible(!strategyMarkersVisible)}
-            className={`px-2 py-1 rounded border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
+            className={`px-2 py-1 rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
               strategyMarkersVisible
-                ? "border-accent bg-accent/15 text-accent"
-                : "border-border bg-surface-2 text-muted hover:text-text"
+                ? "glass-chip-active"
+                : "glass-chip text-muted hover:text-text"
             }`}
           >
             <MapPin className="w-3 h-3" />
@@ -131,10 +151,10 @@ export const StrategyEquityDock: React.FC = () => {
             data-testid="toggle-strategy-equity"
             aria-pressed={strategyEquityDocked}
             onClick={() => setStrategyEquityDocked(!strategyEquityDocked)}
-            className={`px-2 py-1 rounded border text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
+            className={`px-2 py-1 rounded text-[11px] font-medium inline-flex items-center gap-1 transition-colors ${
               strategyEquityDocked
-                ? "border-accent bg-accent/15 text-accent"
-                : "border-border bg-surface-2 text-muted hover:text-text"
+                ? "glass-chip-active"
+                : "glass-chip text-muted hover:text-text"
             }`}
           >
             <TrendingUp className="w-3 h-3" />
@@ -146,7 +166,7 @@ export const StrategyEquityDock: React.FC = () => {
               setPaperTerminalTab("strategy");
               setPaperTerminalOpen(true);
             }}
-            className="px-2 py-1 rounded border border-border bg-surface-2 text-[11px] text-muted hover:text-text inline-flex items-center gap-1"
+            className="px-2 py-1 rounded glass-chip text-[11px] text-muted hover:text-text inline-flex items-center gap-1"
             title={tx("فتح مختبر الاستراتيجيات", "Open full Strategy Tester")}
           >
             <BarChart2 className="w-3 h-3" />
@@ -158,29 +178,33 @@ export const StrategyEquityDock: React.FC = () => {
       {strategyEquityDocked && curve.length > 1 && (
         <div
           data-testid="chart-strategy-equity-dock"
-          className="mt-2 rounded-lg border border-border bg-surface-2/80 p-2"
+          className="mt-2 rounded-lg glass-surface border border-border p-2"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-muted mb-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-muted mb-1 tabular-nums">
             <div className="flex flex-wrap items-center gap-3">
               <span>
                 {tx("رأس المال:", "Equity:")}{" "}
-                <strong className="text-text">{endEq.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
+                <strong dir="ltr" className="text-text">{endEq.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
               </span>
               <span>
                 {tx("البداية:", "Start:")}{" "}
-                <strong className="text-text">{startEq.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
+                <strong dir="ltr" className="text-text">{startEq.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
               </span>
               <span>
                 {tx("القمة:", "Peak:")}{" "}
-                <strong className="text-up">{maxEq.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
+                <strong dir="ltr" className="text-up">{maxEq.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
               </span>
               <span>
                 {tx("صافي الربح:", "Net:")}{" "}
-                <strong className={isUp ? "text-up" : "text-down"}>
+                <strong dir="ltr" className={isUp ? "text-up" : "text-down"}>
                   {strategy.netProfit >= 0 ? "+" : ""}
                   {strategy.netProfit.toFixed(2)} ({strategy.netProfitPct >= 0 ? "+" : ""}
                   {strategy.netProfitPct.toFixed(2)}%)
                 </strong>
+              </span>
+              <span dir="ltr" className="text-amber-400">
+                B&H: {(strategy.buyHoldReturnPct ?? 0) >= 0 ? "+" : ""}
+                {(strategy.buyHoldReturnPct ?? 0).toFixed(2)}%
               </span>
             </div>
             <button
@@ -192,38 +216,51 @@ export const StrategyEquityDock: React.FC = () => {
               <X className="w-3.5 h-3.5" />
             </button>
           </div>
-          <svg
-            viewBox={`0 0 ${width} ${height}`}
-            preserveAspectRatio="none"
-            className="w-full h-20 block overflow-visible"
-            role="img"
-            aria-label={tx("منحنى رأس مال الاستراتيجية", "Strategy equity curve")}
-          >
-            <defs>
-              <linearGradient id={`eq-grad-${activeScript.id}`} x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0%" stopColor={strokeColor} stopOpacity="0.28" />
-                <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
-              </linearGradient>
-            </defs>
-            <line
-              x1={0}
-              y1={baseY}
-              x2={width}
-              y2={baseY}
-              stroke="#64748b"
-              strokeDasharray="3 3"
-              strokeWidth="1"
-            />
-            <polygon points={areaPts} fill={`url(#eq-grad-${activeScript.id})`} />
-            <polyline
-              fill="none"
-              stroke={strokeColor}
-              strokeWidth="2"
-              strokeLinejoin="round"
-              strokeLinecap="round"
-              points={polylinePts}
-            />
-          </svg>
+          <div dir="ltr">
+            <svg
+              viewBox={`0 0 ${width} ${height}`}
+              preserveAspectRatio="none"
+              className="w-full h-20 block overflow-visible"
+              role="img"
+              aria-label={tx("منحنى رأس مال الاستراتيجية", "Strategy equity curve")}
+            >
+              <defs>
+                <linearGradient id={`eq-grad-${activeScript.id}`} x1="0" x2="0" y1="0" y2="1">
+                  <stop offset="0%" stopColor={strokeColor} stopOpacity="0.28" />
+                  <stop offset="100%" stopColor={strokeColor} stopOpacity="0.02" />
+                </linearGradient>
+              </defs>
+              <line
+                x1={0}
+                y1={baseY}
+                x2={width}
+                y2={baseY}
+                stroke="#64748b"
+                strokeDasharray="3 3"
+                strokeWidth="1"
+              />
+              <line
+                data-testid="strategy-dock-bh-line"
+                x1={0}
+                y1={baseY}
+                x2={width}
+                y2={bhEndY}
+                stroke="#f59e0b"
+                strokeDasharray="5 4"
+                strokeWidth="1.4"
+                strokeOpacity="0.85"
+              />
+              <polygon points={areaPts} fill={`url(#eq-grad-${activeScript.id})`} />
+              <polyline
+                fill="none"
+                stroke={strokeColor}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                strokeLinecap="round"
+                points={polylinePts}
+              />
+            </svg>
+          </div>
         </div>
       )}
     </div>

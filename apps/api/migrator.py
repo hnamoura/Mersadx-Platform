@@ -63,6 +63,11 @@ _LEGACY_MARKERS: Dict[str, str] = {
         "where table_schema='public' and table_name='paper_orders' "
         "and column_name='liquidation_price') as ok;"
     ),
+    "20261223000013_templates_journal_sync.sql": (
+        "select exists(select 1 from information_schema.columns "
+        "where table_schema='public' and table_name='user_preferences' "
+        "and column_name='journal_data_json') as ok;"
+    ),
 }
 
 

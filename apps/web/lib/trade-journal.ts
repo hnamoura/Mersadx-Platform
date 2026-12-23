@@ -32,6 +32,7 @@ export interface JournalTradeEntry extends JournalMetadata {
   openedAt: number;
   closedAt: number;
   closeReason?: string;
+  updatedAt?: number;
 }
 
 export interface JournalPersistenceEnvelopeV1 {
@@ -39,6 +40,7 @@ export interface JournalPersistenceEnvelopeV1 {
   updatedAt: number;
   manualEntries: JournalTradeEntry[];
   overridesByOrderId: Record<string, Partial<JournalMetadata> & { updatedAt: number }>;
+  deletedManualIds?: Record<string, number>;
 }
 
 export const SETUP_TAG_OPTIONS: readonly JournalTagOption[] = [

@@ -59,12 +59,15 @@ export interface IndicatorTemplate {
     params: Record<string, number | string | boolean>;
     color?: string;
   }>;
+  updatedAt?: number;
+  deletedAt?: number;
 }
 
 export interface IndicatorStoreState {
   activeIndicators: ActiveIndicator[];
   favoriteIndicatorIds: string[];
   indicatorTemplates: IndicatorTemplate[];
+  deletedIndicatorTemplateIds: Record<string, number>;
   indicatorView: IndicatorView;
   indicatorSource: IndicatorSource;
   indicatorCategory: IndicatorCategory | null;
@@ -80,6 +83,7 @@ export interface IndicatorStoreState {
   setIndicatorTemplates: (
     next: IndicatorTemplate[] | ((prev: IndicatorTemplate[]) => IndicatorTemplate[])
   ) => void;
+  setDeletedIndicatorTemplateIds: (next: Record<string, number>) => void;
   setIndicatorView: (view: IndicatorView) => void;
   setIndicatorSource: (source: IndicatorSource) => void;
   setIndicatorCategory: (category: IndicatorCategory | null) => void;
@@ -107,6 +111,7 @@ function createInitialIndicatorState() {
     activeIndicators: [] as ActiveIndicator[],
     favoriteIndicatorIds: [] as string[],
     indicatorTemplates: [] as IndicatorTemplate[],
+    deletedIndicatorTemplateIds: {} as Record<string, number>,
     indicatorView: "all" as IndicatorView,
     indicatorSource: "built-in" as IndicatorSource,
     indicatorCategory: null as IndicatorCategory | null,
@@ -142,6 +147,8 @@ export const useIndicatorStore = create<IndicatorStoreState>((set, get) => ({
       indicatorTemplates:
         typeof next === "function" ? next(state.indicatorTemplates) : next,
     })),
+  setDeletedIndicatorTemplateIds: (next) =>
+    set({ deletedIndicatorTemplateIds: next }),
   setIndicatorView: (view) => set({ indicatorView: view }),
   setIndicatorSource: (source) => set({ indicatorSource: source }),
   setIndicatorCategory: (category) => set({ indicatorCategory: category }),
@@ -217,8 +224,9 @@ export const useIndicatorStore = create<IndicatorStoreState>((set, get) => ({
     const clean = name.trim();
     const active = get().activeIndicators;
     if (!clean || active.length === 0) return null;
+    const now = Date.now();
     const entry: IndicatorTemplate = {
-      id: `tpl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `tpl-${now}-${Math.random().toString(36).slice(2, 6)}`,
       name: clean,
       items: active.map((i) => ({
         defId: i.defId,
@@ -227,6 +235,7 @@ export const useIndicatorStore = create<IndicatorStoreState>((set, get) => ({
         params: i.params,
         color: i.color,
       })),
+      updatedAt: now,
     };
     set((state) => ({
       indicatorTemplates: [entry, ...state.indicatorTemplates.slice(0, 19)],
@@ -236,6 +245,10 @@ export const useIndicatorStore = create<IndicatorStoreState>((set, get) => ({
   deleteIndicatorTemplate: (id) =>
     set((state) => ({
       indicatorTemplates: state.indicatorTemplates.filter((t) => t.id !== id),
+      deletedIndicatorTemplateIds: {
+        ...state.deletedIndicatorTemplateIds,
+        [id]: Date.now(),
+      },
     })),
   resetIndicators: () => set(createInitialIndicatorState()),
 }));

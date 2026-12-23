@@ -2698,28 +2698,120 @@ async def resolve_puzzle_challenge(
     }
 
 
+def _utc_day_key(ts_ms: Any) -> str:
+    try:
+        val = float(ts_ms or 0)
+        if val > 1e12:
+            val = val / 1000.0
+        if val <= 0:
+            return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        return datetime.fromtimestamp(val, tz=timezone.utc).strftime("%Y-%m-%d")
+    except Exception:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+
+def _normalize_funded_rules(raw: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Safely normalize optional prop-challenge rules; legacy default when omitted."""
+    if not isinstance(raw, dict):
+        return {
+            "initial_balance": 100000.0,
+            "profit_target_pct": 8.0,
+            "daily_dd_pct": 0.0,
+            "max_dd_pct": 4.0,
+            "drawdown_mode": "static",
+            "lock_trailing_at_initial": True,
+            "min_trading_days": 0,
+        }
+
+    def _clamp_float(key: str, default: float, lo: float, hi: float) -> float:
+        try:
+            v = float(raw.get(key, default))
+        except Exception:
+            v = default
+        if not math.isfinite(v):
+            v = default
+        return max(lo, min(hi, round(v, 2)))
+
+    def _clamp_int(key: str, default: int, lo: int, hi: int) -> int:
+        try:
+            v = int(raw.get(key, default))
+        except Exception:
+            v = default
+        return max(lo, min(hi, v))
+
+    mode_raw = str(raw.get("drawdown_mode") or raw.get("dd_mode") or "static").lower()
+    dd_mode = "trailing" if mode_raw == "trailing" else "static"
+    daily_raw = raw.get("daily_dd_pct")
+    daily_dd = _clamp_float("daily_dd_pct", 0.0, 0.0, 25.0) if daily_raw is not None else 0.0
+
+    return {
+        "initial_balance": _clamp_float("initial_balance", 100000.0, 10000.0, 500000.0),
+        "profit_target_pct": _clamp_float("profit_target_pct", 8.0, 1.0, 50.0),
+        "daily_dd_pct": daily_dd,
+        "max_dd_pct": _clamp_float("max_dd_pct", 4.0, 2.0, 50.0),
+        "drawdown_mode": dd_mode,
+        "lock_trailing_at_initial": bool(raw.get("lock_trailing_at_initial", True)),
+        "min_trading_days": _clamp_int("min_trading_days", 0, 0, 30),
+    }
+
+
+def _compute_funded_floors(
+    rules: Dict[str, Any], peak_equity: float, day_start_baseline: float
+) -> Tuple[float, float, float]:
+    init_bal = float(rules.get("initial_balance") or 100000.0)
+    target_pct = float(rules.get("profit_target_pct") or 8.0)
+    daily_pct = float(rules.get("daily_dd_pct") or 0.0)
+    max_pct = float(rules.get("max_dd_pct") or 4.0)
+    dd_mode = str(rules.get("drawdown_mode") or "static")
+    lock_initial = bool(rules.get("lock_trailing_at_initial", True))
+
+    profit_target = round(init_bal * (1.0 + target_pct / 100.0), 2)
+    daily_floor = round(day_start_baseline * (1.0 - daily_pct / 100.0), 2) if daily_pct > 0 else 0.0
+    if dd_mode == "trailing":
+        raw_floor = peak_equity * (1.0 - max_pct / 100.0)
+        max_floor = round(min(init_bal, raw_floor) if lock_initial else raw_floor, 2)
+    else:
+        max_floor = round(init_bal * (1.0 - max_pct / 100.0), 2)
+    return profit_target, daily_floor, max_floor
+
+
 def _sanitize_funded_run(row: Dict[str, Any]) -> Dict[str, Any]:
     state = dict(row.get("state_json") or {})
     series = list(state.get("series") or [])
     idx = max(0, min(len(series) - 1, int(state.get("idx") or 40))) if series else 0
     visible_bars = series[: idx + 1] if series else []
+    rules = _normalize_funded_rules(state.get("rules"))
+    init_bal = float(row.get("initial_balance") or rules["initial_balance"])
+    rules["initial_balance"] = init_bal
+    peak_eq = float(row.get("peak_equity") or init_bal)
+    day_start = float(state.get("day_start_baseline") or init_bal)
+    cur_day = str(state.get("current_utc_day") or _utc_day_key(visible_bars[-1]["time"] if visible_bars else 0))
+    trading_days = list(state.get("trading_days_utc") or [])
+    profit_target, daily_floor, max_floor = _compute_funded_floors(rules, peak_eq, day_start)
     return {
         "id": row.get("id"),
         "symbol": row.get("symbol"),
         "timeframe": row.get("timeframe"),
         "status": row.get("status"),
-        "initial_balance": float(row.get("initial_balance") or 100000.0),
-        "equity": float(row.get("equity") or 100000.0),
-        "peak_equity": float(row.get("peak_equity") or 100000.0),
+        "initial_balance": init_bal,
+        "equity": float(row.get("equity") or init_bal),
+        "peak_equity": peak_eq,
         "max_drawdown_pct": float(row.get("max_drawdown_pct") or 0.0),
         "idx": idx,
         "bars_total": len(series),
-        "cash": float(state.get("cash") or 100000.0),
+        "cash": float(state.get("cash") or init_bal),
         "pos": state.get("pos"),
         "last_event": state.get("last_event"),
         "visible_bars": visible_bars,
         "trades": list(state.get("trades") or []),
-        "equity_history": list(state.get("equity_history") or [float(row.get("initial_balance") or 100000.0)]),
+        "equity_history": list(state.get("equity_history") or [init_bal]),
+        "rules": rules,
+        "current_utc_day": cur_day,
+        "day_start_baseline": day_start,
+        "daily_loss_floor": daily_floor,
+        "max_drawdown_floor": max_floor,
+        "profit_target_level": profit_target,
+        "trading_days_utc": trading_days,
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
     }
@@ -2728,6 +2820,7 @@ def _sanitize_funded_run(row: Dict[str, Any]) -> Dict[str, Any]:
 class FundedStartRequest(BaseModel):
     symbol: str = Field("BTCUSDT", min_length=1, max_length=32)
     timeframe: str = Field("1h", min_length=1, max_length=16)
+    rules: Optional[Dict[str, Any]] = None
 
 
 class FundedActionRequest(BaseModel):
@@ -2801,6 +2894,10 @@ async def start_funded_challenge(
     if len(series) < 60:
         raise HTTPException(status_code=422, detail=f"Insufficient OHLCV bars for {symbol}")
 
+    rules = _normalize_funded_rules(req.rules)
+    init_bal = float(rules["initial_balance"])
+    start_day = _utc_day_key(series[40].get("time"))
+
     headers = get_service_role_headers("return=representation")
     async with httpx.AsyncClient(timeout=12.0) as client:
         # Close out any prior unfinished funded challenge runs cleanly
@@ -2826,15 +2923,19 @@ async def start_funded_challenge(
                 "symbol": symbol,
                 "timeframe": timeframe,
                 "status": "active",
-                "initial_balance": 100000,
-                "equity": 100000,
-                "peak_equity": 100000,
+                "initial_balance": init_bal,
+                "equity": init_bal,
+                "peak_equity": init_bal,
                 "max_drawdown_pct": 0,
                 "state_json": {
                     "idx": 40,
-                    "cash": 100000.0,
+                    "cash": init_bal,
                     "pos": None,
                     "last_event": None,
+                    "rules": rules,
+                    "current_utc_day": start_day,
+                    "day_start_baseline": init_bal,
+                    "trading_days_utc": [],
                     "series": series,
                 },
             },
@@ -2886,14 +2987,21 @@ async def step_funded_challenge(
         series = list(state.get("series") or [])
         if not series:
             raise HTTPException(status_code=422, detail="Challenge bar series missing")
+        rules = _normalize_funded_rules(state.get("rules"))
+        init_bal = float(row.get("initial_balance") or rules["initial_balance"])
+        rules["initial_balance"] = init_bal
         idx = max(0, min(len(series) - 1, int(state.get("idx") or 40)))
-        cash = float(state.get("cash") or 100000.0)
+        cash = float(state.get("cash") or init_bal)
         pos = dict(state["pos"]) if isinstance(state.get("pos"), dict) else None
         trades = list(state.get("trades") or [])
-        eq_hist = list(state.get("equity_history") or [float(row.get("initial_balance") or 100000.0)])
+        eq_hist = list(state.get("equity_history") or [init_bal])
+        cur_day = str(state.get("current_utc_day") or _utc_day_key(series[idx].get("time")))
+        day_start_baseline = float(state.get("day_start_baseline") or init_bal)
+        trading_days_utc = list(state.get("trading_days_utc") or [])
         last_event: Optional[str] = None
         cur_bar = series[idx]
         cur_px = float(cur_bar["close"])
+        _, prev_equity, _ = _compute_funded_equity(cash, pos, cur_bar)
 
         def _record_closed_trade(closed_pos: Dict[str, Any], exit_px: float, pnl_val: float, reason: str) -> None:
             trades.append({
@@ -2905,6 +3013,11 @@ async def step_funded_challenge(
                 "reason": reason,
                 "bar_idx": idx,
             })
+
+        def _mark_trading_day(day_key: str) -> None:
+            if day_key and day_key not in trading_days_utc:
+                trading_days_utc.append(day_key)
+                trading_days_utc.sort()
 
         if req.action in ("buy", "sell"):
             if pos and pos.get("side") != ("long" if req.action == "buy" else "short"):
@@ -2926,6 +3039,7 @@ async def step_funded_challenge(
                     "sl": req.stop_loss,
                     "tp": req.take_profit,
                 }
+                _mark_trading_day(cur_day)
                 last_event = f"opened_{pos['side']}"
         elif req.action == "close":
             if pos:
@@ -2937,17 +3051,23 @@ async def step_funded_challenge(
                 cash += pnl
                 _record_closed_trade(pos, cur_px, pnl, "manual")
                 pos = None
+                _mark_trading_day(cur_day)
                 last_event = "closed_manual"
         elif req.action == "next_bar":
             if idx < len(series) - 1:
                 idx += 1
                 cur_bar = series[idx]
+                next_day = _utc_day_key(cur_bar.get("time"))
+                if next_day != cur_day:
+                    cur_day = next_day
+                    day_start_baseline = round(max(cash, prev_equity), 2)
                 prev_cash = cash
                 cash, _, hit_reason = _compute_funded_equity(cash, pos, cur_bar)
                 if hit_reason and pos:
                     exit_px = float(pos.get("tp") or cur_bar["close"]) if hit_reason == "hit_tp" else float(pos.get("sl") or cur_bar["close"])
                     _record_closed_trade(pos, exit_px, cash - prev_cash, hit_reason)
                     pos = None
+                    _mark_trading_day(cur_day)
                     last_event = hit_reason
             else:
                 last_event = "end_of_series"
@@ -2959,19 +3079,32 @@ async def step_funded_challenge(
             eq_hist.append(equity)
             if len(eq_hist) > 120:
                 eq_hist = eq_hist[-120:]
-        peak_equity = round(max(float(row.get("peak_equity") or 100000.0), equity), 2)
+        peak_equity = round(max(float(row.get("peak_equity") or init_bal), equity), 2)
         dd_from_peak = ((peak_equity - equity) / peak_equity) * 100.0 if peak_equity > 0 else 0.0
         max_dd = round(max(float(row.get("max_drawdown_pct") or 0.0), dd_from_peak), 2)
 
+        profit_target_level, daily_loss_floor, max_drawdown_floor = _compute_funded_floors(
+            rules, peak_equity, day_start_baseline
+        )
+        daily_dd_pct = float(rules.get("daily_dd_pct") or 0.0)
+        min_trading_days = int(rules.get("min_trading_days") or 0)
+
         next_status = "active"
-        if equity <= 96000.0:
+        if daily_dd_pct > 0 and equity <= daily_loss_floor:
+            next_status = "breached"
+            pos = None
+            last_event = "breached_daily_dd"
+        elif equity <= max_drawdown_floor:
             next_status = "breached"
             pos = None
             last_event = "breached_drawdown"
-        elif equity >= 108000.0:
-            next_status = "passed"
-            pos = None
-            last_event = "passed_target"
+        elif equity >= profit_target_level:
+            if len(trading_days_utc) >= min_trading_days:
+                next_status = "passed"
+                pos = None
+                last_event = "passed_target"
+            else:
+                last_event = "target_reached_waiting_days"
         elif idx >= len(series) - 1 and req.action == "next_bar":
             next_status = "completed"
 
@@ -2987,6 +3120,10 @@ async def step_funded_challenge(
                 "last_event": last_event,
                 "trades": trades[-100:],
                 "equity_history": eq_hist,
+                "rules": rules,
+                "current_utc_day": cur_day,
+                "day_start_baseline": day_start_baseline,
+                "trading_days_utc": trading_days_utc,
                 "series": series,
             },
         }

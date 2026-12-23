@@ -19,6 +19,7 @@ import {
   Save,
   FilePlus,
   Download,
+  Upload,
   SlidersHorizontal,
   Sparkles,
   LayoutDashboard,
@@ -30,6 +31,7 @@ import { useChartStore, type ScriptInputDef } from "@/lib/store";
 import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
 import { StrategyTesterView } from "@/components/scripting/StrategyTesterView";
 import { NewScriptWizard } from "@/components/scripting/NewScriptWizard";
+import { PineImportModal, type PineImportPayload } from "@/components/scripting/PineImportModal";
 import { SellerDashboardModal } from "@/components/store/SellerDashboardModal";
 import { getEditWindowStatus } from "@/lib/store-bundles";
 import { mersadScriptExtensions } from "@/lib/scripting/codemirror-mersadscript";
@@ -152,6 +154,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const [exportMenuOpen, setExportMenuOpen] = React.useState(false);
   const [examplesDrawerOpen, setExamplesDrawerOpen] = React.useState(false);
   const [wizardOpen, setWizardOpen] = React.useState(false);
+  const [pineModalOpen, setPineModalOpen] = React.useState(false);
   const [sellerDashboardOpen, setSellerDashboardOpen] = React.useState(false);
   const optionsMenuRef = React.useRef<HTMLDivElement>(null);
   const exportMenuRef = React.useRef<HTMLDivElement>(null);
@@ -342,7 +345,9 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     if (!open) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (wizardOpen) {
+        if (pineModalOpen) {
+          setPineModalOpen(false);
+        } else if (wizardOpen) {
           setWizardOpen(false);
         } else if (optionsMenuOpen) {
           setOptionsMenuOpen(false);
@@ -370,7 +375,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       window.removeEventListener("keydown", onEsc);
       document.removeEventListener("mousedown", onMouseDown);
     };
-  }, [open, onClose, optionsMenuOpen, exportMenuOpen, examplesDrawerOpen, wizardOpen]);
+  }, [open, onClose, optionsMenuOpen, exportMenuOpen, examplesDrawerOpen, wizardOpen, pineModalOpen]);
 
   React.useEffect(() => {
     if (open && editorContainerRef.current) {
@@ -1185,6 +1190,16 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                   <span className="hidden lg:inline">{tx("المعالج", "Wizard")}</span>
                 </button>
                 <button
+                  className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text"
+                  onClick={() => setPineModalOpen(true)}
+                  title={tx("استيراد سكربت Pine وتحويله إلى MersadScript", "Import Pine Script to MersadScript")}
+                  aria-label={tx("استيراد Pine", "Import Pine")}
+                  data-testid="open-pine-import-btn"
+                >
+                  <Upload className="w-3 h-3" />
+                  <span className="hidden lg:inline">{tx("استيراد Pine", "Import Pine")}</span>
+                </button>
+                <button
                   className={`px-2 h-7 rounded border text-xs flex items-center gap-1 transition-colors ${
                     examplesDrawerOpen
                       ? "border-accent bg-accent/15 text-accent"
@@ -1852,6 +1867,34 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
         initialLanguage={language}
         onClose={() => setWizardOpen(false)}
         onCreate={handleWizardCreate}
+      />
+      <PineImportModal
+        open={pineModalOpen}
+        onClose={() => setPineModalOpen(false)}
+        onInsert={(payload: PineImportPayload) => {
+          setLanguage("mersadscript");
+          setTitle(payload.title);
+          setIsOverlay(payload.overlay);
+          setScriptKind(payload.kind === "strategy" ? "strategy" : "indicator");
+          setSource(payload.code);
+          setEditingScriptId(null);
+          setError(null);
+          setResult(null);
+          add({
+            type: payload.warningCount > 0 ? "info" : "success",
+            title: tx(
+              `تم استيراد "${payload.title}" (${payload.coveragePct}% تغطية)`,
+              `Imported "${payload.title}" (${payload.coveragePct}% coverage)`
+            ),
+            description:
+              payload.warningCount > 0
+                ? tx(
+                    `${payload.warningCount} تحذير لأسطر غير مدعومة — راجع التعليقات داخل الكود.`,
+                    `${payload.warningCount} warning${payload.warningCount === 1 ? "" : "s"} — check inline # comments.`
+                  )
+                : tx("جاهز للتشغيل على الرسم البياني.", "Ready to run on the chart."),
+          });
+        }}
       />
       <SellerDashboardModal
         open={sellerDashboardOpen}

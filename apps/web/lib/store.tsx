@@ -58,6 +58,15 @@ import {
   type DrawingTool,
   type MagnetMode,
 } from "@/lib/stores/drawing-store";
+import {
+  useJournalStore,
+  subscribeJournalMutations,
+} from "@/lib/stores/journal-store";
+import {
+  attachTombstones,
+  extractTombstones,
+  mergeTemplatesById,
+} from "@/lib/cloud-sync-merge";
 export { ELLIOTT_DEGREES };
 export type {
   CustomChartScript,
@@ -329,6 +338,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const setFavoritesBarOpen = useDrawingStore((s) => s.setFavoritesBarOpen);
   const drawingTemplates = useDrawingStore((s) => s.drawingTemplates);
   const setDrawingTemplates = useDrawingStore((s) => s.setDrawingTemplates);
+  const deletedDrawingTemplateIds = useDrawingStore((s) => s.deletedDrawingTemplateIds);
+  const setDeletedDrawingTemplateIds = useDrawingStore((s) => s.setDeletedDrawingTemplateIds);
   const saveDrawingTemplateAction = useDrawingStore((s) => s.saveDrawingTemplate);
   const updateDrawingTemplateAction = useDrawingStore((s) => s.updateDrawingTemplate);
   const deleteDrawingTemplateAction = useDrawingStore((s) => s.deleteDrawingTemplate);
@@ -439,6 +450,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   // cloud-synced templates, notes & portfolio
   const indicatorTemplates = useIndicatorStore((s) => s.indicatorTemplates);
   const setIndicatorTemplates = useIndicatorStore((s) => s.setIndicatorTemplates);
+  const deletedIndicatorTemplateIds = useIndicatorStore((s) => s.deletedIndicatorTemplateIds);
+  const setDeletedIndicatorTemplateIds = useIndicatorStore((s) => s.setDeletedIndicatorTemplateIds);
   const [symbolNotes, setSymbolNotesState] = React.useState<Record<string, string>>({});
   const [portfolioEntries, setPortfolioEntries] = React.useState<PortfolioEntry[]>([]);
   const [replayProgressMap, setReplayProgressMap] = React.useState<
@@ -784,6 +797,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const parsed = JSON.parse(rawTpl);
         if (Array.isArray(parsed)) setDrawingTemplates(parsed);
       }
+      const rawDrawTomb = localStorage.getItem("mersadx:draw-template-tombstones");
+      if (rawDrawTomb) {
+        const parsedTomb = JSON.parse(rawDrawTomb);
+        if (parsedTomb && typeof parsedTomb === "object") setDeletedDrawingTemplateIds(parsedTomb);
+      }
       const rawDef = localStorage.getItem("mersadx:drawDefaults");
       if (rawDef) {
         const parsedDef = JSON.parse(rawDef);
@@ -834,6 +852,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         const parsed = JSON.parse(rawIndTpl);
         if (Array.isArray(parsed)) setIndicatorTemplates(parsed.slice(0, 20));
       }
+      const rawIndTomb = localStorage.getItem("mersadx:ind-template-tombstones");
+      if (rawIndTomb) {
+        const parsedTomb = JSON.parse(rawIndTomb);
+        if (parsedTomb && typeof parsedTomb === "object") setDeletedIndicatorTemplateIds(parsedTomb);
+      }
+      useJournalStore.getState().hydrateFromStorage();
       const rawNotes = localStorage.getItem("mersadx:notes");
       if (rawNotes) {
         const parsed = JSON.parse(rawNotes);
@@ -1294,10 +1318,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     if (typeof window === "undefined" || !localHydrated) return;
     try {
       localStorage.setItem("mersadx:ind-templates", JSON.stringify(indicatorTemplates));
+      localStorage.setItem("mersadx:ind-template-tombstones", JSON.stringify(deletedIndicatorTemplateIds));
     } catch {
       // ignore
     }
-  }, [indicatorTemplates, localHydrated]);
+  }, [indicatorTemplates, deletedIndicatorTemplateIds, localHydrated]);
 
   React.useEffect(() => {
     if (typeof window === "undefined" || !localHydrated || suppressAccountPersistRef.current) return;
@@ -1331,11 +1356,12 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     try {
       localStorage.setItem("mersadx:favTools", JSON.stringify(favoriteDrawingTools));
       localStorage.setItem("mersadx:drawTemplates", JSON.stringify(drawingTemplates));
+      localStorage.setItem("mersadx:draw-template-tombstones", JSON.stringify(deletedDrawingTemplateIds));
       localStorage.setItem("mersadx:drawDefaults", JSON.stringify(defaultDrawingStyles));
     } catch {
       // ignore
     }
-  }, [favoriteDrawingTools, drawingTemplates, defaultDrawingStyles, localHydrated]);
+  }, [favoriteDrawingTools, drawingTemplates, deletedDrawingTemplateIds, defaultDrawingStyles, localHydrated]);
 
   React.useEffect(() => {
     if (
@@ -1692,10 +1718,54 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
             setFavoriteDrawingTools(prefs.favorite_tools_json as DrawingTool[]);
           }
           if (Array.isArray(prefs.drawing_templates_json)) {
-            setDrawingTemplates(prefs.drawing_templates_json);
+            const localDraw = useDrawingStore.getState();
+            const localDrawWithTombstones = attachTombstones(
+              localDraw.drawingTemplates,
+              localDraw.deletedDrawingTemplateIds,
+              (id, deletedAt) => ({
+                id,
+                name: "",
+                tool: "trendline" as DrawingTool,
+                color: "#3b82f6",
+                updatedAt: deletedAt,
+                deletedAt,
+              })
+            );
+            const mergedDraw = mergeTemplatesById(
+              localDrawWithTombstones,
+              prefs.drawing_templates_json as DrawingTemplate[],
+              { maxItems: 50 }
+            );
+            setDrawingTemplates(mergedDraw.active);
+            setDeletedDrawingTemplateIds(extractTombstones(mergedDraw.withTombstones));
           }
           if (Array.isArray(prefs.indicator_templates_json)) {
-            setIndicatorTemplates(prefs.indicator_templates_json.slice(0, 20));
+            const localInd = useIndicatorStore.getState();
+            const localIndWithTombstones = attachTombstones(
+              localInd.indicatorTemplates,
+              localInd.deletedIndicatorTemplateIds,
+              (id, deletedAt) => ({
+                id,
+                name: "",
+                items: [],
+                updatedAt: deletedAt,
+                deletedAt,
+              })
+            );
+            const mergedInd = mergeTemplatesById(
+              localIndWithTombstones,
+              prefs.indicator_templates_json as IndicatorTemplate[],
+              { maxItems: 20 }
+            );
+            setIndicatorTemplates(mergedInd.active);
+            setDeletedIndicatorTemplateIds(extractTombstones(mergedInd.withTombstones));
+          }
+          if (
+            prefs.journal_data_json &&
+            typeof prefs.journal_data_json === "object" &&
+            prefs.journal_data_json.version === 1
+          ) {
+            useJournalStore.getState().mergeRemoteEnvelope(prefs.journal_data_json);
           }
           if (prefs.replay_progress_json && typeof prefs.replay_progress_json === "object") {
             setReplayProgressMap(prefs.replay_progress_json);
@@ -2108,8 +2178,30 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
           drawingGroups,
         },
         favorite_tools_json: favoriteDrawingTools,
-        drawing_templates_json: drawingTemplates,
-        indicator_templates_json: indicatorTemplates,
+        drawing_templates_json: attachTombstones(
+          drawingTemplates,
+          deletedDrawingTemplateIds,
+          (id, deletedAt) => ({
+            id,
+            name: "",
+            tool: "trendline" as DrawingTool,
+            color: "#3b82f6",
+            updatedAt: deletedAt,
+            deletedAt,
+          })
+        ),
+        indicator_templates_json: attachTombstones(
+          indicatorTemplates,
+          deletedIndicatorTemplateIds,
+          (id, deletedAt) => ({
+            id,
+            name: "",
+            items: [],
+            updatedAt: deletedAt,
+            deletedAt,
+          })
+        ),
+        journal_data_json: useJournalStore.getState().exportEnvelope(),
         replay_progress_json: replayProgressMap,
         custom_scripts_json: customScripts.map(
           ({
@@ -2200,12 +2292,19 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     drawingGroups,
     favoriteDrawingTools,
     drawingTemplates,
+    deletedDrawingTemplateIds,
     indicatorTemplates,
+    deletedIndicatorTemplateIds,
     replayProgressMap,
     customScripts,
   ]);
 
   // Debounced workspace & preference persistence (1500ms) when authenticated
+  const forceCloudSyncRef = React.useRef(forceCloudSync);
+  React.useEffect(() => {
+    forceCloudSyncRef.current = forceCloudSync;
+  }, [forceCloudSync]);
+
   React.useEffect(() => {
     if (!profile || !cloudHydratedRef.current) return;
     const timer = setTimeout(() => {
@@ -2213,6 +2312,43 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
     }, 1500);
     return () => clearTimeout(timer);
   }, [profile, forceCloudSync]);
+
+  // Debounced (1500ms) cloud sync for Trade Journal mutations + flush on tab hide
+  React.useEffect(() => {
+    if (!profile) return;
+    let journalTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleJournalSync = () => {
+      if (!cloudHydratedRef.current) return;
+      if (journalTimer) clearTimeout(journalTimer);
+      journalTimer = setTimeout(() => {
+        journalTimer = null;
+        void forceCloudSyncRef.current();
+      }, 1500);
+    };
+    const unsubscribe = subscribeJournalMutations(scheduleJournalSync);
+    const onVisibilityChange = () => {
+      if (
+        document.visibilityState === "hidden" &&
+        journalTimer &&
+        cloudHydratedRef.current &&
+        (typeof navigator === "undefined" || navigator.onLine)
+      ) {
+        clearTimeout(journalTimer);
+        journalTimer = null;
+        void forceCloudSyncRef.current();
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+    return () => {
+      unsubscribe();
+      if (journalTimer) clearTimeout(journalTimer);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [profile]);
 
   // Persist theme, locale & timezone changes to Supabase profile when signed in
   React.useEffect(() => {
