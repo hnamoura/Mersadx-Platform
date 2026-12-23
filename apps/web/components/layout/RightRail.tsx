@@ -599,6 +599,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             <button
               key={btn.id}
               type="button"
+              data-testid={`right-rail-tab-${btn.id}`}
               onClick={() => {
                 setRailMoreOpen(false);
                 if (tab === btn.id) {
@@ -634,6 +635,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             <button
               key={activeExtra.id}
               type="button"
+              data-testid={`right-rail-tab-${activeExtra.id}`}
               onClick={() => setDrawerOpen((o) => !o)}
               className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors shrink-0 ${
                 drawerOpen

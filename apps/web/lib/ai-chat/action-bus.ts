@@ -1,0 +1,595 @@
+"use client";
+
+import { useAIChatStore } from "@/lib/stores/ai-chat-store";
+import { useMarketStore, type Timeframe } from "@/lib/stores/market-store";
+import { useIndicatorStore } from "@/lib/stores/indicator-store";
+import { useDrawingStore } from "@/lib/stores/drawing-store";
+import { useUIStore } from "@/lib/stores/ui-store";
+import { INDICATOR_DEFS } from "@/lib/indicators";
+import { parseTier1Command } from "@/lib/ai-chat/tier1-parser";
+import type {
+  ActionExecutionContext,
+  ActionExecutorFn,
+  ActionExecutorResult,
+  ChatAction,
+  ChatActionType,
+  ChatHistoryTurn,
+  ChatSlotName,
+  ChatSlotRenderer,
+  ConfirmationPayload,
+  ExecutionMode,
+  Tier2TransportFn,
+} from "@/lib/ai-chat/types";
+
+const SAFETY_GATED_ACTIONS = new Set<ChatActionType>([
+  "request_clear_drawings",
+  "draft_alert",
+  "draft_paper_order",
+]);
+
+let tier2Transport: Tier2TransportFn | null = null;
+const actionExecutors = new Map<ChatActionType, ActionExecutorFn>();
+const chatSlots = new Map<ChatSlotName, ChatSlotRenderer<any>>();
+
+/**
+ * Register the Tier 2 cloud LLM transport (called by Slice F2 without modifying F1 files).
+ */
+export function registerTier2Transport(fn: Tier2TransportFn | null): void {
+  tier2Transport = fn;
+}
+
+export function getTier2Transport(): Tier2TransportFn | null {
+  return tier2Transport;
+}
+
+/**
+ * Register a typed action executor (used by Slices F2/F3 for auto_draw_analysis,
+ * open_script_editor, apply_screener_filter, start_tour, draft_alert, draft_paper_order).
+ * Returns an unregister function.
+ */
+export function registerActionExecutor(
+  actionType: ChatActionType,
+  fn: ActionExecutorFn
+): () => void {
+  actionExecutors.set(actionType, fn);
+  return () => {
+    if (actionExecutors.get(actionType) === fn) {
+      actionExecutors.delete(actionType);
+    }
+  };
+}
+
+/**
+ * Register an optional UI slot renderer (NewsCitationCard, ConfirmationCard,
+ * VoiceInputButton, WalkthroughTour) cleanly from Slices F2/F3.
+ */
+export function registerChatSlot<K extends ChatSlotName>(
+  slotName: K,
+  renderer: ChatSlotRenderer<K>
+): () => void {
+  chatSlots.set(slotName, renderer);
+  return () => {
+    if (chatSlots.get(slotName) === renderer) {
+      chatSlots.delete(slotName);
+    }
+  };
+}
+
+export function getChatSlot<K extends ChatSlotName>(
+  slotName: K
+): ChatSlotRenderer<K> | undefined {
+  return chatSlots.get(slotName) as ChatSlotRenderer<K> | undefined;
+}
+
+export function resetActionBusForTests(): void {
+  tier2Transport = null;
+  actionExecutors.clear();
+  chatSlots.clear();
+}
+
+export function prefersReducedMotion(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+export function shouldUseGhostCursor(executionMode: ExecutionMode): boolean {
+  if (executionMode !== "guided") return false;
+  if (typeof window === "undefined" || typeof document === "undefined") return false;
+  if (prefersReducedMotion()) return false;
+  return true;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+export interface GhostCursorAnimateOptions {
+  glideMs?: number;
+  clickMs?: number;
+  executionMode?: ExecutionMode;
+}
+
+/**
+ * Animate <AgentGhostCursor /> to `[data-testid="<anchor>"]` before executing the action.
+ * Immediately resolves with `false` when in instant mode, reduced motion, or anchor missing/offscreen.
+ */
+export async function animateGhostCursorToAnchor(
+  anchor: string | null | undefined,
+  label: string,
+  options: GhostCursorAnimateOptions = {}
+): Promise<boolean> {
+  const mode = options.executionMode ?? useAIChatStore.getState().executionMode;
+  if (!anchor || !shouldUseGhostCursor(mode)) return false;
+
+  const el = document.querySelector<HTMLElement>(`[data-testid="${anchor}"]`);
+  if (!el) return false;
+
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  const offscreen =
+    rect.right < 0 || rect.left > vw || rect.bottom < 0 || rect.top > vh;
+  if (offscreen) return false;
+
+  const targetX = Math.round(rect.left + rect.width / 2);
+  const targetY = Math.round(rect.top + rect.height / 2);
+  const glideMs = options.glideMs ?? 340;
+  const clickMs = options.clickMs ?? 150;
+
+  const store = useAIChatStore.getState();
+  // Seed starting position near bottom-end chat corner if hidden
+  if (!store.ghostCursor.visible) {
+    const isRtl = document.documentElement.getAttribute("dir") === "rtl";
+    store.setGhostCursor({
+      visible: true,
+      x: isRtl ? 48 : Math.max(48, vw - 48),
+      y: Math.max(48, vh - 48),
+      label,
+      clicking: false,
+      targetAnchor: anchor,
+      instant: true,
+    });
+    // Allow initial frame paint so CSS transition glides cleanly to target
+    await wait(16);
+  }
+
+  useAIChatStore.getState().setGhostCursor({
+    visible: true,
+    x: targetX,
+    y: targetY,
+    label,
+    clicking: false,
+    targetAnchor: anchor,
+    instant: false,
+  });
+
+  await wait(glideMs);
+
+  useAIChatStore.getState().setGhostCursor({ clicking: true });
+  await wait(clickMs);
+  useAIChatStore.getState().setGhostCursor({ clicking: false });
+
+  return true;
+}
+
+function buildSafetyConfirmation(action: ChatAction): ConfirmationPayload {
+  if (action.type === "request_clear_drawings") {
+    const activeSymbol = useMarketStore.getState().symbol;
+    return {
+      kind: "destructive",
+      title_ar: "تأكيد مسح الرسومات",
+      title_en: "Confirm Clear Drawings",
+      summary_ar: `سيتم مسح الرسومات غير المقفلة على ${activeSymbol}. لا يمكن التراجع إلا عبر Undo.`,
+      summary_en: `This will clear unlocked drawings on ${activeSymbol}. You can restore them with Undo.`,
+      action,
+    };
+  }
+  if (action.type === "draft_alert") {
+    const sym = String(action.params.symbol ?? useMarketStore.getState().symbol);
+    const price = action.params.price != null ? String(action.params.price) : "—";
+    const cond = String(action.params.condition ?? "cross");
+    return {
+      kind: "create_alert",
+      title_ar: "تأكيد إنشاء تنبيه سعري",
+      title_en: "Confirm Price Alert",
+      summary_ar: `${sym} · ${cond} @ ${price}`,
+      summary_en: `${sym} · ${cond} @ ${price}`,
+      action,
+    };
+  }
+  const sym = String(action.params.symbol ?? useMarketStore.getState().symbol);
+  const side = String(action.params.side ?? "buy").toUpperCase();
+  const size = action.params.size != null ? String(action.params.size) : "—";
+  return {
+    kind: "place_paper_order",
+    title_ar: "تأكيد أمر تداول ورقي",
+    title_en: "Confirm Paper Order",
+    summary_ar: `${side} ${sym} · الحجم: ${size}`,
+    summary_en: `${side} ${sym} · Size: ${size}`,
+    action,
+  };
+}
+
+function createIndicatorInstance(defId: string) {
+  const def = INDICATOR_DEFS.find((d) => d.id === defId);
+  const params: Record<string, string | number | boolean> = {};
+  let color: string | undefined;
+  let panel: "price" | "separate" = "separate";
+  if (def) {
+    panel = def.overlay ? "price" : "separate";
+    for (const p of def.params) {
+      params[p.key] = p.default;
+      if (p.type === "color" && typeof p.default === "string") {
+        color = p.default;
+      }
+    }
+  }
+  return {
+    id: `${defId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    defId,
+    visible: true,
+    panel,
+    params,
+    color,
+  };
+}
+
+function clickRightRailTab(panel: string): void {
+  if (typeof document === "undefined") return;
+  const tryClick = () => {
+    const btn = document.querySelector<HTMLButtonElement>(
+      `[data-testid="right-rail-tab-${panel}"]`
+    );
+    if (btn) {
+      btn.click();
+      return true;
+    }
+    return false;
+  };
+  if (!tryClick() && typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      tryClick();
+    });
+  }
+}
+
+function executeCoreAction(
+  action: ChatAction,
+  context: ActionExecutionContext
+): ActionExecutorResult {
+  switch (action.type) {
+    case "navigate": {
+      const path = String(action.params.path ?? "/chart");
+      context.navigate(path);
+      return { ok: true };
+    }
+    case "set_symbol": {
+      const symbol = String(action.params.symbol ?? "").trim();
+      if (!symbol) return { ok: false, messageEn: "Missing symbol", messageAr: "رمز مفقود" };
+      useMarketStore.getState().setSymbol(symbol);
+      return { ok: true };
+    }
+    case "set_timeframe": {
+      const tf = String(action.params.timeframe ?? "").trim() as Timeframe;
+      if (!tf) return { ok: false, messageEn: "Missing timeframe", messageAr: "إطار مفقود" };
+      useMarketStore.getState().setTimeframe(tf);
+      return { ok: true };
+    }
+    case "set_theme": {
+      const theme = action.params.theme === "light" ? "light" : "dark";
+      context.setTheme(theme);
+      return { ok: true };
+    }
+    case "set_locale": {
+      const locale = action.params.locale === "en" ? "en" : "ar";
+      context.setLocale(locale);
+      return { ok: true };
+    }
+    case "toggle_indicator": {
+      const defId = String(action.params.defId ?? "").trim();
+      if (!defId) return { ok: false };
+      const mode = String(action.params.mode ?? "toggle");
+      const store = useIndicatorStore.getState();
+      const existing = store.activeIndicators.find((i) => i.defId === defId);
+
+      if (mode === "remove") {
+        if (existing) store.removeIndicator(existing.id);
+        return { ok: true };
+      }
+      if (mode === "add") {
+        if (existing) {
+          if (!existing.visible) store.toggleIndicator(existing.id);
+        } else {
+          store.addIndicatorInstance(createIndicatorInstance(defId));
+        }
+        return { ok: true };
+      }
+      // toggle
+      if (existing) {
+        store.toggleIndicator(existing.id);
+      } else {
+        store.addIndicatorInstance(createIndicatorInstance(defId));
+      }
+      return { ok: true };
+    }
+    case "toggle_orderflow": {
+      const mode = String(action.params.mode ?? "footprint");
+      const enabled =
+        typeof action.params.enabled === "boolean" ? action.params.enabled : true;
+
+      if (mode === "bar-stats") {
+        useUIStore.getState().setBarStatsVisible(enabled);
+        return { ok: true };
+      }
+
+      const defId = mode === "volume-bubbles" ? "volume-bubbles" : "footprint";
+      const store = useIndicatorStore.getState();
+      const existing = store.activeIndicators.find((i) => i.defId === defId);
+      if (enabled) {
+        if (existing) {
+          if (!existing.visible) store.toggleIndicator(existing.id);
+        } else {
+          store.addIndicatorInstance(createIndicatorInstance(defId));
+        }
+      } else if (existing && existing.visible) {
+        store.toggleIndicator(existing.id);
+      }
+      return { ok: true };
+    }
+    case "toggle_drawings_visibility": {
+      const visible =
+        typeof action.params.visible === "boolean"
+          ? action.params.visible
+          : !useDrawingStore.getState().drawingsVisible;
+      useDrawingStore.getState().setDrawingsVisible(visible);
+      return { ok: true };
+    }
+    case "open_panel": {
+      const panel = String(action.params.panel ?? "").trim().toLowerCase();
+      const ui = useUIStore.getState();
+      if (panel === "script_editor" || panel === "script") {
+        ui.setScriptEditorOpen(true);
+        return { ok: true };
+      }
+      if (panel === "indicators") {
+        ui.setIndicatorsModalOpen(true);
+        return { ok: true };
+      }
+      if (panel === "alerts") {
+        ui.setRightRailCollapsed(false);
+        ui.setAlertsModalOpen(true);
+        clickRightRailTab("alerts");
+        return { ok: true };
+      }
+      // Right rail tabs (watchlist, news, calendar, screener, radar, portfolio, ai, etc.)
+      ui.setRightRailCollapsed(false);
+      clickRightRailTab(panel);
+      return { ok: true };
+    }
+    case "request_clear_drawings": {
+      // Only reached when `confirmed === true`
+      const activeSymbol = useMarketStore.getState().symbol;
+      useDrawingStore.getState().clearDrawings(activeSymbol);
+      return {
+        ok: true,
+        messageAr: `تم مسح الرسومات غير المقفلة على ${activeSymbol}.`,
+        messageEn: `Cleared unlocked drawings on ${activeSymbol}.`,
+      };
+    }
+    default:
+      return {
+        ok: false,
+        messageAr: `الأمر (${action.type}) سيتوفر في التحديث القادم.`,
+        messageEn: `Action (${action.type}) will be enabled in the next slice.`,
+      };
+  }
+}
+
+export interface ExecuteActionOptions {
+  confirmed?: boolean;
+  skipCursor?: boolean;
+  cursorOptions?: GhostCursorAnimateOptions;
+}
+
+/**
+ * Execute a single typed ChatAction with safety gating and optional Ghost Cursor animation.
+ */
+export async function executeChatAction(
+  action: ChatAction,
+  context: ActionExecutionContext,
+  options: ExecuteActionOptions = {}
+): Promise<ActionExecutorResult> {
+  // Safety Gate: destructive / alert / paper-order actions NEVER execute silently
+  if (SAFETY_GATED_ACTIONS.has(action.type) && !options.confirmed) {
+    const confirmation = buildSafetyConfirmation(action);
+    useAIChatStore.getState().addMessage({
+      role: "assistant",
+      tier: "system",
+      content: context.tx(confirmation.summary_ar, confirmation.summary_en),
+      confirmationRequired: confirmation,
+      confirmationStatus: "pending",
+    });
+    return { ok: true, gated: true };
+  }
+
+  if (!options.skipCursor && action.target_anchor) {
+    const label = context.tx(
+      action.label_ar ?? action.label_en ?? action.type,
+      action.label_en ?? action.label_ar ?? action.type
+    );
+    await animateGhostCursorToAnchor(action.target_anchor, label, options.cursorOptions);
+  }
+
+  const customExecutor = actionExecutors.get(action.type);
+  if (customExecutor) {
+    const res = await customExecutor(action, context);
+    return res ?? { ok: true };
+  }
+
+  return executeCoreAction(action, context);
+}
+
+/**
+ * Execute a sequence of ChatActions in order, hiding the Ghost Cursor after completion.
+ */
+export async function executeChatActions(
+  actions: ChatAction[],
+  context: ActionExecutionContext,
+  options: ExecuteActionOptions = {}
+): Promise<ActionExecutorResult[]> {
+  const results: ActionExecutorResult[] = [];
+  try {
+    for (const action of actions) {
+      results.push(await executeChatAction(action, context, options));
+    }
+  } finally {
+    if (!options.skipCursor) {
+      useAIChatStore.getState().resetGhostCursor();
+    }
+  }
+  return results;
+}
+
+/**
+ * Execute a previously gated confirmation message after explicit user click.
+ */
+export async function confirmChatAction(
+  messageId: string,
+  context: ActionExecutionContext
+): Promise<ActionExecutorResult> {
+  const store = useAIChatStore.getState();
+  const msg = store.messages.find((m) => m.id === messageId);
+  if (!msg?.confirmationRequired || msg.confirmationStatus !== "pending") {
+    return { ok: false };
+  }
+  store.resolveConfirmation(messageId, "confirmed");
+  const res = await executeChatAction(msg.confirmationRequired.action, context, {
+    confirmed: true,
+    skipCursor: true,
+  });
+  if (res.ok && (res.messageAr || res.messageEn)) {
+    store.addMessage({
+      role: "assistant",
+      tier: "system",
+      content: context.tx(res.messageAr ?? res.messageEn ?? "", res.messageEn ?? res.messageAr ?? ""),
+    });
+  }
+  return res;
+}
+
+export function cancelChatAction(messageId: string): void {
+  const store = useAIChatStore.getState();
+  const msg = store.messages.find((m) => m.id === messageId);
+  if (!msg?.confirmationRequired || msg.confirmationStatus !== "pending") return;
+  store.resolveConfirmation(messageId, "cancelled");
+}
+
+function buildHistoryWindow(): ChatHistoryTurn[] {
+  return useAIChatStore
+    .getState()
+    .messages.slice(-6)
+    .map((m) => ({
+      role: m.role,
+      content: m.content.slice(0, 400),
+    }));
+}
+
+/**
+ * Main entrypoint for user chat input:
+ * 1) Tier 1 deterministic AR/EN local command parser (0 tokens, 0 network calls)
+ * 2) Tier 2 registered cloud transport (or helpful bilingual F1 notice if not yet wired)
+ */
+export async function dispatchUserPrompt(
+  rawPrompt: string,
+  context: ActionExecutionContext,
+  options: ExecuteActionOptions = {}
+): Promise<{ tier: "tier1" | "tier2" | "system"; results: ActionExecutorResult[] }> {
+  const prompt = rawPrompt.trim();
+  if (!prompt) return { tier: "system", results: [] };
+
+  const store = useAIChatStore.getState();
+  store.addMessage({ role: "user", content: prompt });
+
+  // Tier 1: 0-token local command parser
+  const parsed = parseTier1Command(prompt, {
+    currentRoute: context.currentRoute,
+    locale: context.locale,
+  });
+
+  if (parsed) {
+    // Safety-gated Tier 1 commands (e.g. clear drawings) emit a pending confirmation card
+    if (parsed.actions.some((a) => SAFETY_GATED_ACTIONS.has(a.type))) {
+      const results = await executeChatActions(parsed.actions, context, options);
+      return { tier: "tier1", results };
+    }
+
+    const results = await executeChatActions(parsed.actions, context, options);
+    store.addMessage({
+      role: "assistant",
+      tier: "tier1",
+      content: context.tx(parsed.replyAr, parsed.replyEn),
+      actions: parsed.actions,
+    });
+    return { tier: "tier1", results };
+  }
+
+  // Tier 2: Cloud LLM transport (registered by Slice F2)
+  const transport = getTier2Transport();
+  if (!transport) {
+    store.addMessage({
+      role: "assistant",
+      tier: "system",
+      content: context.tx(
+        "الأوامر المحلية الفورية (0 توكن) تعمل الآن — مثل: «افتح الذهب 4 ساعات»، «خذني للسكرينر»، «الوضع الفاتح»، «أضف RSI»، «افتح الأخبار». التحليل السحابي والذكاء المتقدم سيتفعّل في المرحلة F2.",
+        "Instant local commands (0 tokens) are active now — try: \"open gold on 4 hours\", \"take me to screener\", \"light mode\", \"add RSI\", or \"open news\". Cloud AI reasoning activates in Phase F2."
+      ),
+    });
+    return { tier: "system", results: [] };
+  }
+
+  store.setBusy(true);
+  try {
+    const history = buildHistoryWindow();
+    const res = await transport(prompt, context, history);
+    store.setQuotaRemaining(res.quota_remaining);
+
+    const results =
+      res.actions && res.actions.length > 0
+        ? await executeChatActions(res.actions, context, options)
+        : [];
+
+    store.addMessage({
+      role: "assistant",
+      tier: "tier2",
+      content: res.reply,
+      disclaimer: res.disclaimer ?? null,
+      actions: res.actions,
+      citations: res.citations,
+      scriptPayload: res.script_payload ?? null,
+      confirmationRequired: res.confirmation_required ?? null,
+      confirmationStatus: res.confirmation_required ? "pending" : undefined,
+      quotaRemaining: res.quota_remaining,
+      provider: res.provider ?? null,
+    });
+
+    return { tier: "tier2", results };
+  } catch (err) {
+    const msg =
+      err instanceof Error
+        ? err.message
+        : context.tx("حدث خطأ أثناء الاتصال بخدمة الذكاء.", "Error reaching AI service.");
+    store.addMessage({
+      role: "assistant",
+      tier: "system",
+      content: msg,
+      isError: true,
+    });
+    return { tier: "system", results: [] };
+  } finally {
+    store.setBusy(false);
+  }
+}

@@ -23,6 +23,7 @@ import { AuthGate } from "@/components/auth/AuthGate";
 import { ServiceWorkerRegistration } from "@/lib/sw-registration";
 import { PwaInstallProvider } from "@/lib/pwa-install";
 import { PwaInstallBanner } from "@/components/pwa/PwaInstallBanner";
+import { GlobalAIChatMount } from "@/components/ai-chat/GlobalAIChatMount";
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://mersadx.app").replace(/\/$/, "");
 
@@ -118,6 +119,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     <PwaInstallProvider>
                       <ServiceWorkerRegistration />
                       <AuthGate>{children}</AuthGate>
+                      <GlobalAIChatMount />
                       <PwaInstallBanner />
                     </PwaInstallProvider>
                   </ThemeProvider>

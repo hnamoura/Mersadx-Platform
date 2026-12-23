@@ -349,6 +349,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
       <div className="flex flex-col items-center gap-1 w-full overflow-y-auto overflow-x-hidden no-scrollbar">
         <button
           type="button"
+          data-testid="drawing-rail-tool-crosshair"
           className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
             selectedTool === "crosshair"
               ? "glass-chip-active"
@@ -363,6 +364,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
 
         <button
           type="button"
+          data-testid="drawing-rail-tool-select-box"
           className={`w-8 h-7 rounded-md flex items-center justify-center transition-colors ${
             selectedTool === "select-box"
               ? "glass-chip-active"
@@ -380,6 +382,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
         <div className="flex flex-col items-center gap-1 w-full">
           <button
             type="button"
+            data-testid="drawing-rail-tool-eraser"
             className={`w-8 h-7 rounded-md flex items-center justify-center transition-colors ${
               selectedTool === "eraser"
                 ? "glass-badge-bear"
@@ -393,6 +396,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
           </button>
           <button
             type="button"
+            data-testid="drawing-rail-tool-spotlight"
             className={`w-8 h-7 rounded-md flex items-center justify-center transition-colors ${
               selectedTool === "spotlight"
                 ? "glass-badge-warn"
@@ -423,6 +427,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
               <div className="relative flex items-center justify-center w-full">
                 <button
                   type="button"
+                  data-testid={`drawing-rail-tool-${cat.id}`}
                   className={`relative w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
                     isCatSelected || isMenuOpen
                       ? "glass-chip-active"
@@ -565,6 +570,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
 
         <button
           type="button"
+          data-testid="drawing-rail-visibility-btn"
           className={`w-8 h-8 rounded-md flex items-center justify-center transition-colors ${
             !drawingsVisible
               ? "glass-chip-active"
@@ -857,6 +863,7 @@ draw lo name "30-Bar Low" color mint width 1 style dashed`,
                 >
                   <button
                     type="button"
+                    data-testid={`drawing-rail-tool-${item.tool}`}
                     onClick={() => {
                       setActiveToolPerCat((prev) => ({ ...prev, [openCat.id]: item.tool }));
                       setSelectedTool(item.tool);

@@ -947,6 +947,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </Link>
 
           <button
+            data-testid="topbar-symbol-btn"
             className="flex items-center gap-1 rounded-md glass-chip px-2 h-7 text-xs text-text transition-colors shrink-0"
             aria-label="Symbol search"
             onClick={() => setSymbolSearchOpen(true)}
@@ -1022,7 +1023,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-0.5 shrink-0">
+          <div data-testid="topbar-tf-bar" className="flex items-center gap-0.5 shrink-0">
             {uniquePinnedTimeframes.includes(timeframe) ? (
               <div className="relative flex items-center shrink-0">
                 <select
@@ -1101,6 +1102,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </select>
 
           <button
+            data-testid="topbar-indicators-btn"
             className="flex items-center gap-1.5 rounded-md px-2 h-7 text-xs text-muted hover:text-text hover:bg-white/[0.06] transition-colors"
             onClick={() => setIndicatorsModalOpen(true)}
             aria-label={`${tx("المؤشرات", "Indicators")} (${activeIndicators.length})`}
@@ -1116,6 +1118,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           <button
+            data-testid="topbar-script-editor-btn"
             className="flex items-center gap-1.5 rounded-md px-2 h-7 text-xs text-muted hover:text-text hover:bg-white/[0.06] transition-colors"
             onClick={() => setScriptEditorOpen(true)}
             aria-label={tx("فتح محرر السكربت", "Open Script Editor")}
@@ -1373,6 +1376,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             <div className="flex items-center">
               <button
                 type="button"
+                data-testid="topbar-ai-btn"
                 onClick={() => onAIAnalysis?.()}
                 className="flex items-center gap-1.5 rounded-s-md glass-chip-active px-2 h-7 text-xs font-medium transition-colors"
                 aria-label={tx("تحليل الذكاء الاصطناعي", "AI Analysis")}
@@ -1767,6 +1771,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           <button
+            data-testid="topbar-alerts-btn"
             onClick={() => setAlertsModalOpen(true)}
             className="relative h-7 w-7 rounded-lg flex items-center justify-center text-muted hover:text-text hover:bg-surface-2 transition-colors"
             aria-label="Open alerts"
@@ -1885,6 +1890,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           )}
 
           <button
+            data-testid="topbar-theme-btn"
             onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
             className="rounded-lg border border-border bg-surface-2 h-7 w-7 flex items-center justify-center text-muted hover:text-text transition-colors"
             aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
@@ -1894,6 +1900,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           </button>
 
           <button
+            data-testid="topbar-locale-btn"
             onClick={() => setLocale(locale === "ar" ? "en" : "ar")}
             className="rounded-lg border border-border bg-surface-2 px-2 h-7 text-xs font-medium text-muted hover:text-text transition-colors"
             aria-label={locale === "ar" ? "Switch to English" : "Switch to Arabic"}
