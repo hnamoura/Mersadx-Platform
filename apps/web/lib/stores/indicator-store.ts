@@ -37,6 +37,7 @@ export interface IndicatorDef {
   formula?: string;
   native?: boolean;
   overlay?: boolean;
+  isNew?: boolean;
   params: IndicatorParam[];
 }
 

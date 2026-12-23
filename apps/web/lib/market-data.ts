@@ -9,6 +9,8 @@ import {
 } from "@mersadx/shared";
 export type { Kline };
 import { getApiBaseUrl, getAuthFetchHeaders } from "@/lib/api";
+import type { OHLCV } from "@/lib/orderflow-types";
+export type { OHLCV };
 
 export interface MarketCandle {
   timestamp: number;
@@ -17,6 +19,14 @@ export interface MarketCandle {
   low: number;
   close: number;
   volume: number;
+  takerBuyVolume?: number;
+  tradesCount?: number;
+}
+
+export interface KlineWithOrderflow extends Kline {
+  hasRealOrderflow?: boolean;
+  takerBuyVolume?: number;
+  tradesCount?: number;
 }
 
 export interface MarketQuote {
@@ -553,9 +563,15 @@ export function computePricePrecision(price: number | undefined, symbol: string)
   return Math.min(10, Math.max(5, Math.ceil(-Math.log10(abs)) + 3));
 }
 
-// Adapt a delayed market candle into the Kline shape used by the chart pipeline.
-export function marketCandleToKline(c: MarketCandle): Kline {
+// Adapt a delayed/proxy market candle into the Kline shape used by the chart pipeline.
+// Never fabricate takerBuyBaseVolume/trades as real orderflow: mark hasRealOrderflow: false
+// unless the candle explicitly provides real exchange takerBuyVolume.
+export function marketCandleToKline(c: MarketCandle): KlineWithOrderflow {
   const tsMs = toEpochMs(Number(c.timestamp));
+  const hasRealTaker =
+    typeof c.takerBuyVolume === "number" && Number.isFinite(c.takerBuyVolume);
+  const hasRealTrades =
+    typeof c.tradesCount === "number" && Number.isFinite(c.tradesCount);
   return {
     openTime: tsMs,
     open: c.open,
@@ -565,8 +581,11 @@ export function marketCandleToKline(c: MarketCandle): Kline {
     volume: c.volume,
     closeTime: tsMs,
     quoteVolume: 0,
-    trades: 0,
-    takerBuyBaseVolume: 0,
+    trades: hasRealTrades ? c.tradesCount! : 0,
+    takerBuyBaseVolume: hasRealTaker ? c.takerBuyVolume! : 0,
     takerBuyQuoteVolume: 0,
+    hasRealOrderflow: hasRealTaker,
+    ...(hasRealTaker ? { takerBuyVolume: c.takerBuyVolume } : {}),
+    ...(hasRealTrades ? { tradesCount: c.tradesCount } : {}),
   };
 }

@@ -38,6 +38,10 @@ export interface UIStoreState {
   replayBlindMode: boolean;
   setReplayBlindMode: (blind: boolean) => void;
 
+  // Bar stats strip visibility (G-05, hydrated from localStorage in useEffect only)
+  barStatsVisible: boolean;
+  setBarStatsVisible: (v: boolean) => void;
+
   resetUI: () => void;
 }
 
@@ -56,6 +60,7 @@ const INITIAL_UI_STATE = {
   mobileDrawSheetOpen: false,
   mobileDateRangeOpen: false,
   replayBlindMode: false,
+  barStatsVisible: false,
 };
 
 /**
@@ -84,5 +89,6 @@ export const useUIStore = create<UIStoreState>((set) => ({
   setMobileDrawSheetOpen: (open) => set({ mobileDrawSheetOpen: open }),
   setMobileDateRangeOpen: (open) => set({ mobileDateRangeOpen: open }),
   setReplayBlindMode: (blind) => set({ replayBlindMode: blind }),
+  setBarStatsVisible: (v) => set({ barStatsVisible: v }),
   resetUI: () => set({ ...INITIAL_UI_STATE }),
 }));

@@ -1,3 +1,10 @@
+import type {
+  CvdPoint,
+  CvdResetMode,
+  CvdSeries,
+  TpoSinglePrint,
+} from "@/lib/orderflow-types";
+
 export interface OhlcBarInput {
   timestamp: number;
   open: number;
@@ -6,6 +13,8 @@ export interface OhlcBarInput {
   close: number;
   volume?: number;
   takerBuyBaseVolume?: number;
+  takerBuyVolume?: number;
+  tradesCount?: number;
 }
 
 export type PivotType =
@@ -192,9 +201,28 @@ export interface TpoSessionRow {
   vah: number;
   poc: number;
   val: number;
+  ibHigh: number;
+  ibLow: number;
+  poorHigh: boolean;
+  poorLow: boolean;
+  singlePrints: TpoSinglePrint[];
+  mergedCount: number;
   sessionKey: string;
   isSessionStart: boolean;
-  lettersByBin?: Array<{ priceMid: number; letters: string }>;
+  sessionEndIdx?: number;
+  lettersByBin?: Array<{
+    priceMid: number;
+    lowPrice: number;
+    highPrice: number;
+    letters: string;
+    count: number;
+    isSinglePrint: boolean;
+  }>;
+}
+
+export interface TpoComputeOptions {
+  sessionMode?: "split" | "merged";
+  mergeDays?: number;
 }
 
 const TPO_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -205,98 +233,425 @@ function getTpoLetter(timestamp: number): string {
   return TPO_ALPHABET[slot30m % TPO_ALPHABET.length] ?? "A";
 }
 
+function buildTpoSessionMetrics(
+  slice: OhlcBarInput[],
+  ibSlice: OhlcBarInput[],
+  bins: number
+) {
+  const sessHi = Math.max(...slice.map((b) => b.high));
+  const sessLo = Math.min(...slice.map((b) => b.low));
+  const span = Math.max(1e-9, sessHi - sessLo);
+  const step = span / bins;
+
+  const bracketLetters = new Array<Set<string>>(bins)
+    .fill(null as unknown as Set<string>)
+    .map(() => new Set<string>());
+  for (const bar of slice) {
+    const letter = getTpoLetter(bar.timestamp);
+    const loBin = Math.max(0, Math.min(bins - 1, Math.floor((bar.low - sessLo) / step)));
+    const hiBin = Math.max(0, Math.min(bins - 1, Math.floor((bar.high - sessLo) / step)));
+    for (let b = loBin; b <= hiBin; b++) {
+      bracketLetters[b].add(letter);
+    }
+  }
+
+  const counts = bracketLetters.map((s) => s.size);
+  const totalTpo = counts.reduce((acc, c) => acc + c, 0);
+  const midBin = Math.floor(bins / 2);
+  let pocBin = midBin;
+  let maxCount = -1;
+  for (let b = 0; b < bins; b++) {
+    if (
+      counts[b] > maxCount ||
+      (counts[b] === maxCount && Math.abs(b - midBin) < Math.abs(pocBin - midBin))
+    ) {
+      maxCount = counts[b];
+      pocBin = b;
+    }
+  }
+
+  // 70% Value Area expansion outward from POC
+  let vaTpo = counts[pocBin];
+  let loVaBin = pocBin;
+  let hiVaBin = pocBin;
+  const targetTpo = totalTpo * 0.7;
+  while (vaTpo < targetTpo && (loVaBin > 0 || hiVaBin < bins - 1)) {
+    const lowerCand = loVaBin > 0 ? counts[loVaBin - 1] : -1;
+    const upperCand = hiVaBin < bins - 1 ? counts[hiVaBin + 1] : -1;
+    if (upperCand >= lowerCand && hiVaBin < bins - 1) {
+      hiVaBin += 1;
+      vaTpo += counts[hiVaBin];
+    } else if (loVaBin > 0) {
+      loVaBin -= 1;
+      vaTpo += counts[loVaBin];
+    } else {
+      break;
+    }
+  }
+
+  // Find actual lowest & highest traded bins for Poor High/Low and interior Single Prints
+  let botBin = 0;
+  while (botBin < bins - 1 && counts[botBin] === 0) botBin++;
+  let topBin = bins - 1;
+  while (topBin > botBin && counts[topBin] === 0) topBin--;
+
+  const poorHigh = counts[topBin] >= 2;
+  const poorLow = counts[botBin] >= 2;
+
+  const isSinglePrintBin = new Array<boolean>(bins).fill(false);
+  const singlePrints: TpoSinglePrint[] = [];
+  let runStart = -1;
+  let runLetter = "";
+  for (let b = botBin + 1; b < topBin; b++) {
+    if (counts[b] === 1) {
+      isSinglePrintBin[b] = true;
+      const letter = Array.from(bracketLetters[b])[0] ?? "";
+      if (runStart === -1) {
+        runStart = b;
+        runLetter = letter;
+      }
+    } else if (runStart !== -1) {
+      singlePrints.push({
+        lowPrice: sessLo + runStart * step,
+        highPrice: sessLo + b * step,
+        letter: runLetter,
+      });
+      runStart = -1;
+      runLetter = "";
+    }
+  }
+  if (runStart !== -1) {
+    singlePrints.push({
+      lowPrice: sessLo + runStart * step,
+      highPrice: sessLo + topBin * step,
+      letter: runLetter,
+    });
+  }
+
+  // Initial Balance (first 60 minutes of session = slots A + B, falls back to first bar on >=1h TFs)
+  const firstBarTs = ibSlice[0]?.timestamp ?? slice[0]?.timestamp ?? 0;
+  const ibBars = ibSlice.filter((bar) => bar.timestamp - firstBarTs < 60 * 60_000);
+  const effectiveIb = ibBars.length > 0 ? ibBars : ibSlice.slice(0, 1);
+  const ibHigh = Math.max(...effectiveIb.map((b) => b.high));
+  const ibLow = Math.min(...effectiveIb.map((b) => b.low));
+
+  const poc = sessLo + (pocBin + 0.5) * step;
+  const val = sessLo + loVaBin * step;
+  const vah = sessLo + (hiVaBin + 1) * step;
+  const lettersByBin = bracketLetters.map((s, b) => ({
+    priceMid: sessLo + (b + 0.5) * step,
+    lowPrice: sessLo + b * step,
+    highPrice: sessLo + (b + 1) * step,
+    letters: Array.from(s).join(""),
+    count: s.size,
+    isSinglePrint: isSinglePrintBin[b],
+  }));
+
+  return {
+    vah,
+    poc,
+    val,
+    ibHigh,
+    ibLow,
+    poorHigh,
+    poorLow,
+    singlePrints,
+    lettersByBin,
+  };
+}
+
+function vaOverlapRatio(
+  a: { val: number; vah: number },
+  b: { val: number; vah: number }
+): number {
+  const overlap = Math.max(0, Math.min(a.vah, b.vah) - Math.max(a.val, b.val));
+  const minSpan = Math.min(
+    Math.max(1e-9, a.vah - a.val),
+    Math.max(1e-9, b.vah - b.val)
+  );
+  return overlap / minSpan;
+}
+
 /**
  * Compute daily 30-minute letter-binned TPO Market Profile (A, B, C...)
- * with exact Point of Control (POC) and 70% Value Area (VAH / VAL).
+ * with Point of Control (POC), 70% Value Area (VAH / VAL), Initial Balance (IB),
+ * interior Single Prints, Poor Highs/Lows, and Split vs. Merged session modes.
  */
-export function computeTpoSeries(dataList: OhlcBarInput[], numBins = 24): TpoSessionRow[] {
+export function computeTpoSeries(
+  dataList: OhlcBarInput[],
+  numBins = 24,
+  options?: TpoComputeOptions
+): TpoSessionRow[] {
   const bins = Math.max(8, Math.min(48, Math.round(numBins)));
+  const sessionMode = options?.sessionMode ?? "split";
+  const mergeDays = Math.max(2, Math.round(options?.mergeDays ?? 2));
   const out: TpoSessionRow[] = new Array(dataList.length);
+  if (dataList.length === 0) return out;
 
-  // Split bars into UTC day sessions (or single rolling window if all bars are single-day / sub-day)
-  const sessions: Array<{ key: string; startIdx: number; endIdx: number }> = [];
+  const rawSessions: Array<{ key: string; startIdx: number; endIdx: number }> = [];
   let curKey = "";
   let startIdx = 0;
   for (let i = 0; i < dataList.length; i++) {
     const k = new Date(dataList[i].timestamp).toISOString().slice(0, 10);
     if (k !== curKey) {
-      if (curKey) sessions.push({ key: curKey, startIdx, endIdx: i - 1 });
+      if (curKey) rawSessions.push({ key: curKey, startIdx, endIdx: i - 1 });
       curKey = k;
       startIdx = i;
     }
   }
-  if (curKey) sessions.push({ key: curKey, startIdx, endIdx: dataList.length - 1 });
+  if (curKey) rawSessions.push({ key: curKey, startIdx, endIdx: dataList.length - 1 });
 
-  for (const sess of sessions) {
-    const slice = dataList.slice(sess.startIdx, sess.endIdx + 1);
-    const sessHi = Math.max(...slice.map((b) => b.high));
-    const sessLo = Math.min(...slice.map((b) => b.low));
-    const span = Math.max(1e-9, sessHi - sessLo);
-    const step = span / bins;
+  type SessionGroup = {
+    key: string;
+    startIdx: number;
+    endIdx: number;
+    ibEndIdx: number;
+    mergedCount: number;
+  };
 
-    // Group 30-min intervals cleanly within the session
-    const bracketLetters = new Array<Set<string>>(bins).fill(null as unknown as Set<string>).map(() => new Set<string>());
-    for (const bar of slice) {
-      const letter = getTpoLetter(bar.timestamp);
-      const loBin = Math.max(0, Math.min(bins - 1, Math.floor((bar.low - sessLo) / step)));
-      const hiBin = Math.max(0, Math.min(bins - 1, Math.floor((bar.high - sessLo) / step)));
-      for (let b = loBin; b <= hiBin; b++) {
-        bracketLetters[b].add(letter);
+  let groups: SessionGroup[];
+  if (sessionMode === "merged" && rawSessions.length >= 2) {
+    const previews = rawSessions.map((s) =>
+      buildTpoSessionMetrics(
+        dataList.slice(s.startIdx, s.endIdx + 1),
+        dataList.slice(s.startIdx, s.endIdx + 1),
+        bins
+      )
+    );
+    groups = [];
+    let i = 0;
+    while (i < rawSessions.length) {
+      const first = rawSessions[i];
+      let endIdx = first.endIdx;
+      let mergedCount = 1;
+      let lastKey = first.key;
+      let prevVa = { val: previews[i].val, vah: previews[i].vah };
+      while (
+        i + mergedCount < rawSessions.length &&
+        mergedCount < mergeDays &&
+        vaOverlapRatio(prevVa, {
+          val: previews[i + mergedCount].val,
+          vah: previews[i + mergedCount].vah,
+        }) >= 0.25
+      ) {
+        const nextSess = rawSessions[i + mergedCount];
+        endIdx = nextSess.endIdx;
+        lastKey = nextSess.key;
+        prevVa = {
+          val: Math.min(prevVa.val, previews[i + mergedCount].val),
+          vah: Math.max(prevVa.vah, previews[i + mergedCount].vah),
+        };
+        mergedCount++;
       }
+      groups.push({
+        key: mergedCount > 1 ? `${first.key}..${lastKey}` : first.key,
+        startIdx: first.startIdx,
+        endIdx,
+        ibEndIdx: first.endIdx,
+        mergedCount,
+      });
+      i += mergedCount;
     }
-
-    const counts = bracketLetters.map((s) => s.size);
-    const totalTpo = counts.reduce((acc, c) => acc + c, 0);
-    const midBin = Math.floor(bins / 2);
-    let pocBin = midBin;
-    let maxCount = -1;
-    for (let b = 0; b < bins; b++) {
-      if (counts[b] > maxCount || (counts[b] === maxCount && Math.abs(b - midBin) < Math.abs(pocBin - midBin))) {
-        maxCount = counts[b];
-        pocBin = b;
-      }
-    }
-
-    // 70% Value Area expansion outward from POC
-    let vaTpo = counts[pocBin];
-    let loVaBin = pocBin;
-    let hiVaBin = pocBin;
-    const targetTpo = totalTpo * 0.7;
-    while (vaTpo < targetTpo && (loVaBin > 0 || hiVaBin < bins - 1)) {
-      const lowerCand = loVaBin > 0 ? counts[loVaBin - 1] : -1;
-      const upperCand = hiVaBin < bins - 1 ? counts[hiVaBin + 1] : -1;
-      if (upperCand >= lowerCand && hiVaBin < bins - 1) {
-        hiVaBin += 1;
-        vaTpo += counts[hiVaBin];
-      } else if (loVaBin > 0) {
-        loVaBin -= 1;
-        vaTpo += counts[loVaBin];
-      } else {
-        break;
-      }
-    }
-
-    const poc = sessLo + (pocBin + 0.5) * step;
-    const val = sessLo + loVaBin * step;
-    const vah = sessLo + (hiVaBin + 1) * step;
-    const lettersByBin = bracketLetters.map((s, b) => ({
-      priceMid: sessLo + (b + 0.5) * step,
-      letters: Array.from(s).join(""),
+  } else {
+    groups = rawSessions.map((s) => ({
+      ...s,
+      ibEndIdx: s.endIdx,
+      mergedCount: 1,
     }));
+  }
 
-    for (let idx = sess.startIdx; idx <= sess.endIdx; idx++) {
+  for (const grp of groups) {
+    const slice = dataList.slice(grp.startIdx, grp.endIdx + 1);
+    const ibSlice = dataList.slice(grp.startIdx, grp.ibEndIdx + 1);
+    const m = buildTpoSessionMetrics(slice, ibSlice, bins);
+
+    for (let idx = grp.startIdx; idx <= grp.endIdx; idx++) {
       out[idx] = {
-        vah,
-        poc,
-        val,
-        sessionKey: sess.key,
-        isSessionStart: idx === sess.startIdx,
-        lettersByBin: idx === sess.startIdx ? lettersByBin : undefined,
+        vah: m.vah,
+        poc: m.poc,
+        val: m.val,
+        ibHigh: m.ibHigh,
+        ibLow: m.ibLow,
+        poorHigh: m.poorHigh,
+        poorLow: m.poorLow,
+        singlePrints: idx === grp.startIdx ? m.singlePrints : [],
+        mergedCount: grp.mergedCount,
+        sessionKey: grp.key,
+        isSessionStart: idx === grp.startIdx,
+        sessionEndIdx: grp.endIdx,
+        lettersByBin: idx === grp.startIdx ? m.lettersByBin : undefined,
       };
     }
   }
 
   return out;
+}
+
+// ─── Cumulative Volume Delta (CVD) — Crypto-Only Exact Taker Delta ──────────
+
+export interface CvdComputeOptions {
+  resetMode?: CvdResetMode;
+  visibleFromIdx?: number;
+  showDivergence?: boolean;
+  pivotLookback?: number;
+  isRealFeed?: boolean;
+}
+
+function getBarTakerBuyVolume(bar: OhlcBarInput): number | undefined {
+  if (typeof bar.takerBuyVolume === "number" && Number.isFinite(bar.takerBuyVolume)) {
+    return bar.takerBuyVolume;
+  }
+  if (
+    typeof bar.takerBuyBaseVolume === "number" &&
+    Number.isFinite(bar.takerBuyBaseVolume)
+  ) {
+    return bar.takerBuyBaseVolume;
+  }
+  return undefined;
+}
+
+/**
+ * Compute Cumulative Volume Delta (CVD) using exact Binance taker buy volume.
+ * Never fabricates synthetic OHLC-direction delta when real taker volume is absent.
+ */
+export function computeCvdSeries(
+  dataList: OhlcBarInput[],
+  options?: CvdComputeOptions
+): CvdSeries {
+  const resetMode: CvdResetMode = options?.resetMode ?? "utc_day";
+  const showDivergence = options?.showDivergence ?? true;
+  const pivotLookback = Math.max(1, Math.min(20, Math.round(options?.pivotLookback ?? 5)));
+
+  if (options?.isRealFeed === false || dataList.length === 0) {
+    return { resetMode, isRealTakerData: false, points: [] };
+  }
+
+  let hasAnyRealTaker = false;
+  const deltas = dataList.map((bar) => {
+    const vol = Math.max(0, Number(bar.volume ?? 0));
+    const tbv = getBarTakerBuyVolume(bar);
+    if (tbv === undefined) return 0;
+    hasAnyRealTaker = true;
+    const clampedBuy = Math.max(0, Math.min(vol, tbv));
+    return 2 * clampedBuy - vol;
+  });
+
+  if (!hasAnyRealTaker) {
+    return { resetMode, isRealTakerData: false, points: [] };
+  }
+
+  const points: CvdPoint[] = new Array(dataList.length);
+
+  if (resetMode === "visible_range") {
+    const anchorIdx = Math.max(
+      0,
+      Math.min(dataList.length - 1, Math.round(options?.visibleFromIdx ?? 0))
+    );
+    let running = 0;
+    for (let i = anchorIdx; i < dataList.length; i++) {
+      const barDelta = deltas[i];
+      const cvdOpen = running;
+      const cvdClose = cvdOpen + barDelta;
+      points[i] = {
+        timestamp: dataList[i].timestamp,
+        barDelta,
+        cvdOpen,
+        cvdHigh: Math.max(cvdOpen, cvdClose),
+        cvdLow: Math.min(cvdOpen, cvdClose),
+        cvdClose,
+        sessionReset: i === anchorIdx,
+        divergence: null,
+      };
+      running = cvdClose;
+    }
+    let back = 0;
+    for (let i = anchorIdx - 1; i >= 0; i--) {
+      const barDelta = deltas[i];
+      const cvdClose = back;
+      const cvdOpen = cvdClose - barDelta;
+      points[i] = {
+        timestamp: dataList[i].timestamp,
+        barDelta,
+        cvdOpen,
+        cvdHigh: Math.max(cvdOpen, cvdClose),
+        cvdLow: Math.min(cvdOpen, cvdClose),
+        cvdClose,
+        sessionReset: false,
+        divergence: null,
+      };
+      back = cvdOpen;
+    }
+  } else {
+    let running = 0;
+    let prevDayKey = "";
+    for (let i = 0; i < dataList.length; i++) {
+      const dayKey = new Date(dataList[i].timestamp).toISOString().slice(0, 10);
+      const isNewDay = resetMode === "utc_day" && i > 0 && dayKey !== prevDayKey;
+      if (isNewDay) running = 0;
+      prevDayKey = dayKey;
+      const barDelta = deltas[i];
+      const cvdOpen = running;
+      const cvdClose = cvdOpen + barDelta;
+      points[i] = {
+        timestamp: dataList[i].timestamp,
+        barDelta,
+        cvdOpen,
+        cvdHigh: Math.max(cvdOpen, cvdClose),
+        cvdLow: Math.min(cvdOpen, cvdClose),
+        cvdClose,
+        sessionReset: isNewDay,
+        divergence: null,
+      };
+      running = cvdClose;
+    }
+  }
+
+  if (showDivergence && dataList.length >= pivotLookback * 2 + 1) {
+    let prevSwingHighIdx = -1;
+    let prevSwingLowIdx = -1;
+    for (let i = pivotLookback; i < dataList.length - pivotLookback; i++) {
+      const hi = dataList[i].high;
+      const lo = dataList[i].low;
+      let isHigh = true;
+      let isLow = true;
+      for (let j = i - pivotLookback; j <= i + pivotLookback; j++) {
+        if (j === i) continue;
+        if (dataList[j].high >= hi) isHigh = false;
+        if (dataList[j].low <= lo) isLow = false;
+        if (!isHigh && !isLow) break;
+      }
+      if (isHigh) {
+        if (prevSwingHighIdx >= 0) {
+          const span = i - prevSwingHighIdx;
+          if (
+            span >= 3 &&
+            span <= 40 &&
+            hi > dataList[prevSwingHighIdx].high &&
+            points[i].cvdClose < points[prevSwingHighIdx].cvdClose
+          ) {
+            points[i].divergence = "bearish";
+          }
+        }
+        prevSwingHighIdx = i;
+      }
+      if (isLow) {
+        if (prevSwingLowIdx >= 0) {
+          const span = i - prevSwingLowIdx;
+          if (
+            span >= 3 &&
+            span <= 40 &&
+            lo < dataList[prevSwingLowIdx].low &&
+            points[i].cvdClose > points[prevSwingLowIdx].cvdClose
+          ) {
+            points[i].divergence = "bullish";
+          }
+        }
+        prevSwingLowIdx = i;
+      }
+    }
+  }
+
+  return { resetMode, isRealTakerData: true, points };
 }
 
 // ─── Zoom-Adaptive Footprint Price-Bucket Orderflow Matrix ──────────────────

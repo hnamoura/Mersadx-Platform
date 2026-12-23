@@ -1,5 +1,6 @@
 import {
   formatAssetPrice,
+  parseSymbolDescriptor,
   type Kline,
 } from "@mersadx/shared";
 import { resolveCanvasPalette, hexToRgbaString } from "@/lib/chart-visual";
@@ -253,16 +254,56 @@ export function stepTransformedTick(
   return tList[tList.length - 1] ?? rawTick;
 }
 
-export function toChartData(klines: Kline[]) {
-  return klines.map((k) => ({
-    timestamp: k.openTime,
-    open: k.open,
-    high: k.high,
-    low: k.low,
-    close: k.close,
-    volume: k.volume,
-    ...(k.takerBuyBaseVolume !== undefined ? { takerBuyBaseVolume: k.takerBuyBaseVolume } : {}),
-  }));
+export function isCryptoOrderflowSymbol(symbol: string): boolean {
+  if (!symbol || !symbol.trim()) return false;
+  const desc = parseSymbolDescriptor(symbol);
+  return desc.sourceKind === "binance_spot" && !desc.isCryptoIndex;
+}
+
+export function toChartData(
+  klines: Array<
+    Kline & {
+      hasRealOrderflow?: boolean;
+      takerBuyVolume?: number;
+      tradesCount?: number;
+    }
+  >,
+  isCryptoRealFeed = true
+) {
+  return klines.map((k) => {
+    const isReal = isCryptoRealFeed && k.hasRealOrderflow !== false;
+    const rawTbv =
+      typeof k.takerBuyVolume === "number" && Number.isFinite(k.takerBuyVolume)
+        ? k.takerBuyVolume
+        : typeof k.takerBuyBaseVolume === "number" && Number.isFinite(k.takerBuyBaseVolume)
+          ? k.takerBuyBaseVolume
+          : undefined;
+    const rawTrades =
+      typeof k.tradesCount === "number" && Number.isFinite(k.tradesCount)
+        ? k.tradesCount
+        : typeof k.trades === "number" && Number.isFinite(k.trades)
+          ? k.trades
+          : undefined;
+    return {
+      timestamp: k.openTime,
+      open: k.open,
+      high: k.high,
+      low: k.low,
+      close: k.close,
+      volume: k.volume,
+      ...(isReal && rawTbv !== undefined
+        ? {
+            takerBuyBaseVolume: rawTbv,
+            takerBuyVolume: rawTbv,
+          }
+        : {}),
+      ...(isReal && rawTrades !== undefined
+        ? {
+            tradesCount: rawTrades,
+          }
+        : {}),
+    };
+  });
 }
 
 export function connectWithBackoff(

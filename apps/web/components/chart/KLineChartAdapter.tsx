@@ -80,13 +80,19 @@ import {
 } from "@/lib/mobile-chart-ux";
 import type { MacroChartEvent } from "@/lib/paper-trading";
 import { useLocale } from "@/lib/locale";
+import { useUIStore } from "@/lib/stores/ui-store";
+import { BarStatsStrip } from "@/components/chart/BarStatsStrip";
 import {
   ensureCustomChartRegistrations,
   resolveIndicatorRegistration,
   resolveCalcParams,
 } from "@/lib/chart-indicators";
 import { findNearestMagnetTarget, snapAngle45Px } from "@/lib/drawing-pro";
-import { isDrawingVisibleForTimeframe, type OhlcBarInput } from "@/lib/quant-indicators";
+import { isDrawingVisibleForTimeframe } from "@/lib/quant-indicators";
+import {
+  orderflowStreamManager,
+  type OrderflowStreamSnapshot,
+} from "@/lib/orderflow-stream-manager";
 import { scriptEngine } from "@/lib/scripting/engine";
 import { loadOtherCandlesByRefs, loadOtherCandlesForScript } from "@/lib/scripting/other-loader";
 import type { EvalResult, ScriptPanelOutput } from "@/lib/scripting/mersadscript/evaluator";
@@ -104,6 +110,7 @@ import {
   transformChartKlines,
   stepTransformedTick,
   toChartData,
+  isCryptoOrderflowSymbol,
   connectWithBackoff,
   buildChartStyles,
   type KLineChartAdapterProps,
@@ -298,6 +305,33 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   }, [aiLayerVisibilityRaw, selectedSchools]);
   const isMatchingPrimary = isPrimary || symbol === storeSymbol;
   const { locale, dir, tx } = useLocale();
+  const barStatsVisible = useUIStore((s) => s.barStatsVisible);
+  const setBarStatsVisible = useUIStore((s) => s.setBarStatsVisible);
+  const isCryptoOrderflow = React.useMemo(() => isCryptoOrderflowSymbol(symbol), [symbol]);
+
+  // Hydrate barStatsVisible from localStorage strictly inside useEffect (zero SSR mismatch)
+  React.useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem("mersadx:barStatsVisible");
+      if (saved === "1" || saved === "true") {
+        setBarStatsVisible(true);
+      } else if (saved === "0" || saved === "false") {
+        setBarStatsVisible(false);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [setBarStatsVisible]);
+
+  const toggleBarStats = React.useCallback(() => {
+    const next = !useUIStore.getState().barStatsVisible;
+    setBarStatsVisible(next);
+    try {
+      window.localStorage.setItem("mersadx:barStatsVisible", next ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  }, [setBarStatsVisible]);
   const isMobileViewport = useIsMobileViewport();
   const localeRef = React.useRef(locale);
   localeRef.current = locale;
@@ -494,7 +528,12 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const [hoveredMacroId, setHoveredMacroId] = React.useState<string | null>(null);
   const [pinnedMacroId, setPinnedMacroId] = React.useState<string | null>(null);
   const macroListRef = React.useRef<MacroChartEvent[]>([]);
-  const [footprintLtfBars, setFootprintLtfBars] = React.useState<OhlcBarInput[] | undefined>(undefined);
+  const orderflowSnapshotRef = React.useRef<OrderflowStreamSnapshot | null>(null);
+  const orderflowRafRef = React.useRef<number | null>(null);
+  const [orderflowMeta, setOrderflowMeta] = React.useState<{ barCount: number; backfilled: boolean }>({
+    barCount: 0,
+    backfilled: false,
+  });
   const isMatchingPrimaryFlag = isMatchingPrimary;
   void isMatchingPrimaryFlag;
   const replayCutoffRef = React.useRef<number | null>(null);
@@ -932,7 +971,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               }
               const transformed = transformChartKlines(slice, chartTypeRef.current, renkoBoxSizeRef.current);
               transformedTailRef.current = transformed.slice(-4);
-              const formatted = toChartData(transformed);
+              const formatted = toChartData(transformed, !delayed && wsEligible && isCryptoOrderflowSymbol(symbol));
               callback(formatted, {
                 forward: !delayed && wsEligible && !replayModeRef.current && klines.length >= 500,
                 backward: false,
@@ -951,7 +990,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 barsLoadSeqRef.current += 1;
                 setScriptEvalTick((t) => t + 1);
               }
-              const formatted = toChartData(transformChartKlines(klines, chartTypeRef.current, renkoBoxSizeRef.current));
+              const formatted = toChartData(
+                transformChartKlines(klines, chartTypeRef.current, renkoBoxSizeRef.current),
+                !delayed && wsEligible && isCryptoOrderflowSymbol(symbol)
+              );
               callback(formatted, { forward: klines.length >= 500 });
             } else {
               callback([], { backward: false });
@@ -1021,7 +1063,6 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     low: tickBar.low,
                     close: tickBar.close,
                     volume: tickBar.volume,
-                    takerBuyBaseVolume: latest.takerBuyBaseVolume,
                   });
                 })
                 .catch(() => { });
@@ -1114,6 +1155,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                     close: tTick.close,
                     volume: tTick.volume,
                     takerBuyBaseVolume: mergedBar.takerBuyBaseVolume,
+                    takerBuyVolume: mergedBar.takerBuyBaseVolume,
+                    tradesCount: mergedBar.trades,
                   });
                 }
                 return;
@@ -1126,6 +1169,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 close: mergedBar.close,
                 volume: mergedBar.volume,
                 takerBuyBaseVolume: mergedBar.takerBuyBaseVolume,
+                takerBuyVolume: mergedBar.takerBuyBaseVolume,
+                tradesCount: mergedBar.trades,
               });
             },
             (status) => {
@@ -1555,7 +1600,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     }
     const transformed = transformChartKlines(slice, chartType, renkoBoxSize);
     transformedTailRef.current = transformed.slice(-4);
-    const formatted = toChartData(transformed);
+    const formatted = toChartData(transformed, !delayed && isCryptoOrderflow);
     chart.setDataLoader({
       getBars: async ({ type, timestamp, callback }: any) => {
         if (type === "init") {
@@ -1571,7 +1616,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               barsLoadSeqRef.current += 1;
               setScriptEvalTick((t) => t + 1);
             }
-            const olderFmt = toChartData(transformChartKlines(older, chartType, renkoBoxSize));
+            const olderFmt = toChartData(
+              transformChartKlines(older, chartType, renkoBoxSize),
+              !delayed && isCryptoOrderflow
+            );
             callback(olderFmt, { forward: older.length >= 500 });
           } catch {
             callback([], { forward: false });
@@ -1747,72 +1795,127 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     removeIndicator,
   };
 
-  const hasFootprintActive = React.useMemo(
-    () => effectiveIndicators.some((i) => i.visible && i.defId === "footprint"),
+  const activeFootprintInst = React.useMemo(
+    () => effectiveIndicators.find((i) => i.visible && i.defId === "footprint"),
     [effectiveIndicators]
   );
+  const activeBubblesInst = React.useMemo(
+    () => effectiveIndicators.find((i) => i.visible && i.defId === "volume-bubbles"),
+    [effectiveIndicators]
+  );
+  const hasFootprintActive = Boolean(activeFootprintInst);
+  const hasOrderflowStreamActive = Boolean(activeFootprintInst || activeBubblesInst);
+  const fpTickGroupMultiplier = Number(activeFootprintInst?.params?.tickGroupMultiplier ?? 1) || 1;
+  const fpImbalanceRatio = Number(activeFootprintInst?.params?.imbalanceRatio ?? 3) || 3;
+  const fpStackCount = Number(activeFootprintInst?.params?.stackCount ?? 3) || 3;
+  const fpBackfillRecent = Boolean(activeFootprintInst?.params?.backfillRecent);
 
+  // Ref-counted shared @aggTrade stream (1 WS for Footprint + Volume Bubbles).
+  // Zero per-tick React setState: flushes directly to chart.overrideIndicator on rAF.
   React.useEffect(() => {
-    if (!hasFootprintActive) {
-      setFootprintLtfBars(undefined);
-      return;
-    }
-    const ltfMap: Record<string, string> = {
-      "15m": "1m",
-      "30m": "1m",
-      "1h": "5m",
-      "2h": "5m",
-      "4h": "15m",
-      "6h": "15m",
-      "12h": "30m",
-      "1d": "1h",
-      "3d": "4h",
-      "1w": "4h",
-    };
-    const ltf = ltfMap[interval];
-    if (!ltf) {
-      setFootprintLtfBars(undefined);
-      return;
-    }
-    const cacheKey = `${symbol}:${ltf}`;
-    const cacheStore =
-      ((globalThis as Record<string, unknown>).__mxLtfFpCache as
-        | Map<string, { ts: number; bars: OhlcBarInput[] }>
-        | undefined) ??
-      (() => {
-        const m = new Map<string, { ts: number; bars: OhlcBarInput[] }>();
-        (globalThis as Record<string, unknown>).__mxLtfFpCache = m;
-        return m;
-      })();
-    const cached = cacheStore.get(cacheKey);
-    if (cached && Date.now() - cached.ts < 120_000) {
-      setFootprintLtfBars(cached.bars);
+    if (!hasOrderflowStreamActive || !isCryptoOrderflow || delayed) {
+      orderflowSnapshotRef.current = null;
+      if (orderflowRafRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(orderflowRafRef.current);
+        orderflowRafRef.current = null;
+      }
+      setOrderflowMeta((prev) =>
+        prev.barCount === 0 && !prev.backfilled ? prev : { barCount: 0, backfilled: false }
+      );
       return;
     }
 
-    let cancelled = false;
-    (async () => {
-      try {
-        const { klines } = await fetchUnifiedKlines(symbol, ltf, 600);
-        const bars: OhlcBarInput[] = klines.map((k) => ({
-          timestamp: k.openTime,
-          open: k.open,
-          high: k.high,
-          low: k.low,
-          close: k.close,
-          volume: k.volume,
-          takerBuyBaseVolume: k.takerBuyBaseVolume,
-        }));
-        cacheStore.set(cacheKey, { ts: Date.now(), bars });
-        if (!cancelled) setFootprintLtfBars(bars);
-      } catch {
-        // Fallback smoothly to bar-level bucket estimation when lower-TF fails
+    const intervalMs = INTERVAL_MS_MAP[interval] ?? 60_000;
+    const pushToChart = (snap: OrderflowStreamSnapshot) => {
+      const chart = chartRef.current;
+      if (!chart) return;
+      for (const inst of tooltipActionRefs.current.effectiveIndicators) {
+        if (!inst.visible) continue;
+        if (inst.defId !== "footprint" && inst.defId !== "volume-bubbles") continue;
+        const meta = renderedIndMapRef.current.get(inst.id);
+        if (!meta) continue;
+        if (inst.defId === "footprint") {
+          chart.overrideIndicator({
+            id: meta.kcId,
+            name: "MX_FOOTPRINT",
+            extendData: {
+              displayMode: (inst.params?.displayMode as "bid_ask" | "delta" | "total") ?? "bid_ask",
+              realBars: snap.footprintBars,
+              streamVersion: snap.version,
+              isCryptoRealFeed: true,
+              isArabic: locale === "ar",
+              theme,
+            },
+          });
+        } else {
+          chart.overrideIndicator({
+            id: meta.kcId,
+            name: "MX_VOL_BUBBLES",
+            extendData: {
+              clusters: snap.bubbleClusters,
+              streamVersion: snap.version,
+              isCryptoRealFeed: true,
+              isArabic: locale === "ar",
+              theme,
+            },
+          });
+        }
       }
-    })();
-    return () => {
-      cancelled = true;
     };
-  }, [hasFootprintActive, symbol, interval]);
+
+    const unsubscribe = orderflowStreamManager.subscribe(
+      symbol,
+      {
+        intervalMs,
+        tickGroupMultiplier: fpTickGroupMultiplier,
+        imbalanceRatio: fpImbalanceRatio,
+        stackCount: fpStackCount,
+        backfillRecent: fpBackfillRecent,
+      },
+      (snap) => {
+        orderflowSnapshotRef.current = snap;
+        // Only update small badge state when barCount or backfilled flag changes
+        setOrderflowMeta((prev) =>
+          prev.barCount === snap.barCount && prev.backfilled === snap.backfilled
+            ? prev
+            : { barCount: snap.barCount, backfilled: snap.backfilled }
+        );
+        if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+          if (orderflowRafRef.current === null) {
+            orderflowRafRef.current = window.requestAnimationFrame(() => {
+              orderflowRafRef.current = null;
+              if (orderflowSnapshotRef.current) {
+                pushToChart(orderflowSnapshotRef.current);
+              }
+            });
+          }
+        } else {
+          pushToChart(snap);
+        }
+      }
+    );
+
+    return () => {
+      unsubscribe();
+      orderflowSnapshotRef.current = null;
+      if (orderflowRafRef.current !== null && typeof window !== "undefined") {
+        window.cancelAnimationFrame(orderflowRafRef.current);
+        orderflowRafRef.current = null;
+      }
+    };
+  }, [
+    hasOrderflowStreamActive,
+    isCryptoOrderflow,
+    delayed,
+    symbol,
+    interval,
+    fpTickGroupMultiplier,
+    fpImbalanceRatio,
+    fpStackCount,
+    fpBackfillRecent,
+    locale,
+    theme,
+  ]);
 
   React.useEffect(() => {
     const chart = chartRef.current;
@@ -1845,13 +1948,56 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         .map((p) => [p.key, inst.params[p.key] ?? p.default] as const);
       const baseExt = selectEntries.length > 0 ? Object.fromEntries(selectEntries) : undefined;
       const extendData =
-        inst.defId === "footprint" && footprintLtfBars?.length
-          ? { ...(baseExt ?? {}), lowerTfBars: footprintLtfBars }
-          : baseExt;
-      const selectKey =
         inst.defId === "footprint"
-          ? JSON.stringify({ ...(baseExt ?? {}), ltf: footprintLtfBars?.length ?? 0 })
-          : JSON.stringify(baseExt ?? {});
+          ? {
+              ...(baseExt ?? {}),
+              realBars: orderflowSnapshotRef.current?.footprintBars,
+              streamVersion: orderflowSnapshotRef.current?.version ?? 0,
+              isCryptoRealFeed: !delayed && isCryptoOrderflow,
+              isArabic: locale === "ar",
+              theme,
+            }
+          : inst.defId === "volume-bubbles"
+            ? {
+                ...(baseExt ?? {}),
+                clusters: orderflowSnapshotRef.current?.bubbleClusters,
+                streamVersion: orderflowSnapshotRef.current?.version ?? 0,
+                isCryptoRealFeed: !delayed && isCryptoOrderflow,
+                isArabic: locale === "ar",
+                theme,
+              }
+            : inst.defId === "cvd"
+              ? {
+                  ...(baseExt ?? {}),
+                  isCryptoRealFeed: !delayed && isCryptoOrderflow,
+                  isArabic: locale === "ar",
+                  theme,
+                  visibleFromIdx:
+                    baseExt?.resetMode === "visible_range"
+                      ? chart.getVisibleRange?.()?.from ?? 0
+                      : undefined,
+                }
+              : inst.defId === "tpo-profile"
+                ? { ...(baseExt ?? {}), theme }
+                : baseExt;
+      const selectKey =
+        inst.defId === "footprint" || inst.defId === "volume-bubbles"
+          ? JSON.stringify({
+              ...(baseExt ?? {}),
+              crypto: !delayed && isCryptoOrderflow,
+              locale,
+              theme,
+            })
+          : inst.defId === "cvd"
+            ? JSON.stringify({
+                ...(baseExt ?? {}),
+                crypto: !delayed && isCryptoOrderflow,
+                locale,
+                theme,
+              })
+            : inst.defId === "tpo-profile"
+              ? JSON.stringify({ ...(baseExt ?? {}), theme })
+              : JSON.stringify(baseExt ?? {});
 
       const styles = inst.color
         ? {
@@ -1909,7 +2055,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
     }
-  }, [effectiveIndicators, indicatorDefs, volumeOverlay, chartReadyTick, footprintLtfBars]);
+  }, [effectiveIndicators, indicatorDefs, volumeOverlay, chartReadyTick, delayed, isCryptoOrderflow, locale, theme]);
 
   // Auto main-pane Volume overlay when enabled without explicit VOL indicator
   React.useEffect(() => {
@@ -3944,6 +4090,20 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               </div>
             )}
           </div>
+          {isPrimary && (
+            <button
+              type="button"
+              data-testid="toggle-bar-stats"
+              aria-pressed={barStatsVisible}
+              onClick={toggleBarStats}
+              title={tx("صف إحصائيات الشموع (الحجم / الدلتا / الصفقات)", "Toggle Bar Stats Strip (Vol / Delta / Trades)")}
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold shrink-0 transition-colors ${
+                barStatsVisible ? "glass-chip-active" : "glass-chip text-muted hover:text-text"
+              }`}
+            >
+              <span>{tx("إحصائيات", "Stats")}</span>
+            </button>
+          )}
           {paneControls}
         </div>
         {headerRight && (
@@ -6849,6 +7009,31 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             </button>
           </div>
         )}
+        {hasFootprintActive && isCryptoOrderflow && !delayed && (
+          <div
+            data-testid="orderflow-live-pill"
+            className="pointer-events-auto absolute bottom-8 start-2 z-20 flex items-center gap-2 rounded-lg border border-border bg-surface/95 px-2.5 py-1 text-[10px] font-medium text-text tabular-nums"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <span>
+              {tx(
+                `صفقات حية: ${orderflowMeta.barCount} شمعة`,
+                `Live Ticks: ${orderflowMeta.barCount} bars`
+              )}
+            </span>
+            {!orderflowMeta.backfilled && !orderflowStreamManager.hasBackfilled(symbol) && (
+              <button
+                type="button"
+                onClick={() => {
+                  void orderflowStreamManager.backfillRecent(symbol);
+                }}
+                className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400 hover:bg-amber-500/25"
+              >
+                {tx("تحميل آخر 1000 صفقة", "Backfill 1000 ticks")}
+              </button>
+            )}
+          </div>
+        )}
         {loadError && (
           <div className="absolute inset-0 flex items-center justify-center p-4 pointer-events-none">
             <div className="pointer-events-auto max-w-sm rounded-xl border border-rose-500/35 glass-floating px-4 py-3 text-center text-xs text-rose-400">
@@ -6857,6 +7042,15 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           </div>
         )}
       </div>
+      {isPrimary && barStatsVisible && (
+        <BarStatsStrip
+          chart={chartRef.current}
+          symbol={symbol}
+          theme={theme}
+          visible={barStatsVisible}
+          barsTick={chartReadyTick}
+        />
+      )}
     </div>
   );
 };
