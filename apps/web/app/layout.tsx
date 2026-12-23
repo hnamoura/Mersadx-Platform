@@ -1,5 +1,17 @@
 import type { Metadata, Viewport } from "next";
-import { IBM_Plex_Mono, IBM_Plex_Sans_Arabic, Inter, Readex_Pro } from "next/font/google";
+import "@fontsource-variable/inter/index.css";
+import "@fontsource/ibm-plex-sans-arabic/400.css";
+import "@fontsource/ibm-plex-sans-arabic/500.css";
+import "@fontsource/ibm-plex-sans-arabic/600.css";
+import "@fontsource/ibm-plex-sans-arabic/700.css";
+import "@fontsource/readex-pro/400.css";
+import "@fontsource/readex-pro/500.css";
+import "@fontsource/readex-pro/600.css";
+import "@fontsource/readex-pro/700.css";
+import "@fontsource/ibm-plex-mono/400.css";
+import "@fontsource/ibm-plex-mono/500.css";
+import "@fontsource/ibm-plex-mono/600.css";
+import "@fontsource/ibm-plex-mono/700.css";
 import "./globals.css";
 import { QueryProviders } from "@/lib/providers";
 import { ToastProvider } from "@/lib/toast";
@@ -11,23 +23,6 @@ import { AuthGate } from "@/components/auth/AuthGate";
 import { ServiceWorkerRegistration } from "@/lib/sw-registration";
 import { PwaInstallProvider } from "@/lib/pwa-install";
 import { PwaInstallBanner } from "@/components/pwa/PwaInstallBanner";
-
-const arabicFont = IBM_Plex_Sans_Arabic({
-  subsets: ["arabic"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-arabic",
-});
-const readexPro = Readex_Pro({
-  subsets: ["arabic", "latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-readex",
-});
-const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-const ibmPlexMono = IBM_Plex_Mono({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-ibm-plex-mono",
-});
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://mersadx.app").replace(/\/$/, "");
 
@@ -108,7 +103,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       data-ui-density="comfortable"
       data-surface-style="glass"
       suppressHydrationWarning
-      className={`${inter.variable} ${arabicFont.variable} ${readexPro.variable} ${ibmPlexMono.variable} font-sans antialiased`}
+      className="font-sans antialiased"
     >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_LOCALE_INIT_SCRIPT }} />

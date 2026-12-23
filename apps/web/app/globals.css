@@ -22,6 +22,13 @@
   --breakpoint-xl: 1280px;
 }
 
+:root {
+  --font-inter: "Inter Variable";
+  --font-arabic: "IBM Plex Sans Arabic";
+  --font-readex: "Readex Pro";
+  --font-ibm-plex-mono: "IBM Plex Mono";
+}
+
 :root,
 .dark,
 [data-theme="dark"] {

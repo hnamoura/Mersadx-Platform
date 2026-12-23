@@ -200,9 +200,11 @@ describe("Phase 2B — Visual Identity & Adaptive 60fps Liquid Glass UI", () => 
     expect(css).toContain("--font-readex");
 
     const layout = fs.readFileSync(path.resolve(__dirname, "../app/layout.tsx"), "utf8");
-    expect(layout).toContain("IBM_Plex_Sans_Arabic");
-    expect(layout).toContain("Readex_Pro");
-    expect(layout).toContain("IBM_Plex_Mono");
+    expect(layout).not.toContain("next/font/google");
+    expect(layout).toContain("@fontsource-variable/inter");
+    expect(layout).toContain("@fontsource/ibm-plex-sans-arabic");
+    expect(layout).toContain("@fontsource/readex-pro");
+    expect(layout).toContain("@fontsource/ibm-plex-mono");
     expect(layout).toContain("mersadx:surface-style");
     expect(layout).toContain("data-surface-style");
   });
