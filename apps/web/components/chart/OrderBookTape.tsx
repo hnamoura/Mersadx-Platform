@@ -369,7 +369,7 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
 
       <div className={`flex-1 min-h-0 overflow-y-auto ${!compact ? "grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x rtl:md:divide-x-reverse divide-border" : ""}`}>
         {(subTab === "book" || subTab === "both") && (
-          <div className="p-2 space-y-1.5 font-mono">
+          <div className={`${compact ? "px-0.5 py-1.5" : "p-2"} space-y-1.5 font-mono`}>
             {/* Depth Imbalance Gauge */}
             <div data-testid="dom-imbalance-gauge" className="space-y-1 font-sans">
               <div className="flex items-center justify-between text-[10px] font-semibold tabular-nums">
@@ -439,7 +439,7 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                 ))}
               </div>
             </div>
-            <div className="grid grid-cols-[minmax(0,1.75fr)_minmax(0,0.85fr)_minmax(0,0.85fr)] gap-x-2 text-muted text-xs pb-1 border-b border-border/50 font-sans">
+            <div className="grid grid-cols-[minmax(0,1.75fr)_minmax(0,0.85fr)_minmax(0,0.85fr)] gap-x-2 text-muted text-[11px] px-0.5 pb-1 border-b border-border/50 font-sans">
               <span>{tx("السعر", "Price")}</span>
               <span className="text-end">{tx("الكمية", "Size")}</span>
               <span className="text-end">{tx("التراكمي", "Total")}</span>
@@ -453,6 +453,7 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
             <div className="space-y-0.5">
               {domAsks.map((lvl, idx) => {
                 const wPct = Math.min(100, (lvl.total / maxAskTot) * 100);
+                const compactNotional = formatCompactNotionalUsd(lvl.notionalUsd);
                 return (
                   <button
                     key={`a-${idx}`}
@@ -460,8 +461,15 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                     dir="ltr"
                     data-whale-wall={lvl.isWhaleWall ? "true" : undefined}
                     onClick={() => handleDomClickOrder("sell", lvl.price)}
-                    title={tx(`أمر بيع معلق @ ${lvl.price}`, `Place Limit Sell @ ${lvl.price}`)}
-                    className={`w-full text-start relative grid grid-cols-[minmax(0,1.75fr)_minmax(0,0.85fr)_minmax(0,0.85fr)] gap-x-2 items-center min-h-[22px] px-1 py-0.5 rounded overflow-hidden hover:bg-down/15 transition-colors cursor-pointer group tabular-nums ${
+                    title={
+                      lvl.isWhaleWall
+                        ? tx(
+                            `أمر بيع معلق @ ${lvl.price} • جدار حوت ${compactNotional}`,
+                            `Place Limit Sell @ ${lvl.price} • Whale Wall ${compactNotional}`
+                          )
+                        : tx(`أمر بيع معلق @ ${lvl.price}`, `Place Limit Sell @ ${lvl.price}`)
+                    }
+                    className={`w-full text-start relative grid grid-cols-[minmax(0,1.75fr)_minmax(0,0.85fr)_minmax(0,0.85fr)] gap-x-2 items-center min-h-[22px] px-0.5 py-0.5 text-[11px] rounded overflow-hidden hover:bg-down/15 transition-colors cursor-pointer group tabular-nums ${
                       lvl.isWhaleWall ? "border-s-2 border-amber-400 bg-amber-500/12" : ""
                     }`}
                   >
@@ -469,18 +477,19 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                       className="absolute inset-y-0 end-0 bg-down/15 pointer-events-none"
                       style={{ width: `${wPct.toFixed(1)}%` }}
                     />
-                    <span className="relative z-[1] min-w-0 overflow-hidden pe-1.5 text-down group-hover:underline inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="relative z-[1] min-w-0 overflow-hidden pe-1.5 text-down group-hover:underline inline-flex items-center gap-1 whitespace-nowrap">
                       <span className="whitespace-nowrap shrink-0 tabular-nums">{formatAIPrice(lvl.price, symbol)}</span>
                       {lvl.isWhaleWall && (
                         <span
                           data-testid="dom-whale-badge"
-                          className={`inline-flex items-center shrink-0 whitespace-nowrap leading-none text-[10px] px-1.5 py-0.5 rounded font-sans font-semibold tabular-nums border ${
+                          aria-label={tx(`جدار حوت ${compactNotional}`, `Whale wall ${compactNotional}`)}
+                          className={`inline-flex items-center shrink-0 whitespace-nowrap leading-none text-[9.5px] px-1 py-px rounded font-sans font-semibold tabular-nums border ${
                             theme === "light"
                               ? "bg-amber-500/18 text-amber-700 border-amber-500/40"
                               : "bg-amber-500/22 text-amber-300 border-amber-400/35"
                           }`}
                         >
-                          {tx("حوت", "W")} {formatCompactNotionalUsd(lvl.notionalUsd)}
+                          {compactNotional}
                         </span>
                       )}
                     </span>
@@ -503,6 +512,7 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
             <div className="space-y-0.5">
               {domBids.map((lvl, idx) => {
                 const wPct = Math.min(100, (lvl.total / maxBidTot) * 100);
+                const compactNotional = formatCompactNotionalUsd(lvl.notionalUsd);
                 return (
                   <button
                     key={`b-${idx}`}
@@ -510,8 +520,15 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                     dir="ltr"
                     data-whale-wall={lvl.isWhaleWall ? "true" : undefined}
                     onClick={() => handleDomClickOrder("buy", lvl.price)}
-                    title={tx(`أمر شراء معلق @ ${lvl.price}`, `Place Limit Buy @ ${lvl.price}`)}
-                    className={`w-full text-start relative grid grid-cols-[minmax(0,1.75fr)_minmax(0,0.85fr)_minmax(0,0.85fr)] gap-x-2 items-center min-h-[22px] px-1 py-0.5 rounded overflow-hidden hover:bg-up/15 transition-colors cursor-pointer group tabular-nums ${
+                    title={
+                      lvl.isWhaleWall
+                        ? tx(
+                            `أمر شراء معلق @ ${lvl.price} • جدار حوت ${compactNotional}`,
+                            `Place Limit Buy @ ${lvl.price} • Whale Wall ${compactNotional}`
+                          )
+                        : tx(`أمر شراء معلق @ ${lvl.price}`, `Place Limit Buy @ ${lvl.price}`)
+                    }
+                    className={`w-full text-start relative grid grid-cols-[minmax(0,1.75fr)_minmax(0,0.85fr)_minmax(0,0.85fr)] gap-x-2 items-center min-h-[22px] px-0.5 py-0.5 text-[11px] rounded overflow-hidden hover:bg-up/15 transition-colors cursor-pointer group tabular-nums ${
                       lvl.isWhaleWall ? "border-s-2 border-amber-400 bg-amber-500/12" : ""
                     }`}
                   >
@@ -519,18 +536,19 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                       className="absolute inset-y-0 end-0 bg-up/15 pointer-events-none"
                       style={{ width: `${wPct.toFixed(1)}%` }}
                     />
-                    <span className="relative z-[1] min-w-0 overflow-hidden pe-1.5 text-up group-hover:underline inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="relative z-[1] min-w-0 overflow-hidden pe-1.5 text-up group-hover:underline inline-flex items-center gap-1 whitespace-nowrap">
                       <span className="whitespace-nowrap shrink-0 tabular-nums">{formatAIPrice(lvl.price, symbol)}</span>
                       {lvl.isWhaleWall && (
                         <span
                           data-testid="dom-whale-badge"
-                          className={`inline-flex items-center shrink-0 whitespace-nowrap leading-none text-[10px] px-1.5 py-0.5 rounded font-sans font-semibold tabular-nums border ${
+                          aria-label={tx(`جدار حوت ${compactNotional}`, `Whale wall ${compactNotional}`)}
+                          className={`inline-flex items-center shrink-0 whitespace-nowrap leading-none text-[9.5px] px-1 py-px rounded font-sans font-semibold tabular-nums border ${
                             theme === "light"
                               ? "bg-amber-500/18 text-amber-700 border-amber-500/40"
                               : "bg-amber-500/22 text-amber-300 border-amber-400/35"
                           }`}
                         >
-                          {tx("حوت", "W")} {formatCompactNotionalUsd(lvl.notionalUsd)}
+                          {compactNotional}
                         </span>
                       )}
                     </span>

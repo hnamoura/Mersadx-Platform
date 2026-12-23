@@ -282,6 +282,10 @@ describe("Phase P2 — G-12 Modular Panel Docking & OrderBookTape Whale-Badge Ga
       expect(badge.className).toContain("shrink-0");
       expect(badge.className).toContain("whitespace-nowrap");
       expect(badge.className).toContain("tabular-nums");
+      expect(badge.className).toContain("text-[9.5px]");
+      expect(badge.className).toContain("px-1");
+      expect(badge.textContent).toMatch(/^\$\d+(?:\.\d+)?[kM]?$/);
+      expect(badge.getAttribute("aria-label")).toContain(badge.textContent!);
 
       const priceCell = badge.parentElement!;
       expect(priceCell.className).toContain("overflow-hidden");
@@ -289,6 +293,7 @@ describe("Phase P2 — G-12 Modular Panel Docking & OrderBookTape Whale-Badge Ga
 
       const row = priceCell.parentElement!;
       expect(row.className).toContain("gap-x-2");
+      expect(row.className).toContain("text-[11px]");
       expect(row.className).toContain("grid-cols-[minmax(0,1.75fr)_minmax(0,0.85fr)_minmax(0,0.85fr)]");
 
       const sizeCell = priceCell.nextElementSibling as HTMLElement;
