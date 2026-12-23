@@ -5,6 +5,7 @@ import Link from "next/link";
 import { scriptEngine, type ScriptLanguage } from "@/lib/scripting/engine";
 import { parse as parseMersadScript } from "@/lib/scripting/mersadscript/parser";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
+import { autoRepairMersadScript, type ScriptRepairFix } from "@/lib/scripting/script-auto-repair";
 import type { Candle } from "@/lib/scripting/mersadscript/evaluator";
 import {
   X,
@@ -23,6 +24,8 @@ import {
   SlidersHorizontal,
   Sparkles,
   LayoutDashboard,
+  Wrench,
+  Undo2,
 } from "lucide-react";
 import { useToast } from "@/lib/toast";
 import { getSupabaseClient, isSupabaseConfigured, type Script } from "@/lib/supabase";
@@ -141,6 +144,9 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const [isSaving, setIsSaving] = React.useState(false);
   const [result, setResult] = React.useState<any>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [repairSummary, setRepairSummary] = React.useState<ScriptRepairFix[]>([]);
+  const [canUndoRepair, setCanUndoRepair] = React.useState(false);
+  const lastRepairSnapshotRef = React.useRef<string | null>(null);
   const [evalTime, setEvalTime] = React.useState(0);
   const [consoleOpen, setConsoleOpen] = React.useState(true);
   const [consoleLogs, setConsoleLogs] = React.useState<string[]>([]);
@@ -804,7 +810,76 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     );
     setResult(null);
     setError(null);
+    setRepairSummary([]);
+    setCanUndoRepair(false);
+    lastRepairSnapshotRef.current = null;
     clearConsole();
+  };
+
+  const handleAutoRepair = () => {
+    if (language === "js_wasm") {
+      add({
+        title: tx("الإصلاح التلقائي غير متاح لـ Pro JS", "Auto-Repair is for MersadScript only"),
+        description: tx(
+          "تم ترك كود JavaScript دون أي تعديل.",
+          "Your JavaScript code was left completely untouched."
+        ),
+        type: "info",
+        duration: 2800,
+      });
+      return;
+    }
+    const repair = autoRepairMersadScript(source, error, language);
+    if (!repair.changed || repair.fixesApplied.length === 0) {
+      add({
+        title: tx("لا توجد إصلاحات تلقائية متاحة", "No automatic fixes available"),
+        description: tx(
+          "تحقق من الخطأ الموضح يدوياً.",
+          "Please review the diagnostic error manually."
+        ),
+        type: "info",
+        duration: 2600,
+      });
+      return;
+    }
+    lastRepairSnapshotRef.current = source;
+    setCanUndoRepair(true);
+    setRepairSummary(repair.fixesApplied);
+    setSource(repair.repairedCode);
+    setError(null);
+    setResult(null);
+    addConsoleLog(
+      `[AUTO-REPAIR] Applied ${repair.fixesApplied.length} fix(es): ${repair.fixesApplied
+        .map((f) => (f.line ? `L${f.line}: ${f.labelEn}` : f.labelEn))
+        .join("; ")}`
+    );
+    add({
+      title: tx(
+        `تم تطبيق ${repair.fixesApplied.length} إصلاح تلقائي`,
+        `Applied ${repair.fixesApplied.length} auto-repair fix${repair.fixesApplied.length === 1 ? "" : "es"}`
+      ),
+      description: tx(
+        "اضغط تشغيل لإعادة الاختبار، أو تراجع للاستعادة.",
+        "Click Run to re-test, or Undo Repair to restore."
+      ),
+      type: "success",
+      duration: 3200,
+    });
+  };
+
+  const handleUndoRepair = () => {
+    if (lastRepairSnapshotRef.current === null) return;
+    setSource(lastRepairSnapshotRef.current);
+    lastRepairSnapshotRef.current = null;
+    setCanUndoRepair(false);
+    setRepairSummary([]);
+    setResult(null);
+    add({
+      title: tx("تم التراجع عن الإصلاح التلقائي", "Auto-repair undone"),
+      description: tx("تمت استعادة الكود السابق بالكامل.", "Exact pre-repair source restored."),
+      type: "info",
+      duration: 2400,
+    });
   };
 
   const handleWizardCreate = (payload: {
@@ -841,6 +916,9 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     setSource(EXAMPLES[lang]);
     setError(null);
     setResult(null);
+    setRepairSummary([]);
+    setCanUndoRepair(false);
+    lastRepairSnapshotRef.current = null;
     clearConsole();
     setPendingLangSwitch(null);
   };
@@ -1596,12 +1674,64 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
               );
             })()}
 
-            {error && (
-              <div className="p-3 bg-down/10 border-t border-down/30">
-                <div className="flex items-start gap-2 text-xs">
-                  <AlertTriangle className="w-4 h-4 text-down shrink-0 mt-0.5" />
-                  <span className="text-down">{error}</span>
-                </div>
+            {(error || repairSummary.length > 0 || canUndoRepair) && (
+              <div className={`p-3 border-t space-y-2 ${error ? "bg-down/10 border-down/30" : "bg-accent/10 border-accent/30"}`}>
+                {error && (
+                  <div className="flex flex-wrap items-start justify-between gap-2 text-xs">
+                    <div className="flex items-start gap-2 min-w-0 flex-1">
+                      <AlertTriangle className="w-4 h-4 text-down shrink-0 mt-0.5" />
+                      <span className="text-down break-words">{error}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {language === "mersadscript" ? (
+                        <button
+                          type="button"
+                          data-testid="script-auto-repair-btn"
+                          onClick={handleAutoRepair}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-accent text-white text-xs font-semibold hover:opacity-90"
+                        >
+                          <Wrench className="w-3 h-3" />
+                          <span>{tx("إصلاح تلقائي", "Auto-Repair")}</span>
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-muted px-2 py-0.5 rounded glass-chip">
+                          {tx("الإصلاح التلقائي لـ MersadScript فقط", "Auto-Repair: MersadScript only")}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {(repairSummary.length > 0 || canUndoRepair) && (
+                  <div className="flex flex-wrap items-start justify-between gap-2 text-xs">
+                    <ul className="space-y-0.5 text-text/90 min-w-0 flex-1">
+                      {repairSummary.slice(0, 6).map((fix) => (
+                        <li key={fix.id} className="font-mono text-[11px]">
+                          {fix.line ? `L${fix.line}: ` : ""}
+                          <span className="font-sans">{tx(fix.labelAr, fix.labelEn)}</span>
+                        </li>
+                      ))}
+                      {repairSummary.length > 6 && (
+                        <li className="text-[11px] text-muted">
+                          {tx(
+                            `+ ${repairSummary.length - 6} إصلاحات إضافية`,
+                            `+ ${repairSummary.length - 6} more fix(es)`
+                          )}
+                        </li>
+                      )}
+                    </ul>
+                    {canUndoRepair && (
+                      <button
+                        type="button"
+                        data-testid="script-undo-repair-btn"
+                        onClick={handleUndoRepair}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg glass-chip text-text hover:border-accent text-xs font-medium shrink-0"
+                      >
+                        <Undo2 className="w-3 h-3" />
+                        <span>{tx("تراجع عن الإصلاح", "Undo Repair")}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

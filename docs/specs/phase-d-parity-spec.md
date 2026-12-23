@@ -300,11 +300,11 @@
 
 ### 3. Atomic Checklist (8 items)
 
-- [ ] Create `apps/web/lib/edge-whatif-analytics.ts` with `computeEdgeStats` (MAE/MFE, Day×Hour matrix, Hold-Time vs. R) and `simulateWhatIf` equity re-simulator.
-- [ ] Integrate Edge Stats & Interactive What-If Simulator into `apps/web/components/journal/JournalAnalyticsCards.tsx` and pass `entries` from `apps/web/components/journal/JournalFullView.tsx`.
-- [ ] Integrate Edge Stats & Interactive What-If Simulator into `apps/web/components/scripting/StrategyTesterView.tsx`.
-- [ ] Create `apps/web/lib/tv-watchlist-parser.ts` and upgrade `.txt`/`.csv` import in `apps/web/components/layout/WatchlistRailTab.tsx` (`EXCHANGE:SYMBOL` + `###SECTION`).
-- [ ] Create `apps/web/lib/scripting/script-auto-repair.ts` with deterministic repair rules and wire 1-click Auto-Repair + diff summary + Undo in `apps/web/components/scripting/ScriptEditor.tsx`.
-- [ ] Create `apps/web/lib/ai/auto-draw.ts` converting AI S/R & trendlines into deduplicated editable `Drawing` objects.
-- [ ] Add 1-click **Auto-Draw** button (`data-testid="ai-auto-draw-btn"`) in `apps/web/components/ai/ChartAIInspector.tsx`.
-- [ ] Add `apps/web/tests/phase-d4-analytics-importers-autodraw.test.ts` and verify all existing `416` + new Vitest tests pass.
+- [x] Create `apps/web/lib/edge-whatif-analytics.ts` with `computeEdgeStats` (MAE/MFE, Day×Hour matrix, Hold-Time vs. R) and `simulateWhatIf` equity re-simulator.
+- [x] Integrate Edge Stats & Interactive What-If Simulator into `apps/web/components/journal/JournalAnalyticsCards.tsx` and pass `entries` from `apps/web/components/journal/JournalFullView.tsx`.
+- [x] Integrate Edge Stats & Interactive What-If Simulator into `apps/web/components/scripting/StrategyTesterView.tsx`.
+- [x] Create `apps/web/lib/tv-watchlist-parser.ts` and upgrade `.txt`/`.csv` import in `apps/web/components/layout/WatchlistRailTab.tsx` (`EXCHANGE:SYMBOL` + `###SECTION`).
+- [x] Create `apps/web/lib/scripting/script-auto-repair.ts` with deterministic repair rules and wire 1-click Auto-Repair + diff summary + Undo in `apps/web/components/scripting/ScriptEditor.tsx`.
+- [x] Create `apps/web/lib/ai/auto-draw.ts` converting AI S/R & trendlines into deduplicated editable `Drawing` objects.
+- [x] Add 1-click **Auto-Draw** button (`data-testid="ai-auto-draw-btn"`) in `apps/web/components/ai/ChartAIInspector.tsx`.
+- [x] Add `apps/web/tests/phase-d4-analytics-importers-autodraw.test.ts` and verify all existing `416` + new Vitest tests pass.

@@ -11,6 +11,8 @@ import {
 } from "@/lib/strategy-analytics";
 import { TradeDistributionHistogram } from "@/components/scripting/TradeDistributionHistogram";
 import { PropChallengeSimulator } from "@/components/challenges/PropChallengeSimulator";
+import { EdgeWhatIfPanel } from "@/components/journal/JournalAnalyticsCards";
+import { fromStrategyTrades } from "@/lib/edge-whatif-analytics";
 import { useLocale } from "@/lib/locale";
 import { Download, Sliders, Activity, ListChecks, TrendingUp, Bell, Forward, X } from "lucide-react";
 
@@ -31,7 +33,7 @@ interface StrategyTesterViewProps {
   compact?: boolean;
 }
 
-type TesterTab = "overview" | "equity" | "trades" | "mc" | "optimize";
+type TesterTab = "overview" | "equity" | "edge" | "trades" | "mc" | "optimize";
 
 export const StrategyTesterView: React.FC<StrategyTesterViewProps> = ({
   strategy,
@@ -89,6 +91,11 @@ export const StrategyTesterView: React.FC<StrategyTesterViewProps> = ({
       return peak > 0 ? Number((((peak - eq) / peak) * 100).toFixed(2)) : 0;
     });
   }, [strategy.equityCurve]);
+
+  const normalizedStrategyTrades = React.useMemo(
+    () => fromStrategyTrades(strategy.trades),
+    [strategy.trades]
+  );
 
   const tradeReturnsPct = React.useMemo(
     () =>
@@ -205,6 +212,7 @@ export const StrategyTesterView: React.FC<StrategyTesterViewProps> = ({
             [
               { id: "overview", ar: "نظرة عامة", en: "Overview", icon: Activity },
               { id: "equity", ar: "منحنى العائد", en: "Equity + DD", icon: TrendingUp },
+              { id: "edge", ar: "الأفضلية وماذا-لو", en: "Edge / What-If", icon: Sliders },
               { id: "trades", ar: `الصفقات (${strategy.totalTrades})`, en: `Trades (${strategy.totalTrades})`, icon: ListChecks },
               { id: "mc", ar: "مونت كارلو", en: "Monte Carlo", icon: Activity },
               ...(numericDefs.length >= 1 && source && candles.length >= 30
@@ -469,6 +477,14 @@ export const StrategyTesterView: React.FC<StrategyTesterViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {tab === "edge" && (
+        <EdgeWhatIfPanel
+          trades={normalizedStrategyTrades}
+          startingEquity={initialCapital}
+          compact={compact}
+        />
       )}
 
       {tab === "trades" && (

@@ -346,8 +346,8 @@ export const JournalFullView: React.FC<JournalFullViewProps> = ({
             )}
           </section>
 
-          {/* KPI Strip & Grouped Tag Performance */}
-          <JournalAnalyticsCards analytics={analytics} />
+          {/* KPI Strip, Grouped Tag Performance & Edge/What-If Analytics */}
+          <JournalAnalyticsCards analytics={analytics} entries={filteredEntries} />
 
           {/* Heatmap + Deterministic Habit Coach */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

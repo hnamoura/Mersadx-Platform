@@ -26,6 +26,7 @@ import { getApiBaseUrl } from "@/lib/api";
 import { getSupabaseClient } from "@/lib/supabase";
 import { fetchMarketCalendar, fetchUnifiedKlines, type LiveMacroEvent } from "@/lib/market-data";
 import { formatAIPrice, roundAIPrice } from "@/lib/ai/format";
+import { buildAutoDrawingsFromAI } from "@/lib/ai/auto-draw";
 import { isDrawingDuplicate, stripDuplicatePriceSuffix } from "@/lib/drawing-helpers";
 import { useDrawingStore } from "@/lib/stores/drawing-store";
 import {
@@ -772,6 +773,40 @@ export function ChartAIInspector({
     return Boolean(saved);
   };
 
+  const handleAutoDraw = () => {
+    const latestDrawings = useDrawingStore.getState().drawings;
+    const payloads = buildAutoDrawingsFromAI(aiAnalysis, scopedZones, latestDrawings, targetSymbol);
+    if (payloads.length === 0) {
+      addToast({
+        title: tx("الرسومات موجودة بالفعل على الشارت", "Already on chart"),
+        description: tx("لم تكن هناك مستويات جديدة لإضافتها.", "No new drawings were needed."),
+        type: "info",
+        duration: 2400,
+      });
+      return;
+    }
+    const stamp = Date.now();
+    let firstId: string | null = null;
+    payloads.forEach((p, idx) => {
+      const id = `draw-auto-${stamp}-${idx}`;
+      addDrawing({ ...p, id });
+      if (!firstId) firstId = id;
+    });
+    if (firstId) setSelectedDrawingId(firstId);
+    addToast({
+      title: tx(
+        `تمت إضافة ${payloads.length} رسم تلقائياً`,
+        `Auto-drew ${payloads.length} drawing${payloads.length === 1 ? "" : "s"}`
+      ),
+      description: tx(
+        "يمكنك تحديدها وسحبها وتعديلها كرسومات عادية.",
+        "Selectable, draggable, and editable via standard drawing tools."
+      ),
+      type: "success",
+      duration: 2800,
+    });
+  };
+
   const promoteAllActiveOverlays = () => {
     if (!aiAnalysis) return;
     let added = 0;
@@ -1429,18 +1464,33 @@ export function ChartAIInspector({
                 </button>
               )}
               {aiAnalysis && (
-                <button
-                  type="button"
-                  onClick={promoteAllActiveOverlays}
-                  className="px-2 py-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 text-xs font-medium text-text flex items-center gap-1"
-                  title={tx(
-                    "يحفظ مستويات الذكاء النشطة كرسومات قابلة للتعديل على الشارت",
-                    "Saves active AI levels as editable chart drawings"
-                  )}
-                >
-                  <PencilRuler className="w-3 h-3 text-accent" />
-                  <span className="hidden sm:inline">{tx("حفظ كرسومات", "Save as Drawings")}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    data-testid="ai-auto-draw-btn"
+                    onClick={handleAutoDraw}
+                    className="px-2 py-1 rounded-md border border-accent/40 bg-accent/15 hover:bg-accent/25 text-xs font-semibold text-accent flex items-center gap-1"
+                    title={tx(
+                      "رسم مستويات الدعم والمقاومة وخطوط الاتجاه تلقائياً بدون تكرار",
+                      "Auto-draw detected S/R levels, trendlines & channels (deduplicated)"
+                    )}
+                  >
+                    <Layers className="w-3 h-3" />
+                    <span>{tx("رسم تلقائي", "Auto-Draw")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={promoteAllActiveOverlays}
+                    className="px-2 py-1 rounded-md border border-border bg-surface-2 hover:border-accent/60 text-xs font-medium text-text flex items-center gap-1"
+                    title={tx(
+                      "يحفظ مستويات الذكاء النشطة كرسومات قابلة للتعديل على الشارت",
+                      "Saves active AI levels as editable chart drawings"
+                    )}
+                  >
+                    <PencilRuler className="w-3 h-3 text-accent" />
+                    <span className="hidden sm:inline">{tx("حفظ كرسومات", "Save as Drawings")}</span>
+                  </button>
+                </>
               )}
             </div>
           </div>

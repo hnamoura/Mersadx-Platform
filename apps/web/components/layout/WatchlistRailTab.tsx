@@ -33,6 +33,7 @@ import { fetchPerpFuturesInfo, type PerpFuturesInfo } from "@/lib/futures";
 import { useLocale } from "@/lib/locale";
 import { fetchMarketFundamentals, type MarketFundamentals } from "@/lib/market-data";
 import { resolvePortfolioQuote } from "@/lib/portfolio-utils";
+import { parseTradingViewWatchlistText } from "@/lib/tv-watchlist-parser";
 import type { NamedWatchlist, WatchlistItem } from "@/lib/store";
 
 export function getSymbolSourceLabel(
@@ -234,8 +235,10 @@ export const WatchlistRailTab: React.FC<WatchlistRailTabProps> = ({
             const file = e.target.files?.[0];
             if (!file) return;
             void file.text().then((content) => {
-              const items = content.split(/[\s,;]+/).filter(Boolean);
-              importWatchlistSymbols(items);
+              const { items } = parseTradingViewWatchlistText(content);
+              if (items.length > 0) {
+                importWatchlistSymbols(items);
+              }
             });
             e.target.value = "";
           }}
