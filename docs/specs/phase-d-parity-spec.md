@@ -226,13 +226,13 @@
 
 ### 3. Atomic Checklist (7 items)
 
-- [ ] Add `FootprintDisplayMode` (`"avg_size"`) and `OrderflowHistoryProgress` to `apps/web/lib/orderflow-types.ts`.
-- [ ] Add `computeBucketAvgSize` and cache hydration/export methods (`hydrateBars`, `getClosedBars`) to `FootprintRingBuffer` in `apps/web/lib/orderflow-footprint.ts`.
-- [ ] Create `apps/web/lib/orderflow-idb-cache.ts` with 24h TTL + 1,500-entry eviction and graceful fallback when `indexedDB` is unavailable.
-- [ ] Extend `apps/web/lib/orderflow-stream-manager.ts` with paginated $0 Binance `aggTrades` lookback (`backfillHistoricalRange`, `cancelHistoricalBackfill`, rate-limit pacing, progress tracking, IndexedDB hydration).
-- [ ] Add `avg_size` option to `apps/web/lib/indicators.ts` and implement 60fps `avg_size` cell rendering in `MX_FOOTPRINT` (`apps/web/lib/chart-indicators.ts`).
-- [ ] Add on-demand Crypto historical lookback controls (`2h`/`6h`/`24h`, progress, cancel) to `apps/web/components/chart/BarStatsStrip.tsx` preserving the non-crypto `Crypto-Only` badge.
-- [ ] Add `apps/web/tests/phase-d3-orderflow-history.test.ts` and verify all existing `416` + new Vitest tests pass.
+- [x] Add `FootprintDisplayMode` (`"avg_size"`) and `OrderflowHistoryProgress` to `apps/web/lib/orderflow-types.ts`.
+- [x] Add `computeBucketAvgSize` and cache hydration/export methods (`hydrateBars`, `getClosedBars`) to `FootprintRingBuffer` in `apps/web/lib/orderflow-footprint.ts`.
+- [x] Create `apps/web/lib/orderflow-idb-cache.ts` with 24h TTL + 1,500-entry eviction and graceful fallback when `indexedDB` is unavailable.
+- [x] Extend `apps/web/lib/orderflow-stream-manager.ts` with paginated $0 Binance `aggTrades` lookback (`backfillHistoricalRange`, `cancelHistoricalBackfill`, rate-limit pacing, progress tracking, IndexedDB hydration).
+- [x] Add `avg_size` option to `apps/web/lib/indicators.ts` and implement 60fps `avg_size` cell rendering in `MX_FOOTPRINT` (`apps/web/lib/chart-indicators.ts`).
+- [x] Add on-demand Crypto historical lookback controls (`2h`/`6h`/`24h`, progress, cancel) to `apps/web/components/chart/BarStatsStrip.tsx` preserving the non-crypto `Crypto-Only` badge.
+- [x] Add `apps/web/tests/phase-d3-orderflow-history.test.ts` and verify all existing `416` + new Vitest tests pass.
 
 ---
 

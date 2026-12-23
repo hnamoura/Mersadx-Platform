@@ -3,16 +3,32 @@
 // Zero per-tick React setState: flushes batched snapshots every 100ms.
 // Strictly $0 free public Binance endpoints; graceful degradation on network errors.
 
-import type { AggTradeTick, FootprintBar, VolumeBubbleCluster } from "@/lib/orderflow-types";
+import type {
+  AggTradeTick,
+  FootprintBar,
+  OrderflowHistoryProgress,
+  VolumeBubbleCluster,
+} from "@/lib/orderflow-types";
 import {
   FootprintRingBuffer,
   MAX_FOOTPRINT_BARS,
   parseBinanceAggTrade,
 } from "@/lib/orderflow-footprint";
+import {
+  orderflowIdbCache,
+  type OrderflowCacheAdapter,
+} from "@/lib/orderflow-idb-cache";
 
 export const ORDERFLOW_FLUSH_INTERVAL_MS = 100;
 export const MAX_RAW_TICKS_PER_FLUSH = 2000;
 export const BACKFILL_LIMIT = 1000;
+export const DEFAULT_HISTORY_MAX_PAGES = 20;
+export const DEFAULT_HISTORY_PAGE_DELAY_MS = 180;
+export const MAX_BINANCE_AGGTRADES_WINDOW_MS = 60 * 60 * 1000; // Binance 1h max startTime/endTime window
+
+const REST_PRIMARY_BASE = "https://api.binance.com/api/v3/aggTrades";
+const REST_FALLBACK_BASE = "https://data-api.binance.vision/api/v3/aggTrades";
+const MAX_RATE_LIMIT_RETRIES = 3;
 
 export function buildAggTradeWsPrimaryUrl(symbol: string): string {
   return `wss://stream.binance.com:9443/ws/${symbol.toLowerCase()}@aggTrade`;
@@ -23,11 +39,64 @@ export function buildAggTradeWsFallbackUrl(symbol: string): string {
 }
 
 export function buildAggTradesRestPrimaryUrl(symbol: string, limit = BACKFILL_LIMIT): string {
-  return `https://api.binance.com/api/v3/aggTrades?symbol=${encodeURIComponent(symbol.toUpperCase())}&limit=${limit}`;
+  return `${REST_PRIMARY_BASE}?symbol=${encodeURIComponent(symbol.toUpperCase())}&limit=${limit}`;
 }
 
 export function buildAggTradesRestFallbackUrl(symbol: string, limit = BACKFILL_LIMIT): string {
-  return `https://data-api.binance.vision/api/v3/aggTrades?symbol=${encodeURIComponent(symbol.toUpperCase())}&limit=${limit}`;
+  return `${REST_FALLBACK_BASE}?symbol=${encodeURIComponent(symbol.toUpperCase())}&limit=${limit}`;
+}
+
+function buildAggTradesRangeUrl(
+  baseUrl: string,
+  symbol: string,
+  params: { limit?: number; startTime?: number; endTime?: number; fromId?: number }
+): string {
+  const qs = new URLSearchParams();
+  qs.set("symbol", symbol.toUpperCase());
+  qs.set("limit", String(Math.min(BACKFILL_LIMIT, Math.max(1, params.limit ?? BACKFILL_LIMIT))));
+  if (typeof params.fromId === "number" && Number.isFinite(params.fromId)) {
+    // Binance forbids combining fromId with startTime/endTime
+    qs.set("fromId", String(Math.floor(params.fromId)));
+  } else if (
+    typeof params.startTime === "number" &&
+    typeof params.endTime === "number" &&
+    Number.isFinite(params.startTime) &&
+    Number.isFinite(params.endTime)
+  ) {
+    const endMs = Math.floor(params.endTime);
+    const minStartMs = endMs - MAX_BINANCE_AGGTRADES_WINDOW_MS;
+    const startMs = Math.max(minStartMs, Math.floor(params.startTime));
+    qs.set("startTime", String(startMs));
+    qs.set("endTime", String(endMs));
+  }
+  return `${baseUrl}?${qs.toString()}`;
+}
+
+export function createIdleHistoryProgress(maxPages = DEFAULT_HISTORY_MAX_PAGES): OrderflowHistoryProgress {
+  return {
+    active: false,
+    pagesFetched: 0,
+    maxPages,
+    ticksLoaded: 0,
+    oldestLoadedTs: null,
+    cancelled: false,
+    error: null,
+  };
+}
+
+function defaultAbortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export type OrderflowStreamStatus = "idle" | "connecting" | "live" | "error" | "closed";
@@ -40,6 +109,12 @@ export interface OrderflowStreamOptions {
   backfillRecent?: boolean;
 }
 
+export interface OrderflowHistoricalBackfillOptions {
+  lookbackMs: number;
+  maxPages?: number;
+  pageDelayMs?: number;
+}
+
 export interface OrderflowStreamSnapshot {
   symbol: string;
   version: number;
@@ -50,6 +125,7 @@ export interface OrderflowStreamSnapshot {
   ticksProcessed: number;
   backfilled: boolean;
   lastTickAt: number | null;
+  historyProgress: OrderflowHistoryProgress;
 }
 
 export type OrderflowStreamListener = (snapshot: OrderflowStreamSnapshot) => void;
@@ -63,11 +139,20 @@ export interface WebSocketLike {
   close(): void;
 }
 
+export interface FetchResponseLike {
+  ok: boolean;
+  status?: number;
+  json(): Promise<unknown>;
+}
+
 export interface OrderflowStreamManagerDeps {
   wsFactory?: (url: string) => WebSocketLike;
-  fetchFn?: (url: string) => Promise<{ ok: boolean; json(): Promise<unknown> }>;
+  fetchFn?: (url: string, init?: { signal?: AbortSignal }) => Promise<FetchResponseLike>;
   flushIntervalMs?: number;
   maxBars?: number;
+  cache?: OrderflowCacheAdapter;
+  sleepFn?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  nowFn?: () => number;
 }
 
 interface StreamChannel {
@@ -87,6 +172,8 @@ interface StreamChannel {
   lastTickAt: number | null;
   backfilled: boolean;
   backfillInFlight: boolean;
+  historyAbort: AbortController | null;
+  historyProgress: OrderflowHistoryProgress;
   seenAggIds: Set<number>;
 }
 
@@ -98,20 +185,26 @@ export class OrderflowStreamManager {
   private channels = new Map<string, StreamChannel>();
   private backfilledSymbols = new Set<string>();
   private wsFactory: (url: string) => WebSocketLike;
-  private fetchFn: ((url: string) => Promise<{ ok: boolean; json(): Promise<unknown> }>) | null;
+  private fetchFn: ((url: string, init?: { signal?: AbortSignal }) => Promise<FetchResponseLike>) | null;
   private flushIntervalMs: number;
   private maxBars: number;
+  private cache: OrderflowCacheAdapter;
+  private sleepFn: (ms: number, signal?: AbortSignal) => Promise<void>;
+  private nowFn: () => number;
 
   constructor(deps: OrderflowStreamManagerDeps = {}) {
     this.wsFactory = deps.wsFactory ?? DEFAULT_WS_FACTORY;
     this.fetchFn =
       deps.fetchFn ??
-      (typeof fetch === "function" ? (url: string) => fetch(url) : null);
+      (typeof fetch === "function" ? (url: string, init?: { signal?: AbortSignal }) => fetch(url, init) : null);
     this.flushIntervalMs =
       deps.flushIntervalMs && deps.flushIntervalMs > 0
         ? deps.flushIntervalMs
         : ORDERFLOW_FLUSH_INTERVAL_MS;
     this.maxBars = deps.maxBars && deps.maxBars > 0 ? deps.maxBars : MAX_FOOTPRINT_BARS;
+    this.cache = deps.cache ?? orderflowIdbCache;
+    this.sleepFn = deps.sleepFn ?? defaultAbortableSleep;
+    this.nowFn = deps.nowFn ?? (() => Date.now());
   }
 
   private normalizeSymbol(symbol: string): string {
@@ -178,10 +271,16 @@ export class OrderflowStreamManager {
         lastTickAt: null,
         backfilled: this.backfilledSymbols.has(upper),
         backfillInFlight: false,
+        historyAbort: null,
+        historyProgress: createIdleHistoryProgress(),
         seenAggIds: new Set(),
       };
       this.channels.set(upper, ch);
     } else {
+      const prevInterval = ch.buffer.getIntervalMs();
+      if (options.intervalMs && options.intervalMs > 0 && options.intervalMs !== prevInterval) {
+        this.cancelHistoricalBackfill(upper);
+      }
       ch.buffer.setOptions({
         intervalMs: options.intervalMs,
         tickGroupMultiplier: options.tickGroupMultiplier,
@@ -265,6 +364,272 @@ export class OrderflowStreamManager {
       }
     }
     return loaded;
+  }
+
+  /** Immediately aborts any active historical aggTrades backfill for a symbol. */
+  cancelHistoricalBackfill(symbol: string): void {
+    const upper = this.normalizeSymbol(symbol);
+    const ch = this.channels.get(upper);
+    if (!ch || !ch.historyAbort) return;
+
+    const controller = ch.historyAbort;
+    ch.historyAbort = null;
+    ch.historyProgress = {
+      ...ch.historyProgress,
+      active: false,
+      cancelled: true,
+    };
+    try {
+      controller.abort();
+    } catch {
+      // Ignore abort errors
+    }
+    this.notifyListeners(ch);
+  }
+
+  /**
+   * Fetches paginated historical Binance aggTrades (strictly $0 public endpoints)
+   * covering `opts.lookbackMs`, hydrating IndexedDB cache first and persisting
+   * newly built closed bars on completion.
+   */
+  async backfillHistoricalRange(
+    symbol: string,
+    opts: OrderflowHistoricalBackfillOptions
+  ): Promise<number> {
+    const upper = this.normalizeSymbol(symbol);
+    const ch = this.channels.get(upper);
+    if (!ch || !this.fetchFn || ch.refCount === 0) return 0;
+
+    // Prevent concurrent duplicate backfill requests on the same symbol
+    if (ch.historyAbort) return 0;
+
+    const lookbackMs = Math.max(60_000, Number.isFinite(opts.lookbackMs) ? opts.lookbackMs : 2 * MAX_BINANCE_AGGTRADES_WINDOW_MS);
+    const maxPages = Math.max(
+      1,
+      Math.min(DEFAULT_HISTORY_MAX_PAGES, Math.floor(opts.maxPages ?? DEFAULT_HISTORY_MAX_PAGES))
+    );
+    const pageDelayMs = Math.max(
+      0,
+      Number.isFinite(opts.pageDelayMs) ? opts.pageDelayMs! : DEFAULT_HISTORY_PAGE_DELAY_MS
+    );
+
+    const controller = new AbortController();
+    ch.historyAbort = controller;
+    const intervalMs = ch.buffer.getIntervalMs();
+    const nowTs = this.nowFn();
+    const targetFromTs = Math.max(0, nowTs - lookbackMs);
+
+    ch.historyProgress = {
+      active: true,
+      pagesFetched: 0,
+      maxPages,
+      ticksLoaded: 0,
+      oldestLoadedTs: null,
+      cancelled: false,
+      error: null,
+    };
+    this.notifyListeners(ch);
+
+    const runSeenIds = new Set<number>();
+    let totalTicksLoaded = 0;
+
+    try {
+      // 1. Hydrate cached FootprintBars first without clobbering newer live WS bars
+      try {
+        const cached = await this.cache.loadBars(upper, intervalMs, targetFromTs, nowTs);
+        if (controller.signal.aborted || ch.refCount === 0) return totalTicksLoaded;
+        if (cached.length > 0) {
+          const added = ch.buffer.hydrateBars(cached);
+          if (added > 0) {
+            let oldest = ch.historyProgress.oldestLoadedTs;
+            for (let i = 0; i < cached.length; i++) {
+              const ts = cached[i].barTimestamp;
+              if (oldest === null || ts < oldest) oldest = ts;
+            }
+            ch.version += 1;
+            ch.historyProgress = {
+              ...ch.historyProgress,
+              oldestLoadedTs: oldest,
+            };
+            this.notifyListeners(ch);
+          }
+        }
+      } catch {
+        // Cache read failure degrades cleanly to network backfill
+      }
+
+      // 2. Paginate newest 1h window backwards to oldest, respecting Binance's 1h window limit
+      let windowEnd = nowTs;
+      let pagesFetched = 0;
+
+      while (windowEnd > targetFromTs && pagesFetched < maxPages) {
+        if (controller.signal.aborted || ch.refCount === 0) break;
+
+        const windowStart = Math.max(targetFromTs, windowEnd - MAX_BINANCE_AGGTRADES_WINDOW_MS);
+        let nextFromId: number | undefined;
+
+        while (pagesFetched < maxPages) {
+          if (controller.signal.aborted || ch.refCount === 0) break;
+
+          if (pagesFetched > 0 && pageDelayMs > 0) {
+            await this.sleepFn(pageDelayMs, controller.signal);
+            if (controller.signal.aborted || ch.refCount === 0) break;
+          }
+
+          const pageResult = await this.fetchHistoryPage(
+            upper,
+            nextFromId !== undefined
+              ? { limit: BACKFILL_LIMIT, fromId: nextFromId }
+              : { limit: BACKFILL_LIMIT, startTime: windowStart, endTime: windowEnd },
+            pageDelayMs,
+            controller.signal
+          );
+
+          if (controller.signal.aborted || ch.refCount === 0) break;
+
+          if (pageResult.error) {
+            ch.historyProgress = {
+              ...ch.historyProgress,
+              error: pageResult.error,
+            };
+            windowEnd = targetFromTs; // Stop outer loop on fatal error / persistent 429/418
+            break;
+          }
+
+          const rawItems = pageResult.items;
+          pagesFetched += 1;
+
+          let pageAdded = 0;
+          let lastAggId = -1;
+          let lastTs = -1;
+          let oldest = ch.historyProgress.oldestLoadedTs;
+
+          for (let i = 0; i < rawItems.length; i++) {
+            const tick = parseBinanceAggTrade(rawItems[i]);
+            if (!tick) continue;
+            if (tick.aggId > lastAggId) lastAggId = tick.aggId;
+            if (tick.timestamp > lastTs) lastTs = tick.timestamp;
+            if (runSeenIds.has(tick.aggId) || ch.seenAggIds.has(tick.aggId)) continue;
+            runSeenIds.add(tick.aggId);
+            if (ch.buffer.ingestTick(tick) !== null) {
+              pageAdded += 1;
+              totalTicksLoaded += 1;
+              ch.ticksProcessed += 1;
+              if (oldest === null || tick.timestamp < oldest) {
+                oldest = tick.timestamp;
+              }
+            }
+          }
+
+          if (pageAdded > 0) {
+            ch.version += 1;
+            ch.backfilled = true;
+          }
+
+          ch.historyProgress = {
+            ...ch.historyProgress,
+            pagesFetched,
+            ticksLoaded: totalTicksLoaded,
+            oldestLoadedTs: oldest,
+          };
+          this.notifyListeners(ch);
+
+          // Advance forward within the same 1h window using fromId only if full page returned
+          if (
+            rawItems.length < BACKFILL_LIMIT ||
+            lastAggId < 0 ||
+            lastTs >= windowEnd
+          ) {
+            break;
+          }
+          nextFromId = lastAggId + 1;
+        }
+
+        windowEnd = windowStart;
+      }
+
+      // 3. Persist closed FootprintBars to IndexedDB cache
+      if (!controller.signal.aborted && ch.refCount > 0) {
+        try {
+          const closedBars = ch.buffer.getClosedBars();
+          if (closedBars.length > 0) {
+            await this.cache.saveBars(upper, intervalMs, closedBars);
+          }
+        } catch {
+          // Cache persistence failure must never break live stream
+        }
+      }
+    } finally {
+      const wasCancelled = controller.signal.aborted || ch.historyProgress.cancelled;
+      if (ch.historyAbort === controller) {
+        ch.historyAbort = null;
+      }
+      ch.historyProgress = {
+        ...ch.historyProgress,
+        active: false,
+        cancelled: wasCancelled,
+      };
+      if (ch.refCount > 0) {
+        this.notifyListeners(ch);
+      }
+    }
+
+    return totalTicksLoaded;
+  }
+
+  private async fetchHistoryPage(
+    symbol: string,
+    params: { limit: number; startTime?: number; endTime?: number; fromId?: number },
+    baseDelayMs: number,
+    signal: AbortSignal
+  ): Promise<{ items: unknown[]; error: string | null }> {
+    if (!this.fetchFn) return { items: [], error: "fetch_unavailable" };
+
+    const urls = [
+      buildAggTradesRangeUrl(REST_PRIMARY_BASE, symbol, params),
+      buildAggTradesRangeUrl(REST_FALLBACK_BASE, symbol, params),
+    ];
+
+    let lastRateLimitStatus: number | null = null;
+
+    for (let u = 0; u < urls.length; u++) {
+      const url = urls[u];
+      for (let retry = 0; retry <= MAX_RATE_LIMIT_RETRIES; retry++) {
+        if (signal.aborted) return { items: [], error: null };
+        try {
+          const res = await this.fetchFn(url, { signal });
+          if (res.status === 429 || res.status === 418) {
+            lastRateLimitStatus = res.status;
+            if (retry < MAX_RATE_LIMIT_RETRIES) {
+              const backoffMs = Math.min(8_000, Math.max(200, baseDelayMs || 200) * Math.pow(2, retry + 1));
+              await this.sleepFn(backoffMs, signal);
+              continue;
+            }
+            break;
+          }
+          if (!res.ok) {
+            // Try fallback endpoint on non-OK HTTP status
+            break;
+          }
+          const payload = await res.json();
+          if (!Array.isArray(payload)) {
+            break;
+          }
+          return { items: payload, error: null };
+        } catch (err) {
+          if (signal.aborted || (err instanceof Error && err.name === "AbortError")) {
+            return { items: [], error: null };
+          }
+          // Network failure: fall through to fallback endpoint
+          break;
+        }
+      }
+    }
+
+    if (lastRateLimitStatus !== null) {
+      return { items: [], error: `HTTP ${lastRateLimitStatus}` };
+    }
+    return { items: [], error: "network_error" };
   }
 
   private openSocket(ch: StreamChannel): void {
@@ -400,6 +765,7 @@ export class OrderflowStreamManager {
       ticksProcessed: ch.ticksProcessed,
       backfilled: ch.backfilled,
       lastTickAt: ch.lastTickAt,
+      historyProgress: { ...ch.historyProgress },
     };
   }
 
@@ -412,6 +778,15 @@ export class OrderflowStreamManager {
   }
 
   private teardownChannel(ch: StreamChannel): void {
+    if (ch.historyAbort) {
+      const controller = ch.historyAbort;
+      ch.historyAbort = null;
+      try {
+        controller.abort();
+      } catch {
+        // Ignore abort errors
+      }
+    }
     if (ch.flushTimer !== null) {
       clearTimeout(ch.flushTimer);
       ch.flushTimer = null;

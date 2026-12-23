@@ -36,6 +36,16 @@ export interface StackedImbalanceRun {
   count: number;
 }
 
+/** Computes average trade size per print in a footprint bucket. */
+export function computeBucketAvgSize(
+  bucket: Pick<FootprintBucket, "totalVol" | "tradesCount">
+): number {
+  if (!Number.isFinite(bucket.totalVol) || !Number.isFinite(bucket.tradesCount) || bucket.tradesCount <= 0) {
+    return 0;
+  }
+  return bucket.totalVol / bucket.tradesCount;
+}
+
 /** Adaptive 60fps LOD threshold: full cell text only at barWidth >= 36px. */
 export function shouldRenderFootprintText(barWidthPx: number): boolean {
   return Number.isFinite(barWidthPx) && barWidthPx >= FOOTPRINT_LOD_BAR_WIDTH_PX;
@@ -749,6 +759,92 @@ export class FootprintRingBuffer {
       }
     }
     return out;
+  }
+
+  /**
+   * Returns built closed FootprintBars strictly older than `beforeTimestamp`
+   * (or excluding the currently forming latest bar when omitted).
+   */
+  getClosedBars(beforeTimestamp?: number): FootprintBar[] {
+    const map = this.getBarsMap();
+    if (map.size === 0) return [];
+    let cutoff = beforeTimestamp;
+    if (cutoff === undefined) {
+      let newestTs = -Infinity;
+      for (const ts of map.keys()) {
+        if (ts > newestTs) newestTs = ts;
+      }
+      cutoff = newestTs;
+    }
+    const closed: FootprintBar[] = [];
+    for (const [ts, bar] of map.entries()) {
+      if (ts < cutoff && bar.isRealTickData && bar.buckets.length > 0) {
+        closed.push(bar);
+      }
+    }
+    closed.sort((a, b) => a.barTimestamp - b.barTimestamp);
+    return closed;
+  }
+
+  /**
+   * Hydrates historical/cached FootprintBars without clobbering newer live bars
+   * already present in the ring buffer (live tick data always wins on timestamp collisions).
+   * Returns the number of newly hydrated bars.
+   */
+  hydrateBars(bars: readonly FootprintBar[]): number {
+    if (!bars || bars.length === 0) return 0;
+    let added = 0;
+    for (let i = 0; i < bars.length; i++) {
+      const bar = bars[i];
+      if (!bar || !bar.isRealTickData || !Number.isFinite(bar.barTimestamp)) continue;
+      if (!Array.isArray(bar.buckets) || bar.buckets.length === 0) continue;
+
+      const ts = bar.barTimestamp;
+      // Preserve live WS ticks already buffered for this barTimestamp
+      if (this.rawBars.has(ts) || this.builtBars.has(ts)) continue;
+
+      const clonedBuckets: FootprintBucket[] = bar.buckets.map((b) => ({ ...b }));
+      const bucketMap = new Map<number, RawBucketAccumulator>();
+      for (let j = 0; j < clonedBuckets.length; j++) {
+        const b = clonedBuckets[j];
+        const totalVol = b.bidVol + b.askVol;
+        bucketMap.set(b.priceLevel, {
+          priceLevel: b.priceLevel,
+          priceMid: b.priceMid,
+          bidVol: b.bidVol,
+          askVol: b.askVol,
+          tradesCount: b.tradesCount,
+          notionalUsd: totalVol * b.priceMid,
+          weightedPriceSum: totalVol * b.priceMid,
+        });
+      }
+
+      const rawState: MutableBarBucketState = {
+        barTimestamp: ts,
+        tickStep: bar.tickStep,
+        buckets: bucketMap,
+        totalBidVol: bar.totalBidVol,
+        totalAskVol: bar.totalAskVol,
+        tradesCount: bar.tradesCount,
+      };
+
+      const builtBar: FootprintBar = {
+        ...bar,
+        buckets: clonedBuckets,
+        stackedBuyRuns: (bar.stackedBuyRuns ?? []).map((r) => ({ ...r })),
+        stackedSellRuns: (bar.stackedSellRuns ?? []).map((r) => ({ ...r })),
+        isRealTickData: true,
+      };
+
+      this.rawBars.set(ts, rawState);
+      this.builtBars.set(ts, builtBar);
+      added += 1;
+    }
+
+    if (added > 0) {
+      this.evictIfNeeded();
+    }
+    return added;
   }
 
   clear(): void {

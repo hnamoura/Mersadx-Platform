@@ -7,7 +7,9 @@ import {
   CRYPTO_ONLY_BADGE_AR,
   CRYPTO_ONLY_BADGE_EN,
   type BarStatsRow,
+  type OrderflowHistoryProgress,
 } from "@/lib/orderflow-types";
+import { orderflowStreamManager } from "@/lib/orderflow-stream-manager";
 
 interface ChartBarLike {
   timestamp: number;
@@ -27,12 +29,21 @@ interface BarStatsStripProps {
 
 export const BAR_STATS_ROW_HEIGHT = 24;
 export const BAR_STATS_ROW_COUNT = 5;
-export const BAR_STATS_STRIP_HEIGHT = BAR_STATS_ROW_HEIGHT * BAR_STATS_ROW_COUNT;
+export const BAR_STATS_LOOKBACK_HEIGHT = 28;
+export const BAR_STATS_STRIP_HEIGHT =
+  BAR_STATS_ROW_HEIGHT * BAR_STATS_ROW_COUNT + BAR_STATS_LOOKBACK_HEIGHT;
 export const BAR_STATS_UNSUPPORTED_HEIGHT = 36;
 const ROW_HEIGHT = BAR_STATS_ROW_HEIGHT;
 const ROW_COUNT = BAR_STATS_ROW_COUNT;
+const CANVAS_HEIGHT = BAR_STATS_ROW_HEIGHT * BAR_STATS_ROW_COUNT;
 const STRIP_HEIGHT = BAR_STATS_STRIP_HEIGHT;
 const LABEL_COL_WIDTH = 92;
+
+const LOOKBACK_PRESETS: ReadonlyArray<{ key: "2h" | "6h" | "24h"; label: string; ms: number }> = [
+  { key: "2h", label: "2h", ms: 2 * 60 * 60 * 1000 },
+  { key: "6h", label: "6h", ms: 6 * 60 * 60 * 1000 },
+  { key: "24h", label: "24h", ms: 24 * 60 * 60 * 1000 },
+];
 
 function formatCompactStat(val: number | undefined, signed = false): string {
   if (typeof val !== "number" || !Number.isFinite(val)) return "--";
@@ -90,10 +101,58 @@ export function BarStatsStrip({
   const rafRef = React.useRef<number | null>(null);
   const lastHoverIdxRef = React.useRef<number>(-1);
   const barCoordsRef = React.useRef<Array<{ idx: number; x: number; row: BarStatsRow }>>([]);
+  const streamUnsubRef = React.useRef<(() => void) | null>(null);
   const [hoverRow, setHoverRow] = React.useState<BarStatsRow | null>(null);
+  const [historyProgress, setHistoryProgress] = React.useState<OrderflowHistoryProgress | null>(null);
 
   const isCryptoReal = React.useMemo(() => isCryptoOrderflowSymbol(symbol), [symbol]);
   const isLight = theme === "light";
+
+  // Attach listener only when a shared stream channel already exists for this symbol
+  // (avoids opening idle WebSockets when user hasn't requested history or orderflow).
+  React.useEffect(() => {
+    streamUnsubRef.current?.();
+    streamUnsubRef.current = null;
+    if (!visible || !isCryptoReal || !symbol) {
+      setHistoryProgress(null);
+      return;
+    }
+    const existing = orderflowStreamManager.getSnapshot(symbol);
+    if (!existing) {
+      setHistoryProgress(null);
+      return;
+    }
+    setHistoryProgress(existing.historyProgress);
+    const unsub = orderflowStreamManager.subscribe(symbol, {}, (snap) => {
+      setHistoryProgress(snap.historyProgress);
+    });
+    streamUnsubRef.current = unsub;
+    return () => {
+      unsub();
+      if (streamUnsubRef.current === unsub) {
+        streamUnsubRef.current = null;
+      }
+    };
+  }, [symbol, visible, isCryptoReal]);
+
+  const handleRequestLookback = React.useCallback(
+    (lookbackMs: number) => {
+      if (!isCryptoReal || !symbol) return;
+      if (!orderflowStreamManager.getSnapshot(symbol) && !streamUnsubRef.current) {
+        const unsub = orderflowStreamManager.subscribe(symbol, {}, (snap) => {
+          setHistoryProgress(snap.historyProgress);
+        });
+        streamUnsubRef.current = unsub;
+      }
+      void orderflowStreamManager.backfillHistoricalRange(symbol, { lookbackMs });
+    },
+    [isCryptoReal, symbol]
+  );
+
+  const handleCancelLookback = React.useCallback(() => {
+    if (!symbol) return;
+    orderflowStreamManager.cancelHistoricalBackfill(symbol);
+  }, [symbol]);
 
   const drawStrip = React.useCallback(() => {
     if (!visible || !isCryptoReal || !chart) return;
@@ -102,7 +161,7 @@ export function BarStatsStrip({
     if (!canvas || !host) return;
 
     const width = Math.max(1, Math.floor(host.clientWidth));
-    const height = STRIP_HEIGHT;
+    const height = CANVAS_HEIGHT;
     const dpr = typeof window !== "undefined" ? Math.min(2, window.devicePixelRatio || 1) : 1;
 
     if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
@@ -424,48 +483,118 @@ export function BarStatsStrip({
     setHoverRow(null);
   };
 
+  const showProgressPill =
+    historyProgress !== null &&
+    (historyProgress.active ||
+      historyProgress.pagesFetched > 0 ||
+      historyProgress.cancelled ||
+      historyProgress.error !== null);
+
   return (
     <div
       data-testid="bar-stats-strip"
-      className="bg-surface border-t border-border/80 relative flex shrink-0 select-none overflow-hidden"
+      className="bg-surface border-t border-border/80 relative flex flex-col shrink-0 select-none overflow-hidden"
       style={{ height: STRIP_HEIGHT }}
     >
-      {/* Aligned Canvas 2D cells container (matches KLineCharts LTR x-axis coordinates) */}
+      {/* Compact bilingual Crypto-only historical orderflow lookback bar (solid surface, zero backdrop-filter) */}
       <div
-        ref={hostRef}
-        dir="ltr"
-        className="relative flex-1 min-w-0 h-full overflow-hidden"
-        onMouseMove={handleMouseMove}
-        onMouseLeave={handleMouseLeave}
+        data-testid="bar-stats-lookback-bar"
+        className="flex items-center justify-between gap-2 px-2 bg-surface border-b border-border/60 shrink-0"
+        style={{ height: BAR_STATS_LOOKBACK_HEIGHT }}
       >
-        <canvas ref={canvasRef} className="block w-full h-full pointer-events-none" />
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="text-[10px] font-medium text-muted text-start shrink-0">
+            {tx("السجل", "History")}
+          </span>
+          <div className="flex items-center gap-1">
+            {LOOKBACK_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                type="button"
+                data-testid={`bar-stats-lookback-${preset.key}`}
+                disabled={Boolean(historyProgress?.active)}
+                onClick={() => handleRequestLookback(preset.ms)}
+                className="px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums font-semibold bg-surface-2 hover:bg-accent/20 text-text border border-border/70 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                dir="ltr"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 min-w-0">
+          {showProgressPill && historyProgress && (
+            <span
+              data-testid="bar-stats-history-progress"
+              dir="ltr"
+              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono tabular-nums bg-sky-500/12 border border-sky-400/30 text-sky-400 whitespace-nowrap"
+            >
+              {historyProgress.pagesFetched}/{historyProgress.maxPages} · {historyProgress.ticksLoaded}
+            </span>
+          )}
+          {historyProgress?.cancelled && !historyProgress.active && (
+            <span className="text-[10px] text-amber-400 shrink-0">
+              {tx("ملغى", "Cancelled")}
+            </span>
+          )}
+          {historyProgress?.error && !historyProgress.active && (
+            <span className="text-[10px] text-down truncate max-w-[110px]" title={historyProgress.error}>
+              {historyProgress.error}
+            </span>
+          )}
+          {historyProgress?.active && (
+            <button
+              type="button"
+              data-testid="bar-stats-history-cancel"
+              onClick={handleCancelLookback}
+              className="px-2 py-0.5 rounded text-[10px] font-semibold bg-down/15 hover:bg-down/25 border border-down/40 text-down transition-colors shrink-0"
+            >
+              {tx("إلغاء", "Cancel")}
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Sticky inline-start label column with opaque solid surface (zero backdrop-filter) */}
-      <div
-        data-testid="bar-stats-label-col"
-        className="absolute inset-y-0 start-0 z-10 flex flex-col bg-surface border-e border-border text-[10px] font-medium"
-        style={{ width: LABEL_COL_WIDTH }}
-      >
-        {rows.map((r, idx) => (
-          <div
-            key={r.key}
-            className={`flex items-center justify-between gap-1 px-2 text-start ${
-              idx > 0 ? "border-t border-border/40" : ""
-            }`}
-            style={{ height: ROW_HEIGHT }}
-          >
-            <span className="text-muted truncate">{tx(r.labelAr, r.labelEn)}</span>
-            {r.value && (
-              <span
-                dir="ltr"
-                className={`font-mono tabular-nums text-[9.5px] font-semibold shrink-0 ${r.colorClass}`}
-              >
-                {r.value}
-              </span>
-            )}
-          </div>
-        ))}
+      {/* Main 5-row aligned Canvas 2D stats grid + opaque sticky label column */}
+      <div className="relative flex w-full overflow-hidden" style={{ height: CANVAS_HEIGHT }}>
+        {/* Aligned Canvas 2D cells container (matches KLineCharts LTR x-axis coordinates) */}
+        <div
+          ref={hostRef}
+          dir="ltr"
+          className="relative flex-1 min-w-0 h-full overflow-hidden"
+          onMouseMove={handleMouseMove}
+          onMouseLeave={handleMouseLeave}
+        >
+          <canvas ref={canvasRef} className="block w-full h-full pointer-events-none" />
+        </div>
+
+        {/* Sticky inline-start label column with opaque solid surface (zero backdrop-filter) */}
+        <div
+          data-testid="bar-stats-label-col"
+          className="absolute inset-y-0 start-0 z-10 flex flex-col bg-surface border-e border-border text-[10px] font-medium"
+          style={{ width: LABEL_COL_WIDTH }}
+        >
+          {rows.map((r, idx) => (
+            <div
+              key={r.key}
+              className={`flex items-center justify-between gap-1 px-2 text-start ${
+                idx > 0 ? "border-t border-border/40" : ""
+              }`}
+              style={{ height: ROW_HEIGHT }}
+            >
+              <span className="text-muted truncate">{tx(r.labelAr, r.labelEn)}</span>
+              {r.value && (
+                <span
+                  dir="ltr"
+                  className={`font-mono tabular-nums text-[9.5px] font-semibold shrink-0 ${r.colorClass}`}
+                >
+                  {r.value}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );

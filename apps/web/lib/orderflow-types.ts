@@ -25,6 +25,18 @@ export interface AggTradeTick {
   isBuyerMaker: boolean;      // Binance `m`: true => aggressive SELL (hit bid), false => aggressive BUY (lifted ask)
 }
 
+export type FootprintDisplayMode = "bid_ask" | "delta" | "total" | "avg_size";
+
+export interface OrderflowHistoryProgress {
+  active: boolean;
+  pagesFetched: number;
+  maxPages: number;
+  ticksLoaded: number;
+  oldestLoadedTs: number | null;
+  cancelled: boolean;
+  error: string | null;
+}
+
 export interface FootprintBucket {
   priceLevel: number;         // Quantized lower price of bucket
   priceMid: number;           // Center price for Y-axis mapping

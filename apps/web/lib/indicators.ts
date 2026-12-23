@@ -957,6 +957,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
           { label: "شراء × بيع", labelEn: "Bid × Ask", value: "bid_ask" },
           { label: "الدلتا", labelEn: "Delta", value: "delta" },
           { label: "إجمالي الحجم", labelEn: "Total Vol", value: "total" },
+          { label: "متوسط الحجم", labelEn: "Avg Size", value: "avg_size" },
         ],
       },
       { key: "imbalanceRatio", label: "نسبة الاختلال", labelEn: "Imbalance Ratio", type: "number", default: 3, min: 1.5, max: 10, step: 0.5 },

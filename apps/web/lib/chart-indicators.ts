@@ -20,6 +20,7 @@ import {
 import {
   alignToBarTimestamp,
   computeBubbleRadius,
+  computeBucketAvgSize,
   shouldRenderFootprintText,
 } from "@/lib/orderflow-footprint";
 import {
@@ -28,6 +29,7 @@ import {
   type CvdPoint,
   type CvdResetMode,
   type FootprintBar,
+  type FootprintDisplayMode,
   type VolumeBubbleCluster,
 } from "@/lib/orderflow-types";
 
@@ -3658,7 +3660,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     realBars?: ReadonlyMap<number, FootprintBar> | Record<string, FootprintBar>;
     getRealBars?: () => ReadonlyMap<number, FootprintBar> | Record<string, FootprintBar> | undefined | null;
     intervalMs?: number;
-    displayMode?: "bid_ask" | "delta" | "total";
+    displayMode?: FootprintDisplayMode;
     isCryptoRealFeed?: boolean;
     isArabic?: boolean;
     theme?: "dark" | "light";
@@ -3879,6 +3881,10 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
 
         const x = xAxis.convertToPixel(i);
         const maxBucketVol = fp.buckets.reduce((m, b) => Math.max(m, b.totalVol), 1e-9);
+        const maxBucketAvgSize =
+          displayMode === "avg_size"
+            ? fp.buckets.reduce((m, b) => Math.max(m, computeBucketAvgSize(b)), 1e-9)
+            : 1e-9;
         const cellW = showFullText
           ? Math.max(36, Math.min(86, barStepPx - 4))
           : Math.max(6, Math.min(20, barStepPx * 0.78));
@@ -3934,12 +3940,22 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           const py = Math.min(yTop, yBot);
           const cellH = Math.max(3, Math.abs(yBot - yTop) - 0.5);
           const intensity = Math.max(0.22, Math.min(0.88, b.totalVol / maxBucketVol));
+          const bucketAvgSize = displayMode === "avg_size" ? computeBucketAvgSize(b) : 0;
+          const avgIntensity =
+            displayMode === "avg_size"
+              ? Math.max(0.15, Math.min(0.92, bucketAvgSize / maxBucketAvgSize))
+              : 0;
 
           if (!showFullText) {
             // Compact LOD (< 36px): high-contrast heat bars + POC + stacked imbalance ticks
             ctx.fillStyle = isLight ? "rgba(248, 250, 252, 0.72)" : "rgba(11, 14, 24, 0.70)";
             ctx.fillRect(x - cellW / 2, py, cellW, cellH);
-            if (b.isStackedImbalance) {
+            if (displayMode === "avg_size") {
+              ctx.fillStyle =
+                avgIntensity >= 0.65
+                  ? `rgba(245, 158, 11, ${(0.35 + avgIntensity * 0.55).toFixed(2)})`
+                  : `rgba(139, 92, 246, ${(0.22 + avgIntensity * 0.58).toFixed(2)})`;
+            } else if (b.isStackedImbalance) {
               ctx.fillStyle = b.imbalance === "buy" ? "rgba(16, 185, 129, 0.96)" : "rgba(244, 63, 94, 0.96)";
             } else if (b.delta >= 0) {
               ctx.fillStyle = `rgba(16, 185, 129, ${(0.25 + intensity * 0.65).toFixed(2)})`;
@@ -3959,7 +3975,16 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           }
 
           // Full LOD (>= 36px)
-          if (displayMode === "total") {
+          if (displayMode === "avg_size") {
+            ctx.fillStyle =
+              avgIntensity >= 0.65
+                ? isLight
+                  ? `rgba(217, 119, 6, ${(0.20 + avgIntensity * 0.36).toFixed(2)})`
+                  : `rgba(245, 158, 11, ${(0.20 + avgIntensity * 0.40).toFixed(2)})`
+                : isLight
+                  ? `rgba(124, 58, 237, ${(0.14 + avgIntensity * 0.32).toFixed(2)})`
+                  : `rgba(139, 92, 246, ${(0.16 + avgIntensity * 0.36).toFixed(2)})`;
+          } else if (displayMode === "total") {
             ctx.fillStyle = isLight
               ? `rgba(14, 165, 233, ${(0.18 + intensity * 0.42).toFixed(2)})`
               : `rgba(56, 189, 248, ${(0.16 + intensity * 0.42).toFixed(2)})`;
@@ -4007,6 +4032,10 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
                   ? isLight ? "#065f46" : "#a7f3d0"
                   : isLight ? "#9f1239" : "#fecdd3";
               ctx.fillText(`${b.delta >= 0 ? "+" : ""}${compactVol(b.delta)}`, x, cy);
+            } else if (displayMode === "avg_size") {
+              ctx.textAlign = "center";
+              ctx.fillStyle = isLight ? "#1e1b4b" : avgIntensity >= 0.65 ? "#fef3c7" : "#ede9fe";
+              ctx.fillText(compactVol(bucketAvgSize), x, cy);
             } else {
               ctx.textAlign = "center";
               ctx.fillStyle = isLight ? "#0f172a" : "#f8fafc";
