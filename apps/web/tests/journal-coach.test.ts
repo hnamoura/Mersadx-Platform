@@ -1,0 +1,534 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { render, screen, fireEvent, act } from "@testing-library/react";
+import * as React from "react";
+import {
+  MAX_JOURNAL_SUMMARY_TOKENS,
+  buildCompactJournalSummary,
+  buildEmptyJournalReply,
+  estimateJournalSummaryTokens,
+  isJournalCoachingIntent,
+} from "@/lib/ai-chat/journal-coach";
+import {
+  SCREENER_APPLY_FILTER_EVENT,
+  buildScreenerFilterUrl,
+  executeApplyScreenerFilter,
+  sanitizeScreenerFilter,
+} from "@/lib/ai-chat/screener-bridge";
+import { createJournalAwareTier2Transport } from "@/lib/ai-chat/f3-extensions";
+import { ConfirmationCard } from "@/components/ai-chat/ConfirmationCard";
+import { VoiceInputButton } from "@/components/ai-chat/VoiceInputButton";
+import { useJournalStore } from "@/lib/stores/journal-store";
+import { usePaperStore } from "@/lib/stores/paper-store";
+import { useDrawingStore } from "@/lib/stores/drawing-store";
+import { useAIChatStore } from "@/lib/stores/ai-chat-store";
+import { useMarketStore } from "@/lib/stores/market-store";
+import type { ActionExecutionContext, ConfirmationPayload } from "@/lib/ai-chat/types";
+
+const mockSetPrefillSymbol = vi.fn();
+const mockSetPrefillAlertPrice = vi.fn();
+const mockSetAlertsModalOpen = vi.fn();
+const mockPlacePaperOrder = vi.fn();
+
+vi.mock("@/lib/store", () => ({
+  useChartStore: () => ({
+    setPrefillSymbol: mockSetPrefillSymbol,
+    setPrefillAlertPrice: mockSetPrefillAlertPrice,
+    setAlertsModalOpen: mockSetAlertsModalOpen,
+    placePaperOrder: mockPlacePaperOrder,
+  }),
+}));
+
+function makeContext(route = "/chart", locale: "ar" | "en" = "en"): ActionExecutionContext {
+  return {
+    currentRoute: route,
+    locale,
+    navigate: vi.fn(),
+    setTheme: vi.fn(),
+    setLocale: vi.fn(),
+    tx: (ar, en) => (locale === "ar" ? ar : en),
+  };
+}
+
+function seedRichJournal() {
+  const base = Date.UTC(2026, 10, 2, 9, 0, 0); // Monday 09:00 UTC (London)
+  const hour = 3_600_000;
+  const min = 60_000;
+
+  usePaperStore.getState().setPaperOrders([
+    {
+      id: "po-1",
+      symbol: "BTCUSDT",
+      side: "buy",
+      orderType: "market",
+      qty: 0.1,
+      entryPrice: 68000,
+      exitPrice: 69500,
+      status: "closed",
+      realizedPnl: 150,
+      rMultiple: 1.8,
+      createdAt: base,
+      closedAt: base + 2 * hour,
+      setupTag: "Breakout",
+    },
+    {
+      id: "po-2",
+      symbol: "ETHUSDT",
+      side: "sell",
+      orderType: "market",
+      qty: 1,
+      entryPrice: 3500,
+      exitPrice: 3620,
+      status: "closed",
+      realizedPnl: -120,
+      rMultiple: -1.0,
+      createdAt: base + 3 * hour,
+      closedAt: base + 3 * hour + 20 * min,
+      mistakeTag: "FOMO",
+    },
+    {
+      id: "po-3",
+      symbol: "SOLUSDT",
+      side: "buy",
+      orderType: "market",
+      qty: 10,
+      entryPrice: 170,
+      exitPrice: 162,
+      status: "closed",
+      realizedPnl: -80,
+      rMultiple: -0.9,
+      createdAt: base + 3 * hour + 25 * min, // <= 30m after loss (revenge)
+      closedAt: base + 3 * hour + 40 * min,
+      mistakeTag: "FOMO",
+    },
+  ] as any);
+
+  const journal = useJournalStore.getState();
+  journal.addManualEntry({
+    symbol: "XAUUSD",
+    side: "buy",
+    qty: 1,
+    entryPrice: 2700,
+    exitPrice: 2740,
+    sl: 2680,
+    tp: 2760,
+    realizedPnl: 220,
+    rMultiple: 2.0,
+    openedAt: Date.UTC(2026, 10, 4, 14, 0, 0), // Wednesday 14:00 UTC (NY)
+    closedAt: Date.UTC(2026, 10, 4, 17, 0, 0),
+    setupTags: ["Breakout"],
+    emotionTags: ["Calm"],
+    mistakeTags: [],
+    notes: "Clean NY breakout.",
+  });
+  journal.addManualEntry({
+    symbol: "BTCUSDT",
+    side: "buy",
+    qty: 0.2,
+    entryPrice: 67000,
+    exitPrice: 68500,
+    realizedPnl: 300,
+    rMultiple: 2.4,
+    openedAt: Date.UTC(2026, 10, 4, 14, 30, 0),
+    closedAt: Date.UTC(2026, 10, 4, 16, 30, 0),
+    setupTags: ["Breakout"],
+    emotionTags: ["Disciplined"],
+    mistakeTags: [],
+    notes: "Followed plan.",
+  });
+  journal.addManualEntry({
+    symbol: "EURUSD",
+    side: "sell",
+    qty: 10000,
+    entryPrice: 1.09,
+    exitPrice: 1.095,
+    realizedPnl: -50,
+    rMultiple: -0.7,
+    openedAt: Date.UTC(2026, 10, 5, 2, 0, 0), // Thursday 02:00 UTC (Asia)
+    closedAt: Date.UTC(2026, 10, 5, 2, 10, 0),
+    setupTags: ["Scalp"],
+    emotionTags: ["FOMO"],
+    mistakeTags: ["FOMO"],
+    notes: "Chased candle.",
+  });
+}
+
+describe("journal-coach", () => {
+  beforeEach(() => {
+    useJournalStore.getState().resetJournal();
+    usePaperStore.getState().resetPaper();
+    useAIChatStore.getState().resetStore();
+    useMarketStore.getState().setSymbol("BTCUSDT");
+    vi.restoreAllMocks();
+  });
+
+  it("handles empty journal cleanly with zero fabricated stats", () => {
+    const summary = buildCompactJournalSummary();
+    expect(summary.tradeCount).toBe(0);
+    expect(summary.winRate).toBe(0);
+    expect(summary.profitFactor).toBeNull();
+    expect(summary.bestWeekday).toBeNull();
+    expect(summary.bestSession).toBeNull();
+    expect(summary.holdEdge).toBeNull();
+    expect(summary.topFindings).toEqual([]);
+    expect(estimateJournalSummaryTokens(summary)).toBeLessThanOrEqual(
+      MAX_JOURNAL_SUMMARY_TOKENS
+    );
+    expect(buildEmptyJournalReply("ar")).toContain("/journal");
+    expect(buildEmptyJournalReply("en")).toContain("/journal");
+  });
+
+  it("builds a compact summary <= 220 tokens without raw trade list bloat", () => {
+    seedRichJournal();
+    const summary = buildCompactJournalSummary();
+    const raw = JSON.stringify(summary);
+
+    expect(summary.tradeCount).toBe(6);
+    expect(summary.winRate).toBeGreaterThan(0);
+    expect(summary.profitFactor).toBeGreaterThan(1);
+    expect(summary.bestWeekday).not.toBeNull();
+    expect(summary.worstWeekday).not.toBeNull();
+    expect(summary.bestSession).not.toBeNull();
+    expect(summary.holdEdge).not.toBeNull();
+    expect(summary.topFindings.length).toBeGreaterThan(0);
+    expect(summary.topFindings.length).toBeLessThanOrEqual(3);
+
+    expect(estimateJournalSummaryTokens(summary)).toBeLessThanOrEqual(
+      MAX_JOURNAL_SUMMARY_TOKENS
+    );
+    expect(raw).not.toContain("Clean NY breakout");
+    expect(raw).not.toContain("entryPrice");
+    expect(raw).not.toContain("exitPrice");
+  });
+
+  it("detects bilingual journal coaching intents", () => {
+    expect(isJournalCoachingIntent("review my journal edge and win rate")).toBe(true);
+    expect(isJournalCoachingIntent("راجع أدائي وعادات التداول في السجل")).toBe(true);
+    expect(isJournalCoachingIntent("explain what RSI measures")).toBe(false);
+  });
+
+  it("returns instant local reply on empty journal and attaches journal_summary when trades exist", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        reply: "Your best edge is NY breakout.",
+        actions: [],
+        citations: [],
+        quota_remaining: 9,
+        provider: "groq",
+      }),
+    } as Response);
+
+    const baseTransport = vi.fn().mockResolvedValue({
+      reply: "base",
+      actions: [],
+      citations: [],
+      quota_remaining: 9,
+    });
+    const wrapped = createJournalAwareTier2Transport(baseTransport);
+
+    // 1. Empty journal -> zero network calls
+    const emptyRes = await wrapped("review my journal edge", makeContext("/journal", "en"), []);
+    expect(emptyRes.provider).toBe("local-journal-coach");
+    expect(emptyRes.reply).toContain("no closed trades");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(baseTransport).not.toHaveBeenCalled();
+
+    // 2. Non-journal prompt -> delegates to base transport
+    await wrapped("what is inflation", makeContext("/chart", "en"), []);
+    expect(baseTransport).toHaveBeenCalledTimes(1);
+
+    // 3. Populated journal -> sends compact journal_summary payload
+    seedRichJournal();
+    const res = await wrapped("analyze my trading habits", makeContext("/journal", "en"), []);
+    expect(res.reply).toBe("Your best edge is NY breakout.");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const sentBody = JSON.parse(String(fetchSpy.mock.calls[0][1]?.body));
+    expect(sentBody.journal_summary.tradeCount).toBe(6);
+    expect(estimateJournalSummaryTokens(sentBody.journal_summary)).toBeLessThanOrEqual(
+      MAX_JOURNAL_SUMMARY_TOKENS
+    );
+  });
+});
+
+describe("screener-bridge", () => {
+  it("sanitizes screener filter params and builds a clean URL", () => {
+    const clean = sanitizeScreenerFilter({
+      filter: "rsi-oversold",
+      sort: "rvol_desc",
+      minVol: 10000000,
+      sector: "defi",
+      mode: "script",
+    });
+    expect(clean).toEqual({
+      filter: "rsi-oversold",
+      sort: "rvol",
+      order: "desc",
+      minVol: "10000000",
+      sector: "defi",
+      mode: "script",
+    });
+
+    const bad = sanitizeScreenerFilter({
+      filter: "drop-table",
+      sort: "hacked",
+      minVol: -500,
+      sector: "invalid-sector",
+      mode: "other",
+    });
+    expect(bad).toEqual({});
+
+    expect(buildScreenerFilterUrl(clean)).toBe(
+      "/screener?filter=rsi-oversold&sort=rvol&order=desc&minVol=10000000&sector=defi&mode=script"
+    );
+  });
+
+  it("navigates with query params when off /screener and dispatches live event when on /screener", () => {
+    const offCtx = makeContext("/chart", "en");
+    executeApplyScreenerFilter(
+      {
+        type: "apply_screener_filter",
+        params: { filter: "strong-buy", sort: "score", order: "desc", minVol: "1000000" },
+      },
+      offCtx
+    );
+    expect(offCtx.navigate).toHaveBeenCalledWith(
+      "/screener?filter=strong-buy&sort=score&order=desc&minVol=1000000"
+    );
+
+    const listener = vi.fn();
+    window.addEventListener(SCREENER_APPLY_FILTER_EVENT, listener);
+    try {
+      const onCtx = makeContext("/screener?filter=all", "en");
+      executeApplyScreenerFilter(
+        {
+          type: "apply_screener_filter",
+          params: { filter: "gainers", mode: "ta" },
+        },
+        onCtx
+      );
+      expect(onCtx.navigate).not.toHaveBeenCalled();
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect((listener.mock.calls[0][0] as CustomEvent).detail).toEqual({
+        filter: "gainers",
+        mode: "ta",
+      });
+    } finally {
+      window.removeEventListener(SCREENER_APPLY_FILTER_EVENT, listener);
+    }
+  });
+});
+
+describe("ConfirmationCard", () => {
+  beforeEach(() => {
+    mockSetPrefillSymbol.mockReset();
+    mockSetPrefillAlertPrice.mockReset();
+    mockSetAlertsModalOpen.mockReset();
+    mockPlacePaperOrder.mockReset();
+    usePaperStore.getState().resetPaper();
+    useAIChatStore.getState().resetStore();
+    useDrawingStore.getState().resetDrawings();
+  });
+
+  it("commits create_alert once on Confirm and prevents double-click", () => {
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const payload: ConfirmationPayload = {
+      kind: "create_alert",
+      title_ar: "تأكيد تنبيه",
+      title_en: "Confirm Alert",
+      summary_ar: "BTCUSDT @ 70000",
+      summary_en: "BTCUSDT @ 70000",
+      action: {
+        type: "draft_alert",
+        params: { symbol: "btcusdt", price: 70000, condition: "above" },
+      },
+    };
+
+    render(
+      React.createElement(ConfirmationCard, {
+        messageId: "m-alert",
+        payload,
+        status: "pending",
+        locale: "en",
+        onConfirm,
+        onCancel,
+      })
+    );
+
+    const confirmBtn = screen.getByTestId("ai-chat-confirm-btn");
+    fireEvent.click(confirmBtn);
+    fireEvent.click(confirmBtn);
+
+    expect(mockSetPrefillSymbol).toHaveBeenCalledTimes(1);
+    expect(mockSetPrefillSymbol).toHaveBeenCalledWith("BTCUSDT");
+    expect(mockSetPrefillAlertPrice).toHaveBeenCalledWith(70000);
+    expect(mockSetAlertsModalOpen).toHaveBeenCalledWith(true);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("ai-chat-confirm-status").textContent).toMatch(
+      /Confirmed/i
+    );
+  });
+
+  it("commits place_paper_order and opens paper terminal on Confirm", () => {
+    mockPlacePaperOrder.mockReturnValue({ id: "order-1" });
+    const onConfirm = vi.fn();
+    const payload: ConfirmationPayload = {
+      kind: "place_paper_order",
+      title_ar: "تأكيد أمر ورقي",
+      title_en: "Confirm Paper Order",
+      summary_ar: "BUY BTCUSDT",
+      summary_en: "BUY BTCUSDT",
+      action: {
+        type: "draft_paper_order",
+        params: {
+          symbol: "BTCUSDT",
+          side: "buy",
+          orderType: "market",
+          qty: 0.1,
+          price: 68500,
+          sl: 67500,
+          tp: 71000,
+        },
+      },
+    };
+
+    render(
+      React.createElement(ConfirmationCard, {
+        messageId: "m-order",
+        payload,
+        status: "pending",
+        locale: "en",
+        onConfirm,
+        onCancel: vi.fn(),
+      })
+    );
+
+    fireEvent.click(screen.getByTestId("ai-chat-confirm-btn"));
+
+    expect(mockPlacePaperOrder).toHaveBeenCalledWith({
+      symbol: "BTCUSDT",
+      side: "buy",
+      orderType: "market",
+      qty: 0.1,
+      marketPrice: 68500,
+      limitPrice: undefined,
+      sl: 67500,
+      tp: 71000,
+    });
+    expect(usePaperStore.getState().paperTerminalOpen).toBe(true);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels destructive clear_drawings without clearing drawings", () => {
+    useMarketStore.getState().setSymbol("BTCUSDT");
+    useDrawingStore.getState().addDrawing({
+      id: "d-1",
+      tool: "horizontal-line",
+      symbol: "BTCUSDT",
+      points: [{ timestamp: 1, value: 68000 }],
+      color: "#2962ff",
+      visible: true,
+    });
+    const onCancel = vi.fn();
+    const payload: ConfirmationPayload = {
+      kind: "destructive",
+      title_ar: "مسح الرسومات",
+      title_en: "Clear Drawings",
+      summary_ar: "مسح جميع الرسومات",
+      summary_en: "Clear unlocked drawings",
+      action: { type: "request_clear_drawings", params: {} },
+    };
+
+    render(
+      React.createElement(ConfirmationCard, {
+        messageId: "m-del",
+        payload,
+        status: "pending",
+        locale: "ar",
+        onConfirm: vi.fn(),
+        onCancel,
+      })
+    );
+
+    fireEvent.click(screen.getByTestId("ai-chat-cancel-btn"));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(useDrawingStore.getState().drawings).toHaveLength(1);
+    expect(screen.getByTestId("ai-chat-confirm-status").textContent).toContain("تم الإلغاء");
+  });
+});
+
+describe("VoiceInputButton", () => {
+  const originalSR = (window as any).SpeechRecognition;
+  const originalWebkitSR = (window as any).webkitSpeechRecognition;
+
+  afterEach(() => {
+    (window as any).SpeechRecognition = originalSR;
+    (window as any).webkitSpeechRecognition = originalWebkitSR;
+  });
+
+  it("hides gracefully when SpeechRecognition is unsupported", () => {
+    delete (window as any).SpeechRecognition;
+    delete (window as any).webkitSpeechRecognition;
+
+    const { container } = render(
+      React.createElement(VoiceInputButton, { locale: "en", onTranscript: vi.fn() })
+    );
+    expect(container.innerHTML).toBe("");
+  });
+
+  it("streams interim text, uses locale lang, emits final transcript once, and stops on unmount", () => {
+    let instance: any = null;
+    class MockSpeechRecognition {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      onresult: any = null;
+      onerror: any = null;
+      onend: any = null;
+      start = vi.fn();
+      stop = vi.fn();
+      abort = vi.fn();
+      constructor() {
+        instance = this;
+      }
+    }
+    (window as any).SpeechRecognition = MockSpeechRecognition;
+
+    const onTranscript = vi.fn();
+    const { unmount } = render(
+      React.createElement(VoiceInputButton, { locale: "ar", onTranscript })
+    );
+
+    const btn = screen.getByTestId("ai-chat-voice-btn");
+    fireEvent.click(btn);
+    expect(instance).not.toBeNull();
+    expect(instance.lang).toBe("ar-SA");
+    expect(instance.start).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("voice-listening-dot")).toBeTruthy();
+
+    act(() => {
+      instance.onresult({
+        resultIndex: 0,
+        results: [{ isFinal: false, 0: { transcript: "افتح الذ" } }],
+      });
+    });
+    expect(screen.getByTestId("voice-interim-preview").textContent).toContain("افتح الذ");
+    expect(onTranscript).not.toHaveBeenCalled();
+
+    act(() => {
+      instance.onresult({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: "افتح الذهب 4 ساعات" } }],
+      });
+      instance.onend();
+    });
+    expect(onTranscript).toHaveBeenCalledTimes(1);
+    expect(onTranscript).toHaveBeenCalledWith("افتح الذهب 4 ساعات");
+
+    // Re-open and verify cleanup on unmount
+    fireEvent.click(btn);
+    const activeRec = instance;
+    unmount();
+    expect(activeRec.abort).toHaveBeenCalledTimes(1);
+  });
+});

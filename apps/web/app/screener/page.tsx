@@ -280,6 +280,52 @@ export default function ScreenerPage() {
     [router, pathname]
   );
 
+  React.useEffect(() => {
+    const onApplyFilter = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        filter?: string;
+        sort?: string;
+        order?: "asc" | "desc";
+        minVol?: string | number;
+        sector?: string;
+        mode?: "ta" | "script";
+      }>).detail;
+      if (!detail || typeof detail !== "object") return;
+      const urlUpdates: Partial<{ minVol: string; sort: SortKey; order: "asc" | "desc"; filter: string; sector: SectorKey }> = {};
+      if (typeof detail.filter === "string" && FILTER_OPTIONS.some((o) => o.value === detail.filter)) {
+        setFilter(detail.filter);
+        urlUpdates.filter = detail.filter;
+      }
+      if (typeof detail.sort === "string" && VALID_SORT_KEYS.includes(detail.sort as SortKey)) {
+        const nextSort = detail.sort as SortKey;
+        setSort(nextSort);
+        urlUpdates.sort = nextSort;
+      }
+      if (detail.order === "asc" || detail.order === "desc") {
+        setOrder(detail.order);
+        urlUpdates.order = detail.order;
+      }
+      if (detail.minVol !== undefined && detail.minVol !== null) {
+        const nextMinVol = String(detail.minVol);
+        setMinVolStr(nextMinVol);
+        urlUpdates.minVol = nextMinVol;
+      }
+      if (typeof detail.sector === "string" && SECTOR_OPTIONS.some((o) => o.key === detail.sector)) {
+        const nextSector = detail.sector as SectorKey;
+        setSector(nextSector);
+        urlUpdates.sector = nextSector;
+      }
+      if (detail.mode === "ta" || detail.mode === "script") {
+        setScreenerMode(detail.mode);
+      }
+      if (Object.keys(urlUpdates).length > 0) {
+        syncUrl(urlUpdates);
+      }
+    };
+    window.addEventListener("mersadx:screener-apply-filter", onApplyFilter);
+    return () => window.removeEventListener("mersadx:screener-apply-filter", onApplyFilter);
+  }, [syncUrl]);
+
   const clearAllFilters = () => {
     setMinVolStr("0");
     setFilter("all");

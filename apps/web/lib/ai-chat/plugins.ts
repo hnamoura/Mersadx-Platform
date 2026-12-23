@@ -12,6 +12,7 @@ import {
   tier2Transport,
 } from "@/lib/ai-chat/tier2-client";
 import { NewsCitationCard } from "@/components/ai-chat/NewsCitationCard";
+import { registerF3Extensions } from "@/lib/ai-chat/f3-extensions";
 
 let initialized = false;
 
@@ -33,4 +34,7 @@ export function initAIChatPlugins(): void {
   registerChatSlot("news_citation", (props) =>
     React.createElement(NewsCitationCard, props)
   );
+
+  // Slice F3: Screener bridge, journal coach decorator, confirmation cards, guided tours, voice input
+  registerF3Extensions();
 }

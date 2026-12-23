@@ -19,6 +19,7 @@ import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { BAR_STATS_STRIP_HEIGHT, BAR_STATS_UNSUPPORTED_HEIGHT } from "@/components/chart/BarStatsStrip";
 import { isCryptoOrderflowSymbol } from "@/components/chart/chart-adapter-utils";
 import { useUIStore } from "@/lib/stores/ui-store";
+import { registerChartSnapshotProvider } from "@/lib/ai-chat/chart-snapshot";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav, CHART_TYPE_LABELS } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar, ScaleControlsStrip } from "@/components/chart/nav";
 import { ChartReplayBar } from "@/components/chart/ChartReplayBar";
@@ -211,6 +212,13 @@ export default function ChartPage() {
   React.useEffect(() => {
     if (!dockLayoutHydrated) hydrateDockLayout();
   }, [dockLayoutHydrated, hydrateDockLayout]);
+
+  React.useEffect(() => {
+    registerChartSnapshotProvider(() => chartActionsRef.current?.getSnapshot?.() ?? null);
+    return () => {
+      registerChartSnapshotProvider(null);
+    };
+  }, [chartActionsRef]);
   const barStatsOffsetPx = barStatsVisible
     ? isCryptoOrderflowSymbol(symbol)
       ? BAR_STATS_STRIP_HEIGHT
