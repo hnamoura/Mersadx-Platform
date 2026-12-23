@@ -1,5 +1,18 @@
 "use client";
 
+import * as React from "react";
+import {
+  registerChatSlot,
+  registerTier2Transport,
+} from "@/lib/ai-chat/action-bus";
+import { registerChartExecutors } from "@/lib/ai-chat/chart-snapshot";
+import { registerScriptExecutor } from "@/lib/ai-chat/script-injector";
+import {
+  initScriptRepairBridge,
+  tier2Transport,
+} from "@/lib/ai-chat/tier2-client";
+import { NewsCitationCard } from "@/components/ai-chat/NewsCitationCard";
+
 let initialized = false;
 
 /**
@@ -11,5 +24,13 @@ let initialized = false;
 export function initAIChatPlugins(): void {
   if (initialized) return;
   initialized = true;
-  // F2 / F3 register extensions here or via side-effect registration calls.
+
+  // Slice F2: Tier-2 transport, chart auto-draw executor, script injector + repair bridge, news citations slot
+  initScriptRepairBridge();
+  registerTier2Transport(tier2Transport);
+  registerChartExecutors();
+  registerScriptExecutor();
+  registerChatSlot("news_citation", (props) =>
+    React.createElement(NewsCitationCard, props)
+  );
 }

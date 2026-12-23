@@ -6,7 +6,7 @@ import { scriptEngine, type ScriptLanguage } from "@/lib/scripting/engine";
 import { parse as parseMersadScript } from "@/lib/scripting/mersadscript/parser";
 import { parseScriptInputDefs, resolveScriptInputValues } from "@/lib/scripting/inputs";
 import { autoRepairMersadScript, type ScriptRepairFix } from "@/lib/scripting/script-auto-repair";
-import type { Candle } from "@/lib/scripting/mersadscript/evaluator";
+import type { Candle, EvalResult } from "@/lib/scripting/mersadscript/evaluator";
 import {
   X,
   Play,
@@ -519,12 +519,22 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     setConsoleLogs([]);
   };
 
-  const handleRun = async () => {
+  const handleRun = async (overrides?: {
+    language?: ScriptLanguage;
+    source?: string;
+    title?: string;
+    overlay?: boolean;
+    autoAddToChart?: boolean;
+  }) => {
+    const activeLang = overrides?.language ?? language;
+    const activeSource = overrides?.source ?? source;
+    const activeTitle = overrides?.title ?? title;
+    const activeOverlay = overrides?.overlay ?? isOverlay;
     setError(null);
     setResult(null);
     setIsRunning(true);
     clearConsole();
-    addConsoleLog(`Running ${language} on ${symbol} (${timeframe}, ${candles.length} bars)...`);
+    addConsoleLog(`Running ${activeLang} on ${symbol} (${timeframe}, ${candles.length} bars)...`);
 
     try {
       let runCandles = candles;
@@ -549,7 +559,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
       }
 
       const otherCandles = await loadOtherCandlesForScript(
-        source,
+        activeSource,
         timeframe,
         runCandles.length,
         undefined,
@@ -564,7 +574,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
         }
       }
 
-      const res = await scriptEngine.run(language, source, {
+      const res = await scriptEngine.run(activeLang, activeSource, {
         candles: runCandles,
         inputs: resolvedInputs,
         symbol,
@@ -605,6 +615,17 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
           type: "success",
           duration: 2500,
         });
+        if (overrides?.autoAddToChart) {
+          handleAddToChart({
+            result: res.result,
+            language: activeLang,
+            source: activeSource,
+            title: activeTitle,
+            overlay: activeOverlay,
+            candles: runCandles,
+            evalTime: res.evalTimeMs,
+          });
+        }
       } else {
         setError(res.error || tx("خطأ غير معروف", "Unknown error"));
         addConsoleLog(`Error: ${res.error}`);
@@ -933,32 +954,92 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     applyLanguageSwitch(lang);
   };
 
-  const handleAddToChart = () => {
-    if (!result) return;
-    const otherNeeds = extractOtherSymbolRefs(source, resolvedInputs);
+  const handleAddToChart = (overrides?: {
+    result?: EvalResult;
+    language?: ScriptLanguage;
+    source?: string;
+    title?: string;
+    overlay?: boolean;
+    candles?: Candle[];
+    evalTime?: number;
+  }) => {
+    const activeResult = overrides?.result ?? result;
+    if (!activeResult) return;
+    const activeLang = overrides?.language ?? language;
+    const activeSource = overrides?.source ?? source;
+    const activeTitle = overrides?.title ?? title;
+    const activeOverlay = overrides?.overlay ?? isOverlay;
+    const activeCandles = overrides?.candles ?? candles;
+    const activeEvalTime = overrides?.evalTime ?? evalTime;
+    const otherNeeds = extractOtherSymbolRefs(activeSource, resolvedInputs);
     onAddToChart?.({
       ...(editingScriptId ? { scriptId: editingScriptId } : {}),
-      title,
-      overlay: isOverlay,
+      title: activeTitle,
+      overlay: activeOverlay,
       scriptKind,
-      ...(isPrivateRuntime && language === "mersadscript" ? { isPrivateRuntime: true } : {}),
+      ...(isPrivateRuntime && activeLang === "mersadscript" ? { isPrivateRuntime: true } : {}),
       ...(otherNeeds.length > 0 ? { otherNeeds } : {}),
       deepBacktest,
       barMagnifier,
-      result,
-      source,
-      language,
+      result: activeResult,
+      source: activeSource,
+      language: activeLang,
       inputs: resolvedInputs,
       inputDefs: parsedInputDefs,
-      timestamps: candles.map((c) => c.time),
+      timestamps: activeCandles.map((c) => c.time),
       lastError: null,
-      lastLogs: result.logs ?? [],
+      lastLogs: activeResult.logs ?? [],
       lastEvalSymbol: symbol,
       lastEvalTimeframe: timeframe,
-      lastEvalTimeMs: evalTime,
+      lastEvalTimeMs: activeEvalTime,
     });
     onClose();
   };
+
+  const handleRunRef = React.useRef(handleRun);
+  handleRunRef.current = handleRun;
+
+  React.useEffect(() => {
+    const onAiScriptInject = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{
+          title?: string;
+          language?: ScriptLanguage;
+          code?: string;
+          overlay?: boolean;
+          autoRun?: boolean;
+          autoAddToChart?: boolean;
+        }>
+      ).detail;
+      if (!detail || typeof detail.code !== "string" || !detail.code.trim()) return;
+      const nextLang: ScriptLanguage =
+        detail.language === "js_wasm" ? "js_wasm" : "mersadscript";
+      const nextTitle = detail.title?.trim() || "AI Script";
+      const nextCode = detail.code;
+      const nextOverlay = detail.overlay !== false;
+      setEditingScriptId(null);
+      setLanguage(nextLang);
+      setTitle(nextTitle);
+      setIsOverlay(nextOverlay);
+      setSource(nextCode);
+      setInputOverrides({});
+      setError(null);
+      setResult(null);
+      if (detail.autoRun !== false) {
+        void handleRunRef.current({
+          language: nextLang,
+          source: nextCode,
+          title: nextTitle,
+          overlay: nextOverlay,
+          autoAddToChart: detail.autoAddToChart !== false,
+        });
+      }
+    };
+    window.addEventListener("mersadx:ai-script-inject", onAiScriptInject);
+    return () => {
+      window.removeEventListener("mersadx:ai-script-inject", onAiScriptInject);
+    };
+  }, []);
 
   if (!open) return null;
 
@@ -991,6 +1072,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
             </span>
             <div className="flex gap-1">
               <button
+                data-testid="script-lang-mersadscript"
                 className={`px-2 sm:px-2.5 py-1 rounded text-xs sm:text-xs border transition-colors ${
                   language === "mersadscript"
                     ? "bg-accent text-white border-accent"
@@ -1001,6 +1083,7 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
                 {tx("MersadScript (سهل)", "MersadScript (Easy)")}
               </button>
               <button
+                data-testid="script-lang-js-wasm"
                 className={`px-2 sm:px-2.5 py-1 rounded text-xs sm:text-xs border transition-colors ${
                   language === "js_wasm"
                     ? "bg-accent text-white border-accent"
@@ -1418,6 +1501,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                 </div>
                 <div className="flex items-center gap-1 shrink-0 ms-auto">
                   <button
+                    data-testid="script-run-btn"
                     className="px-2.5 h-7 rounded border border-accent bg-accent text-white text-xs flex items-center gap-1 disabled:opacity-50 hover:bg-accent-hover transition-colors whitespace-nowrap shrink-0"
                     onClick={() => void handleRun()}
                     disabled={isRunning}
@@ -1432,8 +1516,9 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
                     <span>{tx("تشغيل", "Run")}</span>
                   </button>
                   <button
+                    data-testid="script-add-to-chart-btn"
                     className="px-2 h-7 rounded border border-border bg-surface text-xs text-muted flex items-center gap-1 hover:text-text disabled:opacity-40 whitespace-nowrap shrink-0"
-                    onClick={handleAddToChart}
+                    onClick={() => handleAddToChart()}
                     disabled={!result}
                     title={
                       editingChartScriptId
@@ -1850,7 +1935,7 @@ cell_in(p, 0, 1, (a > 0 and b > 0 ? to_text(abs(b_bar - a_bar)) : "Click 2 pts")
               <div className="p-3 border-t border-border bg-surface-2">
                 <button
                   className="w-full py-2 rounded bg-accent text-white text-sm font-medium hover:bg-accent-hover transition-colors"
-                  onClick={handleAddToChart}
+                  onClick={() => handleAddToChart()}
                 >
                   {tx("أضفه إلى الشارت", "Add to Chart")}
                 </button>
