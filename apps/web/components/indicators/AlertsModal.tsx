@@ -3,11 +3,19 @@
 import * as React from "react";
 import { useChartStore } from "@/lib/store";
 import type { Alert, AlertCondition } from "@/lib/store";
+import type { AlertPaperRelayConfig } from "@/lib/store-types";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { fetchMarketQuoteSingle } from "@/lib/market-data";
 import { isDelayedSymbol } from "@mersadx/shared";
-import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle, Bell, Webhook, History, Sparkles, Plus } from "lucide-react";
+import {
+  DEFAULT_PAPER_RELAY_COOLDOWN_SEC,
+  DEFAULT_WEBHOOK_PAYLOAD_TEMPLATE,
+  MAX_WEBHOOK_PAYLOAD_BYTES,
+  WEBHOOK_TEMPLATE_TOKENS,
+  renderWebhookPayloadTemplate,
+} from "@/lib/trade-relay";
+import { X, Trash2, ToggleLeft, ToggleRight, Edit3, Circle, Bell, Webhook, History, Sparkles, Plus, ChevronDown, ChevronUp, Zap } from "lucide-react";
 
 const CONDITION_LABELS: Record<AlertCondition, { ar: string; en: string }> = {
   priceAbove: { ar: "السعر أعلى من", en: "Price above" },
@@ -68,6 +76,51 @@ export const AlertsModal: React.FC = () => {
   const [extraRules, setExtraRules] = React.useState<Array<{ condition: AlertCondition; value: string }>>([]);
   const [nlInput, setNlInput] = React.useState("");
 
+  // Trade Relay state (Auto Paper Order + Webhook JSON Template)
+  const [tradeRelayOpen, setTradeRelayOpen] = React.useState(false);
+  const [relayEnabled, setRelayEnabled] = React.useState(false);
+  const [relaySide, setRelaySide] = React.useState<"buy" | "sell">("buy");
+  const [relaySizingMode, setRelaySizingMode] = React.useState<"fixed_qty" | "risk_pct">("risk_pct");
+  const [relayQty, setRelayQty] = React.useState("1");
+  const [relayRiskPct, setRelayRiskPct] = React.useState("1");
+  const [relaySlPct, setRelaySlPct] = React.useState("");
+  const [relayTpPct, setRelayTpPct] = React.useState("");
+  const [relayCooldownSec, setRelayCooldownSec] = React.useState(String(DEFAULT_PAPER_RELAY_COOLDOWN_SEC));
+  const [webhookTemplate, setWebhookTemplate] = React.useState("");
+  const webhookTplRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  const resetTradeRelayFields = () => {
+    setTradeRelayOpen(false);
+    setRelayEnabled(false);
+    setRelaySide("buy");
+    setRelaySizingMode("risk_pct");
+    setRelayQty("1");
+    setRelayRiskPct("1");
+    setRelaySlPct("");
+    setRelayTpPct("");
+    setRelayCooldownSec(String(DEFAULT_PAPER_RELAY_COOLDOWN_SEC));
+    setWebhookTemplate("");
+  };
+
+  const insertWebhookToken = (token: string) => {
+    const el = webhookTplRef.current;
+    if (!el || typeof el.selectionStart !== "number" || typeof el.selectionEnd !== "number") {
+      setWebhookTemplate((prev) => (prev ? `${prev}${token}` : DEFAULT_WEBHOOK_PAYLOAD_TEMPLATE));
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    setWebhookTemplate((prev) => {
+      const base = prev;
+      return `${base.slice(0, start)}${token}${base.slice(end)}`;
+    });
+    window.requestAnimationFrame(() => {
+      el.focus();
+      const nextPos = start + token.length;
+      el.setSelectionRange(nextPos, nextPos);
+    });
+  };
+
   const applyNaturalLanguageHelper = () => {
     const raw = nlInput.trim();
     if (!raw) return;
@@ -121,6 +174,20 @@ export const AlertsModal: React.FC = () => {
     const clean = symbol.trim().toUpperCase();
     return tickers.find((t) => t.symbol === clean)?.lastPrice ?? delayedLivePrice;
   }, [tickers, symbol, delayedLivePrice]);
+
+  const webhookPreview = React.useMemo(() => {
+    const trimmed = webhookTemplate.trim();
+    if (!trimmed) return null;
+    const samplePrice = livePrice ?? (Number.isFinite(Number(value)) && Number(value) > 0 ? Number(value) : 95000);
+    return renderWebhookPayloadTemplate(trimmed, {
+      ticker: symbol.trim().toUpperCase() || "BTCUSDT",
+      close: samplePrice,
+      interval: "1h",
+      side: relayEnabled ? relaySide : condition === "priceBelow" || condition === "changeBelow" ? "sell" : "buy",
+      time: "2026-12-23T12:00:00.000Z",
+      alert_name: customMessage.trim() || `${symbol.trim().toUpperCase() || "BTCUSDT"} ${condition}`,
+    });
+  }, [webhookTemplate, livePrice, value, symbol, relayEnabled, relaySide, condition, customMessage]);
 
   const numericVal = Number(value);
   const pctAway =
@@ -185,12 +252,42 @@ export const AlertsModal: React.FC = () => {
     const compoundList = extraRules
       .map((r) => ({ condition: r.condition, value: Number(r.value) }))
       .filter((r) => Number.isFinite(r.value));
+    const parsedQty = Number(relayQty);
+    const parsedRiskPct = Number(relayRiskPct);
+    const parsedSlPct = relaySlPct.trim() ? Number(relaySlPct) : undefined;
+    const parsedTpPct = relayTpPct.trim() ? Number(relayTpPct) : undefined;
+    const parsedCooldown = Number(relayCooldownSec);
+    const paperRelay: AlertPaperRelayConfig | undefined = relayEnabled
+      ? {
+          enabled: true,
+          side: relaySide,
+          sizingMode: relaySizingMode,
+          ...(relaySizingMode === "fixed_qty" && Number.isFinite(parsedQty) && parsedQty > 0
+            ? { qty: parsedQty }
+            : {}),
+          ...(relaySizingMode === "risk_pct" && Number.isFinite(parsedRiskPct) && parsedRiskPct > 0
+            ? { riskPct: Math.min(25, parsedRiskPct) }
+            : {}),
+          ...(parsedSlPct !== undefined && Number.isFinite(parsedSlPct) && parsedSlPct > 0 && parsedSlPct < 100
+            ? { slPct: parsedSlPct }
+            : {}),
+          ...(parsedTpPct !== undefined && Number.isFinite(parsedTpPct) && parsedTpPct > 0 && parsedTpPct < 1000
+            ? { tpPct: parsedTpPct }
+            : {}),
+          cooldownSec:
+            Number.isFinite(parsedCooldown) && parsedCooldown >= 0
+              ? Math.round(parsedCooldown)
+              : DEFAULT_PAPER_RELAY_COOLDOWN_SEC,
+        }
+      : undefined;
     const alert: Omit<Alert, "id" | "createdAt" | "triggered"> = {
       symbol: symbol.trim().toUpperCase(),
       condition,
       value: num,
       repeat,
       webhookUrl: webhookUrl.trim() || undefined,
+      webhookPayloadTemplate: webhookTemplate.trim() || undefined,
+      paperRelay,
       drawingId:
         (condition === "drawingTouch" || condition === "channelEnter" || condition === "channelExit") && selectedDrawingId
           ? selectedDrawingId
@@ -240,6 +337,7 @@ export const AlertsModal: React.FC = () => {
     setIndicatorDirection("both");
     setExtraRules([]);
     setNlInput("");
+    resetTradeRelayFields();
   };
 
   const handleEdit = (a: Alert) => {
@@ -248,6 +346,31 @@ export const AlertsModal: React.FC = () => {
     setValue(String(a.value));
     setRepeat(Boolean(a.repeat));
     setWebhookUrl(a.webhookUrl ?? "");
+    setWebhookTemplate(a.webhookPayloadTemplate ?? "");
+    if (a.paperRelay) {
+      setRelayEnabled(Boolean(a.paperRelay.enabled));
+      setRelaySide(a.paperRelay.side === "sell" ? "sell" : "buy");
+      setRelaySizingMode(a.paperRelay.sizingMode === "fixed_qty" ? "fixed_qty" : "risk_pct");
+      setRelayQty(a.paperRelay.qty !== undefined ? String(a.paperRelay.qty) : "1");
+      setRelayRiskPct(a.paperRelay.riskPct !== undefined ? String(a.paperRelay.riskPct) : "1");
+      setRelaySlPct(a.paperRelay.slPct !== undefined ? String(a.paperRelay.slPct) : "");
+      setRelayTpPct(a.paperRelay.tpPct !== undefined ? String(a.paperRelay.tpPct) : "");
+      setRelayCooldownSec(
+        a.paperRelay.cooldownSec !== undefined
+          ? String(a.paperRelay.cooldownSec)
+          : String(DEFAULT_PAPER_RELAY_COOLDOWN_SEC)
+      );
+    } else {
+      setRelayEnabled(false);
+      setRelaySide("buy");
+      setRelaySizingMode("risk_pct");
+      setRelayQty("1");
+      setRelayRiskPct("1");
+      setRelaySlPct("");
+      setRelayTpPct("");
+      setRelayCooldownSec(String(DEFAULT_PAPER_RELAY_COOLDOWN_SEC));
+    }
+    setTradeRelayOpen(Boolean(a.paperRelay?.enabled || a.webhookPayloadTemplate));
     setSelectedDrawingId(a.drawingId ?? "");
     setSelectedScriptId(a.scriptId ?? "");
     setSelectedIndicatorName(a.indicatorConfig?.indicatorName ?? "");
@@ -576,6 +699,245 @@ export const AlertsModal: React.FC = () => {
                 </button>
               )}
             </div>
+
+            {/* Collapsible Trade Relay (Auto Paper Order + Webhook JSON Template Builder) */}
+            <div className="rounded-xl border border-border bg-surface-2/50 overflow-hidden">
+              <button
+                type="button"
+                data-testid="trade-relay-toggle"
+                onClick={() => setTradeRelayOpen((prev) => !prev)}
+                className="w-full px-3 py-2 flex items-center justify-between text-xs font-medium text-text hover:bg-surface-2 transition-colors"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Zap className={`w-3.5 h-3.5 ${relayEnabled || webhookTemplate.trim() ? "text-accent" : "text-muted"}`} />
+                  <span>{tx("الترحيل التلقائي (أمر ورقي وويب هوك JSON)", "Trade Relay (Auto Paper Order & Webhook JSON)")}</span>
+                  {relayEnabled && (
+                    <span className="px-1.5 py-0.5 rounded bg-accent/15 text-accent text-[10px] font-mono uppercase">
+                      {relaySide}
+                    </span>
+                  )}
+                  {webhookTemplate.trim() && (
+                    <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-muted text-[10px] font-mono">
+                      JSON
+                    </span>
+                  )}
+                </span>
+                {tradeRelayOpen ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-muted" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-muted" />
+                )}
+              </button>
+
+              {tradeRelayOpen && (
+                <div data-testid="trade-relay-panel" className="p-3 pt-2 border-t border-border/70 space-y-3 text-xs">
+                  {/* Auto Paper Order section */}
+                  <div className="space-y-2">
+                    <label className="inline-flex items-center gap-2 cursor-pointer font-medium text-text">
+                      <input
+                        type="checkbox"
+                        checked={relayEnabled}
+                        onChange={(e) => setRelayEnabled(e.target.checked)}
+                        data-testid="relay-enabled-checkbox"
+                      />
+                      <span>{tx("تنفيذ أمر تداول ورقي تلقائياً عند التفعيل", "Auto-execute Paper Order on trigger")}</span>
+                    </label>
+
+                    {relayEnabled && (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                        <label className="space-y-1">
+                          <span className="text-muted block">{tx("الاتجاه", "Side")}</span>
+                          <select
+                            value={relaySide}
+                            onChange={(e) => setRelaySide(e.target.value as "buy" | "sell")}
+                            className="w-full rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none focus:border-accent"
+                          >
+                            <option value="buy">{tx("شراء (Buy)", "Buy")}</option>
+                            <option value="sell">{tx("بيع (Sell)", "Sell")}</option>
+                          </select>
+                        </label>
+
+                        <label className="space-y-1">
+                          <span className="text-muted block">{tx("طريقة الحجم", "Sizing Mode")}</span>
+                          <select
+                            value={relaySizingMode}
+                            onChange={(e) => setRelaySizingMode(e.target.value as "fixed_qty" | "risk_pct")}
+                            className="w-full rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none focus:border-accent"
+                          >
+                            <option value="risk_pct">{tx("نسبة مخاطرة %", "Risk %")}</option>
+                            <option value="fixed_qty">{tx("كمية ثابتة", "Fixed Qty")}</option>
+                          </select>
+                        </label>
+
+                        {relaySizingMode === "fixed_qty" ? (
+                          <label className="space-y-1">
+                            <span className="text-muted block">{tx("الكمية", "Qty")}</span>
+                            <input
+                              dir="ltr"
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={relayQty}
+                              onChange={(e) => setRelayQty(e.target.value)}
+                              className="w-full rounded border border-border bg-surface px-2 py-1 text-xs font-mono tabular-nums text-text outline-none focus:border-accent"
+                            />
+                          </label>
+                        ) : (
+                          <label className="space-y-1">
+                            <span className="text-muted block">{tx("المخاطرة (%)", "Risk %")}</span>
+                            <input
+                              dir="ltr"
+                              type="number"
+                              min="0.05"
+                              max="25"
+                              step="0.1"
+                              value={relayRiskPct}
+                              onChange={(e) => setRelayRiskPct(e.target.value)}
+                              className="w-full rounded border border-border bg-surface px-2 py-1 text-xs font-mono tabular-nums text-text outline-none focus:border-accent"
+                            />
+                          </label>
+                        )}
+
+                        <label className="space-y-1">
+                          <span className="text-muted block">{tx("وقف الخسارة % (اختياري)", "SL % (optional)")}</span>
+                          <input
+                            dir="ltr"
+                            type="number"
+                            min="0.01"
+                            max="99"
+                            step="0.1"
+                            placeholder="e.g. 1.5"
+                            value={relaySlPct}
+                            onChange={(e) => setRelaySlPct(e.target.value)}
+                            className="w-full rounded border border-border bg-surface px-2 py-1 text-xs font-mono tabular-nums text-text outline-none focus:border-accent"
+                          />
+                        </label>
+
+                        <label className="space-y-1">
+                          <span className="text-muted block">{tx("جني الأرباح % (اختياري)", "TP % (optional)")}</span>
+                          <input
+                            dir="ltr"
+                            type="number"
+                            min="0.01"
+                            max="500"
+                            step="0.1"
+                            placeholder="e.g. 3.0"
+                            value={relayTpPct}
+                            onChange={(e) => setRelayTpPct(e.target.value)}
+                            className="w-full rounded border border-border bg-surface px-2 py-1 text-xs font-mono tabular-nums text-text outline-none focus:border-accent"
+                          />
+                        </label>
+
+                        <label className="space-y-1">
+                          <span className="text-muted block">{tx("التهدئة (ثانية)", "Cooldown (s)")}</span>
+                          <input
+                            dir="ltr"
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={relayCooldownSec}
+                            onChange={(e) => setRelayCooldownSec(e.target.value)}
+                            className="w-full rounded border border-border bg-surface px-2 py-1 text-xs font-mono tabular-nums text-text outline-none focus:border-accent"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Webhook JSON Payload Template Editor */}
+                  <div className="space-y-2 pt-2 border-t border-border/60">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-medium text-text">
+                        {tx("قالب حمولة Webhook (JSON)", "Webhook JSON Payload Template")}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setWebhookTemplate(DEFAULT_WEBHOOK_PAYLOAD_TEMPLATE)}
+                          className="text-[11px] text-accent hover:underline"
+                        >
+                          {tx("إدراج قالب جاهز", "Load example")}
+                        </button>
+                        {webhookTemplate && (
+                          <button
+                            type="button"
+                            onClick={() => setWebhookTemplate("")}
+                            className="text-[11px] text-muted hover:text-down"
+                          >
+                            {tx("مسح", "Clear")}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1">
+                      {WEBHOOK_TEMPLATE_TOKENS.map((tok) => (
+                        <button
+                          key={tok}
+                          type="button"
+                          onClick={() => insertWebhookToken(tok)}
+                          dir="ltr"
+                          className="px-1.5 py-0.5 rounded border border-border bg-surface text-[11px] font-mono text-accent hover:border-accent hover:bg-accent/10 transition-colors"
+                        >
+                          {tok}
+                        </button>
+                      ))}
+                    </div>
+
+                    <textarea
+                      ref={webhookTplRef}
+                      dir="ltr"
+                      rows={4}
+                      value={webhookTemplate}
+                      onChange={(e) => setWebhookTemplate(e.target.value)}
+                      data-testid="webhook-template-input"
+                      placeholder='{"ticker":"{{ticker}}","side":"{{side}}","price":{{close}},"alert":"{{alert_name}}"}'
+                      className="w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-[11px] font-mono text-text outline-none focus:border-accent resize-y"
+                    />
+
+                    {webhookPreview && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span
+                            data-testid="webhook-preview-status"
+                            className={`px-1.5 py-0.5 rounded font-medium ${
+                              webhookPreview.ok
+                                ? "bg-up/15 text-up"
+                                : "bg-down/15 text-down"
+                            }`}
+                          >
+                            {webhookPreview.ok
+                              ? tx("JSON صالح", "Valid JSON")
+                              : tx(`خطأ صياغة: ${webhookPreview.error}`, `Syntax error: ${webhookPreview.error}`)}
+                          </span>
+                          {typeof webhookPreview.byteLength === "number" && (
+                            <span
+                              dir="ltr"
+                              className={`font-mono tabular-nums ${
+                                webhookPreview.byteLength > MAX_WEBHOOK_PAYLOAD_BYTES
+                                  ? "text-down"
+                                  : "text-muted"
+                              }`}
+                            >
+                              {webhookPreview.byteLength} / {MAX_WEBHOOK_PAYLOAD_BYTES} B
+                            </span>
+                          )}
+                        </div>
+                        {webhookPreview.ok && (
+                          <pre
+                            dir="ltr"
+                            data-testid="webhook-json-preview"
+                            className="rounded-lg border border-border/60 bg-surface p-2 text-[10px] font-mono text-muted overflow-x-auto max-h-28 text-start"
+                          >
+                            {webhookPreview.raw}
+                          </pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
               {(condition === "drawingTouch" || condition === "channelEnter" || condition === "channelExit") && (
                 <select
                   value={selectedDrawingId}
@@ -737,6 +1099,16 @@ export const AlertsModal: React.FC = () => {
                         {a.repeat && (
                           <span className="text-xs px-1 rounded bg-surface-2 border border-border text-accent">
                             {tx("متكرر", "Repeat")}
+                          </span>
+                        )}
+                        {a.paperRelay?.enabled && (
+                          <span className="text-xs px-1 rounded bg-accent/15 text-accent font-mono uppercase">
+                            {tx("ورقي", "Paper")} {a.paperRelay.side}
+                          </span>
+                        )}
+                        {a.webhookPayloadTemplate && (
+                          <span className="text-xs px-1 rounded bg-surface-2 border border-border text-muted font-mono">
+                            JSON
                           </span>
                         )}
                         <span>·</span>

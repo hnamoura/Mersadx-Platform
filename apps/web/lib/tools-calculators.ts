@@ -472,3 +472,399 @@ export function formatCountdownMs(ms: number): string {
   const ss = String(secs).padStart(2, "0");
   return days > 0 ? `${days}d ${hh}:${mm}:${ss}` : `${hh}:${mm}:${ss}`;
 }
+
+// ============================================================
+// Phase D2 — Remaining G-16 Calculators (10/10 Tools Hub)
+// ============================================================
+
+export type PipPairType = "fx_major" | "fx_jpy" | "gold" | "crypto";
+
+export interface PipValueInput {
+  pairType: PipPairType;
+  lotSize: number;
+  contractSize?: number;
+  pipSize?: number;
+  price: number;
+  quoteToAccountRate?: number;
+}
+
+export interface PipValueResult {
+  valid: boolean;
+  pipSize: number;
+  pipValuePerLot: number;
+  positionPipValue: number;
+  valuePer10Pips: number;
+}
+
+const PIP_DEFAULTS: Record<PipPairType, { contractSize: number; pipSize: number }> = {
+  fx_major: { contractSize: 100_000, pipSize: 0.0001 },
+  fx_jpy: { contractSize: 100_000, pipSize: 0.01 },
+  gold: { contractSize: 100, pipSize: 0.01 },
+  crypto: { contractSize: 1, pipSize: 1 },
+};
+
+export function calculatePipValue(input: PipValueInput): PipValueResult {
+  const invalid: PipValueResult = {
+    valid: false,
+    pipSize: 0,
+    pipValuePerLot: 0,
+    positionPipValue: 0,
+    valuePer10Pips: 0,
+  };
+  const defaults = PIP_DEFAULTS[input.pairType];
+  if (!defaults) return invalid;
+
+  const lotSize = input.lotSize;
+  const price = input.price;
+  const contractSize = input.contractSize ?? defaults.contractSize;
+  const pipSize = input.pipSize ?? defaults.pipSize;
+  const quoteToAccountRate =
+    input.quoteToAccountRate !== undefined
+      ? input.quoteToAccountRate
+      : input.pairType === "fx_jpy" && Number.isFinite(price) && price > 0
+        ? 1 / price
+        : 1;
+
+  if (
+    !Number.isFinite(lotSize) ||
+    lotSize <= 0 ||
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    !Number.isFinite(contractSize) ||
+    contractSize <= 0 ||
+    !Number.isFinite(pipSize) ||
+    pipSize <= 0 ||
+    !Number.isFinite(quoteToAccountRate) ||
+    quoteToAccountRate <= 0
+  ) {
+    return invalid;
+  }
+
+  const pipValuePerLot = contractSize * pipSize * quoteToAccountRate;
+  const positionPipValue = pipValuePerLot * lotSize;
+  const valuePer10Pips = positionPipValue * 10;
+
+  if (
+    !Number.isFinite(pipValuePerLot) ||
+    !Number.isFinite(positionPipValue) ||
+    !Number.isFinite(valuePer10Pips)
+  ) {
+    return invalid;
+  }
+
+  return {
+    valid: true,
+    pipSize,
+    pipValuePerLot,
+    positionPipValue,
+    valuePer10Pips,
+  };
+}
+
+export interface DrawdownRecoveryInput {
+  drawdownPct: number;
+  balance?: number;
+  avgMonthlyReturnPct?: number;
+}
+
+export interface DrawdownRecoveryResult {
+  valid: boolean;
+  gainNeededPct: number;
+  remainingCapital: number;
+  lossAmount: number;
+  monthsToRecover: number | null;
+}
+
+export function calculateDrawdownRecovery(
+  input: DrawdownRecoveryInput
+): DrawdownRecoveryResult {
+  const invalid: DrawdownRecoveryResult = {
+    valid: false,
+    gainNeededPct: 0,
+    remainingCapital: 0,
+    lossAmount: 0,
+    monthsToRecover: null,
+  };
+
+  const { drawdownPct, balance = 0, avgMonthlyReturnPct } = input;
+  if (
+    !Number.isFinite(drawdownPct) ||
+    drawdownPct <= 0 ||
+    drawdownPct >= 100 ||
+    !Number.isFinite(balance) ||
+    balance < 0
+  ) {
+    return invalid;
+  }
+
+  const gainNeededPct = (drawdownPct / (100 - drawdownPct)) * 100;
+  const lossAmount = balance * (drawdownPct / 100);
+  const remainingCapital = balance - lossAmount;
+
+  let monthsToRecover: number | null = null;
+  if (
+    typeof avgMonthlyReturnPct === "number" &&
+    Number.isFinite(avgMonthlyReturnPct) &&
+    avgMonthlyReturnPct > 0
+  ) {
+    const rawMonths =
+      Math.log(1 + gainNeededPct / 100) / Math.log(1 + avgMonthlyReturnPct / 100);
+    monthsToRecover = Number.isFinite(rawMonths) ? rawMonths : null;
+  }
+
+  if (
+    !Number.isFinite(gainNeededPct) ||
+    !Number.isFinite(lossAmount) ||
+    !Number.isFinite(remainingCapital)
+  ) {
+    return invalid;
+  }
+
+  return {
+    valid: true,
+    gainNeededPct,
+    remainingCapital,
+    lossAmount,
+    monthsToRecover,
+  };
+}
+
+export interface RiskOfRuinInput {
+  winRatePct: number;
+  avgWinR: number;
+  avgLossR: number;
+  riskPerTradePct: number;
+  drawdownThresholdPct?: number;
+}
+
+export interface RiskOfRuinResult {
+  valid: boolean;
+  edgePerTradeR: number;
+  riskOfRuinPct: number;
+  consecutiveLossesToThreshold: number;
+  kellyPct: number;
+}
+
+export function calculateRiskOfRuin(input: RiskOfRuinInput): RiskOfRuinResult {
+  const invalid: RiskOfRuinResult = {
+    valid: false,
+    edgePerTradeR: 0,
+    riskOfRuinPct: 0,
+    consecutiveLossesToThreshold: 0,
+    kellyPct: 0,
+  };
+
+  const {
+    winRatePct,
+    avgWinR,
+    avgLossR,
+    riskPerTradePct,
+    drawdownThresholdPct = 50,
+  } = input;
+
+  if (
+    !Number.isFinite(winRatePct) ||
+    winRatePct <= 0 ||
+    winRatePct >= 100 ||
+    !Number.isFinite(avgWinR) ||
+    avgWinR <= 0 ||
+    !Number.isFinite(avgLossR) ||
+    avgLossR <= 0 ||
+    !Number.isFinite(riskPerTradePct) ||
+    riskPerTradePct <= 0 ||
+    riskPerTradePct >= 100 ||
+    !Number.isFinite(drawdownThresholdPct) ||
+    drawdownThresholdPct <= 0 ||
+    drawdownThresholdPct > 100
+  ) {
+    return invalid;
+  }
+
+  const p = winRatePct / 100;
+  const q = 1 - p;
+  const edgePerTradeR = p * avgWinR - q * avgLossR;
+  const payoffRatio = avgWinR / avgLossR;
+  const kellyPct = (p - q / payoffRatio) * 100;
+
+  const lossFracPerTrade = (riskPerTradePct * avgLossR) / 100;
+  let consecutiveLossesToThreshold = 1;
+  if (lossFracPerTrade < 1) {
+    if (drawdownThresholdPct >= 100) {
+      consecutiveLossesToThreshold = Math.max(1, Math.ceil(1 / lossFracPerTrade));
+    } else {
+      const raw =
+        Math.log(1 - drawdownThresholdPct / 100) / Math.log(1 - lossFracPerTrade);
+      consecutiveLossesToThreshold = Number.isFinite(raw) ? Math.max(1, Math.ceil(raw)) : 1;
+    }
+  }
+
+  let riskOfRuinPct: number;
+  if (edgePerTradeR <= 0) {
+    riskOfRuinPct = 100;
+  } else {
+    const absSum = p * avgWinR + q * avgLossR;
+    const edgeNorm = absSum > 0 ? Math.min(0.999999, edgePerTradeR / absSum) : 0;
+    const units = drawdownThresholdPct / (riskPerTradePct * avgLossR);
+    const ratio = (1 - edgeNorm) / (1 + edgeNorm);
+    const rawRor = Math.pow(ratio, units) * 100;
+    riskOfRuinPct = Number.isFinite(rawRor) ? Math.max(0, Math.min(100, rawRor)) : 0;
+  }
+
+  if (!Number.isFinite(edgePerTradeR) || !Number.isFinite(kellyPct)) {
+    return invalid;
+  }
+
+  return {
+    valid: true,
+    edgePerTradeR,
+    riskOfRuinPct,
+    consecutiveLossesToThreshold,
+    kellyPct,
+  };
+}
+
+export interface StandaloneMarginInput {
+  price: number;
+  qty: number;
+  leverage: number;
+  contractMultiplier?: number;
+  availableBalance?: number;
+}
+
+export interface StandaloneMarginResult {
+  valid: boolean;
+  notionalValue: number;
+  requiredMargin: number;
+  marginPct: number;
+  freeMarginAfter?: number;
+}
+
+export function calculateStandaloneMargin(
+  input: StandaloneMarginInput
+): StandaloneMarginResult {
+  const invalid: StandaloneMarginResult = {
+    valid: false,
+    notionalValue: 0,
+    requiredMargin: 0,
+    marginPct: 0,
+  };
+
+  const { price, qty, leverage, contractMultiplier = 1, availableBalance } = input;
+  if (
+    !Number.isFinite(price) ||
+    price <= 0 ||
+    !Number.isFinite(qty) ||
+    qty <= 0 ||
+    !Number.isFinite(leverage) ||
+    leverage <= 0 ||
+    !Number.isFinite(contractMultiplier) ||
+    contractMultiplier <= 0
+  ) {
+    return invalid;
+  }
+
+  if (
+    availableBalance !== undefined &&
+    (!Number.isFinite(availableBalance) || availableBalance < 0)
+  ) {
+    return invalid;
+  }
+
+  const notionalValue = price * qty * contractMultiplier;
+  const requiredMargin = notionalValue / leverage;
+  const marginPct = (1 / leverage) * 100;
+  const freeMarginAfter =
+    availableBalance !== undefined ? availableBalance - requiredMargin : undefined;
+
+  if (
+    !Number.isFinite(notionalValue) ||
+    !Number.isFinite(requiredMargin) ||
+    !Number.isFinite(marginPct) ||
+    (freeMarginAfter !== undefined && !Number.isFinite(freeMarginAfter))
+  ) {
+    return invalid;
+  }
+
+  return {
+    valid: true,
+    notionalValue,
+    requiredMargin,
+    marginPct,
+    ...(freeMarginAfter !== undefined ? { freeMarginAfter } : {}),
+  };
+}
+
+export interface StandalonePnlInput {
+  side: "long" | "short";
+  entryPrice: number;
+  exitPrice: number;
+  qty: number;
+  feePct?: number;
+  leverage?: number;
+}
+
+export interface StandalonePnlResult {
+  valid: boolean;
+  grossPnl: number;
+  totalFees: number;
+  netPnl: number;
+  returnPct: number;
+  roePct: number;
+}
+
+export function calculateStandalonePnl(
+  input: StandalonePnlInput
+): StandalonePnlResult {
+  const invalid: StandalonePnlResult = {
+    valid: false,
+    grossPnl: 0,
+    totalFees: 0,
+    netPnl: 0,
+    returnPct: 0,
+    roePct: 0,
+  };
+
+  const { side, entryPrice, exitPrice, qty, feePct = 0, leverage = 1 } = input;
+  if (
+    !Number.isFinite(entryPrice) ||
+    entryPrice <= 0 ||
+    !Number.isFinite(exitPrice) ||
+    exitPrice <= 0 ||
+    !Number.isFinite(qty) ||
+    qty <= 0 ||
+    !Number.isFinite(feePct) ||
+    feePct < 0 ||
+    !Number.isFinite(leverage) ||
+    leverage <= 0
+  ) {
+    return invalid;
+  }
+
+  const entryNotional = entryPrice * qty;
+  const exitNotional = exitPrice * qty;
+  const grossPnl =
+    (side === "long" ? exitPrice - entryPrice : entryPrice - exitPrice) * qty;
+  const totalFees = (entryNotional + exitNotional) * (feePct / 100);
+  const netPnl = grossPnl - totalFees;
+  const returnPct = entryNotional > 0 ? (netPnl / entryNotional) * 100 : 0;
+  const roePct = returnPct * leverage;
+
+  if (
+    !Number.isFinite(grossPnl) ||
+    !Number.isFinite(totalFees) ||
+    !Number.isFinite(netPnl) ||
+    !Number.isFinite(returnPct) ||
+    !Number.isFinite(roePct)
+  ) {
+    return invalid;
+  }
+
+  return {
+    valid: true,
+    grossPnl,
+    totalFees,
+    netPnl,
+    returnPct,
+    roePct,
+  };
+}

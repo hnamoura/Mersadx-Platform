@@ -9,6 +9,15 @@ import { fetchMarketQuotes, fetchCryptoIndicesQuotes, fetchMarketQuoteSingle } f
 import { getSupabaseClient } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import {
+  DEFAULT_PAPER_RELAY_COOLDOWN_SEC,
+  buildRelayPaperOrderParams,
+  canExecutePaperRelay,
+  loadRelayCooldowns,
+  recordPaperRelayExecution,
+  renderWebhookPayloadTemplate,
+  saveRelayCooldowns,
+} from "@/lib/trade-relay";
+import {
   detectAssetClass,
   isDelayedSymbol,
   parseSymbolDescriptor,
@@ -52,11 +61,31 @@ function playAlertChime() {
 
 export function AlertsChecker() {
   const { allTickers } = useBinanceTickers();
-  const { alerts, customScripts, drawings, chartActionsRef, checkAlerts, recordAlertTrigger } = useChartStore();
+  const {
+    alerts,
+    customScripts,
+    drawings,
+    chartActionsRef,
+    checkAlerts,
+    recordAlertTrigger,
+    paperAccount,
+    placePaperOrder,
+  } = useChartStore();
   const { locale, tx } = useLocale();
   const { add } = useToast();
   const notifiedIdsRef = React.useRef<Set<string>>(new Set());
+  const relayCooldownsRef = React.useRef<Map<string, number>>(new Map());
+  const relayInFlightRef = React.useRef<Set<string>>(new Set());
   const [delayedMap, setDelayedMap] = React.useState<Record<string, TickerView>>({});
+
+  // SSR-safe hydration of persisted Trade Relay cooldown timestamps
+  React.useEffect(() => {
+    const loaded = loadRelayCooldowns();
+    for (const [k, v] of loaded.entries()) {
+      const existing = relayCooldownsRef.current.get(k) ?? 0;
+      if (v > existing) relayCooldownsRef.current.set(k, v);
+    }
+  }, []);
 
   React.useEffect(() => {
     const activeAlerts = alerts.filter((a) => a.active);
@@ -190,6 +219,7 @@ export function AlertsChecker() {
       if (!tickerPriceMap.has(sym)) tickerPriceMap.set(sym, q.lastPrice);
     }
 
+    const nowMs = Date.now();
     for (const a of alerts) {
       if (a.triggered && !notifiedIdsRef.current.has(a.id)) {
         notifiedIdsRef.current.add(a.id);
@@ -216,7 +246,52 @@ export function AlertsChecker() {
             // ignore notification errors
           }
         }
+
+        // Trade Relay: Idempotent auto Paper Order execution (in-memory ref + persisted cooldown map)
+        if (a.paperRelay?.enabled && !relayInFlightRef.current.has(a.id)) {
+          const cooldownSec = a.paperRelay.cooldownSec ?? DEFAULT_PAPER_RELAY_COOLDOWN_SEC;
+          if (canExecutePaperRelay(a.id, nowMs, cooldownSec, relayCooldownsRef.current)) {
+            const orderParams = buildRelayPaperOrderParams(a, triggerPrice, paperAccount.balance);
+            if (orderParams) {
+              relayInFlightRef.current.add(a.id);
+              recordPaperRelayExecution(a.id, nowMs, relayCooldownsRef.current);
+              saveRelayCooldowns(relayCooldownsRef.current, undefined, nowMs);
+              try {
+                const orderId = placePaperOrder(orderParams);
+                if (orderId) {
+                  add({
+                    title: tx("تم تنفيذ أمر ورقي تلقائي", "Auto Paper Order Executed"),
+                    description: `${orderParams.side.toUpperCase()} ${Number(orderParams.qty.toPrecision(4))} ${orderParams.symbol} @ ${Number(orderParams.marketPrice.toPrecision(6))}`,
+                    type: "info",
+                    duration: 6000,
+                  });
+                }
+              } finally {
+                relayInFlightRef.current.delete(a.id);
+              }
+            }
+          }
+        }
+
         if (a.webhookUrl) {
+          const alertSide =
+            a.paperRelay?.side ??
+            (a.condition === "priceBelow" || a.condition === "changeBelow" ? "sell" : "buy");
+          let customPayload: Record<string, unknown> | undefined;
+          if (a.webhookPayloadTemplate?.trim()) {
+            const rendered = renderWebhookPayloadTemplate(a.webhookPayloadTemplate, {
+              ticker: a.symbol,
+              close: triggerPrice,
+              interval: a.timeframe ?? "1h",
+              side: alertSide,
+              time: new Date(nowMs).toISOString(),
+              alert_name: a.customMessage?.trim() || `${a.symbol} ${a.condition}`,
+            });
+            if (rendered.ok && rendered.parsed) {
+              customPayload = rendered.parsed;
+            }
+          }
+
           void (async () => {
             let status: number | null = null;
             try {
@@ -235,6 +310,7 @@ export function AlertsChecker() {
                     price: triggerPrice,
                     message: body,
                     alert_id: a.id,
+                    ...(customPayload ? { custom_payload: customPayload } : {}),
                   }),
                 });
                 const json = await res.json().catch(() => null);
@@ -264,7 +340,7 @@ export function AlertsChecker() {
         notifiedIdsRef.current.delete(a.id);
       }
     }
-  }, [alerts, allTickers, delayedMap, recordAlertTrigger, add, tx, locale]);
+  }, [alerts, allTickers, delayedMap, recordAlertTrigger, paperAccount.balance, placePaperOrder, add, tx, locale]);
 
   return null;
 }

@@ -72,6 +72,17 @@ export type AlertCondition =
   | "indicatorCross"
   | "scriptAlert";
 
+export interface AlertPaperRelayConfig {
+  enabled: boolean;
+  side: "buy" | "sell";
+  sizingMode: "fixed_qty" | "risk_pct";
+  qty?: number;          // when sizingMode === "fixed_qty"
+  riskPct?: number;      // when sizingMode === "risk_pct" (e.g. 1 = 1% equity)
+  slPct?: number;        // optional SL distance % from trigger price
+  tpPct?: number;        // optional TP distance % from trigger price
+  cooldownSec?: number;  // default 60s idempotency guard
+}
+
 export interface Alert {
   id: string;
   symbol: string;
@@ -89,6 +100,8 @@ export interface Alert {
   };
   watchlistWide?: boolean;
   customMessage?: string;
+  paperRelay?: AlertPaperRelayConfig;
+  webhookPayloadTemplate?: string;
   expiresAt?: number;
   active: boolean;
   triggered: boolean;

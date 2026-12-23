@@ -6,6 +6,11 @@ import {
   Scale,
   Crosshair,
   TrendingUp,
+  Coins,
+  TrendingDown,
+  ShieldAlert,
+  Percent,
+  DollarSign,
   Copy,
   Check,
   ChevronDown,
@@ -20,10 +25,25 @@ import {
   calculateRiskReward,
   calculatePivotPoints,
   calculateCompoundGrowth,
+  calculatePipValue,
+  calculateDrawdownRecovery,
+  calculateRiskOfRuin,
+  calculateStandaloneMargin,
+  calculateStandalonePnl,
   type SupportedPivotMethod,
+  type PipPairType,
 } from "@/lib/tools-calculators";
 
-type ToolTabId = "position" | "rr" | "pivots" | "compound";
+type ToolTabId =
+  | "position"
+  | "rr"
+  | "pivots"
+  | "compound"
+  | "pip"
+  | "drawdown"
+  | "ruin"
+  | "margin"
+  | "pnl";
 
 function fmtNum(val: number, maxDecimals = 2): string {
   if (!Number.isFinite(val)) return "—";
@@ -73,6 +93,41 @@ export default function ToolsHubPage() {
   const [cgContrib, setCgContrib] = React.useState("0");
   const [cgShowSchedule, setCgShowSchedule] = React.useState(false);
 
+  // Pip Value state
+  const [pipPairType, setPipPairType] = React.useState<PipPairType>("fx_major");
+  const [pipLotSize, setPipLotSize] = React.useState("1");
+  const [pipContractSize, setPipContractSize] = React.useState("");
+  const [pipSizeInput, setPipSizeInput] = React.useState("");
+  const [pipPrice, setPipPrice] = React.useState("1.0850");
+  const [pipQuoteRate, setPipQuoteRate] = React.useState("");
+
+  // Drawdown Recovery state
+  const [ddPct, setDdPct] = React.useState("20");
+  const [ddBalance, setDdBalance] = React.useState("10000");
+  const [ddMonthlyReturn, setDdMonthlyReturn] = React.useState("5");
+
+  // Risk of Ruin state
+  const [rorWinRate, setRorWinRate] = React.useState("50");
+  const [rorAvgWin, setRorAvgWin] = React.useState("2");
+  const [rorAvgLoss, setRorAvgLoss] = React.useState("1");
+  const [rorRiskPct, setRorRiskPct] = React.useState("2");
+  const [rorThreshold, setRorThreshold] = React.useState("50");
+
+  // Standalone Margin state
+  const [mgPrice, setMgPrice] = React.useState("95000");
+  const [mgQty, setMgQty] = React.useState("0.5");
+  const [mgLeverage, setMgLeverage] = React.useState("10");
+  const [mgMultiplier, setMgMultiplier] = React.useState("1");
+  const [mgBalance, setMgBalance] = React.useState("10000");
+
+  // Standalone PnL state
+  const [pnlSide, setPnlSide] = React.useState<"long" | "short">("long");
+  const [pnlEntry, setPnlEntry] = React.useState("95000");
+  const [pnlExit, setPnlExit] = React.useState("98500");
+  const [pnlQty, setPnlQty] = React.useState("0.2");
+  const [pnlFeePct, setPnlFeePct] = React.useState("0.05");
+  const [pnlLeverage, setPnlLeverage] = React.useState("5");
+
   const psResult = React.useMemo(
     () =>
       calculatePositionSize({
@@ -121,6 +176,66 @@ export default function ToolsHubPage() {
     [cgStart, cgRate, cgPeriods, cgContrib]
   );
 
+  const pipResult = React.useMemo(
+    () =>
+      calculatePipValue({
+        pairType: pipPairType,
+        lotSize: Number(pipLotSize),
+        contractSize: pipContractSize.trim() ? Number(pipContractSize) : undefined,
+        pipSize: pipSizeInput.trim() ? Number(pipSizeInput) : undefined,
+        price: Number(pipPrice),
+        quoteToAccountRate: pipQuoteRate.trim() ? Number(pipQuoteRate) : undefined,
+      }),
+    [pipPairType, pipLotSize, pipContractSize, pipSizeInput, pipPrice, pipQuoteRate]
+  );
+
+  const ddResult = React.useMemo(
+    () =>
+      calculateDrawdownRecovery({
+        drawdownPct: Number(ddPct),
+        balance: ddBalance.trim() ? Number(ddBalance) : 0,
+        avgMonthlyReturnPct: ddMonthlyReturn.trim() ? Number(ddMonthlyReturn) : undefined,
+      }),
+    [ddPct, ddBalance, ddMonthlyReturn]
+  );
+
+  const rorResult = React.useMemo(
+    () =>
+      calculateRiskOfRuin({
+        winRatePct: Number(rorWinRate),
+        avgWinR: Number(rorAvgWin),
+        avgLossR: Number(rorAvgLoss),
+        riskPerTradePct: Number(rorRiskPct),
+        drawdownThresholdPct: rorThreshold.trim() ? Number(rorThreshold) : 50,
+      }),
+    [rorWinRate, rorAvgWin, rorAvgLoss, rorRiskPct, rorThreshold]
+  );
+
+  const mgResult = React.useMemo(
+    () =>
+      calculateStandaloneMargin({
+        price: Number(mgPrice),
+        qty: Number(mgQty),
+        leverage: Number(mgLeverage),
+        contractMultiplier: mgMultiplier.trim() ? Number(mgMultiplier) : 1,
+        availableBalance: mgBalance.trim() ? Number(mgBalance) : undefined,
+      }),
+    [mgPrice, mgQty, mgLeverage, mgMultiplier, mgBalance]
+  );
+
+  const pnlResult = React.useMemo(
+    () =>
+      calculateStandalonePnl({
+        side: pnlSide,
+        entryPrice: Number(pnlEntry),
+        exitPrice: Number(pnlExit),
+        qty: Number(pnlQty),
+        feePct: pnlFeePct.trim() ? Number(pnlFeePct) : 0,
+        leverage: pnlLeverage.trim() ? Number(pnlLeverage) : 1,
+      }),
+    [pnlSide, pnlEntry, pnlExit, pnlQty, pnlFeePct, pnlLeverage]
+  );
+
   const handleCopyPivots = async () => {
     if (!pvResult.valid) return;
     const text = pvResult.rows
@@ -140,6 +255,11 @@ export default function ToolsHubPage() {
     { id: "rr", icon: Scale, ar: "العائد للمخاطرة", en: "Risk / Reward" },
     { id: "pivots", icon: Crosshair, ar: "نقاط البيفوت", en: "Pivot Points" },
     { id: "compound", icon: TrendingUp, ar: "النمو المركب", en: "Compound Growth" },
+    { id: "pip", icon: Coins, ar: "قيمة النقطة", en: "Pip Value" },
+    { id: "drawdown", icon: TrendingDown, ar: "تعويض التراجع", en: "Drawdown Recovery" },
+    { id: "ruin", icon: ShieldAlert, ar: "خطر الإفلاس", en: "Risk of Ruin" },
+    { id: "margin", icon: Percent, ar: "الهامش", en: "Margin" },
+    { id: "pnl", icon: DollarSign, ar: "الربح والخسارة", en: "Profit / Loss" },
   ];
 
   // SVG path for compound growth curve
@@ -179,8 +299,8 @@ export default function ToolsHubPage() {
             </h1>
             <p className="text-xs sm:text-sm text-muted max-w-2xl">
               {tx(
-                "احسب حجم الصفقة، نسبة العائد للمخاطرة، مستويات البيفوت اليومية، ومنحنى النمو المركب بدقة فورية دون مغادرة المنصة.",
-                "Calculate position size, risk-to-reward, pivot levels, and compound growth instantly alongside a live 24-hour global sessions clock."
+                "مجموعة كاملة من 9 حاسبات تداول (حجم الصفقة، العائد للمخاطرة، البيفوت، النمو المركب، قيمة النقطة، تعويض التراجع، خطر الإفلاس، الهامش، والربح والخسارة) مع ساعة الجلسات العالمية الحية.",
+                "Complete 10/10 suite of 9 client-side trading calculators plus a live 24-hour global sessions clock."
               )}
             </p>
           </div>
@@ -571,6 +691,341 @@ export default function ToolsHubPage() {
                         ))}
                       </tbody>
                     </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Pip Value Calculator */}
+          {activeTab === "pip" && (
+            <div data-testid="calc-pip-panel" className="rounded-2xl glass-panel p-5 grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-5">
+              <div className="space-y-4">
+                <h2 className="text-base font-bold">{tx("حاسبة قيمة النقطة (Pip / Tick)", "Pip Value Calculator")}</h2>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "fx_major", ar: "فوركس رئيسي", en: "FX Major", defaultPrice: "1.0850" },
+                      { id: "fx_jpy", ar: "أزواج الين", en: "FX JPY", defaultPrice: "150.00" },
+                      { id: "gold", ar: "الذهب", en: "Gold (XAU)", defaultPrice: "2650" },
+                      { id: "crypto", ar: "كريبتو", en: "Crypto", defaultPrice: "95000" },
+                    ] as const
+                  ).map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setPipPairType(p.id);
+                        setPipPrice(p.defaultPrice);
+                      }}
+                      className={`px-3 py-1 rounded-md text-xs font-medium ${
+                        pipPairType === p.id ? "glass-chip-active" : "glass-chip"
+                      }`}
+                    >
+                      {tx(p.ar, p.en)}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("حجم اللوت / العقود", "Lot Size")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={pipLotSize} onChange={(e) => setPipLotSize(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("السعر الحالي", "Current Price")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={pipPrice} onChange={(e) => setPipPrice(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("حجم العقد (اختياري)", "Contract Size (Optional)")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" placeholder={pipPairType === "gold" ? "100" : pipPairType === "crypto" ? "1" : "100000"} value={pipContractSize} onChange={(e) => setPipContractSize(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("حجم النقطة (اختياري)", "Pip Size (Optional)")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" placeholder={pipPairType === "fx_major" ? "0.0001" : pipPairType === "crypto" ? "1" : "0.01"} value={pipSizeInput} onChange={(e) => setPipSizeInput(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="text-muted block">{tx("معامل تحويل عملة التسعير للحساب (اختياري)", "Quote-to-Account FX Rate (Optional)")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" placeholder={pipPairType === "fx_jpy" ? "Auto: 1 / price" : "1.0"} value={pipQuoteRate} onChange={(e) => setPipQuoteRate(e.target.value)} className={inputCls} />
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-xl glass-surface p-4 flex flex-col justify-center">
+                {!pipResult.valid ? (
+                  <p className="text-xs text-down text-center py-6">
+                    {tx("يرجى إدخال قيم موجبة صالحة للوت والسعر وحجم العقد.", "Enter valid positive values for lot size, price, and contract size.")}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <MetricCard label={tx("قيمة النقطة لصفقتك", "Position Pip Value")} value={fmtCurrency(pipResult.positionPipValue)} highlight />
+                    <MetricCard label={tx("قيمة النقطة لكل لوت قياسي", "Pip Value / 1 Lot")} value={fmtCurrency(pipResult.pipValuePerLot)} />
+                    <MetricCard label={tx("قيمة 10 نقاط", "Value per 10 Pips")} value={fmtCurrency(pipResult.valuePer10Pips)} tone="up" />
+                    <MetricCard label={tx("حجم النقطة المستخدم", "Pip Size")} value={String(pipResult.pipSize)} />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Drawdown Recovery Calculator */}
+          {activeTab === "drawdown" && (
+            <div data-testid="calc-drawdown-panel" className="rounded-2xl glass-panel p-5 grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-5">
+              <div className="space-y-4">
+                <h2 className="text-base font-bold">{tx("حاسبة تعويض التراجع (Drawdown)", "Drawdown Recovery Calculator")}</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("نسبة التراجع (%)", "Drawdown (%)")}</span>
+                    <input dir="ltr" type="number" min="0.1" max="99.9" step="0.5" value={ddPct} onChange={(e) => setDdPct(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("الرصيد قبل التراجع ($)", "Starting Balance ($)")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={ddBalance} onChange={(e) => setDdBalance(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="text-muted block">{tx("متوسط العائد الشهري المتوقع % (اختياري)", "Avg Monthly Return % (Optional)")}</span>
+                    <input dir="ltr" type="number" min="0.1" step="0.5" value={ddMonthlyReturn} onChange={(e) => setDdMonthlyReturn(e.target.value)} className={inputCls} />
+                  </label>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {[10, 20, 30, 50, 75].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => setDdPct(String(pct))}
+                      dir="ltr"
+                      className={`px-2.5 py-1 rounded-md text-xs font-mono tabular-nums ${
+                        Number(ddPct) === pct ? "glass-chip-active" : "glass-chip"
+                      }`}
+                    >
+                      -{pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl glass-surface p-4 flex flex-col justify-center">
+                {!ddResult.valid ? (
+                  <p className="text-xs text-down text-center py-6">
+                    {tx("يجب أن تكون نسبة التراجع أكبر من 0% وأقل من 100%.", "Drawdown must be strictly between 0% and 100%.")}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <MetricCard label={tx("الربح المطلوب للتعويض", "Gain Needed to Recover")} value={`+${fmtNum(ddResult.gainNeededPct, 2)}%`} highlight tone="up" />
+                    <MetricCard label={tx("المدة التقريبية للتعويض", "Months to Recover")} value={ddResult.monthsToRecover !== null ? `${fmtNum(ddResult.monthsToRecover, 1)} mo` : "—"} />
+                    <MetricCard label={tx("مبلغ الخسارة", "Loss Amount")} value={`-${fmtCurrency(ddResult.lossAmount)}`} tone="down" />
+                    <MetricCard label={tx("رأس المال المتبقي", "Remaining Capital")} value={fmtCurrency(ddResult.remainingCapital)} />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Risk of Ruin Calculator */}
+          {activeTab === "ruin" && (
+            <div data-testid="calc-ruin-panel" className="rounded-2xl glass-panel p-5 grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-5">
+              <div className="space-y-4">
+                <h2 className="text-base font-bold">{tx("حاسبة خطر الإفلاس ومعيار كيلي", "Risk of Ruin & Kelly Calculator")}</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("نسبة الفوز (%)", "Win Rate (%)")}</span>
+                    <input dir="ltr" type="number" min="1" max="99" step="1" value={rorWinRate} onChange={(e) => setRorWinRate(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("المخاطرة لكل صفقة (%)", "Risk per Trade (%)")}</span>
+                    <input dir="ltr" type="number" min="0.1" max="50" step="0.25" value={rorRiskPct} onChange={(e) => setRorRiskPct(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("متوسط الربح (R)", "Average Win (R)")}</span>
+                    <input dir="ltr" type="number" min="0.1" step="0.1" value={rorAvgWin} onChange={(e) => setRorAvgWin(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("متوسط الخسارة (R)", "Average Loss (R)")}</span>
+                    <input dir="ltr" type="number" min="0.1" step="0.1" value={rorAvgLoss} onChange={(e) => setRorAvgLoss(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="text-muted block">{tx("حد التراجع الحرج (%)", "Ruin Drawdown Threshold (%)")}</span>
+                    <input dir="ltr" type="number" min="5" max="100" step="5" value={rorThreshold} onChange={(e) => setRorThreshold(e.target.value)} className={inputCls} />
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-xl glass-surface p-4 flex flex-col justify-center">
+                {!rorResult.valid ? (
+                  <p className="text-xs text-down text-center py-6">
+                    {tx(
+                      "تحقق من المدخلات: نسبة الفوز بين 0 و 100 وباقي القيم موجبة.",
+                      "Check inputs: Win Rate must be inside (0, 100) and all R / risk values must be positive."
+                    )}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <MetricCard
+                      label={tx("احتمال الإفلاس / التراجع", "Risk of Ruin %")}
+                      value={`${fmtNum(rorResult.riskOfRuinPct, 2)}%`}
+                      highlight
+                      tone={rorResult.riskOfRuinPct < 5 ? "up" : rorResult.riskOfRuinPct > 25 ? "down" : undefined}
+                    />
+                    <MetricCard
+                      label={tx("الميزة لكل صفقة (Edge)", "Edge per Trade")}
+                      value={`${rorResult.edgePerTradeR >= 0 ? "+" : ""}${fmtNum(rorResult.edgePerTradeR, 2)} R`}
+                      tone={rorResult.edgePerTradeR >= 0 ? "up" : "down"}
+                    />
+                    <MetricCard
+                      label={tx("خسائر متتالية للوصول للحد", "Losses to Threshold")}
+                      value={`${rorResult.consecutiveLossesToThreshold}`}
+                    />
+                    <MetricCard
+                      label={tx("نسبة كيلي المثلى", "Full Kelly %")}
+                      value={`${rorResult.kellyPct >= 0 ? "+" : ""}${fmtNum(rorResult.kellyPct, 2)}%`}
+                      tone={rorResult.kellyPct >= 0 ? "up" : "down"}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Standalone Margin Calculator */}
+          {activeTab === "margin" && (
+            <div data-testid="calc-margin-panel" className="rounded-2xl glass-panel p-5 grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-5">
+              <div className="space-y-4">
+                <h2 className="text-base font-bold">{tx("حاسبة الهامش المطلوب", "Margin Calculator")}</h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("سعر الأصل", "Asset Price")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={mgPrice} onChange={(e) => setMgPrice(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("الكمية / العقود", "Quantity")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={mgQty} onChange={(e) => setMgQty(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("الرافعة المالية (x)", "Leverage (x)")}</span>
+                    <input dir="ltr" type="number" min="1" step="1" value={mgLeverage} onChange={(e) => setMgLeverage(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("مضاعف العقد", "Contract Multiplier")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={mgMultiplier} onChange={(e) => setMgMultiplier(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="text-muted block">{tx("الرصيد المتاح (اختياري $)", "Available Balance ($ Optional)")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={mgBalance} onChange={(e) => setMgBalance(e.target.value)} className={inputCls} />
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-xl glass-surface p-4 flex flex-col justify-center">
+                {!mgResult.valid ? (
+                  <p className="text-xs text-down text-center py-6">
+                    {tx("يرجى إدخال سعر وكمية ورافعة مالية موجبة صالحة.", "Enter valid positive price, quantity, leverage, and multiplier values.")}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <MetricCard label={tx("الهامش المطلوب", "Required Margin")} value={fmtCurrency(mgResult.requiredMargin)} highlight />
+                    <MetricCard label={tx("القيمة الاسمية للصفقة", "Notional Value")} value={fmtCurrency(mgResult.notionalValue)} />
+                    <MetricCard label={tx("نسبة الهامش", "Margin %")} value={`${fmtNum(mgResult.marginPct, 2)}%`} />
+                    <MetricCard
+                      label={tx("الهامش الحر المتبقي", "Free Margin After")}
+                      value={mgResult.freeMarginAfter !== undefined ? fmtCurrency(mgResult.freeMarginAfter) : "—"}
+                      tone={
+                        mgResult.freeMarginAfter !== undefined
+                          ? mgResult.freeMarginAfter >= 0
+                            ? "up"
+                            : "down"
+                          : undefined
+                      }
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Standalone Profit / Loss Calculator */}
+          {activeTab === "pnl" && (
+            <div data-testid="calc-pnl-panel" className="rounded-2xl glass-panel p-5 grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-5">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-base font-bold">{tx("حاسبة الربح والخسارة الصافية", "Profit / Loss Calculator")}</h2>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setPnlSide("long")}
+                      className={`px-3 py-1 rounded-md text-xs font-semibold ${
+                        pnlSide === "long" ? "bg-up/20 border border-up/40 text-up" : "glass-chip"
+                      }`}
+                    >
+                      {tx("شراء (Long)", "Long")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPnlSide("short")}
+                      className={`px-3 py-1 rounded-md text-xs font-semibold ${
+                        pnlSide === "short" ? "bg-down/20 border border-down/40 text-down" : "glass-chip"
+                      }`}
+                    >
+                      {tx("بيع (Short)", "Short")}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("سعر الدخول", "Entry Price")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={pnlEntry} onChange={(e) => setPnlEntry(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("سعر الخروج", "Exit Price")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={pnlExit} onChange={(e) => setPnlExit(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("الكمية", "Quantity")}</span>
+                    <input dir="ltr" type="number" min="0" step="any" value={pnlQty} onChange={(e) => setPnlQty(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-muted block">{tx("نسبة العمولة لكل جانب (%)", "Fee % per Side")}</span>
+                    <input dir="ltr" type="number" min="0" step="0.01" value={pnlFeePct} onChange={(e) => setPnlFeePct(e.target.value)} className={inputCls} />
+                  </label>
+                  <label className="space-y-1 sm:col-span-2">
+                    <span className="text-muted block">{tx("الرافعة المالية لحساب ROE (x)", "Leverage for ROE (x)")}</span>
+                    <input dir="ltr" type="number" min="1" step="1" value={pnlLeverage} onChange={(e) => setPnlLeverage(e.target.value)} className={inputCls} />
+                  </label>
+                </div>
+              </div>
+
+              <div className="rounded-xl glass-surface p-4 flex flex-col justify-center">
+                {!pnlResult.valid ? (
+                  <p className="text-xs text-down text-center py-6">
+                    {tx("يرجى إدخال أسعار وكمية موجبة صالحة.", "Enter valid positive entry price, exit price, and quantity.")}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3">
+                    <MetricCard
+                      label={tx("صافي الربح / الخسارة", "Net PnL")}
+                      value={`${pnlResult.netPnl >= 0 ? "+" : "-"}${fmtCurrency(Math.abs(pnlResult.netPnl))}`}
+                      highlight
+                      tone={pnlResult.netPnl >= 0 ? "up" : "down"}
+                    />
+                    <MetricCard
+                      label={tx("العائد على الهامش (ROE)", "ROE %")}
+                      value={`${pnlResult.roePct >= 0 ? "+" : ""}${fmtNum(pnlResult.roePct, 2)}%`}
+                      tone={pnlResult.roePct >= 0 ? "up" : "down"}
+                    />
+                    <MetricCard
+                      label={tx("الربح الإجمالي", "Gross PnL")}
+                      value={`${pnlResult.grossPnl >= 0 ? "+" : "-"}${fmtCurrency(Math.abs(pnlResult.grossPnl))}`}
+                      tone={pnlResult.grossPnl >= 0 ? "up" : "down"}
+                    />
+                    <MetricCard label={tx("إجمالي العمولات", "Total Fees")} value={fmtCurrency(pnlResult.totalFees)} tone="down" />
+                    <div className="col-span-2">
+                      <MetricCard
+                        label={tx("نسبة العائد الصافي (بدون رافعة)", "Unlevered Net Return %")}
+                        value={`${pnlResult.returnPct >= 0 ? "+" : ""}${fmtNum(pnlResult.returnPct, 2)}%`}
+                        tone={pnlResult.returnPct >= 0 ? "up" : "down"}
+                      />
+                    </div>
                   </div>
                 )}
               </div>

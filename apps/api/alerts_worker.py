@@ -13,6 +13,7 @@ import inspect
 import json
 import math
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Set, Tuple
@@ -79,6 +80,19 @@ def _build_chart_url(symbol: str, timeframe: str = "1h") -> str:
     return f"{base}/chart?symbol={quote(symbol)}&interval={quote(timeframe)}"
 
 
+MAX_WEBHOOK_CUSTOM_PAYLOAD_BYTES = 8192
+_WEBHOOK_TOKEN_RE = re.compile(r"\{\{(ticker|close|interval|side|time|alert_name)\}\}")
+
+
+def _resolve_alert_side(action: str, explicit_side: Optional[str] = None) -> str:
+    if explicit_side and str(explicit_side).lower() in ("buy", "sell"):
+        return str(explicit_side).lower()
+    low = str(action or "").lower()
+    if "below" in low or "down" in low or "exit" in low or "sell" in low:
+        return "sell"
+    return "buy"
+
+
 def interpolate_alert_template(
     template: str,
     symbol: str,
@@ -88,6 +102,8 @@ def interpolate_alert_template(
     candle: Optional[Dict[str, Any]] = None,
     target_val: Optional[float] = None,
     triggered_at: Optional[str] = None,
+    side: Optional[str] = None,
+    alert_name: Optional[str] = None,
 ) -> str:
     """Replace legacy and v2 placeholders cleanly."""
     text = template or "Alert triggered on {{ticker}} @ {{close}} ({{action}})"
@@ -96,6 +112,8 @@ def interpolate_alert_template(
     low_p = float((candle or {}).get("low") or close_price)
     vol_p = float((candle or {}).get("volume") or 0.0)
     chg_pct = ((close_price - open_p) / open_p * 100.0) if open_p > 0 else 0.0
+    resolved_side = _resolve_alert_side(action, side)
+    resolved_name = alert_name if alert_name is not None else f"{symbol} {action}"
     replacements = {
         "{{ticker}}": symbol,
         "{{symbol}}": symbol,
@@ -103,6 +121,8 @@ def interpolate_alert_template(
         "{{price}}": f"{close_price:.6g}",
         "{{action}}": action,
         "{{condition}}": action,
+        "{{side}}": resolved_side,
+        "{{alert_name}}": resolved_name,
         "{{timeframe}}": timeframe,
         "{{interval}}": timeframe,
         "{{time}}": triggered_at or datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
@@ -116,6 +136,120 @@ def interpolate_alert_template(
     for k, v in replacements.items():
         text = text.replace(k, v)
     return text
+
+
+def render_webhook_json_payload(
+    template: str,
+    ticker: str,
+    close_price: float,
+    interval: str = "1h",
+    side: str = "buy",
+    triggered_at: Optional[str] = None,
+    alert_name: Optional[str] = None,
+    max_bytes: int = MAX_WEBHOOK_CUSTOM_PAYLOAD_BYTES,
+) -> Optional[Dict[str, Any]]:
+    """Render a JSON webhook template with JSON-safe token escaping and an 8 KB cap."""
+    raw_tpl = str(template or "").strip()
+    if not raw_tpl:
+        return None
+
+    close_finite = isinstance(close_price, (int, float)) and math.isfinite(float(close_price))
+    close_str = f"{float(close_price):.12g}" if close_finite else "null"
+    str_vals = {
+        "ticker": str(ticker or ""),
+        "interval": str(interval or ""),
+        "side": str(side or "buy"),
+        "time": triggered_at or datetime.now(timezone.utc).isoformat(),
+        "alert_name": str(alert_name or f"{ticker} alert"),
+    }
+
+    out: List[str] = []
+    in_string = False
+    escaped = False
+    i = 0
+    n = len(raw_tpl)
+
+    while i < n:
+        ch = raw_tpl[i]
+        if in_string:
+            if escaped:
+                out.append(ch)
+                escaped = False
+                i += 1
+                continue
+            if ch == "\\":
+                out.append(ch)
+                escaped = True
+                i += 1
+                continue
+            if ch == '"':
+                out.append(ch)
+                in_string = False
+                i += 1
+                continue
+        elif ch == '"':
+            out.append(ch)
+            in_string = True
+            i += 1
+            continue
+
+        if ch == "{" and i + 1 < n and raw_tpl[i + 1] == "{":
+            m = _WEBHOOK_TOKEN_RE.match(raw_tpl, i)
+            if m:
+                key = m.group(1)
+                if key == "close":
+                    out.append(close_str if (not in_string or close_finite) else "")
+                else:
+                    val = str_vals.get(key, "")
+                    if in_string:
+                        out.append(json.dumps(val, ensure_ascii=False)[1:-1])
+                    else:
+                        out.append(json.dumps(val, ensure_ascii=False))
+                i = m.end()
+                continue
+
+        out.append(ch)
+        i += 1
+
+    rendered = "".join(out)
+    try:
+        parsed = json.loads(rendered)
+    except Exception:
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    try:
+        encoded = json.dumps(parsed, ensure_ascii=False, allow_nan=False).encode("utf-8")
+    except Exception:
+        return None
+    if len(encoded) > max_bytes:
+        return None
+    return parsed
+
+
+def _is_paper_relay_in_cooldown(alert: Dict[str, Any], now_dt: datetime) -> bool:
+    """Idempotent cooldown guard for server-side paper_relay metadata."""
+    relay = alert.get("paper_relay")
+    if not isinstance(relay, dict):
+        ind_cfg = alert.get("indicator_config")
+        if isinstance(ind_cfg, dict) and isinstance(ind_cfg.get("paper_relay"), dict):
+            relay = ind_cfg["paper_relay"]
+    if not isinstance(relay, dict) or not relay.get("enabled"):
+        return False
+    try:
+        cooldown_sec = max(0.0, float(relay.get("cooldown_sec") if relay.get("cooldown_sec") is not None else 60.0))
+    except (TypeError, ValueError):
+        cooldown_sec = 60.0
+    last_raw = relay.get("last_executed_at") or alert.get("last_triggered_at") or alert.get("triggered_at")
+    if not last_raw:
+        return False
+    try:
+        last_dt = datetime.fromisoformat(str(last_raw).replace("Z", "+00:00"))
+        if last_dt.tzinfo is None:
+            last_dt = last_dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return False
+    return (now_dt - last_dt).total_seconds() < cooldown_sec
 
 
 def _compute_rsi(closes: List[float], period: int = 14) -> Optional[float]:
@@ -1489,17 +1623,31 @@ async def _run_due_alerts_cycle_locked(
                 change_pct = ((close_price - open_price) / open_price * 100.0) if open_price > 0 else 0.0
                 target_val_raw = a.get("target_value")
                 target_num = float(target_val_raw) if isinstance(target_val_raw, (int, float)) else None
+                cond_action = str(a.get("condition_type") or "trigger")
+                relay_meta = a.get("paper_relay") if isinstance(a.get("paper_relay"), dict) else None
+                if relay_meta is None and isinstance(a.get("indicator_config"), dict):
+                    maybe_relay = a["indicator_config"].get("paper_relay")
+                    if isinstance(maybe_relay, dict):
+                        relay_meta = maybe_relay
+                alert_side = _resolve_alert_side(
+                    cond_action,
+                    str(relay_meta.get("side")) if relay_meta and relay_meta.get("side") else None,
+                )
+                alert_name = str(a.get("name") or a.get("message") or f"{sym} {cond_action}")
                 msg = interpolate_alert_template(
                     str(a.get("message") or ""),
                     sym,
                     close_price,
-                    str(a.get("condition_type") or "trigger"),
+                    cond_action,
                     tf,
                     candle=last_bar,
                     target_val=target_num,
                     triggered_at=now_iso,
+                    side=alert_side,
+                    alert_name=alert_name,
                 )
                 chart_url = _build_chart_url(sym, tf)
+                relay_allowed = bool(relay_meta and relay_meta.get("enabled")) and not _is_paper_relay_in_cooldown(a, now_dt)
 
                 channels: List[str] = []
                 configured_channels = 0
@@ -1508,21 +1656,39 @@ async def _run_due_alerts_cycle_locked(
                 wh_status: Optional[int] = None
                 prof = profiles_map.get(uid) or {}
 
-                # 1. Hardened Webhook delivery (Discord/Slack auto-embeds + exponential retry backoff)
+                # 1. Hardened Webhook delivery (Discord/Slack auto-embeds + JSON templates + exponential retry backoff)
                 wh_url = (a.get("webhook_url") or "").strip()
                 if wh_url:
                     configured_channels += 1
+                    base_wh_payload: Dict[str, Any] = {
+                        "source": "mersadx-worker",
+                        "user_id": uid,
+                        "alert_id": a.get("id"),
+                        "symbol": sym,
+                        "price": close_price,
+                        "message": msg,
+                        "timestamp": now_iso,
+                    }
+                    wh_tpl = str(a.get("webhook_payload_template") or "").strip()
+                    if not wh_tpl and isinstance(a.get("indicator_config"), dict):
+                        wh_tpl = str(a["indicator_config"].get("webhook_payload_template") or "").strip()
+                    if wh_tpl:
+                        custom_json = render_webhook_json_payload(
+                            wh_tpl,
+                            ticker=sym,
+                            close_price=close_price,
+                            interval=tf,
+                            side=alert_side,
+                            triggered_at=now_iso,
+                            alert_name=alert_name,
+                        )
+                        if custom_json is not None:
+                            base_wh_payload = {**custom_json, **base_wh_payload}
+                    if relay_allowed:
+                        base_wh_payload["paper_relay_eligible"] = True
                     wh_payload = format_webhook_payload(
                         wh_url,
-                        {
-                            "source": "mersadx-worker",
-                            "user_id": uid,
-                            "alert_id": a.get("id"),
-                            "symbol": sym,
-                            "price": close_price,
-                            "message": msg,
-                            "timestamp": now_iso,
-                        },
+                        base_wh_payload,
                         msg,
                         chart_url,
                         change_pct,

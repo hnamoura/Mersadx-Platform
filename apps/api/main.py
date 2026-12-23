@@ -23,7 +23,7 @@ import httpcore
 from fastapi import FastAPI, HTTPException, Depends, Header, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from dotenv import load_dotenv
 
 from llm import (
@@ -2069,12 +2069,31 @@ async def execute_private(
     )
 
 
+MAX_WEBHOOK_CUSTOM_PAYLOAD_BYTES = 8192
+
+
 class WebhookAlertRequest(BaseModel):
     webhook_url: str
     symbol: str
     price: float
     message: str
     alert_id: Optional[str] = None
+    custom_payload: Optional[Dict[str, Any]] = None
+
+    @field_validator("custom_payload")
+    @classmethod
+    def validate_custom_payload_size(cls, v: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if v is None:
+            return None
+        try:
+            serialized = json.dumps(v, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"custom_payload must be valid strict JSON: {exc}") from exc
+        if len(serialized) > MAX_WEBHOOK_CUSTOM_PAYLOAD_BYTES:
+            raise ValueError(
+                f"custom_payload exceeds maximum serialized size of {MAX_WEBHOOK_CUSTOM_PAYLOAD_BYTES} bytes"
+            )
+        return v
 
 
 class _PinnedIPBackend(httpcore.AsyncNetworkBackend):
@@ -2250,7 +2269,7 @@ async def dispatch_alert_webhook(
         else None
     )
     await _verify_alert_ownership(req.alert_id.strip(), user_id, access_token)
-    payload = {
+    base_payload: Dict[str, Any] = {
         "source": "mersadx",
         "user_id": user_id,
         "alert_id": req.alert_id,
@@ -2259,6 +2278,21 @@ async def dispatch_alert_webhook(
         "message": req.message,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+    if req.custom_payload is not None:
+        try:
+            serialized_custom = json.dumps(
+                req.custom_payload, ensure_ascii=False, allow_nan=False
+            ).encode("utf-8")
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="custom_payload must be valid strict JSON")
+        if len(serialized_custom) > MAX_WEBHOOK_CUSTOM_PAYLOAD_BYTES:
+            raise HTTPException(
+                status_code=400,
+                detail=f"custom_payload exceeds {MAX_WEBHOOK_CUSTOM_PAYLOAD_BYTES} bytes",
+            )
+        payload: Dict[str, Any] = {**req.custom_payload, **base_payload}
+    else:
+        payload = base_payload
     return await _send_ssrf_safe_webhook(req.webhook_url, payload)
 
 

@@ -152,14 +152,14 @@
 
 ### 3. Atomic Checklist (8 items)
 
-- [ ] Extend `Alert` in `apps/web/lib/store-types.ts` with `AlertPaperRelayConfig` and `webhookPayloadTemplate`.
-- [ ] Create `apps/web/lib/trade-relay.ts` with JSON webhook template renderer/validator, paper order sizing resolver, and idempotent cooldown guard.
-- [ ] Add Trade Relay UI (Auto Paper Order + Webhook JSON Template Builder & live preview) to `apps/web/components/indicators/AlertsModal.tsx`.
-- [ ] Wire idempotent Paper Order auto-execution and `custom_payload` webhook dispatch in `apps/web/components/chart/AlertsChecker.tsx`.
-- [ ] Extend `apps/api/main.py` (`WebhookAlertRequest.custom_payload` ≤ 8 KB) and `apps/api/alerts_worker.py` (`{{side}}`, `{{alert_name}}`, templated JSON webhook + idempotent relay guard).
-- [ ] Add `calculatePipValue`, `calculateDrawdownRecovery`, `calculateRiskOfRuin`, `calculateStandaloneMargin`, and `calculateStandalonePnl` to `apps/web/lib/tools-calculators.ts`.
-- [ ] Add the 5 new calculator tabs to `apps/web/app/tools/page.tsx` with AR/EN parity, `tabular-nums`, and `dir="ltr"` signed outputs (`G-16` 10/10).
-- [ ] Add `apps/web/tests/phase-d2-trade-relay-tools.test.ts` and verify all existing `416` + new Vitest tests pass.
+- [x] Extend `Alert` in `apps/web/lib/store-types.ts` with `AlertPaperRelayConfig` and `webhookPayloadTemplate`.
+- [x] Create `apps/web/lib/trade-relay.ts` with JSON webhook template renderer/validator, paper order sizing resolver, and idempotent cooldown guard.
+- [x] Add Trade Relay UI (Auto Paper Order + Webhook JSON Template Builder & live preview) to `apps/web/components/indicators/AlertsModal.tsx`.
+- [x] Wire idempotent Paper Order auto-execution and `custom_payload` webhook dispatch in `apps/web/components/chart/AlertsChecker.tsx`.
+- [x] Extend `apps/api/main.py` (`WebhookAlertRequest.custom_payload` ≤ 8 KB) and `apps/api/alerts_worker.py` (`{{side}}`, `{{alert_name}}`, templated JSON webhook + idempotent relay guard).
+- [x] Add `calculatePipValue`, `calculateDrawdownRecovery`, `calculateRiskOfRuin`, `calculateStandaloneMargin`, and `calculateStandalonePnl` to `apps/web/lib/tools-calculators.ts`.
+- [x] Add the 5 new calculator tabs to `apps/web/app/tools/page.tsx` with AR/EN parity, `tabular-nums`, and `dir="ltr"` signed outputs (`G-16` 10/10).
+- [x] Add `apps/web/tests/phase-d2-trade-relay-tools.test.ts` and verify all existing `416` + new Vitest tests pass.
 
 ---
 
