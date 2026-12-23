@@ -428,5 +428,145 @@ describe("Phase C2 — Volume Bubbles Clustering & Registry Wiring", () => {
     expect(
       resolveCalcParams("volume-bubbles", [], { minSizeUsd: 50000, maxRadius: 24, opacity: 0.6 })
     ).toEqual([50000, 24, 0.6]);
+    expect(resolveCalcParams("volume-bubbles", [], {})).toEqual([5000, 22, 0.5]);
+  });
+
+  it("aligns live 5m aggTrade timestamps and invokes non-zero fillRect/fillText/arc draw calls for MX_FOOTPRINT & MX_VOL_BUBBLES", async () => {
+    const registered: Record<string, any> = {};
+    vi.resetModules();
+    vi.doMock("klinecharts", () => ({
+      registerIndicator: (spec: any) => {
+        registered[spec.name] = spec;
+      },
+      registerOverlay: vi.fn(),
+      registerFigure: vi.fn(),
+    }));
+    const { ensureCustomChartRegistrations } = await import("@/lib/chart-indicators");
+    await ensureCustomChartRegistrations();
+
+    const fpSpec = registered["MX_FOOTPRINT"];
+    const bubSpec = registered["MX_VOL_BUBBLES"];
+    expect(fpSpec).toBeDefined();
+    expect(bubSpec).toBeDefined();
+    expect(fpSpec.zLevel).toBeGreaterThanOrEqual(10);
+    expect(bubSpec.zLevel).toBeGreaterThanOrEqual(10);
+
+    // Simulate live BTCUSDT 5m candles + mid-candle aggTrade ticks
+    const FIVE_MIN_MS = 300_000;
+    const bar0Ts = alignToBarTimestamp(1_700_000_000_000, FIVE_MIN_MS);
+    const bar1Ts = bar0Ts + FIVE_MIN_MS;
+    const buf = new FootprintRingBuffer({ intervalMs: FIVE_MIN_MS });
+    buf.ingestTick(makeTick(1, 90_000, 0.12, bar1Ts + 12_345, false)); // ~$10.8k buy (> $5k default)
+    buf.ingestTick(makeTick(2, 90_000, 0.08, bar1Ts + 18_000, true));  // ~$7.2k sell
+    buf.ingestTick(makeTick(3, 90_010, 0.15, bar1Ts + 25_000, false)); // ~$13.5k buy
+    buf.ingestTick(makeTick(4, 90_020, 0.1, bar1Ts + 30_000, true));   // ~$9k sell
+
+    const barsMap = buf.getBarsMap();
+    expect(barsMap.has(bar1Ts)).toBe(true);
+    const clusters = buf.getBubbleClusters(0);
+    expect(clusters.length).toBeGreaterThan(0);
+
+    const makeMockCtx = () => ({
+      save: vi.fn(),
+      restore: vi.fn(),
+      fillRect: vi.fn(),
+      strokeRect: vi.fn(),
+      fillText: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      fill: vi.fn(),
+      arc: vi.fn(),
+      measureText: vi.fn(() => ({ width: 80 })),
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      font: "",
+      textAlign: "",
+      textBaseline: "",
+    });
+
+    const dataList = [
+      { timestamp: bar0Ts, open: 89980, high: 90010, low: 89970, close: 90000, volume: 1.2 },
+      { timestamp: bar1Ts, open: 90000, high: 90030, low: 89990, close: 90020, volume: 0.45 },
+    ];
+    const mockChart = {
+      getVisibleRange: () => ({ from: 0, to: 1 }),
+      getDataList: () => dataList,
+    };
+    const mockXAxis = { convertToPixel: (idx: number) => 100 + idx * 60 }; // barStepPx = 60 (>= 36px full LOD)
+    const mockYAxis = { convertToPixel: (price: number) => 300 - (price - 89980) * 4 };
+    const bounding = { width: 800, height: 400 };
+
+    // MX_FOOTPRINT draw via getter function (survives KLineCharts pickDefined/clone/merge)
+    const fpCtx = makeMockCtx();
+    fpSpec.draw({
+      ctx: fpCtx,
+      chart: mockChart,
+      indicator: {
+        calcParams: [3, 3],
+        extendData: {
+          displayMode: "bid_ask",
+          getRealBars: () => barsMap,
+          intervalMs: FIVE_MIN_MS,
+          isCryptoRealFeed: true,
+          theme: "dark",
+          streamVersion: 1,
+        },
+      },
+      xAxis: mockXAxis,
+      yAxis: mockYAxis,
+      bounding,
+    });
+    expect(fpCtx.fillRect.mock.calls.length).toBeGreaterThan(0);
+    expect(fpCtx.fillText.mock.calls.length).toBeGreaterThan(0);
+
+    // MX_FOOTPRINT also still accepts direct ReadonlyMap (unit callers)
+    const fpDirectCtx = makeMockCtx();
+    fpSpec.draw({
+      ctx: fpDirectCtx,
+      chart: mockChart,
+      indicator: {
+        calcParams: [3, 3],
+        extendData: {
+          displayMode: "bid_ask",
+          realBars: barsMap,
+          intervalMs: FIVE_MIN_MS,
+          isCryptoRealFeed: true,
+          theme: "dark",
+        },
+      },
+      xAxis: mockXAxis,
+      yAxis: mockYAxis,
+      bounding,
+    });
+    expect(fpDirectCtx.fillRect.mock.calls.length).toBeGreaterThan(0);
+    expect(fpDirectCtx.fillText.mock.calls.length).toBeGreaterThan(0);
+
+    // MX_VOL_BUBBLES draw with default $5,000 threshold on real ~$9k-$18k clusters
+    const bubCtx = makeMockCtx();
+    bubSpec.draw({
+      ctx: bubCtx,
+      chart: mockChart,
+      indicator: {
+        calcParams: [5000, 22, 0.5],
+        extendData: {
+          getClusters: () => clusters,
+          intervalMs: FIVE_MIN_MS,
+          isCryptoRealFeed: true,
+          theme: "dark",
+          streamVersion: 1,
+        },
+      },
+      xAxis: mockXAxis,
+      yAxis: mockYAxis,
+      bounding,
+    });
+    expect(bubCtx.arc.mock.calls.length).toBeGreaterThan(0);
+    expect(bubCtx.fill.mock.calls.length).toBeGreaterThan(0);
+    expect(bubCtx.stroke.mock.calls.length).toBeGreaterThan(0);
+
+    vi.doUnmock("klinecharts");
   });
 });

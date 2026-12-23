@@ -1838,9 +1838,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           chart.overrideIndicator({
             id: meta.kcId,
             name: "MX_FOOTPRINT",
+            zLevel: 10,
             extendData: {
               displayMode: (inst.params?.displayMode as "bid_ask" | "delta" | "total") ?? "bid_ask",
-              realBars: snap.footprintBars,
+              getRealBars: () => orderflowSnapshotRef.current?.footprintBars,
+              intervalMs,
               streamVersion: snap.version,
               isCryptoRealFeed: true,
               isArabic: locale === "ar",
@@ -1851,8 +1853,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           chart.overrideIndicator({
             id: meta.kcId,
             name: "MX_VOL_BUBBLES",
+            zLevel: 12,
             extendData: {
-              clusters: snap.bubbleClusters,
+              getClusters: () => orderflowSnapshotRef.current?.bubbleClusters,
+              intervalMs,
               streamVersion: snap.version,
               isCryptoRealFeed: true,
               isArabic: locale === "ar",
@@ -1947,11 +1951,13 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         .filter((p) => p.type === "select" || p.type === "boolean")
         .map((p) => [p.key, inst.params[p.key] ?? p.default] as const);
       const baseExt = selectEntries.length > 0 ? Object.fromEntries(selectEntries) : undefined;
+      const orderflowIntervalMs = INTERVAL_MS_MAP[interval] ?? 60_000;
       const extendData =
         inst.defId === "footprint"
           ? {
               ...(baseExt ?? {}),
-              realBars: orderflowSnapshotRef.current?.footprintBars,
+              getRealBars: () => orderflowSnapshotRef.current?.footprintBars,
+              intervalMs: orderflowIntervalMs,
               streamVersion: orderflowSnapshotRef.current?.version ?? 0,
               isCryptoRealFeed: !delayed && isCryptoOrderflow,
               isArabic: locale === "ar",
@@ -1960,7 +1966,8 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           : inst.defId === "volume-bubbles"
             ? {
                 ...(baseExt ?? {}),
-                clusters: orderflowSnapshotRef.current?.bubbleClusters,
+                getClusters: () => orderflowSnapshotRef.current?.bubbleClusters,
+                intervalMs: orderflowIntervalMs,
                 streamVersion: orderflowSnapshotRef.current?.version ?? 0,
                 isCryptoRealFeed: !delayed && isCryptoOrderflow,
                 isArabic: locale === "ar",
@@ -2025,12 +2032,19 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         renderedIndMapRef.current.delete(inst.id);
       }
 
+      const zLevel =
+        inst.defId === "footprint"
+          ? 10
+          : inst.defId === "volume-bubbles"
+            ? 12
+            : undefined;
       const current = renderedIndMapRef.current.get(inst.id);
       if (current) {
         chart.overrideIndicator({
           id: current.kcId,
           name: reg.kcName,
           calcParams,
+          ...(zLevel !== undefined ? { zLevel } : {}),
           ...(extendData ? { extendData } : {}),
           ...(styles ? { styles } : {}),
         });
@@ -2041,6 +2055,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             name: reg.kcName,
             paneId: targetPaneId,
             calcParams,
+            ...(zLevel !== undefined ? { zLevel } : {}),
             ...(extendData ? { extendData } : {}),
             ...(styles ? { styles } : {}),
           },
@@ -2055,7 +2070,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
         }
       }
     }
-  }, [effectiveIndicators, indicatorDefs, volumeOverlay, chartReadyTick, delayed, isCryptoOrderflow, locale, theme]);
+  }, [effectiveIndicators, indicatorDefs, volumeOverlay, chartReadyTick, delayed, isCryptoOrderflow, locale, theme, interval]);
 
   // Auto main-pane Volume overlay when enabled without explicit VOL indicator
   React.useEffect(() => {

@@ -16,6 +16,9 @@ import type { SimpleBar } from "@/lib/ai/elliott-engine";
 import { useLocale } from "@/lib/locale";
 import { useIsMobileViewport, useIsMobileLandscape } from "@/lib/mobile-chart-ux";
 import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
+import { BAR_STATS_STRIP_HEIGHT, BAR_STATS_UNSUPPORTED_HEIGHT } from "@/components/chart/BarStatsStrip";
+import { isCryptoOrderflowSymbol } from "@/components/chart/chart-adapter-utils";
+import { useUIStore } from "@/lib/stores/ui-store";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav, CHART_TYPE_LABELS } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar, ScaleControlsStrip } from "@/components/chart/nav";
 import { ChartReplayBar } from "@/components/chart/ChartReplayBar";
@@ -201,6 +204,12 @@ export default function ChartPage() {
     profile,
   } = useChartStore();
   const { allTickers } = useBinanceTickers();
+  const barStatsVisible = useUIStore((s) => s.barStatsVisible);
+  const barStatsOffsetPx = barStatsVisible
+    ? isCryptoOrderflowSymbol(symbol)
+      ? BAR_STATS_STRIP_HEIGHT
+      : BAR_STATS_UNSUPPORTED_HEIGHT
+    : 0;
   const { locale, dir, tx } = useLocale();
   const { add } = useToast();
   const isMobileViewport = useIsMobileViewport();
@@ -1578,7 +1587,10 @@ export default function ChartPage() {
           </div>
           {drawingPropertiesModalOpen && <DrawingPropertiesModal />}
           {justTypeTf && (
-            <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent/40 glass-floating px-3 py-1.5 text-xs flex items-center gap-2">
+            <div
+              className="absolute left-1/2 -translate-x-1/2 z-30 rounded-lg border border-accent/40 glass-floating px-3 py-1.5 text-xs flex items-center gap-2"
+              style={{ bottom: 48 + barStatsOffsetPx }}
+            >
               <span className="text-muted">{tx("الإطار الزمني:", "Timeframe:")}</span>
               <span className="font-mono font-bold text-accent">{justTypeTf}</span>
               <span className="text-xs text-muted">{tx("Enter للتأكيد", "Enter to switch")}</span>
@@ -1621,7 +1633,11 @@ export default function ChartPage() {
             />
           )}
           {!zenMode && !(isMobileViewport && isMobileLandscape) && (
-            <div className="pointer-events-none absolute inset-0 z-20">
+            <div
+              data-testid="chart-floating-overlay"
+              className="pointer-events-none absolute inset-x-0 top-0 z-20"
+              style={{ bottom: barStatsOffsetPx }}
+            >
               <ChartNav floating onOpenGoToDate={() => setGoToDateOpen(true)} />
               <div className="pointer-events-auto absolute bottom-3 md:bottom-9 end-2 md:end-[76px]">
                 <ChartSettingsGear />

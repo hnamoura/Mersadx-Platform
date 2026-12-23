@@ -320,34 +320,34 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
 
   return (
     <div className="flex flex-col h-full text-xs">
-      <div className="flex items-center justify-between gap-1.5 px-3 py-2 border-b border-border/70 glass-surface shrink-0">
-        <div className="flex items-center gap-1.5 min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 py-2 border-b border-border/70 glass-surface shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
           <span
             className={`w-2 h-2 rounded-full shrink-0 ${
               status === "live" ? "bg-up animate-pulse" : status === "error" ? "bg-down" : "bg-amber-400"
             }`}
           />
-          <span className="font-semibold text-text truncate font-mono">{spotPair}</span>
-          <span className="text-muted text-[11px]">{status === "live" ? tx("مباشر", "Live") : tx("جاري الاتصال", "Connecting")}</span>
+          <span className="font-semibold text-text font-mono whitespace-nowrap shrink-0">{spotPair}</span>
+          <span className="text-muted text-[11px] whitespace-nowrap shrink-0">{status === "live" ? tx("مباشر", "Live") : tx("جاري الاتصال", "Connecting")}</span>
         </div>
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1 shrink-0 whitespace-nowrap">
           <button
             type="button"
             data-testid="dom-heatmap-toggle"
             aria-pressed={showHeatmap}
             onClick={handleToggleHeatmap}
-            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold transition-colors ${
+            className={`px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
               showHeatmap ? "glass-chip-active" : "glass-chip text-muted hover:text-text"
             }`}
           >
             {tx("خريطة العمق", "Heatmap")}
           </button>
           {compact && (
-            <div className="flex items-center rounded border border-border bg-surface p-0.5 gap-0.5">
+            <div className="flex items-center rounded border border-border bg-surface p-0.5 gap-0.5 shrink-0 whitespace-nowrap">
               <button
                 type="button"
                 onClick={() => setSubTab("book")}
-                className={`px-2 py-0.5 rounded text-xs ${
+                className={`px-2 py-0.5 rounded text-xs whitespace-nowrap ${
                   subTab === "book" ? "bg-accent text-white font-semibold" : "text-muted hover:text-text"
                 }`}
               >
@@ -356,7 +356,7 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
               <button
                 type="button"
                 onClick={() => setSubTab("tape")}
-                className={`px-2 py-0.5 rounded text-xs ${
+                className={`px-2 py-0.5 rounded text-xs whitespace-nowrap ${
                   subTab === "tape" ? "bg-accent text-white font-semibold" : "text-muted hover:text-text"
                 }`}
               >
@@ -439,7 +439,7 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                 ))}
               </div>
             </div>
-            <div className="grid grid-cols-3 text-muted text-xs pb-1 border-b border-border/50 font-sans">
+            <div className="grid grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_minmax(0,0.9fr)] gap-x-1 text-muted text-xs pb-1 border-b border-border/50 font-sans">
               <span>{tx("السعر", "Price")}</span>
               <span className="text-end">{tx("الكمية", "Size")}</span>
               <span className="text-end">{tx("التراكمي", "Total")}</span>
@@ -461,7 +461,7 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                     data-whale-wall={lvl.isWhaleWall ? "true" : undefined}
                     onClick={() => handleDomClickOrder("sell", lvl.price)}
                     title={tx(`أمر بيع معلق @ ${lvl.price}`, `Place Limit Sell @ ${lvl.price}`)}
-                    className={`w-full text-start relative grid grid-cols-3 items-center px-1 py-0.5 rounded overflow-hidden hover:bg-down/15 transition-colors cursor-pointer group tabular-nums ${
+                    className={`w-full text-start relative grid grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_minmax(0,0.9fr)] gap-x-1 items-center min-h-[22px] px-1 py-0.5 rounded overflow-hidden hover:bg-down/15 transition-colors cursor-pointer group tabular-nums ${
                       lvl.isWhaleWall ? "border-s-2 border-amber-400 bg-amber-500/12" : ""
                     }`}
                   >
@@ -469,16 +469,22 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                       className="absolute inset-y-0 end-0 bg-down/15 pointer-events-none"
                       style={{ width: `${wPct.toFixed(1)}%` }}
                     />
-                    <span className="relative text-down group-hover:underline inline-flex items-center gap-1">
-                      <span>{formatAIPrice(lvl.price, symbol)}</span>
+                    <span className="relative min-w-0 text-down group-hover:underline inline-flex items-center gap-1 whitespace-nowrap">
+                      <span className="whitespace-nowrap shrink-0">{formatAIPrice(lvl.price, symbol)}</span>
                       {lvl.isWhaleWall && (
-                        <span className="px-1 rounded bg-amber-500/25 text-amber-300 text-[9px] font-sans font-bold">
+                        <span
+                          className={`inline-flex items-center shrink-0 whitespace-nowrap leading-none text-[10px] px-1 py-0.5 rounded font-sans font-semibold tabular-nums border ${
+                            theme === "light"
+                              ? "bg-amber-500/18 text-amber-700 border-amber-500/40"
+                              : "bg-amber-500/22 text-amber-300 border-amber-400/35"
+                          }`}
+                        >
                           {tx("حوت", "W")} {formatCompactNotionalUsd(lvl.notionalUsd)}
                         </span>
                       )}
                     </span>
-                    <span className="relative text-end text-text">{lvl.qty.toFixed(lvl.qty >= 10 ? 2 : 4)}</span>
-                    <span className="relative text-end text-muted">{lvl.total.toFixed(lvl.total >= 10 ? 2 : 3)}</span>
+                    <span className="relative text-end text-text whitespace-nowrap">{lvl.qty.toFixed(lvl.qty >= 10 ? 2 : 4)}</span>
+                    <span className="relative text-end text-muted whitespace-nowrap">{lvl.total.toFixed(lvl.total >= 10 ? 2 : 3)}</span>
                   </button>
                 );
               })}
@@ -504,7 +510,7 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                     data-whale-wall={lvl.isWhaleWall ? "true" : undefined}
                     onClick={() => handleDomClickOrder("buy", lvl.price)}
                     title={tx(`أمر شراء معلق @ ${lvl.price}`, `Place Limit Buy @ ${lvl.price}`)}
-                    className={`w-full text-start relative grid grid-cols-3 items-center px-1 py-0.5 rounded overflow-hidden hover:bg-up/15 transition-colors cursor-pointer group tabular-nums ${
+                    className={`w-full text-start relative grid grid-cols-[minmax(0,1.6fr)_minmax(0,0.9fr)_minmax(0,0.9fr)] gap-x-1 items-center min-h-[22px] px-1 py-0.5 rounded overflow-hidden hover:bg-up/15 transition-colors cursor-pointer group tabular-nums ${
                       lvl.isWhaleWall ? "border-s-2 border-amber-400 bg-amber-500/12" : ""
                     }`}
                   >
@@ -512,16 +518,22 @@ export function OrderBookTape({ symbol, compact = false, maxLevels = 12 }: Order
                       className="absolute inset-y-0 end-0 bg-up/15 pointer-events-none"
                       style={{ width: `${wPct.toFixed(1)}%` }}
                     />
-                    <span className="relative text-up group-hover:underline inline-flex items-center gap-1">
-                      <span>{formatAIPrice(lvl.price, symbol)}</span>
+                    <span className="relative min-w-0 text-up group-hover:underline inline-flex items-center gap-1 whitespace-nowrap">
+                      <span className="whitespace-nowrap shrink-0">{formatAIPrice(lvl.price, symbol)}</span>
                       {lvl.isWhaleWall && (
-                        <span className="px-1 rounded bg-amber-500/25 text-amber-300 text-[9px] font-sans font-bold">
+                        <span
+                          className={`inline-flex items-center shrink-0 whitespace-nowrap leading-none text-[10px] px-1 py-0.5 rounded font-sans font-semibold tabular-nums border ${
+                            theme === "light"
+                              ? "bg-amber-500/18 text-amber-700 border-amber-500/40"
+                              : "bg-amber-500/22 text-amber-300 border-amber-400/35"
+                          }`}
+                        >
                           {tx("حوت", "W")} {formatCompactNotionalUsd(lvl.notionalUsd)}
                         </span>
                       )}
                     </span>
-                    <span className="relative text-end text-text">{lvl.qty.toFixed(lvl.qty >= 10 ? 2 : 4)}</span>
-                    <span className="relative text-end text-muted">{lvl.total.toFixed(lvl.total >= 10 ? 2 : 3)}</span>
+                    <span className="relative text-end text-text whitespace-nowrap">{lvl.qty.toFixed(lvl.qty >= 10 ? 2 : 4)}</span>
+                    <span className="relative text-end text-muted whitespace-nowrap">{lvl.total.toFixed(lvl.total >= 10 ? 2 : 3)}</span>
                   </button>
                 );
               })}

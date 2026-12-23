@@ -18,6 +18,7 @@ import {
   type TpoSessionRow,
 } from "@/lib/quant-indicators";
 import {
+  alignToBarTimestamp,
   computeBubbleRadius,
   shouldRenderFootprintText,
 } from "@/lib/orderflow-footprint";
@@ -3653,21 +3654,77 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     },
   });
 
+  type FootprintBarExtData = {
+    realBars?: ReadonlyMap<number, FootprintBar> | Record<string, FootprintBar>;
+    getRealBars?: () => ReadonlyMap<number, FootprintBar> | Record<string, FootprintBar> | undefined | null;
+    intervalMs?: number;
+    displayMode?: "bid_ask" | "delta" | "total";
+    isCryptoRealFeed?: boolean;
+    isArabic?: boolean;
+    theme?: "dark" | "light";
+    streamVersion?: number;
+  };
+
+  type BubbleExtData = {
+    clusters?: VolumeBubbleCluster[];
+    getClusters?: () => VolumeBubbleCluster[] | undefined | null;
+    intervalMs?: number;
+    isCryptoRealFeed?: boolean;
+    isArabic?: boolean;
+    theme?: "dark" | "light";
+    streamVersion?: number;
+  };
+
+  const resolveFootprintSource = (
+    ext?: FootprintBarExtData
+  ): ReadonlyMap<number, FootprintBar> | Record<string, FootprintBar> | undefined => {
+    const raw = ext?.getRealBars ? ext.getRealBars() : ext?.realBars;
+    return raw ?? undefined;
+  };
+
+  const getFootprintBarCount = (
+    src?: ReadonlyMap<number, FootprintBar> | Record<string, FootprintBar>
+  ): number => {
+    if (!src) return 0;
+    if (src instanceof Map) return src.size;
+    if (typeof (src as ReadonlyMap<number, FootprintBar>).size === "number") {
+      return (src as ReadonlyMap<number, FootprintBar>).size;
+    }
+    return Object.keys(src).length;
+  };
+
+  const lookupFootprintBar = (
+    src: ReadonlyMap<number, FootprintBar> | Record<string, FootprintBar> | undefined,
+    timestamp: number,
+    intervalMs?: number
+  ): FootprintBar | undefined => {
+    if (!src) return undefined;
+    const alignedTs =
+      intervalMs && Number.isFinite(intervalMs) && intervalMs > 0
+        ? alignToBarTimestamp(timestamp, intervalMs)
+        : timestamp;
+    if (typeof (src as ReadonlyMap<number, FootprintBar>).get === "function") {
+      const m = src as ReadonlyMap<number, FootprintBar>;
+      return m.get(timestamp) ?? (alignedTs !== timestamp ? m.get(alignedTs) : undefined);
+    }
+    const rec = src as Record<string, FootprintBar>;
+    return rec[String(timestamp)] ?? (alignedTs !== timestamp ? rec[String(alignedTs)] : undefined);
+  };
+
+  const resolveBubbleClusters = (ext?: BubbleExtData): VolumeBubbleCluster[] => {
+    const raw = ext?.getClusters ? ext.getClusters() : ext?.clusters;
+    return Array.isArray(raw) ? raw : [];
+  };
+
   kc.registerIndicator({
     name: "MX_FOOTPRINT",
     shortName: "FP",
     series: "price",
+    zLevel: 10,
     calcParams: [3, 3],
     figures: [],
     createTooltipDataSource: ({ indicator, crosshair }) => {
-      const ext = indicator.extendData as
-        | {
-            realBars?: ReadonlyMap<number, FootprintBar>;
-            isCryptoRealFeed?: boolean;
-            isArabic?: boolean;
-            streamVersion?: number;
-          }
-        | undefined;
+      const ext = indicator.extendData as FootprintBarExtData | undefined;
       const isAr = Boolean(ext?.isArabic);
       if (ext?.isCryptoRealFeed === false) {
         return {
@@ -3691,8 +3748,9 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ? crosshair.dataIndex
           : rows.length - 1;
       const r = rows[idx];
-      const bar = r?.ts !== undefined ? ext?.realBars?.get(r.ts) : undefined;
-      const liveCount = ext?.realBars?.size ?? 0;
+      const realBars = resolveFootprintSource(ext);
+      const bar = r?.ts !== undefined ? lookupFootprintBar(realBars, r.ts, ext?.intervalMs) : undefined;
+      const liveCount = getFootprintBarCount(realBars);
       const fmt = (v: number) =>
         Math.abs(v) >= 1_000_000
           ? `${(v / 1_000_000).toFixed(2)}M`
@@ -3743,18 +3801,13 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       };
     },
     calc: (dataList, indicator) => {
-      const ext = indicator.extendData as
-        | {
-            realBars?: ReadonlyMap<number, FootprintBar>;
-            isCryptoRealFeed?: boolean;
-          }
-        | undefined;
+      const ext = indicator.extendData as FootprintBarExtData | undefined;
       if (ext?.isCryptoRealFeed === false) {
         return dataList.map(() => ({}));
       }
-      const realBars = ext?.realBars;
+      const realBars = resolveFootprintSource(ext);
       return dataList.map((d) => {
-        const fp = realBars?.get(d.timestamp);
+        const fp = lookupFootprintBar(realBars, d.timestamp, ext?.intervalMs);
         if (!fp || !fp.isRealTickData) return { ts: d.timestamp };
         return {
           ts: d.timestamp,
@@ -3765,15 +3818,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
       });
     },
     draw: ({ ctx, chart, indicator, xAxis, yAxis, bounding }) => {
-      const ext = indicator.extendData as
-        | {
-            realBars?: ReadonlyMap<number, FootprintBar>;
-            displayMode?: "bid_ask" | "delta" | "total";
-            isCryptoRealFeed?: boolean;
-            isArabic?: boolean;
-            theme?: "dark" | "light";
-          }
-        | undefined;
+      const ext = indicator.extendData as FootprintBarExtData | undefined;
       const isAr = Boolean(ext?.isArabic);
       const isLight = ext?.theme === "light";
 
@@ -3797,17 +3842,17 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         ctx.textBaseline = "middle";
         ctx.fillText(badgeText, px + pw / 2, py + ph / 2);
         ctx.restore();
-        return false;
+        return true;
       }
 
-      const realBars = ext?.realBars;
-      if (!realBars || realBars.size === 0) return false;
+      const realBars = resolveFootprintSource(ext);
+      if (getFootprintBarCount(realBars) === 0) return true;
 
       const range = chart.getVisibleRange();
       const dataList = chart.getDataList();
-      const from = Math.max(0, range.from);
-      const to = Math.min(dataList.length - 1, range.to);
-      if (to < from) return false;
+      const from = Math.max(0, Math.floor(range.from));
+      const to = Math.min(dataList.length - 1, Math.ceil(range.to));
+      if (to < from) return true;
 
       const barStepPx =
         to > from
@@ -3821,38 +3866,65 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         if (abs >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
         if (abs >= 1_000) return `${(v / 1_000).toFixed(1)}k`;
         if (abs >= 10) return v.toFixed(0);
-        return v.toFixed(1);
+        if (abs >= 1) return v.toFixed(1);
+        return v.toFixed(2);
       };
 
       ctx.save();
       for (let i = from; i <= to; i++) {
         const bar = dataList[i];
         if (!bar) continue;
-        const fp = realBars.get(bar.timestamp);
+        const fp = lookupFootprintBar(realBars, bar.timestamp, ext?.intervalMs);
         if (!fp || !fp.isRealTickData || fp.buckets.length === 0) continue;
 
         const x = xAxis.convertToPixel(i);
         const maxBucketVol = fp.buckets.reduce((m, b) => Math.max(m, b.totalVol), 1e-9);
         const cellW = showFullText
-          ? Math.max(34, Math.min(82, barStepPx - 4))
-          : Math.max(4, Math.min(18, barStepPx * 0.72));
+          ? Math.max(36, Math.min(86, barStepPx - 4))
+          : Math.max(6, Math.min(20, barStepPx * 0.78));
 
-        // Draw stacked imbalance highlight bands behind cells
+        // High-contrast backing behind full footprint matrix so opaque candle bodies
+        // never obscure Bid × Ask text, POC outlines, or stacked imbalance markers.
+        if (showFullText) {
+          const minPrice = fp.buckets[0].priceLevel;
+          const maxPrice = fp.buckets[fp.buckets.length - 1].priceLevel + fp.tickStep;
+          const yLow = yAxis.convertToPixel(minPrice);
+          const yHigh = yAxis.convertToPixel(maxPrice);
+          const backTop = Math.min(yLow, yHigh);
+          const backH = Math.max(4, Math.abs(yLow - yHigh));
+          ctx.fillStyle = isLight ? "rgba(248, 250, 252, 0.90)" : "rgba(11, 14, 24, 0.84)";
+          ctx.fillRect(x - cellW / 2, backTop, cellW, backH);
+          ctx.strokeStyle = isLight ? "rgba(15, 23, 42, 0.16)" : "rgba(148, 163, 184, 0.24)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(x - cellW / 2, backTop, cellW, backH);
+          if (displayMode === "bid_ask") {
+            ctx.beginPath();
+            ctx.moveTo(x, backTop);
+            ctx.lineTo(x, backTop + backH);
+            ctx.stroke();
+          }
+        }
+
+        // Draw stacked imbalance highlight bands
         for (const run of fp.stackedBuyRuns) {
           const yBot = yAxis.convertToPixel(run.startPrice);
           const yTop = yAxis.convertToPixel(run.endPrice + fp.tickStep);
           const ry = Math.min(yTop, yBot);
           const rh = Math.max(2, Math.abs(yBot - yTop));
-          ctx.fillStyle = "rgba(16, 185, 129, 0.22)";
+          ctx.fillStyle = isLight ? "rgba(16, 185, 129, 0.28)" : "rgba(16, 185, 129, 0.30)";
           ctx.fillRect(x - cellW / 2 - 2, ry, cellW + 4, rh);
+          ctx.fillStyle = "#10b981";
+          ctx.fillRect(x + cellW / 2 + 1, ry, 2, rh);
         }
         for (const run of fp.stackedSellRuns) {
           const yBot = yAxis.convertToPixel(run.startPrice);
           const yTop = yAxis.convertToPixel(run.endPrice + fp.tickStep);
           const ry = Math.min(yTop, yBot);
           const rh = Math.max(2, Math.abs(yBot - yTop));
-          ctx.fillStyle = "rgba(244, 63, 94, 0.22)";
+          ctx.fillStyle = isLight ? "rgba(244, 63, 94, 0.28)" : "rgba(244, 63, 94, 0.30)";
           ctx.fillRect(x - cellW / 2 - 2, ry, cellW + 4, rh);
+          ctx.fillStyle = "#f43f5e";
+          ctx.fillRect(x - cellW / 2 - 3, ry, 2, rh);
         }
 
         for (let lv = 0; lv < fp.buckets.length; lv++) {
@@ -3860,25 +3932,27 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           const yBot = yAxis.convertToPixel(b.priceLevel);
           const yTop = yAxis.convertToPixel(b.priceLevel + fp.tickStep);
           const py = Math.min(yTop, yBot);
-          const cellH = Math.max(2, Math.abs(yBot - yTop) - 0.5);
-          const intensity = Math.max(0.14, Math.min(0.82, b.totalVol / maxBucketVol));
+          const cellH = Math.max(3, Math.abs(yBot - yTop) - 0.5);
+          const intensity = Math.max(0.22, Math.min(0.88, b.totalVol / maxBucketVol));
 
           if (!showFullText) {
-            // Compact LOD (< 36px): crisp heat bars + POC + stacked imbalance ticks, zero text
+            // Compact LOD (< 36px): high-contrast heat bars + POC + stacked imbalance ticks
+            ctx.fillStyle = isLight ? "rgba(248, 250, 252, 0.72)" : "rgba(11, 14, 24, 0.70)";
+            ctx.fillRect(x - cellW / 2, py, cellW, cellH);
             if (b.isStackedImbalance) {
-              ctx.fillStyle = b.imbalance === "buy" ? "rgba(16, 185, 129, 0.92)" : "rgba(244, 63, 94, 0.92)";
+              ctx.fillStyle = b.imbalance === "buy" ? "rgba(16, 185, 129, 0.96)" : "rgba(244, 63, 94, 0.96)";
             } else if (b.delta >= 0) {
-              ctx.fillStyle = `rgba(16, 185, 129, ${(intensity * 0.65).toFixed(2)})`;
+              ctx.fillStyle = `rgba(16, 185, 129, ${(0.25 + intensity * 0.65).toFixed(2)})`;
             } else {
-              ctx.fillStyle = `rgba(244, 63, 94, ${(intensity * 0.65).toFixed(2)})`;
+              ctx.fillStyle = `rgba(244, 63, 94, ${(0.25 + intensity * 0.65).toFixed(2)})`;
             }
             ctx.fillRect(x - cellW / 2, py, cellW, cellH);
             if (b.isPoc) {
               ctx.strokeStyle = "#f59e0b";
-              ctx.lineWidth = 1.4;
+              ctx.lineWidth = 2;
               ctx.beginPath();
-              ctx.moveTo(x - cellW / 2 - 1, py + cellH / 2);
-              ctx.lineTo(x + cellW / 2 + 1, py + cellH / 2);
+              ctx.moveTo(x - cellW / 2 - 3, py + cellH / 2);
+              ctx.lineTo(x + cellW / 2 + 3, py + cellH / 2);
               ctx.stroke();
             }
             continue;
@@ -3887,28 +3961,28 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           // Full LOD (>= 36px)
           if (displayMode === "total") {
             ctx.fillStyle = isLight
-              ? `rgba(14, 165, 233, ${(intensity * 0.45).toFixed(2)})`
-              : `rgba(56, 189, 248, ${(intensity * 0.36).toFixed(2)})`;
+              ? `rgba(14, 165, 233, ${(0.18 + intensity * 0.42).toFixed(2)})`
+              : `rgba(56, 189, 248, ${(0.16 + intensity * 0.42).toFixed(2)})`;
           } else if (b.isStackedImbalance && b.imbalance === "buy") {
-            ctx.fillStyle = "rgba(16, 185, 129, 0.30)";
+            ctx.fillStyle = "rgba(16, 185, 129, 0.42)";
           } else if (b.isStackedImbalance && b.imbalance === "sell") {
-            ctx.fillStyle = "rgba(244, 63, 94, 0.30)";
+            ctx.fillStyle = "rgba(244, 63, 94, 0.42)";
           } else if (b.delta >= 0) {
-            ctx.fillStyle = `rgba(16, 185, 129, ${(intensity * 0.28).toFixed(2)})`;
+            ctx.fillStyle = `rgba(16, 185, 129, ${(0.14 + intensity * 0.34).toFixed(2)})`;
           } else {
-            ctx.fillStyle = `rgba(244, 63, 94, ${(intensity * 0.28).toFixed(2)})`;
+            ctx.fillStyle = `rgba(244, 63, 94, ${(0.14 + intensity * 0.34).toFixed(2)})`;
           }
           ctx.fillRect(x - cellW / 2, py, cellW, cellH);
 
           // POC gold outline
           if (b.isPoc) {
             ctx.strokeStyle = "#f59e0b";
-            ctx.lineWidth = 1.5;
-            ctx.strokeRect(x - cellW / 2, py, cellW, cellH);
+            ctx.lineWidth = 1.6;
+            ctx.strokeRect(x - cellW / 2 + 0.5, py + 0.5, Math.max(1, cellW - 1), Math.max(1, cellH - 1));
           }
 
           if (cellH >= 10) {
-            ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
+            ctx.font = '600 9.5px "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
             ctx.textBaseline = "middle";
             const cy = py + cellH / 2;
 
@@ -3916,26 +3990,26 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
               ctx.textAlign = "right";
               ctx.fillStyle =
                 b.imbalance === "sell"
-                  ? isLight ? "#be123c" : "#fda4af"
-                  : isLight ? "#e11d48" : "#fb7185";
+                  ? isLight ? "#9f1239" : "#fecdd3"
+                  : isLight ? "#be123c" : "#fda4af";
               ctx.fillText(compactVol(b.bidVol), x - 3, cy);
 
               ctx.textAlign = "left";
               ctx.fillStyle =
                 b.imbalance === "buy"
-                  ? isLight ? "#047857" : "#6ee7b7"
-                  : isLight ? "#059669" : "#34d399";
+                  ? isLight ? "#065f46" : "#a7f3d0"
+                  : isLight ? "#047857" : "#6ee7b7";
               ctx.fillText(compactVol(b.askVol), x + 3, cy);
             } else if (displayMode === "delta") {
               ctx.textAlign = "center";
               ctx.fillStyle =
                 b.delta >= 0
-                  ? isLight ? "#047857" : "#6ee7b7"
-                  : isLight ? "#be123c" : "#fda4af";
+                  ? isLight ? "#065f46" : "#a7f3d0"
+                  : isLight ? "#9f1239" : "#fecdd3";
               ctx.fillText(`${b.delta >= 0 ? "+" : ""}${compactVol(b.delta)}`, x, cy);
             } else {
               ctx.textAlign = "center";
-              ctx.fillStyle = isLight ? "#0f172a" : "#e2e8f0";
+              ctx.fillStyle = isLight ? "#0f172a" : "#f8fafc";
               ctx.fillText(compactVol(b.totalVol), x, cy);
             }
           }
@@ -3962,7 +4036,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         }
       }
       ctx.restore();
-      return false;
+      return true;
     },
   });
 
@@ -3970,16 +4044,11 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     name: "MX_VOL_BUBBLES",
     shortName: "BUB",
     series: "price",
-    calcParams: [25000, 22, 0.45],
+    zLevel: 12,
+    calcParams: [5000, 22, 0.5],
     figures: [],
     createTooltipDataSource: ({ indicator }) => {
-      const ext = indicator.extendData as
-        | {
-            clusters?: VolumeBubbleCluster[];
-            isCryptoRealFeed?: boolean;
-            isArabic?: boolean;
-          }
-        | undefined;
+      const ext = indicator.extendData as BubbleExtData | undefined;
       const isAr = Boolean(ext?.isArabic);
       if (ext?.isCryptoRealFeed === false) {
         return {
@@ -3997,8 +4066,8 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
           ],
         };
       }
-      const minUsd = Number(indicator.calcParams[0] ?? 25000);
-      const count = (ext?.clusters ?? []).filter((c) => c.notionalUsd >= minUsd).length;
+      const minUsd = Number(indicator.calcParams[0] ?? 5000);
+      const count = resolveBubbleClusters(ext).filter((c) => c.notionalUsd >= minUsd).length;
       return {
         name: "BUB",
         calcParamsText: "",
@@ -4017,14 +4086,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
     },
     calc: (dataList) => dataList.map(() => ({})),
     draw: ({ ctx, chart, indicator, xAxis, yAxis, bounding }) => {
-      const ext = indicator.extendData as
-        | {
-            clusters?: VolumeBubbleCluster[];
-            isCryptoRealFeed?: boolean;
-            isArabic?: boolean;
-            theme?: "dark" | "light";
-          }
-        | undefined;
+      const ext = indicator.extendData as BubbleExtData | undefined;
       const isAr = Boolean(ext?.isArabic);
       const isLight = ext?.theme === "light";
 
@@ -4047,42 +4109,55 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         ctx.textBaseline = "middle";
         ctx.fillText(badgeText, px + pw / 2, py + ph / 2);
         ctx.restore();
-        return false;
+        return true;
       }
 
-      const rawClusters = ext?.clusters;
-      if (!rawClusters || rawClusters.length === 0) return false;
+      const rawClusters = resolveBubbleClusters(ext);
+      if (rawClusters.length === 0) return true;
 
-      const minSizeUsd = Math.max(0, Number(indicator.calcParams[0] ?? 25000));
+      const minSizeUsd = Math.max(0, Number(indicator.calcParams[0] ?? 5000));
       const maxRadius = Math.max(8, Math.min(40, Number(indicator.calcParams[1] ?? 22)));
-      const opacity = Math.max(0.15, Math.min(0.85, Number(indicator.calcParams[2] ?? 0.45)));
+      const opacity = Math.max(0.15, Math.min(0.85, Number(indicator.calcParams[2] ?? 0.5)));
+      const intervalMs = ext?.intervalMs;
 
       const range = chart.getVisibleRange();
       const dataList = chart.getDataList();
-      const from = Math.max(0, range.from);
-      const to = Math.min(dataList.length - 1, range.to);
-      if (to < from) return false;
+      const from = Math.max(0, Math.floor(range.from));
+      const to = Math.min(dataList.length - 1, Math.ceil(range.to));
+      if (to < from) return true;
 
       const tsToIndex = new Map<number, number>();
       for (let i = from; i <= to; i++) {
         const b = dataList[i];
-        if (b) tsToIndex.set(b.timestamp, i);
+        if (!b) continue;
+        tsToIndex.set(b.timestamp, i);
+        if (intervalMs && Number.isFinite(intervalMs) && intervalMs > 0) {
+          tsToIndex.set(alignToBarTimestamp(b.timestamp, intervalMs), i);
+        }
       }
 
-      const visible = rawClusters.filter(
-        (c) => c.notionalUsd >= minSizeUsd && tsToIndex.has(c.barTimestamp)
-      );
-      if (visible.length === 0) return false;
+      const visible: Array<{ cluster: VolumeBubbleCluster; idx: number }> = [];
+      for (let i = 0; i < rawClusters.length; i++) {
+        const c = rawClusters[i];
+        if (c.notionalUsd < minSizeUsd) continue;
+        const aligned =
+          intervalMs && Number.isFinite(intervalMs) && intervalMs > 0
+            ? alignToBarTimestamp(c.barTimestamp, intervalMs)
+            : c.barTimestamp;
+        const idx = tsToIndex.get(c.barTimestamp) ?? tsToIndex.get(aligned);
+        if (idx !== undefined) {
+          visible.push({ cluster: c, idx });
+        }
+      }
+      if (visible.length === 0) return true;
 
-      const maxNotional = visible.reduce((m, c) => Math.max(m, c.notionalUsd), 1e-9);
+      const maxNotional = visible.reduce((m, v) => Math.max(m, v.cluster.notionalUsd), 1e-9);
       const fmtUsd = (n: number) =>
         n >= 1_000_000 ? `$${(n / 1_000_000).toFixed(1)}M` : `$${(n / 1_000).toFixed(0)}k`;
 
       ctx.save();
       for (let i = 0; i < visible.length; i++) {
-        const c = visible[i];
-        const idx = tsToIndex.get(c.barTimestamp);
-        if (idx === undefined) continue;
+        const { cluster: c, idx } = visible[i];
         const x = xAxis.convertToPixel(idx);
         const y = yAxis.convertToPixel(c.priceLevel);
         const normIntensity = Math.max(0, Math.min(1, c.notionalUsd / maxNotional));
@@ -4092,15 +4167,17 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         ctx.fillStyle = isBuy
           ? `rgba(16, 185, 129, ${opacity.toFixed(2)})`
           : `rgba(244, 63, 94, ${opacity.toFixed(2)})`;
-        ctx.strokeStyle = isBuy ? "#34d399" : "#fb7185";
-        ctx.lineWidth = 1;
+        ctx.strokeStyle = isBuy
+          ? isLight ? "#059669" : "#34d399"
+          : isLight ? "#e11d48" : "#fb7185";
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.arc(x, y, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
         if (r >= 13) {
-          ctx.font = "600 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.font = '600 9px "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillStyle = isLight ? "#0f172a" : "#f8fafc";
@@ -4108,7 +4185,7 @@ export async function ensureCustomChartRegistrations(): Promise<void> {
         }
       }
       ctx.restore();
-      return false;
+      return true;
     },
   });
 
@@ -4257,9 +4334,9 @@ export function resolveCalcParams(
     return [ratio, stackCount];
   }
   if (defId === "volume-bubbles") {
-    const minSizeUsd = Math.max(1000, Number(paramsMap?.minSizeUsd ?? rawNumericParams[0] ?? 25000));
+    const minSizeUsd = Math.max(1000, Number(paramsMap?.minSizeUsd ?? rawNumericParams[0] ?? 5000));
     const maxRadius = Math.max(8, Math.min(40, Number(paramsMap?.maxRadius ?? rawNumericParams[1] ?? 22)));
-    const opacity = Math.max(0.15, Math.min(0.85, Number(paramsMap?.opacity ?? rawNumericParams[2] ?? 0.45)));
+    const opacity = Math.max(0.15, Math.min(0.85, Number(paramsMap?.opacity ?? rawNumericParams[2] ?? 0.5)));
     return [minSizeUsd, maxRadius, opacity];
   }
   if (defId === "tpo-profile") {

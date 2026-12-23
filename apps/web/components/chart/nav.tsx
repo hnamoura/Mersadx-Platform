@@ -99,6 +99,30 @@ export const ChartNav: React.FC<{ onOpenGoToDate?: () => void; floating?: boolea
     }
   }, [floating]);
 
+  // Keep a saved floating position clamped inside the overlay wrapper when BarStatsStrip toggles
+  React.useEffect(() => {
+    if (!floating || !pos) return;
+    const el = pillRef.current;
+    const parent = el?.parentElement;
+    if (!el || !parent) return;
+    const clampToParent = () => {
+      const pW = parent.clientWidth;
+      const pH = parent.clientHeight;
+      const elW = el.offsetWidth;
+      const elH = el.offsetHeight;
+      if (pW <= 0 || pH <= 0 || elW <= 0 || elH <= 0) return;
+      const clamped = clampFloatingPosition(pos.x, pos.y, elW, elH, pW, pH, 8);
+      if (clamped.x !== pos.x || clamped.y !== pos.y) {
+        setPos(clamped);
+      }
+    };
+    clampToParent();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(clampToParent);
+    ro.observe(parent);
+    return () => ro.disconnect();
+  }, [floating, pos]);
+
   const startDrag = (e: React.MouseEvent) => {
     if (!floating) return;
     e.preventDefault();

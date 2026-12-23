@@ -25,9 +25,13 @@ interface BarStatsStripProps {
   barsTick?: number;
 }
 
-const ROW_HEIGHT = 24;
-const ROW_COUNT = 5;
-const STRIP_HEIGHT = ROW_HEIGHT * ROW_COUNT;
+export const BAR_STATS_ROW_HEIGHT = 24;
+export const BAR_STATS_ROW_COUNT = 5;
+export const BAR_STATS_STRIP_HEIGHT = BAR_STATS_ROW_HEIGHT * BAR_STATS_ROW_COUNT;
+export const BAR_STATS_UNSUPPORTED_HEIGHT = 36;
+const ROW_HEIGHT = BAR_STATS_ROW_HEIGHT;
+const ROW_COUNT = BAR_STATS_ROW_COUNT;
+const STRIP_HEIGHT = BAR_STATS_STRIP_HEIGHT;
 const LABEL_COL_WIDTH = 92;
 
 function formatCompactStat(val: number | undefined, signed = false): string {
@@ -80,7 +84,7 @@ export function BarStatsStrip({
   visible = true,
   barsTick = 0,
 }: BarStatsStripProps) {
-  const { tx } = useLocale();
+  const { dir, tx } = useLocale();
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const hostRef = React.useRef<HTMLDivElement | null>(null);
   const rafRef = React.useRef<number | null>(null);
@@ -155,6 +159,15 @@ export function BarStatsStrip({
     const textMuted = isLight ? "#475569" : "#94a3b8";
     const textUp = isLight ? "#059669" : "#34d399";
     const textDown = isLight ? "#e11d48" : "#fb7185";
+    const isRtl = dir === "rtl";
+    const clipX = isRtl ? 0 : LABEL_COL_WIDTH;
+    const clipW = Math.max(0, width - LABEL_COL_WIDTH);
+
+    // Clip canvas data region strictly outside the sticky label column (LTR & RTL parity)
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(clipX, 0, clipW, height);
+    ctx.clip();
 
     // Horizontal row dividers (no shadowBlur)
     ctx.strokeStyle = gridColor;
@@ -162,8 +175,8 @@ export function BarStatsStrip({
     for (let r = 1; r < ROW_COUNT; r++) {
       const y = r * ROW_HEIGHT + 0.5;
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
+      ctx.moveTo(clipX, y);
+      ctx.lineTo(clipX + clipW, y);
       ctx.stroke();
     }
 
@@ -176,7 +189,7 @@ export function BarStatsStrip({
     const drawFullHeat = barWidth >= 14;
 
     for (const { x, row } of coords) {
-      if (x + barWidth < 0 || x - barWidth > width) continue;
+      if (x + barWidth < clipX || x - barWidth > clipX + clipW) continue;
       const left = x - cellW / 2;
 
       const deltaAlpha =
@@ -258,7 +271,8 @@ export function BarStatsStrip({
         }
       }
     }
-  }, [chart, isCryptoReal, isLight, visible]);
+    ctx.restore();
+  }, [chart, dir, isCryptoReal, isLight, visible]);
 
   const scheduleDraw = React.useCallback(() => {
     if (rafRef.current !== null) return;
@@ -413,7 +427,7 @@ export function BarStatsStrip({
   return (
     <div
       data-testid="bar-stats-strip"
-      className="glass-panel border-t border-border/70 relative flex shrink-0 select-none overflow-hidden"
+      className="bg-surface border-t border-border/80 relative flex shrink-0 select-none overflow-hidden"
       style={{ height: STRIP_HEIGHT }}
     >
       {/* Aligned Canvas 2D cells container (matches KLineCharts LTR x-axis coordinates) */}
@@ -427,9 +441,10 @@ export function BarStatsStrip({
         <canvas ref={canvasRef} className="block w-full h-full pointer-events-none" />
       </div>
 
-      {/* Sticky inline-start label column overlaying cleanly outside live KLineChart canvas */}
+      {/* Sticky inline-start label column with opaque solid surface (zero backdrop-filter) */}
       <div
-        className="absolute inset-y-0 start-0 z-10 flex flex-col glass-surface border-e border-border/70 text-[10px] font-medium"
+        data-testid="bar-stats-label-col"
+        className="absolute inset-y-0 start-0 z-10 flex flex-col bg-surface border-e border-border text-[10px] font-medium"
         style={{ width: LABEL_COL_WIDTH }}
       >
         {rows.map((r, idx) => (

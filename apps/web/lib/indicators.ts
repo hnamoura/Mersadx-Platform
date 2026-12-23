@@ -988,9 +988,9 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     overlay: true,
     isNew: true,
     params: [
-      { key: "minSizeUsd", label: "الحد الأدنى بالدولار", labelEn: "Min Size ($)", type: "number", default: 25000, min: 1000, max: 5000000, step: 5000 },
+      { key: "minSizeUsd", label: "الحد الأدنى بالدولار", labelEn: "Min Size ($)", type: "number", default: 5000, min: 1000, max: 5000000, step: 1000 },
       { key: "maxRadius", label: "أقصى نصف قطر", labelEn: "Max Radius (px)", type: "number", default: 22, min: 8, max: 40, step: 2 },
-      { key: "opacity", label: "الشفافية", labelEn: "Opacity", type: "number", default: 0.45, min: 0.15, max: 0.85, step: 0.05 },
+      { key: "opacity", label: "الشفافية", labelEn: "Opacity", type: "number", default: 0.5, min: 0.15, max: 0.85, step: 0.05 },
     ],
   },
   {
