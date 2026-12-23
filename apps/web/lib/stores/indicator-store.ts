@@ -10,6 +10,17 @@ export type IndicatorCategory =
   | "profile"
   | "patterns";
 
+export type IndicatorSubFamily =
+  | "all"
+  | "trend"
+  | "momentum"
+  | "volatility"
+  | "orderflow"
+  | "smart-money"
+  | "quant-ai"
+  | "favorites"
+  | "new";
+
 export type IndicatorSource = "built-in" | "my-scripts" | "store";
 
 export type IndicatorView = "all" | "on-chart" | "favorites";
@@ -38,6 +49,8 @@ export interface IndicatorDef {
   native?: boolean;
   overlay?: boolean;
   isNew?: boolean;
+  aliases?: string[];
+  subFamilies?: IndicatorSubFamily[];
   params: IndicatorParam[];
 }
 

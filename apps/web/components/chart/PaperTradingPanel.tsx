@@ -29,6 +29,12 @@ import {
 } from "@/lib/trade-journal";
 import { useJournalStore } from "@/lib/stores/journal-store";
 import {
+  BOTTOM_DOCK_DEFAULT_HEIGHT,
+  BOTTOM_DOCK_MAX_HEIGHT,
+  BOTTOM_DOCK_MIN_HEIGHT,
+  useUIStore,
+} from "@/lib/stores/ui-store";
+import {
   ChevronUp,
   ChevronDown,
   Settings,
@@ -93,9 +99,22 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     if (!journalHydrated) hydrateJournal();
   }, [journalHydrated, hydrateJournal]);
 
-  const [height, setHeight] = React.useState(258);
+  const height = useUIStore((s) => s.bottomDockHeight);
+  const dockLayoutHydrated = useUIStore((s) => s.dockLayoutHydrated);
+  const setBottomDockHeight = useUIStore((s) => s.setBottomDockHeight);
+  const hydrateDockLayout = useUIStore((s) => s.hydrateDockLayout);
+  const persistDockLayout = useUIStore((s) => s.persistDockLayout);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const settingsRef = React.useRef<HTMLDivElement>(null);
+  const dragStateRef = React.useRef<{
+    pointerId: number;
+    startY: number;
+    startH: number;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!dockLayoutHydrated) hydrateDockLayout();
+  }, [dockLayoutHydrated, hydrateDockLayout]);
 
   React.useEffect(() => {
     if (!settingsOpen) return;
@@ -409,21 +428,54 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     URL.revokeObjectURL(url);
   };
 
-  const startDragResize = (e: React.MouseEvent) => {
+  const startDragResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
     e.preventDefault();
-    const startY = e.clientY;
-    const startH = height;
-    const onMove = (ev: MouseEvent) => {
-      const next = Math.min(440, Math.max(190, startH + (startY - ev.clientY)));
-      setHeight(next);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      startH: useUIStore.getState().bottomDockHeight,
     };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
   };
+
+  const onDragResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    setBottomDockHeight(st.startH + (st.startY - e.clientY));
+  };
+
+  const endDragResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // ignore if already released
+    }
+    dragStateRef.current = null;
+    persistDockLayout();
+  };
+
+  const resetBottomDockHeight = () => {
+    setBottomDockHeight(BOTTOM_DOCK_DEFAULT_HEIGHT);
+    persistDockLayout();
+  };
+
+  React.useEffect(() => {
+    const cleanup = () => {
+      if (dragStateRef.current) {
+        dragStateRef.current = null;
+        persistDockLayout();
+      }
+    };
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+    return () => {
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+    };
+  }, [persistDockLayout]);
 
   const TABS: Array<{ id: PaperTerminalTab; ar: string; en: string; count?: number }> = [
     { id: "order", ar: "صفقة جديدة", en: "New Order" },
@@ -446,9 +498,20 @@ export const PaperTradingPanel: React.FC<{ livePriceHint?: number }> = ({ livePr
     >
       {paperTerminalOpen && (
         <div
-          onMouseDown={startDragResize}
-          className="h-1 w-full cursor-row-resize hover:bg-accent/50 transition-colors"
-          title={tx("اسحب لتغيير الارتفاع", "Drag to resize")}
+          data-testid="bottom-dock-resizer"
+          role="separator"
+          aria-orientation="horizontal"
+          aria-valuemin={BOTTOM_DOCK_MIN_HEIGHT}
+          aria-valuemax={BOTTOM_DOCK_MAX_HEIGHT}
+          aria-valuenow={height}
+          aria-label={tx("تغيير ارتفاع اللوحة السفلية", "Resize bottom panel")}
+          onPointerDown={startDragResize}
+          onPointerMove={onDragResizeMove}
+          onPointerUp={endDragResize}
+          onPointerCancel={endDragResize}
+          onDoubleClick={resetBottomDockHeight}
+          className="h-1.5 w-full cursor-row-resize glass-resizer touch-none hover:bg-accent/50 transition-colors"
+          title={tx("اسحب لتغيير الارتفاع · نقر مزدوج لإعادة الضبط", "Drag to resize · Double-click to reset")}
         />
       )}
 

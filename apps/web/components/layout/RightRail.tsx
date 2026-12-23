@@ -4,7 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import {
   Activity, Bell, Briefcase, Calendar, Filter, HelpCircle, Layers, List,
-  Newspaper, PencilRuler, Pin, Plus, Radar, Sparkles, Table2, X,
+  Newspaper, PanelLeft, PanelRight, PencilRuler, Pin, Plus, Radar, Sparkles, Table2, X,
 } from "lucide-react";
 import {
   detectAssetClass,
@@ -37,6 +37,12 @@ import {
 import { useIsMobileViewport } from "@/lib/mobile-chart-ux";
 import { resolvePortfolioQuote } from "@/lib/portfolio-utils";
 import { useChartStore, type RightRailTabId } from "@/lib/store";
+import {
+  RIGHT_RAIL_DEFAULT_WIDTH,
+  RIGHT_RAIL_MAX_WIDTH,
+  RIGHT_RAIL_MIN_WIDTH,
+  useUIStore,
+} from "@/lib/stores/ui-store";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 
 interface WatchlistProps {
@@ -81,14 +87,133 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     portfolioEntries: portfolio,
     pinnedRightRailTabs,
     togglePinnedRightRailTab,
+    lockTerminalRails,
   } = useChartStore();
+  const rightRailWidth = useUIStore((s) => s.rightRailWidth);
+  const rightRailCollapsed = useUIStore((s) => s.rightRailCollapsed);
+  const rightRailSide = useUIStore((s) => s.rightRailSide);
+  const dockLayoutHydrated = useUIStore((s) => s.dockLayoutHydrated);
+  const setRightRailWidth = useUIStore((s) => s.setRightRailWidth);
+  const setRightRailCollapsed = useUIStore((s) => s.setRightRailCollapsed);
+  const toggleRightRailSide = useUIStore((s) => s.toggleRightRailSide);
+  const hydrateDockLayout = useUIStore((s) => s.hydrateDockLayout);
+  const persistDockLayout = useUIStore((s) => s.persistDockLayout);
+
   const { dir, tx } = useLocale();
   const isMobileViewport = useIsMobileViewport();
   const { allTickers } = useBinanceTickers();
   const [tab, setTab] = React.useState<RightRailTabId>("watchlist");
   const [railMoreOpen, setRailMoreOpen] = React.useState(false);
   const railMoreRef = React.useRef<HTMLDivElement>(null);
-  const [drawerOpen, setDrawerOpen] = React.useState(true);
+  const dragStateRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startWidth: number;
+    isVisuallyRight: boolean;
+  } | null>(null);
+
+  React.useEffect(() => {
+    if (!dockLayoutHydrated) hydrateDockLayout();
+  }, [dockLayoutHydrated, hydrateDockLayout]);
+
+  const drawerOpen = !rightRailCollapsed;
+  const setDrawerOpen = React.useCallback(
+    (next: boolean | ((prev: boolean) => boolean)) => {
+      const currentOpen = !useUIStore.getState().rightRailCollapsed;
+      const resolved = typeof next === "function" ? next(currentOpen) : next;
+      setRightRailCollapsed(!resolved);
+      persistDockLayout();
+    },
+    [setRightRailCollapsed, persistDockLayout]
+  );
+
+  const effectiveRtl = lockTerminalRails ? false : dir === "rtl";
+  const isVisuallyRight =
+    (rightRailSide === "end" && !effectiveRtl) ||
+    (rightRailSide === "start" && effectiveRtl);
+
+  const handleResizePointerDown = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      e.preventDefault();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      dragStateRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startWidth: useUIStore.getState().rightRailWidth,
+        isVisuallyRight,
+      };
+    },
+    [isVisuallyRight]
+  );
+
+  const handleResizePointerMove = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const st = dragStateRef.current;
+      if (!st || st.pointerId !== e.pointerId) return;
+      const delta = st.isVisuallyRight ? st.startX - e.clientX : e.clientX - st.startX;
+      setRightRailWidth(st.startWidth + delta);
+    },
+    [setRightRailWidth]
+  );
+
+  const handleResizePointerUp = React.useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const st = dragStateRef.current;
+      if (!st || st.pointerId !== e.pointerId) return;
+      try {
+        e.currentTarget.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // ignore if already released
+      }
+      dragStateRef.current = null;
+      persistDockLayout();
+    },
+    [persistDockLayout]
+  );
+
+  const handleResizeDoubleClick = React.useCallback(() => {
+    setRightRailWidth(RIGHT_RAIL_DEFAULT_WIDTH);
+    persistDockLayout();
+  }, [setRightRailWidth, persistDockLayout]);
+
+  const handleResizeKeyDown = React.useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const step = 16;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        const delta = isVisuallyRight ? step : -step;
+        setRightRailWidth(useUIStore.getState().rightRailWidth + delta);
+        persistDockLayout();
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        const delta = isVisuallyRight ? -step : step;
+        setRightRailWidth(useUIStore.getState().rightRailWidth + delta);
+        persistDockLayout();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        setRightRailWidth(RIGHT_RAIL_DEFAULT_WIDTH);
+        persistDockLayout();
+      }
+    },
+    [isVisuallyRight, setRightRailWidth, persistDockLayout]
+  );
+
+  // Fallback cleanup if pointer release occurs outside the captured element
+  React.useEffect(() => {
+    const cleanup = () => {
+      if (dragStateRef.current) {
+        dragStateRef.current = null;
+        persistDockLayout();
+      }
+    };
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+    return () => {
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+    };
+  }, [persistDockLayout]);
   const [delayedQuotesMap, setDelayedQuotesMap] = React.useState<
     Record<string, { lastPrice: number; priceChangePercent: number }>
   >({});
@@ -268,36 +393,60 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     { id: "ai", icon: Sparkles, ar: "سجل AI", en: "AI History" },
   ];
 
+  const isStartDocked = rightRailSide === "start";
+  const drawerBorderClass = isStartDocked ? "border-e" : "border-s";
+  const navBorderClass = isStartDocked ? "border-e" : "border-s";
+
   const asideElement = (drawerOpen || mobileOpen) ? (
         <aside
           dir={dir}
+          style={isMobileViewport && mobileOpen ? undefined : { width: rightRailWidth }}
           className={
             isMobileViewport && mobileOpen
               ? "w-full flex-1 min-h-0 flex flex-col p-3 overflow-hidden"
-              : "w-[260px] lg:w-[276px] min-h-0 border-s border-border glass-panel shrink-0 flex flex-col p-2 overflow-hidden"
+              : `min-h-0 ${drawerBorderClass} border-border glass-panel shrink-0 flex flex-col p-2 overflow-hidden`
           }
           aria-label="Watchlist"
           tabIndex={0}
           onKeyDown={handleKeyDown}
         >
           <div className={isMobileViewport && mobileOpen ? "hidden" : "flex items-center justify-between gap-2 mb-2 border-b border-border pb-1.5 text-xs"}>
-            <span className="font-semibold text-text">
+            <span className="font-semibold text-text truncate">
               {tx(
                 RAIL_BUTTONS.find((b) => b.id === tab)?.ar ?? "",
                 RAIL_BUTTONS.find((b) => b.id === tab)?.en ?? ""
               )}
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (mobileOpen && onCloseMobile) onCloseMobile();
-                else setDrawerOpen(false);
-              }}
-              className="w-7 h-7 rounded-md glass-chip flex items-center justify-center shrink-0"
-              aria-label={tx("إغلاق", "Close")}
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                data-testid="right-rail-dock-toggle"
+                onClick={() => {
+                  toggleRightRailSide();
+                  persistDockLayout();
+                }}
+                className="w-7 h-7 rounded-md glass-chip flex items-center justify-center shrink-0 text-muted hover:text-text"
+                title={tx("نقل اللوحة للجهة المقابلة", "Swap panel dock side")}
+                aria-label={tx("نقل اللوحة للجهة المقابلة", "Swap panel dock side")}
+              >
+                {isVisuallyRight ? (
+                  <PanelLeft className="w-3.5 h-3.5" />
+                ) : (
+                  <PanelRight className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (mobileOpen && onCloseMobile) onCloseMobile();
+                  else setDrawerOpen(false);
+                }}
+                className="w-7 h-7 rounded-md glass-chip flex items-center justify-center shrink-0"
+                aria-label={tx("إغلاق", "Close")}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
       {tab === "watchlist" && (
@@ -417,13 +566,30 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     );
   }
 
-  return (
-    <div className="hidden md:flex shrink-0 h-full bg-transparent">
-      {asideElement}
+  const resizerElement = drawerOpen ? (
+    <div
+      data-testid="right-rail-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-valuemin={RIGHT_RAIL_MIN_WIDTH}
+      aria-valuemax={RIGHT_RAIL_MAX_WIDTH}
+      aria-valuenow={rightRailWidth}
+      aria-label={tx("تغيير عرض اللوحة الجانبية", "Resize side panel")}
+      tabIndex={0}
+      onPointerDown={handleResizePointerDown}
+      onPointerMove={handleResizePointerMove}
+      onPointerUp={handleResizePointerUp}
+      onPointerCancel={handleResizePointerUp}
+      onDoubleClick={handleResizeDoubleClick}
+      onKeyDown={handleResizeKeyDown}
+      title={tx("اسحب لتغيير العرض · نقر مزدوج لإعادة الضبط", "Drag to resize · Double-click to reset")}
+      className="w-1.5 shrink-0 cursor-col-resize glass-resizer touch-none focus:outline-none focus:bg-accent/50"
+    />
+  ) : null;
 
-      {/* Right Vertical Pinned Edge Rail (44px-48px) + "+" Overflow Customization */}
+  const navElement = (
       <nav
-        className="relative w-11 md:w-12 border-s border-border glass-panel shrink-0 flex flex-col items-center py-1.5 gap-1 no-select overflow-y-auto overflow-x-hidden no-scrollbar"
+        className={`relative w-11 md:w-12 ${navBorderClass} border-border glass-panel shrink-0 flex flex-col items-center py-1.5 gap-1 no-select overflow-y-auto overflow-x-hidden no-scrollbar`}
         aria-label={tx("شريط الأدوات الجانبي", "Right Icon Rail")}
       >
         {RAIL_BUTTONS.filter((btn) => pinnedRightRailTabs.includes(btn.id)).map((btn) => {
@@ -515,7 +681,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
               <div
                 dir={dir}
                 data-testid="rail-overflow-popover"
-                className="fixed end-14 top-14 z-[90] w-64 max-h-[75vh] overflow-y-auto rounded-xl glass-floating p-2 space-y-1 text-xs"
+                className={`fixed ${isStartDocked ? "start-14" : "end-14"} top-14 z-[90] w-64 max-h-[75vh] overflow-y-auto rounded-xl glass-floating p-2 space-y-1 text-xs`}
                 onMouseDown={(e) => e.stopPropagation()}
               >
                 <div className="flex items-center justify-between px-1.5 pb-1 border-b border-border/60">
@@ -581,6 +747,23 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
             document.body
           )}
       </nav>
+  );
+
+  return (
+    <div className="hidden md:flex shrink-0 h-full bg-transparent">
+      {isStartDocked ? (
+        <>
+          {navElement}
+          {asideElement}
+          {resizerElement}
+        </>
+      ) : (
+        <>
+          {resizerElement}
+          {asideElement}
+          {navElement}
+        </>
+      )}
     </div>
   );
 };

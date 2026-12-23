@@ -13,6 +13,12 @@ import {
   getParamLabel,
   getOptionLabel,
 } from "@/lib/indicators";
+import {
+  INDICATOR_SUB_FAMILY_CHIPS,
+  countIndicatorsInSubFamily,
+  filterAndRankIndicators,
+  type IndicatorSubFamily,
+} from "@/lib/indicator-discovery";
 import { getSupabaseClient, type Script } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { scriptEngine } from "@/lib/scripting/engine";
@@ -286,6 +292,7 @@ export const IndicatorsModal: React.FC = () => {
   );
 
   const [search, setSearch] = React.useState("");
+  const [activeSubFamily, setActiveSubFamily] = React.useState<IndicatorSubFamily>("all");
   const [draftById, setDraftById] = React.useState<
     Record<
       string,
@@ -385,28 +392,15 @@ export const IndicatorsModal: React.FC = () => {
   const activeCount = activeIndicators.length;
 
   const filteredDefs = React.useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return INDICATOR_DEFS.filter((d) => {
-      if (indicatorCategory && d.category !== indicatorCategory) return false;
-      if (indicatorView === "on-chart" && !activeIndicators.some((i) => i.defId === d.id)) {
-        return false;
-      }
-      if (indicatorView === "favorites" && !favoriteIndicatorIds.includes(d.id)) {
-        return false;
-      }
-      if (
-        q &&
-        !d.name.toLowerCase().includes(q) &&
-        !(d.nameAr ?? "").includes(search.trim()) &&
-        !d.abbr.toLowerCase().includes(q) &&
-        !d.description.toLowerCase().includes(q) &&
-        !(d.descriptionEn ?? "").toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
+    return filterAndRankIndicators(INDICATOR_DEFS, {
+      query: search,
+      subFamily: activeSubFamily,
+      category: indicatorCategory,
+      view: indicatorView,
+      activeDefIds: activeIndicators.map((i) => i.defId),
+      favoriteIds: favoriteIndicatorIds,
     });
-  }, [indicatorCategory, indicatorView, search, activeIndicators, favoriteIndicatorIds]);
+  }, [indicatorCategory, indicatorView, activeSubFamily, search, activeIndicators, favoriteIndicatorIds]);
 
   const filteredScripts = React.useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -633,7 +627,11 @@ export const IndicatorsModal: React.FC = () => {
                       ? "bg-accent text-white"
                       : "text-muted hover:text-text"
                   }`}
-                  onClick={() => setIndicatorView(v)}
+                  onClick={() => {
+                    setIndicatorView(v);
+                    if (v === "favorites") setActiveSubFamily("favorites");
+                    else if (activeSubFamily === "favorites") setActiveSubFamily("all");
+                  }}
                 >
                   {v === "all"
                     ? tx("الكل", "All")
@@ -688,6 +686,54 @@ export const IndicatorsModal: React.FC = () => {
             )}
           </div>
         </header>
+
+        {/* Sub-Family Discovery Chips Strip (G-20) */}
+        {indicatorSource === "built-in" && (
+          <div
+            data-testid="indicator-subfamily-chips"
+            className="px-3 py-2 border-b border-border/70 glass-surface flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0"
+            role="tablist"
+            aria-label={tx("عائلات المؤشرات الفرعية", "Indicator sub-families")}
+          >
+            {INDICATOR_SUB_FAMILY_CHIPS.map((chip) => {
+              const selected = activeSubFamily === chip.id;
+              const chipCount = countIndicatorsInSubFamily(
+                INDICATOR_DEFS,
+                chip.id,
+                favoriteIndicatorIds
+              );
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-testid={`indicator-subfamily-${chip.id}`}
+                  onClick={() => {
+                    setActiveSubFamily(chip.id);
+                    if (chip.id === "favorites") {
+                      setIndicatorCategory(null);
+                      setIndicatorView("favorites");
+                    } else {
+                      if (indicatorView === "favorites") setIndicatorView("all");
+                      if (chip.id !== "all") setIndicatorCategory(null);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                    selected
+                      ? "glass-chip-active"
+                      : "glass-chip text-muted hover:text-text"
+                  }`}
+                >
+                  <span>{locale === "ar" ? chip.labelAr : chip.labelEn}</span>
+                  <span className="font-mono text-[10px] opacity-75 tabular-nums">
+                    {chipCount}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Mobile Source & View Filter Strip */}
         {isMobileViewport && !(selectedIndicator || selectedCustomScript) && (
@@ -794,7 +840,10 @@ export const IndicatorsModal: React.FC = () => {
                           ? "bg-accent/10 text-accent border-accent"
                           : "bg-surface-2 text-muted border-transparent hover:text-text"
                       }`}
-                      onClick={() => setIndicatorCategory(isSelected ? null : cat)}
+                      onClick={() => {
+                        setActiveSubFamily("all");
+                        setIndicatorCategory(isSelected ? null : cat);
+                      }}
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <div
@@ -1029,6 +1078,14 @@ export const IndicatorsModal: React.FC = () => {
                             {def.native && (
                               <span className="text-xs text-muted border border-border rounded px-1">
                                 {tx("مدمج", "Built-in")}
+                              </span>
+                            )}
+                            {def.isNew && (
+                              <span
+                                data-testid="indicator-new-badge"
+                                className="bg-accent/15 text-accent border border-accent/35 text-[10px] font-semibold px-1.5 py-0.5 rounded-full shrink-0"
+                              >
+                                {tx("جديد", "New")}
                               </span>
                             )}
                             <span className="text-xs text-muted font-mono">{def.abbr}</span>

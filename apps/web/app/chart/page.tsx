@@ -205,6 +205,13 @@ export default function ChartPage() {
   } = useChartStore();
   const { allTickers } = useBinanceTickers();
   const barStatsVisible = useUIStore((s) => s.barStatsVisible);
+  const rightRailSide = useUIStore((s) => s.rightRailSide);
+  const dockLayoutHydrated = useUIStore((s) => s.dockLayoutHydrated);
+  const hydrateDockLayout = useUIStore((s) => s.hydrateDockLayout);
+
+  React.useEffect(() => {
+    if (!dockLayoutHydrated) hydrateDockLayout();
+  }, [dockLayoutHydrated, hydrateDockLayout]);
   const barStatsOffsetPx = barStatsVisible
     ? isCryptoOrderflowSymbol(symbol)
       ? BAR_STATS_STRIP_HEIGHT
@@ -1097,8 +1104,11 @@ export default function ChartPage() {
         />
       )}
       <div className="flex-1 flex overflow-hidden relative" dir={lockTerminalRails ? "ltr" : dir}>
-        {!zenMode && <DrawingRail />}
-        <main className="flex-1 min-w-0 relative bg-surface overflow-hidden flex flex-col" dir={dir}>
+        {!zenMode && <div className="order-0 flex shrink-0"><DrawingRail /></div>}
+        <main
+          className={`flex-1 min-w-0 relative bg-surface overflow-hidden flex flex-col ${rightRailSide === "start" ? "order-2" : "order-1"}`}
+          dir={dir}
+        >
           {/* Shared split toolbar only when multi-pane is active; in 1x1 mode these live in the single-row canvas header */}
           {count > 1 && (
           <div className="relative shrink-0 z-20">
@@ -1690,10 +1700,12 @@ export default function ChartPage() {
           )}
         </main>
         {!zenMode && (
-          <Watchlist
-            mobileOpen={mobileWatchlistOpen}
-            onCloseMobile={() => setMobileWatchlistOpen(false)}
-          />
+          <div className={`${rightRailSide === "start" ? "order-1" : "order-2"} flex shrink-0 h-full`}>
+            <Watchlist
+              mobileOpen={mobileWatchlistOpen}
+              onCloseMobile={() => setMobileWatchlistOpen(false)}
+            />
+          </div>
         )}
       </div>
       {!zenMode && <Footer />}

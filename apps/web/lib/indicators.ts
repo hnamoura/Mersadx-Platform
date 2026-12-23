@@ -945,6 +945,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     descriptionEn: "Real-tick Binance aggTrade Bid/Ask matrix with POC, stacked >=3:1 imbalances, unfinished auctions & adaptive LOD",
     native: false,
     overlay: true,
+    isNew: true,
     params: [
       {
         key: "displayMode",
@@ -1042,6 +1043,7 @@ export const INDICATOR_DEFS: IndicatorDef[] = [
     descriptionEn: "30-minute letter-binned TPO Market Profile with 70% VA, POC, IB, Single Prints, Poor H/L & Split/Merged sessions",
     native: false,
     overlay: true,
+    isNew: true,
     params: [
       { key: "bins", label: "مستويات السعر", labelEn: "Price Bins", type: "number", default: 24, min: 8, max: 48, step: 2 },
       {

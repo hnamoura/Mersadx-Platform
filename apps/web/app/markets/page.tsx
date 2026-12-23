@@ -9,6 +9,7 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { Sparkline } from "@/components/markets/Sparkline";
 import { MacroGaugesStrip } from "@/components/markets/MacroGaugesStrip";
+import { GoldMapPanel } from "@/components/markets/GoldMapPanel";
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import {
@@ -49,6 +50,7 @@ export default function MarketsPage() {
   const [sortCol, setSortCol] = React.useState<"symbol" | "price" | "change" | "volume">("volume");
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc");
   const [corrDays, setCorrDays] = React.useState<30 | 90>(30);
+  const [corrSubMode, setCorrSubMode] = React.useState<"gold" | "multi">("gold");
   const [category, setCategory] = React.useState<Category>("all");
   const [search, setSearch] = React.useState("");
   const [newsLang, setNewsLang] = React.useState<"en" | "ar">("en");
@@ -100,7 +102,7 @@ export default function MarketsPage() {
   const corrQuery = useQuery({
     queryKey: ["market-correlation", corrDays],
     queryFn: () => fetchMarketCorrelation(["BTCUSDT", "ETHUSDT", "SOLUSDT", "BNBUSDT", "SPY", "GLD"], corrDays),
-    enabled: viewMode === "correlation",
+    enabled: viewMode === "correlation" && corrSubMode === "multi",
     staleTime: 300_000,
     retry: 1,
   });
@@ -425,24 +427,56 @@ export default function MarketsPage() {
               </div>
             ) : viewMode === "correlation" ? (
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-muted">{tx("مصفوفة الارتباط الإحصائي للعوائد (بيرسون)", "Pearson Return Correlation Matrix")}</span>
-                  <div className="flex gap-1 text-xs">
-                    {([30, 90] as const).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => setCorrDays(d)}
-                        className={`px-2 py-0.5 rounded border font-mono ${corrDays === d ? "border-accent bg-accent text-white" : "border-border bg-surface-2 text-muted"}`}
-                      >
-                        {d}D
-                      </button>
-                    ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1 p-0.5 rounded-lg glass-surface text-xs">
+                    <button
+                      type="button"
+                      data-testid="corr-subtoggle-gold"
+                      aria-pressed={corrSubMode === "gold"}
+                      onClick={() => setCorrSubMode("gold")}
+                      className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                        corrSubMode === "gold"
+                          ? "glass-chip-active"
+                          : "glass-chip border-transparent text-muted hover:text-text"
+                      }`}
+                    >
+                      {tx("خريطة الذهب والماكرو", "Gold & Macro Map")}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="corr-subtoggle-multi"
+                      aria-pressed={corrSubMode === "multi"}
+                      onClick={() => setCorrSubMode("multi")}
+                      className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                        corrSubMode === "multi"
+                          ? "glass-chip-active"
+                          : "glass-chip border-transparent text-muted hover:text-text"
+                      }`}
+                    >
+                      {tx("مصفوفة الأصول المتعددة", "Multi-Asset Matrix")}
+                    </button>
                   </div>
+                  {corrSubMode === "multi" && (
+                    <div className="flex gap-1 text-xs">
+                      {([30, 90] as const).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setCorrDays(d)}
+                          className={`px-2 py-0.5 rounded font-mono tabular-nums ${corrDays === d ? "glass-chip-active" : "glass-chip text-muted"}`}
+                        >
+                          {d}D
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-                {corrQuery.data ? (
-                  <div className="overflow-x-auto">
-                    <table dir="ltr" className="border-collapse text-xs font-mono">
+
+                {corrSubMode === "gold" ? (
+                  <GoldMapPanel onOpenChart={openInChart} />
+                ) : corrQuery.data ? (
+                  <div className="overflow-x-auto glass-panel rounded-xl p-3">
+                    <table dir="ltr" className="border-collapse text-xs font-mono tabular-nums">
                       <thead>
                         <tr>
                           <th className="p-2" />
