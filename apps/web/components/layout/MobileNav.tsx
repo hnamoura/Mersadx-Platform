@@ -6,6 +6,7 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter } from "next/navigation";
 import { useLocale } from "@/lib/locale";
 import { useChartStore } from "@/lib/store";
+import { usePwaInstall } from "@/lib/pwa-install";
 import { useIsMobileLandscape } from "@/lib/mobile-chart-ux";
 import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
 import {
@@ -29,6 +30,9 @@ import {
   Lightbulb,
   Zap,
   Calendar,
+  Calculator,
+  Download,
+  Share,
 } from "lucide-react";
 
 const MobileDrawToolsSheet = dynamic(
@@ -38,6 +42,13 @@ const MobileDrawToolsSheet = dynamic(
 
 export const MobileNav: React.FC = () => {
   const { dir, tx } = useLocale();
+  const {
+    canPromptInstall,
+    isIosSafari,
+    isInstalled,
+    promptInstall,
+    setIosGuideOpen,
+  } = usePwaInstall();
   const pathname = usePathname();
   const router = useRouter();
   const isLandscape = useIsMobileLandscape();
@@ -249,6 +260,14 @@ export const MobileNav: React.FC = () => {
               <Lightbulb className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="truncate">{tx("الأفكار", "Ideas")}</span>
             </Link>
+            <Link
+              href="/tools"
+              onClick={() => setMoreOpen(false)}
+              className="min-h-11 flex items-center gap-1.5 px-2.5 py-2 rounded-xl border border-border bg-surface text-text"
+            >
+              <Calculator className="w-4 h-4 text-accent shrink-0" />
+              <span className="truncate">{tx("الحاسبات", "Tools")}</span>
+            </Link>
             {!mobileSimpleMode && (
               <>
                 <Link
@@ -278,6 +297,30 @@ export const MobileNav: React.FC = () => {
               </>
             )}
           </div>
+
+          {/* PWA Install CTA */}
+          {!isInstalled && (canPromptInstall || isIosSafari) && (
+            <button
+              type="button"
+              data-testid="mobile-nav-pwa-install"
+              onClick={() => {
+                setMoreOpen(false);
+                if (canPromptInstall) {
+                  void promptInstall();
+                } else {
+                  setIosGuideOpen(true);
+                }
+              }}
+              className="w-full min-h-11 flex items-center justify-center gap-2 rounded-xl glass-chip-active font-semibold"
+            >
+              {canPromptInstall ? <Download className="w-4 h-4" /> : <Share className="w-4 h-4" />}
+              <span>
+                {canPromptInstall
+                  ? tx("تثبيت تطبيق مرصاد X", "Install MersadX App")
+                  : tx("إضافة إلى الشاشة الرئيسية (iOS)", "Add to Home Screen (iOS)")}
+              </span>
+            </button>
+          )}
 
           {/* Account Button */}
           <div>

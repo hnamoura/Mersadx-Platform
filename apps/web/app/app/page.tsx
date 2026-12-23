@@ -5,35 +5,21 @@ import Link from "next/link";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
-import { Smartphone, Monitor, Download, Zap, Keyboard, Wifi } from "lucide-react";
+import { usePwaInstall } from "@/lib/pwa-install";
+import { Smartphone, Monitor, Download, Zap, Keyboard, Wifi, Share } from "lucide-react";
 
 export default function AppInstallPage() {
   const { tx } = useLocale();
-  const [deferredPrompt, setDeferredPrompt] = React.useState<any>(null);
-  const [installed, setInstalled] = React.useState(false);
-
-  React.useEffect(() => {
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e);
-    };
-    const onAppInstalled = () => {
-      setInstalled(true);
-      setDeferredPrompt(null);
-    };
-    window.addEventListener("beforeinstallprompt", onBeforeInstall);
-    window.addEventListener("appinstalled", onAppInstalled);
-    return () => {
-      window.removeEventListener("beforeinstallprompt", onBeforeInstall);
-      window.removeEventListener("appinstalled", onAppInstalled);
-    };
-  }, []);
+  const {
+    canPromptInstall,
+    isIosSafari,
+    isInstalled,
+    promptInstall,
+    setIosGuideOpen,
+  } = usePwaInstall();
 
   const handleInstall = async () => {
-    if (!deferredPrompt) return;
-    await deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
-    setDeferredPrompt(null);
+    await promptInstall();
   };
 
   return (
@@ -57,7 +43,7 @@ export default function AppInstallPage() {
               )}
             </p>
             <div className="flex flex-wrap gap-3 pt-2">
-              {deferredPrompt ? (
+              {canPromptInstall ? (
                 <button
                   type="button"
                   onClick={() => void handleInstall()}
@@ -66,10 +52,19 @@ export default function AppInstallPage() {
                   <Download className="w-4 h-4" />
                   <span>{tx("تثبيت التطبيق الآن", "Install App Now")}</span>
                 </button>
-              ) : installed ? (
+              ) : isInstalled ? (
                 <span className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-up/15 border border-up/30 text-up text-sm font-semibold">
                   ✓ {tx("التطبيق مثبّت بالفعل", "Already Installed")}
                 </span>
+              ) : isIosSafari ? (
+                <button
+                  type="button"
+                  onClick={() => setIosGuideOpen(true)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-accent text-white text-sm font-semibold hover:bg-accent-hover transition-colors"
+                >
+                  <Share className="w-4 h-4" />
+                  <span>{tx("إضافة إلى الشاشة الرئيسية (iOS)", "Add to Home Screen (iOS)")}</span>
+                </button>
               ) : (
                 <Link
                   href="/chart"

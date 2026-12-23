@@ -34,6 +34,10 @@ export interface UIStoreState {
   mobileDateRangeOpen: boolean;
   setMobileDateRangeOpen: (open: boolean) => void;
 
+  // Replay blind mode (G-14)
+  replayBlindMode: boolean;
+  setReplayBlindMode: (blind: boolean) => void;
+
   resetUI: () => void;
 }
 
@@ -51,6 +55,7 @@ const INITIAL_UI_STATE = {
   mobileWatchlistOpen: false,
   mobileDrawSheetOpen: false,
   mobileDateRangeOpen: false,
+  replayBlindMode: false,
 };
 
 /**
@@ -78,5 +83,6 @@ export const useUIStore = create<UIStoreState>((set) => ({
   setMobileWatchlistOpen: (open) => set({ mobileWatchlistOpen: open }),
   setMobileDrawSheetOpen: (open) => set({ mobileDrawSheetOpen: open }),
   setMobileDateRangeOpen: (open) => set({ mobileDateRangeOpen: open }),
+  setReplayBlindMode: (blind) => set({ replayBlindMode: blind }),
   resetUI: () => set({ ...INITIAL_UI_STATE }),
 }));

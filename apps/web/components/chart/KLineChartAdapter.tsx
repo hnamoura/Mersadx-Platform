@@ -266,6 +266,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     setReplayCutoffTs,
     replayPickingBar,
     setReplayPickingBar,
+    replayBlindMode,
     syncSplitCrosshair,
     syncSplitRange,
     syncSplitDrawings,
@@ -1284,6 +1285,37 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       // ignore unsupported timezone
     }
   }, [resolvedTz, chartReadyTick]);
+
+  // Mask / restore KLineCharts v10 X-axis, crosshair, and tooltip date formatter in Blind Replay (G-14)
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || typeof chart.setFormatter !== "function") return;
+    const isBlind = replayMode && replayBlindMode;
+    if (isBlind) {
+      chart.setFormatter({
+        formatDate: ({ type }: { type: "tooltip" | "crosshair" | "xAxis" }) =>
+          type === "xAxis" ? "••••" : "••/•• ••:••",
+      });
+      return;
+    }
+    let cancelled = false;
+    void import("klinecharts")
+      .then((mod) => {
+        if (cancelled) return;
+        const defaultFormatDate = mod.utils?.formatDate;
+        if (typeof defaultFormatDate !== "function") return;
+        chart.setFormatter({
+          formatDate: (params: import("klinecharts").FormatDateParams) =>
+            defaultFormatDate(params.dateTimeFormat, params.timestamp, params.template),
+        });
+      })
+      .catch(() => {
+        // ignore dynamic import failure in test mocks
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [replayMode, replayBlindMode, chartReadyTick]);
 
   // Compute screen coordinates for Macro Calendar timeline markers on zoom/scroll
   const recomputeMacroPins = React.useCallback(() => {
@@ -3783,6 +3815,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
     [clusteredMacroPins, activeMacroClusterId]
   );
   const cleanDisplaySymbol = stripSymbolWorkspaceTag(symbol);
+  const isBlindReplay = replayMode && replayBlindMode;
 
   return (
     <div
@@ -3803,7 +3836,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             data-testid="ohlc-status-line"
             className="liquid-pill rounded-full px-2.5 py-0.5 flex items-center gap-1.5 sm:gap-2 shrink-0 min-w-fit text-[11px] sm:text-xs"
           >
-            <span className="font-mono font-semibold shrink-0">{cleanDisplaySymbol}</span>
+            <span className="font-mono font-semibold shrink-0">
+              {isBlindReplay ? tx("مخفي", "BLIND") : cleanDisplaySymbol}
+            </span>
             <span className="font-mono tabular-nums text-muted shrink-0">{interval}</span>
             <span
               className={`inline-flex items-center gap-1 px-1.5 py-0 rounded-full text-[11px] font-medium shrink-0 ${marketStatusMeta.tone === "green"
@@ -4638,7 +4673,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
             className="pointer-events-none select-none absolute inset-0 flex flex-col items-center justify-center gap-2 z-0 overflow-hidden"
             aria-hidden="true"
           >
-            {watermarkLogo && (
+            {!isBlindReplay && watermarkLogo && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={watermarkLogo}
@@ -4651,7 +4686,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               className="font-mono font-bold text-3xl sm:text-5xl tracking-wider text-text"
               style={{ opacity: watermarkOpacity }}
             >
-              {watermarkText?.trim() ? watermarkText.trim() : `${stripSymbolWorkspaceTag(symbol)} · ${interval}`}
+              {isBlindReplay
+                ? tx("وضع الإعادة العمياء", "BLIND REPLAY")
+                : watermarkText?.trim()
+                  ? watermarkText.trim()
+                  : `${stripSymbolWorkspaceTag(symbol)} · ${interval}`}
             </span>
           </div>
         )}
@@ -4663,7 +4702,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           >
             {syncedCrosshairX.label && (
               <span className="absolute bottom-0 -translate-x-1/2 rounded bg-accent/90 px-1 py-0.5 font-mono text-xs text-white shadow">
-                {syncedCrosshairX.label}
+                {isBlindReplay ? "••••" : syncedCrosshairX.label}
               </span>
             )}
           </div>
@@ -5329,7 +5368,11 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 className="absolute rounded-xl border border-accent/45 glass-floating p-2.5 text-[11px] font-mono tabular-nums space-y-1"
               >
                 <div className="flex items-center justify-between text-[10px] text-muted">
-                  <span>{new Date(offsetCrosshair.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}</span>
+                  <span>
+                    {isBlindReplay
+                      ? "••••"
+                      : new Date(offsetCrosshair.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}
+                  </span>
                   <span className={offsetCrosshair.metrics.isUp ? "text-up font-bold" : "text-down font-bold"}>
                     {offsetCrosshair.metrics.deltaPct >= 0 ? "+" : ""}
                     {offsetCrosshair.metrics.deltaPct.toFixed(2)}%
@@ -5356,7 +5399,9 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           >
             <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1">
               <span className="text-[10px] text-muted truncate">
-                {new Date(tapInspectCard.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}
+                {isBlindReplay
+                  ? "••••"
+                  : new Date(tapInspectCard.metrics.timestamp).toISOString().slice(0, 16).replace("T", " ")}
               </span>
               <button
                 type="button"

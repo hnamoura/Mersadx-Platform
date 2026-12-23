@@ -10,6 +10,7 @@ import { SELECTABLE_SCHOOLS } from "@/lib/ai/types";
 import { getSupabaseClient } from "@/lib/supabase";
 import { findSimilarMoments, type SimilarMomentMatch } from "@/lib/similar-moments";
 import { useLocale } from "@/lib/locale";
+import { usePwaInstall } from "@/lib/pwa-install";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 const IndicatorsModal = dynamic(
   () => import("@/components/indicators/IndicatorsModal").then((m) => m.IndicatorsModal),
@@ -40,7 +41,7 @@ import {
   Calendar, Cloud, RefreshCw,
   Shield, Bell, X, List, BookOpen, Keyboard, Trash2, ChevronDown, ChevronLeft, ChevronRight,
   Star, PictureInPicture2, Bookmark, Maximize2, Minimize2, Wallet, Radio, History,
-  User, MoreHorizontal, Code2,
+  User, MoreHorizontal, Code2, EyeOff, Calculator, Download,
 } from "lucide-react";
 import { BINANCE_INTERVALS } from "@mersadx/shared/binance";
 import {
@@ -145,6 +146,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     setReplayMode,
     replaySpeed,
     setReplaySpeed,
+    replayBlindMode,
     scriptEditorOpen,
     setScriptEditorOpen,
     setScriptToEdit,
@@ -171,6 +173,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     chartActionsRef,
   } = useChartStore();
   const { locale, setLocale, dir, tx } = useLocale();
+  const { canPromptInstall, isInstalled, promptInstall } = usePwaInstall();
   const { add: addToast } = useToast();
 
   React.useEffect(() => {
@@ -532,6 +535,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     return delayedQuote;
   }, [topBarTickerMatch, delayedQuote]);
 
+  const isBlindReplay = replayMode && replayBlindMode;
   const isAdmin = profile?.role === "admin";
   const uniquePinnedTimeframes = React.useMemo(
     () => Array.from(new Set(pinnedTimeframes)).slice(0, 3),
@@ -588,7 +592,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="md:hidden fixed top-2 end-2 z-40 min-h-9 px-2.5 rounded-full glass-floating text-xs font-mono tabular-nums text-text"
           aria-label={tx("إظهار الشريط العلوي", "Show chart controls")}
         >
-          {stripSymbolWorkspaceTag(symbol)} · {timeframe} ▾
+          {isBlindReplay ? `${tx("مخفي", "HIDDEN")} · ${timeframe} ▾` : `${stripSymbolWorkspaceTag(symbol)} · ${timeframe} ▾`}
         </button>
       ) : (
         <div
@@ -602,17 +606,26 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="min-h-9 max-w-[46%] flex items-center gap-1.5 rounded-lg border border-border bg-surface-2 px-2 text-xs text-text hover:border-accent transition-colors min-w-0"
             aria-label={tx("بحث عن رمز", "Symbol search")}
           >
-            <AssetIcon symbol={symbol} size={16} />
-            <span className="font-mono font-semibold truncate">{stripSymbolWorkspaceTag(symbol)}</span>
-            {headerQuote && (
-              <span
-                dir="ltr"
-                className={`text-[11px] font-mono tabular-nums shrink-0 ${
-                  headerQuote.pct >= 0 ? "text-up" : "text-down"
-                }`}
-              >
-                {formatSignedPercent(headerQuote.pct)}
-              </span>
+            {isBlindReplay ? (
+              <>
+                <EyeOff className="w-3.5 h-3.5 text-accent shrink-0" />
+                <span className="font-mono font-semibold truncate">{tx("رمز مخفي", "HIDDEN")}</span>
+              </>
+            ) : (
+              <>
+                <AssetIcon symbol={symbol} size={16} />
+                <span className="font-mono font-semibold truncate">{stripSymbolWorkspaceTag(symbol)}</span>
+                {headerQuote && (
+                  <span
+                    dir="ltr"
+                    className={`text-[11px] font-mono tabular-nums shrink-0 ${
+                      headerQuote.pct >= 0 ? "text-up" : "text-down"
+                    }`}
+                  >
+                    {formatSignedPercent(headerQuote.pct)}
+                  </span>
+                )}
+              </>
             )}
           </button>
 
@@ -907,12 +920,24 @@ export const TopBar: React.FC<TopBarProps> = ({
             onClick={() => setSymbolSearchOpen(true)}
             title={tx("بحث عن رمز (Ctrl+K)", "Symbol Search (Ctrl+K)")}
           >
-            <AssetIcon symbol={symbol} size={16} />
-            <span className="font-mono font-semibold whitespace-nowrap">{symbol}</span>
+            {isBlindReplay ? (
+              <span
+                data-testid="blind-symbol-mask"
+                className="flex items-center gap-1 font-mono font-semibold whitespace-nowrap text-accent"
+              >
+                <EyeOff className="w-3.5 h-3.5 shrink-0" />
+                <span>{tx("رمز مخفي", "HIDDEN")}</span>
+              </span>
+            ) : (
+              <>
+                <AssetIcon symbol={symbol} size={16} />
+                <span className="font-mono font-semibold whitespace-nowrap">{symbol}</span>
+              </>
+            )}
             <Search className="w-3.5 h-3.5 text-muted shrink-0" />
           </button>
 
-          {headerQuote && (
+          {!isBlindReplay && headerQuote && (
             <div
               dir="ltr"
               className="hidden 2xl:flex items-center gap-1.5 rounded-md glass-surface px-2 h-7 font-mono tabular-nums text-xs shrink-0"
@@ -932,7 +957,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             </div>
           )}
 
-          {isDelayedSymbol(symbol) && (
+          {!isBlindReplay && isDelayedSymbol(symbol) && (
             <span
               className="hidden lg:flex items-center gap-1 rounded-lg border border-amber-500/60 bg-amber-500/10 px-2 h-7 text-xs font-medium text-amber-500"
               title={`${
@@ -1518,13 +1543,13 @@ export const TopBar: React.FC<TopBarProps> = ({
                   </button>
                   <div className="flex items-center justify-between px-2 py-1">
                     <span className="text-muted">{tx("السرعة", "Speed")}</span>
-                    <div className="flex items-center gap-1">
-                      {([1, 5, 10, 25] as const).map((sp) => (
+                    <div className="flex items-center flex-wrap gap-1 justify-end">
+                      {([0.25, 0.5, 1, 5, 10, 25] as const).map((sp) => (
                         <button
                           key={sp}
                           type="button"
                           onClick={() => setReplaySpeed(sp)}
-                          className={`px-1.5 py-0.5 rounded font-mono text-[11px] ${
+                          className={`px-1.5 py-0.5 rounded font-mono text-[11px] tabular-nums ${
                             replaySpeed === sp ? "bg-accent text-white" : "bg-surface-2 text-muted hover:text-text"
                           }`}
                         >
@@ -1663,6 +1688,14 @@ export const TopBar: React.FC<TopBarProps> = ({
                     {zenMode ? <Minimize2 className="w-3.5 h-3.5 text-muted" /> : <Maximize2 className="w-3.5 h-3.5 text-muted" />}
                     <span>{tx("وضع التركيز / ملء الشاشة", "Fullscreen / Zen")}</span>
                   </button>
+                  <Link
+                    href="/tools"
+                    onClick={() => setMoreTopOpen(false)}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-surface-2 text-text"
+                  >
+                    <Calculator className="w-3.5 h-3.5 text-accent" />
+                    <span>{tx("الأدوات والحاسبات", "Trading Calculators")}</span>
+                  </Link>
                   <button
                     type="button"
                     onClick={() => {
@@ -1774,6 +1807,19 @@ export const TopBar: React.FC<TopBarProps> = ({
                 : tx("مزامنة", "Sync Now")}
             </span>
           </button>
+
+          {canPromptInstall && !isInstalled && (
+            <button
+              type="button"
+              data-testid="topbar-pwa-install"
+              onClick={() => void promptInstall()}
+              className="hidden sm:flex items-center justify-center rounded-md glass-chip h-7 w-7 text-accent hover:text-text transition-colors"
+              aria-label={tx("تثبيت التطبيق", "Install App")}
+              title={tx("تثبيت تطبيق مرصاد X", "Install MersadX App")}
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+          )}
 
           <button
             onClick={() => (onExportImage ? onExportImage() : chartActionsRef.current?.exportImage())}

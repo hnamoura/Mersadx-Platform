@@ -8,6 +8,7 @@ import { X, Keyboard } from "lucide-react";
 const SHORTCUT_ITEMS: Array<{ keys: string; ar: string; en: string }> = [
   { keys: "/", ar: "فتح نافذة المؤشرات", en: "Open Indicators Modal" },
   { keys: "Ctrl + K", ar: "البحث السريع ولوحة الأوامر (>)", en: "Symbol Search & Command Palette (>)" },
+  { keys: "Alt (Hold)", ar: "عجلة أدوات الرسم السريعة", en: "Radial Tool Wheel" },
   { keys: "Alt + T", ar: "أداة خط الاتجاه", en: "Trendline Tool" },
   { keys: "Alt + H", ar: "أداة الخط الأفقي", en: "Horizontal Line Tool" },
   { keys: "Alt + J", ar: "أداة الشعاع الأفقي", en: "Horizontal Ray Tool" },

@@ -38,6 +38,19 @@ export type { PaperTerminalTab };
 export type ChartThemePreset = "default" | "oled" | "midnight" | "paper";
 export type PriceScaleMode = "normal" | "percentage" | "logarithm";
 
+export const REPLAY_SPEEDS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 25, 50, 100] as const;
+export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number];
+
+export function computeReplayTickParams(speed: ReplaySpeed): {
+  stepBars: number;
+  intervalMs: number;
+} {
+  const stepBars = speed >= 50 ? Math.floor(speed / 12) : speed >= 25 ? 2 : 1;
+  // 1x = 600ms/bar; 0.5x = 1200ms/bar; 0.25x = 2400ms/bar; 0.1x = 6000ms/bar
+  const intervalMs = Math.max(40, Math.round(600 / speed));
+  return { stepBars, intervalMs };
+}
+
 export const TIER_LIMITS: Record<
   string,
   { indicators: number; splitPanes: number; alerts: number; scripts: number }
@@ -112,6 +125,7 @@ export type RightRailTabId =
   | "watchlist"
   | "dom"
   | "screener"
+  | "radar"
   | "qa"
   | "alerts"
   | "ai"
@@ -125,6 +139,7 @@ export type RightRailTabId =
 export const DEFAULT_PINNED_RIGHT_RAIL_TABS: RightRailTabId[] = [
   "watchlist",
   "dom",
+  "radar",
   "qa",
   "drawings",
   "objects",
@@ -535,12 +550,14 @@ export interface ChartState {
   setReplayVisibleCount: React.Dispatch<React.SetStateAction<number>>;
   replayPlaying: boolean;
   setReplayPlaying: (playing: boolean) => void;
-  replaySpeed: 1 | 2 | 5 | 10 | 25 | 50 | 100;
-  setReplaySpeed: (speed: 1 | 2 | 5 | 10 | 25 | 50 | 100) => void;
+  replaySpeed: ReplaySpeed;
+  setReplaySpeed: (speed: ReplaySpeed) => void;
   replayCutoffTs: number | null;
   setReplayCutoffTs: (ts: number | null) => void;
   replayPickingBar: boolean;
   setReplayPickingBar: (picking: boolean) => void;
+  replayBlindMode: boolean;
+  setReplayBlindMode: (blind: boolean) => void;
 
   // watchlist
   watchlist: WatchlistItem[];

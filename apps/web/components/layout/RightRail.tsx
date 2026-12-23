@@ -4,7 +4,7 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import {
   Activity, Bell, Briefcase, Calendar, Filter, HelpCircle, Layers, List,
-  Newspaper, PencilRuler, Pin, Plus, Sparkles, Table2, X,
+  Newspaper, PencilRuler, Pin, Plus, Radar, Sparkles, Table2, X,
 } from "lucide-react";
 import {
   detectAssetClass,
@@ -26,6 +26,7 @@ import { ObjectsRailTab } from "@/components/layout/ObjectsRailTab";
 import { DrawingsManagerTab } from "@/components/layout/DrawingsManagerTab";
 import { isDrawingOnSymbol } from "@/lib/drawing-helpers";
 import { ScreenerRailTab } from "@/components/layout/ScreenerRailTab";
+import { RadarRailTab } from "@/components/layout/RadarRailTab";
 import { PortfolioRailTab } from "@/components/layout/PortfolioRailTab";
 import { useLocale } from "@/lib/locale";
 import {
@@ -255,6 +256,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     { id: "watchlist", icon: List, ar: "قائمة المراقبة", en: "Watchlist" },
     { id: "dom", icon: Activity, ar: "دفتر الأوامر والصفقات", en: "Order Book & Tape" },
     { id: "screener", icon: Filter, ar: "فرز السوق المباشر", en: "In-Chart Screener" },
+    { id: "radar", icon: Radar, ar: "رادار السوق والإنذار المبكر", en: "Market Radar" },
     { id: "qa", icon: HelpCircle, ar: "اسأل الشارت", en: "Ask the Chart" },
     { id: "drawings", icon: PencilRuler, ar: "إدارة الرسومات", en: "Drawings Manager", badge: activeSymbolDrawingsCount },
     { id: "objects", icon: Layers, ar: "شجرة الرسومات", en: "Object Tree", badge: drawings.length },
@@ -359,6 +361,15 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
 
       {tab === "screener" && (
         <ScreenerRailTab
+          allTickers={allTickers}
+          activeSymbol={activeSymbol}
+          setSymbol={setSymbol}
+          onCloseMobile={onCloseMobile}
+        />
+      )}
+
+      {tab === "radar" && (
+        <RadarRailTab
           allTickers={allTickers}
           activeSymbol={activeSymbol}
           setSymbol={setSymbol}

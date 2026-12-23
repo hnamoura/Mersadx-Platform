@@ -125,8 +125,11 @@ export type { AISchool, AIZone, AIHarmonicPattern, AIAnalysisPayload, AILayerVis
 import {
   TIMEZONE_OPTIONS,
   TIER_LIMITS,
+  REPLAY_SPEEDS,
+  computeReplayTickParams,
   DEFAULT_PINNED_RIGHT_RAIL_TABS,
   DEFAULT_APPEARANCE_TEMPLATES,
+  type ReplaySpeed,
   type Locale,
   type Theme,
   type SurfaceStyle,
@@ -150,8 +153,11 @@ import {
 export {
   TIMEZONE_OPTIONS,
   TIER_LIMITS,
+  REPLAY_SPEEDS,
+  computeReplayTickParams,
   DEFAULT_PINNED_RIGHT_RAIL_TABS,
   DEFAULT_APPEARANCE_TEMPLATES,
+  type ReplaySpeed,
   type Locale,
   type Theme,
   type SurfaceStyle,
@@ -377,9 +383,11 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
   const [replayMode, setReplayMode] = React.useState(false);
   const [replayVisibleCount, setReplayVisibleCount] = React.useState(50);
   const [replayPlaying, setReplayPlaying] = React.useState(false);
-  const [replaySpeed, setReplaySpeed] = React.useState<1 | 2 | 5 | 10 | 25 | 50 | 100>(1);
+  const [replaySpeed, setReplaySpeed] = React.useState<ReplaySpeed>(1);
   const [replayCutoffTs, setReplayCutoffTs] = React.useState<number | null>(null);
   const [replayPickingBar, setReplayPickingBar] = React.useState(false);
+  const replayBlindMode = useUIStore((s) => s.replayBlindMode);
+  const setReplayBlindMode = useUIStore((s) => s.setReplayBlindMode);
 
   // watchlist (backed by Zustand useMarketStore slice)
   const watchlists = useMarketStore((s) => s.watchlists);
@@ -687,8 +695,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (p.priceScaleMode === "normal" || p.priceScaleMode === "percentage" || p.priceScaleMode === "logarithm") {
           setPriceScaleMode(p.priceScaleMode);
         }
-        if (p.replaySpeed === 1 || p.replaySpeed === 2 || p.replaySpeed === 5 || p.replaySpeed === 10 || p.replaySpeed === 25 || p.replaySpeed === 50 || p.replaySpeed === 100) {
-          setReplaySpeed(p.replaySpeed);
+        if (typeof p.replaySpeed === "number" && (REPLAY_SPEEDS as readonly number[]).includes(p.replaySpeed)) {
+          setReplaySpeed(p.replaySpeed as ReplaySpeed);
         }
         if (typeof p.candleUpColor === "string") setCandleUpColor(p.candleUpColor);
         if (typeof p.candleDownColor === "string") setCandleDownColor(p.candleDownColor);
@@ -3131,6 +3139,7 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
         if (!active) {
           setReplayPlaying(false);
           setReplayPickingBar(false);
+          setReplayBlindMode(false);
           setConnectionStatus(isDelayedSymbol(symbol) ? "delayed" : "live");
         }
       },
@@ -3144,6 +3153,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       setReplayCutoffTs,
       replayPickingBar,
       setReplayPickingBar,
+      replayBlindMode,
+      setReplayBlindMode,
 
       watchlist,
       watchlists,
@@ -4526,6 +4537,8 @@ export const ChartProvider = ({ children }: { children: React.ReactNode }) => {
       replaySpeed,
       replayCutoffTs,
       replayPickingBar,
+      replayBlindMode,
+      setReplayBlindMode,
       watchlist,
       watchlists,
       activeWatchlistId,

@@ -9,6 +9,8 @@ import { ChartProvider } from "@/lib/store";
 import { SiteConfigProvider } from "@/lib/site-config";
 import { AuthGate } from "@/components/auth/AuthGate";
 import { ServiceWorkerRegistration } from "@/lib/sw-registration";
+import { PwaInstallProvider } from "@/lib/pwa-install";
+import { PwaInstallBanner } from "@/components/pwa/PwaInstallBanner";
 
 const arabicFont = IBM_Plex_Sans_Arabic({
   subsets: ["arabic"],
@@ -118,8 +120,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <SiteConfigProvider>
                 <ChartProvider>
                   <ThemeProvider>
-                    <ServiceWorkerRegistration />
-                    <AuthGate>{children}</AuthGate>
+                    <PwaInstallProvider>
+                      <ServiceWorkerRegistration />
+                      <AuthGate>{children}</AuthGate>
+                      <PwaInstallBanner />
+                    </PwaInstallProvider>
                   </ThemeProvider>
                 </ChartProvider>
               </SiteConfigProvider>

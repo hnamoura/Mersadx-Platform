@@ -28,7 +28,10 @@ export const Footer: React.FC = () => {
     setWorkspaceName,
     syncStatus,
     forceCloudSync,
+    replayMode,
+    replayBlindMode,
   } = useChartStore();
+  const isBlindReplay = replayMode && replayBlindMode;
   const { locale, tx } = useLocale();
   const [countdown, setCountdown] = React.useState("");
   const [sessions, setSessions] = React.useState<Array<{ key: string; open: boolean }>>([]);
@@ -179,11 +182,18 @@ export const Footer: React.FC = () => {
             </span>
           </button>
         )}
-        <span dir="ltr" className="hidden lg:inline font-mono border-s border-border/70 ps-2.5 truncate max-w-[260px]">
-          {sourceLabel} · {symbol} ({timeframe})
+        <span
+          dir="ltr"
+          data-testid="footer-symbol-meta"
+          className="hidden lg:inline font-mono border-s border-border/70 ps-2.5 truncate max-w-[260px]"
+        >
+          {isBlindReplay
+            ? `${tx("وضع الإعادة العمياء", "Blind Replay")} · •••• (${timeframe})`
+            : `${sourceLabel} · ${symbol} (${timeframe})`}
         </span>
-        {countdown && countdownVisible && (
+        {!isBlindReplay && countdown && countdownVisible && (
           <span
+            data-testid="footer-bar-countdown"
             className="font-mono tabular-nums text-xs text-accent"
             title={tx("إغلاق الشمعة", "Bar close")}
           >

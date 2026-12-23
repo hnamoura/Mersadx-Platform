@@ -26,6 +26,7 @@ import {
   History,
   Smartphone,
   LifeBuoy,
+  Calculator,
 } from "lucide-react";
 
 const PRIMARY_NAV = [
@@ -38,6 +39,7 @@ const PRIMARY_NAV = [
 ];
 
 const ECOSYSTEM_NAV = [
+  { href: "/tools", ar: "الأدوات والحاسبات", en: "Tools & Clock", icon: Calculator },
   { href: "/portfolio", ar: "المحفظة", en: "Portfolio", icon: Wallet },
   { href: "/ideas", ar: "أفكار التداول", en: "Trade Ideas", icon: Lightbulb },
   { href: "/heatmap", ar: "الخريطة الحرارية", en: "Heatmap", icon: LayoutGrid },
@@ -138,15 +140,22 @@ export function MarketingNav({ activePath = "/" }: { activePath?: string }) {
                 role="menu"
                 className="absolute top-full end-0 mt-2 w-[360px] rounded-xl glass-floating p-2 grid grid-cols-2 gap-1 z-[80]"
               >
-                {ECOSYSTEM_NAV.map((item) => {
+                {ECOSYSTEM_NAV.map((item, idx) => {
                   const active = activePath === item.href;
                   const Icon = item.icon;
+                  const spanFull = ECOSYSTEM_NAV.length % 2 === 1 && idx === 0;
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
                       onClick={() => setEcoOpen(false)}
                       className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs transition-colors ${
+                        spanFull
+                          ? `col-span-2 border border-border/50 ${
+                              theme === "dark" ? "bg-white/[0.04]" : "bg-slate-900/[0.03]"
+                            }`
+                          : ""
+                      } ${
                         active
                           ? "glass-chip-active font-semibold"
                           : theme === "dark"

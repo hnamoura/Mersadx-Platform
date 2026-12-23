@@ -4,6 +4,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import {
   useChartStore,
+  computeReplayTickParams,
   type ChartType,
   type Timeframe,
   type SplitLayout,
@@ -18,6 +19,7 @@ import { KLineChartAdapter } from "@/components/chart/KLineChartAdapter";
 import { TopBar, DrawingRail, Watchlist, Footer, MobileNav, CHART_TYPE_LABELS } from "@/components/layout/shell";
 import { ChartNav, FoldChip, CompareBar, ChartSettingsGear, DateRangeBar, ScaleControlsStrip } from "@/components/chart/nav";
 import { ChartReplayBar } from "@/components/chart/ChartReplayBar";
+import { RadialToolWheel } from "@/components/chart/RadialToolWheel";
 import { ChartFloatingPip } from "@/components/chart/ChartFloatingPip";
 import { PaneSymbolModal, GoToDateModal } from "@/components/chart/ChartQuickModals";
 import type { LiveChatMessage } from "@/components/chart/LiveRoomPanel";
@@ -164,6 +166,8 @@ export default function ChartPage() {
     setReplaySpeed,
     replayPickingBar,
     setReplayPickingBar,
+    replayBlindMode,
+    setReplayBlindMode,
     zenMode,
     setZenMode,
     paneSymbols,
@@ -659,8 +663,7 @@ export default function ChartPage() {
   // Auto-advance replay bar timer scaled by speed & auto-stop at end
   React.useEffect(() => {
     if (!replayMode || !replayPlaying) return;
-    const stepBars = replaySpeed >= 50 ? Math.floor(replaySpeed / 12) : replaySpeed >= 25 ? 2 : 1;
-    const ms = Math.max(40, Math.round(600 / replaySpeed));
+    const { stepBars, intervalMs: ms } = computeReplayTickParams(replaySpeed);
     const timer = setInterval(() => {
       const total = chartActionsRef.current?.getReplayState?.().totalBars;
       setReplayVisibleCount((n) => {
@@ -674,6 +677,41 @@ export default function ChartPage() {
     }, ms);
     return () => clearInterval(timer);
   }, [replayMode, replayPlaying, replaySpeed, setReplayVisibleCount, setReplayPlaying, chartActionsRef]);
+
+  // Mask browser URL & document title while Blind Replay is active (G-14)
+  const blindSavedMetaRef = React.useRef<{ url: string; title: string } | null>(null);
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+    const isBlind = replayMode && replayBlindMode;
+    if (isBlind) {
+      if (!blindSavedMetaRef.current) {
+        blindSavedMetaRef.current = {
+          url: `${window.location.pathname}${window.location.search}${window.location.hash}`,
+          title: document.title,
+        };
+      }
+      window.history.replaceState(null, "", "/chart?mode=blind");
+      document.title = "Blind Replay | MersadX";
+      return;
+    }
+    if (blindSavedMetaRef.current) {
+      const saved = blindSavedMetaRef.current;
+      blindSavedMetaRef.current = null;
+      window.history.replaceState(null, "", saved.url);
+      document.title = saved.title;
+    }
+  }, [replayMode, replayBlindMode]);
+
+  React.useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && blindSavedMetaRef.current) {
+        const saved = blindSavedMetaRef.current;
+        blindSavedMetaRef.current = null;
+        window.history.replaceState(null, "", saved.url);
+        document.title = saved.title;
+      }
+    };
+  }, []);
 
   // Keep Document PiP and floating price card updated live
   React.useEffect(() => {
@@ -1150,6 +1188,7 @@ export default function ChartPage() {
 
           <div className="flex-1 min-h-0 flex overflow-hidden">
           <div ref={splitContainerRef} dir="ltr" className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
+          <RadialToolWheel containerRef={splitContainerRef} />
           {zenMode && (
             <button
               type="button"
@@ -1458,6 +1497,8 @@ export default function ChartPage() {
                 setReplayDateInput={setReplayDateInput}
                 replayPickingBar={replayPickingBar}
                 setReplayPickingBar={setReplayPickingBar}
+                replayBlindMode={replayBlindMode}
+                setReplayBlindMode={setReplayBlindMode}
                 paperOpen={paperOpen}
                 setPaperOpen={setPaperOpen}
                 replayTesterOpen={replayTesterOpen}

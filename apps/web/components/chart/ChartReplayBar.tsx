@@ -1,21 +1,23 @@
 "use client";
 
 import * as React from "react";
-import { Pause, Play, Scissors, Shuffle, SkipBack, SkipForward, X } from "lucide-react";
+import { Eye, EyeOff, Pause, Play, Scissors, Shuffle, SkipBack, SkipForward, X } from "lucide-react";
 import { useLocale } from "@/lib/locale";
-import type { ChartControllerActions } from "@/lib/store";
+import { REPLAY_SPEEDS, type ChartControllerActions, type ReplaySpeed } from "@/lib/store";
 
 interface ChartReplayBarProps {
   replayVisibleCount: number;
   setReplayVisibleCount: (val: number | ((prev: number) => number)) => void;
   replayPlaying: boolean;
   setReplayPlaying: (val: boolean) => void;
-  replaySpeed: 1 | 2 | 5 | 10 | 25 | 50 | 100;
-  setReplaySpeed: (val: 1 | 2 | 5 | 10 | 25 | 50 | 100) => void;
+  replaySpeed: ReplaySpeed;
+  setReplaySpeed: (val: ReplaySpeed) => void;
   replayDateInput: string;
   setReplayDateInput: (val: string) => void;
   replayPickingBar: boolean;
   setReplayPickingBar: (val: boolean) => void;
+  replayBlindMode: boolean;
+  setReplayBlindMode: (val: boolean) => void;
   paperOpen: boolean;
   setPaperOpen: React.Dispatch<React.SetStateAction<boolean>>;
   replayTesterOpen: boolean;
@@ -35,6 +37,8 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
   setReplayDateInput,
   replayPickingBar,
   setReplayPickingBar,
+  replayBlindMode,
+  setReplayBlindMode,
   paperOpen,
   setPaperOpen,
   replayTesterOpen,
@@ -46,9 +50,11 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
   const total = Math.max(20, chartActionsRef.current?.getReplayState?.().totalBars ?? 250);
 
   return (
-    <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl glass-floating text-xs tabular-nums">
+    <div className="pointer-events-auto flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl glass-floating text-xs tabular-nums max-w-full">
       <span className="font-mono text-accent font-semibold">
-        {tx(`الإعادة (${replayVisibleCount} شمعة)`, `Replay (${replayVisibleCount} bars)`)}
+        {replayBlindMode
+          ? tx(`إعادة عمياء (${replayVisibleCount} شمعة)`, `Blind Replay (${replayVisibleCount} bars)`)
+          : tx(`الإعادة (${replayVisibleCount} شمعة)`, `Replay (${replayVisibleCount} bars)`)}
       </span>
       <button
         onClick={() => setReplayVisibleCount((n) => Math.max(10, n - 1))}
@@ -71,12 +77,19 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
       >
         <SkipForward className="w-3.5 h-3.5" />
       </button>
-      <div className="flex items-center gap-0.5 border-s border-border ps-1.5">
-        {([1, 2, 5, 10, 25, 50, 100] as const).map((sp) => (
+      <div
+        className="flex flex-wrap items-center gap-0.5 border-s border-border ps-1.5 max-w-full overflow-x-auto no-scrollbar"
+        role="group"
+        aria-label={tx("سرعة الإعادة", "Replay speed")}
+      >
+        {REPLAY_SPEEDS.map((sp) => (
           <button
             key={sp}
+            type="button"
+            data-testid={`replay-speed-${sp}`}
+            aria-pressed={replaySpeed === sp}
             onClick={() => setReplaySpeed(sp)}
-            className={`px-1 py-0.5 rounded font-mono text-xs ${
+            className={`px-1 py-0.5 rounded font-mono text-xs tabular-nums shrink-0 ${
               replaySpeed === sp ? "bg-accent text-white" : "text-muted hover:text-text"
             }`}
           >
@@ -84,21 +97,55 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
           </button>
         ))}
       </div>
-      <input
-        type="date"
-        value={replayDateInput}
-        onChange={(e) => {
-          const val = e.target.value;
-          setReplayDateInput(val);
-          const ts = Date.parse(`${val}T00:00:00Z`);
-          if (Number.isFinite(ts)) {
-            chartActionsRef.current?.jumpToReplayDate?.(ts);
-          }
-        }}
-        className="hidden sm:inline-block rounded-md glass-input px-1.5 py-0.5 text-xs font-mono outline-none"
-        title={tx("الانتقال لتاريخ البداية", "Jump replay to date")}
-        aria-label="Replay start date"
-      />
+      <button
+        type="button"
+        data-testid="replay-blind-toggle"
+        aria-pressed={replayBlindMode}
+        onClick={() => setReplayBlindMode(!replayBlindMode)}
+        className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium transition-colors ${
+          replayBlindMode ? "glass-chip-active" : "glass-chip"
+        }`}
+        title={tx("إخفاء الرمز والتاريخ لتدريب خالٍ من التحيز", "Hide symbol & dates for unbiased backtesting")}
+      >
+        {replayBlindMode ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+        <span className="hidden sm:inline">{tx("وضع أعمى", "Blind")}</span>
+      </button>
+      {replayBlindMode ? (
+        <>
+          <span
+            data-testid="replay-blind-date-mask"
+            className="hidden sm:inline-block rounded-md glass-input px-2 py-0.5 text-xs font-mono text-muted select-none tabular-nums"
+          >
+            ••••-••-••
+          </span>
+          <button
+            type="button"
+            data-testid="replay-blind-reveal"
+            onClick={() => setReplayBlindMode(false)}
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-accent text-white text-xs font-semibold hover:opacity-90 transition-opacity"
+            title={tx("كشف الرمز والتاريخ مع متابعة الإعادة", "Reveal symbol & dates while staying in Replay")}
+          >
+            <Eye className="w-3 h-3" />
+            <span>{tx("كشف الرمز والتاريخ", "Reveal")}</span>
+          </button>
+        </>
+      ) : (
+        <input
+          type="date"
+          value={replayDateInput}
+          onChange={(e) => {
+            const val = e.target.value;
+            setReplayDateInput(val);
+            const ts = Date.parse(`${val}T00:00:00Z`);
+            if (Number.isFinite(ts)) {
+              chartActionsRef.current?.jumpToReplayDate?.(ts);
+            }
+          }}
+          className="hidden sm:inline-block rounded-md glass-input px-1.5 py-0.5 text-xs font-mono outline-none"
+          title={tx("الانتقال لتاريخ البداية", "Jump replay to date")}
+          aria-label="Replay start date"
+        />
+      )}
       <button
         type="button"
         onClick={() => chartActionsRef.current?.jumpToExtremeReplay?.("ath")}
@@ -179,6 +226,7 @@ export const ChartReplayBar: React.FC<ChartReplayBarProps> = ({
       <button
         onClick={() => {
           setReplayTesterOpen(false);
+          setReplayBlindMode(false);
           setReplayMode(false);
         }}
         className="p-1 rounded hover:bg-surface-2 text-muted hover:text-down"
