@@ -200,7 +200,7 @@ export const Footer: React.FC = () => {
             ⏱ {countdown}
           </span>
         )}
-        <MacroGaugesStrip compact className="hidden xl:flex border-s border-border ps-2" />
+        <MacroGaugesStrip compact className="hidden xl:flex border-s border-border ps-2 max-w-[460px]" />
       </div>
 
       <div className="flex items-center gap-2.5 shrink-0">

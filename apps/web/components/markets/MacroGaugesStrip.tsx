@@ -1,90 +1,204 @@
 "use client";
 
 import * as React from "react";
-import { fetchMarketMacro, type MacroGaugesPayload } from "@/lib/market-data";
+import Link from "next/link";
+import {
+  fetchCryptoDominance,
+  fetchMarketMacro,
+  type CryptoDominanceSnapshot,
+  type MacroGaugesPayload,
+} from "@/lib/market-data";
+import {
+  CHARTABLE_DOMINANCE_SYMBOLS,
+  formatDominancePct,
+} from "@/lib/crypto-dominance";
 import { formatCompactUsd } from "@mersadx/shared";
 
 interface MacroGaugesStripProps {
   compact?: boolean;
   className?: string;
+  /** Optional externally provided dominance snapshot (e.g. from TanStack Query on /markets). */
+  dominance?: CryptoDominanceSnapshot | null;
 }
 
 export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
   compact = false,
   className = "",
+  dominance: externalDominance,
 }) => {
   const [data, setData] = React.useState<MacroGaugesPayload | null>(null);
+  const [fetchedDom, setFetchedDom] = React.useState<CryptoDominanceSnapshot | null>(null);
 
   React.useEffect(() => {
     let active = true;
-    const load = () => {
+    const loadMacro = () => {
       void fetchMarketMacro().then((res) => {
         if (active && res) setData(res);
       });
     };
-    load();
-    const id = setInterval(load, 60_000);
+    loadMacro();
+    const id = setInterval(loadMacro, 60_000);
     return () => {
       active = false;
       clearInterval(id);
     };
   }, []);
 
-  if (!data?.gauges) return null;
+  React.useEffect(() => {
+    if (externalDominance !== undefined) return;
+    let active = true;
+    const loadDom = () => {
+      void fetchCryptoDominance().then((res) => {
+        if (active && res) setFetchedDom(res);
+      });
+    };
+    loadDom();
+    const id = setInterval(loadDom, 90_000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, [externalDominance]);
 
-  const { DXY, "BTC.D": btcD, TOTAL } = data.gauges;
-  if (!DXY && !btcD && !TOTAL) return null;
+  const dom = externalDominance !== undefined ? externalDominance : fetchedDom;
+  const dxy = data?.gauges?.DXY ?? null;
+  const fallbackBtcD = data?.gauges?.["BTC.D"] ?? null;
+  const fallbackTotal = data?.gauges?.TOTAL ?? null;
+
+  if (!dxy && !dom && !fallbackBtcD && !fallbackTotal) return null;
 
   const chipCls = compact
-    ? "inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-2/80 border border-border/50 text-[10px] font-mono whitespace-nowrap"
-    : "inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-2 border border-border text-xs font-mono whitespace-nowrap";
+    ? "inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-surface-2/80 border border-border/50 text-[10px] font-mono tabular-nums whitespace-nowrap shrink-0"
+    : "inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-surface-2 border border-border text-xs font-mono tabular-nums whitespace-nowrap shrink-0";
+
+  const interactiveCls = `${chipCls} hover:border-accent/60 hover:text-text transition-colors`;
+
+  const renderDomChip = (
+    ticker: "BTC.D" | "ETH.D" | "SOL.D" | "USDT.D" | "OTHERS.D",
+    labelTitle: string,
+    fallbackVal?: number | null
+  ) => {
+    const metric = dom?.dominance?.[ticker];
+    const value = metric?.value ?? fallbackVal ?? null;
+    if (value == null || !Number.isFinite(value)) return null;
+    const delta = metric?.change24hPp ?? null;
+    const content = (
+      <>
+        <span className="text-muted">{ticker}</span>
+        <strong dir="ltr" className="text-text">
+          {formatDominancePct(value, 1)}
+        </strong>
+        {!compact && delta != null && Math.abs(delta) >= 0.01 && (
+          <span
+            dir="ltr"
+            className={delta >= 0 ? "text-up" : "text-down"}
+          >
+            {delta >= 0 ? "+" : ""}
+            {delta.toFixed(2)}%
+          </span>
+        )}
+      </>
+    );
+
+    if (CHARTABLE_DOMINANCE_SYMBOLS.has(ticker)) {
+      return (
+        <Link
+          key={ticker}
+          href={`/chart?symbol=${encodeURIComponent(ticker)}`}
+          className={interactiveCls}
+          title={`${labelTitle} (TV Top-125 Basis)`}
+        >
+          {content}
+        </Link>
+      );
+    }
+
+    return (
+      <span
+        key={ticker}
+        className={chipCls}
+        title={`${labelTitle} (TV Top-125 Basis)`}
+      >
+        {content}
+      </span>
+    );
+  };
+
+  const totalUsd = dom?.totalUsd ?? fallbackTotal?.value ?? null;
+  const totalChg = dom?.totalChange24hPct ?? fallbackTotal?.changePct ?? null;
+  const total3Usd = dom?.total3Usd ?? null;
+  const total3Chg = dom?.total3Change24hPct ?? null;
 
   return (
     <div
       data-testid="macro-gauges-strip"
-      className={`flex flex-wrap items-center gap-1.5 ${className}`}
+      className={`flex items-center gap-1.5 min-w-0 ${
+        compact ? "flex-nowrap overflow-x-auto no-scrollbar" : "flex-wrap"
+      } ${className}`}
     >
-      {DXY && (
+      {dxy && (
         <span className={chipCls} title="US Dollar Index (DXY)">
           <span className="text-muted">DXY</span>
           <strong dir="ltr" className="text-text">
-            {DXY.value.toFixed(2)}
+            {dxy.value.toFixed(2)}
           </strong>
-          {DXY.changePct != null && (
+          {dxy.changePct != null && (
             <span
               dir="ltr"
-              className={DXY.changePct >= 0 ? "text-up" : "text-down"}
+              className={dxy.changePct >= 0 ? "text-up" : "text-down"}
             >
-              {DXY.changePct >= 0 ? "+" : ""}
-              {DXY.changePct.toFixed(2)}%
+              {dxy.changePct >= 0 ? "+" : ""}
+              {dxy.changePct.toFixed(2)}%
             </span>
           )}
         </span>
       )}
-      {btcD && (
-        <span className={chipCls} title="Bitcoin Dominance (BTC.D)">
-          <span className="text-muted">BTC.D</span>
-          <strong dir="ltr" className="text-text">
-            {btcD.value.toFixed(1)}%
-          </strong>
-        </span>
-      )}
-      {TOTAL && (
-        <span className={chipCls} title="Total Crypto Market Cap (TOTAL)">
+      {renderDomChip("BTC.D", "Bitcoin Dominance", fallbackBtcD?.value ?? null)}
+      {renderDomChip("ETH.D", "Ethereum Dominance")}
+      {renderDomChip("SOL.D", "Solana Dominance")}
+      {renderDomChip("USDT.D", "Tether Dominance")}
+      {renderDomChip("OTHERS.D", "Others Dominance (Ex. Top 10)")}
+      {totalUsd != null && totalUsd > 0 && (
+        <Link
+          href="/chart?symbol=TOTAL"
+          className={interactiveCls}
+          title="Total Crypto Market Cap — Top 125 (TOTAL)"
+        >
           <span className="text-muted">TOTAL</span>
           <strong dir="ltr" className="text-text">
-            {formatCompactUsd(TOTAL.value)}
+            {formatCompactUsd(totalUsd)}
           </strong>
-          {TOTAL.changePct != null && (
+          {totalChg != null && (
             <span
               dir="ltr"
-              className={TOTAL.changePct >= 0 ? "text-up" : "text-down"}
+              className={totalChg >= 0 ? "text-up" : "text-down"}
             >
-              {TOTAL.changePct >= 0 ? "+" : ""}
-              {TOTAL.changePct.toFixed(2)}%
+              {totalChg >= 0 ? "+" : ""}
+              {totalChg.toFixed(2)}%
             </span>
           )}
-        </span>
+        </Link>
+      )}
+      {total3Usd != null && total3Usd > 0 && (
+        <Link
+          href="/chart?symbol=TOTAL3"
+          className={interactiveCls}
+          title="Total Market Cap Excl. BTC & ETH — Top 125 (TOTAL3)"
+        >
+          <span className="text-muted">TOTAL3</span>
+          <strong dir="ltr" className="text-text">
+            {formatCompactUsd(total3Usd)}
+          </strong>
+          {!compact && total3Chg != null && (
+            <span
+              dir="ltr"
+              className={total3Chg >= 0 ? "text-up" : "text-down"}
+            >
+              {total3Chg >= 0 ? "+" : ""}
+              {total3Chg.toFixed(2)}%
+            </span>
+          )}
+        </Link>
       )}
     </div>
   );

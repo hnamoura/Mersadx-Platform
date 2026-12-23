@@ -1,0 +1,271 @@
+"use client";
+
+import * as React from "react";
+import { Info } from "lucide-react";
+import { formatCompactUsd } from "@mersadx/shared";
+import { useLocale } from "@/lib/locale";
+import {
+  CHARTABLE_DOMINANCE_SYMBOLS,
+  formatDominanceDelta,
+  formatDominancePct,
+  type CryptoDominanceSnapshot,
+  type DominanceTicker,
+  type MarketCapTicker,
+} from "@/lib/crypto-dominance";
+
+const SIDEBAR_DOMINANCE_ORDER: readonly DominanceTicker[] = [
+  "BTC.D",
+  "ETH.D",
+  "SOL.D",
+  "USDT.D",
+  "USDC.D",
+  "BNB.D",
+  "XRP.D",
+  "STABLE.D",
+  "OTHERS.D",
+];
+
+const SIDEBAR_CAP_ORDER: readonly MarketCapTicker[] = [
+  "TOTAL",
+  "TOTAL2",
+  "TOTAL3",
+  "OTHERS",
+];
+
+interface CryptoDominanceCardProps {
+  snapshot: CryptoDominanceSnapshot | null | undefined;
+  isLoading?: boolean;
+  onOpenChart?: (symbol: string) => void;
+}
+
+export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
+  snapshot,
+  isLoading = false,
+  onOpenChart,
+}) => {
+  const { locale, tx } = useLocale();
+  const [showBasisInfo, setShowBasisInfo] = React.useState(false);
+
+  const sourceLabel =
+    snapshot?.source === "coinpaprika_top125"
+      ? "CoinPaprika Top-125"
+      : "CoinGecko Top-125";
+
+  return (
+    <div
+      data-testid="crypto-dominance-card"
+      className="mt-3 p-2.5 rounded-lg border border-border bg-surface text-xs space-y-2"
+    >
+      <div className="flex items-start justify-between gap-1.5">
+        <p className="font-semibold text-accent text-xs leading-tight">
+          {tx("هيمنة السوق العالمي", "Global Crypto Dominance")}
+        </p>
+        <button
+          type="button"
+          data-testid="dominance-basis-toggle"
+          aria-expanded={showBasisInfo}
+          onClick={() => setShowBasisInfo((v) => !v)}
+          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-border/80 bg-surface-2 text-[10px] font-medium text-muted hover:text-text hover:border-accent/50 transition-colors shrink-0"
+          title={tx(
+            "أساس أفضل 125 عملة (متوافق مع TradingView CRYPTOCAP)",
+            "TradingView CRYPTOCAP Top-125 Market Cap Basis"
+          )}
+        >
+          <Info className="w-2.5 h-2.5 shrink-0" />
+          <span>{tx("أفضل 125", "TV Top-125")}</span>
+        </button>
+      </div>
+
+      {showBasisInfo && (
+        <div
+          data-testid="dominance-basis-info"
+          className="rounded border border-border/70 bg-surface-2/70 px-2 py-1.5 text-[10px] text-muted leading-relaxed space-y-0.5"
+        >
+          <p className="text-text font-medium">
+            {tx("أساس أفضل 125 عملة", "TV Top-125 Basis")}
+          </p>
+          <p>
+            {tx(
+              "تُحسب النسب من مجموع القيمة السوقية لأكبر 125 عملة رقمية (CRYPTOCAP).",
+              "Computed from real market caps of the top 125 coins (CRYPTOCAP basis)."
+            )}
+          </p>
+          {snapshot && (
+            <p className="font-mono tabular-nums" dir="ltr">
+              {sourceLabel} · n={snapshot.coinCount}
+              {snapshot.stale ? " · stale" : ""}
+            </p>
+          )}
+        </div>
+      )}
+
+      {isLoading && !snapshot ? (
+        <div className="space-y-1.5 py-1">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="h-4 rounded mx-skeleton" />
+          ))}
+        </div>
+      ) : !snapshot ? (
+        <div className="py-2 text-center text-[11px] text-muted">
+          {tx("بيانات الهيمنة غير متاحة حالياً —", "Dominance data unavailable —")}
+        </div>
+      ) : (
+        <>
+          <div className="space-y-1.5">
+            {SIDEBAR_DOMINANCE_ORDER.map((ticker) => {
+              const metric = snapshot.dominance[ticker];
+              const pct = metric?.value ?? null;
+              const deltaText = formatDominanceDelta(metric?.change24hPp ?? null);
+              const barWidth =
+                pct != null && Number.isFinite(pct)
+                  ? Math.max(0, Math.min(100, pct))
+                  : 0;
+              const chartable =
+                Boolean(onOpenChart) && CHARTABLE_DOMINANCE_SYMBOLS.has(ticker);
+              const titleText = metric
+                ? `${locale === "ar" ? metric.labelAr : metric.labelEn} (${ticker}): ${formatDominancePct(metric.value)} · ${formatCompactUsd(metric.marketCapUsd)}${chartable ? (locale === "ar" ? " — اضغط لفتح الرسم" : " — Click to open chart") : ""}`
+                : `${ticker}: —`;
+
+              const rowContent = (
+                <>
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-mono tabular-nums">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-1.5 h-1.5 rounded-full shrink-0"
+                        style={{ backgroundColor: metric?.color ?? "#64748b" }}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className={`truncate font-medium ${
+                          chartable
+                            ? "text-muted group-hover:text-accent transition-colors"
+                            : "text-muted"
+                        }`}
+                      >
+                        {ticker}
+                      </span>
+                    </span>
+                    <span className="flex items-center gap-1 shrink-0">
+                      {deltaText && (
+                        <span
+                          dir="ltr"
+                          className={`text-[10px] ${
+                            (metric?.change24hPp ?? 0) > 0
+                              ? "text-up"
+                              : (metric?.change24hPp ?? 0) < 0
+                                ? "text-down"
+                                : "text-muted"
+                          }`}
+                        >
+                          {deltaText}
+                        </span>
+                      )}
+                      <span dir="ltr" className="text-text font-semibold w-12 text-end">
+                        {formatDominancePct(pct)}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="h-1 w-full rounded-full bg-surface-2 overflow-hidden mt-0.5">
+                    <div
+                      className="h-full rounded-full transition-all duration-200"
+                      style={{
+                        width: `${barWidth.toFixed(1)}%`,
+                        backgroundColor: metric?.color ?? "#64748b",
+                      }}
+                    />
+                  </div>
+                </>
+              );
+
+              if (chartable) {
+                return (
+                  <button
+                    key={ticker}
+                    type="button"
+                    data-testid={`dom-row-${ticker}`}
+                    onClick={() => onOpenChart?.(ticker)}
+                    title={titleText}
+                    className="group block w-full text-start rounded px-1 py-0.5 -mx-1 hover:bg-surface-2/80 transition-colors cursor-pointer"
+                  >
+                    {rowContent}
+                  </button>
+                );
+              }
+
+              return (
+                <div
+                  key={ticker}
+                  data-testid={`dom-row-${ticker}`}
+                  title={titleText}
+                  className="px-1 py-0.5 -mx-1"
+                >
+                  {rowContent}
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="pt-2 mt-1 border-t border-border/70 grid grid-cols-2 gap-1.5">
+            {SIDEBAR_CAP_ORDER.map((capTicker) => {
+              const cap = snapshot.caps[capTicker];
+              const chartable =
+                Boolean(onOpenChart) && CHARTABLE_DOMINANCE_SYMBOLS.has(capTicker);
+              const chg = cap.change24hPct;
+              const inner = (
+                <>
+                  <div className="flex items-center justify-between gap-1 text-[10px]">
+                    <span className="font-mono text-muted group-hover:text-accent transition-colors">
+                      {capTicker}
+                    </span>
+                    {chg != null && (
+                      <span
+                        dir="ltr"
+                        className={`font-mono tabular-nums ${
+                          chg >= 0 ? "text-up" : "text-down"
+                        }`}
+                      >
+                        {chg >= 0 ? "+" : ""}
+                        {chg.toFixed(1)}%
+                      </span>
+                    )}
+                  </div>
+                  <div
+                    dir="ltr"
+                    className="font-mono tabular-nums text-[11px] font-semibold text-text text-start mt-0.5"
+                  >
+                    {formatCompactUsd(cap.valueUsd)}
+                  </div>
+                </>
+              );
+
+              if (chartable) {
+                return (
+                  <button
+                    key={capTicker}
+                    type="button"
+                    data-testid={`dom-cap-${capTicker}`}
+                    onClick={() => onOpenChart?.(capTicker)}
+                    title={`${locale === "ar" ? cap.labelAr : cap.labelEn} — ${tx("اضغط لفتح الرسم", "Click to open chart")}`}
+                    className="group rounded border border-border/60 bg-surface-2/50 hover:border-accent/50 px-1.5 py-1 text-start transition-colors cursor-pointer"
+                  >
+                    {inner}
+                  </button>
+                );
+              }
+
+              return (
+                <div
+                  key={capTicker}
+                  data-testid={`dom-cap-${capTicker}`}
+                  className="rounded border border-border/60 bg-surface-2/50 px-1.5 py-1 text-start"
+                >
+                  {inner}
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </div>
+  );
+};

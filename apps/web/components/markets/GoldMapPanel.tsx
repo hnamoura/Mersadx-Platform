@@ -20,6 +20,7 @@ export interface GoldMapPanelProps {
 
 interface GoldMapFetchPayload {
   seriesBySymbol: Record<string, DailyClosePoint[]>;
+  sourceBySymbol: Record<string, string>;
   failedSymbols: string[];
 }
 
@@ -54,6 +55,7 @@ export function GoldMapPanel({ onOpenChart }: GoldMapPanelProps) {
         GOLD_MAP_ASSETS.map((asset) => fetchUnifiedKlines(asset.symbol, "1d", 140))
       );
       const seriesBySymbol: Record<string, DailyClosePoint[]> = {};
+      const sourceBySymbol: Record<string, string> = {};
       const failedSymbols: string[] = [];
 
       results.forEach((res, idx) => {
@@ -63,13 +65,16 @@ export function GoldMapPanel({ onOpenChart }: GoldMapPanelProps) {
             timestamp: k.openTime,
             close: k.close,
           }));
+          if (res.value.source) {
+            sourceBySymbol[sym] = res.value.source;
+          }
         } else {
           seriesBySymbol[sym] = [];
           failedSymbols.push(sym);
         }
       });
 
-      return { seriesBySymbol, failedSymbols };
+      return { seriesBySymbol, sourceBySymbol, failedSymbols };
     },
   });
 
@@ -196,13 +201,25 @@ export function GoldMapPanel({ onOpenChart }: GoldMapPanelProps) {
             </strong>
           </div>
 
-          <div className="flex items-center gap-1.5">
+          <div
+            className="flex items-center gap-1.5"
+            title={
+              matrixResult.regime.silverPrice !== null
+                ? `${tx("سعر الفضة المستخدم", "Silver feed")} (SI=F${candlesQuery.data?.sourceBySymbol?.["SI=F"] ? ` · ${candlesQuery.data.sourceBySymbol["SI=F"]}` : ""}): $${matrixResult.regime.silverPrice.toFixed(2)}`
+                : undefined
+            }
+          >
             <span className="text-muted">{tx("نسبة XAU/XAG", "XAU/XAG")}</span>
             <strong dir="ltr" className="font-mono tabular-nums text-text">
               {matrixResult.regime.goldSilverRatio !== null
                 ? `${matrixResult.regime.goldSilverRatio.toFixed(1)}×`
                 : "—"}
             </strong>
+            {matrixResult.regime.silverPrice !== null && (
+              <span dir="ltr" className="hidden lg:inline text-[11px] font-mono tabular-nums text-muted">
+                (XAG ${matrixResult.regime.silverPrice.toFixed(2)})
+              </span>
+            )}
             <span className="hidden sm:inline text-[11px] text-muted">
               ({locale === "ar" ? matrixResult.regime.gsrLabelAr : matrixResult.regime.gsrLabelEn})
             </span>

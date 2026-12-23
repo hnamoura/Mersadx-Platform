@@ -9,8 +9,9 @@ import {
 } from "@mersadx/shared";
 export type { Kline };
 import { getApiBaseUrl, getAuthFetchHeaders } from "@/lib/api";
+import type { CryptoDominanceSnapshot } from "@/lib/crypto-dominance";
 import type { OHLCV } from "@/lib/orderflow-types";
-export type { OHLCV };
+export type { OHLCV, CryptoDominanceSnapshot };
 
 export interface MarketCandle {
   timestamp: number;
@@ -248,12 +249,16 @@ export async function fetchMarketQuotes(
 }
 
 export interface GlobalCryptoStats {
-  btcDominance: number;
-  ethDominance: number;
-  usdtDominance?: number;
+  btcDominance: number | null;
+  ethDominance: number | null;
+  usdtDominance?: number | null;
   totalMarketCapUsd: number;
-  marketCapChange24h: number;
+  marketCapChange24h: number | null;
   activeCryptos: number;
+  basis?: "tv-top-125";
+  source?: string;
+  stale?: boolean;
+  dominance?: CryptoDominanceSnapshot | null;
   fearGreed?: {
     value: number;
     classification: string;
@@ -306,18 +311,60 @@ export interface MacroGaugesPayload {
   updatedAt: number;
 }
 
-export async function fetchGlobalCrypto(): Promise<GlobalCryptoStats> {
-  try {
-    const backendRes = await fetch(`${marketApiBase()}/api/v1/market/global`, {
-      headers: await getAuthFetchHeaders(),
-    });
-    if (backendRes.ok) return (await backendRes.json()) as GlobalCryptoStats;
-  } catch {
-    // fallback to Next.js API route cleanly
+const CLIENT_DOMINANCE_TTL_MS = 60_000;
+let _clientDominanceCache: { data: CryptoDominanceSnapshot; fetchedAt: number } | null = null;
+let _clientDominanceInFlight: Promise<CryptoDominanceSnapshot | null> | null = null;
+
+/**
+ * Shared client-side Top-125 crypto dominance fetcher with 60s TTL cache and
+ * in-flight deduplication so sidebar, macro strip, and chart footer share one request.
+ */
+export async function fetchCryptoDominance(options?: {
+  force?: boolean;
+}): Promise<CryptoDominanceSnapshot | null> {
+  const now = Date.now();
+  if (
+    !options?.force &&
+    _clientDominanceCache &&
+    now - _clientDominanceCache.fetchedAt < CLIENT_DOMINANCE_TTL_MS
+  ) {
+    return _clientDominanceCache.data;
   }
-  const res = await fetch(`/api/market/global`);
-  if (!res.ok) throw new Error(`Global proxy ${res.status}`);
-  return (await res.json()) as GlobalCryptoStats;
+  if (_clientDominanceInFlight) {
+    return _clientDominanceInFlight;
+  }
+  _clientDominanceInFlight = (async () => {
+    try {
+      const res = await fetch("/api/market/dominance");
+      if (!res.ok) return _clientDominanceCache?.data ?? null;
+      const data = (await res.json()) as CryptoDominanceSnapshot;
+      if (!data || data.basis !== "tv-top-125" || !Number.isFinite(data.totalUsd) || data.totalUsd <= 0) {
+        return _clientDominanceCache?.data ?? null;
+      }
+      _clientDominanceCache = { data, fetchedAt: Date.now() };
+      return data;
+    } catch {
+      return _clientDominanceCache?.data ?? null;
+    } finally {
+      _clientDominanceInFlight = null;
+    }
+  })();
+  return _clientDominanceInFlight;
+}
+
+export async function fetchGlobalCrypto(): Promise<GlobalCryptoStats> {
+  // Primary: unified Next.js server-cached Top-125 endpoint (fixes stale/missing ETH.D)
+  try {
+    const res = await fetch(`/api/market/global`);
+    if (res.ok) return (await res.json()) as GlobalCryptoStats;
+  } catch {
+    // fallback to backend global endpoint cleanly
+  }
+  const backendRes = await fetch(`${marketApiBase()}/api/v1/market/global`, {
+    headers: await getAuthFetchHeaders(),
+  });
+  if (!backendRes.ok) throw new Error(`Global proxy ${backendRes.status}`);
+  return (await backendRes.json()) as GlobalCryptoStats;
 }
 
 export async function fetchMarketMacro(): Promise<MacroGaugesPayload | null> {

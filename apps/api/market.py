@@ -528,16 +528,28 @@ async def fetch_crypto_index_ohlcv(
     return all_map[sym]
 
 
+_TWELVE_DATA_FUTURES_MAP: Dict[str, str] = {
+    "GC=F": "XAU/USD",
+    "SI=F": "XAG/USD",
+}
+
+
 async def _fetch_sanctioned_realtime_ohlcv(symbol: str, interval: str) -> Optional[Dict[str, Any]]:
     """Use env-configured sanctioned real-time market feeds (Twelve Data / Finnhub / Alpaca) when present."""
     td_key = (os.getenv("TWELVE_DATA_API_KEY") or "").strip()
     if td_key:
         td_iv_map = {"1m": "1min", "5m": "5min", "15m": "15min", "30m": "30min", "1h": "1h", "4h": "4h", "1d": "1day", "1w": "1week"}
         td_iv = td_iv_map.get(interval)
-        if td_iv:
-            td_sym = symbol.replace("=X", "").replace("=F", "")
-            if len(td_sym) == 6 and symbol.endswith("=X"):
-                td_sym = f"{td_sym[:3]}/{td_sym[3:]}"
+        sym_upper = symbol.upper()
+        # Never strip "=F" blindly — e.g. "SI=F" would resolve to an unrelated US stock ticker "SI"
+        if sym_upper.endswith("=F"):
+            td_sym: Optional[str] = _TWELVE_DATA_FUTURES_MAP.get(sym_upper)
+        elif sym_upper.endswith("=X"):
+            raw_fx = sym_upper[:-2]
+            td_sym = f"{raw_fx[:3]}/{raw_fx[3:]}" if len(raw_fx) == 6 else None
+        else:
+            td_sym = symbol
+        if td_iv and td_sym:
             try:
                 async with httpx.AsyncClient(timeout=10.0) as client:
                     res = await client.get(
@@ -1160,11 +1172,13 @@ async def fetch_global_crypto() -> Dict[str, Any]:
             raw = data.get("data") or {}
             pct_map = raw.get("market_cap_percentage") or {}
             cap_map = raw.get("total_market_cap") or {}
+            btc_dom = float(pct_map.get("btc") or 0.0)
+            eth_dom = float(pct_map.get("eth") or 0.0)
             usdt_dom = float(pct_map.get("usdt") or 0.0)
             payload = {
-                "btcDominance": round(float(pct_map.get("btc") or 0.0), 2),
-                "ethDominance": round(float(pct_map.get("eth") or 0.0), 2),
-                "usdtDominance": round(usdt_dom, 2) if usdt_dom > 0 else 4.8,
+                "btcDominance": round(btc_dom, 2) if btc_dom > 0 else None,
+                "ethDominance": round(eth_dom, 2) if eth_dom > 0 else None,
+                "usdtDominance": round(usdt_dom, 2) if usdt_dom > 0 else None,
                 "totalMarketCapUsd": float(cap_map.get("usd") or 0.0),
                 "marketCapChange24h": round(float(raw.get("market_cap_change_percentage_24h_usd") or 0.0), 2),
                 "activeCryptos": int(raw.get("active_cryptocurrencies") or 0),
@@ -1178,18 +1192,30 @@ async def fetch_global_crypto() -> Dict[str, Any]:
                 cp = await _fetch_json_url(client, "https://api.coinpaprika.com/v1/global")
                 if isinstance(cp, dict) and cp.get("market_cap_usd"):
                     total_usd = float(cp.get("market_cap_usd") or 0.0)
-                    usdt_dom = 4.8
+                    btc_dom_raw = float(cp.get("bitcoin_dominance_percentage") or 0.0)
+                    eth_dom_raw = float(cp.get("ethereum_dominance_percentage") or 0.0)
+                    eth_dom_val: Optional[float] = round(eth_dom_raw, 2) if eth_dom_raw > 0 else None
+                    usdt_dom_val: Optional[float] = None
+                    # CoinPaprika /v1/global omits ETH.D and USDT.D; query tickers directly instead of returning 0.00% or fake 4.8%
+                    if eth_dom_val is None and total_usd > 0:
+                        try:
+                            eth_row = await _fetch_json_url(client, "https://api.coinpaprika.com/v1/tickers/eth-ethereum")
+                            eth_cap = float((((eth_row or {}).get("quotes") or {}).get("USD") or {}).get("market_cap") or 0.0)
+                            if eth_cap > 0:
+                                eth_dom_val = round((eth_cap / total_usd) * 100.0, 2)
+                        except Exception:
+                            pass
                     try:
                         tether = await _fetch_json_url(client, "https://api.coinpaprika.com/v1/tickers/usdt-tether")
                         usdt_cap = float((((tether or {}).get("quotes") or {}).get("USD") or {}).get("market_cap") or 0.0)
                         if usdt_cap > 0 and total_usd > 0:
-                            usdt_dom = round((usdt_cap / total_usd) * 100.0, 2)
+                            usdt_dom_val = round((usdt_cap / total_usd) * 100.0, 2)
                     except Exception:
                         pass
                     payload = {
-                        "btcDominance": round(float(cp.get("bitcoin_dominance_percentage") or 0.0), 2),
-                        "ethDominance": round(float(cp.get("ethereum_dominance_percentage") or 0.0), 2),
-                        "usdtDominance": usdt_dom,
+                        "btcDominance": round(btc_dom_raw, 2) if btc_dom_raw > 0 else None,
+                        "ethDominance": eth_dom_val,
+                        "usdtDominance": usdt_dom_val,
                         "totalMarketCapUsd": total_usd,
                         "marketCapChange24h": round(float(cp.get("market_cap_change_24h") or 0.0), 2),
                         "activeCryptos": int(cp.get("cryptocurrencies_number") or 0),

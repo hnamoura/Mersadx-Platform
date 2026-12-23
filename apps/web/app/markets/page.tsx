@@ -9,10 +9,12 @@ import { useChartStore } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { Sparkline } from "@/components/markets/Sparkline";
 import { MacroGaugesStrip } from "@/components/markets/MacroGaugesStrip";
+import { CryptoDominanceCard } from "@/components/markets/CryptoDominanceCard";
 import { GoldMapPanel } from "@/components/markets/GoldMapPanel";
 import { AssetIcon } from "@/components/ui/AssetIcon";
 import { MarketingNav } from "@/components/layout/MarketingNav";
 import {
+  fetchCryptoDominance,
   fetchMarketQuotes,
   fetchGlobalCrypto,
   fetchMarketNewsPayload,
@@ -81,6 +83,13 @@ export default function MarketsPage() {
     queryKey: ["market-global"],
     queryFn: fetchGlobalCrypto,
     refetchInterval: 120000,
+    retry: 1,
+  });
+
+  const dominanceQuery = useQuery({
+    queryKey: ["crypto-dominance"],
+    queryFn: () => fetchCryptoDominance(),
+    refetchInterval: 90000,
     retry: 1,
   });
 
@@ -197,12 +206,7 @@ export default function MarketsPage() {
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-muted">
-            <MacroGaugesStrip />
-            {globalQuery.data?.usdtDominance != null && (
-              <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border">
-                USDT.D <strong className="text-text">{globalQuery.data.usdtDominance.toFixed(1)}%</strong>
-              </span>
-            )}
+            <MacroGaugesStrip dominance={dominanceQuery.data ?? globalQuery.data?.dominance ?? null} />
             {globalQuery.data?.fearGreed && (
               <span className="px-1.5 py-0.5 rounded bg-surface-2 border border-border">
                 F&G{" "}
@@ -315,27 +319,11 @@ export default function MarketsPage() {
               </p>
             )}
           </div>
-          {globalQuery.data && (
-            <div className="mt-3 p-2.5 rounded border border-border bg-surface text-xs space-y-1.5">
-              <p className="font-semibold text-accent text-xs">
-                {tx("هيمنة السوق العالمي", "Global Crypto Dominance")}
-              </p>
-              <div className="flex justify-between font-mono text-xs">
-                <span className="text-muted">BTC.D</span>
-                <span className="text-text font-semibold">{globalQuery.data.btcDominance.toFixed(2)}%</span>
-              </div>
-              <div className="flex justify-between font-mono text-xs">
-                <span className="text-muted">ETH.D</span>
-                <span className="text-text font-semibold">{globalQuery.data.ethDominance.toFixed(2)}%</span>
-              </div>
-              <div className="flex justify-between font-mono text-xs">
-                <span className="text-muted">TOTAL</span>
-                <span className="text-text font-semibold">
-                  ${(globalQuery.data.totalMarketCapUsd / 1e12).toFixed(2)}T
-                </span>
-              </div>
-            </div>
-          )}
+          <CryptoDominanceCard
+            snapshot={dominanceQuery.data ?? globalQuery.data?.dominance ?? null}
+            isLoading={dominanceQuery.isLoading && !globalQuery.data?.dominance}
+            onOpenChart={openInChart}
+          />
           {newsQuery.data?.articles && newsQuery.data.articles.length > 0 && (
             <div className="mt-3 p-2.5 rounded border border-border bg-surface text-xs space-y-1.5">
               <div className="flex items-center justify-between gap-1">
@@ -719,7 +707,7 @@ export default function MarketsPage() {
             </>
             )}
           </div>
-          {((isCrypto && sorted.length > PAGE_SIZE) || (!isCrypto && quotes.length > PAGE_SIZE)) && (() => {
+          {viewMode === "table" && ((isCrypto && sorted.length > PAGE_SIZE) || (!isCrypto && quotes.length > PAGE_SIZE)) && (() => {
             const totalItems = isCrypto ? sorted.length : quotes.length;
             const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
             return (
