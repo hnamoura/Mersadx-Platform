@@ -788,6 +788,7 @@ async def test_ai_transcribe_calls_groq_whisper_without_deducting_quota(auth_ove
     assert captured["data"]["model"] == "whisper-large-v3-turbo"
     assert captured["data"]["temperature"] == "0"
     assert captured["data"]["language"] == "ar"
+    assert captured["data"]["response_format"] == "verbose_json"
     assert "BTCUSDT" in captured["data"]["prompt"]
     assert "فوتبرنت" in captured["data"]["prompt"]
     assert "ارسم المستويات" in captured["data"]["prompt"]
@@ -888,3 +889,116 @@ async def test_ai_transcribe_strips_trailing_send_command_when_requested(auth_ov
     assert r_en.json()["text"] == "open gold 4h"
     assert r_raw.status_code == 200
     assert r_raw.json()["text"] == "افتح الذهب 4 ساعات أوكي أرسل"
+
+
+@pytest.mark.asyncio
+async def test_ai_transcribe_verbose_json_filters_silent_hallucination_segments(auth_override, monkeypatch):
+    monkeypatch.setattr(main, "GROQ_API_KEY", "gsk-test-whisper-key")
+    payloads = iter([
+        {
+            "text": "افتح البتكوين ساعة ترجمة نانسي قنقر",
+            "segments": [
+                {"text": "افتح البتكوين ساعة", "no_speech_prob": 0.08, "avg_logprob": -0.25},
+                {"text": "ترجمة نانسي قنقر", "no_speech_prob": 0.89, "avg_logprob": -0.7},
+                {"text": "موسيقى", "no_speech_prob": 0.52, "avg_logprob": -1.35},
+            ],
+        },
+        {
+            # Fallback when segments are absent
+            "text": "حلل الذهب 4 ساعات",
+        },
+    ])
+
+    class FakeResp:
+        status_code = 200
+
+        def __init__(self, data):
+            self._data = data
+
+        def json(self):
+            return self._data
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, *args, **kwargs):
+            return FakeResp(next(payloads))
+
+    with patch("ai_chat.httpx.AsyncClient", FakeAsyncClient):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_seg = await client.post(
+                "/api/v1/ai/transcribe",
+                files={"file": ("voice.webm", b"bytes", "audio/webm")},
+                data={"locale": "ar"},
+            )
+            r_fallback = await client.post(
+                "/api/v1/ai/transcribe",
+                files={"file": ("voice.webm", b"bytes", "audio/webm")},
+                data={"locale": "ar"},
+            )
+
+    assert r_seg.status_code == 200
+    assert r_seg.json()["text"] == "افتح البتكوين ساعة"
+    assert r_fallback.status_code == 200
+    assert r_fallback.json()["text"] == "حلل الذهب 4 ساعات"
+
+
+def test_clean_whisper_hallucinations_strips_known_ar_and_en_artifacts():
+    assert (
+        ai_chat._clean_whisper_hallucinations("افتح البتكوين ساعة ترجمة نانسي قنقر")
+        == "افتح البتكوين ساعة"
+    )
+    assert (
+        ai_chat._clean_whisper_hallucinations("حلل الشارت. شكراً للمشاهدة")
+        == "حلل الشارت"
+    )
+    assert (
+        ai_chat._clean_whisper_hallucinations("ارسم المستويات اشتركوا في القناة")
+        == "ارسم المستويات"
+    )
+    assert (
+        ai_chat._clean_whisper_hallucinations("Open gold 4h. Thanks for watching.")
+        == "Open gold 4h"
+    )
+    assert (
+        ai_chat._clean_whisper_hallucinations("ترجمة نانسي قنقر")
+        == ""
+    )
+    assert (
+        ai_chat._clean_whisper_hallucinations("موسيقى")
+        == ""
+    )
+    assert (
+        ai_chat._clean_whisper_hallucinations("Open BTCUSDT Subtitles by Amara.org")
+        == "Open BTCUSDT"
+    )
+    assert (
+        ai_chat._clean_whisper_hallucinations("افتح الذهب. ترجمة أحمد علي")
+        == "افتح الذهب"
+    )
+    # Valid speech mentioning non-credit word stays intact
+    assert (
+        ai_chat._clean_whisper_hallucinations("افتح البتكوين ساعة وحلل الشارت")
+        == "افتح البتكوين ساعة وحلل الشارت"
+    )
+
+
+def test_broadened_send_phrase_and_hallucination_pipeline():
+    raw = "افتح البتكوين ساعة وحلل الشارت وارسم المستويات وكى أرسل ترجمة نانسي قنقر"
+    cleaned = ai_chat._strip_trailing_send_command(ai_chat._clean_whisper_hallucinations(raw))
+    assert cleaned == "افتح البتكوين ساعة وحلل الشارت وارسم المستويات"
+
+    assert ai_chat._strip_trailing_send_command("افتح الذهب و أوكي إرسال") == "افتح الذهب"
+    assert ai_chat._strip_trailing_send_command("حلل اليورو، وكي ارسل!") == "حلل اليورو"
+    assert ai_chat._strip_trailing_send_command("افتح الفضة خلاص ابعت") == "افتح الفضة"
+    assert ai_chat._strip_trailing_send_command("افتح النفط أوك أرسل.") == "افتح النفط"
+    assert ai_chat._strip_trailing_send_command("open btc 1h, okay send.") == "open btc 1h"
+    assert ai_chat._strip_trailing_send_command("analyze gold send it!") == "analyze gold"
+    assert ai_chat._strip_trailing_send_command("explain book send") == "explain book send"

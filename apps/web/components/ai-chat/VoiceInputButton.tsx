@@ -21,7 +21,36 @@ const COUNTDOWN_SECONDS = 2;
 const VAD_POLL_MS = 120;
 const VAD_RMS_THRESHOLD = 0.025;
 const RESTART_DELAY_MS = 120;
+const RECORDER_TIMESLICE_MS = 250;
+const TRAILING_SILENCE_GRACE_MS = 600;
 const FATAL_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-capture"]);
+
+export interface TimedAudioChunk {
+  blob: Blob;
+  timestampMs: number;
+}
+
+/**
+ * Drop trailing silent MediaRecorder chunks recorded more than `graceMs` after `lastSpeechAtMs`.
+ * Always retains `chunks[0]` (container init/header segment) so WebM/MP4 stays valid.
+ */
+export function trimTrailingSilentChunks(
+  chunks: TimedAudioChunk[],
+  lastSpeechAtMs: number,
+  graceMs = TRAILING_SILENCE_GRACE_MS
+): Blob[] {
+  if (chunks.length === 0) return [];
+  if (chunks.length === 1) return [chunks[0].blob];
+  if (lastSpeechAtMs <= 0) return chunks.map((c) => c.blob);
+  const cutoffMs = lastSpeechAtMs + graceMs;
+  const kept: Blob[] = [chunks[0].blob];
+  for (let i = 1; i < chunks.length; i++) {
+    if (chunks[i].timestampMs <= cutoffMs) {
+      kept.push(chunks[i].blob);
+    }
+  }
+  return kept;
+}
 
 const PREFERRED_MIME_TYPES = [
   "audio/webm;codecs=opus",
@@ -132,7 +161,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
   const audioCtxRef = React.useRef<AudioContext | null>(null);
   const analyserRef = React.useRef<AnalyserNode | null>(null);
   const vadDataRef = React.useRef<Uint8Array<ArrayBuffer> | null>(null);
-  const audioChunksRef = React.useRef<Blob[]>([]);
+  const audioChunksRef = React.useRef<TimedAudioChunk[]>([]);
 
   const recordTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const maxDurationTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -496,15 +525,19 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
           cancelCountdownResume();
         }
 
-        // Stream live words right into the chat input box (deduplicated)
-        onTranscriptRef.current(combined);
-
-        // Trigger 1: Explicit voice send phrase ("أوكي أرسل" / "ok send")
+        // Trigger 1: Explicit voice send phrase ("أوكي أرسل" / "وكى أرسل" / "ok send")
         const speechBody = joinVoiceChunks(accumulatedFinalRef.current, interim);
         const cmdCheck = stripTrailingSendPhrase(speechBody);
         if (cmdCheck.matched) {
+          // Strip immediately so live preview never displays trailing send commands
+          const cleanLive = stripTrailingSendPhrase(combined).text;
+          onTranscriptRef.current(cleanLive);
           finishCapture("auto", true);
+          return;
         }
+
+        // Stream live words right into the chat input box (deduplicated)
+        onTranscriptRef.current(combined);
       };
 
       rec.onerror = (ev) => {
@@ -638,7 +671,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
     recorder.ondataavailable = (ev: BlobEvent) => {
       if (ev.data && ev.data.size > 0) {
-        audioChunksRef.current.push(ev.data);
+        audioChunksRef.current.push({ blob: ev.data, timestampMs: Date.now() });
       }
     };
 
@@ -647,7 +680,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
       const intent = pendingActionRef.current;
       const stripCmd = stripCommandRef.current;
       const recordedMime = recorder.mimeType || mimeType || "audio/webm";
-      const chunks = audioChunksRef.current;
+      const timedChunks = audioChunksRef.current;
       audioChunksRef.current = [];
       mediaRecorderRef.current = null;
       stopMediaTracks();
@@ -659,7 +692,17 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
         return;
       }
 
-      const blob = new Blob(chunks, { type: recordedMime });
+      // Drop trailing dead-air chunks (>600ms after lastSpeechAtMs) when auto-finalizing,
+      // always preserving chunks[0] so the container header stays valid.
+      const blobs =
+        intent === "auto"
+          ? trimTrailingSilentChunks(
+              timedChunks,
+              lastSpeechAtRef.current,
+              TRAILING_SILENCE_GRACE_MS
+            )
+          : timedChunks.map((c) => c.blob);
+      const blob = new Blob(blobs, { type: recordedMime });
       if (blob.size === 0) {
         setActiveMode("idle");
         if (liveFallbackText) {
@@ -718,7 +761,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     };
 
     try {
-      recorder.start();
+      recorder.start(RECORDER_TIMESLICE_MS);
       // Track A: run SpeechRecognition in parallel strictly for live streaming preview
       if (getSpeechRecognitionCtor()) {
         startLiveSpeechTrack(false);

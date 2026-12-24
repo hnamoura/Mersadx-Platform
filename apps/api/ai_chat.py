@@ -875,27 +875,128 @@ def _sanitize_citations(
 
 
 _VOICE_SEND_PHRASES_AR = (
-    r"(?:أوكي|اوكي|أوكى|اوكى|تمام|يلا)\s+(?:أرسل|ارسل|ابعت|أبعت)",
-    r"(?:أرسل|ارسل|ابعت|أبعت)\s+(?:الآن|الان|فورا|فوراً)",
+    r"و?\s*(?:أوكي|اوكي|أوك|اوك|وكي|وكى|تمام|يلا|خلاص)\s*(?:أرسل|ارسل|ابعت|أبعت|إرسال|ارسال)",
+    r"(?:أرسل|ارسل|ابعت)\s*(?:الآن|الان)",
 )
 _VOICE_SEND_PHRASES_EN = (
-    r"\b(?:ok|okay)\s+send\b",
-    r"\bsend\s+(?:it|now)\b",
+    r"ok(?:ay)?\s*send",
+    r"send\s*(?:it|now)",
 )
 _TRAILING_SEND_CMD_RE = re.compile(
-    r"(?:[\s،,.;:!?؟]+|^)(?:"
+    r"(?:^|(?<=[\s،,.;:!?؟\-]))(?:\s*[،,.\-!]*\s*)(?:"
     + "|".join(_VOICE_SEND_PHRASES_AR + _VOICE_SEND_PHRASES_EN)
-    + r")[\s،,.;:!?؟]*$",
+    + r")\s*[.!?،,]*$",
+    re.IGNORECASE,
+)
+
+# Known Whisper subtitle / YouTube silence hallucination patterns
+_WHISPER_HALLUCINATION_ALWAYS_RE = re.compile(
+    r"(?:"
+    r"ترجمة\s+نانسي\s+قنقر"
+    r"|الترجمة\s+بواسطة(?:\s+[^\n،.]{1,40})?"
+    r"|شكر(?:اً|ًا|ا)\s+للمشاهدة"
+    r"|اشترك(?:وا)?\s+في\s+القناة"
+    r"|لا\s+تنس(?:وا|ى)\s+الاشتراك"
+    r"|تفعيل\s+زر\s+الجرس"
+    r"|حقوق\s+الطبع\s+والنشر[^\n]*"
+    r"|Thanks\s+for\s+watching\.?"
+    r"|Thank\s+you\s+for\s+watching\.?"
+    r"|Please\s+subscribe\.?"
+    r"|Subtitles?\s+by\s+.*"
+    r"|Amara\.org.*"
+    r"|MBC\s*\d*"
+    r")\s*[.!?،,]*\s*$",
+    re.IGNORECASE,
+)
+_WHISPER_HALLUCINATION_SENTENCE_END_CREDIT_RE = re.compile(
+    r"(?:^|[.!?؟،,\n—–\-]\s*)(ترجمة\s+[^\n،.]{2,35})\s*[.!?،,]*$",
+    re.IGNORECASE,
+)
+_WHISPER_STANDALONE_HALLUCINATION_RE = re.compile(
+    r"^\s*\[?\s*(?:"
+    r"موسيقى"
+    r"|ترجمة\s+نانسي\s+قنقر"
+    r"|الترجمة\s+بواسطة(?:\s+[^\n،.]{1,40})?"
+    r"|شكر(?:اً|ًا|ا)\s+للمشاهدة"
+    r"|اشترك(?:وا)?\s+في\s+القناة"
+    r"|لا\s+تنس(?:وا|ى)\s+الاشتراك"
+    r"|تفعيل\s+زر\s+الجرس"
+    r"|حقوق\s+الطبع\s+والنشر[^\n]*"
+    r"|Thanks\s+for\s+watching\.?"
+    r"|Thank\s+you\s+for\s+watching\.?"
+    r"|Please\s+subscribe\.?"
+    r"|Subtitles?\s+by\s+.*"
+    r"|Amara\.org.*"
+    r"|MBC\s*\d*"
+    r")\s*\]?\s*[.!?،,]*\s*$",
+    re.IGNORECASE,
+)
+_WHISPER_TRAILING_MUSIC_RE = re.compile(
+    r"(?:^|[.!?؟،,\n—–\-]\s*|\s+\[)\s*موسيقى\s*\]?\s*[.!?،,]*\s*$",
     re.IGNORECASE,
 )
 
 
-def _strip_trailing_send_command(text: str) -> str:
-    """Strip an explicit trailing voice send command (e.g. 'أوكي أرسل', 'ok send')."""
+def _clean_whisper_hallucinations(text: str) -> str:
+    """Deterministically strip known Whisper silence/subtitle hallucination artifacts."""
     cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
     if not cleaned:
         return ""
-    stripped = _TRAILING_SEND_CMD_RE.sub("", cleaned).strip(" \t،,.;:!?؟")
+    if _WHISPER_STANDALONE_HALLUCINATION_RE.match(cleaned):
+        return ""
+
+    for _ in range(4):
+        prev = cleaned
+        cleaned = _WHISPER_HALLUCINATION_ALWAYS_RE.sub("", cleaned).strip()
+        cleaned = _WHISPER_TRAILING_MUSIC_RE.sub("", cleaned).strip()
+        m_credit = _WHISPER_HALLUCINATION_SENTENCE_END_CREDIT_RE.search(cleaned)
+        if m_credit:
+            cleaned = cleaned[: m_credit.start(1)].strip()
+        if cleaned != prev:
+            cleaned = cleaned.rstrip(" \t،,.;:!?؟-—–")
+        if cleaned == prev:
+            break
+    if _WHISPER_STANDALONE_HALLUCINATION_RE.match(cleaned):
+        return ""
+    return cleaned
+
+
+def _extract_whisper_text(payload: Dict[str, Any]) -> str:
+    """Extract speech text from Groq verbose_json payload, dropping silent/hallucinated segments."""
+    segments = payload.get("segments")
+    if isinstance(segments, list) and len(segments) > 0:
+        kept_parts: List[str] = []
+        for seg in segments:
+            if not isinstance(seg, dict):
+                continue
+            seg_text = str(seg.get("text") or "").strip()
+            if not seg_text:
+                continue
+            try:
+                no_speech_prob = float(seg.get("no_speech_prob", 0.0))
+            except (TypeError, ValueError):
+                no_speech_prob = 0.0
+            try:
+                avg_logprob = float(seg.get("avg_logprob", 0.0))
+            except (TypeError, ValueError):
+                avg_logprob = 0.0
+
+            if no_speech_prob >= 0.65:
+                continue
+            if avg_logprob < -1.1 and no_speech_prob >= 0.45:
+                continue
+            kept_parts.append(seg_text)
+        return re.sub(r"\s+", " ", " ".join(kept_parts)).strip()
+
+    return re.sub(r"\s+", " ", str(payload.get("text") or "")).strip()
+
+
+def _strip_trailing_send_command(text: str) -> str:
+    """Strip an explicit trailing voice send command (e.g. 'أوكي أرسل', 'وكى أرسل', 'ok send')."""
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not cleaned:
+        return ""
+    stripped = _TRAILING_SEND_CMD_RE.sub("", cleaned).strip(" \t،,.;:!?؟-")
     return stripped if stripped else cleaned
 
 
@@ -1397,6 +1498,7 @@ async def ai_transcribe(
         "temperature": "0",
         "language": norm_locale,
         "prompt": TRADING_WHISPER_PROMPT,
+        "response_format": "verbose_json",
     }
     upload_ct = content_type if content_type.startswith("audio/") else "audio/webm"
 
@@ -1425,8 +1527,8 @@ async def ai_transcribe(
     except ValueError:
         raise HTTPException(status_code=502, detail="Invalid transcription response")
 
-    raw_text = str(payload.get("text") or "")
-    cleaned = re.sub(r"\s+", " ", raw_text).strip()
+    raw_text = _extract_whisper_text(payload)
+    cleaned = _clean_whisper_hallucinations(raw_text)
     if strip_send_command:
         cleaned = _strip_trailing_send_command(cleaned)
     return TranscribeResponse(text=cleaned, provider="groq-whisper")

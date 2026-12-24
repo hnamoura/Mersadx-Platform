@@ -672,6 +672,157 @@ describe("VoiceInputButton", () => {
       matched: false,
       phrase: null,
     });
+    expect(stripTrailingSendPhrase("افتح البتكوين ساعة وحلل الشارت وارسم المستويات وكى أرسل")).toEqual({
+      text: "افتح البتكوين ساعة وحلل الشارت وارسم المستويات",
+      matched: true,
+      phrase: "أوكي أرسل",
+    });
+    expect(stripTrailingSendPhrase("حلل الذهب، وكي ارسل!")).toEqual({
+      text: "حلل الذهب",
+      matched: true,
+      phrase: "أوكي أرسل",
+    });
+    expect(stripTrailingSendPhrase("افتح الفضة أوك أرسل")).toEqual({
+      text: "افتح الفضة",
+      matched: true,
+      phrase: "أوكي أرسل",
+    });
+    expect(stripTrailingSendPhrase("open gold 4h, okay send.")).toEqual({
+      text: "open gold 4h",
+      matched: true,
+      phrase: "okay send",
+    });
+    expect(stripTrailingSendPhrase("explain book send")).toEqual({
+      text: "explain book send",
+      matched: false,
+      phrase: null,
+    });
+  });
+
+  it("triggers auto-send on 'وكى أرسل', strips it from live preview & submitted prompt, and trims trailing silent chunks", async () => {
+    const { trimTrailingSilentChunks } = await import("@/components/ai-chat/VoiceInputButton");
+    const c0 = new Blob(["hdr"], { type: "audio/webm" });
+    const c1 = new Blob(["speech"], { type: "audio/webm" });
+    const c2 = new Blob(["grace"], { type: "audio/webm" });
+    const c3 = new Blob(["silence-1"], { type: "audio/webm" });
+    const c4 = new Blob(["silence-2"], { type: "audio/webm" });
+    expect(
+      trimTrailingSilentChunks(
+        [
+          { blob: c0, timestampMs: 1000 },
+          { blob: c1, timestampMs: 1250 },
+          { blob: c2, timestampMs: 1800 },
+          { blob: c3, timestampMs: 2200 },
+          { blob: c4, timestampMs: 4500 },
+        ],
+        1250,
+        600
+      )
+    ).toEqual([c0, c1, c2]);
+
+    const origMR = (window as any).MediaRecorder;
+    const origMD = navigator.mediaDevices;
+    const srInstances: any[] = [];
+    let mrStartArg: number | undefined;
+
+    class FakeSR {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      onresult: any = null;
+      onerror: any = null;
+      onend: any = null;
+      start = vi.fn();
+      stop = vi.fn();
+      abort = vi.fn();
+      constructor() {
+        srInstances.push(this);
+      }
+    }
+    class FakeMR {
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: any = null;
+      onstop: any = null;
+      static isTypeSupported = () => true;
+      start(timeslice?: number) {
+        mrStartArg = timeslice;
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["opus-hdr"], { type: "audio/webm" }) });
+        this.onstop?.();
+      }
+    }
+
+    (window as any).SpeechRecognition = FakeSR;
+    (window as any).MediaRecorder = FakeMR;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] }),
+      },
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          text: "افتح البتكوين ساعة وحلل الشارت وارسم المستويات وكى أرسل",
+          provider: "groq-whisper",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const onTranscript = vi.fn();
+    const onAutoSubmit = vi.fn();
+    try {
+      render(
+        React.createElement(VoiceInputButton, {
+          locale: "ar",
+          value: "",
+          onTranscript,
+          onAutoSubmit,
+        })
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("ai-chat-voice-btn"));
+      });
+      expect(mrStartArg).toBe(250);
+
+      await act(async () => {
+        srInstances[0].onresult({
+          resultIndex: 0,
+          results: [
+            {
+              isFinal: true,
+              0: { transcript: "افتح البتكوين ساعة وحلل الشارت وارسم المستويات وكى أرسل" },
+            },
+          ],
+        });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      // Neither live preview nor submitted prompt should contain "وكى أرسل"
+      for (const call of onTranscript.mock.calls) {
+        expect(String(call[0])).not.toContain("وكى أرسل");
+      }
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+      expect(onAutoSubmit).toHaveBeenCalledWith(
+        "افتح البتكوين ساعة وحلل الشارت وارسم المستويات"
+      );
+    } finally {
+      (window as any).MediaRecorder = origMR;
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: origMD,
+      });
+    }
   });
 
   it("dual-track voice shows live preview, strips 'أوكي أرسل', polishes with Whisper, and auto-submits", async () => {
