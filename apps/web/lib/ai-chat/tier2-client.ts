@@ -306,13 +306,17 @@ export class TranscriptionUnavailableError extends Error {
 export async function transcribeAudioEndpoint(
   audioBlob: Blob,
   locale: "ar" | "en",
-  filename = "recording.webm"
+  filename = "recording.webm",
+  options?: { stripSendCommand?: boolean }
 ): Promise<{ text: string; provider: string }> {
   const url = `${getApiBaseUrl()}/api/v1/ai/transcribe`;
   const headers = await getAuthFetchHeaders();
   const form = new FormData();
   form.append("file", audioBlob, filename);
   form.append("locale", locale);
+  if (options?.stripSendCommand) {
+    form.append("strip_send_command", "true");
+  }
 
   let resp: Response;
   try {

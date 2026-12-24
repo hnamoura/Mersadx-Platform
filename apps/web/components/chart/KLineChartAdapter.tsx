@@ -147,6 +147,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
   const [scriptEvalTick, setScriptEvalTick] = React.useState(0);
   const [loadError, setLoadError] = React.useState<string | null>(null);
   const allKlinesRef = React.useRef<Kline[]>([]);
+  const loadedBarsMetaRef = React.useRef<{ symbol: string; interval: string } | null>(null);
   const loadKlinesRef = React.useRef<((endTime?: number) => Promise<Kline[]>) | null>(null);
   const activeDrawIdRef = React.useRef<string | null>(null);
   const renderedIndMapRef = React.useRef<
@@ -702,6 +703,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
           },
           refreshChartData: () => {
             allKlinesRef.current = [];
+            loadedBarsMetaRef.current = null;
             macroListRef.current = [];
             try {
               const prevCleanup = (chart as any).__wsCleanup;
@@ -833,7 +835,10 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
                 history,
               };
             });
-            return { symbol, timeframe: interval, bars, visibleTimeRange, indicators };
+            const meta = loadedBarsMetaRef.current;
+            const snapSymbol = meta?.symbol ?? symbol;
+            const snapTimeframe = meta?.interval ?? interval;
+            return { symbol: snapSymbol, timeframe: snapTimeframe, bars, visibleTimeRange, indicators };
           },
           getChartPictureUrl: () => {
             try {
@@ -927,6 +932,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
               setLoadError(null);
               if (!hadCached) {
                 allKlinesRef.current = klines;
+                loadedBarsMetaRef.current = klines.length > 0 ? { symbol, interval } : null;
                 barsLoadSeqRef.current += 1;
               }
               const slice = replayModeRef.current
@@ -1409,6 +1415,7 @@ export const KLineChartAdapter: React.FC<KLineChartAdapterProps> = ({
       }
       loadKlinesRef.current = null;
       allKlinesRef.current = [];
+      loadedBarsMetaRef.current = null;
       evalSigMap.clear();
       inflightEvalSigRef.current.clear();
       notifiedScriptErrsRef.current.clear();

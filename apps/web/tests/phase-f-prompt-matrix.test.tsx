@@ -591,7 +591,13 @@ describe("Phase F — 30+ Bilingual Prompt & Mic Automated Test Matrix", () => {
     expect(setSymbolSpy).toHaveBeenCalledWith("BTCUSDT");
     expect(setTimeframeSpy).toHaveBeenCalledWith("1h");
     expect(useMarketStore.getState().timeframe).toBe("1h");
-    expect(addDrawingSpy).toHaveBeenCalled();
+    // Must NOT draw synchronously on pre-switch 1s bars when batch switched timeframe
+    expect(addDrawingSpy).not.toHaveBeenCalled();
+    expect(useAIChatStore.getState().consumePendingChartAnalysis()).toMatchObject({
+      symbol: "BTCUSDT",
+      timeframe: "1h",
+      drawLevels: true,
+    });
 
     // Now test delayed bars arriving via pendingChartAnalysis + Arabic-only follow-up
     addDrawingSpy.mockClear();

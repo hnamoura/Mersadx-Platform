@@ -6,10 +6,20 @@ import {
   transcribeAudioEndpoint,
   TranscriptionUnavailableError,
 } from "@/lib/ai-chat/tier2-client";
+import {
+  appendFinalNoDup,
+  joinVoiceChunks,
+  readVoiceAutoSendPref,
+  stripTrailingSendPhrase,
+  writeVoiceAutoSendPref,
+} from "@/lib/ai-chat/voice-commands";
 import type { ChatSlotProps } from "@/lib/ai-chat/types";
 
 const MAX_RECORDING_SECONDS = 45;
-const MAX_SILENCE_MS = 15_000;
+const SILENCE_TRIGGER_MS = 2_500;
+const COUNTDOWN_SECONDS = 2;
+const VAD_POLL_MS = 120;
+const VAD_RMS_THRESHOLD = 0.025;
 const RESTART_DELAY_MS = 120;
 const FATAL_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-capture"]);
 
@@ -67,8 +77,9 @@ function canUseMediaRecorder(): boolean {
 }
 
 function pickSupportedMimeType(): string {
-  const MR = (window as unknown as { MediaRecorder?: { isTypeSupported?: (t: string) => boolean } })
-    .MediaRecorder;
+  const MR = (
+    window as unknown as { MediaRecorder?: { isTypeSupported?: (t: string) => boolean } }
+  ).MediaRecorder;
   if (!MR || typeof MR.isTypeSupported !== "function") return "";
   for (const mime of PREFERRED_MIME_TYPES) {
     try {
@@ -95,85 +106,76 @@ function formatTimer(totalSec: number): string {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-function joinChunks(...parts: string[]): string {
-  return parts
-    .map((p) => p.trim())
-    .filter(Boolean)
-    .join(" ")
-    .replace(/\s+/g, " ");
-}
-
-/**
- * Append a newly finalized SpeechRecognition phrase only if it does not duplicate
- * the tail of the already-accumulated transcript (fixes Chrome/Safari restart echo).
- */
-function appendFinalNoDup(accumulated: string, phrase: string): string {
-  const acc = accumulated.trim();
-  const next = phrase.trim();
-  if (!next) return acc;
-  if (!acc) return next;
-  if (acc === next || acc.endsWith(next)) return acc;
-  const accWords = acc.split(/\s+/);
-  const nextWords = next.split(/\s+/);
-  const maxOverlap = Math.min(accWords.length, nextWords.length);
-  for (let k = maxOverlap; k >= 1; k--) {
-    const tail = accWords.slice(accWords.length - k).join(" ").toLowerCase();
-    const head = nextWords.slice(0, k).join(" ").toLowerCase();
-    if (tail === head) {
-      const rest = nextWords.slice(k).join(" ");
-      return rest ? `${acc} ${rest}` : acc;
-    }
-  }
-  return `${acc} ${next}`;
-}
-
 export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
   locale,
   disabled,
   value,
   stopSignal,
   onTranscript,
+  onAutoSubmit,
   onListeningChange,
 }) => {
   const [hasMediaRecorder, setHasMediaRecorder] = React.useState(false);
   const [hasSpeechRec, setHasSpeechRec] = React.useState(false);
-  const [mode, setMode] = React.useState<"idle" | "recording" | "transcribing" | "fallback">("idle");
+  const [mode, setMode] = React.useState<
+    "idle" | "recording" | "countdown" | "transcribing" | "fallback"
+  >("idle");
   const [elapsedSec, setElapsedSec] = React.useState(0);
+  const [countdownSec, setCountdownSec] = React.useState(COUNTDOWN_SECONDS);
   const [interimText, setInterimText] = React.useState("");
   const [statusError, setStatusError] = React.useState<string | null>(null);
+  const [autoSendEnabled, setAutoSendEnabled] = React.useState(true);
 
   const whisperUnavailableRef = React.useRef(false);
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
   const mediaStreamRef = React.useRef<MediaStream | null>(null);
+  const audioCtxRef = React.useRef<AudioContext | null>(null);
+  const analyserRef = React.useRef<AnalyserNode | null>(null);
+  const vadDataRef = React.useRef<Uint8Array<ArrayBuffer> | null>(null);
   const audioChunksRef = React.useRef<Blob[]>([]);
-  const discardRecordingRef = React.useRef(false);
+
   const recordTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const maxDurationTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const vadTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
+  const countdownTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const errorTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const recognitionRef = React.useRef<SpeechRecognitionLike | null>(null);
   const manualStopRef = React.useRef(true);
-  const prefixTextRef = React.useRef("");
-  const accumulatedFinalRef = React.useRef("");
-  const silenceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const restartTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const prefixTextRef = React.useRef("");
+  const accumulatedFinalRef = React.useRef("");
+  const liveInterimRef = React.useRef("");
+  const hasSpokenRef = React.useRef(false);
+  const lastSpeechAtRef = React.useRef(0);
+  const pendingActionRef = React.useRef<"manual" | "auto" | "discard">("manual");
+  const stripCommandRef = React.useRef(false);
+  const finalizedOnceRef = React.useRef(false);
+  const autoSendRef = React.useRef(true);
+
   const unmountedRef = React.useRef(false);
-  const modeRef = React.useRef<"idle" | "recording" | "transcribing" | "fallback">("idle");
+  const modeRef = React.useRef<
+    "idle" | "recording" | "countdown" | "transcribing" | "fallback"
+  >("idle");
   const onTranscriptRef = React.useRef(onTranscript);
+  const onAutoSubmitRef = React.useRef(onAutoSubmit);
   const onListeningChangeRef = React.useRef(onListeningChange);
   const valueRef = React.useRef(value ?? "");
   const lastStopSignalRef = React.useRef(stopSignal);
   const localeRef = React.useRef(locale);
 
   onTranscriptRef.current = onTranscript;
+  onAutoSubmitRef.current = onAutoSubmit;
   onListeningChangeRef.current = onListeningChange;
   valueRef.current = value ?? "";
   localeRef.current = locale;
+  autoSendRef.current = autoSendEnabled;
 
   React.useEffect(() => {
     setHasMediaRecorder(canUseMediaRecorder());
     setHasSpeechRec(Boolean(getSpeechRecognitionCtor()));
+    setAutoSendEnabled(readVoiceAutoSendPref());
     unmountedRef.current = false;
     return () => {
       unmountedRef.current = true;
@@ -189,11 +191,14 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     }, 4500);
   }, []);
 
-  const clearAllTimers = React.useCallback(() => {
-    if (silenceTimerRef.current !== null) {
-      clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = null;
+  const clearCountdownTimer = React.useCallback(() => {
+    if (countdownTimerRef.current !== null) {
+      clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
     }
+  }, []);
+
+  const clearAllTimers = React.useCallback(() => {
     if (restartTimerRef.current !== null) {
       clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
@@ -206,18 +211,40 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
       clearTimeout(maxDurationTimerRef.current);
       maxDurationTimerRef.current = null;
     }
-  }, []);
+    if (vadTimerRef.current !== null) {
+      clearInterval(vadTimerRef.current);
+      vadTimerRef.current = null;
+    }
+    clearCountdownTimer();
+  }, [clearCountdownTimer]);
 
   const setActiveMode = React.useCallback(
-    (next: "idle" | "recording" | "transcribing" | "fallback") => {
+    (next: "idle" | "recording" | "countdown" | "transcribing" | "fallback") => {
       modeRef.current = next;
       if (!unmountedRef.current) setMode(next);
-      onListeningChangeRef.current?.(next === "recording" || next === "fallback");
+      onListeningChangeRef.current?.(
+        next === "recording" || next === "countdown" || next === "fallback"
+      );
     },
     []
   );
 
+  const stopAudioAnalyser = React.useCallback(() => {
+    analyserRef.current = null;
+    vadDataRef.current = null;
+    const ctx = audioCtxRef.current;
+    audioCtxRef.current = null;
+    if (ctx) {
+      try {
+        void ctx.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+  }, []);
+
   const stopMediaTracks = React.useCallback(() => {
+    stopAudioAnalyser();
     const stream = mediaStreamRef.current;
     mediaStreamRef.current = null;
     if (!stream) return;
@@ -232,7 +259,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     } catch {
       // ignore
     }
-  }, []);
+  }, [stopAudioAnalyser]);
 
   const detachRecognition = React.useCallback((action: "stop" | "abort") => {
     const rec = recognitionRef.current;
@@ -252,156 +279,302 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     }
   }, []);
 
-  const stopFallbackRecognition = React.useCallback(
-    (action: "stop" | "abort" = "stop") => {
-      manualStopRef.current = true;
-      clearAllTimers();
-      detachRecognition(action);
-      if (!unmountedRef.current) setInterimText("");
-      setActiveMode("idle");
+  const getCurrentLiveText = React.useCallback((): string => {
+    return joinVoiceChunks(
+      prefixTextRef.current,
+      accumulatedFinalRef.current,
+      liveInterimRef.current
+    );
+  }, []);
+
+  const deliverFinalText = React.useCallback(
+    (rawText: string, intent: "manual" | "auto", stripCmd: boolean) => {
+      const cleaned = stripCmd
+        ? stripTrailingSendPhrase(rawText).text
+        : rawText.trim();
+      if (!cleaned) return;
+      if (intent === "auto" && onAutoSubmitRef.current) {
+        onTranscriptRef.current("");
+        onAutoSubmitRef.current(cleaned);
+      } else {
+        onTranscriptRef.current(cleaned);
+      }
     },
-    [clearAllTimers, detachRecognition, setActiveMode]
+    []
   );
 
-  const abortMediaRecorder = React.useCallback(() => {
-    discardRecordingRef.current = true;
-    clearAllTimers();
-    const rec = mediaRecorderRef.current;
-    mediaRecorderRef.current = null;
-    if (rec && rec.state !== "inactive") {
-      try {
-        rec.ondataavailable = null;
-        rec.onstop = null;
-        rec.stop();
-      } catch {
-        // ignore
-      }
-    }
-    audioChunksRef.current = [];
-    stopMediaTracks();
-    setActiveMode("idle");
-  }, [clearAllTimers, stopMediaTracks, setActiveMode]);
-
-  const stopMediaRecorderAndTranscribe = React.useCallback(() => {
-    clearAllTimers();
-    const rec = mediaRecorderRef.current;
-    if (!rec || rec.state === "inactive") {
-      stopMediaTracks();
-      setActiveMode("idle");
-      return;
-    }
-    discardRecordingRef.current = false;
-    try {
-      rec.stop();
-    } catch {
-      stopMediaTracks();
-      setActiveMode("idle");
-    }
-  }, [clearAllTimers, stopMediaTracks, setActiveMode]);
-
-  const resetSilenceTimer = React.useCallback(() => {
-    if (silenceTimerRef.current !== null) clearTimeout(silenceTimerRef.current);
-    silenceTimerRef.current = setTimeout(() => {
-      if (!manualStopRef.current && modeRef.current === "fallback") {
-        stopFallbackRecognition("stop");
-      }
-    }, MAX_SILENCE_MS);
-  }, [stopFallbackRecognition]);
-
-  const startFallbackSession = React.useCallback(() => {
-    const Ctor = getSpeechRecognitionCtor();
-    if (!Ctor || manualStopRef.current || unmountedRef.current) return;
-
-    const rec = new Ctor();
-    rec.lang = localeRef.current === "ar" ? "ar-SA" : "en-US";
-    rec.continuous = true;
-    rec.interimResults = true;
-
-    rec.onresult = (event) => {
-      if (manualStopRef.current || unmountedRef.current) return;
-      resetSilenceTimer();
-
-      const results = event.results;
-      const total = results?.length ?? 0;
-      const startIdx = Math.max(0, Math.min(event.resultIndex ?? 0, total));
-      const interimParts: string[] = [];
-
-      // Strictly read ONLY from event.resultIndex to prevent re-appending finalized segments
-      for (let i = startIdx; i < total; i++) {
-        const res = results[i];
-        const transcript = (res?.[0]?.transcript ?? "").trim();
-        if (!transcript) continue;
-        if (res?.isFinal) {
-          accumulatedFinalRef.current = appendFinalNoDup(
-            accumulatedFinalRef.current,
-            transcript
-          );
-        } else {
-          interimParts.push(transcript);
-        }
-      }
-
-      const interim = interimParts.join(" ");
-      setInterimText(interim);
-
-      const combined = joinChunks(
-        prefixTextRef.current,
-        accumulatedFinalRef.current,
-        interim
-      );
-      if (combined) {
-        onTranscriptRef.current(combined);
-      }
-    };
-
-    rec.onerror = (ev) => {
-      const code = String(ev?.error ?? "").toLowerCase();
-      if (code === "no-speech" && !manualStopRef.current) return;
-      if (FATAL_ERRORS.has(code)) {
-        stopFallbackRecognition("stop");
-        return;
-      }
-      if (manualStopRef.current) {
-        stopFallbackRecognition("stop");
-      }
-    };
-
-    rec.onend = () => {
-      recognitionRef.current = null;
-      if (!unmountedRef.current) setInterimText("");
-
-      if (manualStopRef.current || unmountedRef.current) {
-        clearAllTimers();
-        setActiveMode("idle");
-        return;
-      }
-
-      restartTimerRef.current = setTimeout(() => {
-        restartTimerRef.current = null;
-        if (!manualStopRef.current && !unmountedRef.current) {
-          startFallbackSession();
-        }
-      }, RESTART_DELAY_MS);
-    };
-
-    try {
-      recognitionRef.current = rec;
-      setActiveMode("fallback");
-      resetSilenceTimer();
-      rec.start();
-    } catch {
-      recognitionRef.current = null;
+  const finishCapture = React.useCallback(
+    (intent: "manual" | "auto" | "discard", stripSendCmd = false) => {
+      if (finalizedOnceRef.current && intent !== "discard") return;
+      finalizedOnceRef.current = true;
+      pendingActionRef.current = intent;
+      stripCommandRef.current = stripSendCmd;
       manualStopRef.current = true;
       clearAllTimers();
-      setActiveMode("idle");
-    }
-  }, [clearAllTimers, resetSilenceTimer, setActiveMode, stopFallbackRecognition]);
+      detachRecognition(
+        intent === "discard" && unmountedRef.current ? "abort" : "stop"
+      );
+      if (!unmountedRef.current) setInterimText("");
 
-  const startWhisperRecording = React.useCallback(async () => {
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== "inactive") {
+        try {
+          if (intent === "discard") {
+            rec.ondataavailable = null;
+            rec.onstop = null;
+            rec.stop();
+            mediaRecorderRef.current = null;
+            audioChunksRef.current = [];
+            stopMediaTracks();
+            setActiveMode("idle");
+            return;
+          }
+          rec.stop();
+          return;
+        } catch {
+          mediaRecorderRef.current = null;
+          stopMediaTracks();
+        }
+      }
+
+      stopMediaTracks();
+      setActiveMode("idle");
+      if (intent === "discard") return;
+      const liveText = getCurrentLiveText();
+      if (liveText) {
+        deliverFinalText(liveText, intent, stripSendCmd);
+      }
+    },
+    [
+      clearAllTimers,
+      deliverFinalText,
+      detachRecognition,
+      getCurrentLiveText,
+      setActiveMode,
+      stopMediaTracks,
+    ]
+  );
+
+  const cancelCountdownResume = React.useCallback(() => {
+    if (modeRef.current !== "countdown") return;
+    clearCountdownTimer();
+    lastSpeechAtRef.current = Date.now();
+    if (!unmountedRef.current) setCountdownSec(COUNTDOWN_SECONDS);
+    setActiveMode(mediaRecorderRef.current ? "recording" : "fallback");
+  }, [clearCountdownTimer, setActiveMode]);
+
+  const startCountdown = React.useCallback(() => {
+    if (
+      modeRef.current === "countdown" ||
+      modeRef.current === "transcribing" ||
+      modeRef.current === "idle" ||
+      !autoSendRef.current ||
+      !hasSpokenRef.current ||
+      !onAutoSubmitRef.current
+    ) {
+      return;
+    }
+    if (!unmountedRef.current) setCountdownSec(COUNTDOWN_SECONDS);
+    setActiveMode("countdown");
+
+    let remaining = COUNTDOWN_SECONDS;
+    clearCountdownTimer();
+    countdownTimerRef.current = setInterval(() => {
+      remaining -= 1;
+      if (remaining <= 0) {
+        clearCountdownTimer();
+        finishCapture("auto", true);
+        return;
+      }
+      if (!unmountedRef.current) setCountdownSec(remaining);
+    }, 1000);
+  }, [clearCountdownTimer, finishCapture, setActiveMode]);
+
+  const startSilenceWatcher = React.useCallback(() => {
+    if (vadTimerRef.current !== null) clearInterval(vadTimerRef.current);
+    vadTimerRef.current = setInterval(() => {
+      if (manualStopRef.current || unmountedRef.current) return;
+      const analyser = analyserRef.current;
+      const buf = vadDataRef.current;
+      if (analyser && buf) {
+        try {
+          analyser.getByteTimeDomainData(buf);
+          let sumSq = 0;
+          for (let i = 0; i < buf.length; i++) {
+            const v = (buf[i] - 128) / 128;
+            sumSq += v * v;
+          }
+          const rms = Math.sqrt(sumSq / buf.length);
+          if (rms >= VAD_RMS_THRESHOLD) {
+            hasSpokenRef.current = true;
+            lastSpeechAtRef.current = Date.now();
+            if (modeRef.current === "countdown") {
+              cancelCountdownResume();
+            }
+            return;
+          }
+        } catch {
+          // ignore analyser read errors
+        }
+      }
+
+      if (
+        autoSendRef.current &&
+        hasSpokenRef.current &&
+        modeRef.current !== "countdown" &&
+        modeRef.current !== "transcribing" &&
+        Date.now() - lastSpeechAtRef.current >= SILENCE_TRIGGER_MS
+      ) {
+        startCountdown();
+      }
+    }, VAD_POLL_MS);
+  }, [cancelCountdownResume, startCountdown]);
+
+  const setupAudioAnalyser = React.useCallback((stream: MediaStream) => {
+    try {
+      const AC =
+        (window as unknown as { AudioContext?: typeof AudioContext }).AudioContext ??
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AC) return;
+      const ctx = new AC();
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      source.connect(analyser);
+      audioCtxRef.current = ctx;
+      analyserRef.current = analyser;
+      vadDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+    } catch {
+      // Gracefully rely on live transcript timestamps if AudioContext unavailable
+    }
+  }, []);
+
+  const startLiveSpeechTrack = React.useCallback(
+    (isFallbackOnly: boolean) => {
+      const Ctor = getSpeechRecognitionCtor();
+      if (!Ctor || manualStopRef.current || unmountedRef.current) return;
+
+      const rec = new Ctor();
+      rec.lang = localeRef.current === "ar" ? "ar-SA" : "en-US";
+      rec.continuous = true;
+      rec.interimResults = true;
+
+      rec.onresult = (event) => {
+        if (manualStopRef.current || unmountedRef.current) return;
+
+        const results = event.results;
+        const total = results?.length ?? 0;
+        const startIdx = Math.max(0, Math.min(event.resultIndex ?? 0, total));
+        const interimParts: string[] = [];
+
+        for (let i = startIdx; i < total; i++) {
+          const res = results[i];
+          const transcript = (res?.[0]?.transcript ?? "").trim();
+          if (!transcript) continue;
+          if (res?.isFinal) {
+            accumulatedFinalRef.current = appendFinalNoDup(
+              accumulatedFinalRef.current,
+              transcript
+            );
+          } else {
+            interimParts.push(transcript);
+          }
+        }
+
+        const interim = interimParts.join(" ");
+        liveInterimRef.current = interim;
+        setInterimText(interim);
+
+        const combined = getCurrentLiveText();
+        if (!combined) return;
+
+        // Mark active speech and immediately cancel any countdown when user resumes talking
+        hasSpokenRef.current = true;
+        lastSpeechAtRef.current = Date.now();
+        if (modeRef.current === "countdown") {
+          cancelCountdownResume();
+        }
+
+        // Stream live words right into the chat input box (deduplicated)
+        onTranscriptRef.current(combined);
+
+        // Trigger 1: Explicit voice send phrase ("أوكي أرسل" / "ok send")
+        const speechBody = joinVoiceChunks(accumulatedFinalRef.current, interim);
+        const cmdCheck = stripTrailingSendPhrase(speechBody);
+        if (cmdCheck.matched) {
+          finishCapture("auto", true);
+        }
+      };
+
+      rec.onerror = (ev) => {
+        const code = String(ev?.error ?? "").toLowerCase();
+        if (code === "no-speech" && !manualStopRef.current) return;
+        if (FATAL_ERRORS.has(code) && isFallbackOnly) {
+          finishCapture("manual", false);
+        }
+      };
+
+      rec.onend = () => {
+        recognitionRef.current = null;
+        if (!unmountedRef.current) setInterimText("");
+        liveInterimRef.current = "";
+
+        if (manualStopRef.current || unmountedRef.current) {
+          if (isFallbackOnly && !mediaRecorderRef.current) {
+            clearAllTimers();
+            setActiveMode("idle");
+          }
+          return;
+        }
+
+        restartTimerRef.current = setTimeout(() => {
+          restartTimerRef.current = null;
+          if (!manualStopRef.current && !unmountedRef.current) {
+            startLiveSpeechTrack(isFallbackOnly);
+          }
+        }, RESTART_DELAY_MS);
+      };
+
+      try {
+        recognitionRef.current = rec;
+        if (isFallbackOnly) {
+          setActiveMode("fallback");
+          startSilenceWatcher();
+        }
+        rec.start();
+      } catch {
+        recognitionRef.current = null;
+        if (isFallbackOnly) {
+          manualStopRef.current = true;
+          clearAllTimers();
+          setActiveMode("idle");
+        }
+      }
+    },
+    [
+      cancelCountdownResume,
+      clearAllTimers,
+      finishCapture,
+      getCurrentLiveText,
+      setActiveMode,
+      startSilenceWatcher,
+    ]
+  );
+
+  const startDualTrackRecording = React.useCallback(async () => {
     setStatusError(null);
     prefixTextRef.current = valueRef.current.trim();
+    accumulatedFinalRef.current = "";
+    liveInterimRef.current = "";
+    hasSpokenRef.current = false;
+    lastSpeechAtRef.current = Date.now();
+    pendingActionRef.current = "manual";
+    stripCommandRef.current = false;
+    finalizedOnceRef.current = false;
+    manualStopRef.current = false;
     audioChunksRef.current = [];
-    discardRecordingRef.current = false;
+    setInterimText("");
 
     let stream: MediaStream;
     try {
@@ -415,12 +588,14 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
       return;
     }
 
-    if (unmountedRef.current) {
+    if (unmountedRef.current || manualStopRef.current) {
       stream.getTracks().forEach((t) => t.stop());
       return;
     }
 
     mediaStreamRef.current = stream;
+    setupAudioAnalyser(stream);
+
     const mimeType = pickSupportedMimeType();
     let recorder: MediaRecorder;
     try {
@@ -431,9 +606,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
       stopMediaTracks();
       whisperUnavailableRef.current = true;
       if (getSpeechRecognitionCtor()) {
-        accumulatedFinalRef.current = "";
-        manualStopRef.current = false;
-        startFallbackSession();
+        startLiveSpeechTrack(true);
       } else {
         showTempError(
           localeRef.current === "ar"
@@ -451,13 +624,15 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     const startedAt = Date.now();
     recordTimerRef.current = setInterval(() => {
       if (!unmountedRef.current) {
-        setElapsedSec(Math.min(MAX_RECORDING_SECONDS, Math.floor((Date.now() - startedAt) / 1000)));
+        setElapsedSec(
+          Math.min(MAX_RECORDING_SECONDS, Math.floor((Date.now() - startedAt) / 1000))
+        );
       }
     }, 500);
 
     maxDurationTimerRef.current = setTimeout(() => {
-      if (modeRef.current === "recording") {
-        stopMediaRecorderAndTranscribe();
+      if (modeRef.current === "recording" || modeRef.current === "countdown") {
+        finishCapture(autoSendRef.current ? "auto" : "manual", true);
       }
     }, MAX_RECORDING_SECONDS * 1000);
 
@@ -469,14 +644,17 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
     recorder.onstop = () => {
       clearAllTimers();
-      const wasDiscarded = discardRecordingRef.current;
+      const intent = pendingActionRef.current;
+      const stripCmd = stripCommandRef.current;
       const recordedMime = recorder.mimeType || mimeType || "audio/webm";
       const chunks = audioChunksRef.current;
       audioChunksRef.current = [];
       mediaRecorderRef.current = null;
       stopMediaTracks();
 
-      if (wasDiscarded || unmountedRef.current) {
+      const liveFallbackText = getCurrentLiveText();
+
+      if (intent === "discard" || unmountedRef.current) {
         setActiveMode("idle");
         return;
       }
@@ -484,48 +662,69 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
       const blob = new Blob(chunks, { type: recordedMime });
       if (blob.size === 0) {
         setActiveMode("idle");
+        if (liveFallbackText) {
+          deliverFinalText(liveFallbackText, intent, stripCmd);
+        }
         return;
       }
 
       setActiveMode("transcribing");
       const filename = `voice.${extForMime(recordedMime)}`;
-      void transcribeAudioEndpoint(blob, localeRef.current, filename)
+      void transcribeAudioEndpoint(blob, localeRef.current, filename, {
+        stripSendCommand: stripCmd,
+      })
         .then((res) => {
-          if (unmountedRef.current || discardRecordingRef.current) return;
-          if (res.text) {
-            const combined = joinChunks(prefixTextRef.current, res.text);
-            // Strictly manual Send: ONLY fill the composer input, NEVER auto-submit
-            onTranscriptRef.current(combined);
-          }
+          if (unmountedRef.current || pendingActionRef.current === "discard") return;
+          const polished = res.text
+            ? joinVoiceChunks(prefixTextRef.current, res.text)
+            : liveFallbackText;
           setActiveMode("idle");
+          if (polished) {
+            deliverFinalText(polished, intent, stripCmd);
+          }
         })
         .catch((err) => {
-          if (unmountedRef.current || discardRecordingRef.current) return;
+          if (unmountedRef.current || pendingActionRef.current === "discard") return;
           if (err instanceof TranscriptionUnavailableError) {
             whisperUnavailableRef.current = true;
             setActiveMode("idle");
-            showTempError(
-              getSpeechRecognitionCtor()
-                ? localeRef.current === "ar"
-                  ? "خدمة Whisper غير متاحة — تم التحويل للإملاء المحلي."
-                  : "Whisper unavailable — switched to browser dictation."
-                : err.message
-            );
+            if (liveFallbackText) {
+              deliverFinalText(liveFallbackText, intent, stripCmd);
+            } else {
+              showTempError(
+                getSpeechRecognitionCtor()
+                  ? localeRef.current === "ar"
+                    ? "خدمة Whisper غير متاحة — تم التحويل للإملاء المحلي."
+                    : "Whisper unavailable — switched to browser dictation."
+                  : err.message
+              );
+            }
             return;
           }
           setActiveMode("idle");
-          showTempError(
-            err instanceof Error
-              ? err.message
-              : localeRef.current === "ar"
-                ? "فشل تحويل الصوت إلى نص."
-                : "Failed to transcribe audio."
-          );
+          if (liveFallbackText) {
+            // Gracefully fall back to live preview transcript when Whisper fails
+            deliverFinalText(liveFallbackText, intent, stripCmd);
+          } else {
+            showTempError(
+              err instanceof Error
+                ? err.message
+                : localeRef.current === "ar"
+                  ? "فشل تحويل الصوت إلى نص."
+                  : "Failed to transcribe audio."
+            );
+          }
         });
     };
 
     try {
       recorder.start();
+      // Track A: run SpeechRecognition in parallel strictly for live streaming preview
+      if (getSpeechRecognitionCtor()) {
+        startLiveSpeechTrack(false);
+      }
+      // Track B: RMS silence detector (VAD) for smart 2.5s silence -> 2s countdown auto-send
+      startSilenceWatcher();
     } catch {
       clearAllTimers();
       mediaRecorderRef.current = null;
@@ -534,37 +733,37 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     }
   }, [
     clearAllTimers,
+    deliverFinalText,
+    finishCapture,
+    getCurrentLiveText,
     setActiveMode,
+    setupAudioAnalyser,
     showTempError,
-    startFallbackSession,
-    stopMediaRecorderAndTranscribe,
+    startLiveSpeechTrack,
+    startSilenceWatcher,
     stopMediaTracks,
   ]);
 
-  // Stop cleanly when Send / Enter triggers `stopSignal`
+  // Stop & discard cleanly when parent submits manually via Send / Enter (`stopSignal`)
   React.useEffect(() => {
     if (stopSignal === lastStopSignalRef.current) return;
     lastStopSignalRef.current = stopSignal;
-    if (modeRef.current === "recording" || modeRef.current === "transcribing") {
-      abortMediaRecorder();
-    } else if (modeRef.current === "fallback" || !manualStopRef.current) {
-      stopFallbackRecognition("stop");
+    if (modeRef.current !== "idle") {
+      finishCapture("discard", false);
     }
-  }, [stopSignal, abortMediaRecorder, stopFallbackRecognition]);
+  }, [stopSignal, finishCapture]);
 
   React.useEffect(() => {
     if (!disabled) return;
-    if (modeRef.current === "recording") {
-      abortMediaRecorder();
-    } else if (modeRef.current === "fallback") {
-      stopFallbackRecognition("stop");
+    if (modeRef.current === "recording" || modeRef.current === "countdown" || modeRef.current === "fallback") {
+      finishCapture("discard", false);
     }
-  }, [disabled, abortMediaRecorder, stopFallbackRecognition]);
+  }, [disabled, finishCapture]);
 
   React.useEffect(() => {
     return () => {
       if (errorTimerRef.current !== null) clearTimeout(errorTimerRef.current);
-      discardRecordingRef.current = true;
+      pendingActionRef.current = "discard";
       manualStopRef.current = true;
       clearAllTimers();
       const rec = mediaRecorderRef.current;
@@ -585,58 +784,76 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
   if (!hasMediaRecorder && !hasSpeechRec) return null;
 
-  const isListening = mode === "recording" || mode === "fallback";
+  const isListening =
+    mode === "recording" || mode === "countdown" || mode === "fallback";
   const isTranscribing = mode === "transcribing";
+
+  const handleToggleAutoSend = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = !autoSendEnabled;
+    setAutoSendEnabled(next);
+    autoSendRef.current = next;
+    writeVoiceAutoSendPref(next);
+    if (!next && modeRef.current === "countdown") {
+      cancelCountdownResume();
+    }
+  };
+
+  const handleCancelAndEdit = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    finishCapture("manual", false);
+  };
 
   const handleToggle = () => {
     if (disabled || isTranscribing) return;
 
-    if (modeRef.current === "recording") {
-      stopMediaRecorderAndTranscribe();
+    if (modeRef.current !== "idle") {
+      // Clicking Stop always polishes with Whisper and leaves text editable (never auto-sends)
+      finishCapture("manual", false);
       return;
     }
 
-    if (modeRef.current === "fallback") {
-      const finalText = joinChunks(prefixTextRef.current, accumulatedFinalRef.current);
-      stopFallbackRecognition("stop");
-      if (finalText) {
-        onTranscriptRef.current(finalText);
-      }
-      return;
-    }
-
-    // Prefer Groq Whisper via MediaRecorder; fall back to SpeechRecognition if unsupported/503
     if (hasMediaRecorder && !whisperUnavailableRef.current) {
-      void startWhisperRecording();
+      void startDualTrackRecording();
       return;
     }
 
     if (hasSpeechRec) {
       prefixTextRef.current = valueRef.current.trim();
       accumulatedFinalRef.current = "";
+      liveInterimRef.current = "";
+      hasSpokenRef.current = false;
+      lastSpeechAtRef.current = Date.now();
+      pendingActionRef.current = "manual";
+      stripCommandRef.current = false;
+      finalizedOnceRef.current = false;
       manualStopRef.current = false;
       setInterimText("");
       setStatusError(null);
-      startFallbackSession();
+      startLiveSpeechTrack(true);
     }
   };
 
   const label =
-    mode === "recording"
+    mode === "countdown"
       ? locale === "ar"
-        ? "جاري التسجيل... اضغط لإيقاف والتحويل لنص"
-        : "Recording... click to stop & transcribe"
-      : mode === "transcribing"
+        ? `إرسال تلقائي خلال ${countdownSec}ث... اضغط للتعديل`
+        : `Auto-sending in ${countdownSec}s... click to edit`
+      : mode === "recording"
         ? locale === "ar"
-          ? "جارٍ تحويل الصوت إلى نص…"
-          : "Transcribing audio…"
-        : mode === "fallback"
+          ? "جاري التسجيل... اضغط لإيقاف والتعديل أو قل أوكي أرسل"
+          : "Recording... click to stop & edit or say ok send"
+        : mode === "transcribing"
           ? locale === "ar"
-            ? "إيقاف التسجيل — راجع النص ثم اضغط إرسال"
-            : "Stop recording — review text then press Send"
-          : locale === "ar"
-            ? "إدخال صوتي ذكي (Whisper) — مراجعة قبل الإرسال"
-            : "Smart voice input (Whisper) — manual send";
+            ? "جارٍ تحسين النص عبر Whisper…"
+            : "Polishing transcript with Whisper…"
+          : mode === "fallback"
+            ? locale === "ar"
+              ? "إيقاف التسجيل — راجع النص أو قل أوكي أرسل"
+              : "Stop recording — review text or say ok send"
+            : locale === "ar"
+              ? "إدخال صوتي مباشر (مع Whisper و«أوكي أرسل»)"
+              : "Live voice input (Whisper + 'ok send')";
 
   return (
     <div className="relative flex items-center shrink-0">
@@ -645,17 +862,57 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
           role="status"
           aria-live="polite"
           data-testid="voice-recording-pill"
-          className="absolute bottom-full mb-2 start-0 flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-surface border border-down/60 px-2.5 py-1 text-[11px] text-text shadow-lg pointer-events-none"
+          className="absolute bottom-full mb-2 start-0 flex items-center gap-2 whitespace-nowrap rounded-lg bg-surface border border-down/60 px-2.5 py-1 text-[11px] text-text shadow-lg z-20"
         >
           <span className="w-2 h-2 rounded-full bg-down animate-pulse shrink-0" />
           <span className="font-mono tabular-nums text-down font-semibold">
             {formatTimer(elapsedSec)}
           </span>
-          <span className="truncate max-w-[200px]">
-            {locale === "ar"
-              ? "جاري التسجيل... اضغط لإيقاف والتحويل لنص"
-              : "Recording... click to stop & transcribe"}
+          <span className="truncate max-w-[160px]">
+            {locale === "ar" ? "جاري التسجيل..." : "Recording..."}
           </span>
+          <button
+            type="button"
+            data-testid="voice-autosend-toggle"
+            onClick={handleToggleAutoSend}
+            className={`rounded px-1.5 py-0.5 text-[10px] font-medium border transition-colors ${
+              autoSendEnabled
+                ? "bg-accent/15 border-accent/50 text-accent"
+                : "bg-surface-2 border-border text-muted hover:text-text"
+            }`}
+          >
+            {locale === "ar"
+              ? autoSendEnabled
+                ? "إرسال تلقائي: مفعّل"
+                : "إرسال تلقائي: معطّل"
+              : autoSendEnabled
+                ? "Auto-send: ON"
+                : "Auto-send: OFF"}
+          </button>
+        </div>
+      )}
+
+      {mode === "countdown" && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="voice-countdown-pill"
+          className="absolute bottom-full mb-2 start-0 flex items-center gap-2 whitespace-nowrap rounded-lg bg-surface border border-accent px-2.5 py-1 text-[11px] text-text shadow-lg z-20"
+        >
+          <span className="w-2 h-2 rounded-full bg-accent animate-pulse shrink-0" />
+          <span className="font-semibold text-accent">
+            {locale === "ar"
+              ? `إرسال تلقائي خلال ${countdownSec}ث...`
+              : `Auto-sending in ${countdownSec}s...`}
+          </span>
+          <button
+            type="button"
+            data-testid="voice-countdown-cancel-btn"
+            onClick={handleCancelAndEdit}
+            className="rounded bg-surface-2 hover:bg-surface-3 border border-border px-1.5 py-0.5 text-[10px] font-medium text-text transition-colors"
+          >
+            {locale === "ar" ? "إلغاء / تعديل" : "Edit"}
+          </button>
         </div>
       )}
 
@@ -664,11 +921,13 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
           role="status"
           aria-live="polite"
           data-testid="voice-transcribing-pill"
-          className="absolute bottom-full mb-2 start-0 flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-surface border border-accent/60 px-2.5 py-1 text-[11px] text-text shadow-lg pointer-events-none"
+          className="absolute bottom-full mb-2 start-0 flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-surface border border-accent/60 px-2.5 py-1 text-[11px] text-text shadow-lg pointer-events-none z-20"
         >
           <Loader2 className="w-3 h-3 text-accent animate-spin shrink-0" />
           <span>
-            {locale === "ar" ? "جارٍ تحويل الصوت إلى نص…" : "Transcribing audio…"}
+            {locale === "ar"
+              ? "جارٍ تحسين النص عبر Whisper…"
+              : "Polishing with Whisper…"}
           </span>
         </div>
       )}
@@ -678,12 +937,32 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
           role="status"
           aria-live="polite"
           data-testid="voice-interim-preview"
-          className="absolute bottom-full mb-2 start-0 max-w-[260px] truncate rounded-lg bg-surface border border-down/60 px-2.5 py-1 text-[11px] text-text shadow-lg pointer-events-none"
+          className="absolute bottom-full mb-2 start-0 flex items-center gap-2 max-w-[300px] rounded-lg bg-surface border border-down/60 px-2.5 py-1 text-[11px] text-text shadow-lg z-20"
         >
-          {interimText ||
-            (locale === "ar"
-              ? "جارٍ الاستماع… اضغط إيقاف أو إرسال عند الانتهاء"
-              : "Listening… press Stop or Send when done")}
+          <span className="truncate">
+            {interimText ||
+              (locale === "ar"
+                ? "جارٍ الاستماع… قل «أوكي أرسل» أو اضغط إيقاف"
+                : "Listening… say 'ok send' or press Stop")}
+          </span>
+          <button
+            type="button"
+            data-testid="voice-autosend-toggle"
+            onClick={handleToggleAutoSend}
+            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium border transition-colors ${
+              autoSendEnabled
+                ? "bg-accent/15 border-accent/50 text-accent"
+                : "bg-surface-2 border-border text-muted hover:text-text"
+            }`}
+          >
+            {locale === "ar"
+              ? autoSendEnabled
+                ? "تلقائي"
+                : "يدوي"
+              : autoSendEnabled
+                ? "Auto"
+                : "Manual"}
+          </button>
         </div>
       )}
 
@@ -691,7 +970,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
         <div
           role="alert"
           data-testid="voice-error-pill"
-          className="absolute bottom-full mb-2 start-0 max-w-[250px] truncate rounded-lg bg-surface border border-down/60 px-2.5 py-1 text-[11px] text-down shadow-lg pointer-events-none"
+          className="absolute bottom-full mb-2 start-0 max-w-[250px] truncate rounded-lg bg-surface border border-down/60 px-2.5 py-1 text-[11px] text-down shadow-lg pointer-events-none z-20"
         >
           {statusError}
         </div>
@@ -707,17 +986,21 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
         aria-label={label}
         title={label}
         className={`relative w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-colors disabled:opacity-60 ${
-          isListening
-            ? "bg-down/15 border-down text-down"
-            : isTranscribing
-              ? "bg-accent/15 border-accent text-accent"
-              : "bg-surface border-border text-muted hover:text-text hover:border-accent"
+          mode === "countdown"
+            ? "bg-accent/15 border-accent text-accent"
+            : isListening
+              ? "bg-down/15 border-down text-down"
+              : isTranscribing
+                ? "bg-accent/15 border-accent text-accent"
+                : "bg-surface border-border text-muted hover:text-text hover:border-accent"
         }`}
       >
         {isListening && (
           <span
             data-testid="voice-listening-dot"
-            className="absolute -top-0.5 -end-0.5 w-2 h-2 rounded-full bg-down animate-pulse"
+            className={`absolute -top-0.5 -end-0.5 w-2 h-2 rounded-full animate-pulse ${
+              mode === "countdown" ? "bg-accent" : "bg-down"
+            }`}
           />
         )}
         {isTranscribing ? (

@@ -461,6 +461,12 @@ export const MersadAIChat: React.FC = () => {
               onTranscript: (text) => {
                 setInput(text);
               },
+              onAutoSubmit: (text) => {
+                const clean = text.trim();
+                if (!clean) return;
+                setInput("");
+                void handleSend(clean);
+              },
             })}
 
             <input

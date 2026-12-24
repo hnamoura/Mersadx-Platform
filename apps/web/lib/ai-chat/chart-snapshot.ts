@@ -615,6 +615,20 @@ export async function runPendingChartAnalysis(
       .map((i) => String(i.name || i.id || "").trim())
       .filter(Boolean);
 
+    // Emit visible live progress update so the user knows bars loaded & analysis is running
+    const statusMsg = store.addMessage({
+      role: "assistant",
+      tier: "system",
+      content:
+        pending.locale === "ar"
+          ? timedOutToLoadedBars
+            ? `تأخر تحميل شموع ${pending.timeframe ?? ""} — جاري الرسم والتحليل على الشموع المتاحة (${normalizedSymbol} · ${active.timeframe})...`
+            : `تم تحميل شموع ${normalizedSymbol} (${active.timeframe}) — جاري الرسم والتحليل...`
+          : timedOutToLoadedBars
+            ? `Timed out waiting for ${pending.timeframe ?? ""} candles — drawing & analyzing loaded bars (${normalizedSymbol} · ${active.timeframe})...`
+            : `Loaded ${normalizedSymbol} (${active.timeframe}) candles — drawing levels & analyzing...`,
+    });
+
     const { snapshot, payload } = buildCompactChartSnapshot(
       active.bars,
       normalizedSymbol,
@@ -640,10 +654,13 @@ export async function runPendingChartAnalysis(
       route: "/chart",
       symbol: normalizedSymbol,
       timeframe: active.timeframe,
-      history: store.messages.slice(-6).map((m) => ({
-        role: m.role,
-        content: m.content.slice(0, 400),
-      })),
+      history: store.messages
+        .filter((m) => m.id !== statusMsg.id)
+        .slice(-6)
+        .map((m) => ({
+          role: m.role,
+          content: m.content.slice(0, 400),
+        })),
       chart_snapshot: snapshot,
       mode: "chart_followup",
       repair_attempt: 0,
@@ -657,8 +674,7 @@ export async function runPendingChartAnalysis(
       if (typeof res.quota_remaining === "number") {
         store.setQuotaRemaining(res.quota_remaining);
       }
-      store.addMessage({
-        role: "assistant",
+      store.updateMessage(statusMsg.id, {
         tier: "tier2",
         content: `${res.reply}${timeoutNote}`,
         disclaimer:
@@ -672,8 +688,7 @@ export async function runPendingChartAnalysis(
       return { ok: true, snapshot, drawingsAdded, usedFallback: timedOutToLoadedBars };
     } catch {
       const fallback = buildDeterministicSnapshotSummary(snapshot, pending.locale);
-      store.addMessage({
-        role: "assistant",
+      store.updateMessage(statusMsg.id, {
         tier: "system",
         content: `${fallback.reply}${timeoutNote}`,
         disclaimer: fallback.disclaimer,
@@ -681,6 +696,19 @@ export async function runPendingChartAnalysis(
       });
       return { ok: true, snapshot, drawingsAdded, usedFallback: true };
     }
+  } catch (err) {
+    // Guaranteed fallback so pendingChartAnalysis NEVER swallows errors silently
+    const detail = err instanceof Error ? err.message : "";
+    store.addMessage({
+      role: "assistant",
+      tier: "system",
+      isError: true,
+      content:
+        pending.locale === "ar"
+          ? `تعذر إكمال التحليل التلقائي للشارت. ${detail ? `(${detail})` : "يرجى المحاولة مرة أخرى."}`
+          : `Could not complete automatic chart analysis. ${detail ? `(${detail})` : "Please try again."}`,
+    });
+    return { ok: false, snapshot: null, drawingsAdded: 0, usedFallback: true };
   } finally {
     useAIChatStore.getState().setBusy(false);
   }
@@ -694,11 +722,15 @@ function executeAutoDrawAnalysis(
   const targetSymbol = extractSymbolParam(action.params) ?? normalizeCryptoSymbolAlias(market.symbol);
   const targetTf = extractTimeframeParam(action.params) ?? market.timeframe;
 
+  const switchedInBatch = Boolean(action.params._switchedInBatch);
+  const marketBeforeSym = market.symbol;
+  const marketBeforeTf = market.timeframe;
+
   // Ensure store symbol & timeframe always reflect the target before polling live bars
-  if (!symbolsMatch(market.symbol, targetSymbol)) {
+  if (!symbolsMatch(marketBeforeSym, targetSymbol)) {
     applySymbolToActiveStore(targetSymbol);
   }
-  if (!timeframesMatch(market.timeframe, targetTf)) {
+  if (!timeframesMatch(marketBeforeTf, targetTf)) {
     applyTimeframeToActiveStore(targetTf);
   }
 
@@ -714,7 +746,8 @@ function executeAutoDrawAnalysis(
       symbolsMatch(active!.symbol, targetSymbol) &&
       timeframesMatch(active!.timeframe, targetTf);
 
-    if (onChart && barsReady && active) {
+    // NEVER draw synchronously against pre-switch bars when the batch switched symbol/timeframe
+    if (onChart && barsReady && active && !switchedInBatch) {
       payload = analyzeChartLocally(
         normalizeBars(active.bars),
         useAIStore.getState().selectedSchools,

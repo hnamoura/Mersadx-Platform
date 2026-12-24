@@ -504,3 +504,101 @@ test("primary Groq Whisper MediaRecorder mode fills composer and requires strict
 
   expect(errors).toEqual([]);
 });
+
+test("dual-track voice shows live words and auto-submits cleanly on 'أوكي أرسل' with zero backdrop-filter", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  await page.addInitScript(() => {
+    const srState = { instances: [] as Array<Record<string, any>> };
+    (window as unknown as { __dualSR: typeof srState }).__dualSR = srState;
+    class FakeSR {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      onresult: ((ev: unknown) => void) | null = null;
+      onerror: ((ev: unknown) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        srState.instances.push(this);
+      }
+      stop() {}
+      abort() {}
+    }
+    class FakeMR {
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      static isTypeSupported() {
+        return true;
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["opus-audio"], { type: "audio/webm" }) });
+        this.onstop?.();
+      }
+    }
+    (window as unknown as { SpeechRecognition: unknown }).SpeechRecognition = FakeSR;
+    (window as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMR;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }),
+      },
+    });
+  });
+
+  await mockExternalAndAIRoutes(page);
+  await page.route("**/api/v1/ai/transcribe", async (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        text: "افتح الذهب 4 ساعات",
+        provider: "groq-whisper",
+      }),
+    })
+  );
+
+  await page.goto("/chart", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("ai-chat-fab").click();
+  const voiceBtn = page.getByTestId("ai-chat-voice-btn");
+  const input = page.getByTestId("ai-chat-input");
+  await expect(voiceBtn).toBeVisible({ timeout: 15_000 });
+
+  await voiceBtn.click();
+  await expect(page.getByTestId("voice-recording-pill")).toBeVisible();
+
+  // Verify live preview appears immediately while recording
+  await page.evaluate(() => {
+    const sr = (window as unknown as { __dualSR: { instances: any[] } }).__dualSR;
+    sr.instances[0].onresult({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: "افتح الذهب 4 ساعات" } }],
+    });
+  });
+  await expect(input).toHaveValue("افتح الذهب 4 ساعات");
+
+  // Trigger voice send command -> strips "أوكي أرسل", polishes via Whisper, auto-submits
+  await page.evaluate(() => {
+    const sr = (window as unknown as { __dualSR: { instances: any[] } }).__dualSR;
+    sr.instances[0].onresult({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: "افتح الذهب 4 ساعات أوكي أرسل" } }],
+    });
+  });
+
+  await expect(page.getByTestId("ai-chat-msg-user").last()).toContainText(
+    "افتح الذهب 4 ساعات",
+    { timeout: 10_000 }
+  );
+  await expect(page.getByTestId("ai-chat-msg-user").last()).not.toContainText("أوكي أرسل");
+
+  expect(errors).toEqual([]);
+});

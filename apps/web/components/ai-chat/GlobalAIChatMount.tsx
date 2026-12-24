@@ -24,7 +24,17 @@ const AgentGhostCursor = dynamic(
  * only inside `useEffect` to guarantee zero SSR hydration drift.
  */
 export const GlobalAIChatMount: React.FC = () => {
-  const { setSymbol, setTimeframe, addDrawing, clearDrawings } = useChartStore();
+  const {
+    setSymbol,
+    setTimeframe,
+    setPaneSymbols,
+    setPaneTimeframes,
+    activePaneIndex,
+    linkPaneTimeframe,
+    syncSplitSymbol,
+    addDrawing,
+    clearDrawings,
+  } = useChartStore();
 
   // Ensure plugins/slots register eagerly on client before child dynamic chunks read them
   if (typeof window !== "undefined") {
@@ -36,18 +46,40 @@ export const GlobalAIChatMount: React.FC = () => {
     useAIChatStore.getState().hydrate();
   }, []);
 
-  // Bridge live ChartProvider wrappers (setters, default styling, localStorage, clearOverlays, cloud sync)
+  // Bridge exact ChartProvider wrappers used by TopBar (single-pane + multi-pane safe)
   React.useEffect(() => {
     registerAppStoreBridge({
-      setSymbol: (symbol) => setSymbol(symbol),
-      setTimeframe: (timeframe) => setTimeframe(timeframe),
+      setSymbol: (symbol) => {
+        setSymbol(symbol);
+        if (!syncSplitSymbol && activePaneIndex > 0) {
+          setPaneSymbols((prev) => prev.map((s, idx) => (idx === activePaneIndex ? symbol : s)));
+        }
+      },
+      setTimeframe: (timeframe) => {
+        setTimeframe(timeframe);
+        if (!linkPaneTimeframe && activePaneIndex > 0) {
+          setPaneTimeframes((prev) =>
+            prev.map((tf, idx) => (idx === activePaneIndex ? timeframe : tf))
+          );
+        }
+      },
       addDrawing: (drawing) => addDrawing(drawing as Parameters<typeof addDrawing>[0]),
       clearDrawings: (opts) => clearDrawings(opts),
     });
     return () => {
       registerAppStoreBridge(null);
     };
-  }, [setSymbol, setTimeframe, addDrawing, clearDrawings]);
+  }, [
+    setSymbol,
+    setTimeframe,
+    setPaneSymbols,
+    setPaneTimeframes,
+    activePaneIndex,
+    linkPaneTimeframe,
+    syncSplitSymbol,
+    addDrawing,
+    clearDrawings,
+  ]);
 
   return (
     <>

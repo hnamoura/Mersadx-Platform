@@ -7,6 +7,7 @@ import {
   registerActionExecutor,
   registerAppStoreBridge,
   registerChatSlot,
+  registerTier2Transport,
   resetActionBusForTests,
   RIGHT_RAIL_OPEN_TAB_EVENT,
 } from "@/lib/ai-chat/action-bus";
@@ -345,5 +346,111 @@ describe("Phase F end-to-end runtime wiring regressions", () => {
     expect(
       useAIChatStore.getState().messages.find((m) => m.id === msg.id)?.confirmationStatus
     ).toBe("confirmed");
+  });
+
+  it("reproduces BTCUSDT 1s -> 1h: never draws on stale 1s bars, waits for 1h, draws on 1h, and appends Arabic 2-scenario follow-up", async () => {
+    const { registerChartSnapshotProvider, runPendingChartAnalysis } = await import(
+      "@/lib/ai-chat/chart-snapshot"
+    );
+    registerChartExecutors();
+
+    const setSymbolSpy = vi.fn((s: string) => useMarketStore.getState().setSymbol(s));
+    const setTimeframeSpy = vi.fn((tf: any) => useMarketStore.getState().setTimeframe(tf));
+    const drawnOnTimeframes: string[] = [];
+    const addDrawingSpy = vi.fn(() => {
+      drawnOnTimeframes.push(useMarketStore.getState().timeframe);
+    });
+    registerAppStoreBridge({
+      setSymbol: setSymbolSpy,
+      setTimeframe: setTimeframeSpy,
+      addDrawing: addDrawingSpy,
+    });
+
+    // Active chart starts at BTCUSDT · 1s with 40 loaded 1s bars
+    useMarketStore.getState().setSymbol("BTCUSDT");
+    useMarketStore.getState().setTimeframe("1s");
+    const makeBars = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        timestamp: 1_700_000_000_000 + i * 3_600_000,
+        open: 94_000 + i * 25,
+        high: 94_180 + i * 25,
+        low: 93_850 + i * 25,
+        close: 94_050 + i * 25,
+        volume: 100 + i,
+      }));
+    let loadedTf = "1s";
+    registerChartSnapshotProvider(() => ({
+      symbol: "BTCUSDT",
+      timeframe: loadedTf,
+      bars: makeBars(40),
+    }));
+
+    // Simulate backend returning set_timeframe with `tf` alias + auto_draw_analysis missing `timeframe`
+    registerTier2Transport(async () => ({
+      reply: "جاري فتح مخطط BTCUSDT على الفاصل الزمني 1h، وسننتظر الشموع الحية لتحليل ورسم المستويات.",
+      actions: [
+        { type: "set_symbol", params: { symbol: "BTCUSDT" } },
+        { type: "set_timeframe", params: { tf: "1h" } },
+        { type: "auto_draw_analysis", params: { symbol: "BTCUSDT" } },
+      ],
+      citations: [],
+      quota_remaining: 9,
+      provider: "groq",
+    }));
+
+    const ctx: ActionExecutionContext = {
+      currentRoute: "/chart",
+      locale: "ar",
+      navigate: vi.fn(),
+      setTheme: vi.fn(),
+      setLocale: vi.fn(),
+      tx: (ar, en) => (ar ? ar : en),
+    };
+
+    await dispatchUserPrompt("افتح البتكوين ساعة، وحلل الشارت، ورسم المستويات", ctx);
+
+    // 1. Timeframe switched through AppStoreBridge immediately to 1h
+    expect(setTimeframeSpy).toHaveBeenCalledWith("1h");
+    expect(useMarketStore.getState().timeframe).toBe("1h");
+
+    // 2. Did NOT draw synchronously on stale 1s bars!
+    expect(addDrawingSpy).not.toHaveBeenCalled();
+
+    // 3. Pending analysis queued for BTCUSDT · 1h
+    const pending = useAIChatStore.getState().consumePendingChartAnalysis();
+    expect(pending).not.toBeNull();
+    expect(pending?.symbol).toBe("BTCUSDT");
+    expect(pending?.timeframe).toBe("1h");
+
+    // 4. Live 1h candles arrive asynchronously -> draws on 1h and posts Arabic 2-scenario follow-up
+    const runPromise = runPendingChartAnalysis(pending!, {
+      pollMs: 15,
+      timeoutMs: 1000,
+      followupFn: vi.fn().mockResolvedValue({
+        reply:
+          "1) السيناريو الصاعد: اختراق 95200 يستهدف 96800 (إبطال عند 94400).\n2) السيناريو الهابط: كسر 94200 يستهدف 92600 (إبطال عند 95100).",
+        disclaimer: "تحليل تعليمي فقط وليس نصيحة مالية أو توصية تداول.",
+        actions: [],
+        citations: [],
+        quota_remaining: 9,
+        provider: "groq",
+      }),
+    });
+
+    await new Promise((r) => setTimeout(r, 40));
+    loadedTf = "1h";
+
+    const res = await runPromise;
+    expect(res.ok).toBe(true);
+    expect(res.drawingsAdded).toBeGreaterThan(0);
+    expect(addDrawingSpy).toHaveBeenCalled();
+    expect(drawnOnTimeframes.every((tf) => tf === "1h")).toBe(true);
+
+    const lastMsg = useAIChatStore.getState().messages.at(-1)!;
+    expect(lastMsg.role).toBe("assistant");
+    expect(lastMsg.content).toContain("السيناريو الصاعد");
+    expect(lastMsg.content).toContain("السيناريو الهابط");
+    expect(lastMsg.disclaimer).toContain("تحليل تعليمي");
+    registerChartSnapshotProvider(null);
   });
 });

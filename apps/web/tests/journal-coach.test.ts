@@ -512,7 +512,7 @@ describe("VoiceInputButton", () => {
       expect(instances[0].lang).toBe("ar-SA");
       expect(instances[0].continuous).toBe(true);
       expect(instances[0].interimResults).toBe(true);
-      expect(btn.getAttribute("title")).toContain("راجع النص ثم اضغط إرسال");
+      expect(btn.getAttribute("title")).toContain("راجع النص أو قل أوكي أرسل");
       expect(screen.getByTestId("voice-listening-dot")).toBeTruthy();
 
       // Chunk 1 interim
@@ -648,5 +648,242 @@ describe("VoiceInputButton", () => {
       });
     });
     expect(onTranscript).toHaveBeenLastCalledWith("افتح البيتكوين ساعة");
+  });
+
+  it("strips bilingual trailing voice send phrases cleanly", async () => {
+    const { stripTrailingSendPhrase } = await import("@/lib/ai-chat/voice-commands");
+    expect(stripTrailingSendPhrase("افتح الذهب 4 ساعات أوكي أرسل")).toEqual({
+      text: "افتح الذهب 4 ساعات",
+      matched: true,
+      phrase: "أوكي أرسل",
+    });
+    expect(stripTrailingSendPhrase("حلل البيتكوين، اوكي ابعت")).toEqual({
+      text: "حلل البيتكوين",
+      matched: true,
+      phrase: "أوكي ابعت",
+    });
+    expect(stripTrailingSendPhrase("open gold 4h ok send")).toEqual({
+      text: "open gold 4h",
+      matched: true,
+      phrase: "ok send",
+    });
+    expect(stripTrailingSendPhrase("افتح البيتكوين ساعة")).toEqual({
+      text: "افتح البيتكوين ساعة",
+      matched: false,
+      phrase: null,
+    });
+  });
+
+  it("dual-track voice shows live preview, strips 'أوكي أرسل', polishes with Whisper, and auto-submits", async () => {
+    const origMR = (window as any).MediaRecorder;
+    const origMD = navigator.mediaDevices;
+    const srInstances: any[] = [];
+    let mrInstance: any = null;
+
+    class FakeSR {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      onresult: any = null;
+      onerror: any = null;
+      onend: any = null;
+      start = vi.fn();
+      stop = vi.fn();
+      abort = vi.fn();
+      constructor() {
+        srInstances.push(this);
+      }
+    }
+    class FakeMR {
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: any = null;
+      onstop: any = null;
+      static isTypeSupported = () => true;
+      constructor() {
+        mrInstance = this;
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["opus-bytes"], { type: "audio/webm" }) });
+        this.onstop?.();
+      }
+    }
+
+    (window as any).SpeechRecognition = FakeSR;
+    (window as any).MediaRecorder = FakeMR;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] }),
+      },
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({ text: "افتح الذهب 4 ساعات", provider: "groq-whisper" }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const onTranscript = vi.fn();
+    const onAutoSubmit = vi.fn();
+    try {
+      render(
+        React.createElement(VoiceInputButton, {
+          locale: "ar",
+          value: "",
+          onTranscript,
+          onAutoSubmit,
+        })
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("ai-chat-voice-btn"));
+      });
+      expect(mrInstance?.state).toBe("recording");
+      expect(srInstances).toHaveLength(1);
+
+      // Live words appear in composer BEFORE saying send phrase
+      act(() => {
+        srInstances[0].onresult({
+          resultIndex: 0,
+          results: [{ isFinal: false, 0: { transcript: "افتح الذهب 4 ساعات" } }],
+        });
+      });
+      expect(onTranscript).toHaveBeenLastCalledWith("افتح الذهب 4 ساعات");
+      expect(onAutoSubmit).not.toHaveBeenCalled();
+
+      // User says "أوكي أرسل" -> stops both tracks, polishes via Whisper, auto-submits clean text
+      await act(async () => {
+        srInstances[0].onresult({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: "افتح الذهب 4 ساعات أوكي أرسل" } }],
+        });
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const sentForm = fetchSpy.mock.calls[0][1]?.body as FormData;
+      expect(sentForm.get("strip_send_command")).toBe("true");
+      expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+      expect(onAutoSubmit).toHaveBeenCalledWith("افتح الذهب 4 ساعات");
+    } finally {
+      (window as any).MediaRecorder = origMR;
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: origMD,
+      });
+    }
+  });
+
+  it("silence auto-send waits 2.5s, shows 2s countdown, cancels on speech resume, supports Edit, and submits on 0", () => {
+    vi.useFakeTimers();
+    try {
+      const srInstances: any[] = [];
+      class FakeSR {
+        lang = "";
+        continuous = false;
+        interimResults = false;
+        onresult: any = null;
+        onerror: any = null;
+        onend: any = null;
+        start = vi.fn();
+        stop = vi.fn();
+        abort = vi.fn();
+        constructor() {
+          srInstances.push(this);
+        }
+      }
+      (window as any).SpeechRecognition = FakeSR;
+      const origMR = (window as any).MediaRecorder;
+      (window as any).MediaRecorder = undefined;
+
+      const onTranscript = vi.fn();
+      const onAutoSubmit = vi.fn();
+      try {
+        render(
+          React.createElement(VoiceInputButton, {
+            locale: "ar",
+            value: "",
+            onTranscript,
+            onAutoSubmit,
+          })
+        );
+
+        fireEvent.click(screen.getByTestId("ai-chat-voice-btn"));
+
+        // Never starts countdown before user speaks
+        act(() => {
+          vi.advanceTimersByTime(4000);
+        });
+        expect(screen.queryByTestId("voice-countdown-pill")).toBeNull();
+        expect(onAutoSubmit).not.toHaveBeenCalled();
+
+        // User speaks
+        act(() => {
+          srInstances[0].onresult({
+            resultIndex: 0,
+            results: [{ isFinal: true, 0: { transcript: "افتح البيتكوين" } }],
+          });
+        });
+
+        // 2.6s silence triggers 2s countdown
+        act(() => {
+          vi.advanceTimersByTime(2600);
+        });
+        expect(screen.getByTestId("voice-countdown-pill")).toBeTruthy();
+        expect(onAutoSubmit).not.toHaveBeenCalled();
+
+        // Resuming speech cancels countdown immediately
+        act(() => {
+          srInstances[0].onresult({
+            resultIndex: 1,
+            results: [
+              { isFinal: true, 0: { transcript: "افتح البيتكوين" } },
+              { isFinal: true, 0: { transcript: "ساعة" } },
+            ],
+          });
+        });
+        expect(screen.queryByTestId("voice-countdown-pill")).toBeNull();
+
+        // 2.6s silence again + click Edit -> stops without auto-submit, keeps text editable
+        act(() => {
+          vi.advanceTimersByTime(2600);
+        });
+        expect(screen.getByTestId("voice-countdown-pill")).toBeTruthy();
+        fireEvent.click(screen.getByTestId("voice-countdown-cancel-btn"));
+        expect(onAutoSubmit).not.toHaveBeenCalled();
+        expect(onTranscript).toHaveBeenLastCalledWith("افتح البيتكوين ساعة");
+
+        // Start again -> speak -> 2.6s silence -> 2s countdown hits 0 -> auto-submits!
+        fireEvent.click(screen.getByTestId("ai-chat-voice-btn"));
+        const rec2 = srInstances[srInstances.length - 1];
+        act(() => {
+          rec2.onresult({
+            resultIndex: 0,
+            results: [{ isFinal: true, 0: { transcript: "افتح الذهب" } }],
+          });
+        });
+        act(() => {
+          vi.advanceTimersByTime(2600);
+        });
+        expect(screen.getByTestId("voice-countdown-pill")).toBeTruthy();
+        act(() => {
+          vi.advanceTimersByTime(2100);
+        });
+        expect(onAutoSubmit).toHaveBeenCalledTimes(1);
+        expect(onAutoSubmit).toHaveBeenCalledWith("افتح الذهب");
+      } finally {
+        (window as any).MediaRecorder = origMR;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

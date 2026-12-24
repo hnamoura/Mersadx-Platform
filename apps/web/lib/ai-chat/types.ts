@@ -189,6 +189,7 @@ export interface ChatSlotProps {
     value?: string;
     stopSignal?: number;
     onTranscript: (text: string) => void;
+    onAutoSubmit?: (text: string) => void;
     onListeningChange?: (listening: boolean) => void;
   };
   walkthrough_tour: {

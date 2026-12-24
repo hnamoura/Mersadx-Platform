@@ -874,21 +874,49 @@ def _sanitize_citations(
     return out
 
 
+_VOICE_SEND_PHRASES_AR = (
+    r"(?:أوكي|اوكي|أوكى|اوكى|تمام|يلا)\s+(?:أرسل|ارسل|ابعت|أبعت)",
+    r"(?:أرسل|ارسل|ابعت|أبعت)\s+(?:الآن|الان|فورا|فوراً)",
+)
+_VOICE_SEND_PHRASES_EN = (
+    r"\b(?:ok|okay)\s+send\b",
+    r"\bsend\s+(?:it|now)\b",
+)
+_TRAILING_SEND_CMD_RE = re.compile(
+    r"(?:[\s،,.;:!?؟]+|^)(?:"
+    + "|".join(_VOICE_SEND_PHRASES_AR + _VOICE_SEND_PHRASES_EN)
+    + r")[\s،,.;:!?؟]*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_trailing_send_command(text: str) -> str:
+    """Strip an explicit trailing voice send command (e.g. 'أوكي أرسل', 'ok send')."""
+    cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not cleaned:
+        return ""
+    stripped = _TRAILING_SEND_CMD_RE.sub("", cleaned).strip(" \t،,.;:!?؟")
+    return stripped if stripped else cleaned
+
+
 def _normalize_action_symbols(actions: List[ChatAction]) -> List[ChatAction]:
-    """Normalize symbol/ticker & timeframe/interval parameter keys and values across emitted actions."""
+    """Normalize symbol/ticker/pair/asset & timeframe/interval/tf/resolution parameter keys and values."""
     out: List[ChatAction] = []
     for act in actions:
         params = dict(act.params or {})
-        # Canonicalize ticker -> symbol and interval -> timeframe parameter names
-        if "symbol" not in params and isinstance(params.get("ticker"), str) and params["ticker"].strip():
-            params["symbol"] = params.pop("ticker")
-        elif "ticker" in params:
-            params.pop("ticker", None)
+        # Canonicalize ticker/pair/asset -> symbol
+        for sym_alias in ("ticker", "pair", "asset"):
+            if "symbol" not in params and isinstance(params.get(sym_alias), str) and params[sym_alias].strip():
+                params["symbol"] = params.pop(sym_alias)
+            elif sym_alias in params:
+                params.pop(sym_alias, None)
 
-        if "timeframe" not in params and params.get("interval") is not None:
-            params["timeframe"] = params.pop("interval")
-        elif "interval" in params:
-            params.pop("interval", None)
+        # Canonicalize interval/tf/resolution -> timeframe
+        for tf_alias in ("interval", "tf", "resolution"):
+            if "timeframe" not in params and params.get(tf_alias) is not None:
+                params["timeframe"] = params.pop(tf_alias)
+            elif tf_alias in params:
+                params.pop(tf_alias, None)
 
         if act.type in ("set_symbol", "auto_draw_analysis", "draft_alert", "draft_paper_order"):
             raw_sym = params.get("symbol")
@@ -905,9 +933,9 @@ def _normalize_action_symbols(actions: List[ChatAction]) -> List[ChatAction]:
                 parts = urlsplit(raw_path)
                 q = []
                 for k, v in parse_qsl(parts.query, keep_blank_values=True):
-                    if k in ("symbol", "ticker") and v:
+                    if k in ("symbol", "ticker", "pair", "asset") and v:
                         q.append(("symbol", normalize_crypto_symbol(v) or v))
-                    elif k in ("interval", "timeframe") and v:
+                    elif k in ("interval", "timeframe", "tf", "resolution") and v:
                         q.append(("interval", normalize_timeframe_value(v) or v))
                     else:
                         q.append((k, v))
@@ -1214,38 +1242,71 @@ async def ai_chat(
             target_tf=target_tf_hint,
         )
 
-        if (
-            is_handoff
-            and not any(a.type == "auto_draw_analysis" for a in actions)
-        ):
+        # GUARANTEE complete two-step handoff actions even when LLM emits partial
+        # `auto_draw_analysis` (e.g. omitting `set_timeframe`, `set_symbol`, or `params.timeframe`)
+        if is_handoff and target_sym_hint:
             target_sym = target_sym_hint
             target_tf = target_tf_hint
-            if target_sym:
-                if not req.route.startswith("/chart") and not any(a.type == "navigate" for a in actions):
-                    qs = f"symbol={target_sym}" + (f"&interval={target_tf}" if target_tf else "")
-                    actions.insert(
-                        0,
-                        ChatAction(
-                            type="navigate",
-                            label_ar="فتح الشارت",
-                            label_en="Open chart",
-                            params={"path": f"/chart?{qs}"},
-                        ),
-                    )
-                if not any(a.type == "set_symbol" for a in actions):
-                    actions.append(
-                        ChatAction(type="set_symbol", params={"symbol": target_sym})
-                    )
-                if target_tf and not any(a.type == "set_timeframe" for a in actions):
+
+            if not req.route.startswith("/chart") and not any(a.type == "navigate" for a in actions):
+                qs = f"symbol={target_sym}" + (f"&interval={target_tf}" if target_tf else "")
+                actions.insert(
+                    0,
+                    ChatAction(
+                        type="navigate",
+                        label_ar="فتح الشارت",
+                        label_en="Open chart",
+                        params={"path": f"/chart?{qs}"},
+                    ),
+                )
+
+            if not any(a.type == "set_symbol" for a in actions):
+                actions.append(
+                    ChatAction(type="set_symbol", params={"symbol": target_sym})
+                )
+            elif target_sym:
+                actions = [
+                    a.model_copy(update={"params": {**a.params, "symbol": target_sym}})
+                    if a.type == "set_symbol" and not a.params.get("symbol")
+                    else a
+                    for a in actions
+                ]
+
+            if target_tf:
+                if not any(a.type == "set_timeframe" for a in actions):
                     actions.append(
                         ChatAction(type="set_timeframe", params={"timeframe": target_tf})
                     )
+                else:
+                    actions = [
+                        a.model_copy(update={"params": {**a.params, "timeframe": target_tf}})
+                        if a.type == "set_timeframe" and not a.params.get("timeframe")
+                        else a
+                        for a in actions
+                    ]
+
+            if not any(a.type == "auto_draw_analysis" for a in actions):
                 actions.append(
                     ChatAction(
                         type="auto_draw_analysis",
                         params={"symbol": target_sym, **({"timeframe": target_tf} if target_tf else {})},
                     )
                 )
+            else:
+                actions = [
+                    a.model_copy(
+                        update={
+                            "params": {
+                                **a.params,
+                                "symbol": a.params.get("symbol") or target_sym,
+                                **({"timeframe": target_tf} if target_tf and not a.params.get("timeframe") else {}),
+                            }
+                        }
+                    )
+                    if a.type == "auto_draw_analysis"
+                    else a
+                    for a in actions
+                ]
 
         if not reply:
             reply = (
@@ -1287,6 +1348,7 @@ async def ai_chat(
 async def ai_transcribe(
     file: UploadFile = File(...),
     locale: str = Form("ar"),
+    strip_send_command: bool = Form(False),
     token: Dict[str, Any] = Depends(_main_mod.require_active_user),
 ):
     """Free Groq Whisper (`whisper-large-v3-turbo`) voice transcription — does NOT deduct chat quota."""
@@ -1365,4 +1427,6 @@ async def ai_transcribe(
 
     raw_text = str(payload.get("text") or "")
     cleaned = re.sub(r"\s+", " ", raw_text).strip()
+    if strip_send_command:
+        cleaned = _strip_trailing_send_command(cleaned)
     return TranscribeResponse(text=cleaned, provider="groq-whisper")

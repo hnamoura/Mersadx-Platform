@@ -102,7 +102,7 @@ export function normalizeTimeframeParam(raw: unknown): Timeframe | null {
 
 export function extractSymbolParam(params: Record<string, unknown> | undefined): string | null {
   if (!params) return null;
-  const raw = params.symbol ?? params.ticker;
+  const raw = params.symbol ?? params.ticker ?? params.pair ?? params.asset;
   if (typeof raw !== "string") return null;
   const trimmed = raw.trim();
   return trimmed ? normalizeCryptoSymbolAlias(trimmed) : null;
@@ -110,7 +110,9 @@ export function extractSymbolParam(params: Record<string, unknown> | undefined):
 
 export function extractTimeframeParam(params: Record<string, unknown> | undefined): Timeframe | null {
   if (!params) return null;
-  return normalizeTimeframeParam(params.timeframe ?? params.interval);
+  return normalizeTimeframeParam(
+    params.timeframe ?? params.interval ?? params.tf ?? params.resolution
+  );
 }
 
 export function applySymbolToActiveStore(symbol: string): void {
@@ -791,6 +793,48 @@ export async function executeChatActions(
     ? { ...options, suppressChartNav: true }
     : options;
 
+  // Propagate resolved symbol/timeframe across the batch so `auto_draw_analysis`
+  // never draws on stale pre-switch bars (e.g. `1s` when the batch requested `1h`).
+  let batchSym: string | null = null;
+  let batchTf: Timeframe | null = null;
+  for (const a of actions) {
+    if (!batchSym && (a.type === "set_symbol" || a.type === "auto_draw_analysis" || a.type === "navigate")) {
+      const s =
+        a.type === "navigate"
+          ? (() => {
+              const p = String(a.params?.path ?? "");
+              const qi = p.indexOf("?");
+              if (qi < 0) return null;
+              const sp = new URLSearchParams(p.slice(qi + 1));
+              const raw = sp.get("symbol") ?? sp.get("ticker");
+              return raw ? normalizeCryptoSymbolAlias(raw) : null;
+            })()
+          : extractSymbolParam(a.params);
+      if (s) batchSym = s;
+    }
+    if (!batchTf && (a.type === "set_timeframe" || a.type === "auto_draw_analysis" || a.type === "navigate")) {
+      const t =
+        a.type === "navigate"
+          ? (() => {
+              const p = String(a.params?.path ?? "");
+              const qi = p.indexOf("?");
+              if (qi < 0) return null;
+              const sp = new URLSearchParams(p.slice(qi + 1));
+              return normalizeTimeframeParam(
+                sp.get("interval") ?? sp.get("timeframe") ?? sp.get("tf")
+              );
+            })()
+          : extractTimeframeParam(a.params);
+      if (t) batchTf = t;
+    }
+  }
+  const hasSwitchInBatch = actions.some(
+    (a) =>
+      a.type === "set_symbol" ||
+      a.type === "set_timeframe" ||
+      (a.type === "navigate" && isChartPathname(String(a.params?.path ?? "")))
+  );
+
   // Ensure navigate / set_symbol / set_timeframe ALWAYS run before auto_draw_analysis
   const priorityOf = (t: ChatActionType): number => {
     if (t === "navigate") return 0;
@@ -800,7 +844,18 @@ export async function executeChatActions(
     return 3;
   };
   const orderedActions = actions
-    .map((a, idx) => ({ a, idx, p: priorityOf(a.type) }))
+    .map((a, idx) => {
+      if (a.type === "auto_draw_analysis") {
+        const nextParams = {
+          ...(a.params ?? {}),
+          ...(batchSym && !extractSymbolParam(a.params) ? { symbol: batchSym } : {}),
+          ...(batchTf && !extractTimeframeParam(a.params) ? { timeframe: batchTf } : {}),
+          ...(hasSwitchInBatch ? { _switchedInBatch: true } : {}),
+        };
+        return { a: { ...a, params: nextParams }, idx, p: priorityOf(a.type) };
+      }
+      return { a, idx, p: priorityOf(a.type) };
+    })
     .sort((x, y) => (x.p !== y.p ? x.p - y.p : x.idx - y.idx))
     .map((x) => x.a);
 
