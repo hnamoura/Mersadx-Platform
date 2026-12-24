@@ -260,11 +260,16 @@ test("confirm-before-commit cards require explicit confirmation for alert and pa
   expect(errors).toEqual([]);
 });
 
-test("mocked SpeechRecognition streams transcript into AI chat", async ({ page }) => {
+test("mocked SpeechRecognition captures continuously across pauses & onend without premature auto-submit", async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (err) => errors.push(err.message));
 
   await page.addInitScript(() => {
+    const state = { instances: [] as Array<Record<string, any>> };
+    (window as unknown as { __fakeSR: typeof state }).__fakeSR = state;
+
     class FakeSpeechRecognition {
       lang = "";
       continuous = false;
@@ -272,17 +277,17 @@ test("mocked SpeechRecognition streams transcript into AI chat", async ({ page }
       onresult: ((ev: unknown) => void) | null = null;
       onerror: ((ev: unknown) => void) | null = null;
       onend: (() => void) | null = null;
+      stopped = false;
+      aborted = false;
       start() {
-        queueMicrotask(() => {
-          this.onresult?.({
-            resultIndex: 0,
-            results: [{ isFinal: true, 0: { transcript: "add RSI" } }],
-          });
-          this.onend?.();
-        });
+        state.instances.push(this);
       }
-      stop() {}
-      abort() {}
+      stop() {
+        this.stopped = true;
+      }
+      abort() {
+        this.aborted = true;
+      }
     }
     (window as unknown as { SpeechRecognition: unknown }).SpeechRecognition =
       FakeSpeechRecognition;
@@ -293,12 +298,65 @@ test("mocked SpeechRecognition streams transcript into AI chat", async ({ page }
 
   await page.getByTestId("ai-chat-fab").click();
   const voiceBtn = page.getByTestId("ai-chat-voice-btn");
+  const input = page.getByTestId("ai-chat-input");
   await expect(voiceBtn).toBeVisible({ timeout: 15_000 });
   await voiceBtn.click();
 
-  await expect(page.getByTestId("ai-chat-msg-user").last()).toContainText("add RSI", {
-    timeout: 10_000,
+  // Chunk 1 (interim -> final): fills composer, ZERO auto-submit
+  await page.evaluate(() => {
+    const sr = (window as unknown as { __fakeSR: { instances: any[] } }).__fakeSR;
+    sr.instances[0].onresult({
+      resultIndex: 0,
+      results: [{ isFinal: false, 0: { transcript: "افتح البيتكوين" } }],
+    });
   });
+  await expect(input).toHaveValue("افتح البيتكوين");
+  await expect(page.getByTestId("ai-chat-msg-user")).toHaveCount(0);
+
+  await page.evaluate(() => {
+    const sr = (window as unknown as { __fakeSR: { instances: any[] } }).__fakeSR;
+    sr.instances[0].onresult({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: "افتح البيتكوين ساعة" } }],
+    });
+  });
+  await expect(input).toHaveValue("افتح البيتكوين ساعة");
+  await expect(page.getByTestId("ai-chat-msg-user")).toHaveCount(0);
+
+  // Unexpected Chrome onend mid-sentence -> auto-restarts while keeping chunk 1
+  await page.evaluate(() => {
+    const sr = (window as unknown as { __fakeSR: { instances: any[] } }).__fakeSR;
+    sr.instances[0].onend();
+  });
+  await page.waitForFunction(
+    () => (window as unknown as { __fakeSR: { instances: any[] } }).__fakeSR.instances.length >= 2
+  );
+  await expect(voiceBtn).toHaveAttribute("aria-pressed", "true");
+
+  // Chunk 2 (final): combines cleanly, STILL zero auto-submit
+  await page.evaluate(() => {
+    const sr = (window as unknown as { __fakeSR: { instances: any[] } }).__fakeSR;
+    sr.instances[1].onresult({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: "وحلل الشارت وارسم المستويات" } }],
+    });
+  });
+  await expect(input).toHaveValue("افتح البيتكوين ساعة وحلل الشارت وارسم المستويات");
+  await expect(page.getByTestId("ai-chat-msg-user")).toHaveCount(0);
+
+  // Verify zero backdrop-filter on voice interim tooltip
+  const tipBlur = await page
+    .getByTestId("voice-interim-preview")
+    .evaluate((el) => window.getComputedStyle(el).backdropFilter);
+  expect(tipBlur).toBe("none");
+
+  // User clicks Send -> stops mic and submits full combined sentence once
+  await page.getByTestId("ai-chat-send-btn").click();
+  await expect(voiceBtn).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByTestId("ai-chat-msg-user").last()).toContainText(
+    "افتح البيتكوين ساعة وحلل الشارت وارسم المستويات",
+    { timeout: 10_000 }
+  );
 
   expect(errors).toEqual([]);
 });

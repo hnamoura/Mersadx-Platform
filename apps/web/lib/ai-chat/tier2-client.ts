@@ -3,6 +3,7 @@
 import { getApiBaseUrl, getAuthFetchHeaders } from "@/lib/api";
 import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import { useMarketStore } from "@/lib/stores/market-store";
+import { isChartPathname, resolveCurrentRoute } from "@/lib/ai-chat/action-bus";
 import { resolveCurrentChartSnapshot } from "@/lib/ai-chat/chart-snapshot";
 import {
   injectScriptPayload,
@@ -280,6 +281,12 @@ export async function tier2Transport(
       locale: context.locale,
       repairFn: scriptRepairTransport,
     });
+    const hasChartNav = res.actions?.some(
+      (a) => a.type === "navigate" && isChartPathname(String(a.params?.path ?? ""))
+    );
+    if (!isChartPathname(resolveCurrentRoute(context.currentRoute)) && !hasChartNav) {
+      context.navigate("/chart");
+    }
   }
 
   return res;

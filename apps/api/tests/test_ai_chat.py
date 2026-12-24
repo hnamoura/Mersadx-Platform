@@ -396,3 +396,235 @@ def test_resolve_news_query_prefers_prompt_topic_over_chart_symbol():
         symbol="ETHUSDT",
     )
     assert ai_chat._resolve_news_query(req_fallback) == "ETHUSDT"
+
+    req_unknown = ai_chat.AIChatRequest(
+        message="أخبار عن عملة غير موجودة XYZFAKE999",
+        locale="ar",
+        symbol="BTCUSDT",
+    )
+    assert ai_chat._resolve_news_query(req_unknown) == "XYZFAKE999"
+
+
+def test_crypto_alias_normalization_keeps_fx_metals_equities():
+    assert ai_chat.normalize_crypto_symbol("BTC") == "BTCUSDT"
+    assert ai_chat.normalize_crypto_symbol("BTCUSD") == "BTCUSDT"
+    assert ai_chat.normalize_crypto_symbol("BTC-USD") == "BTCUSDT"
+    assert ai_chat.normalize_crypto_symbol("eth") == "ETHUSDT"
+    assert ai_chat.normalize_crypto_symbol("ETHUSD") == "ETHUSDT"
+    assert ai_chat.normalize_crypto_symbol("SOL") == "SOLUSDT"
+    assert ai_chat.normalize_crypto_symbol("SOLUSD") == "SOLUSDT"
+    # FX, metals, oil, equities must stay untouched
+    assert ai_chat.normalize_crypto_symbol("XAUUSD") == "XAUUSD"
+    assert ai_chat.normalize_crypto_symbol("XAGUSD") == "XAGUSD"
+    assert ai_chat.normalize_crypto_symbol("EURUSD") == "EURUSD"
+    assert ai_chat.normalize_crypto_symbol("USOIL") == "USOIL"
+    assert ai_chat.normalize_crypto_symbol("2222.SR") == "2222.SR"
+    assert ai_chat.normalize_crypto_symbol("AAPL") == "AAPL"
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_normalizes_btcusd_actions_and_nav_query(auth_override):
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.return_value = json.dumps({
+        "reply": "Opening BTCUSDT 1h and waiting for live candles.",
+        "actions": [
+            {"type": "navigate", "params": {"path": "/chart?symbol=BTCUSD&interval=1h"}},
+            {"type": "set_symbol", "params": {"symbol": "BTCUSD"}},
+            {"type": "set_timeframe", "params": {"timeframe": "1h"}},
+            {"type": "auto_draw_analysis", "params": {"symbol": "BTC-USD", "timeframe": "1h"}},
+        ],
+    })
+
+    with patch("main.get_llm_provider", return_value=mock_provider):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "افتح البيتكوين ساعة وحلل الشارت وارسم المستويات",
+                    "locale": "ar",
+                    "route": "/screener",
+                    "symbol": "BTCUSD",
+                },
+            )
+
+    assert resp.status_code == 200
+    actions = resp.json()["actions"]
+    assert actions[0]["params"]["path"] == "/chart?symbol=BTCUSDT&interval=1h"
+    assert actions[1]["params"]["symbol"] == "BTCUSDT"
+    assert actions[3]["params"]["symbol"] == "BTCUSDT"
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_sanitizes_internal_token_leaks_and_injects_handoff(auth_override):
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.return_value = json.dumps({
+        "reply": "I cannot analyze without CHART_SNAPSHOT. Please upload a screenshot of the chart so I can read GROUNDED_ITEMS and script_payload.",
+        "actions": [],
+    })
+
+    with patch("main.get_llm_provider", return_value=mock_provider):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "open gold 4h, read the chart, draw levels and give 2 scenarios",
+                    "locale": "en",
+                    "route": "/journal",
+                },
+            )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    for leaked in ("CHART_SNAPSHOT", "GROUNDED_ITEMS", "script_payload", "screenshot"):
+        assert leaked not in data["reply"]
+    action_types = [a["type"] for a in data["actions"]]
+    assert "navigate" in action_types
+    assert "set_symbol" in action_types
+    assert "set_timeframe" in action_types
+    assert "auto_draw_analysis" in action_types
+    sym_action = next(a for a in data["actions"] if a["type"] == "set_symbol")
+    assert sym_action["params"]["symbol"] == "XAUUSD"
+    tf_action = next(a for a in data["actions"] if a["type"] == "set_timeframe")
+    assert tf_action["params"]["timeframe"] == "4h"
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_chart_followup_does_not_double_charge_quota(auth_override):
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.return_value = json.dumps({
+        "reply": "Bullish above 95000 target 97000 inv 94000. Bearish below 94000 target 91500 inv 95500.",
+        "actions": [],
+    })
+
+    snap = {
+        "symbol": "BTCUSDT",
+        "timeframe": "1h",
+        "lastPrice": 94800,
+        "bias": "bullish",
+        "confidence": 68,
+        "trend": "bullish",
+        "topLevels": [{"kind": "SR", "price": 95000, "label": "Res"}],
+        "liquidity": [],
+        "consensusSummary": {"bullVotes": 7, "bearVotes": 4, "neutralVotes": 4},
+        "bullCase": {"trigger": 95000, "target": 97000, "invalidation": 94000},
+        "bearCase": {"trigger": 94000, "target": 91500, "invalidation": 95500},
+        "activeIndicators": [],
+    }
+
+    with patch("main.get_llm_provider", return_value=mock_provider):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "افتح البيتكوين ساعة وحلل الشارت وارسم المستويات",
+                    "locale": "ar",
+                    "route": "/chart",
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "chart_snapshot": snap,
+                    "mode": "chart_followup",
+                },
+            )
+
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["quota_remaining"] == 10
+    assert main._FALLBACK_QUOTA_USED.get((main._today_quota_key(), auth_override["sub"]), 0) == 0
+    assert data["disclaimer"] == ai_chat.DEFAULT_DISCLAIMER_AR
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_extracts_fenced_mersadscript_and_js_wasm_when_payload_missing(auth_override):
+    ms_code = 'indicator "EMA 9 21" overlay\nlet f = ema(close, 9)\nlet s = ema(close, 21)\ndraw f name "F" color sky\ndraw s name "S" color amber'
+    js_code = "function calculate(ctx) {\n  const c = ctx.candles.map(x => x.close);\n  return { series: [{ name: 'BB', values: c }], markers: [], alerts: [] };\n}"
+
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.side_effect = [
+        json.dumps({
+            "reply": f"Here is your indicator:\n```mersadscript\n{ms_code}\n```",
+            "actions": [],
+            "script_payload": None,
+        }),
+        json.dumps({
+            "reply": f"إليك مؤشر بولنجر باند:\n```javascript\n{js_code}\n```",
+            "actions": [],
+            "script_payload": None,
+        }),
+    ]
+
+    with patch("main.get_llm_provider", return_value=mock_provider):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r1 = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "اكتب مؤشر EMA 9 و 21 بلغة MersadScript وشغله على الشارت",
+                    "locale": "ar",
+                    "route": "/screener",
+                },
+            )
+            r2 = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "اكتب مؤشر بولنجر باند بلغة JS WASM وشغله",
+                    "locale": "ar",
+                    "route": "/screener",
+                },
+            )
+
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["script_payload"]["language"] == "mersadscript"
+    assert d1["script_payload"]["title"] == "EMA 9 21"
+    assert d1["script_payload"]["auto_run"] is True
+    assert d1["script_payload"]["auto_add_to_chart"] is True
+    assert "```" not in d1["reply"]
+    assert any(a["type"] == "open_script_editor" for a in d1["actions"])
+
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["script_payload"]["language"] == "js_wasm"
+    assert "function calculate" in d2["script_payload"]["code"]
+    assert "```" not in d2["reply"]
+    assert any(a["type"] == "open_script_editor" for a in d2["actions"])
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_unknown_news_ticker_never_fabricates_citations(auth_override):
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.return_value = json.dumps({
+        "reply": "لا توجد أخبار مطابقة لـ XYZFAKE999 على خلاصات مرصاد حالياً.",
+        "actions": [],
+        "citations": [
+            {
+                "title": "XYZFAKE999 moons 500%!",
+                "source": "FakeWire",
+                "published_at": "2026-12-25T00:00:00Z",
+                "url": "https://fake.example/xyz",
+                "kind": "news",
+            }
+        ],
+    })
+
+    with (
+        patch("ai_chat.fetch_aggregated_news", new_callable=AsyncMock, return_value={"articles": []}) as news_fn,
+        patch("ai_chat.market_calendar", new_callable=AsyncMock, return_value={"events": []}),
+        patch("main.get_llm_provider", return_value=mock_provider),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "أخبار عن عملة غير موجودة XYZFAKE999",
+                    "locale": "ar",
+                    "symbol": "BTCUSDT",
+                },
+            )
+
+    assert resp.status_code == 200
+    assert news_fn.call_args.kwargs.get("query") == "XYZFAKE999"
+    assert resp.json()["citations"] == []

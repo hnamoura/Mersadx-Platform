@@ -6,9 +6,47 @@ import { useIndicatorStore } from "@/lib/stores/indicator-store";
 import { useDrawingStore, type Drawing } from "@/lib/stores/drawing-store";
 import { useUIStore } from "@/lib/stores/ui-store";
 import { INDICATOR_DEFS } from "@/lib/indicators";
-import { parseTier1Command } from "@/lib/ai-chat/tier1-parser";
+import {
+  normalizeCryptoSymbolAlias,
+  parseTier1Command,
+} from "@/lib/ai-chat/tier1-parser";
 
 export const RIGHT_RAIL_OPEN_TAB_EVENT = "mersadx:right-rail-open-tab";
+
+const CHART_ONLY_ACTIONS = new Set<string>([
+  "set_symbol",
+  "set_timeframe",
+  "toggle_indicator",
+  "toggle_orderflow",
+  "toggle_drawings_visibility",
+  "open_panel",
+  "auto_draw_analysis",
+  "open_script_editor",
+]);
+
+export function isChartPathname(pathname: string): boolean {
+  return pathname === "/chart" || pathname.startsWith("/chart?");
+}
+
+export function resolveCurrentRoute(contextRoute?: string): string {
+  if (contextRoute && contextRoute.trim()) return contextRoute.trim();
+  if (typeof window !== "undefined" && window.location?.pathname) {
+    return window.location.pathname;
+  }
+  return "/chart";
+}
+
+export function buildChartNavPath(symbol?: string, timeframe?: string): string {
+  const sp = new URLSearchParams();
+  if (symbol && symbol.trim()) {
+    sp.set("symbol", normalizeCryptoSymbolAlias(symbol));
+  }
+  if (timeframe && timeframe.trim()) {
+    sp.set("interval", timeframe.trim());
+  }
+  const qs = sp.toString();
+  return qs ? `/chart?${qs}` : "/chart";
+}
 
 export interface AppStoreBridge {
   addDrawing?: (drawing: Omit<Drawing, "id"> & { id?: string }) => void;
@@ -325,8 +363,12 @@ function clickRightRailTab(panel: string): void {
 
 function executeCoreAction(
   action: ChatAction,
-  context: ActionExecutionContext
+  context: ActionExecutionContext,
+  options?: { suppressChartNav?: boolean }
 ): ActionExecutorResult {
+  const onChart = isChartPathname(resolveCurrentRoute(context.currentRoute));
+  const shouldNavToChart = !onChart && !options?.suppressChartNav;
+
   switch (action.type) {
     case "navigate": {
       const path = String(action.params.path ?? "/chart");
@@ -334,15 +376,22 @@ function executeCoreAction(
       return { ok: true };
     }
     case "set_symbol": {
-      const symbol = String(action.params.symbol ?? "").trim();
-      if (!symbol) return { ok: false, messageEn: "Missing symbol", messageAr: "رمز مفقود" };
+      const rawSymbol = String(action.params.symbol ?? "").trim();
+      if (!rawSymbol) return { ok: false, messageEn: "Missing symbol", messageAr: "رمز مفقود" };
+      const symbol = normalizeCryptoSymbolAlias(rawSymbol);
       useMarketStore.getState().setSymbol(symbol);
+      if (shouldNavToChart) {
+        context.navigate(buildChartNavPath(symbol));
+      }
       return { ok: true };
     }
     case "set_timeframe": {
       const tf = String(action.params.timeframe ?? "").trim() as Timeframe;
       if (!tf) return { ok: false, messageEn: "Missing timeframe", messageAr: "إطار مفقود" };
       useMarketStore.getState().setTimeframe(tf);
+      if (shouldNavToChart) {
+        context.navigate(buildChartNavPath(undefined, tf));
+      }
       return { ok: true };
     }
     case "set_theme": {
@@ -364,21 +413,20 @@ function executeCoreAction(
 
       if (mode === "remove") {
         if (existing) store.removeIndicator(existing.id);
-        return { ok: true };
-      }
-      if (mode === "add") {
+      } else if (mode === "add") {
         if (existing) {
           if (!existing.visible) store.toggleIndicator(existing.id);
         } else {
           store.addIndicatorInstance(createIndicatorInstance(defId));
         }
-        return { ok: true };
-      }
-      // toggle
-      if (existing) {
+      } else if (existing) {
         store.toggleIndicator(existing.id);
       } else {
         store.addIndicatorInstance(createIndicatorInstance(defId));
+      }
+
+      if (shouldNavToChart) {
+        context.navigate("/chart");
       }
       return { ok: true };
     }
@@ -389,20 +437,23 @@ function executeCoreAction(
 
       if (mode === "bar-stats") {
         useUIStore.getState().setBarStatsVisible(enabled);
-        return { ok: true };
+      } else {
+        const defId = mode === "volume-bubbles" ? "volume-bubbles" : "footprint";
+        const store = useIndicatorStore.getState();
+        const existing = store.activeIndicators.find((i) => i.defId === defId);
+        if (enabled) {
+          if (existing) {
+            if (!existing.visible) store.toggleIndicator(existing.id);
+          } else {
+            store.addIndicatorInstance(createIndicatorInstance(defId));
+          }
+        } else if (existing && existing.visible) {
+          store.toggleIndicator(existing.id);
+        }
       }
 
-      const defId = mode === "volume-bubbles" ? "volume-bubbles" : "footprint";
-      const store = useIndicatorStore.getState();
-      const existing = store.activeIndicators.find((i) => i.defId === defId);
-      if (enabled) {
-        if (existing) {
-          if (!existing.visible) store.toggleIndicator(existing.id);
-        } else {
-          store.addIndicatorInstance(createIndicatorInstance(defId));
-        }
-      } else if (existing && existing.visible) {
-        store.toggleIndicator(existing.id);
+      if (shouldNavToChart) {
+        context.navigate("/chart");
       }
       return { ok: true };
     }
@@ -412,6 +463,9 @@ function executeCoreAction(
           ? action.params.visible
           : !useDrawingStore.getState().drawingsVisible;
       useDrawingStore.getState().setDrawingsVisible(visible);
+      if (shouldNavToChart) {
+        context.navigate("/chart");
+      }
       return { ok: true };
     }
     case "open_panel": {
@@ -419,21 +473,33 @@ function executeCoreAction(
       const ui = useUIStore.getState();
       if (panel === "script_editor" || panel === "script") {
         ui.setScriptEditorOpen(true);
+        if (shouldNavToChart) context.navigate("/chart");
         return { ok: true };
       }
       if (panel === "indicators") {
         ui.setIndicatorsModalOpen(true);
+        if (shouldNavToChart) context.navigate("/chart");
         return { ok: true };
       }
       if (panel === "alerts") {
         ui.setRightRailCollapsed(false);
         ui.setAlertsModalOpen(true);
-        clickRightRailTab("alerts");
+        if (onChart) {
+          clickRightRailTab("alerts");
+        } else {
+          useAIChatStore.getState().setPendingRightRailTab("alerts");
+          if (shouldNavToChart) context.navigate("/chart");
+        }
         return { ok: true };
       }
       // Right rail tabs (watchlist, news, calendar, screener, radar, portfolio, ai, etc.)
       ui.setRightRailCollapsed(false);
-      clickRightRailTab(panel);
+      if (onChart) {
+        clickRightRailTab(panel);
+      } else {
+        useAIChatStore.getState().setPendingRightRailTab(panel);
+        if (shouldNavToChart) context.navigate("/chart");
+      }
       return { ok: true };
     }
     case "request_clear_drawings": {
@@ -463,6 +529,8 @@ export interface ExecuteActionOptions {
   confirmed?: boolean;
   skipCursor?: boolean;
   cursorOptions?: GhostCursorAnimateOptions;
+  suppressChartNav?: boolean;
+  sourcePrompt?: string;
 }
 
 /**
@@ -494,17 +562,25 @@ export async function executeChatAction(
     await animateGhostCursorToAnchor(action.target_anchor, label, options.cursorOptions);
   }
 
-  const customExecutor = actionExecutors.get(action.type);
+  const normalizedAction: ChatAction =
+    options.sourcePrompt && action.type === "auto_draw_analysis" && !action.params?.prompt
+      ? { ...action, params: { ...action.params, prompt: options.sourcePrompt } }
+      : action;
+
+  const customExecutor = actionExecutors.get(normalizedAction.type);
   if (customExecutor) {
-    const res = await customExecutor(action, context);
+    const res = await customExecutor(normalizedAction, context);
     return res ?? { ok: true };
   }
 
-  return executeCoreAction(action, context);
+  return executeCoreAction(normalizedAction, context, {
+    suppressChartNav: options.suppressChartNav,
+  });
 }
 
 /**
  * Execute a sequence of ChatActions in order, hiding the Ghost Cursor after completion.
+ * Automatically navigates once to `/chart` (with symbol/interval params) when invoked off-chart.
  */
 export async function executeChatActions(
   actions: ChatAction[],
@@ -512,9 +588,42 @@ export async function executeChatActions(
   options: ExecuteActionOptions = {}
 ): Promise<ActionExecutorResult[]> {
   const results: ActionExecutorResult[] = [];
+  const onChart = isChartPathname(resolveCurrentRoute(context.currentRoute));
+  let batchNavigatedToChart = options.suppressChartNav === true;
+
+  if (!onChart && !batchNavigatedToChart) {
+    const hasExplicitChartNav = actions.some(
+      (a) =>
+        a.type === "navigate" &&
+        isChartPathname(String(a.params?.path ?? ""))
+    );
+    if (hasExplicitChartNav) {
+      batchNavigatedToChart = true;
+    } else if (actions.some((a) => CHART_ONLY_ACTIONS.has(a.type))) {
+      let sym: string | undefined;
+      let tf: string | undefined;
+      for (const a of actions) {
+        if (!sym && (a.type === "set_symbol" || a.type === "auto_draw_analysis")) {
+          const s = typeof a.params?.symbol === "string" ? a.params.symbol.trim() : "";
+          if (s) sym = normalizeCryptoSymbolAlias(s);
+        }
+        if (!tf && (a.type === "set_timeframe" || a.type === "auto_draw_analysis")) {
+          const t = typeof a.params?.timeframe === "string" ? a.params.timeframe.trim() : "";
+          if (t) tf = t;
+        }
+      }
+      context.navigate(buildChartNavPath(sym, tf));
+      batchNavigatedToChart = true;
+    }
+  }
+
+  const perActionOptions: ExecuteActionOptions = batchNavigatedToChart
+    ? { ...options, suppressChartNav: true }
+    : options;
+
   try {
     for (const action of actions) {
-      results.push(await executeChatAction(action, context, options));
+      results.push(await executeChatAction(action, context, perActionOptions));
     }
   } finally {
     if (!options.skipCursor) {
@@ -631,7 +740,10 @@ export async function dispatchUserPrompt(
 
     const results =
       res.actions && res.actions.length > 0
-        ? await executeChatActions(res.actions, context, options)
+        ? await executeChatActions(res.actions, context, {
+            ...options,
+            sourcePrompt: prompt,
+          })
         : [];
 
     store.addMessage({

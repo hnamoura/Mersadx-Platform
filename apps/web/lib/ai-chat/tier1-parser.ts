@@ -1,9 +1,42 @@
 import type { Timeframe } from "@/lib/stores/market-store";
 import type { ChatAction, Tier1ParseResult } from "@/lib/ai-chat/types";
 
+const CRYPTO_ALIAS_MAP: Record<string, string> = {
+  BTC: "BTCUSDT",
+  BTCUSD: "BTCUSDT",
+  "BTC-USD": "BTCUSDT",
+  "BTC/USD": "BTCUSDT",
+  "BTC-USDT": "BTCUSDT",
+  "BTC/USDT": "BTCUSDT",
+  ETH: "ETHUSDT",
+  ETHUSD: "ETHUSDT",
+  "ETH-USD": "ETHUSDT",
+  "ETH/USD": "ETHUSDT",
+  "ETH-USDT": "ETHUSDT",
+  "ETH/USDT": "ETHUSDT",
+  SOL: "SOLUSDT",
+  SOLUSD: "SOLUSDT",
+  "SOL-USD": "SOLUSDT",
+  "SOL/USD": "SOLUSDT",
+  "SOL-USDT": "SOLUSDT",
+  "SOL/USDT": "SOLUSDT",
+};
+
+/**
+ * Normalize common crypto ticker aliases (e.g. BTC/BTCUSD/BTC-USD -> BTCUSDT)
+ * while leaving FX/metals (XAUUSD, EURUSD, USOIL) and equities (2222.SR, AAPL) untouched.
+ */
+export function normalizeCryptoSymbolAlias(raw: string): string {
+  const cleaned = raw.trim().toUpperCase().replace(/\s+/g, "");
+  if (!cleaned) return cleaned;
+  return CRYPTO_ALIAS_MAP[cleaned] ?? cleaned;
+}
+
 /**
  * Normalize Arabic/English text for deterministic matching:
  * - Strip tashkeel (harakat) and tatweel
+ * - Normalize Arabic-Indic digits (٠-٩ -> 0-9)
+ * - Insert a space between digits and Arabic letters (e.g. 4ساعات -> 4 ساعات, 1ساعة -> 1 ساعه)
  * - Fold hamza variants (أ/إ/آ → ا), taa marbuta (ة → ه), alif maqsura (ى → ي)
  * - Lowercase & collapse whitespace
  */
@@ -12,9 +45,11 @@ function normalizeText(raw: string): string {
     .trim()
     .toLowerCase()
     .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[أإآ]/g, "ا")
     .replace(/ة/g, "ه")
     .replace(/ى/g, "ي")
+    .replace(/(\d)(?=[\u0600-\u06FF])/g, "$1 ")
     .replace(/[؟?!.,،;:()[\]{}"']/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -37,12 +72,12 @@ function hasAnyPhrase(text: string, phrases: string[]): boolean {
 }
 
 const SYMBOL_ENTRIES: Array<{ symbol: string; aliases: string[]; labelAr: string; labelEn: string }> = [
-  { symbol: "XAUUSD", aliases: ["xauusd", "gold", "xau", "الذهب", "ذهب", "للذهب", "بالذهب"], labelAr: "الذهب (XAUUSD)", labelEn: "Gold (XAUUSD)" },
+  { symbol: "XAUUSD", aliases: ["xauusd", "gold", "xau", "الذهب", "ذهب", "للذهب", "بالذهب", "الدهب", "دهب", "للدهب", "بالدهب"], labelAr: "الذهب (XAUUSD)", labelEn: "Gold (XAUUSD)" },
   { symbol: "XAGUSD", aliases: ["xagusd", "silver", "xag", "الفضه", "فضه", "للفضه"], labelAr: "الفضة (XAGUSD)", labelEn: "Silver (XAGUSD)" },
   { symbol: "USOIL", aliases: ["usoil", "wti", "oil", "crude", "النفط", "نفط", "للنفط", "البترول"], labelAr: "النفط (USOIL)", labelEn: "Oil (USOIL)" },
-  { symbol: "BTCUSDT", aliases: ["btcusdt", "bitcoin", "btc", "البيتكوين", "بيتكوين", "لبيتكوين", "للبيتكوين", "بتكوين"], labelAr: "بيتكوين (BTCUSDT)", labelEn: "Bitcoin (BTCUSDT)" },
-  { symbol: "ETHUSDT", aliases: ["ethusdt", "ethereum", "eth", "الايثريوم", "ايثريوم", "لايثريوم", "للايثريوم"], labelAr: "إيثريوم (ETHUSDT)", labelEn: "Ethereum (ETHUSDT)" },
-  { symbol: "SOLUSDT", aliases: ["solusdt", "solana", "sol", "سولانا", "لسولانا", "السولانا"], labelAr: "سولانا (SOLUSDT)", labelEn: "Solana (SOLUSDT)" },
+  { symbol: "BTCUSDT", aliases: ["btcusdt", "btcusd", "btc-usd", "btc/usd", "bitcoin", "btc", "البيتكوين", "بيتكوين", "لبيتكوين", "للبيتكوين", "بتكوين", "البتكوين", "لبتكوين", "للبتكوين"], labelAr: "بيتكوين (BTCUSDT)", labelEn: "Bitcoin (BTCUSDT)" },
+  { symbol: "ETHUSDT", aliases: ["ethusdt", "ethusd", "eth-usd", "eth/usd", "ethereum", "eth", "الايثريوم", "ايثريوم", "لايثريوم", "للايثريوم", "الايثيريوم", "ايثيريوم", "لايثيريوم", "للايثيريوم"], labelAr: "إيثريوم (ETHUSDT)", labelEn: "Ethereum (ETHUSDT)" },
+  { symbol: "SOLUSDT", aliases: ["solusdt", "solusd", "sol-usd", "sol/usd", "solana", "sol", "سولانا", "لسولانا", "السولانا"], labelAr: "سولانا (SOLUSDT)", labelEn: "Solana (SOLUSDT)" },
   { symbol: "BNBUSDT", aliases: ["bnbusdt", "bnb", "بايننس"], labelAr: "BNB (BNBUSDT)", labelEn: "BNB (BNBUSDT)" },
   { symbol: "XRPUSDT", aliases: ["xrpusdt", "xrp", "ripple", "ريبل", "الريبل"], labelAr: "ريبل (XRPUSDT)", labelEn: "XRP (XRPUSDT)" },
   { symbol: "EURUSD", aliases: ["eurusd", "eur/usd", "euro", "يورو دولار", "اليورو"], labelAr: "اليورو/دولار (EURUSD)", labelEn: "EUR/USD" },
@@ -59,9 +94,9 @@ const TIMEFRAME_ENTRIES: Array<{ tf: Timeframe; patterns: string[]; labelAr: str
   { tf: "5m", patterns: ["5m", "5 min", "5 minutes", "5min", "5 دقائق", "خمس دقائق"], labelAr: "5 دقائق (5m)", labelEn: "5m" },
   { tf: "15m", patterns: ["15m", "15 min", "15 minutes", "15min", "15 دقيقه", "ربع ساعه"], labelAr: "15 دقيقة (15m)", labelEn: "15m" },
   { tf: "30m", patterns: ["30m", "30 min", "30 minutes", "30min", "30 دقيقه", "نصف ساعه", "نص ساعه"], labelAr: "30 دقيقة (30m)", labelEn: "30m" },
-  { tf: "4h", patterns: ["4h", "4 hour", "4 hours", "4hr", "4hrs", "4 ساعات", "اربع ساعات", "٤ ساعات"], labelAr: "4 ساعات (4h)", labelEn: "4h" },
+  { tf: "4h", patterns: ["4h", "4 hour", "4 hours", "4hr", "4hrs", "4 ساعات", "4 ساعه", "اربع ساعات", "٤ ساعات"], labelAr: "4 ساعات (4h)", labelEn: "4h" },
   { tf: "2h", patterns: ["2h", "2 hour", "2 hours", "2hr", "ساعتين", "2 ساعه"], labelAr: "ساعتان (2h)", labelEn: "2h" },
-  { tf: "1h", patterns: ["1h", "1 hour", "1hr", "hourly", "ساعه", "الساعه", "ساعه واحده", "١ ساعه"], labelAr: "ساعة (1h)", labelEn: "1h" },
+  { tf: "1h", patterns: ["1h", "1 hour", "1hr", "hourly", "ساعه", "الساعه", "1 ساعه", "ساعه واحده", "١ ساعه"], labelAr: "ساعة (1h)", labelEn: "1h" },
   { tf: "1d", patterns: ["1d", "daily", "day", "1 day", "يومي", "اليومي", "يوم"], labelAr: "يومي (1d)", labelEn: "1d" },
   { tf: "1w", patterns: ["1w", "weekly", "week", "1 week", "اسبوعي", "الاسبوعي", "اسبوع"], labelAr: "أسبوعي (1w)", labelEn: "1w" },
   { tf: "1M", patterns: ["1mo", "monthly", "شهري", "الشهري"], labelAr: "شهري (1M)", labelEn: "1M" },
@@ -127,8 +162,10 @@ const COMPLEX_INTENT_PATTERNS: RegExp[] = [
   /\b(write|create|build|generate|code|program|fix|debug|repair|pine|mersadscript|quickjs|strategy|backtest|custom\s+indicator|auto[\s-]?draw|draw\s+(?:analysis|levels?|zones?|support|resistance|lines?|trend\w*|fib\w*|fvg|ob|order\s*blocks?|liquidity|structure|patterns?)|plot\s+|mark\s+)\b/i,
   // Macro / news Q&A (must distinguish "open news" panel from "what's the news on Fed?")
   /\b(fed|fomc|cpi|nfp|inflation|powell|interest\s+rate|macro|earnings|headline|breaking|latest\s+news|why\s+did)\b/i,
+  // Screener / discovery / filtering queries (route to Tier 2 apply_screener_filter)
+  /\b(find|scan|filter|sort\s+by|rank\s+by|oversold|overbought|volume\s+over|high\s+volume|top\s+gainers|top\s+losers|screener\s+with)\b/i,
   // Arabic complex intent keywords
-  /(حلل|تحليل|توقع|توقعات|سيناريو|رايك|ما\s+رايك|شو\s+رايك|هل\s+اشتري|هل\s+ابيع|توصيه|دعم\s+ومقاومه|اشرح|لماذا|ليش|كيف|ما\s+هو|ما\s+هي|ماذا|اخر\s+اخبار|الفيدرالي|التضخم|الفائده|الوظائف|اكتب|برمج|صمم|انشئ|عدل|اصلح|استراتيجيه|مؤشر\s+مخصص|ارسم\s+تحليل|ارسم\s+الدعم|ارسم\s+المقاومه|ارسم\s+(?:المستويات|مستويات|المناطق|مناطق|الخطوط|الترند|الفيبو|فيبوناتشي|السيوله|النماذج)|قارن|راجع|لخص|نصيحه|اداء\s+تداولي|نقاط\s+ضعفي|اخبرني)/,
+  /(حلل|تحليل|توقع|توقعات|سيناريو|رايك|ما\s+رايك|شو\s+رايك|هل\s+اشتري|هل\s+ابيع|توصيه|دعم\s+ومقاومه|اشرح|لماذا|ليش|كيف|ما\s+هو|ما\s+هي|ماذا|اخر\s+اخبار|الفيدرالي|التضخم|الفائده|الوظائف|اكتب|برمج|صمم|انشئ|عدل|اصلح|استراتيجيه|مؤشر\s+مخصص|ارسم\s+تحليل|ارسم\s+الدعم|ارسم\s+المقاومه|ارسم\s+(?:المستويات|مستويات|المناطق|مناطق|الخطوط|الترند|الفيبو|فيبوناتشي|السيوله|النماذج)|قارن|راجع|لخص|نصيحه|اداء\s+تداولي|نقاط\s+ضعفي|اخبرني|رتب|فلتر|ابحث|الاعلي\s+تغيرا|الحجم\s+العالي|تشبع\s+بيعي|تشبع\s+شرائي|جوله\s+تعليميه)/,
   // Explicit alert/paper order drafting (needs LLM extraction or F3 handler, not naive Tier 1)
   /\b(alert\s+me|set\s+alert|create\s+alert|buy\s+\d|sell\s+\d|place\s+order|paper\s+order|long\s+\d|short\s+\d)\b/i,
   /(نبهني|اضبط\s+تنبيه|انشئ\s+تنبيه|اشتر\s+\d|بع\s+\d|امر\s+شراء|امر\s+بيع|صفقه\s+وهميه|ورقي)/,
@@ -210,9 +247,11 @@ export function parseTier1Command(
   if (
     hasAnyPhrase(norm, [
       "clear drawings",
+      "clear all drawings",
       "delete drawings",
       "delete all drawings",
       "wipe drawings",
+      "wipe all drawings",
       "remove all drawings",
       "امسح الرسومات",
       "احذف الرسومات",
@@ -422,7 +461,7 @@ export function parseTier1Command(
   }
 
   // 7. Panel opens (check before route navigation so "open news" opens rail tab)
-  const wantsOpen = hasAnyPhrase(norm, ["open", "show", "go", "switch", "take", "افتح", "عرض", "اظهر", "اذهب", "خذني", "ودني"]);
+  const wantsOpen = hasAnyPhrase(norm, ["open", "show", "go", "switch", "take", "افتح", "افتحلي", "وريني", "عرض", "اظهر", "اذهب", "خذني", "ودني"]);
   const panelEntry = PANEL_ENTRIES.find((e) => hasAnyPhrase(norm, e.aliases));
   if (panelEntry) {
     // Require either an open verb or a short exact phrase (<=2 words)

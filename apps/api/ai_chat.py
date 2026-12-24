@@ -90,6 +90,234 @@ _SCRIPT_INTENT_RE = re.compile(
 
 _URL_RE = re.compile(r"^https?://[^\s<>\"']+$", re.IGNORECASE)
 
+_CRYPTO_ALIAS_MAP = {
+    "BTC": "BTCUSDT",
+    "BTCUSD": "BTCUSDT",
+    "BTC-USD": "BTCUSDT",
+    "BTC/USD": "BTCUSDT",
+    "BTC-USDT": "BTCUSDT",
+    "BTC/USDT": "BTCUSDT",
+    "ETH": "ETHUSDT",
+    "ETHUSD": "ETHUSDT",
+    "ETH-USD": "ETHUSDT",
+    "ETH/USD": "ETHUSDT",
+    "ETH-USDT": "ETHUSDT",
+    "ETH/USDT": "ETHUSDT",
+    "SOL": "SOLUSDT",
+    "SOLUSD": "SOLUSDT",
+    "SOL-USD": "SOLUSDT",
+    "SOL/USD": "SOLUSDT",
+    "SOL-USDT": "SOLUSDT",
+    "SOL/USDT": "SOLUSDT",
+}
+
+_REQUESTED_SYMBOL_PATTERNS = (
+    (re.compile(r"\b(btcusdt|btcusd|btc[-/]usd|btc|bitcoin)\b|البيتكوين|بيتكوين|بتكوين|البتكوين", re.IGNORECASE), "BTCUSDT"),
+    (re.compile(r"\b(ethusdt|ethusd|eth[-/]usd|eth|ethereum)\b|الايثريوم|الإيثريوم|ايثريوم|إيثريوم|الايثيريوم|الإيثيريوم|ايثيريوم|إيثيريوم", re.IGNORECASE), "ETHUSDT"),
+    (re.compile(r"\b(solusdt|solusd|sol[-/]usd|sol|solana)\b|سولانا|السولانا", re.IGNORECASE), "SOLUSDT"),
+    (re.compile(r"\b(xauusd|xau|gold)\b|الذهب|ذهب|الدهب|دهب", re.IGNORECASE), "XAUUSD"),
+    (re.compile(r"\b(xagusd|xag|silver)\b|الفضة|فضة|الفضه|فضه", re.IGNORECASE), "XAGUSD"),
+    (re.compile(r"\b(usoil|wti|crude|oil)\b|النفط|نفط|البترول", re.IGNORECASE), "USOIL"),
+    (re.compile(r"\b(eurusd|eur/usd)\b|اليورو", re.IGNORECASE), "EURUSD"),
+    (re.compile(r"\b(gbpusd|gbp/usd)\b|الباوند|باوند", re.IGNORECASE), "GBPUSD"),
+    (re.compile(r"\b(2222\.sr|aramco)\b|أرامكو|ارامكو", re.IGNORECASE), "2222.SR"),
+)
+
+_REQUESTED_TF_PATTERNS = (
+    (re.compile(r"\b(4h|4\s*hours?|4hrs?)\b|4\s*ساعات|٤\s*ساعات|اربع\s*ساعات|أربع\s*ساعات", re.IGNORECASE), "4h"),
+    (re.compile(r"\b(1h|1\s*hour|1hr|hourly)\b|(?<!\d)(?:1\s*)?ساع[ةه](?!\s*ونص)|١\s*ساع[ةه]", re.IGNORECASE), "1h"),
+    (re.compile(r"\b(15m|15\s*min)\b|15\s*دقيق[ةه]|ربع\s*ساع[ةه]", re.IGNORECASE), "15m"),
+    (re.compile(r"\b(1d|daily)\b|يومي|اليومي", re.IGNORECASE), "1d"),
+    (re.compile(r"\b(1w|weekly)\b|أسبوعي|اسبوعي", re.IGNORECASE), "1w"),
+)
+
+_INTERNAL_TOKEN_RE = re.compile(
+    r"\b(?:CHART_SNAPSHOT|GROUNDED_ITEMS|script_payload|confirmation_required|JOURNAL_SUMMARY|RECENT_HISTORY)\b",
+    re.IGNORECASE,
+)
+
+_SCREENSHOT_ASK_RE = re.compile(
+    r"(?:"
+    r"(?:upload|attach|share|send|provide|paste)\s+(?:a\s+|an\s+|the\s+|your\s+)?(?:chart\s+)?(?:screenshot|image|photo|snapshot|ohlcv|candle\s+data|chart\s+data)"
+    r"|(?:ارفق|أرفق|ارفع|أرفع|ارسل|أرسل|شارك|زودني\s+بـ?|اعطني|أعطني)\s+(?:لقط[ةه]\s+شاش[ةه]|صور[ةه](?:\s+للشارت|\s+الشارت)?|بيانات\s+الشموع|بيانات\s+الشارت)"
+    r"|no\s+chart\s+snapshot\s+(?:was\s+)?provided"
+    r"|without\s+(?:a\s+)?(?:chart\s+)?screenshot"
+    r")",
+    re.IGNORECASE,
+)
+
+_FENCED_CODE_RE = re.compile(r"```([a-zA-Z0-9_+-]*)\s*\r?\n([\s\S]*?)```")
+_SCRIPT_HEADER_RE = re.compile(
+    r'^\s*(indicator|expert|strategy)\s+"([^"]+)"\s*(overlay|pane)?',
+    re.IGNORECASE | re.MULTILINE,
+)
+_EXPLICIT_TICKER_RE = re.compile(r"\b([A-Z]{4,10}\d{1,5}|[A-Z]{6,12})\b")
+
+
+def normalize_crypto_symbol(raw: Optional[str]) -> Optional[str]:
+    """Normalize BTC/BTCUSD/ETHUSD/SOLUSD aliases to Binance USDT pairs.
+
+    Leaves FX/metals (XAUUSD, EURUSD, USOIL) and equities (2222.SR, AAPL) untouched.
+    """
+    if raw is None:
+        return None
+    cleaned = str(raw).strip().upper().replace(" ", "")
+    if not cleaned:
+        return None
+    return _CRYPTO_ALIAS_MAP.get(cleaned, cleaned)
+
+
+def _extract_requested_symbol(message: str) -> Optional[str]:
+    for pat, sym in _REQUESTED_SYMBOL_PATTERNS:
+        if pat.search(message or ""):
+            return sym
+    return None
+
+
+def _extract_requested_timeframe(message: str) -> Optional[str]:
+    for pat, tf in _REQUESTED_TF_PATTERNS:
+        if pat.search(message or ""):
+            return tf
+    return None
+
+
+def _is_snapshot_mismatched(req: "AIChatRequest") -> bool:
+    if req.chart_snapshot is None:
+        return True
+    snap_sym = normalize_crypto_symbol(str(req.chart_snapshot.get("symbol") or ""))
+    snap_tf = str(req.chart_snapshot.get("timeframe") or "").strip()
+    req_sym = _extract_requested_symbol(req.message) or normalize_crypto_symbol(req.symbol)
+    req_tf = _extract_requested_timeframe(req.message)
+    if req_sym and snap_sym and snap_sym != req_sym:
+        return True
+    if req_tf and snap_tf and snap_tf.lower() != req_tf.lower():
+        return True
+    return False
+
+
+def _sanitize_reply_leaks(reply: str, locale: str, *, is_analysis: bool = False) -> str:
+    """Strip internal prompt token names and screenshot/candle-upload requests."""
+    text = (reply or "").strip()
+    if not text:
+        return text
+    has_leak = bool(_INTERNAL_TOKEN_RE.search(text) or _SCREENSHOT_ASK_RE.search(text))
+    if not has_leak:
+        return text
+
+    # Split into sentences/lines and drop offending segments
+    lines = re.split(r"(?:\r?\n)+", text)
+    kept_lines: List[str] = []
+    for line in lines:
+        if _INTERNAL_TOKEN_RE.search(line) or _SCREENSHOT_ASK_RE.search(line):
+            # Try keeping clean sentences within the same line
+            sentences = re.split(r"(?<=[.!?؟])\s+", line)
+            clean_sents = [
+                s.strip()
+                for s in sentences
+                if s.strip()
+                and not _INTERNAL_TOKEN_RE.search(s)
+                and not _SCREENSHOT_ASK_RE.search(s)
+            ]
+            if clean_sents:
+                kept_lines.append(" ".join(clean_sents))
+        elif line.strip():
+            kept_lines.append(line.strip())
+
+    cleaned = "\n".join(kept_lines).strip()
+    if cleaned:
+        return cleaned
+
+    if is_analysis:
+        return (
+            "جارٍ فتح الشارت وتحميل الشموع المباشرة لإجراء التحليل ورسم المستويات تلقائياً."
+            if locale == "ar"
+            else "Opening the chart and loading live candles to analyze and draw levels automatically."
+        )
+    return (
+        "تم تجهيز الطلب. جارٍ تحديث الشارت بالبيانات المباشرة."
+        if locale == "ar"
+        else "Request prepared. Updating the chart with live data."
+    )
+
+
+def _extract_script_from_reply(
+    reply: str,
+    req: "AIChatRequest",
+    existing_payload: Optional["ScriptPayload"],
+    actions: List["ChatAction"],
+) -> Tuple[str, Optional["ScriptPayload"], List["ChatAction"]]:
+    """Fallback extractor when Groq dumps script code in markdown fences instead of `script_payload`."""
+    if existing_payload is not None:
+        return reply, existing_payload, actions
+    if not needs_script_rules(req):
+        return reply, existing_payload, actions
+
+    match = _FENCED_CODE_RE.search(reply or "")
+    if not match:
+        return reply, existing_payload, actions
+
+    fence_lang = (match.group(1) or "").strip().lower()
+    code = (match.group(2) or "").strip()
+    if len(code) < 12:
+        return reply, existing_payload, actions
+
+    is_js = (
+        fence_lang in ("js", "javascript", "js_wasm", "quickjs", "ts", "typescript")
+        or "function calculate(" in code
+        or "return {" in code and "series" in code
+        or "ctx.candles" in code
+        or "candles.map(" in code
+    )
+    language: Literal["mersadscript", "js_wasm"] = "js_wasm" if is_js else "mersadscript"
+
+    header = _SCRIPT_HEADER_RE.search(code)
+    if header:
+        title = header.group(2).strip()[:80]
+        overlay = (header.group(3) or "overlay").lower() != "pane"
+    else:
+        title = "JS Indicator" if is_js else "AI Script"
+        overlay = True
+
+    extracted = ScriptPayload(
+        title=title,
+        language=language,
+        code=code,
+        overlay=overlay,
+        auto_run=True,
+        auto_add_to_chart=True,
+    )
+
+    next_actions = list(actions)
+    has_editor_action = any(a.type == "open_script_editor" for a in next_actions)
+    if not has_editor_action:
+        next_actions.append(
+            ChatAction(
+                type="open_script_editor",
+                target_anchor="topbar-script-editor-btn",
+                label_ar="فتح محرر السكربت",
+                label_en="Open Script Editor",
+                params={
+                    "title": extracted.title,
+                    "language": extracted.language,
+                    "code": extracted.code,
+                    "overlay": extracted.overlay,
+                    "auto_run": True,
+                    "auto_add_to_chart": True,
+                },
+            )
+        )
+
+    stripped = _FENCED_CODE_RE.sub("", reply).strip()
+    stripped = re.sub(r"\n{3,}", "\n\n", stripped).strip()
+    if len(stripped) < 12:
+        stripped = (
+            f"تم تجهيز سكربت «{extracted.title}» وفتحه تلقائياً في محرر السكربت لتشغيله على الشارت."
+            if req.locale == "ar"
+            else f"Prepared \"{extracted.title}\" and opened it in Script Editor to run on the chart."
+        )
+
+    return stripped, extracted, next_actions
+
 
 # ── Strict Pydantic Contracts (Spec Section 3.5) ────────────────────────────
 
@@ -108,7 +336,7 @@ class AIChatRequest(BaseModel):
     history: List[ChatHistoryTurn] = Field(default_factory=list, max_length=6)
     chart_snapshot: Optional[Dict[str, Any]] = None
     journal_summary: Optional[Dict[str, Any]] = None
-    mode: Literal["chat", "script_repair"] = "chat"
+    mode: Literal["chat", "script_repair", "chart_followup"] = "chat"
     repair_attempt: int = Field(0, ge=0, le=2)
 
 
@@ -271,11 +499,17 @@ def _resolve_news_query(req: AIChatRequest) -> str:
     for pattern, mapped in _NEWS_TOPIC_MAP:
         if pattern.search(msg):
             return mapped
-    return (req.symbol or msg[:48] or "BTCUSDT").strip()
+    # Preserve explicit unknown ticker tokens (e.g. XYZFAKE999) so feeds don't silently swap in BTCUSDT
+    for tok in _EXPLICIT_TICKER_RE.findall(msg):
+        upper = tok.upper()
+        if upper not in {"FOMC", "CPI", "NFP", "PPI", "GDP", "PCE", "ECB", "BOE", "BOJ", "USD", "EUR", "GBP", "JPY", "NEWS", "TODAY", "LATEST", "WHAT", "WHEN"}:
+            return normalize_crypto_symbol(upper) or upper
+    return (normalize_crypto_symbol(req.symbol) or msg[:48] or "BTCUSDT").strip()
 
 
 async def _gather_grounded_items(req: AIChatRequest) -> List[Dict[str, Any]]:
     """Concurrently query cached site news & macro calendar feeds and cap to 8 compact items."""
+    query = (req.symbol or req.message[:48] or "BTCUSDT").strip()
     query = _resolve_news_query(req)
     news_res, cal_res = await asyncio.gather(
         fetch_aggregated_news(query=query, lang=req.locale),
@@ -402,6 +636,31 @@ def _sanitize_citations(
     return out
 
 
+def _normalize_action_symbols(actions: List[ChatAction]) -> List[ChatAction]:
+    """Normalize crypto ticker aliases inside emitted actions (BTC/BTCUSD -> BTCUSDT)."""
+    out: List[ChatAction] = []
+    for act in actions:
+        params = dict(act.params or {})
+        if act.type in ("set_symbol", "auto_draw_analysis", "draft_alert", "draft_paper_order"):
+            raw_sym = params.get("symbol")
+            if isinstance(raw_sym, str) and raw_sym.strip():
+                params["symbol"] = normalize_crypto_symbol(raw_sym)
+        elif act.type == "navigate":
+            raw_path = str(params.get("path") or "")
+            if raw_path.startswith("/chart?"):
+                from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+                parts = urlsplit(raw_path)
+                q = []
+                for k, v in parse_qsl(parts.query, keep_blank_values=True):
+                    if k == "symbol" and v:
+                        q.append((k, normalize_crypto_symbol(v) or v))
+                    else:
+                        q.append((k, v))
+                params["path"] = urlunsplit(("", "", parts.path, urlencode(q), ""))
+        out.append(act.model_copy(update={"params": params}))
+    return out
+
+
 def _sanitize_actions(raw_actions: Any) -> List[ChatAction]:
     if not isinstance(raw_actions, list):
         return []
@@ -413,7 +672,7 @@ def _sanitize_actions(raw_actions: Any) -> List[ChatAction]:
             out.append(ChatAction.model_validate(item))
         except Exception:
             continue
-    return out
+    return _normalize_action_symbols(out)
 
 
 def _sanitize_script_payload(raw_script: Any) -> Optional[ScriptPayload]:
@@ -489,6 +748,10 @@ def _build_system_prompt(
         "Allowed action.type values: navigate, set_symbol, set_timeframe, set_theme, set_locale, "
         "toggle_indicator, toggle_orderflow, toggle_drawings_visibility, open_panel, auto_draw_analysis, "
         "open_script_editor, apply_screener_filter, start_tour, draft_alert, draft_paper_order, request_clear_drawings.",
+        "SYMBOLS: Always use Binance USDT tickers for crypto (`BTCUSDT`, `ETHUSDT`, `SOLUSDT` — NEVER `BTCUSD`). "
+        "Keep FX/metals (`XAUUSD`, `XAGUSD`, `EURUSD`, `USOIL`) and equities (`2222.SR`, `AAPL`) unchanged.",
+        "NO INTERNAL LEAKS: NEVER mention `CHART_SNAPSHOT`, `GROUNDED_ITEMS`, `script_payload`, `JOURNAL_SUMMARY`, "
+        "or ask the user to upload/attach a chart screenshot or candle data.",
         "SAFETY: Never auto-execute alerts, paper orders, or clearing drawings — always wrap them in `confirmation_required`.",
     ]
 
@@ -499,16 +762,33 @@ def _build_system_prompt(
         )
 
     if include_script_rules:
+        parts.append(
+            "SCRIPT OUTPUT RULE: Always put generated code inside the JSON `script_payload` object "
+            "(`title`, `language`, `code`, `overlay`, `auto_run: true`, `auto_add_to_chart: true`) and emit `open_script_editor`. "
+            "Do NOT dump raw fenced code blocks in `reply`."
+        )
         parts.append(_MERSADSCRIPT_RULES)
 
     if is_analysis:
-        disc = DEFAULT_DISCLAIMER_AR if req.locale == "ar" else DEFAULT_DISCLAIMER_EN
-        parts.append(
-            "EDUCATIONAL ANALYSIS GUARDRAIL: Present EXACTLY 2 balanced educational scenarios: "
-            "(1) Bullish Scenario (trigger, target, invalidation) and (2) Bearish Scenario (trigger, target, invalidation), "
-            "strictly anchored to numbers inside `CHART_SNAPSHOT`. Never invent prices and never give financial advice. "
-            f"Set `disclaimer` to: \"{disc}\"."
-        )
+        if req.mode == "chat" and _is_snapshot_mismatched(req):
+            target_sym = _extract_requested_symbol(req.message) or normalize_crypto_symbol(req.symbol) or "BTCUSDT"
+            target_tf = _extract_requested_timeframe(req.message) or req.timeframe or "1h"
+            parts.append(
+                f"HANDOFF REQUIRED (live bars not loaded yet for {target_sym} {target_tf}): "
+                f"Emit actions `navigate` (path: \"/chart?symbol={target_sym}&interval={target_tf}\"), "
+                f"`set_symbol` (symbol: \"{target_sym}\"), `set_timeframe` (timeframe: \"{target_tf}\"), and "
+                "`auto_draw_analysis` (symbol, timeframe). Return a short bilingual handoff sentence explaining "
+                "that you are opening the chart and waiting for live candles to analyze and draw levels. "
+                "Do NOT ask for a screenshot or candle data and do NOT invent prices."
+            )
+        else:
+            disc = DEFAULT_DISCLAIMER_AR if req.locale == "ar" else DEFAULT_DISCLAIMER_EN
+            parts.append(
+                "EDUCATIONAL ANALYSIS GUARDRAIL: Present EXACTLY 2 balanced educational scenarios: "
+                "(1) Bullish Scenario (trigger, target, invalidation) and (2) Bearish Scenario (trigger, target, invalidation), "
+                "strictly anchored to numbers inside the provided snapshot data. Never invent prices and never give financial advice. "
+                f"Set `disclaimer` to: \"{disc}\"."
+            )
 
     if grounded_items:
         parts.append(
@@ -600,7 +880,7 @@ async def ai_chat(
     byok_provider_name, byok_key = _resolve_byok_provider(x_mersadx_byok_provider, x_mersadx_byok_key)
     access_token = authorization[7:] if authorization and authorization.startswith("Bearer ") else None
 
-    skip_quota = bool(byok_provider_name) or req.mode == "script_repair"
+    skip_quota = bool(byok_provider_name) or req.mode in ("script_repair", "chart_followup")
     reserved_quota = False
     used_atomic_rpc = False
     profile: Optional[Dict[str, Any]] = None
@@ -643,6 +923,53 @@ async def ai_chat(
             await _main_mod.increment_ai_quota(user_id, access_token, profile)
 
         reply = str(parsed.get("reply") or "").strip()
+        actions = _sanitize_actions(parsed.get("actions"))
+        script_payload = _sanitize_script_payload(parsed.get("script_payload"))
+
+        # Server-side fallback: extract fenced code into script_payload if Groq omitted JSON field
+        reply, script_payload, actions = _extract_script_from_reply(
+            reply, req, script_payload, actions
+        )
+
+        # Strip leaked internal tokens / screenshot requests
+        reply = _sanitize_reply_leaks(reply, req.locale, is_analysis=is_analysis)
+
+        # Ensure two-step chart handoff actions exist if LLM leaked/omitted them without snapshot
+        if (
+            is_analysis
+            and req.mode == "chat"
+            and _is_snapshot_mismatched(req)
+            and not any(a.type == "auto_draw_analysis" for a in actions)
+        ):
+            target_sym = _extract_requested_symbol(req.message) or normalize_crypto_symbol(req.symbol)
+            target_tf = _extract_requested_timeframe(req.message) or req.timeframe
+            if target_sym:
+                if not req.route.startswith("/chart") and not any(a.type == "navigate" for a in actions):
+                    qs = f"symbol={target_sym}" + (f"&interval={target_tf}" if target_tf else "")
+                    actions.insert(
+                        0,
+                        ChatAction(
+                            type="navigate",
+                            label_ar="فتح الشارت",
+                            label_en="Open chart",
+                            params={"path": f"/chart?{qs}"},
+                        ),
+                    )
+                if not any(a.type == "set_symbol" for a in actions):
+                    actions.append(
+                        ChatAction(type="set_symbol", params={"symbol": target_sym})
+                    )
+                if target_tf and not any(a.type == "set_timeframe" for a in actions):
+                    actions.append(
+                        ChatAction(type="set_timeframe", params={"timeframe": target_tf})
+                    )
+                actions.append(
+                    ChatAction(
+                        type="auto_draw_analysis",
+                        params={"symbol": target_sym, **({"timeframe": target_tf} if target_tf else {})},
+                    )
+                )
+
         if not reply:
             reply = (
                 "تم تجهيز الرد بناءً على البيانات المتاحة."
@@ -661,9 +988,9 @@ async def ai_chat(
         return AIChatResponse(
             reply=reply,
             disclaimer=disclaimer,
-            actions=_sanitize_actions(parsed.get("actions")),
+            actions=actions[:6],
             citations=_sanitize_citations(parsed.get("citations"), grounded_items),
-            script_payload=_sanitize_script_payload(parsed.get("script_payload")),
+            script_payload=script_payload,
             confirmation_required=_sanitize_confirmation(parsed.get("confirmation_required")),
             quota_remaining=max(0, int(next_remaining)),
             provider=str(resolved_provider) if resolved_provider else None,

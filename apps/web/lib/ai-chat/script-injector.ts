@@ -7,8 +7,13 @@ import { autoRepairMersadScript } from "@/lib/scripting/script-auto-repair";
 import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import { useMarketStore } from "@/lib/stores/market-store";
 import { useUIStore } from "@/lib/stores/ui-store";
-import { registerActionExecutor } from "@/lib/ai-chat/action-bus";
+import {
+  isChartPathname,
+  registerActionExecutor,
+  resolveCurrentRoute,
+} from "@/lib/ai-chat/action-bus";
 import type {
+  ActionExecutionContext,
   ActionExecutorResult,
   ChatAction,
   ScriptPayload,
@@ -213,11 +218,15 @@ export async function injectScriptPayload(
 
 async function executeOpenScriptEditorAction(
   action: ChatAction,
-  context: { locale: "ar" | "en" }
+  context: ActionExecutionContext
 ): Promise<ActionExecutorResult> {
+  const onChart = isChartPathname(resolveCurrentRoute(context.currentRoute));
   const code = typeof action.params.code === "string" ? action.params.code : "";
   if (!code.trim()) {
     useUIStore.getState().setScriptEditorOpen(true);
+    if (!onChart) {
+      context.navigate("/chart");
+    }
     return {
       ok: true,
       messageAr: "تم فتح محرر السكربت.",
@@ -238,6 +247,10 @@ async function executeOpenScriptEditorAction(
     },
     { locale: context.locale }
   );
+
+  if (!onChart) {
+    context.navigate("/chart");
+  }
 
   return {
     ok: res.ok,

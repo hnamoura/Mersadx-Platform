@@ -26,6 +26,14 @@ export interface PendingScreenerFilter {
   mode?: "ta" | "script";
 }
 
+export interface PendingChartAnalysis {
+  symbol?: string;
+  timeframe?: string;
+  prompt: string;
+  drawLevels: boolean;
+  locale: "ar" | "en";
+}
+
 export const AI_CHAT_STORAGE_KEY = "mersadx:ai-chat:v1";
 const MAX_PERSISTED_MESSAGES = 60;
 
@@ -102,6 +110,8 @@ export interface AIChatStoreState {
   pendingPrompt: string | null;
   pendingScriptInjection: PendingScriptInjection | null;
   pendingScreenerFilter: PendingScreenerFilter | null;
+  pendingRightRailTab: string | null;
+  pendingChartAnalysis: PendingChartAnalysis | null;
   ghostCursor: GhostCursorState;
 
   setOpen: (open: boolean) => void;
@@ -114,6 +124,12 @@ export interface AIChatStoreState {
 
   setPendingScreenerFilter: (filter: PendingScreenerFilter | null) => void;
   consumePendingScreenerFilter: () => PendingScreenerFilter | null;
+
+  setPendingRightRailTab: (tab: string | null) => void;
+  consumePendingRightRailTab: () => string | null;
+
+  setPendingChartAnalysis: (analysis: PendingChartAnalysis | null) => void;
+  consumePendingChartAnalysis: () => PendingChartAnalysis | null;
 
   setExecutionMode: (mode: ExecutionMode) => void;
   toggleExecutionMode: () => void;
@@ -145,6 +161,8 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
   pendingPrompt: null,
   pendingScriptInjection: null,
   pendingScreenerFilter: null,
+  pendingRightRailTab: null,
+  pendingChartAnalysis: null,
   ghostCursor: { ...INITIAL_GHOST_CURSOR },
 
   setOpen: (open) => set({ open }),
@@ -167,6 +185,20 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
   consumePendingScreenerFilter: () => {
     const next = get().pendingScreenerFilter;
     if (next !== null) set({ pendingScreenerFilter: null });
+    return next;
+  },
+
+  setPendingRightRailTab: (pendingRightRailTab) => set({ pendingRightRailTab }),
+  consumePendingRightRailTab: () => {
+    const next = get().pendingRightRailTab;
+    if (next !== null) set({ pendingRightRailTab: null });
+    return next;
+  },
+
+  setPendingChartAnalysis: (pendingChartAnalysis) => set({ pendingChartAnalysis }),
+  consumePendingChartAnalysis: () => {
+    const next = get().pendingChartAnalysis;
+    if (next !== null) set({ pendingChartAnalysis: null });
     return next;
   },
 
@@ -235,6 +267,8 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
       pendingPrompt: null,
       pendingScriptInjection: null,
       pendingScreenerFilter: null,
+      pendingRightRailTab: null,
+      pendingChartAnalysis: null,
       ghostCursor: { ...INITIAL_GHOST_CURSOR },
     }),
 }));

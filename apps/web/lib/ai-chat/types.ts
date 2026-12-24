@@ -95,7 +95,7 @@ export interface AIChatRequest {
   history: ChatHistoryTurn[];
   chart_snapshot?: CompactChartSnapshot | null;
   journal_summary?: Record<string, unknown> | null;
-  mode?: "chat" | "script_repair";
+  mode?: "chat" | "script_repair" | "chart_followup";
   repair_attempt?: number;
 }
 
@@ -186,7 +186,10 @@ export interface ChatSlotProps {
   voice_input: {
     locale: "ar" | "en";
     disabled?: boolean;
+    value?: string;
+    stopSignal?: number;
     onTranscript: (text: string) => void;
+    onListeningChange?: (listening: boolean) => void;
   };
   walkthrough_tour: {
     locale: "ar" | "en";

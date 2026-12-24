@@ -54,6 +54,7 @@ export const MersadAIChat: React.FC = () => {
   const consumePendingPrompt = useAIChatStore((s) => s.consumePendingPrompt);
 
   const [input, setInput] = React.useState("");
+  const [voiceStopSignal, setVoiceStopSignal] = React.useState(0);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const listEndRef = React.useRef<HTMLDivElement>(null);
 
@@ -72,6 +73,8 @@ export const MersadAIChat: React.FC = () => {
     async (textOverride?: string) => {
       const value = (textOverride ?? input).trim();
       if (!value || isBusy) return;
+      // Stop any active continuous mic recording cleanly before submitting once
+      setVoiceStopSignal((n) => n + 1);
       if (!textOverride) setInput("");
       await dispatchUserPrompt(value, buildContext());
     },
@@ -453,8 +456,10 @@ export const MersadAIChat: React.FC = () => {
             {voiceInputSlot?.({
               locale,
               disabled: isBusy,
+              value: input,
+              stopSignal: voiceStopSignal,
               onTranscript: (text) => {
-                if (text.trim()) void handleSend(text);
+                setInput(text);
               },
             })}
 

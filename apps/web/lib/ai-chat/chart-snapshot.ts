@@ -7,9 +7,23 @@ import { useAIStore } from "@/lib/stores/ai-store";
 import { useDrawingStore } from "@/lib/stores/drawing-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
 import { useMarketStore } from "@/lib/stores/market-store";
-import { getAppStoreBridge, registerActionExecutor } from "@/lib/ai-chat/action-bus";
+import {
+  buildChartNavPath,
+  getAppStoreBridge,
+  isChartPathname,
+  registerActionExecutor,
+  resolveCurrentRoute,
+} from "@/lib/ai-chat/action-bus";
+import { normalizeCryptoSymbolAlias } from "@/lib/ai-chat/tier1-parser";
+import {
+  useAIChatStore,
+  type PendingChartAnalysis,
+} from "@/lib/stores/ai-chat-store";
 import type {
+  ActionExecutionContext,
   ActionExecutorResult,
+  AIChatRequest,
+  AIChatResponse,
   ChatAction,
   CompactChartSnapshot,
 } from "@/lib/ai-chat/types";
@@ -344,43 +358,161 @@ export function resolveCurrentChartSnapshot(): CompactChartSnapshot | null {
   return null;
 }
 
-function executeAutoDrawAnalysis(action: ChatAction): ActionExecutorResult {
-  const market = useMarketStore.getState();
-  const targetSymbol =
-    typeof action.params.symbol === "string" && action.params.symbol.trim()
-      ? action.params.symbol.trim().toUpperCase()
-      : market.symbol;
-  const targetTf =
-    typeof action.params.timeframe === "string" && action.params.timeframe.trim()
-      ? action.params.timeframe.trim()
-      : market.timeframe;
+const DEFAULT_DISCLAIMER_AR = "تحليل تعليمي فقط وليس نصيحة مالية أو توصية تداول.";
+const DEFAULT_DISCLAIMER_EN = "Educational analysis only — not financial advice.";
+export const MIN_LIVE_ANALYSIS_BARS = 20;
+export const DEFAULT_BAR_WAIT_TIMEOUT_MS = 8000;
+export const DEFAULT_BAR_WAIT_POLL_MS = 180;
 
-  let payload: AIAnalysisPayload | null =
-    (action.params.payload as AIAnalysisPayload | undefined) ?? null;
+export interface WaitForChartBarsOptions {
+  symbol?: string;
+  timeframe?: string;
+  minBars?: number;
+  timeoutMs?: number;
+  pollMs?: number;
+  signal?: AbortSignal;
+}
 
-  if (!payload) {
-    const active = getChartSnapshotFromActiveChart();
-    if (active && active.bars.length >= 10) {
-      payload = analyzeChartLocally(
-        normalizeBars(active.bars),
-        useAIStore.getState().selectedSchools,
-        targetSymbol,
-        active.timeframe || targetTf
+function symbolsMatch(actual: string, expected: string): boolean {
+  return (
+    normalizeCryptoSymbolAlias(actual) === normalizeCryptoSymbolAlias(expected)
+  );
+}
+
+function timeframesMatch(actual: string, expected: string): boolean {
+  const a = actual.trim();
+  const e = expected.trim();
+  if (!a || !e) return true;
+  if (a === "1M" || e === "1M") return a === e;
+  return a.toLowerCase() === e.toLowerCase();
+}
+
+/**
+ * Poll the registered live chart snapshot provider until at least `minBars`
+ * candles matching target symbol/timeframe are available (with timeout & abort safety).
+ */
+export async function waitForChartBars(
+  options: WaitForChartBarsOptions = {}
+): Promise<ActiveChartSnapshotInput | null> {
+  const minBars = options.minBars ?? MIN_LIVE_ANALYSIS_BARS;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_BAR_WAIT_TIMEOUT_MS;
+  const pollMs = options.pollMs ?? DEFAULT_BAR_WAIT_POLL_MS;
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() <= deadline) {
+    if (options.signal?.aborted) return null;
+    const snap = getChartSnapshotFromActiveChart();
+    if (snap && Array.isArray(snap.bars) && snap.bars.length >= minBars) {
+      const symOk = !options.symbol || symbolsMatch(snap.symbol, options.symbol);
+      const tfOk = !options.timeframe || timeframesMatch(snap.timeframe, options.timeframe);
+      if (symOk && tfOk) {
+        return snap;
+      }
+    }
+    if (Date.now() + pollMs > deadline) break;
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, pollMs);
+      if (options.signal) {
+        options.signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(timer);
+            resolve();
+          },
+          { once: true }
+        );
+      }
+    });
+  }
+  return null;
+}
+
+function formatPrice(val: number): string {
+  if (!Number.isFinite(val)) return "—";
+  if (Math.abs(val) >= 1000) return val.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  if (Math.abs(val) >= 1) return val.toLocaleString("en-US", { maximumFractionDigits: 3 });
+  return val.toPrecision(5);
+}
+
+/**
+ * Deterministic bilingual 2-scenario educational summary built strictly from
+ * `CompactChartSnapshot` so users always receive real levels if the LLM fails.
+ */
+export function buildDeterministicSnapshotSummary(
+  snapshot: CompactChartSnapshot,
+  locale: "ar" | "en"
+): { reply: string; disclaimer: string } {
+  const levelsText = snapshot.topLevels
+    .slice(0, 4)
+    .map((l) => `${l.label} (${formatPrice(l.price)})`)
+    .join(" · ");
+
+  const bull = snapshot.bullCase;
+  const bear = snapshot.bearCase;
+
+  if (locale === "ar") {
+    const biasAr =
+      snapshot.bias === "bullish"
+        ? "صاعد"
+        : snapshot.bias === "bearish"
+          ? "هابط"
+          : snapshot.bias === "mixed"
+            ? "مختلط"
+            : "محايد";
+    const lines = [
+      `تحليل الشارت المباشر لـ ${snapshot.symbol} (${snapshot.timeframe}) — آخر سعر: ${formatPrice(snapshot.lastPrice)} · الاتجاه العام: ${biasAr} (الثقة ${snapshot.confidence}%).`,
+    ];
+    if (levelsText) lines.push(`أبرز المستويات: ${levelsText}`);
+    if (bull) {
+      lines.push(
+        `1) السيناريو الصاعد: تفعيل فوق ${formatPrice(bull.trigger)} → هدف تعليمي ${formatPrice(bull.target)} · إبطال عند ${formatPrice(bull.invalidation)}.`
       );
     } else {
-      const existing = useAIStore.getState().aiAnalysis;
-      if (existing) payload = existing;
+      lines.push(
+        `1) السيناريو الصاعد: الحفاظ على الزخم فوق ${formatPrice(snapshot.lastPrice)} يستهدف أقرب مقاومة هيكلية.`
+      );
     }
+    if (bear) {
+      lines.push(
+        `2) السيناريو الهابط: تفعيل دون ${formatPrice(bear.trigger)} → هدف تعليمي ${formatPrice(bear.target)} · إبطال عند ${formatPrice(bear.invalidation)}.`
+      );
+    } else {
+      lines.push(
+        `2) السيناريو الهابط: كسر الزخم دون ${formatPrice(snapshot.lastPrice)} يختبر أقرب منطقة دعم هيكلية.`
+      );
+    }
+    return { reply: lines.join("\n"), disclaimer: DEFAULT_DISCLAIMER_AR };
   }
 
-  if (!payload) {
-    return {
-      ok: false,
-      messageAr: "لا توجد بيانات شارت محمّلة حالياً للرسم التلقائي.",
-      messageEn: "No loaded chart data is available yet for auto-drawing.",
-    };
+  const lines = [
+    `Live chart analysis for ${snapshot.symbol} (${snapshot.timeframe}) — Last price: ${formatPrice(snapshot.lastPrice)} · Bias: ${snapshot.bias} (${snapshot.confidence}% confidence).`,
+  ];
+  if (levelsText) lines.push(`Key levels: ${levelsText}`);
+  if (bull) {
+    lines.push(
+      `1) Bullish scenario: trigger above ${formatPrice(bull.trigger)} -> target ${formatPrice(bull.target)} · invalidation ${formatPrice(bull.invalidation)}.`
+    );
+  } else {
+    lines.push(
+      `1) Bullish scenario: sustained momentum above ${formatPrice(snapshot.lastPrice)} targets the nearest structural resistance.`
+    );
   }
+  if (bear) {
+    lines.push(
+      `2) Bearish scenario: trigger below ${formatPrice(bear.trigger)} -> target ${formatPrice(bear.target)} · invalidation ${formatPrice(bear.invalidation)}.`
+    );
+  } else {
+    lines.push(
+      `2) Bearish scenario: breakdown below ${formatPrice(snapshot.lastPrice)} tests the nearest structural support.`
+    );
+  }
+  return { reply: lines.join("\n"), disclaimer: DEFAULT_DISCLAIMER_EN };
+}
 
+function applyAutoDrawingsFromPayload(
+  payload: AIAnalysisPayload,
+  targetSymbol: string
+): number {
   const drawingStore = useDrawingStore.getState();
   const candidates = buildAutoDrawingsFromAI(
     payload,
@@ -406,6 +538,213 @@ function executeAutoDrawAnalysis(action: ChatAction): ActionExecutorResult {
     }
     added += 1;
   }
+  return added;
+}
+
+export type ChartFollowupFn = (
+  req: AIChatRequest,
+  locale: "ar" | "en"
+) => Promise<AIChatResponse>;
+
+export interface RunPendingChartAnalysisOptions {
+  timeoutMs?: number;
+  pollMs?: number;
+  signal?: AbortSignal;
+  followupFn?: ChartFollowupFn;
+}
+
+/**
+ * Two-step live candle analysis runner executed after `/chart` mounts (or after switching symbol/TF):
+ * 1. Waits for >= 20 live bars matching the target symbol/timeframe.
+ * 2. Builds a real CompactChartSnapshot via `analyzeChartLocally`.
+ * 3. Plots editable deduplicated levels via `AppStoreBridge.addDrawing` when `drawLevels` is true.
+ * 4. Calls `POST /api/v1/ai/chat` with `mode: "chart_followup"` (zero double-charge on quota),
+ *    falling back deterministically to a bilingual 2-scenario summary on LLM error/timeout.
+ */
+export async function runPendingChartAnalysis(
+  pending: PendingChartAnalysis,
+  options: RunPendingChartAnalysisOptions = {}
+): Promise<{
+  ok: boolean;
+  snapshot: CompactChartSnapshot | null;
+  drawingsAdded: number;
+  usedFallback: boolean;
+}> {
+  const store = useAIChatStore.getState();
+  store.setBusy(true);
+  try {
+    const active = await waitForChartBars({
+      symbol: pending.symbol,
+      timeframe: pending.timeframe,
+      minBars: MIN_LIVE_ANALYSIS_BARS,
+      timeoutMs: options.timeoutMs ?? DEFAULT_BAR_WAIT_TIMEOUT_MS,
+      pollMs: options.pollMs ?? DEFAULT_BAR_WAIT_POLL_MS,
+      signal: options.signal,
+    });
+
+    if (options.signal?.aborted) {
+      return { ok: false, snapshot: null, drawingsAdded: 0, usedFallback: false };
+    }
+
+    if (!active) {
+      const symLabel = pending.symbol ?? useMarketStore.getState().symbol;
+      store.addMessage({
+        role: "assistant",
+        tier: "system",
+        content:
+          pending.locale === "ar"
+            ? `لم تكتمل بيانات الشموع المباشرة لـ ${symLabel} خلال المهلة المتاحة. انتظر اكتمال التحميل ثم أعد طلب التحليل.`
+            : `Live candles for ${symLabel} did not finish loading in time. Please wait for bars to load and retry.`,
+      });
+      return { ok: false, snapshot: null, drawingsAdded: 0, usedFallback: true };
+    }
+
+    const normalizedSymbol = normalizeCryptoSymbolAlias(active.symbol);
+    const names = (active.indicators ?? [])
+      .map((i) => String(i.name || i.id || "").trim())
+      .filter(Boolean);
+
+    const { snapshot, payload } = buildCompactChartSnapshot(
+      active.bars,
+      normalizedSymbol,
+      active.timeframe,
+      { activeIndicators: names.length > 0 ? names : undefined }
+    );
+
+    const drawingsAdded = pending.drawLevels
+      ? applyAutoDrawingsFromPayload(payload, normalizedSymbol)
+      : 0;
+
+    const req: AIChatRequest = {
+      message: pending.prompt.slice(0, 1200),
+      locale: pending.locale,
+      route: "/chart",
+      symbol: normalizedSymbol,
+      timeframe: active.timeframe,
+      history: store.messages.slice(-6).map((m) => ({
+        role: m.role,
+        content: m.content.slice(0, 400),
+      })),
+      chart_snapshot: snapshot,
+      mode: "chart_followup",
+      repair_attempt: 0,
+    };
+
+    try {
+      const followup =
+        options.followupFn ??
+        (await import("@/lib/ai-chat/tier2-client")).callAIChatEndpoint;
+      const res = await followup(req, pending.locale);
+      if (typeof res.quota_remaining === "number") {
+        store.setQuotaRemaining(res.quota_remaining);
+      }
+      store.addMessage({
+        role: "assistant",
+        tier: "tier2",
+        content: res.reply,
+        disclaimer:
+          res.disclaimer ??
+          (pending.locale === "ar" ? DEFAULT_DISCLAIMER_AR : DEFAULT_DISCLAIMER_EN),
+        actions: [],
+        citations: res.citations,
+        quotaRemaining: res.quota_remaining,
+        provider: res.provider ?? null,
+      });
+      return { ok: true, snapshot, drawingsAdded, usedFallback: false };
+    } catch {
+      const fallback = buildDeterministicSnapshotSummary(snapshot, pending.locale);
+      store.addMessage({
+        role: "assistant",
+        tier: "system",
+        content: fallback.reply,
+        disclaimer: fallback.disclaimer,
+        provider: "local-snapshot-fallback",
+      });
+      return { ok: true, snapshot, drawingsAdded, usedFallback: true };
+    }
+  } finally {
+    useAIChatStore.getState().setBusy(false);
+  }
+}
+
+function executeAutoDrawAnalysis(
+  action: ChatAction,
+  context: ActionExecutionContext
+): ActionExecutorResult {
+  const market = useMarketStore.getState();
+  const rawTargetSymbol =
+    typeof action.params.symbol === "string" && action.params.symbol.trim()
+      ? action.params.symbol.trim()
+      : market.symbol;
+  const targetSymbol = normalizeCryptoSymbolAlias(rawTargetSymbol);
+  const targetTf =
+    typeof action.params.timeframe === "string" && action.params.timeframe.trim()
+      ? action.params.timeframe.trim()
+      : market.timeframe;
+
+  const onChart = isChartPathname(resolveCurrentRoute(context.currentRoute));
+  let payload: AIAnalysisPayload | null =
+    (action.params.payload as AIAnalysisPayload | undefined) ?? null;
+
+  if (!payload) {
+    const active = getChartSnapshotFromActiveChart();
+    const barsReady =
+      Boolean(active) &&
+      active!.bars.length >= MIN_LIVE_ANALYSIS_BARS &&
+      symbolsMatch(active!.symbol, targetSymbol) &&
+      timeframesMatch(active!.timeframe, targetTf);
+
+    if (onChart && barsReady && active) {
+      payload = analyzeChartLocally(
+        normalizeBars(active.bars),
+        useAIStore.getState().selectedSchools,
+        targetSymbol,
+        active.timeframe || targetTf
+      );
+    } else {
+      const existing = useAIStore.getState().aiAnalysis;
+      if (
+        onChart &&
+        !active &&
+        existing &&
+        symbolsMatch(existing.symbol, targetSymbol)
+      ) {
+        payload = existing;
+      } else {
+        const promptText =
+          typeof action.params.prompt === "string" && action.params.prompt.trim()
+            ? action.params.prompt.trim()
+            : context.locale === "ar"
+              ? `حلل ${targetSymbol} على إطار ${targetTf} وارسم المستويات`
+              : `Analyze ${targetSymbol} on ${targetTf} and draw levels`;
+        useAIChatStore.getState().setPendingChartAnalysis({
+          symbol: targetSymbol,
+          timeframe: targetTf,
+          prompt: promptText,
+          drawLevels: true,
+          locale: context.locale,
+        });
+        if (!onChart) {
+          context.navigate(buildChartNavPath(targetSymbol, targetTf));
+        }
+        return {
+          ok: true,
+          messageAr: `جاري فتح ${targetSymbol} (${targetTf}) وانتظار الشموع المباشرة للتحليل ورسم المستويات.`,
+          messageEn: `Opening ${targetSymbol} (${targetTf}) and waiting for live candles to analyze and draw levels.`,
+        };
+      }
+    }
+  }
+
+  if (!payload) {
+    return {
+      ok: false,
+      messageAr: "لا توجد بيانات شارت محمّلة حالياً للرسم التلقائي.",
+      messageEn: "No loaded chart data is available yet for auto-drawing.",
+    };
+  }
+
+  const added = applyAutoDrawingsFromPayload(payload, targetSymbol);
 
   return {
     ok: true,

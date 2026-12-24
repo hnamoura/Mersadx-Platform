@@ -37,6 +37,7 @@ import {
 import { useIsMobileViewport } from "@/lib/mobile-chart-ux";
 import { resolvePortfolioQuote } from "@/lib/portfolio-utils";
 import { useChartStore, type RightRailTabId } from "@/lib/store";
+import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import {
   RIGHT_RAIL_DEFAULT_WIDTH,
   RIGHT_RAIL_MAX_WIDTH,
@@ -128,35 +129,52 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
   );
 
   // Allow AI Chat action bus to open ANY right-rail tab, including unpinned tabs (news, calendar, portfolio, ai)
+  const validRightRailTabs = React.useMemo(
+    () =>
+      new Set<RightRailTabId>([
+        "watchlist",
+        "dom",
+        "screener",
+        "radar",
+        "qa",
+        "drawings",
+        "objects",
+        "alerts",
+        "data",
+        "portfolio",
+        "calendar",
+        "news",
+        "ai",
+      ]),
+    []
+  );
+
   React.useEffect(() => {
-    const validTabs = new Set<RightRailTabId>([
-      "watchlist",
-      "dom",
-      "screener",
-      "radar",
-      "qa",
-      "drawings",
-      "objects",
-      "alerts",
-      "data",
-      "portfolio",
-      "calendar",
-      "news",
-      "ai",
-    ]);
     const onOpenTab = (ev: Event) => {
       const requested = String(
         (ev as CustomEvent<{ tab?: string }>).detail?.tab ?? ""
       )
         .trim()
         .toLowerCase() as RightRailTabId;
-      if (!validTabs.has(requested)) return;
+      if (!validRightRailTabs.has(requested)) return;
       setTab(requested);
       setDrawerOpen(true);
     };
     window.addEventListener("mersadx:right-rail-open-tab", onOpenTab);
     return () => window.removeEventListener("mersadx:right-rail-open-tab", onOpenTab);
-  }, [setDrawerOpen]);
+  }, [setDrawerOpen, validRightRailTabs]);
+
+  // Consume any queued right-rail tab requested before navigating to /chart
+  const pendingRightRailTab = useAIChatStore((s) => s.pendingRightRailTab);
+  React.useEffect(() => {
+    if (!pendingRightRailTab) return;
+    const consumed = useAIChatStore.getState().consumePendingRightRailTab();
+    if (!consumed) return;
+    const requested = consumed.trim().toLowerCase() as RightRailTabId;
+    if (!validRightRailTabs.has(requested)) return;
+    setTab(requested);
+    setDrawerOpen(true);
+  }, [pendingRightRailTab, setDrawerOpen, validRightRailTabs]);
 
   const effectiveRtl = lockTerminalRails ? false : dir === "rtl";
   const isVisuallyRight =

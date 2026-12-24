@@ -13,6 +13,7 @@ import {
   isJournalCoachingIntent,
 } from "@/lib/ai-chat/journal-coach";
 import { registerScreenerBridge } from "@/lib/ai-chat/screener-bridge";
+import { isChartPathname, resolveCurrentRoute } from "@/lib/ai-chat/action-bus";
 import { resolveCurrentChartSnapshot } from "@/lib/ai-chat/chart-snapshot";
 import { injectScriptPayload } from "@/lib/ai-chat/script-injector";
 import {
@@ -94,6 +95,12 @@ export function createJournalAwareTier2Transport(
         locale: context.locale,
         repairFn: scriptRepairTransport,
       });
+      const hasChartNav = res.actions?.some(
+        (a) => a.type === "navigate" && isChartPathname(String(a.params?.path ?? ""))
+      );
+      if (!isChartPathname(resolveCurrentRoute(context.currentRoute)) && !hasChartNav) {
+        context.navigate("/chart");
+      }
     }
 
     return res;

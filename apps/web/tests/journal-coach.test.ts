@@ -476,59 +476,130 @@ describe("VoiceInputButton", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("streams interim text, uses locale lang, emits final transcript once, and stops on unmount", () => {
-    let instance: any = null;
-    class MockSpeechRecognition {
-      lang = "";
-      continuous = false;
-      interimResults = false;
-      onresult: any = null;
-      onerror: any = null;
-      onend: any = null;
-      start = vi.fn();
-      stop = vi.fn();
-      abort = vi.fn();
-      constructor() {
-        instance = this;
+  it("captures continuous multi-chunk Arabic speech across unexpected onend without premature submit", () => {
+    vi.useFakeTimers();
+    try {
+      const instances: any[] = [];
+      class MockSpeechRecognition {
+        lang = "";
+        continuous = false;
+        interimResults = false;
+        onresult: any = null;
+        onerror: any = null;
+        onend: any = null;
+        start = vi.fn();
+        stop = vi.fn();
+        abort = vi.fn();
+        constructor() {
+          instances.push(this);
+        }
       }
+      (window as any).SpeechRecognition = MockSpeechRecognition;
+
+      const onTranscript = vi.fn();
+      const { rerender, unmount } = render(
+        React.createElement(VoiceInputButton, {
+          locale: "ar",
+          value: "",
+          stopSignal: 0,
+          onTranscript,
+        })
+      );
+
+      const btn = screen.getByTestId("ai-chat-voice-btn");
+      fireEvent.click(btn);
+      expect(instances).toHaveLength(1);
+      expect(instances[0].lang).toBe("ar-SA");
+      expect(instances[0].continuous).toBe(true);
+      expect(instances[0].interimResults).toBe(true);
+      expect(btn.getAttribute("title")).toContain("راجع النص ثم اضغط إرسال");
+      expect(screen.getByTestId("voice-listening-dot")).toBeTruthy();
+
+      // Chunk 1 interim
+      act(() => {
+        instances[0].onresult({
+          resultIndex: 0,
+          results: [{ isFinal: false, 0: { transcript: "افتح البيتكوين" } }],
+        });
+      });
+      expect(screen.getByTestId("voice-interim-preview").textContent).toContain(
+        "افتح البيتكوين"
+      );
+      expect(onTranscript).toHaveBeenLastCalledWith("افتح البيتكوين");
+
+      // Chunk 1 final — must NOT stop recording or auto-submit
+      act(() => {
+        instances[0].onresult({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: "افتح البيتكوين ساعة" } }],
+        });
+      });
+      expect(onTranscript).toHaveBeenLastCalledWith("افتح البيتكوين ساعة");
+      expect(btn.getAttribute("aria-pressed")).toBe("true");
+
+      // Unexpected Chrome onend mid-sentence -> restarts transparently without losing chunk 1
+      act(() => {
+        instances[0].onend();
+        vi.advanceTimersByTime(150);
+      });
+      expect(instances).toHaveLength(2);
+      expect(btn.getAttribute("aria-pressed")).toBe("true");
+
+      // Chunk 2 final after pause -> combines cleanly with zero duplicate chunks
+      act(() => {
+        instances[1].onresult({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: "وحلل الشارت وارسم المستويات" } }],
+        });
+      });
+      expect(onTranscript).toHaveBeenLastCalledWith(
+        "افتح البيتكوين ساعة وحلل الشارت وارسم المستويات"
+      );
+
+      // User clicks Stop -> keeps full combined text editable and stops cleanly
+      fireEvent.click(btn);
+      expect(btn.getAttribute("aria-pressed")).toBe("false");
+      expect(onTranscript).toHaveBeenLastCalledWith(
+        "افتح البيتكوين ساعة وحلل الشارت وارسم المستويات"
+      );
+
+      // Re-open with pre-existing composer text and verify stopSignal stops cleanly
+      rerender(
+        React.createElement(VoiceInputButton, {
+          locale: "ar",
+          value: "ملاحظة:",
+          stopSignal: 0,
+          onTranscript,
+        })
+      );
+      fireEvent.click(btn);
+      const activeRec = instances[instances.length - 1];
+      act(() => {
+        activeRec.onresult({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: "افتح الذهب" } }],
+        });
+      });
+      expect(onTranscript).toHaveBeenLastCalledWith("ملاحظة: افتح الذهب");
+
+      rerender(
+        React.createElement(VoiceInputButton, {
+          locale: "ar",
+          value: "ملاحظة: افتح الذهب",
+          stopSignal: 1,
+          onTranscript,
+        })
+      );
+      expect(activeRec.stop).toHaveBeenCalledTimes(1);
+      expect(btn.getAttribute("aria-pressed")).toBe("false");
+
+      // Re-open and verify unmount aborts cleanly
+      fireEvent.click(btn);
+      const unmountRec = instances[instances.length - 1];
+      unmount();
+      expect(unmountRec.abort).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
     }
-    (window as any).SpeechRecognition = MockSpeechRecognition;
-
-    const onTranscript = vi.fn();
-    const { unmount } = render(
-      React.createElement(VoiceInputButton, { locale: "ar", onTranscript })
-    );
-
-    const btn = screen.getByTestId("ai-chat-voice-btn");
-    fireEvent.click(btn);
-    expect(instance).not.toBeNull();
-    expect(instance.lang).toBe("ar-SA");
-    expect(instance.start).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("voice-listening-dot")).toBeTruthy();
-
-    act(() => {
-      instance.onresult({
-        resultIndex: 0,
-        results: [{ isFinal: false, 0: { transcript: "افتح الذ" } }],
-      });
-    });
-    expect(screen.getByTestId("voice-interim-preview").textContent).toContain("افتح الذ");
-    expect(onTranscript).not.toHaveBeenCalled();
-
-    act(() => {
-      instance.onresult({
-        resultIndex: 0,
-        results: [{ isFinal: true, 0: { transcript: "افتح الذهب 4 ساعات" } }],
-      });
-      instance.onend();
-    });
-    expect(onTranscript).toHaveBeenCalledTimes(1);
-    expect(onTranscript).toHaveBeenCalledWith("افتح الذهب 4 ساعات");
-
-    // Re-open and verify cleanup on unmount
-    fireEvent.click(btn);
-    const activeRec = instance;
-    unmount();
-    expect(activeRec.abort).toHaveBeenCalledTimes(1);
   });
 });

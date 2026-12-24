@@ -22,7 +22,7 @@ const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
 type SessionKey = "asia" | "london" | "new_york";
 
 const JOURNAL_COACH_INTENT_RE =
-  /\b(journal|edge|habit|habits|coach|coaching|win\s*rate|profit\s*factor|expectancy|mistake|mistakes|weekday|session|hold\s*time|my\s+trades|trade\s+history|review\s+trades|drawdown\s+stats)\b|(سجل|دفتر|صفقاتي|أدائي|ادائي|عادات|عاداتي|مدرب|معدل\s*الفوز|نسبة\s*النجاح|عامل\s*الربح|أخطائي|اخطائي|جلسة|مدة\s*الصفقة|مراجعة\s*الصفقات|نقطة\s*القوة)/i;
+  /\b(journal|edge|habit|habits|coach|coaching|win\s*rate|profit\s*factor|expectancy|mistake|mistakes|weekday|session|hold\s*time|my\s+trades|trade\s+history|review\s+trades|drawdown\s+stats)\b|(سجل|دفتر|يوميات|يومياتي|صفقاتي|أدائي|ادائي|عادات|عاداتي|مدرب|معدل\s*الفوز|نسبة\s*النجاح|عامل\s*الربح|أخطائي|اخطائي|بخسر|أخسر|اخسر|خسارتي|ربحي|جلسة|جلسه|مدة\s*الصفقة|مراجعة\s*الصفقات|نقطة\s*القوة)/i;
 
 export interface CompactJournalSummary {
   tradeCount: number;
