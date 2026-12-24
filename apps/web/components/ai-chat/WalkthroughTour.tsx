@@ -254,7 +254,7 @@ export const WalkthroughTour: React.FC<{ locale: "ar" | "en" }> = ({ locale }) =
       aria-live="polite"
       aria-label={tx(tour.nameAr, tour.nameEn)}
       data-testid="ai-walkthrough-tour"
-      className="fixed start-4 bottom-20 z-[125] w-[min(92vw,340px)] rounded-2xl bg-surface border border-accent shadow-2xl p-3.5 text-xs space-y-2.5"
+      className="fixed start-4 bottom-20 z-[150] w-[min(92vw,340px)] rounded-2xl bg-surface border border-accent shadow-2xl p-3.5 text-xs space-y-2.5"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">

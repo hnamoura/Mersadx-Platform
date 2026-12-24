@@ -129,6 +129,8 @@ class ChatAction(BaseModel):
         "set_locale",
         "toggle_indicator",
         "toggle_orderflow",
+        "toggle_drawings_visibility",
+        "open_panel",
         "auto_draw_analysis",
         "open_script_editor",
         "apply_screener_filter",
@@ -138,6 +140,8 @@ class ChatAction(BaseModel):
         "request_clear_drawings",
     ]
     target_anchor: Optional[str] = None  # data-testid for AgentGhostCursor
+    label_ar: Optional[str] = None
+    label_en: Optional[str] = None
     params: Dict[str, Any] = Field(default_factory=dict)
 
 
@@ -251,9 +255,28 @@ def _build_byok_llm(provider_name: str, api_key: str):
     )
 
 
+_NEWS_TOPIC_MAP = (
+    (re.compile(r"\b(gold|xau|xauusd)\b|ذهب", re.IGNORECASE), "XAUUSD"),
+    (re.compile(r"\b(silver|xag|xagusd)\b|فضة|فضه", re.IGNORECASE), "XAGUSD"),
+    (re.compile(r"\b(oil|wti|usoil|crude)\b|نفط|بترول", re.IGNORECASE), "USOIL"),
+    (re.compile(r"\b(eth|ethereum|ethusdt)\b|ايثريوم|إيثريوم", re.IGNORECASE), "ETHUSDT"),
+    (re.compile(r"\b(sol|solana|solusdt)\b|سولانا", re.IGNORECASE), "SOLUSDT"),
+    (re.compile(r"\b(btc|bitcoin|btcusdt)\b|بيتكوين|بتكوين", re.IGNORECASE), "BTCUSDT"),
+    (re.compile(r"\b(fed|fomc|powell|cpi|nfp|inflation|rates?)\b|فيدرالي|تضخم|فائدة|فائده|باول", re.IGNORECASE), "macro"),
+)
+
+
+def _resolve_news_query(req: AIChatRequest) -> str:
+    msg = req.message or ""
+    for pattern, mapped in _NEWS_TOPIC_MAP:
+        if pattern.search(msg):
+            return mapped
+    return (req.symbol or msg[:48] or "BTCUSDT").strip()
+
+
 async def _gather_grounded_items(req: AIChatRequest) -> List[Dict[str, Any]]:
     """Concurrently query cached site news & macro calendar feeds and cap to 8 compact items."""
-    query = (req.symbol or req.message[:48] or "BTCUSDT").strip()
+    query = _resolve_news_query(req)
     news_res, cal_res = await asyncio.gather(
         fetch_aggregated_news(query=query, lang=req.locale),
         market_calendar(),
@@ -464,8 +487,8 @@ def _build_system_prompt(
         "reply (string), disclaimer (string|null), actions (array max 6), citations (array max 8), "
         "script_payload (object|null), confirmation_required (object|null).",
         "Allowed action.type values: navigate, set_symbol, set_timeframe, set_theme, set_locale, "
-        "toggle_indicator, toggle_orderflow, auto_draw_analysis, open_script_editor, apply_screener_filter, "
-        "start_tour, draft_alert, draft_paper_order, request_clear_drawings.",
+        "toggle_indicator, toggle_orderflow, toggle_drawings_visibility, open_panel, auto_draw_analysis, "
+        "open_script_editor, apply_screener_filter, start_tour, draft_alert, draft_paper_order, request_clear_drawings.",
         "SAFETY: Never auto-execute alerts, paper orders, or clearing drawings — always wrap them in `confirmation_required`.",
     ]
 

@@ -8,6 +8,24 @@ import type {
   GhostCursorState,
 } from "@/lib/ai-chat/types";
 
+export interface PendingScriptInjection {
+  title: string;
+  language: "mersadscript" | "js_wasm";
+  code: string;
+  overlay: boolean;
+  autoRun: boolean;
+  autoAddToChart: boolean;
+}
+
+export interface PendingScreenerFilter {
+  filter?: string;
+  sort?: string;
+  order?: "asc" | "desc";
+  minVol?: string;
+  sector?: string;
+  mode?: "ta" | "script";
+}
+
 export const AI_CHAT_STORAGE_KEY = "mersadx:ai-chat:v1";
 const MAX_PERSISTED_MESSAGES = 60;
 
@@ -82,12 +100,20 @@ export interface AIChatStoreState {
   hydrated: boolean;
   quotaRemaining: number | null;
   pendingPrompt: string | null;
+  pendingScriptInjection: PendingScriptInjection | null;
+  pendingScreenerFilter: PendingScreenerFilter | null;
   ghostCursor: GhostCursorState;
 
   setOpen: (open: boolean) => void;
   toggleOpen: () => void;
   openWithPrompt: (prompt: string) => void;
   consumePendingPrompt: () => string | null;
+
+  setPendingScriptInjection: (payload: PendingScriptInjection | null) => void;
+  consumePendingScriptInjection: () => PendingScriptInjection | null;
+
+  setPendingScreenerFilter: (filter: PendingScreenerFilter | null) => void;
+  consumePendingScreenerFilter: () => PendingScreenerFilter | null;
 
   setExecutionMode: (mode: ExecutionMode) => void;
   toggleExecutionMode: () => void;
@@ -117,6 +143,8 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
   hydrated: false,
   quotaRemaining: null,
   pendingPrompt: null,
+  pendingScriptInjection: null,
+  pendingScreenerFilter: null,
   ghostCursor: { ...INITIAL_GHOST_CURSOR },
 
   setOpen: (open) => set({ open }),
@@ -126,6 +154,20 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
     const p = get().pendingPrompt;
     if (p !== null) set({ pendingPrompt: null });
     return p;
+  },
+
+  setPendingScriptInjection: (pendingScriptInjection) => set({ pendingScriptInjection }),
+  consumePendingScriptInjection: () => {
+    const next = get().pendingScriptInjection;
+    if (next !== null) set({ pendingScriptInjection: null });
+    return next;
+  },
+
+  setPendingScreenerFilter: (pendingScreenerFilter) => set({ pendingScreenerFilter }),
+  consumePendingScreenerFilter: () => {
+    const next = get().pendingScreenerFilter;
+    if (next !== null) set({ pendingScreenerFilter: null });
+    return next;
   },
 
   setExecutionMode: (mode) => {
@@ -191,6 +233,8 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
       hydrated: false,
       quotaRemaining: null,
       pendingPrompt: null,
+      pendingScriptInjection: null,
+      pendingScreenerFilter: null,
       ghostCursor: { ...INITIAL_GHOST_CURSOR },
     }),
 }));

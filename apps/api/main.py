@@ -260,7 +260,7 @@ def get_llm_provider() -> LLMProvider:
     global llm_provider
     if llm_provider is None:
         llm_provider = build_free_llm_router(
-            groq_api_key=GROQ_API_KEY,
+            groq_api_key=GROQ_API_KEY or os.getenv("GROQ_API_KEY", ""),
             groq_model=GROQ_MODEL,
             gemini_api_key=GEMINI_API_KEY or os.getenv("GEMINI_API_KEY", ""),
             openrouter_api_key=OPENROUTER_API_KEY or os.getenv("OPENROUTER_API_KEY", ""),

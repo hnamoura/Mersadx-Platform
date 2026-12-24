@@ -3,6 +3,8 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { initAIChatPlugins } from "@/lib/ai-chat/plugins";
+import { registerAppStoreBridge } from "@/lib/ai-chat/action-bus";
+import { useChartStore } from "@/lib/store";
 import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 
 const MersadAIChat = dynamic(
@@ -22,10 +24,28 @@ const AgentGhostCursor = dynamic(
  * only inside `useEffect` to guarantee zero SSR hydration drift.
  */
 export const GlobalAIChatMount: React.FC = () => {
+  const { addDrawing, clearDrawings } = useChartStore();
+
+  // Ensure plugins/slots register eagerly on client before child dynamic chunks read them
+  if (typeof window !== "undefined") {
+    initAIChatPlugins();
+  }
+
   React.useEffect(() => {
     initAIChatPlugins();
     useAIChatStore.getState().hydrate();
   }, []);
+
+  // Bridge live ChartProvider wrappers (default styling, localStorage, clearOverlays, cloud sync)
+  React.useEffect(() => {
+    registerAppStoreBridge({
+      addDrawing: (drawing) => addDrawing(drawing as Parameters<typeof addDrawing>[0]),
+      clearDrawings: (opts) => clearDrawings(opts),
+    });
+    return () => {
+      registerAppStoreBridge(null);
+    };
+  }, [addDrawing, clearDrawings]);
 
   return (
     <>

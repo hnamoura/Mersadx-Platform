@@ -55,7 +55,9 @@ export function createJournalAwareTier2Transport(
         disclaimer: null,
         actions: [],
         citations: [],
-        quota_remaining: (existingQuota ?? null) as unknown as number,
+        script_payload: null,
+        confirmation_required: null,
+        quota_remaining: existingQuota ?? 0,
         provider: "local-journal-coach",
       };
     }

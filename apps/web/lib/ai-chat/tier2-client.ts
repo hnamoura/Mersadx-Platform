@@ -13,8 +13,95 @@ import type {
   ActionExecutionContext,
   AIChatRequest,
   AIChatResponse,
+  ChatAction,
+  ChatCitation,
   ChatHistoryTurn,
+  ConfirmationPayload,
+  ScriptPayload,
 } from "@/lib/ai-chat/types";
+
+/**
+ * Normalize backend AIChatResponse accepting both snake_case (canonical FastAPI)
+ * and camelCase variants so no field is ever dropped at runtime.
+ */
+export function normalizeAIChatResponse(raw: unknown): AIChatResponse {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+
+  const rawActions = Array.isArray(data.actions) ? data.actions : [];
+  const actions: ChatAction[] = rawActions
+    .filter((a): a is Record<string, unknown> => Boolean(a) && typeof a === "object" && typeof (a as Record<string, unknown>).type === "string")
+    .map((a) => ({
+      type: a.type as ChatAction["type"],
+      target_anchor: (a.target_anchor ?? a.targetAnchor ?? null) as string | null,
+      label_ar: typeof (a.label_ar ?? a.labelAr) === "string" ? String(a.label_ar ?? a.labelAr) : undefined,
+      label_en: typeof (a.label_en ?? a.labelEn) === "string" ? String(a.label_en ?? a.labelEn) : undefined,
+      params: a.params && typeof a.params === "object" ? (a.params as Record<string, unknown>) : {},
+    }));
+
+  const rawCitations = Array.isArray(data.citations) ? data.citations : [];
+  const citations: ChatCitation[] = rawCitations
+    .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === "object" && typeof (c as Record<string, unknown>).title === "string")
+    .map((c) => ({
+      title: String(c.title),
+      source: String(c.source ?? "MersadX"),
+      published_at: String(c.published_at ?? c.publishedAt ?? ""),
+      url: typeof c.url === "string" ? c.url : null,
+      kind: c.kind === "macro" ? "macro" : "news",
+    }));
+
+  const sp = (data.script_payload ?? data.scriptPayload) as Record<string, unknown> | null | undefined;
+  const script_payload: ScriptPayload | null =
+    sp && typeof sp === "object" && typeof sp.code === "string" && sp.code.trim()
+      ? {
+          title: typeof sp.title === "string" && sp.title.trim() ? sp.title : "AI Script",
+          language: sp.language === "js_wasm" ? "js_wasm" : "mersadscript",
+          code: sp.code,
+          overlay: sp.overlay !== false,
+          auto_run: (sp.auto_run ?? sp.autoRun) !== false,
+          auto_add_to_chart: (sp.auto_add_to_chart ?? sp.autoAddToChart) !== false,
+        }
+      : null;
+
+  const cr = (data.confirmation_required ?? data.confirmationRequired) as Record<string, unknown> | null | undefined;
+  const crAction = cr && cr.action && typeof cr.action === "object" ? (cr.action as Record<string, unknown>) : null;
+  const confirmation_required: ConfirmationPayload | null =
+    cr && typeof cr === "object" && crAction && typeof crAction.type === "string"
+      ? {
+          kind:
+            cr.kind === "destructive"
+              ? "destructive"
+              : cr.kind === "place_paper_order"
+                ? "place_paper_order"
+                : "create_alert",
+          title_ar: String(cr.title_ar ?? cr.titleAr ?? "تأكيد الإجراء"),
+          title_en: String(cr.title_en ?? cr.titleEn ?? "Confirm Action"),
+          summary_ar: String(cr.summary_ar ?? cr.summaryAr ?? ""),
+          summary_en: String(cr.summary_en ?? cr.summaryEn ?? ""),
+          action: {
+            type: crAction.type as ChatAction["type"],
+            target_anchor: (crAction.target_anchor ?? crAction.targetAnchor ?? null) as string | null,
+            label_ar: typeof (crAction.label_ar ?? crAction.labelAr) === "string" ? String(crAction.label_ar ?? crAction.labelAr) : undefined,
+            label_en: typeof (crAction.label_en ?? crAction.labelEn) === "string" ? String(crAction.label_en ?? crAction.labelEn) : undefined,
+            params: crAction.params && typeof crAction.params === "object" ? (crAction.params as Record<string, unknown>) : {},
+          },
+        }
+      : null;
+
+  const rawQuota = data.quota_remaining ?? data.quotaRemaining;
+  const quota_remaining =
+    typeof rawQuota === "number" && Number.isFinite(rawQuota) ? Math.max(0, Math.floor(rawQuota)) : 0;
+
+  return {
+    reply: typeof data.reply === "string" ? data.reply : "",
+    disclaimer: typeof data.disclaimer === "string" ? data.disclaimer : null,
+    actions,
+    citations,
+    script_payload,
+    confirmation_required,
+    quota_remaining,
+    provider: typeof data.provider === "string" ? data.provider : null,
+  };
+}
 
 const CHART_SNAPSHOT_INTENT_RE =
   /\b(chart|analyz\w*|analysis|level|levels|support|resistance|draw|scenario|setup|bias|trend|bullish|bearish|target|invalidation|order\s*block|fvg|liquidity|elliott|harmonic|smc|ict)\b|(الشارت|شارت|حلل|تحليل|مستوى|مستويات|دعم|مقاومة|ارسم|رسم|سيناريو|اتجاه|صعود|هبوط|صاعد|هابط|هدف|ابطال|إبطال|سيولة|إليوت|هارمونيك)/i;
@@ -67,11 +154,20 @@ export async function callAIChatEndpoint(
     ...buildByokHeaders(),
   });
 
-  const resp = await fetch(url, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(payload),
-  });
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error(
+      locale === "ar"
+        ? "تعذر الوصول إلى خادم مرصاد AI. تحقق من الاتصال أو إعدادات CORS."
+        : "Could not reach the MersadX AI server. Check your connection or backend availability."
+    );
+  }
 
   if (!resp.ok) {
     let detail = "";
@@ -96,6 +192,13 @@ export async function callAIChatEndpoint(
           : "Daily AI quota or rate limit reached. Try again later or use unlimited local commands."
       );
     }
+    if (resp.status === 503) {
+      throw new Error(
+        locale === "ar"
+          ? "خدمة الذكاء غير متاحة حالياً أو قيد الصيانة. يمكنك الاستمرار باستخدام الأوامر المحلية (0 توكن)."
+          : "AI service is currently unavailable or not configured. You can keep using instant local commands (0 tokens)."
+      );
+    }
     throw new Error(
       detail ||
         (locale === "ar"
@@ -104,7 +207,7 @@ export async function callAIChatEndpoint(
     );
   }
 
-  return (await resp.json()) as AIChatResponse;
+  return normalizeAIChatResponse(await resp.json());
 }
 
 export const scriptRepairTransport: ScriptRepairTransportFn = async ({

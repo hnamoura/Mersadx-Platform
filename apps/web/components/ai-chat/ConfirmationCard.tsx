@@ -31,6 +31,7 @@ export const ConfirmationCard: React.FC<ChatSlotProps["confirmation_card"]> = ({
     setPrefillAlertPrice,
     setAlertsModalOpen,
     placePaperOrder,
+    clearDrawings,
   } = useChartStore();
 
   const submittingRef = React.useRef(false);
@@ -131,7 +132,11 @@ export const ConfirmationCard: React.FC<ChatSlotProps["confirmation_card"]> = ({
 
         usePaperStore.getState().setPaperTerminalOpen(true);
       } else if (isDestructive) {
-        useDrawingStore.getState().clearDrawings(activeSymbol);
+        if (typeof clearDrawings === "function") {
+          clearDrawings();
+        } else {
+          useDrawingStore.getState().clearDrawings(activeSymbol);
+        }
       }
 
       setLocalStatus("confirmed");

@@ -4,6 +4,7 @@ import { check } from "@/lib/scripting/mersadscript/check";
 import type { MersadScriptDiagnostic } from "@/lib/scripting/mersadscript/errors";
 import { parse } from "@/lib/scripting/mersadscript/parser";
 import { autoRepairMersadScript } from "@/lib/scripting/script-auto-repair";
+import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import { useMarketStore } from "@/lib/stores/market-store";
 import { useUIStore } from "@/lib/stores/ui-store";
 import { registerActionExecutor } from "@/lib/ai-chat/action-bus";
@@ -177,19 +178,24 @@ export async function injectScriptPayload(
     }
   }
 
+  const detail: ScriptInjectEventDetail = {
+    title: payload.title || "AI Script",
+    language,
+    code,
+    overlay: payload.overlay !== false,
+    autoRun: payload.auto_run !== false,
+    autoAddToChart: payload.auto_add_to_chart !== false,
+  };
+
+  // Queue first so dynamically-mounted ScriptEditor always consumes it even if
+  // the CustomEvent fires before the chunk/component finishes mounting.
+  useAIChatStore.getState().setPendingScriptInjection(detail);
+
   if (!options.skipOpen) {
     useUIStore.getState().setScriptEditorOpen(true);
   }
 
   if (typeof window !== "undefined") {
-    const detail: ScriptInjectEventDetail = {
-      title: payload.title || "AI Script",
-      language,
-      code,
-      overlay: payload.overlay !== false,
-      autoRun: payload.auto_run !== false,
-      autoAddToChart: payload.auto_add_to_chart !== false,
-    };
     window.dispatchEvent(
       new CustomEvent<ScriptInjectEventDetail>(SCRIPT_INJECT_EVENT, { detail })
     );

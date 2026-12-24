@@ -3,10 +3,23 @@
 import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import { useMarketStore, type Timeframe } from "@/lib/stores/market-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
-import { useDrawingStore } from "@/lib/stores/drawing-store";
+import { useDrawingStore, type Drawing } from "@/lib/stores/drawing-store";
 import { useUIStore } from "@/lib/stores/ui-store";
 import { INDICATOR_DEFS } from "@/lib/indicators";
 import { parseTier1Command } from "@/lib/ai-chat/tier1-parser";
+
+export const RIGHT_RAIL_OPEN_TAB_EVENT = "mersadx:right-rail-open-tab";
+
+export interface AppStoreBridge {
+  addDrawing?: (drawing: Omit<Drawing, "id"> & { id?: string }) => void;
+  clearDrawings?: (opts?: { includeLocked?: boolean }) => unknown;
+}
+
+const MOBILE_ANCHOR_FALLBACKS: Record<string, string> = {
+  "topbar-symbol-btn": "mobile-symbol-pill",
+  "topbar-tf-bar": "mobile-tf-chip",
+  "topbar-ai-btn": "mobile-ai-btn",
+};
 import type {
   ActionExecutionContext,
   ActionExecutorFn,
@@ -28,14 +41,48 @@ const SAFETY_GATED_ACTIONS = new Set<ChatActionType>([
 ]);
 
 let tier2Transport: Tier2TransportFn | null = null;
+let appStoreBridge: AppStoreBridge | null = null;
 const actionExecutors = new Map<ChatActionType, ActionExecutorFn>();
 const chatSlots = new Map<ChatSlotName, ChatSlotRenderer<any>>();
+const registryListeners = new Set<() => void>();
+let pluginRegistryVersion = 0;
+
+function notifyPluginRegistry(): void {
+  pluginRegistryVersion += 1;
+  for (const listener of registryListeners) {
+    try {
+      listener();
+    } catch {
+      // ignore subscriber errors
+    }
+  }
+}
+
+export function subscribePluginRegistry(listener: () => void): () => void {
+  registryListeners.add(listener);
+  return () => {
+    registryListeners.delete(listener);
+  };
+}
+
+export function getPluginRegistryVersion(): number {
+  return pluginRegistryVersion;
+}
+
+export function registerAppStoreBridge(bridge: AppStoreBridge | null): void {
+  appStoreBridge = bridge;
+}
+
+export function getAppStoreBridge(): AppStoreBridge | null {
+  return appStoreBridge;
+}
 
 /**
  * Register the Tier 2 cloud LLM transport (called by Slice F2 without modifying F1 files).
  */
 export function registerTier2Transport(fn: Tier2TransportFn | null): void {
   tier2Transport = fn;
+  notifyPluginRegistry();
 }
 
 export function getTier2Transport(): Tier2TransportFn | null {
@@ -52,9 +99,11 @@ export function registerActionExecutor(
   fn: ActionExecutorFn
 ): () => void {
   actionExecutors.set(actionType, fn);
+  notifyPluginRegistry();
   return () => {
     if (actionExecutors.get(actionType) === fn) {
       actionExecutors.delete(actionType);
+      notifyPluginRegistry();
     }
   };
 }
@@ -68,9 +117,11 @@ export function registerChatSlot<K extends ChatSlotName>(
   renderer: ChatSlotRenderer<K>
 ): () => void {
   chatSlots.set(slotName, renderer);
+  notifyPluginRegistry();
   return () => {
     if (chatSlots.get(slotName) === renderer) {
       chatSlots.delete(slotName);
+      notifyPluginRegistry();
     }
   };
 }
@@ -83,8 +134,10 @@ export function getChatSlot<K extends ChatSlotName>(
 
 export function resetActionBusForTests(): void {
   tier2Transport = null;
+  appStoreBridge = null;
   actionExecutors.clear();
   chatSlots.clear();
+  notifyPluginRegistry();
 }
 
 export function prefersReducedMotion(): boolean {
@@ -123,7 +176,13 @@ export async function animateGhostCursorToAnchor(
   const mode = options.executionMode ?? useAIChatStore.getState().executionMode;
   if (!anchor || !shouldUseGhostCursor(mode)) return false;
 
-  const el = document.querySelector<HTMLElement>(`[data-testid="${anchor}"]`);
+  let el = document.querySelector<HTMLElement>(`[data-testid="${anchor}"]`);
+  if (!el || el.getBoundingClientRect().width <= 0 || el.getBoundingClientRect().height <= 0) {
+    const fallbackAnchor = MOBILE_ANCHOR_FALLBACKS[anchor];
+    if (fallbackAnchor) {
+      el = document.querySelector<HTMLElement>(`[data-testid="${fallbackAnchor}"]`);
+    }
+  }
   if (!el) return false;
 
   const rect = el.getBoundingClientRect();
@@ -239,6 +298,13 @@ function createIndicatorInstance(defId: string) {
 }
 
 function clickRightRailTab(panel: string): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(
+      new CustomEvent<{ tab: string }>(RIGHT_RAIL_OPEN_TAB_EVENT, {
+        detail: { tab: panel },
+      })
+    );
+  }
   if (typeof document === "undefined") return;
   const tryClick = () => {
     const btn = document.querySelector<HTMLButtonElement>(
@@ -373,7 +439,11 @@ function executeCoreAction(
     case "request_clear_drawings": {
       // Only reached when `confirmed === true`
       const activeSymbol = useMarketStore.getState().symbol;
-      useDrawingStore.getState().clearDrawings(activeSymbol);
+      if (appStoreBridge?.clearDrawings) {
+        appStoreBridge.clearDrawings();
+      } else {
+        useDrawingStore.getState().clearDrawings(activeSymbol);
+      }
       return {
         ok: true,
         messageAr: `تم مسح الرسومات غير المقفلة على ${activeSymbol}.`,
@@ -555,7 +625,9 @@ export async function dispatchUserPrompt(
   try {
     const history = buildHistoryWindow();
     const res = await transport(prompt, context, history);
-    store.setQuotaRemaining(res.quota_remaining);
+  if (typeof res.quota_remaining === "number" && res.provider !== "local-journal-coach") {
+      store.setQuotaRemaining(res.quota_remaining);
+    }
 
     const results =
       res.actions && res.actions.length > 0

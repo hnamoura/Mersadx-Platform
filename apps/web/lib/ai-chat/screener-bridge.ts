@@ -1,6 +1,7 @@
 "use client";
 
 import { SECTOR_OPTIONS } from "@mersadx/shared";
+import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import { registerActionExecutor } from "@/lib/ai-chat/action-bus";
 import type {
   ActionExecutionContext,
@@ -133,6 +134,9 @@ export function executeApplyScreenerFilter(
   context: ActionExecutionContext
 ): ActionExecutorResult {
   const detail = sanitizeScreenerFilter(action.params ?? {});
+
+  // Queue so /screener consumes the filter reliably even if mounting asynchronously
+  useAIChatStore.getState().setPendingScreenerFilter(detail);
 
   if (isOnScreenerRoute(context.currentRoute) && typeof window !== "undefined") {
     window.dispatchEvent(

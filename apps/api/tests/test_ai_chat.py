@@ -333,3 +333,66 @@ async def test_ai_chat_rate_limit_enforced(auth_override):
 
     assert statuses[:20] == [200] * 20
     assert statuses[20] == 429
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_preserves_drawings_visibility_and_open_panel_actions(auth_override):
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.return_value = json.dumps({
+        "reply": "Done.",
+        "actions": [
+            {
+                "type": "toggle_drawings_visibility",
+                "target_anchor": "drawing-rail-visibility-btn",
+                "label_ar": "إخفاء الرسومات",
+                "label_en": "Hide drawings",
+                "params": {"visible": False},
+            },
+            {
+                "type": "open_panel",
+                "target_anchor": "right-rail-tab-news",
+                "label_ar": "فتح الأخبار",
+                "label_en": "Open news",
+                "params": {"panel": "news"},
+            },
+        ],
+    })
+
+    with patch("main.get_llm_provider", return_value=mock_provider):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chat",
+                json={"message": "hide drawings and open news", "locale": "en"},
+            )
+
+    assert resp.status_code == 200
+    actions = resp.json()["actions"]
+    assert len(actions) == 2
+    assert actions[0]["type"] == "toggle_drawings_visibility"
+    assert actions[0]["label_en"] == "Hide drawings"
+    assert actions[1]["type"] == "open_panel"
+    assert actions[1]["params"]["panel"] == "news"
+
+
+def test_resolve_news_query_prefers_prompt_topic_over_chart_symbol():
+    req_gold = ai_chat.AIChatRequest(
+        message="أخبار الذهب اليوم",
+        locale="ar",
+        symbol="BTCUSDT",
+    )
+    assert ai_chat._resolve_news_query(req_gold) == "XAUUSD"
+
+    req_fed = ai_chat.AIChatRequest(
+        message="What happened with the Fed rates?",
+        locale="en",
+        symbol="BTCUSDT",
+    )
+    assert ai_chat._resolve_news_query(req_fed) == "macro"
+
+    req_fallback = ai_chat.AIChatRequest(
+        message="any breaking updates?",
+        locale="en",
+        symbol="ETHUSDT",
+    )
+    assert ai_chat._resolve_news_query(req_fallback) == "ETHUSDT"

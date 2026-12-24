@@ -21,6 +21,8 @@ import {
   confirmChatAction,
   dispatchUserPrompt,
   getChatSlot,
+  getPluginRegistryVersion,
+  subscribePluginRegistry,
 } from "@/lib/ai-chat/action-bus";
 import type { ActionExecutionContext, ChatMessage } from "@/lib/ai-chat/types";
 
@@ -121,6 +123,14 @@ export const MersadAIChat: React.FC = () => {
     listEndRef.current?.scrollIntoView?.({ behavior: "auto" });
   }, [messages.length, open]);
 
+  // Reactively re-render when F2/F3 plugins register UI slots
+  const registryVersion = React.useSyncExternalStore(
+    subscribePluginRegistry,
+    getPluginRegistryVersion,
+    () => 0
+  );
+  void registryVersion;
+
   const newsCitationSlot = getChatSlot("news_citation");
   const confirmationCardSlot = getChatSlot("confirmation_card");
   const voiceInputSlot = getChatSlot("voice_input");
@@ -188,7 +198,14 @@ export const MersadAIChat: React.FC = () => {
                 payload: msg.confirmationRequired,
                 status,
                 locale,
-                onConfirm: () => void confirmChatAction(msg.id, buildContext()),
+                onConfirm: () => {
+                  const latest = useAIChatStore
+                    .getState()
+                    .messages.find((m) => m.id === msg.id);
+                  if (latest?.confirmationStatus === "pending") {
+                    void confirmChatAction(msg.id, buildContext());
+                  }
+                },
                 onCancel: () => cancelChatAction(msg.id),
               })
             ) : (
@@ -264,7 +281,7 @@ export const MersadAIChat: React.FC = () => {
             "مساعد مرصاد الذكي (Ctrl+Shift+K أو Alt+M)",
             "MersadX AI Chat (Ctrl+Shift+K or Alt+M)"
           )}
-          className="fixed end-4 bottom-4 z-[120] w-12 h-12 rounded-full bg-accent hover:bg-accent-hover text-white border border-border shadow-2xl flex items-center justify-center transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent"
+          className="fixed end-4 bottom-4 z-[140] w-12 h-12 rounded-full bg-accent hover:bg-accent-hover text-white border border-border shadow-2xl flex items-center justify-center transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent"
         >
           <Sparkles className="w-5 h-5" />
         </button>
@@ -278,7 +295,7 @@ export const MersadAIChat: React.FC = () => {
           aria-modal="false"
           aria-label={tx("مساعد مرصاد الذكي", "MersadX AI Chat")}
           data-testid="ai-chat-panel"
-          className="fixed end-4 bottom-4 z-[120] w-[min(92vw,390px)] h-[min(78vh,580px)] rounded-2xl bg-surface border border-border shadow-2xl flex flex-col overflow-hidden"
+          className="fixed end-4 bottom-4 z-[140] w-[min(92vw,390px)] h-[min(78vh,580px)] rounded-2xl bg-surface border border-border shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Header */}
           <header className="flex items-center justify-between gap-2 px-3 py-2.5 bg-surface-2 border-b border-border shrink-0">

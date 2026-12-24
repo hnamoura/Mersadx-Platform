@@ -7,7 +7,7 @@ import { useAIStore } from "@/lib/stores/ai-store";
 import { useDrawingStore } from "@/lib/stores/drawing-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
 import { useMarketStore } from "@/lib/stores/market-store";
-import { registerActionExecutor } from "@/lib/ai-chat/action-bus";
+import { getAppStoreBridge, registerActionExecutor } from "@/lib/ai-chat/action-bus";
 import type {
   ActionExecutorResult,
   ChatAction,
@@ -389,15 +389,21 @@ function executeAutoDrawAnalysis(action: ChatAction): ActionExecutorResult {
     targetSymbol
   );
 
+  const bridge = getAppStoreBridge();
   const stamp = Date.now();
   let added = 0;
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i];
-    drawingStore.addDrawing({
+    const nextDrawing = {
       ...candidate,
       id: `draw-auto-${stamp}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-      source: "ai-promoted",
-    });
+      source: "ai-promoted" as const,
+    };
+    if (bridge?.addDrawing) {
+      bridge.addDrawing(nextDrawing);
+    } else {
+      drawingStore.addDrawing(nextDrawing);
+    }
     added += 1;
   }
 

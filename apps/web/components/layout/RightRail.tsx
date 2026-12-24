@@ -127,6 +127,37 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     [setRightRailCollapsed, persistDockLayout]
   );
 
+  // Allow AI Chat action bus to open ANY right-rail tab, including unpinned tabs (news, calendar, portfolio, ai)
+  React.useEffect(() => {
+    const validTabs = new Set<RightRailTabId>([
+      "watchlist",
+      "dom",
+      "screener",
+      "radar",
+      "qa",
+      "drawings",
+      "objects",
+      "alerts",
+      "data",
+      "portfolio",
+      "calendar",
+      "news",
+      "ai",
+    ]);
+    const onOpenTab = (ev: Event) => {
+      const requested = String(
+        (ev as CustomEvent<{ tab?: string }>).detail?.tab ?? ""
+      )
+        .trim()
+        .toLowerCase() as RightRailTabId;
+      if (!validTabs.has(requested)) return;
+      setTab(requested);
+      setDrawerOpen(true);
+    };
+    window.addEventListener("mersadx:right-rail-open-tab", onOpenTab);
+    return () => window.removeEventListener("mersadx:right-rail-open-tab", onOpenTab);
+  }, [setDrawerOpen]);
+
   const effectiveRtl = lockTerminalRails ? false : dir === "rtl";
   const isVisuallyRight =
     (rightRailSide === "end" && !effectiveRtl) ||

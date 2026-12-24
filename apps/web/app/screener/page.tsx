@@ -6,6 +6,7 @@ import { useRouter, usePathname } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore } from "@/lib/store";
+import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import { useLocale } from "@/lib/locale";
 import { fetchMarketQuotes, fetchUnifiedKlines } from "@/lib/market-data";
 import {
@@ -280,16 +281,15 @@ export default function ScreenerPage() {
     [router, pathname]
   );
 
-  React.useEffect(() => {
-    const onApplyFilter = (ev: Event) => {
-      const detail = (ev as CustomEvent<{
-        filter?: string;
-        sort?: string;
-        order?: "asc" | "desc";
-        minVol?: string | number;
-        sector?: string;
-        mode?: "ta" | "script";
-      }>).detail;
+  const applyScreenerFilterDetail = React.useCallback(
+    (detail: {
+      filter?: string;
+      sort?: string;
+      order?: "asc" | "desc";
+      minVol?: string | number;
+      sector?: string;
+      mode?: "ta" | "script";
+    }) => {
       if (!detail || typeof detail !== "object") return;
       const urlUpdates: Partial<{ minVol: string; sort: SortKey; order: "asc" | "desc"; filter: string; sector: SectorKey }> = {};
       if (typeof detail.filter === "string" && FILTER_OPTIONS.some((o) => o.value === detail.filter)) {
@@ -321,10 +321,39 @@ export default function ScreenerPage() {
       if (Object.keys(urlUpdates).length > 0) {
         syncUrl(urlUpdates);
       }
+    },
+    [syncUrl]
+  );
+
+  // Consume any queued AI screener filter emitted before /screener finished mounting
+  const pendingScreenerFilter = useAIChatStore((s) => s.pendingScreenerFilter);
+  React.useEffect(() => {
+    if (!pendingScreenerFilter) return;
+    const consumed = useAIChatStore.getState().consumePendingScreenerFilter();
+    if (consumed) {
+      applyScreenerFilterDetail(consumed);
+    }
+  }, [pendingScreenerFilter, applyScreenerFilterDetail]);
+
+  React.useEffect(() => {
+    const onApplyFilter = (ev: Event) => {
+      const detail = (ev as CustomEvent<{
+        filter?: string;
+        sort?: string;
+        order?: "asc" | "desc";
+        minVol?: string | number;
+        sector?: string;
+        mode?: "ta" | "script";
+      }>).detail;
+      if (!detail || typeof detail !== "object") return;
+      if (useAIChatStore.getState().pendingScreenerFilter) {
+        useAIChatStore.getState().consumePendingScreenerFilter();
+      }
+      applyScreenerFilterDetail(detail);
     };
     window.addEventListener("mersadx:screener-apply-filter", onApplyFilter);
     return () => window.removeEventListener("mersadx:screener-apply-filter", onApplyFilter);
-  }, [syncUrl]);
+  }, [applyScreenerFilterDetail]);
 
   const clearAllFilters = () => {
     setMinVolStr("0");

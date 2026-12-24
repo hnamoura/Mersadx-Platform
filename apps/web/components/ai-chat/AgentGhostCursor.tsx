@@ -33,7 +33,7 @@ export const AgentGhostCursor: React.FC = () => {
     <div
       data-testid="agent-ghost-cursor-layer"
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-[130] overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-[160] overflow-hidden"
     >
       <div
         data-testid="agent-ghost-cursor"

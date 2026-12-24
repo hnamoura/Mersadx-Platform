@@ -123,22 +123,30 @@ const PANEL_ENTRIES: Array<{
 const COMPLEX_INTENT_PATTERNS: RegExp[] = [
   // Analysis / opinions / predictions / scenarios
   /\b(analyz\w*|analys\w*|forecast\w*|predict\w*|scenario\w*|outlook|setup|entry|target\w*|invalidation|support|resistance|bias|signal\w*|trend\s+direction|bullish\s+or\s+bearish|should\s+i|recommend\w*|buy\s+or\s+sell|compare|explain|why|how|what\s+is|what\s+are|what\s+happened|tell\s+me|summariz\w*|review|coach\w*|audit)\b/i,
-  // Script authoring / code generation / debugging
-  /\b(write|create|build|generate|code|program|fix|debug|repair|pine|mersadscript|quickjs|strategy|backtest|custom\s+indicator|auto[\s-]?draw|draw\s+analysis|plot\s+)\b/i,
+  // Script authoring / code generation / debugging / drawing levels
+  /\b(write|create|build|generate|code|program|fix|debug|repair|pine|mersadscript|quickjs|strategy|backtest|custom\s+indicator|auto[\s-]?draw|draw\s+(?:analysis|levels?|zones?|support|resistance|lines?|trend\w*|fib\w*|fvg|ob|order\s*blocks?|liquidity|structure|patterns?)|plot\s+|mark\s+)\b/i,
   // Macro / news Q&A (must distinguish "open news" panel from "what's the news on Fed?")
   /\b(fed|fomc|cpi|nfp|inflation|powell|interest\s+rate|macro|earnings|headline|breaking|latest\s+news|why\s+did)\b/i,
   // Arabic complex intent keywords
-  /(حلل|تحليل|توقع|توقعات|سيناريو|رايك|ما\s+رايك|شو\s+رايك|هل\s+اشتري|هل\s+ابيع|توصيه|دعم\s+ومقاومه|اشرح|لماذا|ليش|كيف|ما\s+هو|ما\s+هي|ماذا|اخر\s+اخبار|الفيدرالي|التضخم|الفائده|الوظائف|اكتب|برمج|صمم|انشئ|عدل|اصلح|استراتيجيه|مؤشر\s+مخصص|ارسم\s+تحليل|ارسم\s+الدعم|ارسم\s+المقاومه|قارن|راجع|لخص|نصيحه|اداء\s+تداولي|نقاط\s+ضعفي|اخبرني)/,
+  /(حلل|تحليل|توقع|توقعات|سيناريو|رايك|ما\s+رايك|شو\s+رايك|هل\s+اشتري|هل\s+ابيع|توصيه|دعم\s+ومقاومه|اشرح|لماذا|ليش|كيف|ما\s+هو|ما\s+هي|ماذا|اخر\s+اخبار|الفيدرالي|التضخم|الفائده|الوظائف|اكتب|برمج|صمم|انشئ|عدل|اصلح|استراتيجيه|مؤشر\s+مخصص|ارسم\s+تحليل|ارسم\s+الدعم|ارسم\s+المقاومه|ارسم\s+(?:المستويات|مستويات|المناطق|مناطق|الخطوط|الترند|الفيبو|فيبوناتشي|السيوله|النماذج)|قارن|راجع|لخص|نصيحه|اداء\s+تداولي|نقاط\s+ضعفي|اخبرني)/,
   // Explicit alert/paper order drafting (needs LLM extraction or F3 handler, not naive Tier 1)
   /\b(alert\s+me|set\s+alert|create\s+alert|buy\s+\d|sell\s+\d|place\s+order|paper\s+order|long\s+\d|short\s+\d)\b/i,
   /(نبهني|اضبط\s+تنبيه|انشئ\s+تنبيه|اشتر\s+\d|بع\s+\d|امر\s+شراء|امر\s+بيع|صفقه\s+وهميه|ورقي)/,
 ];
+
+const COMPOUND_EN_RE =
+  /\b(?:and|then|also|plus)\s+(?:analyze|analyse|check|show|draw|plot|mark|add|remove|open|find|scan|filter|write|build|create|explain|compare|review|summarize|tell|alert|buy|sell|place|switch|set|enable|disable|hide|clear)\b/i;
+
+const COMPOUND_AR_RE =
+  /(?:^|\s)(?:ثم\s+|و)(?:حلل|ارسم|اكتب|اضف|افتح|اعرض|اظهر|اخف|شغل|عطل|فعل|نبهني|اشتر|بع|قارن|راجع|اشرح|لخص|اخبرني|ابحث|فلتر|حول|بدل|امسح|احذف)/;
 
 function isComplexPrompt(raw: string, normalized: string): boolean {
   // Very long prompts are almost certainly conversational or analytical
   if (normalized.split(" ").length > 10) return true;
   // Question mark with more than 3 words usually asks for an answer, not a local command
   if (/[؟?]/.test(raw) && normalized.split(" ").length >= 3) return true;
+  // Compound multi-intent prompts (e.g. "open gold 4h and draw levels", "افتح الذهب 4 ساعات وحلل الشارت")
+  if (COMPOUND_EN_RE.test(normalized) || COMPOUND_AR_RE.test(normalized)) return true;
   for (const rx of COMPLEX_INTENT_PATTERNS) {
     if (rx.test(normalized) || rx.test(raw)) return true;
   }

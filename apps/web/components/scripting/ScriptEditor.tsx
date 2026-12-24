@@ -31,6 +31,7 @@ import { useToast } from "@/lib/toast";
 import { getSupabaseClient, isSupabaseConfigured, type Script } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import { useChartStore, type ScriptInputDef } from "@/lib/store";
+import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import { ScriptInputsForm } from "@/components/scripting/ScriptInputsForm";
 import { StrategyTesterView } from "@/components/scripting/StrategyTesterView";
 import { NewScriptWizard } from "@/components/scripting/NewScriptWizard";
@@ -999,6 +1000,54 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
   const handleRunRef = React.useRef(handleRun);
   handleRunRef.current = handleRun;
 
+  const applyInjectedScriptRef = React.useRef<
+    (detail: {
+      title?: string;
+      language?: ScriptLanguage;
+      code?: string;
+      overlay?: boolean;
+      autoRun?: boolean;
+      autoAddToChart?: boolean;
+    }) => void
+  >(() => {});
+
+  applyInjectedScriptRef.current = (detail) => {
+    if (!detail || typeof detail.code !== "string" || !detail.code.trim()) return;
+    const nextLang: ScriptLanguage =
+      detail.language === "js_wasm" ? "js_wasm" : "mersadscript";
+    const nextTitle = detail.title?.trim() || "AI Script";
+    const nextCode = detail.code;
+    const nextOverlay = detail.overlay !== false;
+    setEditingScriptId(null);
+    setLanguage(nextLang);
+    setTitle(nextTitle);
+    setIsOverlay(nextOverlay);
+    setSource(nextCode);
+    setInputOverrides({});
+    setError(null);
+    setResult(null);
+    if (detail.autoRun !== false) {
+      void handleRunRef.current({
+        language: nextLang,
+        source: nextCode,
+        title: nextTitle,
+        overlay: nextOverlay,
+        autoAddToChart: detail.autoAddToChart !== false,
+      });
+    }
+  };
+
+  // Consume any queued AI script injection on mount or when opened asynchronously
+  const pendingScriptInjection = useAIChatStore((s) => s.pendingScriptInjection);
+  React.useEffect(() => {
+    if (!open || !pendingScriptInjection) return;
+    const consumed = useAIChatStore.getState().consumePendingScriptInjection();
+    if (consumed) {
+      applyInjectedScriptRef.current(consumed);
+    }
+  }, [open, pendingScriptInjection]);
+
+  // Also accept direct live window events when already mounted (consuming matching queue entry to prevent double-run)
   React.useEffect(() => {
     const onAiScriptInject = (evt: Event) => {
       const detail = (
@@ -1012,28 +1061,11 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
         }>
       ).detail;
       if (!detail || typeof detail.code !== "string" || !detail.code.trim()) return;
-      const nextLang: ScriptLanguage =
-        detail.language === "js_wasm" ? "js_wasm" : "mersadscript";
-      const nextTitle = detail.title?.trim() || "AI Script";
-      const nextCode = detail.code;
-      const nextOverlay = detail.overlay !== false;
-      setEditingScriptId(null);
-      setLanguage(nextLang);
-      setTitle(nextTitle);
-      setIsOverlay(nextOverlay);
-      setSource(nextCode);
-      setInputOverrides({});
-      setError(null);
-      setResult(null);
-      if (detail.autoRun !== false) {
-        void handleRunRef.current({
-          language: nextLang,
-          source: nextCode,
-          title: nextTitle,
-          overlay: nextOverlay,
-          autoAddToChart: detail.autoAddToChart !== false,
-        });
+      const queued = useAIChatStore.getState().pendingScriptInjection;
+      if (queued && queued.code === detail.code) {
+        useAIChatStore.getState().consumePendingScriptInjection();
       }
+      applyInjectedScriptRef.current(detail);
     };
     window.addEventListener("mersadx:ai-script-inject", onAiScriptInject);
     return () => {

@@ -210,9 +210,8 @@ test("AI chat persists across /chart → /screener → /journal with RTL & zero 
   // Navigate to /journal and verify chat history persists
   await page.goto("/journal", { waitUntil: "domcontentloaded" });
   const fabOnJournal = page.getByTestId("ai-chat-fab");
-  if (await fabOnJournal.isVisible().catch(() => false)) {
-    await fabOnJournal.click();
-  }
+  await expect(fabOnJournal).toBeVisible({ timeout: 15_000 });
+  await fabOnJournal.click();
   await expect(page.getByTestId("ai-chat-panel")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId("ai-chat-msg-user").first()).toContainText("خذني للسكرينر");
 
