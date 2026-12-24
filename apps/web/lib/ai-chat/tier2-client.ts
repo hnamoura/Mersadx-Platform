@@ -295,3 +295,73 @@ export async function tier2Transport(
 export function initScriptRepairBridge(): void {
   registerScriptRepairTransport(scriptRepairTransport);
 }
+
+export class TranscriptionUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TranscriptionUnavailableError";
+  }
+}
+
+export async function transcribeAudioEndpoint(
+  audioBlob: Blob,
+  locale: "ar" | "en",
+  filename = "recording.webm"
+): Promise<{ text: string; provider: string }> {
+  const url = `${getApiBaseUrl()}/api/v1/ai/transcribe`;
+  const headers = await getAuthFetchHeaders();
+  const form = new FormData();
+  form.append("file", audioBlob, filename);
+  form.append("locale", locale);
+
+  let resp: Response;
+  try {
+    resp = await fetch(url, {
+      method: "POST",
+      headers,
+      body: form,
+    });
+  } catch {
+    throw new TranscriptionUnavailableError(
+      locale === "ar"
+        ? "تعذر الوصول إلى خدمة تحويل الصوت."
+        : "Could not reach voice transcription service."
+    );
+  }
+
+  if (resp.status === 503 || resp.status === 404) {
+    throw new TranscriptionUnavailableError(
+      locale === "ar"
+        ? "تحويل الصوت السحابي غير متاح حالياً."
+        : "Cloud voice transcription is currently unavailable."
+    );
+  }
+
+  if (!resp.ok) {
+    if (resp.status === 401) {
+      throw new Error(
+        locale === "ar"
+          ? "يرجى تسجيل الدخول لاستخدام الإملاء الصوتي."
+          : "Please sign in to use voice transcription."
+      );
+    }
+    if (resp.status === 429) {
+      throw new Error(
+        locale === "ar"
+          ? "تم تجاوز حد طلبات تحويل الصوت مؤقتاً."
+          : "Voice transcription rate limit reached. Try again shortly."
+      );
+    }
+    throw new Error(
+      locale === "ar"
+        ? `فشل تحويل الصوت (${resp.status}).`
+        : `Voice transcription failed (${resp.status}).`
+    );
+  }
+
+  const data = (await resp.json()) as { text?: unknown; provider?: unknown };
+  return {
+    text: typeof data?.text === "string" ? data.text.trim() : "",
+    provider: typeof data?.provider === "string" ? data.provider : "groq-whisper",
+  };
+}

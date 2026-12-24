@@ -602,4 +602,51 @@ describe("VoiceInputButton", () => {
       vi.useRealTimers();
     }
   });
+
+  it("prevents duplicate words in fallback SpeechRecognition when resultIndex advances or restarts echo tail", () => {
+    const instances: any[] = [];
+    class MockSR {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      onresult: any = null;
+      onerror: any = null;
+      onend: any = null;
+      start = vi.fn();
+      stop = vi.fn();
+      abort = vi.fn();
+      constructor() {
+        instances.push(this);
+      }
+    }
+    (window as any).SpeechRecognition = MockSR;
+
+    const onTranscript = vi.fn();
+    render(
+      React.createElement(VoiceInputButton, {
+        locale: "ar",
+        value: "",
+        onTranscript,
+      })
+    );
+
+    fireEvent.click(screen.getByTestId("ai-chat-voice-btn"));
+    act(() => {
+      instances[0].onresult({
+        resultIndex: 0,
+        results: [{ isFinal: true, 0: { transcript: "افتح البيتكوين" } }],
+      });
+    });
+    // Second event replays results[0] while resultIndex is 1 — must NOT duplicate
+    act(() => {
+      instances[0].onresult({
+        resultIndex: 1,
+        results: [
+          { isFinal: true, 0: { transcript: "افتح البيتكوين" } },
+          { isFinal: true, 0: { transcript: "البيتكوين ساعة" } },
+        ],
+      });
+    });
+    expect(onTranscript).toHaveBeenLastCalledWith("افتح البيتكوين ساعة");
+  });
 });

@@ -19,11 +19,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+import httpx
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 import main as _main_mod
@@ -123,13 +125,136 @@ _REQUESTED_SYMBOL_PATTERNS = (
     (re.compile(r"\b(2222\.sr|aramco)\b|أرامكو|ارامكو", re.IGNORECASE), "2222.SR"),
 )
 
+GROQ_TRANSCRIPTION_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"
+MAX_AUDIO_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
+ALLOWED_AUDIO_EXTS = (".webm", ".mp4", ".m4a", ".ogg", ".opus", ".wav", ".mp3", ".mpeg")
+TRADING_WHISPER_PROMPT = (
+    "MersadX, مرصاد, BTCUSDT, XAUUSD, ETHUSDT, SOLUSDT, بيتكوين, ذهب, إيثريوم, "
+    "شارت, سكرينر, يوميات, أخبار, الفيدرالي, فوتبرنت, فقاعات الحجم, ساعة, 4 ساعات, "
+    "يومي, RSI, EMA, MACD, VWAP, MersadScript, JS WASM, ارسم المستويات, حلل الشارت"
+)
+
+_TIMEFRAME_ALIAS_MAP = {
+    "1s": "1s",
+    "5s": "5s",
+    "10s": "10s",
+    "15s": "15s",
+    "30s": "30s",
+    "1": "1m",
+    "1m": "1m",
+    "1min": "1m",
+    "1minute": "1m",
+    "3": "3m",
+    "3m": "3m",
+    "3min": "3m",
+    "5": "5m",
+    "5m": "5m",
+    "5min": "5m",
+    "15": "15m",
+    "15m": "15m",
+    "15min": "15m",
+    "30": "30m",
+    "30m": "30m",
+    "30min": "30m",
+    "60": "1h",
+    "60m": "1h",
+    "1h": "1h",
+    "1hr": "1h",
+    "1hour": "1h",
+    "hourly": "1h",
+    "120": "2h",
+    "120m": "2h",
+    "2h": "2h",
+    "2hr": "2h",
+    "2hours": "2h",
+    "240": "4h",
+    "240m": "4h",
+    "4h": "4h",
+    "4hr": "4h",
+    "4hours": "4h",
+    "360": "6h",
+    "6h": "6h",
+    "480": "8h",
+    "8h": "8h",
+    "720": "12h",
+    "12h": "12h",
+    "1440": "1d",
+    "1d": "1d",
+    "daily": "1d",
+    "day": "1d",
+    "3d": "3d",
+    "1w": "1w",
+    "weekly": "1w",
+    "week": "1w",
+    "1mo": "1M",
+    "monthly": "1M",
+    "1y": "1Y",
+    "yearly": "1Y",
+}
+
+_ARABIC_TF_PATTERNS = (
+    (re.compile(r"4\s*ساعات|٤\s*ساعات|اربع\s*ساعات|أربع\s*ساعات|4\s*ساع[ةه]"), "4h"),
+    (re.compile(r"ساعتين|2\s*ساع[ةه]|٢\s*ساع[ةه]"), "2h"),
+    (re.compile(r"ربع\s*ساع[ةه]|15\s*دقيق[ةه]|١٥\s*دقيق[ةه]"), "15m"),
+    (re.compile(r"نص\s*ساع[ةه]|نصف\s*ساع[ةه]|30\s*دقيق[ةه]|٣٠\s*دقيق[ةه]"), "30m"),
+    (re.compile(r"5\s*دقائق|٥\s*دقائق|خمس\s*دقائق"), "5m"),
+    (re.compile(r"3\s*دقائق|٣\s*دقائق"), "3m"),
+    (re.compile(r"(?<!\d)(?:1\s*)?ساع[ةه](?!\s*ونص)|١\s*ساع[ةه]|ساع[ةه]\s*واحد[ةه]"), "1h"),
+    (re.compile(r"دقيق[ةه]\s*واحد[ةه]|دقيق[ةه]"), "1m"),
+    (re.compile(r"يومي|اليومي"), "1d"),
+    (re.compile(r"أسبوعي|اسبوعي|الأسبوعي|الاسبوعي"), "1w"),
+    (re.compile(r"شهري|الشهري"), "1M"),
+)
+
 _REQUESTED_TF_PATTERNS = (
-    (re.compile(r"\b(4h|4\s*hours?|4hrs?)\b|4\s*ساعات|٤\s*ساعات|اربع\s*ساعات|أربع\s*ساعات", re.IGNORECASE), "4h"),
-    (re.compile(r"\b(1h|1\s*hour|1hr|hourly)\b|(?<!\d)(?:1\s*)?ساع[ةه](?!\s*ونص)|١\s*ساع[ةه]", re.IGNORECASE), "1h"),
+    (re.compile(r"\b(4h|4\s*hours?|4hrs?|240m?|240)\b|4\s*ساعات|٤\s*ساعات|اربع\s*ساعات|أربع\s*ساعات", re.IGNORECASE), "4h"),
+    (re.compile(r"\b(2h|2\s*hours?|2hrs?|120m?)\b|ساعتين|2\s*ساع[ةه]", re.IGNORECASE), "2h"),
+    (re.compile(r"\b(1h|1\s*hour|1hr|hourly|60m?)\b|(?<!\d)(?:1\s*)?ساع[ةه](?!\s*ونص)|١\s*ساع[ةه]", re.IGNORECASE), "1h"),
+    (re.compile(r"\b(30m|30\s*min)\b|30\s*دقيق[ةه]|نص\s*ساع[ةه]|نصف\s*ساع[ةه]", re.IGNORECASE), "30m"),
     (re.compile(r"\b(15m|15\s*min)\b|15\s*دقيق[ةه]|ربع\s*ساع[ةه]", re.IGNORECASE), "15m"),
+    (re.compile(r"\b(5m|5\s*min)\b|5\s*دقائق|خمس\s*دقائق", re.IGNORECASE), "5m"),
     (re.compile(r"\b(1d|daily)\b|يومي|اليومي", re.IGNORECASE), "1d"),
     (re.compile(r"\b(1w|weekly)\b|أسبوعي|اسبوعي", re.IGNORECASE), "1w"),
+    (re.compile(r"\b(1M|1mo|monthly)\b|شهري|الشهري"), "1M"),
 )
+
+_ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF]")
+_LATIN_WORD_RE = re.compile(r"[A-Za-z]{2,}")
+_ENGLISH_HANDOFF_RUN_RE = re.compile(
+    r"(?:^|[\s|/—–-]+)((?:Opening|Loading|Waiting|Analyzing|I\s+am|I'll|I\s+will|Drawing|Switching|Navigating)\b[^.!?\u0600-\u06FF]*(?:[.!?]|$))",
+    re.IGNORECASE,
+)
+_ENGLISH_SENTENCE_RUN_RE = re.compile(
+    r"\b[A-Za-z][A-Za-z']*(?:\s+[A-Za-z0-9'./:()\-]+){2,}\b[.!?]?"
+)
+_ALLOWED_SHORT_LATIN_RE = re.compile(
+    r"^(?:MersadX|MersadScript|QuickJS|WASM|JS|RSI|EMA|SMA|MACD|VWAP|ATR|CVD|OBV|ADX|OB|FVG|SMC|ICT|POC|VAH|VAL|SL|TP|RR|R/R|CPI|PPI|PCE|NFP|GDP|FOMC|Fed|ECB|BOE|BOJ|USD|EUR|GBP|JPY|USDT|USDC|BTC|ETH|SOL|BNB|XRP|XAU|XAG|WTI|DXY|SPX|NDX|API|LLM|BYOK|AI|RTL|LTR|UTC|ISO|[A-Z]{2,6}\d{0,4}|[A-Z0-9]{2,10}(?:USDT|USD|SR)|[0-9]+[smhdwMY]|SR)$",
+    re.IGNORECASE,
+)
+
+
+def normalize_timeframe_value(raw: Any) -> Optional[str]:
+    """Normalize verbal AR/EN, numeric, or shorthand timeframe strings to canonical MersadX intervals."""
+    if raw is None:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    if text == "1M":
+        return "1M"
+    if text == "1Y":
+        return "1Y"
+    compact = re.sub(r"[\s_-]+", "", text.lower())
+    compact = re.sub(r"[\u064B-\u065F\u0670\u0640]", "", compact)
+    compact = compact.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    if compact in _TIMEFRAME_ALIAS_MAP:
+        return _TIMEFRAME_ALIAS_MAP[compact]
+    spaced = text.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    for pat, tf in _ARABIC_TF_PATTERNS:
+        if pat.search(spaced):
+            return tf
+    return None
 
 _INTERNAL_TOKEN_RE = re.compile(
     r"\b(?:CHART_SNAPSHOT|GROUNDED_ITEMS|script_payload|confirmation_required|JOURNAL_SUMMARY|RECENT_HISTORY)\b",
@@ -193,6 +318,114 @@ def _is_snapshot_mismatched(req: "AIChatRequest") -> bool:
     if req_tf and snap_tf and snap_tf.lower() != req_tf.lower():
         return True
     return False
+
+
+def _is_mostly_english_segment(segment: str) -> bool:
+    """Return True if a sentence/segment contains English prose rather than Arabic + tickers."""
+    if _ARABIC_CHAR_RE.search(segment):
+        return False
+    words = _LATIN_WORD_RE.findall(segment)
+    non_ticker = [w for w in words if not _ALLOWED_SHORT_LATIN_RE.match(w)]
+    return len(non_ticker) >= 2
+
+
+def _strip_inline_english_prose(line: str) -> str:
+    """Strip duplicated English handoff/prose clauses inside an Arabic line while preserving tickers."""
+    cleaned = _ENGLISH_HANDOFF_RUN_RE.sub(" ", line)
+
+    def _replace_run(match: re.Match[str]) -> str:
+        run = match.group(0)
+        tokens = re.findall(r"[A-Za-z]+", run)
+        non_ticker = [t for t in tokens if not _ALLOWED_SHORT_LATIN_RE.match(t)]
+        if len(non_ticker) >= 3:
+            return " "
+        return run
+
+    cleaned = _ENGLISH_SENTENCE_RUN_RE.sub(_replace_run, cleaned)
+    cleaned = re.sub(r"\(\s*\)", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" \t|-–—/")
+    return cleaned
+
+
+def _enforce_single_language(
+    reply: str,
+    locale: str,
+    *,
+    is_handoff: bool = False,
+    target_sym: Optional[str] = None,
+    target_tf: Optional[str] = None,
+) -> str:
+    """Guarantee strict single-language replies (zero duplicated AR+EN handoff bubbles)."""
+    text = (reply or "").strip()
+    if not text:
+        return text
+
+    if locale == "ar":
+        if _ARABIC_CHAR_RE.search(text):
+            kept_lines: List[str] = []
+            for raw_line in re.split(r"(?:\r?\n)+", text):
+                line = raw_line.strip()
+                if not line:
+                    continue
+                if not _ARABIC_CHAR_RE.search(line) and _is_mostly_english_segment(line):
+                    continue
+                sentences = re.split(r"(?<=[.!?؟])\s+", line)
+                kept_sents: List[str] = []
+                for sent in sentences:
+                    s = sent.strip()
+                    if not s:
+                        continue
+                    if _is_mostly_english_segment(s):
+                        continue
+                    s = _strip_inline_english_prose(s)
+                    if s:
+                        kept_sents.append(s)
+                if kept_sents:
+                    kept_lines.append(" ".join(kept_sents))
+            result = "\n".join(kept_lines).strip()
+            if result and _ARABIC_CHAR_RE.search(result):
+                return result
+        if is_handoff and target_sym:
+            tf_part = f" على الإطار الزمني {target_tf}" if target_tf else ""
+            return f"جارٍ فتح مخطط {target_sym}{tf_part}، وسأنتظر تحميل الشموع المباشرة لتحليل الشارت ورسم المستويات تلقائياً."
+        if is_handoff:
+            return "جارٍ فتح الشارت وتحميل الشموع المباشرة لإجراء التحليل ورسم المستويات تلقائياً."
+        return text
+
+    # English locale: drop Arabic-script lines/sentences and inline Arabic runs
+    if _ARABIC_CHAR_RE.search(text):
+        kept_lines = []
+        for raw_line in re.split(r"(?:\r?\n)+", text):
+            line = raw_line.strip()
+            if not line:
+                continue
+            sentences = re.split(r"(?<=[.!?؟])\s+", line)
+            kept_sents = []
+            for sent in sentences:
+                s = sent.strip()
+                if not s:
+                    continue
+                if _ARABIC_CHAR_RE.search(s):
+                    # Drop Arabic characters while checking if a full English sentence remains
+                    stripped = re.sub(r"[\u0600-\u06FF\u064B-\u065F\u0670\u0640]+", " ", s)
+                    stripped = re.sub(r"\s{2,}", " ", stripped).strip(" \t|-–—/.,:;")
+                    if _is_mostly_english_segment(stripped):
+                        kept_sents.append(stripped)
+                    continue
+                kept_sents.append(s)
+            if kept_sents:
+                kept_lines.append(" ".join(kept_sents))
+        result = "\n".join(kept_lines).strip()
+        if result and not _ARABIC_CHAR_RE.search(result):
+            return result
+        if is_handoff and target_sym:
+            tf_part = f" on {target_tf}" if target_tf else ""
+            return f"Opening {target_sym}{tf_part} and waiting for live candles to analyze the chart and draw levels automatically."
+        if is_handoff:
+            return "Opening the chart and waiting for live candles to analyze and draw levels automatically."
+        return "Response prepared from the available data."
+
+    return text
 
 
 def _sanitize_reply_leaks(reply: str, locale: str, *, is_analysis: bool = False) -> str:
@@ -389,6 +622,11 @@ class ConfirmationPayload(BaseModel):
     summary_ar: str
     summary_en: str
     action: ChatAction
+
+
+class TranscribeResponse(BaseModel):
+    text: str
+    provider: str = "groq-whisper"
 
 
 class AIChatResponse(BaseModel):
@@ -637,14 +875,29 @@ def _sanitize_citations(
 
 
 def _normalize_action_symbols(actions: List[ChatAction]) -> List[ChatAction]:
-    """Normalize crypto ticker aliases inside emitted actions (BTC/BTCUSD -> BTCUSDT)."""
+    """Normalize symbol/ticker & timeframe/interval parameter keys and values across emitted actions."""
     out: List[ChatAction] = []
     for act in actions:
         params = dict(act.params or {})
+        # Canonicalize ticker -> symbol and interval -> timeframe parameter names
+        if "symbol" not in params and isinstance(params.get("ticker"), str) and params["ticker"].strip():
+            params["symbol"] = params.pop("ticker")
+        elif "ticker" in params:
+            params.pop("ticker", None)
+
+        if "timeframe" not in params and params.get("interval") is not None:
+            params["timeframe"] = params.pop("interval")
+        elif "interval" in params:
+            params.pop("interval", None)
+
         if act.type in ("set_symbol", "auto_draw_analysis", "draft_alert", "draft_paper_order"):
             raw_sym = params.get("symbol")
             if isinstance(raw_sym, str) and raw_sym.strip():
                 params["symbol"] = normalize_crypto_symbol(raw_sym)
+        if act.type in ("set_timeframe", "auto_draw_analysis"):
+            norm_tf = normalize_timeframe_value(params.get("timeframe"))
+            if norm_tf:
+                params["timeframe"] = norm_tf
         elif act.type == "navigate":
             raw_path = str(params.get("path") or "")
             if raw_path.startswith("/chart?"):
@@ -652,8 +905,10 @@ def _normalize_action_symbols(actions: List[ChatAction]) -> List[ChatAction]:
                 parts = urlsplit(raw_path)
                 q = []
                 for k, v in parse_qsl(parts.query, keep_blank_values=True):
-                    if k == "symbol" and v:
-                        q.append((k, normalize_crypto_symbol(v) or v))
+                    if k in ("symbol", "ticker") and v:
+                        q.append(("symbol", normalize_crypto_symbol(v) or v))
+                    elif k in ("interval", "timeframe") and v:
+                        q.append(("interval", normalize_timeframe_value(v) or v))
                     else:
                         q.append((k, v))
                 params["path"] = urlunsplit(("", "", parts.path, urlencode(q), ""))
@@ -741,7 +996,12 @@ def _build_system_prompt(
     max_tokens_hint = 600 if req.mode == "script_repair" else (1400 if include_script_rules else 900)
 
     parts = [
-        f"You are MersadX AI Chat Copilot. Reply concisely in {lang} (target <= {max_tokens_hint} output tokens).",
+        f"You are MersadX AI Chat Copilot. Reply concisely in {lang} ONLY (target <= {max_tokens_hint} output tokens).",
+        (
+            "STRICT SINGLE-LANGUAGE RULE: Write `reply` strictly in Arabic ONLY. Tickers like `BTCUSDT` and timeframes like `1h` are allowed; NEVER include English sentences or English translations."
+            if req.locale == "ar"
+            else "STRICT SINGLE-LANGUAGE RULE: Write `reply` strictly in English ONLY. NEVER include Arabic words or translations."
+        ),
         "Return ONLY valid JSON with keys: "
         "reply (string), disclaimer (string|null), actions (array max 6), citations (array max 8), "
         "script_payload (object|null), confirmation_required (object|null).",
@@ -773,12 +1033,18 @@ def _build_system_prompt(
         if req.mode == "chat" and _is_snapshot_mismatched(req):
             target_sym = _extract_requested_symbol(req.message) or normalize_crypto_symbol(req.symbol) or "BTCUSDT"
             target_tf = _extract_requested_timeframe(req.message) or req.timeframe or "1h"
+            handoff_lang_rule = (
+                "Return ONE short Arabic-only handoff sentence (NO English sentences or translations; tickers like BTCUSDT and 1h are fine) "
+                "explaining that you are opening the chart and waiting for live candles to analyze and draw levels."
+                if req.locale == "ar"
+                else "Return ONE short English-only handoff sentence (NO Arabic words or translations) "
+                "explaining that you are opening the chart and waiting for live candles to analyze and draw levels."
+            )
             parts.append(
                 f"HANDOFF REQUIRED (live bars not loaded yet for {target_sym} {target_tf}): "
                 f"Emit actions `navigate` (path: \"/chart?symbol={target_sym}&interval={target_tf}\"), "
                 f"`set_symbol` (symbol: \"{target_sym}\"), `set_timeframe` (timeframe: \"{target_tf}\"), and "
-                "`auto_draw_analysis` (symbol, timeframe). Return a short bilingual handoff sentence explaining "
-                "that you are opening the chart and waiting for live candles to analyze and draw levels. "
+                f"`auto_draw_analysis` (symbol, timeframe). {handoff_lang_rule} "
                 "Do NOT ask for a screenshot or candle data and do NOT invent prices."
             )
         else:
@@ -935,14 +1201,25 @@ async def ai_chat(
         reply = _sanitize_reply_leaks(reply, req.locale, is_analysis=is_analysis)
 
         # Ensure two-step chart handoff actions exist if LLM leaked/omitted them without snapshot
+        is_handoff = is_analysis and req.mode == "chat" and _is_snapshot_mismatched(req)
+        target_sym_hint = _extract_requested_symbol(req.message) or normalize_crypto_symbol(req.symbol)
+        target_tf_hint = _extract_requested_timeframe(req.message) or normalize_timeframe_value(req.timeframe)
+
+        # Enforce strict single-language replies (zero duplicated AR+EN handoff bubbles)
+        reply = _enforce_single_language(
+            reply,
+            req.locale,
+            is_handoff=is_handoff,
+            target_sym=target_sym_hint,
+            target_tf=target_tf_hint,
+        )
+
         if (
-            is_analysis
-            and req.mode == "chat"
-            and _is_snapshot_mismatched(req)
+            is_handoff
             and not any(a.type == "auto_draw_analysis" for a in actions)
         ):
-            target_sym = _extract_requested_symbol(req.message) or normalize_crypto_symbol(req.symbol)
-            target_tf = _extract_requested_timeframe(req.message) or req.timeframe
+            target_sym = target_sym_hint
+            target_tf = target_tf_hint
             if target_sym:
                 if not req.route.startswith("/chart") and not any(a.type == "navigate" for a in actions):
                     qs = f"symbol={target_sym}" + (f"&interval={target_tf}" if target_tf else "")
@@ -1004,3 +1281,88 @@ async def ai_chat(
             await _main_mod._refund_reserved_quota(user_id, used_atomic_rpc)
         logger.warning("ai_chat failure: %s", type(exc).__name__)
         raise HTTPException(status_code=500, detail="AI chat request failed")
+
+
+@router.post("/transcribe", response_model=TranscribeResponse)
+async def ai_transcribe(
+    file: UploadFile = File(...),
+    locale: str = Form("ar"),
+    token: Dict[str, Any] = Depends(_main_mod.require_active_user),
+):
+    """Free Groq Whisper (`whisper-large-v3-turbo`) voice transcription — does NOT deduct chat quota."""
+    user_id = token.get("sub")
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Invalid token subject")
+
+    await enforce_platform_access(
+        _main_mod.SUPABASE_URL,
+        _main_mod.SUPABASE_SERVICE_ROLE_KEY,
+        _main_mod.SUPABASE_ANON_KEY,
+        feature_key="ai",
+        user=token,
+    )
+    _main_mod.check_sliding_window(
+        _main_mod.AI_RATE_BUCKETS,
+        f"stt:{user_id}",
+        15,
+        60.0,
+        "Too many voice transcription requests; slow down",
+    )
+
+    groq_api_key = (getattr(_main_mod, "GROQ_API_KEY", "") or os.getenv("GROQ_API_KEY", "")).strip()
+    if not groq_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="Voice transcription unavailable: GROQ_API_KEY not configured",
+        )
+
+    filename = (file.filename or "recording.webm").strip()
+    content_type = (file.content_type or "audio/webm").split(";")[0].strip().lower()
+    lower_name = filename.lower()
+    if not content_type.startswith("audio/") and not lower_name.endswith(ALLOWED_AUDIO_EXTS):
+        raise HTTPException(status_code=400, detail="Unsupported audio format")
+
+    # Read up to MAX_AUDIO_UPLOAD_BYTES + 1 to avoid buffering unbounded payloads
+    audio_bytes = await file.read(MAX_AUDIO_UPLOAD_BYTES + 1)
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="Empty audio recording")
+    if len(audio_bytes) > MAX_AUDIO_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="Audio file exceeds 5 MB limit")
+
+    norm_locale = "en" if str(locale or "").strip().lower().startswith("en") else "ar"
+    form_data: Dict[str, str] = {
+        "model": GROQ_WHISPER_MODEL,
+        "temperature": "0",
+        "language": norm_locale,
+        "prompt": TRADING_WHISPER_PROMPT,
+    }
+    upload_ct = content_type if content_type.startswith("audio/") else "audio/webm"
+
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.post(
+                GROQ_TRANSCRIPTION_URL,
+                headers={"Authorization": f"Bearer {groq_api_key}"},
+                data=form_data,
+                files={"file": (filename, audio_bytes, upload_ct)},
+            )
+    except httpx.TimeoutException:
+        raise HTTPException(status_code=504, detail="Voice transcription timed out")
+    except httpx.HTTPError as exc:
+        logger.warning("groq whisper network error: %s", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Voice transcription provider unreachable")
+
+    if resp.status_code == 429:
+        raise HTTPException(status_code=429, detail="Voice transcription rate limited by provider")
+    if resp.status_code >= 400:
+        logger.warning("groq whisper http error: %s", resp.status_code)
+        raise HTTPException(status_code=502, detail="Voice transcription failed")
+
+    try:
+        payload = resp.json()
+    except ValueError:
+        raise HTTPException(status_code=502, detail="Invalid transcription response")
+
+    raw_text = str(payload.get("text") or "")
+    cleaned = re.sub(r"\s+", " ", raw_text).strip()
+    return TranscribeResponse(text=cleaned, provider="groq-whisper")

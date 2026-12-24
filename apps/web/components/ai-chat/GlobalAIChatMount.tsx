@@ -24,7 +24,7 @@ const AgentGhostCursor = dynamic(
  * only inside `useEffect` to guarantee zero SSR hydration drift.
  */
 export const GlobalAIChatMount: React.FC = () => {
-  const { addDrawing, clearDrawings } = useChartStore();
+  const { setSymbol, setTimeframe, addDrawing, clearDrawings } = useChartStore();
 
   // Ensure plugins/slots register eagerly on client before child dynamic chunks read them
   if (typeof window !== "undefined") {
@@ -36,16 +36,18 @@ export const GlobalAIChatMount: React.FC = () => {
     useAIChatStore.getState().hydrate();
   }, []);
 
-  // Bridge live ChartProvider wrappers (default styling, localStorage, clearOverlays, cloud sync)
+  // Bridge live ChartProvider wrappers (setters, default styling, localStorage, clearOverlays, cloud sync)
   React.useEffect(() => {
     registerAppStoreBridge({
+      setSymbol: (symbol) => setSymbol(symbol),
+      setTimeframe: (timeframe) => setTimeframe(timeframe),
       addDrawing: (drawing) => addDrawing(drawing as Parameters<typeof addDrawing>[0]),
       clearDrawings: (opts) => clearDrawings(opts),
     });
     return () => {
       registerAppStoreBridge(null);
     };
-  }, [addDrawing, clearDrawings]);
+  }, [setSymbol, setTimeframe, addDrawing, clearDrawings]);
 
   return (
     <>

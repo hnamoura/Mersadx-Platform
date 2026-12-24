@@ -8,8 +8,146 @@ import { useUIStore } from "@/lib/stores/ui-store";
 import { INDICATOR_DEFS } from "@/lib/indicators";
 import {
   normalizeCryptoSymbolAlias,
+  normalizeTimeframe,
   parseTier1Command,
 } from "@/lib/ai-chat/tier1-parser";
+
+const TIMEFRAME_PARAM_ALIASES: Record<string, Timeframe> = {
+  "1s": "1s",
+  "5s": "5s",
+  "10s": "10s",
+  "15s": "15s",
+  "30s": "30s",
+  "1": "1m",
+  "1m": "1m",
+  "1min": "1m",
+  "1minute": "1m",
+  "3": "3m",
+  "3m": "3m",
+  "3min": "3m",
+  "5": "5m",
+  "5m": "5m",
+  "5min": "5m",
+  "15": "15m",
+  "15m": "15m",
+  "15min": "15m",
+  "30": "30m",
+  "30m": "30m",
+  "30min": "30m",
+  "60": "1h",
+  "60m": "1h",
+  "1h": "1h",
+  "1hr": "1h",
+  "1hour": "1h",
+  "hourly": "1h",
+  "120": "2h",
+  "120m": "2h",
+  "2h": "2h",
+  "2hr": "2h",
+  "2hours": "2h",
+  "240": "4h",
+  "240m": "4h",
+  "4h": "4h",
+  "4hr": "4h",
+  "4hours": "4h",
+  "360": "6h",
+  "6h": "6h",
+  "480": "8h",
+  "8h": "8h",
+  "720": "12h",
+  "12h": "12h",
+  "1440": "1d",
+  "1d": "1d",
+  "daily": "1d",
+  "day": "1d",
+  "3d": "3d",
+  "1w": "1w",
+  "weekly": "1w",
+  "week": "1w",
+  "1mo": "1M",
+  "monthly": "1M",
+  "1y": "1Y",
+  "yearly": "1Y",
+};
+
+const VALID_TIMEFRAMES = new Set<string>([
+  "1s", "5s", "10s", "15s", "30s",
+  "1m", "3m", "5m", "15m", "30m",
+  "1h", "2h", "4h", "6h", "8h", "12h",
+  "1d", "3d", "1w", "1M", "1Y",
+]);
+
+/**
+ * Normalize verbal AR/EN, numeric ("60", "240"), or case-variant ("1H", "60m")
+ * timeframe values into canonical MersadX Timeframe strings.
+ */
+export function normalizeTimeframeParam(raw: unknown): Timeframe | null {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  if (text === "1M" || text === "1Y") return text;
+  if (VALID_TIMEFRAMES.has(text)) return text as Timeframe;
+  const compact = text
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\s_-]+/g, "");
+  if (compact in TIMEFRAME_PARAM_ALIASES) {
+    return TIMEFRAME_PARAM_ALIASES[compact];
+  }
+  const verbal = normalizeTimeframe(text);
+  if (verbal && VALID_TIMEFRAMES.has(verbal)) return verbal;
+  return null;
+}
+
+export function extractSymbolParam(params: Record<string, unknown> | undefined): string | null {
+  if (!params) return null;
+  const raw = params.symbol ?? params.ticker;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return trimmed ? normalizeCryptoSymbolAlias(trimmed) : null;
+}
+
+export function extractTimeframeParam(params: Record<string, unknown> | undefined): Timeframe | null {
+  if (!params) return null;
+  return normalizeTimeframeParam(params.timeframe ?? params.interval);
+}
+
+export function applySymbolToActiveStore(symbol: string): void {
+  const norm = normalizeCryptoSymbolAlias(symbol);
+  if (!norm) return;
+  if (appStoreBridge?.setSymbol) {
+    appStoreBridge.setSymbol(norm);
+  } else {
+    useMarketStore.getState().setSymbol(norm);
+  }
+  if (typeof window !== "undefined" && isChartPathname(window.location.pathname)) {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      sp.set("symbol", norm);
+      window.history.replaceState(null, "", `${window.location.pathname}?${sp.toString()}`);
+    } catch {
+      // ignore history errors
+    }
+  }
+}
+
+export function applyTimeframeToActiveStore(timeframe: Timeframe): void {
+  if (appStoreBridge?.setTimeframe) {
+    appStoreBridge.setTimeframe(timeframe);
+  } else {
+    useMarketStore.getState().setTimeframe(timeframe);
+  }
+  if (typeof window !== "undefined" && isChartPathname(window.location.pathname)) {
+    try {
+      const sp = new URLSearchParams(window.location.search);
+      sp.set("interval", timeframe);
+      window.history.replaceState(null, "", `${window.location.pathname}?${sp.toString()}`);
+    } catch {
+      // ignore history errors
+    }
+  }
+}
 
 export const RIGHT_RAIL_OPEN_TAB_EVENT = "mersadx:right-rail-open-tab";
 
@@ -49,6 +187,8 @@ export function buildChartNavPath(symbol?: string, timeframe?: string): string {
 }
 
 export interface AppStoreBridge {
+  setSymbol?: (symbol: string) => void;
+  setTimeframe?: (timeframe: Timeframe) => void;
   addDrawing?: (drawing: Omit<Drawing, "id"> & { id?: string }) => void;
   clearDrawings?: (opts?: { includeLocked?: boolean }) => unknown;
 }
@@ -371,24 +511,54 @@ function executeCoreAction(
 
   switch (action.type) {
     case "navigate": {
-      const path = String(action.params.path ?? "/chart");
-      context.navigate(path);
+      const rawPath = String(action.params.path ?? "/chart");
+      if (isChartPathname(rawPath)) {
+        const qIdx = rawPath.indexOf("?");
+        if (qIdx >= 0) {
+          const sp = new URLSearchParams(rawPath.slice(qIdx + 1));
+          const qSym = sp.get("symbol") ?? sp.get("ticker");
+          const qTf = normalizeTimeframeParam(sp.get("interval") ?? sp.get("timeframe"));
+          if (qSym && qSym.trim()) {
+            const normSym = normalizeCryptoSymbolAlias(qSym);
+            sp.set("symbol", normSym);
+            if (onChart) applySymbolToActiveStore(normSym);
+          }
+          if (qTf) {
+            sp.set("interval", qTf);
+            if (onChart) applyTimeframeToActiveStore(qTf);
+          }
+          const qs = sp.toString();
+          const normPath = qs ? `/chart?${qs}` : "/chart";
+          if (onChart) {
+            if (typeof window !== "undefined") {
+              try {
+                window.history.replaceState(null, "", normPath);
+              } catch {
+                // ignore history errors
+              }
+            }
+            return { ok: true };
+          }
+          context.navigate(normPath);
+          return { ok: true };
+        }
+      }
+      context.navigate(rawPath);
       return { ok: true };
     }
     case "set_symbol": {
-      const rawSymbol = String(action.params.symbol ?? "").trim();
-      if (!rawSymbol) return { ok: false, messageEn: "Missing symbol", messageAr: "رمز مفقود" };
-      const symbol = normalizeCryptoSymbolAlias(rawSymbol);
-      useMarketStore.getState().setSymbol(symbol);
+      const symbol = extractSymbolParam(action.params);
+      if (!symbol) return { ok: false, messageEn: "Missing symbol", messageAr: "رمز مفقود" };
+      applySymbolToActiveStore(symbol);
       if (shouldNavToChart) {
         context.navigate(buildChartNavPath(symbol));
       }
       return { ok: true };
     }
     case "set_timeframe": {
-      const tf = String(action.params.timeframe ?? "").trim() as Timeframe;
+      const tf = extractTimeframeParam(action.params);
       if (!tf) return { ok: false, messageEn: "Missing timeframe", messageAr: "إطار مفقود" };
-      useMarketStore.getState().setTimeframe(tf);
+      applyTimeframeToActiveStore(tf);
       if (shouldNavToChart) {
         context.navigate(buildChartNavPath(undefined, tf));
       }
@@ -604,11 +774,11 @@ export async function executeChatActions(
       let tf: string | undefined;
       for (const a of actions) {
         if (!sym && (a.type === "set_symbol" || a.type === "auto_draw_analysis")) {
-          const s = typeof a.params?.symbol === "string" ? a.params.symbol.trim() : "";
-          if (s) sym = normalizeCryptoSymbolAlias(s);
+          const s = extractSymbolParam(a.params);
+          if (s) sym = s;
         }
         if (!tf && (a.type === "set_timeframe" || a.type === "auto_draw_analysis")) {
-          const t = typeof a.params?.timeframe === "string" ? a.params.timeframe.trim() : "";
+          const t = extractTimeframeParam(a.params);
           if (t) tf = t;
         }
       }
@@ -621,8 +791,21 @@ export async function executeChatActions(
     ? { ...options, suppressChartNav: true }
     : options;
 
+  // Ensure navigate / set_symbol / set_timeframe ALWAYS run before auto_draw_analysis
+  const priorityOf = (t: ChatActionType): number => {
+    if (t === "navigate") return 0;
+    if (t === "set_symbol") return 1;
+    if (t === "set_timeframe") return 2;
+    if (t === "auto_draw_analysis") return 4;
+    return 3;
+  };
+  const orderedActions = actions
+    .map((a, idx) => ({ a, idx, p: priorityOf(a.type) }))
+    .sort((x, y) => (x.p !== y.p ? x.p - y.p : x.idx - y.idx))
+    .map((x) => x.a);
+
   try {
-    for (const action of actions) {
+    for (const action of orderedActions) {
       results.push(await executeChatAction(action, context, perActionOptions));
     }
   } finally {

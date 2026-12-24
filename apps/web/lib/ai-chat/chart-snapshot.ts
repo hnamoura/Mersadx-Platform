@@ -8,7 +8,11 @@ import { useDrawingStore } from "@/lib/stores/drawing-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
 import { useMarketStore } from "@/lib/stores/market-store";
 import {
+  applySymbolToActiveStore,
+  applyTimeframeToActiveStore,
   buildChartNavPath,
+  extractSymbolParam,
+  extractTimeframeParam,
   getAppStoreBridge,
   isChartPathname,
   registerActionExecutor,
@@ -573,7 +577,7 @@ export async function runPendingChartAnalysis(
   const store = useAIChatStore.getState();
   store.setBusy(true);
   try {
-    const active = await waitForChartBars({
+    let active = await waitForChartBars({
       symbol: pending.symbol,
       timeframe: pending.timeframe,
       minBars: MIN_LIVE_ANALYSIS_BARS,
@@ -586,17 +590,24 @@ export async function runPendingChartAnalysis(
       return { ok: false, snapshot: null, drawingsAdded: 0, usedFallback: false };
     }
 
+    let timedOutToLoadedBars = false;
     if (!active) {
-      const symLabel = pending.symbol ?? useMarketStore.getState().symbol;
-      store.addMessage({
-        role: "assistant",
-        tier: "system",
-        content:
-          pending.locale === "ar"
-            ? `لم تكتمل بيانات الشموع المباشرة لـ ${symLabel} خلال المهلة المتاحة. انتظر اكتمال التحميل ثم أعد طلب التحليل.`
-            : `Live candles for ${symLabel} did not finish loading in time. Please wait for bars to load and retry.`,
-      });
-      return { ok: false, snapshot: null, drawingsAdded: 0, usedFallback: true };
+      const current = getChartSnapshotFromActiveChart();
+      if (current && Array.isArray(current.bars) && current.bars.length >= 10) {
+        active = current;
+        timedOutToLoadedBars = true;
+      } else {
+        const symLabel = pending.symbol ?? useMarketStore.getState().symbol;
+        store.addMessage({
+          role: "assistant",
+          tier: "system",
+          content:
+            pending.locale === "ar"
+              ? `لم تكتمل بيانات الشموع المباشرة لـ ${symLabel} خلال المهلة المتاحة. انتظر اكتمال التحميل ثم أعد طلب التحليل.`
+              : `Live candles for ${symLabel} did not finish loading in time. Please wait for bars to load and retry.`,
+        });
+        return { ok: false, snapshot: null, drawingsAdded: 0, usedFallback: true };
+      }
     }
 
     const normalizedSymbol = normalizeCryptoSymbolAlias(active.symbol);
@@ -614,6 +625,14 @@ export async function runPendingChartAnalysis(
     const drawingsAdded = pending.drawLevels
       ? applyAutoDrawingsFromPayload(payload, normalizedSymbol)
       : 0;
+
+    const timeoutNoteAr = timedOutToLoadedBars && pending.timeframe
+      ? `\n\nملاحظة: تأخر تحميل شموع ${pending.timeframe}، لذا تم التحليل على الشموع المتاحة حالياً (${active.timeframe}).`
+      : "";
+    const timeoutNoteEn = timedOutToLoadedBars && pending.timeframe
+      ? `\n\nNote: Live ${pending.timeframe} candles timed out, so analysis used currently loaded bars (${active.timeframe}).`
+      : "";
+    const timeoutNote = pending.locale === "ar" ? timeoutNoteAr : timeoutNoteEn;
 
     const req: AIChatRequest = {
       message: pending.prompt.slice(0, 1200),
@@ -641,7 +660,7 @@ export async function runPendingChartAnalysis(
       store.addMessage({
         role: "assistant",
         tier: "tier2",
-        content: res.reply,
+        content: `${res.reply}${timeoutNote}`,
         disclaimer:
           res.disclaimer ??
           (pending.locale === "ar" ? DEFAULT_DISCLAIMER_AR : DEFAULT_DISCLAIMER_EN),
@@ -650,13 +669,13 @@ export async function runPendingChartAnalysis(
         quotaRemaining: res.quota_remaining,
         provider: res.provider ?? null,
       });
-      return { ok: true, snapshot, drawingsAdded, usedFallback: false };
+      return { ok: true, snapshot, drawingsAdded, usedFallback: timedOutToLoadedBars };
     } catch {
       const fallback = buildDeterministicSnapshotSummary(snapshot, pending.locale);
       store.addMessage({
         role: "assistant",
         tier: "system",
-        content: fallback.reply,
+        content: `${fallback.reply}${timeoutNote}`,
         disclaimer: fallback.disclaimer,
         provider: "local-snapshot-fallback",
       });
@@ -672,15 +691,16 @@ function executeAutoDrawAnalysis(
   context: ActionExecutionContext
 ): ActionExecutorResult {
   const market = useMarketStore.getState();
-  const rawTargetSymbol =
-    typeof action.params.symbol === "string" && action.params.symbol.trim()
-      ? action.params.symbol.trim()
-      : market.symbol;
-  const targetSymbol = normalizeCryptoSymbolAlias(rawTargetSymbol);
-  const targetTf =
-    typeof action.params.timeframe === "string" && action.params.timeframe.trim()
-      ? action.params.timeframe.trim()
-      : market.timeframe;
+  const targetSymbol = extractSymbolParam(action.params) ?? normalizeCryptoSymbolAlias(market.symbol);
+  const targetTf = extractTimeframeParam(action.params) ?? market.timeframe;
+
+  // Ensure store symbol & timeframe always reflect the target before polling live bars
+  if (!symbolsMatch(market.symbol, targetSymbol)) {
+    applySymbolToActiveStore(targetSymbol);
+  }
+  if (!timeframesMatch(market.timeframe, targetTf)) {
+    applyTimeframeToActiveStore(targetTf);
+  }
 
   const onChart = isChartPathname(resolveCurrentRoute(context.currentRoute));
   let payload: AIAnalysisPayload | null =

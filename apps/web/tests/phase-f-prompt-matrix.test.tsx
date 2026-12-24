@@ -548,4 +548,202 @@ describe("Phase F — 30+ Bilingual Prompt & Mic Automated Test Matrix", () => {
       (window as any).SpeechRecognition = origSR;
     }
   });
+
+  // ── 8. Screenshot Bug Regression: /chart BTCUSDT · 1s -> switch to 1h -> draw levels -> Arabic-only follow-up ──
+  it("switches /chart from BTCUSDT · 1s to 1h, runs auto_draw_analysis before completion, and posts Arabic-only 2-scenario follow-up", async () => {
+    registerChartExecutors();
+    const setSymbolSpy = vi.fn((s: string) => useMarketStore.getState().setSymbol(s));
+    const setTimeframeSpy = vi.fn((tf: any) => useMarketStore.getState().setTimeframe(tf));
+    const addDrawingSpy = vi.fn();
+    registerAppStoreBridge({
+      setSymbol: setSymbolSpy,
+      setTimeframe: setTimeframeSpy,
+      addDrawing: addDrawingSpy,
+    });
+
+    // Start stuck on /chart at BTCUSDT · 1s
+    useMarketStore.getState().setSymbol("BTCUSDT");
+    useMarketStore.getState().setTimeframe("1s");
+    registerChartSnapshotProvider(() => ({
+      symbol: useMarketStore.getState().symbol,
+      timeframe: useMarketStore.getState().timeframe,
+      bars: makeBars(95_000, 60),
+    }));
+
+    // Deliberately return auto_draw_analysis FIRST with non-canonical keys (`interval`, `ticker`)
+    registerTier2Transport(async () => ({
+      reply: "جارٍ فتح مخطط BTCUSDT على الإطار الزمني 1h، وسأنتظر ظهور الشموع الحية.",
+      actions: [
+        { type: "auto_draw_analysis", params: { ticker: "BTCUSD", interval: "1 ساعة" } },
+        { type: "set_timeframe", params: { interval: "60" } },
+        { type: "set_symbol", params: { ticker: "BTCUSD" } },
+      ],
+      citations: [],
+      quota_remaining: 9,
+      provider: "groq",
+    }));
+
+    const ctx = makeCtx("/chart", "ar");
+    const res = await dispatchUserPrompt("افتح البيتكوين ساعه واحلل الشارت وارسم المستويات", ctx);
+    expect(res.tier).toBe("tier2");
+
+    // Verify bridge setters switched 1s -> 1h immediately
+    expect(setSymbolSpy).toHaveBeenCalledWith("BTCUSDT");
+    expect(setTimeframeSpy).toHaveBeenCalledWith("1h");
+    expect(useMarketStore.getState().timeframe).toBe("1h");
+    expect(addDrawingSpy).toHaveBeenCalled();
+
+    // Now test delayed bars arriving via pendingChartAnalysis + Arabic-only follow-up
+    addDrawingSpy.mockClear();
+    useMarketStore.getState().setTimeframe("1s");
+    let loaded1h = false;
+    registerChartSnapshotProvider(() => ({
+      symbol: "BTCUSDT",
+      timeframe: loaded1h ? "1h" : "1s",
+      bars: makeBars(95_000, 60),
+    }));
+
+    const pending = {
+      symbol: "BTCUSDT",
+      timeframe: "1h",
+      prompt: "افتح البيتكوين ساعه واحلل الشارت وارسم المستويات",
+      drawLevels: true,
+      locale: "ar" as const,
+    };
+
+    const runPromise = runPendingChartAnalysis(pending, {
+      pollMs: 15,
+      timeoutMs: 1000,
+      followupFn: vi.fn().mockResolvedValue({
+        reply: "1) السيناريو الصاعد: فوق 95500 هدف 97000.\n2) السيناريو الهابط: دون 94200 هدف 92500.",
+        disclaimer: "تحليل تعليمي فقط وليس نصيحة مالية أو توصية تداول.",
+        actions: [],
+        citations: [],
+        quota_remaining: 9,
+        provider: "groq",
+      }),
+    });
+
+    await new Promise((r) => setTimeout(r, 40));
+    loaded1h = true;
+
+    const out = await runPromise;
+    expect(out.ok).toBe(true);
+    expect(addDrawingSpy).toHaveBeenCalled();
+    const lastMsg = useAIChatStore.getState().messages.at(-1)!;
+    expect(lastMsg.content).toContain("السيناريو الصاعد");
+    expect(lastMsg.content).toContain("السيناريو الهابط");
+    expect(lastMsg.content).not.toMatch(/Opening BTCUSDT|waiting for live/i);
+
+    // Timeout fallback test: when 1h never arrives, falls back to loaded 1s bars with note & draws levels
+    addDrawingSpy.mockClear();
+    loaded1h = false;
+    const timeoutOut = await runPendingChartAnalysis(pending, {
+      pollMs: 15,
+      timeoutMs: 60,
+      followupFn: vi.fn().mockRejectedValue(new Error("offline")),
+    });
+    expect(timeoutOut.ok).toBe(true);
+    expect(timeoutOut.usedFallback).toBe(true);
+    expect(addDrawingSpy).toHaveBeenCalled();
+    const timeoutMsg = useAIChatStore.getState().messages.at(-1)!;
+    expect(timeoutMsg.content).toContain("ملاحظة:");
+    expect(timeoutMsg.content).toContain("السيناريو الصاعد");
+  });
+
+  // ── 9. Groq Whisper MediaRecorder primary mode -> strictly manual Send ──
+  it("transcribes audio via MediaRecorder + /api/v1/ai/transcribe into composer with zero auto-submit", async () => {
+    const origMR = (window as any).MediaRecorder;
+    const origMediaDevices = navigator.mediaDevices;
+    const trackStopSpy = vi.fn();
+    let recorderInstance: any = null;
+
+    class FakeMediaRecorder {
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: ((ev: any) => void) | null = null;
+      onstop: (() => void) | null = null;
+      static isTypeSupported = () => true;
+      constructor() {
+        recorderInstance = this;
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["audio-bytes"], { type: "audio/webm" }) });
+        this.onstop?.();
+      }
+    }
+
+    (window as any).MediaRecorder = FakeMediaRecorder;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({
+          getTracks: () => [{ stop: trackStopSpy }],
+        }),
+      },
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          text: "افتح البيتكوين ساعة وحلل الشارت",
+          provider: "groq-whisper",
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    try {
+      const { registerChatSlot } = await import("@/lib/ai-chat/action-bus");
+      registerChatSlot("voice_input", (props) => React.createElement(VoiceInputButton, props));
+      const tier2Spy = vi.fn().mockResolvedValue({
+        reply: "تم الاستلام",
+        actions: [],
+        citations: [],
+        quota_remaining: 9,
+        provider: "groq",
+      });
+      registerTier2Transport(tier2Spy);
+
+      renderChatWithProviders("ar");
+      fireEvent.click(screen.getByTestId("ai-chat-fab"));
+
+      const voiceBtn = screen.getByTestId("ai-chat-voice-btn");
+      await act(async () => {
+        fireEvent.click(voiceBtn);
+      });
+      expect(recorderInstance?.state).toBe("recording");
+      expect(screen.getByTestId("voice-recording-pill")).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.click(voiceBtn);
+      });
+
+      expect(trackStopSpy).toHaveBeenCalledTimes(1);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(String(fetchSpy.mock.calls[0][0])).toContain("/api/v1/ai/transcribe");
+      const input = screen.getByTestId("ai-chat-input") as HTMLInputElement;
+      expect(input.value).toBe("افتح البيتكوين ساعة وحلل الشارت");
+      // STRICT MANUAL SEND: zero auto-submit
+      expect(screen.queryAllByTestId("ai-chat-msg-user")).toHaveLength(0);
+      expect(tier2Spy).not.toHaveBeenCalled();
+
+      // Submits only when user clicks Send
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("ai-chat-send-btn"));
+      });
+      expect(tier2Spy).toHaveBeenCalledTimes(1);
+      expect(tier2Spy.mock.calls[0][0]).toBe("افتح البيتكوين ساعة وحلل الشارت");
+    } finally {
+      (window as any).MediaRecorder = origMR;
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: origMediaDevices,
+      });
+    }
+  });
 });

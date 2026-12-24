@@ -225,16 +225,29 @@ export default function ChartPage() {
   }, [chartActionsRef]);
 
   const pendingChartAnalysis = useAIChatStore((s) => s.pendingChartAnalysis);
+  const pendingAnalysisAbortRef = React.useRef<AbortController | null>(null);
   React.useEffect(() => {
     if (!pendingChartAnalysis) return;
     const consumed = useAIChatStore.getState().consumePendingChartAnalysis();
     if (!consumed) return;
+    // Only abort a previous pending analysis when superseded by a newer request —
+    // NOT when consumePendingChartAnalysis() clears the store slot back to null.
+    pendingAnalysisAbortRef.current?.abort();
     const ac = new AbortController();
-    void runPendingChartAnalysis(consumed, { signal: ac.signal });
-    return () => {
-      ac.abort();
-    };
+    pendingAnalysisAbortRef.current = ac;
+    void runPendingChartAnalysis(consumed, { signal: ac.signal }).finally(() => {
+      if (pendingAnalysisAbortRef.current === ac) {
+        pendingAnalysisAbortRef.current = null;
+      }
+    });
   }, [pendingChartAnalysis]);
+
+  React.useEffect(() => {
+    return () => {
+      pendingAnalysisAbortRef.current?.abort();
+      pendingAnalysisAbortRef.current = null;
+    };
+  }, []);
   const barStatsOffsetPx = barStatsVisible
     ? isCryptoOrderflowSymbol(symbol)
       ? BAR_STATS_STRIP_HEIGHT

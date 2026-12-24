@@ -628,3 +628,168 @@ async def test_ai_chat_unknown_news_ticker_never_fabricates_citations(auth_overr
     assert resp.status_code == 200
     assert news_fn.call_args.kwargs.get("query") == "XYZFAKE999"
     assert resp.json()["citations"] == []
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_single_language_handoff_ar_and_en(auth_override):
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.side_effect = [
+        json.dumps({
+            "reply": "جارٍ فتح مخطط BTCUSDT على الإطار الزمني 1h، وسأنتظر ظهور الشموع الحية. Opening BTCUSDT chart on 1h and waiting for live candles to analyze.",
+            "actions": [
+                {"type": "auto_draw_analysis", "params": {"ticker": "BTCUSD", "interval": "1 ساعة"}},
+                {"type": "set_timeframe", "params": {"interval": "60"}},
+                {"type": "set_symbol", "params": {"ticker": "BTC"}},
+            ],
+        }),
+        json.dumps({
+            "reply": "Opening BTCUSDT on 1h and waiting for live candles. جارٍ فتح مخطط البيتكوين ساعة.",
+            "actions": [
+                {"type": "set_symbol", "params": {"symbol": "BTCUSDT"}},
+                {"type": "set_timeframe", "params": {"timeframe": "240"}},
+                {"type": "auto_draw_analysis", "params": {"symbol": "BTCUSDT", "timeframe": "4 ساعات"}},
+            ],
+        }),
+    ]
+
+    with patch("main.get_llm_provider", return_value=mock_provider):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_ar = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "افتح البيتكوين ساعه واحلل الشارت وارسم المستويات",
+                    "locale": "ar",
+                    "route": "/chart",
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1s",
+                },
+            )
+            r_en = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "open bitcoin 1h and analyze",
+                    "locale": "en",
+                    "route": "/chart",
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1s",
+                },
+            )
+
+    assert r_ar.status_code == 200
+    d_ar = r_ar.json()
+    assert "جارٍ فتح" in d_ar["reply"]
+    assert "Opening BTCUSDT" not in d_ar["reply"]
+    assert "waiting for live candles" not in d_ar["reply"]
+    ar_tf = next(a for a in d_ar["actions"] if a["type"] == "set_timeframe")
+    assert ar_tf["params"]["timeframe"] == "1h"
+    ar_sym = next(a for a in d_ar["actions"] if a["type"] == "set_symbol")
+    assert ar_sym["params"]["symbol"] == "BTCUSDT"
+    ar_draw = next(a for a in d_ar["actions"] if a["type"] == "auto_draw_analysis")
+    assert ar_draw["params"]["symbol"] == "BTCUSDT"
+    assert ar_draw["params"]["timeframe"] == "1h"
+
+    assert r_en.status_code == 200
+    d_en = r_en.json()
+    assert "Opening BTCUSDT" in d_en["reply"]
+    assert "جارٍ" not in d_en["reply"]
+    assert "البيتكوين" not in d_en["reply"]
+    en_tf = next(a for a in d_en["actions"] if a["type"] == "set_timeframe")
+    assert en_tf["params"]["timeframe"] == "4h"
+    en_draw = next(a for a in d_en["actions"] if a["type"] == "auto_draw_analysis")
+    assert en_draw["params"]["timeframe"] == "4h"
+
+
+@pytest.mark.asyncio
+async def test_ai_transcribe_requires_auth():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/ai/transcribe",
+            files={"file": ("voice.webm", b"fake-audio-bytes", "audio/webm")},
+            data={"locale": "ar"},
+        )
+    assert resp.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_ai_transcribe_missing_groq_key_returns_503(auth_override, monkeypatch):
+    monkeypatch.setattr(main, "GROQ_API_KEY", "")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        resp = await client.post(
+            "/api/v1/ai/transcribe",
+            files={"file": ("voice.webm", b"fake-audio", "audio/webm")},
+            data={"locale": "ar"},
+        )
+    assert resp.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_ai_transcribe_rejects_oversized_and_empty_audio(auth_override, monkeypatch):
+    monkeypatch.setattr(main, "GROQ_API_KEY", "gsk-test-key-123456")
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        empty_resp = await client.post(
+            "/api/v1/ai/transcribe",
+            files={"file": ("voice.webm", b"", "audio/webm")},
+            data={"locale": "ar"},
+        )
+        assert empty_resp.status_code == 400
+
+        too_big = b"x" * (ai_chat.MAX_AUDIO_UPLOAD_BYTES + 1)
+        big_resp = await client.post(
+            "/api/v1/ai/transcribe",
+            files={"file": ("voice.webm", too_big, "audio/webm")},
+            data={"locale": "ar"},
+        )
+        assert big_resp.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_ai_transcribe_calls_groq_whisper_without_deducting_quota(auth_override, monkeypatch):
+    monkeypatch.setattr(main, "GROQ_API_KEY", "gsk-test-whisper-key")
+    captured = {}
+
+    class FakeResp:
+        status_code = 200
+
+        def json(self):
+            return {"text": "  افتح البيتكوين   ساعة وحلل الشارت  "}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, data=None, files=None):
+            captured["url"] = url
+            captured["headers"] = headers
+            captured["data"] = data
+            captured["files"] = files
+            return FakeResp()
+
+    with patch("ai_chat.httpx.AsyncClient", FakeAsyncClient):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/transcribe",
+                files={"file": ("voice.webm", b"webm-binary-payload", "audio/webm")},
+                data={"locale": "ar"},
+            )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body == {"text": "افتح البيتكوين ساعة وحلل الشارت", "provider": "groq-whisper"}
+    assert captured["url"] == "https://api.groq.com/openai/v1/audio/transcriptions"
+    assert captured["headers"]["Authorization"] == "Bearer gsk-test-whisper-key"
+    assert captured["data"]["model"] == "whisper-large-v3-turbo"
+    assert captured["data"]["temperature"] == "0"
+    assert captured["data"]["language"] == "ar"
+    assert "BTCUSDT" in captured["data"]["prompt"]
+    assert "فوتبرنت" in captured["data"]["prompt"]
+    assert "ارسم المستويات" in captured["data"]["prompt"]
+    # Zero daily chat LLM quota deduction
+    assert main._FALLBACK_QUOTA_USED.get((main._today_quota_key(), auth_override["sub"]), 0) == 0

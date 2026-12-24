@@ -267,6 +267,9 @@ test("mocked SpeechRecognition captures continuously across pauses & onend witho
   page.on("pageerror", (err) => errors.push(err.message));
 
   await page.addInitScript(() => {
+    // Force fallback SpeechRecognition path in real Chromium where MediaRecorder exists
+    (window as unknown as { MediaRecorder?: unknown }).MediaRecorder = undefined;
+
     const state = { instances: [] as Array<Record<string, any>> };
     (window as unknown as { __fakeSR: typeof state }).__fakeSR = state;
 
@@ -356,6 +359,147 @@ test("mocked SpeechRecognition captures continuously across pauses & onend witho
   await expect(page.getByTestId("ai-chat-msg-user").last()).toContainText(
     "افتح البيتكوين ساعة وحلل الشارت وارسم المستويات",
     { timeout: 10_000 }
+  );
+
+  expect(errors).toEqual([]);
+});
+
+test("starting on /chart BTCUSDT 1s switches to 1h and posts completed Arabic-only follow-up analysis", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  await mockExternalAndAIRoutes(page);
+  let chatCalls = 0;
+  await page.route("**/api/v1/ai/chat", async (route) => {
+    const body = route.request().postDataJSON() as { mode?: string };
+    chatCalls += 1;
+    if (body?.mode === "chart_followup") {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          reply: "1) السيناريو الصاعد: فوق 68500 هدف 70000.\n2) السيناريو الهابط: دون 67000 هدف 65500.",
+          disclaimer: "تحليل تعليمي فقط وليس نصيحة مالية أو توصية تداول.",
+          actions: [],
+          citations: [],
+          quota_remaining: 9,
+          provider: "mock-llm",
+        }),
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        reply: "جارٍ فتح مخطط BTCUSDT على الإطار الزمني 1h، وسأنتظر تحميل الشموع المباشرة لتحليل الشارت ورسم المستويات تلقائياً.",
+        actions: [
+          { type: "set_symbol", params: { symbol: "BTCUSDT" } },
+          { type: "set_timeframe", params: { timeframe: "1h" } },
+          { type: "auto_draw_analysis", params: { symbol: "BTCUSDT", timeframe: "1h" } },
+        ],
+        citations: [],
+        quota_remaining: 9,
+        provider: "mock-llm",
+      }),
+    });
+  });
+
+  await page.goto("/chart?symbol=BTCUSDT&interval=1s", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("ai-chat-fab").click();
+  const input = page.getByTestId("ai-chat-input");
+  await input.fill("افتح البيتكوين ساعه واحلل الشارت وارسم المستويات");
+  await page.getByTestId("ai-chat-send-btn").click();
+
+  await expect(page).toHaveURL(/interval=1h/, { timeout: 10_000 });
+  const assistantMsgs = page.getByTestId("ai-chat-msg-assistant");
+  await expect(assistantMsgs.last()).toContainText("السيناريو الصاعد", { timeout: 15_000 });
+  await expect(assistantMsgs.last()).toContainText("السيناريو الهابط");
+  expect(chatCalls).toBeGreaterThanOrEqual(2);
+
+  // Confirm zero English handoff leak in the Arabic handoff bubble
+  const firstReplyText = await assistantMsgs.first().textContent();
+  expect(firstReplyText ?? "").not.toMatch(/Opening BTCUSDT/i);
+
+  expect(errors).toEqual([]);
+});
+
+test("primary Groq Whisper MediaRecorder mode fills composer and requires strictly manual Send", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  await page.addInitScript(() => {
+    class FakeMediaRecorder {
+      state = "inactive";
+      mimeType = "audio/webm";
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      static isTypeSupported() {
+        return true;
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({
+          data: new Blob(["fake-opus-audio"], { type: "audio/webm" }),
+        });
+        this.onstop?.();
+      }
+    }
+    (window as unknown as { MediaRecorder: unknown }).MediaRecorder = FakeMediaRecorder;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: async () => ({
+          getTracks: () => [{ stop: () => {} }],
+        }),
+      },
+    });
+  });
+
+  await mockExternalAndAIRoutes(page);
+  let transcribeCalls = 0;
+  await page.route("**/api/v1/ai/transcribe", async (route) => {
+    transcribeCalls += 1;
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        text: "افتح البيتكوين ساعة وحلل الشارت",
+        provider: "groq-whisper",
+      }),
+    });
+  });
+
+  await page.goto("/chart", { waitUntil: "domcontentloaded" });
+  await page.getByTestId("ai-chat-fab").click();
+  const voiceBtn = page.getByTestId("ai-chat-voice-btn");
+  const input = page.getByTestId("ai-chat-input");
+  await expect(voiceBtn).toBeVisible({ timeout: 15_000 });
+
+  // Start recording
+  await voiceBtn.click();
+  const pill = page.getByTestId("voice-recording-pill");
+  await expect(pill).toBeVisible();
+  const pillBlur = await pill.evaluate((el) => window.getComputedStyle(el).backdropFilter);
+  expect(pillBlur).toBe("none");
+
+  // Stop & transcribe
+  await voiceBtn.click();
+  await expect(input).toHaveValue("افتح البيتكوين ساعة وحلل الشارت", { timeout: 10_000 });
+  expect(transcribeCalls).toBe(1);
+  // STRICT MANUAL SEND: zero auto-submit
+  await expect(page.getByTestId("ai-chat-msg-user")).toHaveCount(0);
+
+  // User clicks Send
+  await page.getByTestId("ai-chat-send-btn").click();
+  await expect(page.getByTestId("ai-chat-msg-user").last()).toContainText(
+    "افتح البيتكوين ساعة وحلل الشارت"
   );
 
   expect(errors).toEqual([]);
