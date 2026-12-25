@@ -27,7 +27,9 @@ import {
   formatSignedAtr,
   formatSignedLog,
   formatZScore,
+  getArchetypeLabel,
   getFeatureLabel,
+  getIgnitionBadge,
   isExcludedNonCryptoPerp,
   isFiniteNumber,
   isQuantFilterValue,
@@ -120,6 +122,21 @@ const DYNAMIC_PILL_FILTERS: Array<{
   cryptoOnly?: boolean;
 }> = [
   {
+    value: "top-longs",
+    labelAr: "▲ أفضل شراء (قاع ← صعود)",
+    labelEn: "▲ Top Longs (Dip → Pump)",
+  },
+  {
+    value: "top-shorts",
+    labelAr: "▼ أفضل بيع (قمة ← هبوط)",
+    labelEn: "▼ Top Shorts (Rip → Dump)",
+  },
+  {
+    value: "igniting",
+    labelAr: "⚡ شرارة فورية",
+    labelEn: "⚡ Igniting Now",
+  },
+  {
     value: "actionable",
     labelAr: "إشارات قابلة للتنفيذ",
     labelEn: "Actionable (EV LCB > 0)",
@@ -172,6 +189,9 @@ const VOL_FILTERS = [
 // Adaptive Quant sidebar filter list for Crypto Quant mode (ZERO legacy static Strong Buy / Sell)
 const CRYPTO_QUANT_FILTER_OPTIONS = [
   { labelAr: "الكل", labelEn: "All", value: "all" },
+  { labelAr: "▲ أفضل شراء (قاع ← صعود)", labelEn: "▲ Top Longs (Dip → Pump)", value: "top-longs" },
+  { labelAr: "▼ أفضل بيع (قمة ← هبوط)", labelEn: "▼ Top Shorts (Rip → Dump)", value: "top-shorts" },
+  { labelAr: "⚡ شرارة فورية", labelEn: "⚡ Igniting Now", value: "igniting" },
   { labelAr: "إشارات قابلة للتنفيذ", labelEn: "Actionable (EV LCB > 0)", value: "actionable" },
   { labelAr: "تشكّل قبل الحركة", labelEn: "Pre-Move Building", value: "building" },
   { labelAr: "دخول جديد / انقلاب", labelEn: "New / Flipped", value: "new-or-flipped" },
@@ -215,6 +235,7 @@ type SortKey =
   | "rating"
   | "score"
   | "rvol"
+  | "setup_rank"
   | "expected_value_atr"
   | "ev_lcb"
   | "win_prob_active"
@@ -238,6 +259,7 @@ type SortKey =
   | "spot_perp_vol_ratio";
 
 const SORT_OPTIONS: { labelAr: string; labelEn: string; value: SortKey }[] = [
+  { labelAr: "ترتيب الإعداد #", labelEn: "Setup Rank #", value: "setup_rank" },
   { labelAr: "القيمة المتوقعة EV", labelEn: "EV (ATR)", value: "expected_value_atr" },
   { labelAr: "الحد الأدنى EV LCB", labelEn: "EV LCB", value: "ev_lcb" },
   { labelAr: "احتمال النجاح", labelEn: "Win Prob", value: "win_prob_active" },
@@ -261,6 +283,7 @@ const VALID_SORT_KEYS: SortKey[] = [
   "rating",
   "score",
   "rvol",
+  "setup_rank",
   "expected_value_atr",
   "ev_lcb",
   "win_prob_active",
@@ -353,6 +376,12 @@ function getNumericSortValue(
       return isFiniteNumber(ta?.score) ? ta!.score : null;
     case "rvol":
       return isFiniteNumber(ta?.rvol) ? ta!.rvol : null;
+    case "setup_rank":
+      return isFiniteNumber(intel?.setup_ranking?.setup_rank)
+        ? intel!.setup_ranking!.setup_rank
+        : isFiniteNumber(intel?.signal_state?.setup_rank)
+          ? intel!.signal_state!.setup_rank!
+          : null;
     case "expected_value_atr":
       return isFiniteNumber(quant?.expected_value_atr) ? quant!.expected_value_atr : null;
     case "ev_lcb":
@@ -805,11 +834,33 @@ export default function ScreenerPage() {
   };
 
   const toggleSort = (key: SortKey) => {
-    const nextOrder = sort === key && order === "desc" ? "asc" : "desc";
+    const nextOrder =
+      sort === key
+        ? order === "desc"
+          ? "asc"
+          : "desc"
+        : key === "setup_rank"
+          ? "asc"
+          : "desc";
     setSort(key);
     setOrder(nextOrder);
     syncUrl({ sort: key, order: nextOrder });
   };
+
+  const applyFilterSelection = React.useCallback(
+    (nextFilter: string) => {
+      setFilter(nextFilter);
+      setPage(0);
+      if (nextFilter === "top-longs" || nextFilter === "top-shorts") {
+        setSort("setup_rank");
+        setOrder("asc");
+        syncUrl({ filter: nextFilter, sort: "setup_rank", order: "asc" });
+      } else {
+        syncUrl({ filter: nextFilter });
+      }
+    },
+    [syncUrl]
+  );
 
   // Merge live ticker/quote rows with live Slice G1 quant intelligence rows (never fabricating derivatives)
   const mergedRows = React.useMemo<UnifiedRow[]>(() => {
@@ -969,6 +1020,14 @@ export default function ScreenerPage() {
       const vb = getNumericSortValue(b, sort, taMap[`${b.symbol}:${taTimeframe}`]);
       const cmp = compareNullableNumbers(va, vb, order);
       if (cmp !== 0) return cmp;
+      if (sort === "setup_rank") {
+        const sa =
+          a.intel?.setup_ranking?.setup_score ?? a.intel?.signal_state?.setup_score ?? null;
+        const sb =
+          b.intel?.setup_ranking?.setup_score ?? b.intel?.signal_state?.setup_score ?? null;
+        const scmp = compareNullableNumbers(sa, sb, "desc");
+        if (scmp !== 0) return scmp;
+      }
       return a.symbol.localeCompare(b.symbol);
     });
     return list;
@@ -1158,6 +1217,11 @@ export default function ScreenerPage() {
       "Direction",
       "Actionable",
       "Transition",
+      "SetupRank",
+      "SetupScore",
+      "IgnitionStatus",
+      "ConfluenceTier",
+      "SetupArchetype",
       "EV_ATR",
       "EV_LCB",
       "WinProbActive",
@@ -1190,6 +1254,11 @@ export default function ScreenerPage() {
         s?.direction ?? "",
         s?.is_actionable ?? "",
         s?.transition ?? "",
+        t.intel?.setup_ranking?.setup_rank ?? s?.setup_rank ?? "",
+        t.intel?.setup_ranking?.setup_score ?? s?.setup_score ?? "",
+        t.intel?.setup_ranking?.ignition_status ?? s?.ignition_status ?? "",
+        t.intel?.setup_ranking?.confluence_tier ?? s?.confluence_tier ?? "",
+        t.intel?.setup_ranking?.setup_archetype ?? s?.setup_archetype ?? "",
         q ? q.expected_value_atr.toFixed(4) : "",
         q ? q.ev_lcb.toFixed(4) : "",
         q ? q.win_prob_active.toFixed(4) : "",
@@ -1525,8 +1594,7 @@ export default function ScreenerPage() {
             <select
               value={filter}
               onChange={(e) => {
-                setFilter(e.target.value);
-                syncUrl({ filter: e.target.value });
+                applyFilterSelection(e.target.value);
               }}
               aria-label={tx("التصفية", "Filter")}
               className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
@@ -1633,8 +1701,7 @@ export default function ScreenerPage() {
                           type="button"
                           data-testid={`sidebar-filter-${f.value}`}
                           onClick={() => {
-                            setFilter(f.value);
-                            syncUrl({ filter: f.value });
+                            applyFilterSelection(f.value);
                           }}
                           className={`w-full py-1.5 px-2.5 rounded-md text-start text-xs transition-colors ${
                             active
@@ -1851,8 +1918,7 @@ export default function ScreenerPage() {
                     type="button"
                     data-testid="filter-pill-all"
                     onClick={() => {
-                      setFilter("all");
-                      syncUrl({ filter: "all" });
+                      applyFilterSelection("all");
                     }}
                     className={`whitespace-nowrap px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-colors ${
                       filter === "all"
@@ -1872,8 +1938,7 @@ export default function ScreenerPage() {
                         aria-pressed={active}
                         onClick={() => {
                           const next = active ? "all" : pill.value;
-                          setFilter(next);
-                          syncUrl({ filter: next });
+                          applyFilterSelection(next);
                         }}
                         className={`whitespace-nowrap px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-colors ${
                           active
@@ -2557,32 +2622,91 @@ export default function ScreenerPage() {
                                   {symbolCell}
                                   <td className="p-2 text-center whitespace-nowrap">
                                     {s ? (
-                                      <div className="inline-flex items-center gap-1">
-                                        {s.is_actionable ? (
-                                          <span
-                                            className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
-                                              s.direction === "short"
-                                                ? "border-rose-500/45 bg-rose-500/15 text-rose-700 dark:text-rose-400"
-                                                : "border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
-                                            }`}
-                                          >
-                                            {s.direction === "short"
-                                              ? tx("هبوط قابل للتنفيذ", "Short Actionable")
-                                              : tx("صعود قابل للتنفيذ", "Long Actionable")}
-                                          </span>
-                                        ) : s.pre_move_stage === "building" ? (
-                                          <BuildingBadge
-                                            symbol={t.symbol}
-                                            stage={s.pre_move_stage}
-                                            direction={
-                                              s.building_direction ?? s.candidate_direction ?? null
-                                            }
-                                          />
-                                        ) : (
-                                          <span className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-muted text-[10px] font-semibold">
-                                            {tx("محايد", "Neutral")}
-                                          </span>
-                                        )}
+                                      <div className="inline-flex items-center gap-1 flex-wrap justify-center">
+                                        {(() => {
+                                          const rankVal =
+                                            intel?.setup_ranking?.setup_rank ??
+                                            (isFiniteNumber(s.setup_rank) ? s.setup_rank : null);
+                                          const scoreVal =
+                                            intel?.setup_ranking?.setup_score ??
+                                            (isFiniteNumber(s.setup_score) ? s.setup_score : null);
+                                          const ignStatus =
+                                            intel?.setup_ranking?.ignition_status ??
+                                            s.ignition_status ??
+                                            null;
+                                          const archVal =
+                                            intel?.setup_ranking?.setup_archetype ??
+                                            s.setup_archetype ??
+                                            null;
+                                          const ignBadge = ignStatus
+                                            ? getIgnitionBadge(ignStatus, locale)
+                                            : null;
+                                          return (
+                                            <>
+                                              {rankVal !== null && (
+                                                <span
+                                                  dir="ltr"
+                                                  data-testid={`quant-table-rank-${t.symbol}`}
+                                                  className={`px-1 py-0.5 rounded border font-mono tabular-nums text-[10px] font-bold ${
+                                                    rankVal <= 3
+                                                      ? "border-accent/50 bg-accent/15 text-accent"
+                                                      : "border-border bg-surface-2 text-muted"
+                                                  }`}
+                                                >
+                                                  #{rankVal}
+                                                </span>
+                                              )}
+                                              {s.is_actionable ? (
+                                                <span
+                                                  className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+                                                    s.direction === "short"
+                                                      ? "border-rose-500/45 bg-rose-500/15 text-rose-700 dark:text-rose-400"
+                                                      : "border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                                                  }`}
+                                                >
+                                                  {s.direction === "short"
+                                                    ? tx("مؤكد · بيع", "CONFIRMED · Short")
+                                                    : tx("مؤكد · شراء", "CONFIRMED · Long")}
+                                                </span>
+                                              ) : s.pre_move_stage === "building" ? (
+                                                <BuildingBadge
+                                                  symbol={t.symbol}
+                                                  stage={s.pre_move_stage}
+                                                  direction={
+                                                    s.building_direction ??
+                                                    s.candidate_direction ??
+                                                    null
+                                                  }
+                                                />
+                                              ) : (
+                                                <span className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-muted text-[10px] font-semibold">
+                                                  {tx("محايد", "Neutral")}
+                                                </span>
+                                              )}
+                                              {scoreVal !== null && (
+                                                <span
+                                                  dir="ltr"
+                                                  className="font-mono tabular-nums text-[10px] font-semibold text-text px-1 py-0.5 rounded bg-surface-2 border border-border"
+                                                >
+                                                  {Math.round(scoreVal)}
+                                                </span>
+                                              )}
+                                              {ignBadge && (
+                                                <span
+                                                  title={ignBadge.label}
+                                                  className={`px-1 py-0.5 rounded border text-[10px] font-semibold ${ignBadge.className}`}
+                                                >
+                                                  {ignBadge.shortLabel}
+                                                </span>
+                                              )}
+                                              {archVal && (
+                                                <span className="text-[10px] text-muted font-medium">
+                                                  {getArchetypeLabel(archVal, locale)}
+                                                </span>
+                                              )}
+                                            </>
+                                          );
+                                        })()}
                                         <TransitionBadge transition={s.transition} />
                                       </div>
                                     ) : (
@@ -2787,6 +2911,8 @@ export default function ScreenerPage() {
                                 market={marketParam}
                                 initialCoin={intel}
                                 colSpan={colSpan}
+                                oosHitRate={activeHealth?.oos_hit_rate ?? null}
+                                meanEvAtr={activeHealth?.mean_realized_ev_atr ?? null}
                                 onDetailLoaded={handleDetailLoaded}
                               />
                             )}

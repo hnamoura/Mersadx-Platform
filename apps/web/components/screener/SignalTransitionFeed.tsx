@@ -21,13 +21,19 @@ import { useToast } from "@/lib/toast";
 import {
   formatNullablePercent,
   formatSignedAtr,
+  getArchetypeLabel,
+  getConfluenceBadge,
   getFeatureLabel,
+  getIgnitionBadge,
   getRegimeMeta,
   isExcludedNonCryptoPerp,
   isFiniteNumber,
+  type ConfluenceTier,
+  type IgnitionStatus,
   type PositioningTier,
   type RegimeKey,
   type ScreenerCoinIntelligence,
+  type SetupArchetype,
   type SignalDirection,
   type SignalTransition,
 } from "@/lib/screener-intelligence";
@@ -38,9 +44,11 @@ export const MAX_TRANSITION_ENTRIES = 60;
 
 export type TransitionTypeFilter = "new_flip" | "all" | "entered" | "flipped" | "exited";
 export type TransitionDirectionFilter = "all" | "long" | "short";
+export type TransitionSortMode = "latest" | "best_rank";
 export type TransitionQuantFilter =
   | "actionable"
   | "building"
+  | "igniting"
   | "coil"
   | "trend"
   | "squeeze_stress"
@@ -62,6 +70,11 @@ export interface SignalTransitionEntry {
   whaleRetailDivergence: number | null;
   fundingRate: number | null;
   positioningTier: PositioningTier | null;
+  setupRank?: number | null;
+  setupScore?: number | null;
+  ignitionStatus?: IgnitionStatus | null;
+  confluenceTier?: ConfluenceTier | null;
+  setupArchetype?: SetupArchetype | null;
   enteredAt: string | null;
   buildingEnteredAt?: string | null;
   entryPrice: number | null;
@@ -149,6 +162,15 @@ function buildTransitionEntryFromCoin(
       ? coin.derivatives!.funding_rate
       : null,
     positioningTier: coin.derivatives?.positioning_tier ?? null,
+    setupRank:
+      coin.setup_ranking?.setup_rank ??
+      (isFiniteNumber(sig.setup_rank) ? sig.setup_rank : null),
+    setupScore:
+      coin.setup_ranking?.setup_score ??
+      (isFiniteNumber(sig.setup_score) ? sig.setup_score : null),
+    ignitionStatus: coin.setup_ranking?.ignition_status ?? sig.ignition_status ?? null,
+    confluenceTier: coin.setup_ranking?.confluence_tier ?? sig.confluence_tier ?? null,
+    setupArchetype: coin.setup_ranking?.setup_archetype ?? sig.setup_archetype ?? null,
     enteredAt: effEnteredAt,
     buildingEnteredAt: stickyBldEnteredAt,
     entryPrice: isFiniteNumber(sig.entry_price) ? sig.entry_price : null,
@@ -372,8 +394,9 @@ const QUANT_FILTER_PILLS: Array<{
   labelAr: string;
   labelEn: string;
 }> = [
-  { id: "actionable", labelAr: "قابلة للتنفيذ (LCB > 0)", labelEn: "Actionable (EV LCB > 0)" },
-  { id: "building", labelAr: "تشكّل قبل الحركة", labelEn: "Pre-Move Building" },
+  { id: "actionable", labelAr: "مؤكدة (EV LCB > 0)", labelEn: "Actionable (EV LCB > 0)" },
+  { id: "building", labelAr: "مراقبة · تشكّل", labelEn: "Pre-Move Building" },
+  { id: "igniting", labelAr: "⚡ شرارة فورية", labelEn: "⚡ Igniting Now" },
   { id: "coil", labelAr: "ضغط تقلب", labelEn: "Coil" },
   { id: "trend", labelAr: "اتجاه", labelEn: "Trend" },
   { id: "squeeze_stress", labelAr: "ضغط تصفية", labelEn: "Squeeze Stress" },
@@ -409,11 +432,21 @@ export function SignalTransitionFeed({
   // Full quant-style filter state (defaults: NEW/FLIP + Latest per Symbol)
   const [typeFilter, setTypeFilter] = React.useState<TransitionTypeFilter>("new_flip");
   const [dirFilter, setDirFilter] = React.useState<TransitionDirectionFilter>("all");
+  const [sortMode, setSortMode] = React.useState<TransitionSortMode>("latest");
   const [quantFilters, setQuantFilters] = React.useState<Set<TransitionQuantFilter>>(
     () => new Set()
   );
   const [dedupeLatest, setDedupeLatest] = React.useState(true);
   const [searchText, setSearchText] = React.useState("");
+
+  const liveCoinMap = React.useMemo(() => {
+    const map = new Map<string, ScreenerCoinIntelligence>();
+    for (const c of coins ?? []) {
+      if (isExcludedNonCryptoPerp(c.symbol)) continue;
+      map.set(c.symbol.toUpperCase(), c);
+    }
+    return map;
+  }, [coins]);
 
   const watchlistSymbols = React.useMemo(
     () => new Set(watchlist.map((w) => w.symbol.toUpperCase())),
@@ -466,8 +499,14 @@ export function SignalTransitionFeed({
   const toggleQuantFilter = (id: TransitionQuantFilter) => {
     setQuantFilters((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        // Mutual exclusion between Confirmed Actionable and Watch-Only Pre-Move Building
+        if (id === "actionable") next.delete("building");
+        if (id === "building") next.delete("actionable");
+        next.add(id);
+      }
       return next;
     });
   };
@@ -475,6 +514,7 @@ export function SignalTransitionFeed({
   const isFiltered =
     typeFilter !== "new_flip" ||
     dirFilter !== "all" ||
+    sortMode !== "latest" ||
     quantFilters.size > 0 ||
     !dedupeLatest ||
     searchText.trim().length > 0;
@@ -482,6 +522,7 @@ export function SignalTransitionFeed({
   const resetFilters = () => {
     setTypeFilter("new_flip");
     setDirFilter("all");
+    setSortMode("latest");
     setQuantFilters(new Set());
     setDedupeLatest(true);
     setSearchText("");
@@ -524,17 +565,44 @@ export function SignalTransitionFeed({
       .sort((a, b) => (b.evLcb ?? -Infinity) - (a.evLcb ?? -Infinity));
   }, [coins, entries, timeframe]);
 
+  const hydrateEntry = React.useCallback(
+    (entry: SignalTransitionEntry): SignalTransitionEntry => {
+      const live = liveCoinMap.get(entry.symbol.toUpperCase());
+      if (!live || live.timeframe !== entry.timeframe) return entry;
+      const sig = live.signal_state;
+      const sr = live.setup_ranking;
+      return {
+        ...entry,
+        isActionable: Boolean(sig.is_actionable),
+        setupRank:
+          sr?.setup_rank ??
+          (isFiniteNumber(sig.setup_rank) ? sig.setup_rank : entry.setupRank ?? null),
+        setupScore:
+          sr?.setup_score ??
+          (isFiniteNumber(sig.setup_score) ? sig.setup_score : entry.setupScore ?? null),
+        ignitionStatus: sr?.ignition_status ?? sig.ignition_status ?? entry.ignitionStatus ?? null,
+        confluenceTier: sr?.confluence_tier ?? sig.confluence_tier ?? entry.confluenceTier ?? null,
+        setupArchetype: sr?.setup_archetype ?? sig.setup_archetype ?? entry.setupArchetype ?? null,
+        coin: live,
+      };
+    },
+    [liveCoinMap]
+  );
+
   const filteredEntries = React.useMemo(() => {
     const buildingSelected = quantFilters.has("building");
-    let list = entries;
+    let list = entries.map(hydrateEntry);
 
     // When Pre-Move Building is selected, surface active building launchpad coins live
     // so users never see 0 / 60 while the table has building setups.
     if (buildingSelected) {
       const seenBld = new Set<string>();
       const combined: SignalTransitionEntry[] = [];
-      for (const item of entries) {
-        if (item.coin?.signal_state?.pre_move_stage === "building" || item.transition === "building") {
+      for (const item of list) {
+        if (
+          (item.coin?.signal_state?.pre_move_stage === "building" || item.transition === "building") &&
+          !item.isActionable
+        ) {
           const k = `${item.symbol.toUpperCase()}:${item.timeframe}`;
           if (seenBld.has(k)) continue;
           seenBld.add(k);
@@ -545,7 +613,7 @@ export function SignalTransitionFeed({
         const k = `${bld.symbol.toUpperCase()}:${bld.timeframe}`;
         if (seenBld.has(k)) continue;
         seenBld.add(k);
-        combined.push(bld);
+        combined.push(hydrateEntry(bld));
       }
       list = combined;
     }
@@ -566,7 +634,13 @@ export function SignalTransitionFeed({
     // 2) Transition type filter (bypass default NEW/FLIP hide when Pre-Move Building is active)
     if (!buildingSelected) {
       if (typeFilter === "new_flip") {
-        list = list.filter((e) => e.transition === "entered" || e.transition === "flipped");
+        list = list.filter(
+          (e) =>
+            (e.transition === "entered" || e.transition === "flipped") &&
+            (e.transition as string) !== "building"
+        );
+      } else if (typeFilter === "entered" || typeFilter === "flipped") {
+        list = list.filter((e) => e.transition === typeFilter);
       } else if (typeFilter !== "all") {
         list = list.filter((e) => e.transition === typeFilter);
       }
@@ -585,13 +659,21 @@ export function SignalTransitionFeed({
       }
       list = list.filter((e) => {
         if (quantFilters.has("actionable")) {
-          const ok = e.isActionable || (e.evLcb !== null && e.evLcb > 0);
-          if (!ok) return false;
+          // STRICT separation: NEVER allow unconfirmed BUILDING cards under Actionable even if evLcb > 0
+          if (e.transition === "building" || e.isActionable !== true) return false;
         }
         if (buildingSelected) {
           const isBuilding =
-            e.coin?.signal_state?.pre_move_stage === "building" || e.transition === "building";
+            (e.coin?.signal_state?.pre_move_stage === "building" || e.transition === "building") &&
+            !e.isActionable;
           if (!isBuilding) return false;
+        }
+        if (quantFilters.has("igniting")) {
+          const ignStatus =
+            e.ignitionStatus ??
+            e.coin?.setup_ranking?.ignition_status ??
+            e.coin?.signal_state?.ignition_status;
+          if (ignStatus !== "igniting") return false;
         }
         if (regimeTargets.length > 0 && !regimeTargets.includes(e.dominantRegime)) {
           return false;
@@ -614,8 +696,31 @@ export function SignalTransitionFeed({
       list = list.filter((e) => e.symbol.toUpperCase().includes(q));
     }
 
+    // 6) Sort mode: Best Rank vs Latest
+    if (sortMode === "best_rank") {
+      list = [...list].sort((a, b) => {
+        const ra = isFiniteNumber(a.setupRank) ? a.setupRank : Number.POSITIVE_INFINITY;
+        const rb = isFiniteNumber(b.setupRank) ? b.setupRank : Number.POSITIVE_INFINITY;
+        if (ra !== rb) return ra - rb;
+        const sa = isFiniteNumber(a.setupScore) ? a.setupScore : -1;
+        const sb = isFiniteNumber(b.setupScore) ? b.setupScore : -1;
+        if (sa !== sb) return sb - sa;
+        return b.timestampMs - a.timestampMs;
+      });
+    }
+
     return list;
-  }, [entries, activeBuildingEntries, dedupeLatest, typeFilter, dirFilter, quantFilters, searchText]);
+  }, [
+    entries,
+    hydrateEntry,
+    activeBuildingEntries,
+    dedupeLatest,
+    typeFilter,
+    dirFilter,
+    sortMode,
+    quantFilters,
+    searchText,
+  ]);
 
   const totalPoolCount = quantFilters.has("building")
     ? Math.max(entries.length, filteredEntries.length)
@@ -815,6 +920,32 @@ export function SignalTransitionFeed({
               </button>
             </div>
 
+            {/* Sort Toggle: Best Rank vs Latest */}
+            <div className="inline-flex items-center rounded-md border border-border bg-surface-2 p-0.5">
+              <button
+                type="button"
+                data-testid="transition-sort-best_rank"
+                aria-pressed={sortMode === "best_rank"}
+                onClick={() => setSortMode("best_rank")}
+                className={`px-1.5 py-0.5 rounded font-semibold transition-colors whitespace-nowrap ${
+                  sortMode === "best_rank" ? "bg-accent text-white" : "text-muted hover:text-text"
+                }`}
+              >
+                {tx("الأقوى ترتيباً", "Best Rank")}
+              </button>
+              <button
+                type="button"
+                data-testid="transition-sort-latest"
+                aria-pressed={sortMode === "latest"}
+                onClick={() => setSortMode("latest")}
+                className={`px-1.5 py-0.5 rounded font-semibold transition-colors whitespace-nowrap ${
+                  sortMode === "latest" ? "bg-accent text-white" : "text-muted hover:text-text"
+                }`}
+              >
+                {tx("الأحدث", "Latest")}
+              </button>
+            </div>
+
             {/* Compact Symbol Search */}
             <div className="relative">
               <Search className="w-2.5 h-2.5 text-muted absolute start-1.5 top-1/2 -translate-y-1/2" />
@@ -913,14 +1044,22 @@ export function SignalTransitionFeed({
                   entry.transition === "entered"
                     ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
                     : entry.transition === "flipped"
-                      ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                      ? "border-cyan-500/40 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300"
                       : entry.transition === "building"
-                        ? entry.direction === "long"
-                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-                          : entry.direction === "short"
-                            ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400"
-                            : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35"
                         : "border-border bg-surface text-muted";
+
+                const trBadgeTitle =
+                  entry.transition === "building"
+                    ? tx("بانتظار التأكيد — للمراقبة فقط", "Awaiting confirmation — watch only")
+                    : undefined;
+
+                const rankVal = isFiniteNumber(entry.setupRank) ? entry.setupRank : null;
+                const ignStatus = entry.ignitionStatus ?? null;
+                const ignBadge = ignStatus ? getIgnitionBadge(ignStatus, locale) : null;
+                const archVal = entry.setupArchetype ?? null;
+                const confTier = entry.confluenceTier ?? null;
+                const confBadge = confTier ? getConfluenceBadge(confTier, locale) : null;
 
                 return (
                   <div
@@ -935,10 +1074,23 @@ export function SignalTransitionFeed({
                         onSelectSymbol(entry.symbol);
                       }
                     }}
-                    className="shrink-0 min-w-[245px] max-w-[285px] rounded-lg border border-border bg-surface-2 hover:border-accent/60 p-2 text-[11px] space-y-1 cursor-pointer transition-colors"
+                    className="shrink-0 min-w-[255px] max-w-[300px] rounded-lg border border-border bg-surface-2 hover:border-accent/60 p-2 text-[11px] space-y-1 cursor-pointer transition-colors"
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <div className="flex items-center gap-1 min-w-0">
+                        {rankVal !== null && (
+                          <span
+                            dir="ltr"
+                            data-testid={`transition-rank-${entry.symbol}`}
+                            className={`px-1 py-0.2 rounded border font-mono text-[9px] font-bold shrink-0 ${
+                              rankVal <= 3
+                                ? "border-accent/50 bg-accent/15 text-accent"
+                                : "border-border bg-surface text-muted"
+                            }`}
+                          >
+                            #{rankVal}
+                          </span>
+                        )}
                         <span dir="ltr" className="font-mono font-bold text-text truncate">
                           {entry.symbol}
                         </span>
@@ -946,14 +1098,16 @@ export function SignalTransitionFeed({
                           {entry.timeframe}
                         </span>
                         <span
-                          className={`px-1 py-0.2 rounded border text-[9px] font-bold ${trBadgeClass}`}
+                          title={trBadgeTitle}
+                          data-testid={`transition-badge-${entry.symbol}`}
+                          className={`px-1 py-0.2 rounded border text-[9px] font-bold whitespace-nowrap ${trBadgeClass}`}
                         >
                           {entry.transition === "entered"
-                            ? tx("جديد", "NEW")
+                            ? tx("مؤكد · جديد", "CONFIRMED · NEW")
                             : entry.transition === "flipped"
-                              ? tx("انقلب", "FLIP")
+                              ? tx("انقلاب", "FLIP")
                               : entry.transition === "building"
-                                ? tx("تشكّل", "BUILDING")
+                                ? tx("مراقبة · تشكّل", "WATCH · BUILDING")
                                 : tx("خروج", "EXIT")}
                         </span>
                       </div>
@@ -983,7 +1137,32 @@ export function SignalTransitionFeed({
                           {regPctText}
                         </span>
                       </span>
+                      {ignBadge && (
+                        <span
+                          data-testid={`transition-ignition-${entry.symbol}`}
+                          className={`px-1.5 py-0.5 rounded border text-[9px] font-semibold whitespace-nowrap ${ignBadge.className}`}
+                        >
+                          {ignBadge.label}
+                        </span>
+                      )}
                     </div>
+
+                    {(archVal || confBadge) && (
+                      <div className="flex flex-wrap items-center gap-1 text-[9px]">
+                        {archVal && (
+                          <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-text font-medium whitespace-nowrap">
+                            {getArchetypeLabel(archVal, locale)}
+                          </span>
+                        )}
+                        {confBadge && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded border font-medium whitespace-nowrap ${confBadge.className}`}
+                          >
+                            {confBadge.shortLabel}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
                       <span

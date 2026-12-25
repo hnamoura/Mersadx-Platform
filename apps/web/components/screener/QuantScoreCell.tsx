@@ -7,7 +7,9 @@ import {
   formatRankPct,
   formatSignedAtr,
   formatZScore,
+  getArchetypeLabel,
   getFeatureLabel,
+  getIgnitionBadge,
   getRegimeMeta,
   isFiniteNumber,
   type ScreenerCoinIntelligence,
@@ -99,18 +101,14 @@ export function BuildingBadge({
 }) {
   const { tx } = useLocale();
   if (stage !== "building") return null;
-  const colorClass =
-    direction === "long"
-      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
-      : direction === "short"
-        ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400"
-        : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+  // Strictly amber for watch-only BUILDING so it never looks like confirmed emerald signals
+  const colorClass = "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35";
   const label =
     direction === "long"
       ? tx("▲ شراء · تشكّل", "▲ Long · BUILDING")
       : direction === "short"
         ? tx("▼ بيع · تشكّل", "▼ Short · BUILDING")
-        : tx("تشكّل", "BUILDING");
+        : tx("مراقبة · تشكّل", "WATCH · BUILDING");
 
   return (
     <span
@@ -196,6 +194,16 @@ export function QuantScoreCell({
       : "border-emerald-500/45 bg-emerald-500/10"
     : "border-border bg-surface-2 hover:border-accent/50";
 
+  const sr = intel.setup_ranking ?? null;
+  const rankVal =
+    sr?.setup_rank ??
+    (isFiniteNumber(intel.signal_state.setup_rank) ? intel.signal_state.setup_rank : null);
+  const scoreVal =
+    sr?.setup_score ??
+    (isFiniteNumber(intel.signal_state.setup_score) ? intel.signal_state.setup_score : null);
+  const ignStatus = sr?.ignition_status ?? intel.signal_state.ignition_status ?? null;
+  const ignBadge = ignStatus ? getIgnitionBadge(ignStatus, locale) : null;
+  const archVal = sr?.setup_archetype ?? intel.signal_state.setup_archetype ?? null;
   const top3 = intel.top_drivers.slice(0, 3);
 
   return (
@@ -225,10 +233,44 @@ export function QuantScoreCell({
             }`}
           />
         )}
+        {rankVal !== null && (
+          <span
+            dir="ltr"
+            data-testid={`quant-rank-${intel.symbol}`}
+            className={`px-1 py-0.2 rounded border font-mono tabular-nums text-[10px] font-bold whitespace-nowrap ${
+              rankVal <= 3
+                ? "border-accent/50 bg-accent/15 text-accent"
+                : "border-border bg-surface text-muted"
+            }`}
+          >
+            #{rankVal}
+          </span>
+        )}
         <SignalDirectionProb intel={intel} />
         <span dir="ltr" className={`font-mono tabular-nums text-xs ${evClass}`}>
           {formatSignedAtr(ev)}
         </span>
+        {scoreVal !== null && (
+          <span
+            dir="ltr"
+            className="font-mono tabular-nums text-[10px] font-semibold text-muted"
+          >
+            {Math.round(scoreVal)}
+          </span>
+        )}
+        {ignBadge && (
+          <span
+            title={ignBadge.label}
+            className="text-[10px] leading-none whitespace-nowrap"
+          >
+            {ignBadge.icon}
+          </span>
+        )}
+        {archVal && (
+          <span className="hidden xl:inline text-[10px] text-muted font-medium whitespace-nowrap">
+            {getArchetypeLabel(archVal, locale)}
+          </span>
+        )}
         {isBuilding && (
           <BuildingBadge
             symbol={intel.symbol}

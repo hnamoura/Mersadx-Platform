@@ -3,6 +3,8 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
+  Activity,
+  AlertTriangle,
   BarChart3,
   Check,
   ExternalLink,
@@ -26,10 +28,14 @@ import {
   formatSignedAtr,
   formatSignedLog,
   formatZScore,
+  getArchetypeLabel,
+  getConfluenceBadge,
   getFeatureLabel,
+  getIgnitionBadge,
   getRegimeMeta,
   isFiniteNumber,
   type MatchedAnalogue,
+  type ModelTransparency,
   type ScreenerCoinIntelligence,
   type ScreenerIntelTimeframe,
   type ScreenerMarket,
@@ -41,6 +47,8 @@ export interface ScreenerRowDrawerProps {
   market: ScreenerMarket;
   initialCoin?: ScreenerCoinIntelligence | null;
   colSpan: number;
+  oosHitRate?: number | null;
+  meanEvAtr?: number | null;
   onDetailLoaded?: (coin: ScreenerCoinIntelligence) => void;
 }
 
@@ -98,6 +106,8 @@ export function ScreenerRowDrawer({
   market,
   initialCoin,
   colSpan,
+  oosHitRate,
+  meanEvAtr,
   onDetailLoaded,
 }: ScreenerRowDrawerProps) {
   const router = useRouter();
@@ -113,6 +123,7 @@ export function ScreenerRowDrawer({
     initialCoin ?? null
   );
   const [analogues, setAnalogues] = React.useState<MatchedAnalogue[]>([]);
+  const [modelTrans, setModelTrans] = React.useState<ModelTransparency | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
 
@@ -134,6 +145,9 @@ export function ScreenerRowDrawer({
         }
         if (Array.isArray(res.matched_analogues)) {
           setAnalogues(res.matched_analogues);
+        }
+        if (res.model_transparency) {
+          setModelTrans(res.model_transparency);
         }
         if (res.error && !res.coin) {
           setErrorMsg(res.error);
@@ -208,6 +222,34 @@ export function ScreenerRowDrawer({
   const whaleDiv = deriv?.whale_retail_divergence ?? null;
   const whaleDivZ = coin?.z_vector?.whale_retail_divergence ?? null;
   const whaleDivRank = coin?.market_ranks?.whale_retail_divergence ?? null;
+
+  const sr = coin?.setup_ranking ?? null;
+  const effOosHit = oosHitRate ?? modelTrans?.oos_hit_rate ?? null;
+  const effMeanEv = meanEvAtr ?? modelTrans?.mean_realized_ev_atr ?? null;
+  const showCalibrationNote =
+    (isFiniteNumber(effOosHit) && effOosHit < 0.5) ||
+    (isFiniteNumber(effMeanEv) && effMeanEv <= 0);
+
+  const setupSummaryText = (() => {
+    if (!coin || !sr) return null;
+    const isAct = coin.signal_state.is_actionable;
+    if (sr.ignition_status === "extended") {
+      return tx(
+        "السعر ممتد بالفعل بعيداً عن VWAP/EMA20 — مخاطر المطاردة مرتفعة.",
+        "Price already extended away from VWAP/EMA20 — chasing risk elevated."
+      );
+    }
+    if (isAct && sr.ignition_status === "igniting") {
+      return tx(
+        "إشارة مؤكدة مع شرارة انطلاق نشطة قرب هيكل قاع/قمة مناسب.",
+        "Confirmed trigger with active ignition spark near dip/rip structure."
+      );
+    }
+    return tx(
+      "منصة انطلاق للمراقبة — التجميع قيد التشكّل بانتظار الشرارة والتأكيد.",
+      "Watchlist launchpad — accumulation building, awaiting ignition & confirmation."
+    );
+  })();
 
   return (
     <tr
@@ -338,7 +380,161 @@ export function ScreenerRowDrawer({
               )}
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+            <div className="space-y-3">
+              {/* 5-Pillar Setup Rank & Timing Breakdown Card */}
+              {sr && (
+                <div
+                  data-testid="drawer-card-setup-ranking"
+                  className="rounded-xl bg-surface-2 border border-border p-3 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-text">
+                      <Activity className="w-3.5 h-3.5 text-accent shrink-0" />
+                      <span>{tx("تفصيل الترتيب والتوقيت", "Setup Rank & Timing Breakdown")}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      {isFiniteNumber(sr.setup_rank) && (
+                        <span
+                          dir="ltr"
+                          className="px-1.5 py-0.5 rounded border border-accent/50 bg-accent/15 text-accent font-mono tabular-nums font-bold"
+                        >
+                          #{sr.setup_rank} {sr.direction === "short" ? "Short" : "Long"}
+                        </span>
+                      )}
+                      {!isFiniteNumber(sr.setup_rank) && (
+                        <span className="px-1.5 py-0.5 rounded border border-border bg-surface text-muted font-medium">
+                          {sr.direction === "short"
+                            ? tx("▼ بيع", "▼ Short")
+                            : tx("▲ شراء", "▲ Long")}
+                        </span>
+                      )}
+                      <span
+                        dir="ltr"
+                        className="font-mono tabular-nums font-bold text-text px-1.5 py-0.5 rounded bg-surface border border-border"
+                      >
+                        {Math.round(sr.setup_score)}/100
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-text font-medium">
+                        {getArchetypeLabel(sr.setup_archetype, locale)}
+                      </span>
+                      {(() => {
+                        const ign = getIgnitionBadge(sr.ignition_status, locale);
+                        return (
+                          <span
+                            className={`px-1.5 py-0.5 rounded border font-semibold ${ign.className}`}
+                          >
+                            {ign.label}
+                          </span>
+                        );
+                      })()}
+                      {(() => {
+                        const conf = getConfluenceBadge(sr.confluence_tier, locale);
+                        return (
+                          <span
+                            className={`px-1.5 py-0.5 rounded border font-semibold ${conf.className}`}
+                          >
+                            {conf.label}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+                    {(
+                      [
+                        {
+                          key: "edge",
+                          label: tx("الميزة الإحصائية", "Edge"),
+                          val: sr.pillars.edge,
+                        },
+                        {
+                          key: "location",
+                          label: tx("موقع القاع/القمة", "Dip/Rip Location"),
+                          val: sr.pillars.location,
+                        },
+                        {
+                          key: "smart_money",
+                          label: tx("الحيتان والوقود", "Smart Money & Fuel"),
+                          val: sr.pillars.smart_money,
+                        },
+                        {
+                          key: "ignition",
+                          label: tx("شرارة الانطلاق", "Ignition Spark"),
+                          val: sr.pillars.ignition,
+                        },
+                        {
+                          key: "regime",
+                          label: tx("جودة النظام", "Regime Quality"),
+                          val: sr.pillars.regime,
+                        },
+                      ] as const
+                    ).map((pillar) => {
+                      const hasVal = isFiniteNumber(pillar.val);
+                      const isPos = hasVal && pillar.val >= 0;
+                      const halfPct = hasVal ? Math.min(50, Math.abs(pillar.val) * 50) : 0;
+                      return (
+                        <div
+                          key={pillar.key}
+                          data-testid={`drawer-pillar-${pillar.key}`}
+                          className="rounded-lg bg-surface border border-border/80 p-2 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-1 text-[10px]">
+                            <span className="text-muted truncate">{pillar.label}</span>
+                            <span
+                              dir="ltr"
+                              className={`font-mono tabular-nums font-semibold shrink-0 ${
+                                !hasVal ? "text-muted" : isPos ? "text-up" : "text-down"
+                              }`}
+                            >
+                              {hasVal
+                                ? `${pillar.val > 0 ? "+" : ""}${pillar.val.toFixed(2)}`
+                                : "—"}
+                            </span>
+                          </div>
+                          <div
+                            dir="ltr"
+                            className="relative h-1.5 rounded-full bg-surface-2 border border-border/70 overflow-hidden"
+                          >
+                            <div className="absolute left-1/2 top-0 bottom-0 w-px bg-border" />
+                            {hasVal && (
+                              <div
+                                className={`absolute top-0 bottom-0 ${isPos ? "bg-up" : "bg-down"}`}
+                                style={
+                                  isPos
+                                    ? { left: "50%", width: `${halfPct.toFixed(1)}%` }
+                                    : { right: "50%", width: `${halfPct.toFixed(1)}%` }
+                                }
+                              />
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {setupSummaryText && (
+                    <p className="text-[11px] text-muted">{setupSummaryText}</p>
+                  )}
+
+                  {showCalibrationNote && (
+                    <div
+                      data-testid="drawer-calibration-note"
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[11px]"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {tx(
+                          "معايرة النموذج قيد النضوج — تحقق من هيكل الشارت والمشتقات.",
+                          "Model OOS calibration maturing — verify chart structure & derivatives before acting."
+                        )}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
               {/* Card 1: Whale vs. Retail Positioning */}
               <div
                 data-testid="drawer-card-positioning"
@@ -618,6 +814,7 @@ export function ScreenerRowDrawer({
                     </div>
                   </div>
                 )}
+              </div>
               </div>
             </div>
           )}

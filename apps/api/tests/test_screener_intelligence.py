@@ -1707,5 +1707,469 @@ async def test_1_to_3_priority_ab_schedule_advances_past_105_coins_and_okx_top_t
         assert b_turns >= 3 * a_turns
 
 
+# ── Part 7: Phase G Final Decision Layer — 5-Pillar Ranking & Anti-Flap ──────
+
+
+def _make_positive_snaps(count: int = 50, y_val: float = 1.4, seed: int = 123) -> List[Dict[str, Any]]:
+    rng = np.random.default_rng(seed)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    snaps: List[Dict[str, Any]] = []
+    for _ in range(count):
+        z = {
+            "atr_pct": 0.6 + float(rng.normal(0, 0.05)),
+            "kaufman_efficiency": 0.7 + float(rng.normal(0, 0.05)),
+            "return_autocorr": 0.4 + float(rng.normal(0, 0.05)),
+        }
+        snaps.append(
+            {
+                "symbol": "ANCHOR",
+                "timeframe": "1h",
+                "market": "crypto",
+                "z_vector": z,
+                "regime_probs": {"coil": 0.5, "trend": 0.2, "chop": 0.1, "squeeze_stress": 0.2},
+                "y_4h": y_val + float(rng.normal(0, 0.12)),
+                "mfe_4h": max(y_val + 0.5, 0.4),
+                "mae_4h": min(y_val - 1.6, -0.25),
+                "created_at": now_iso,
+            }
+        )
+    return snaps
+
+
+def test_five_pillar_dip_beats_chased_long_and_falling_knife():
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    snaps = _make_positive_snaps(count=55, y_val=1.5)
+
+    dip_cand = {
+        "symbol": "DIPUSDT",
+        "price": 100.0,
+        "atr": 2.0,
+        "price_change_pct": 0.8,
+        "raw_features": {
+            "atr_pct": 2.0,
+            "atr_percentile": 0.2,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -1.2,
+            "ema20_stretch_atr": -1.0,
+            "rvol_log": 0.9,
+            "mtf_alignment": 0.6,
+            "whale_retail_divergence": 0.65,
+            "oi_absorption": 1.2,
+            "oi_accel_15m": 2.0,
+            "funding_annualized_pct": -15.0,
+            "spot_perp_vol_ratio": 0.8,
+            "taker_bs_log": 0.55,
+        },
+        "z_self": {
+            "atr_pct": 0.6,
+            "atr_percentile": -0.7,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -1.2,
+            "ema20_stretch_atr": -1.0,
+            "rvol_log": 0.9,
+            "mtf_alignment": 0.6,
+            "whale_retail_divergence": 1.4,
+            "oi_absorption": 1.1,
+            "oi_accel_15m": 1.3,
+            "funding_annualized_pct": -0.9,
+            "spot_perp_vol_ratio": 0.7,
+            "taker_bs_log": 0.9,
+        },
+        "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+    }
+    chased_cand = {
+        "symbol": "CHASEDUSDT",
+        "price": 120.0,
+        "atr": 2.0,
+        "price_change_pct": 18.0,
+        "raw_features": {
+            "atr_pct": 2.0,
+            "atr_percentile": 0.8,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": 2.4,
+            "ema20_stretch_atr": 2.2,
+            "rvol_log": 0.9,
+            "mtf_alignment": 0.6,
+            "whale_retail_divergence": -0.2,
+            "oi_absorption": -0.3,
+            "oi_accel_15m": 0.1,
+            "funding_annualized_pct": 35.0,
+            "spot_perp_vol_ratio": 0.2,
+            "taker_bs_log": 0.2,
+        },
+        "z_self": {
+            "atr_pct": 0.6,
+            "atr_percentile": 0.7,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": 2.4,
+            "ema20_stretch_atr": 2.2,
+            "rvol_log": 0.9,
+            "mtf_alignment": 0.6,
+            "whale_retail_divergence": -0.5,
+            "oi_absorption": -0.4,
+            "oi_accel_15m": 0.1,
+            "funding_annualized_pct": 1.2,
+            "spot_perp_vol_ratio": -0.3,
+            "taker_bs_log": 0.2,
+        },
+        "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+    }
+    knife_cand = {
+        "symbol": "KNIFEUSDT",
+        "price": 70.0,
+        "atr": 3.0,
+        "price_change_pct": -22.0,
+        "raw_features": {
+            "atr_pct": 2.0,
+            "atr_percentile": 0.3,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -3.6,
+            "ema20_stretch_atr": -3.4,
+            "rvol_log": 0.8,
+            "mtf_alignment": 0.5,
+            "whale_retail_divergence": 0.5,
+            "oi_absorption": 0.8,
+            "oi_accel_15m": 1.5,
+            "funding_annualized_pct": -10.0,
+            "spot_perp_vol_ratio": 0.5,
+            "taker_bs_log": 0.4,
+        },
+        "z_self": {
+            "atr_pct": 0.6,
+            "atr_percentile": -0.5,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -3.6,
+            "ema20_stretch_atr": -3.4,
+            "rvol_log": 0.8,
+            "mtf_alignment": 0.5,
+            "whale_retail_divergence": 1.1,
+            "oi_absorption": 0.7,
+            "oi_accel_15m": 1.0,
+            "funding_annualized_pct": -0.7,
+            "spot_perp_vol_ratio": 0.4,
+            "taker_bs_log": 0.7,
+        },
+        "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+    }
+
+    scored, _ = engine.score_cross_section(
+        [dip_cand, chased_cand, knife_cand],
+        snaps,
+        timeframe="1h",
+        market="crypto",
+        now_epoch=1_766_628_000.0,
+    )
+    by_sym = {c["symbol"]: c for c in scored}
+    dip = by_sym["DIPUSDT"]
+    chased = by_sym["CHASEDUSDT"]
+    knife = by_sym["KNIFEUSDT"]
+
+    assert dip["setup_ranking"]["setup_rank"] == 1
+    assert dip["setup_ranking"]["direction"] == "long"
+    assert dip["setup_ranking"]["setup_archetype"] == "dip_accumulation"
+    assert dip["setup_ranking"]["ignition_status"] == "igniting"
+    assert dip["setup_ranking"]["confluence_tier"] == "full_confluence"
+
+    # Already-pumped long MUST be marked extended and ranked behind DIPUSDT
+    assert chased["setup_ranking"]["ignition_status"] == "extended"
+    assert chased["setup_ranking"]["setup_archetype"] == "extended_late"
+    assert chased["setup_ranking"]["setup_rank"] > dip["setup_ranking"]["setup_rank"]
+
+    # Falling-knife guard: smoothed_s > 2.5 MUST block full_confluence and damp location score
+    assert knife["setup_ranking"]["confluence_tier"] != "full_confluence"
+    assert knife["setup_ranking"]["pillars"]["location"] < dip["setup_ranking"]["pillars"]["location"]
+    assert knife["setup_ranking"]["setup_score"] < dip["setup_ranking"]["setup_score"]
+
+
+def test_five_pillar_rip_beats_dumped_short():
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    snaps = _make_positive_snaps(count=55, y_val=-1.5, seed=77)
+
+    rip_short = {
+        "symbol": "RIPUSDT",
+        "price": 120.0,
+        "atr": 2.0,
+        "price_change_pct": 12.0,
+        "raw_features": {
+            "atr_pct": 2.0,
+            "atr_percentile": 0.25,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": 1.3,
+            "ema20_stretch_atr": 1.1,
+            "rvol_log": 0.85,
+            "mtf_alignment": -0.7,
+            "whale_retail_divergence": -0.75,
+            "oi_absorption": 1.0,
+            "oi_accel_15m": 1.8,
+            "funding_annualized_pct": 32.0,
+            "taker_bs_log": -0.6,
+        },
+        "z_self": {
+            "atr_pct": 0.6,
+            "atr_percentile": -0.6,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": 1.3,
+            "ema20_stretch_atr": 1.1,
+            "rvol_log": 0.85,
+            "mtf_alignment": -0.7,
+            "whale_retail_divergence": -1.3,
+            "oi_absorption": 0.9,
+            "oi_accel_15m": 1.1,
+            "funding_annualized_pct": 1.1,
+            "taker_bs_log": -1.0,
+        },
+        "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+    }
+    dumped_short = {
+        "symbol": "DUMPEDUSDT",
+        "price": 80.0,
+        "atr": 2.0,
+        "price_change_pct": -18.0,
+        "raw_features": {
+            "atr_pct": 2.0,
+            "atr_percentile": 0.8,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -2.2,
+            "ema20_stretch_atr": -2.0,
+            "rvol_log": 0.5,
+            "mtf_alignment": -0.6,
+            "whale_retail_divergence": 0.3,
+            "oi_absorption": -0.2,
+            "oi_accel_15m": 0.0,
+            "funding_annualized_pct": -20.0,
+            "taker_bs_log": 0.2,
+        },
+        "z_self": {
+            "atr_pct": 0.6,
+            "atr_percentile": 0.6,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -2.2,
+            "ema20_stretch_atr": -2.0,
+            "rvol_log": 0.5,
+            "mtf_alignment": -0.6,
+            "whale_retail_divergence": 0.6,
+            "oi_absorption": -0.2,
+            "oi_accel_15m": 0.0,
+            "funding_annualized_pct": -0.8,
+            "taker_bs_log": 0.2,
+        },
+        "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+    }
+
+    scored, _ = engine.score_cross_section(
+        [rip_short, dumped_short],
+        snaps,
+        timeframe="1h",
+        market="crypto",
+        now_epoch=1_766_628_000.0,
+    )
+    by_sym = {c["symbol"]: c for c in scored}
+    assert by_sym["RIPUSDT"]["setup_ranking"]["direction"] == "short"
+    assert by_sym["RIPUSDT"]["setup_ranking"]["setup_rank"] == 1
+    assert by_sym["RIPUSDT"]["setup_ranking"]["setup_archetype"] == "rip_distribution"
+    assert by_sym["DUMPEDUSDT"]["setup_ranking"]["ignition_status"] == "extended"
+    assert by_sym["DUMPEDUSDT"]["setup_ranking"]["setup_rank"] > 1
+
+
+def test_anti_flap_hysteresis_ignition_extended_and_readonly_isolation():
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    snaps = _make_positive_snaps(count=55, y_val=1.4)
+
+    def _cand(vwap_z: float, taker_z: float, oi15_z: float, rvol_z: float, mtf_z: float):
+        return {
+            "symbol": "HYSTUSDT",
+            "price": 100.0,
+            "atr": 1.0,
+            "price_change_pct": 1.0,
+            "raw_features": {
+                "atr_pct": 2.0,
+                "kaufman_efficiency": 0.7,
+                "return_autocorr": 0.4,
+                "vwap_stretch_atr": vwap_z,
+                "ema20_stretch_atr": vwap_z,
+                "taker_bs_log": taker_z,
+                "oi_accel_15m": oi15_z,
+                "rvol_log": rvol_z,
+                "mtf_alignment": mtf_z,
+            },
+            "z_self": {
+                "atr_pct": 0.6,
+                "kaufman_efficiency": 0.7,
+                "return_autocorr": 0.4,
+                "vwap_stretch_atr": vwap_z,
+                "ema20_stretch_atr": vwap_z,
+                "taker_bs_log": taker_z,
+                "oi_accel_15m": oi15_z,
+                "rvol_log": rvol_z,
+                "mtf_alignment": mtf_z,
+            },
+            "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+        }
+
+    t0 = 1_766_628_000.0
+    # 1) Enter igniting cleanly (> 0.15 with >= 2 positive sub-signals)
+    s1, _ = engine.score_cross_section([_cand(-0.5, 0.8, 0.8, 0.8, 0.6)], snaps, now_epoch=t0)
+    assert s1[0]["setup_ranking"]["ignition_status"] == "igniting"
+
+    # 2) Dip smoothed_ignition into hysteresis band [0.05, 0.15] -> MUST HOLD "igniting"
+    st = engine._prev_state[("crypto", "1h", "HYSTUSDT")]
+    st["smoothed_ignition"] = 0.08
+    # Read-only update_state=False must NOT mutate state!
+    snap_state = dict(st)
+    ro, _ = engine.score_cross_section(
+        [_cand(-0.5, -1.5, -1.5, -1.5, -1.5)], snaps, update_state=False, now_epoch=t0 + 30
+    )
+    assert engine._prev_state[("crypto", "1h", "HYSTUSDT")] == snap_state
+    assert ro[0]["setup_ranking"]["setup_rank"] == 1  # pulled from _last_rank_cache
+
+    # Slight neutral tick keeping smoothed_ignition ~0.08 -> holds "igniting"
+    s2, _ = engine.score_cross_section([_cand(-0.5, 0.10, 0.10, 0.10, 0.10)], snaps, now_epoch=t0 + 60)
+    assert s2[0]["setup_ranking"]["ignition_status"] == "igniting"
+
+    # 3) Drop clearly below 0.05 -> exits "igniting" to "coiling"
+    st["smoothed_ignition"] = 0.02
+    s3, _ = engine.score_cross_section([_cand(-0.5, -0.5, -0.5, -0.5, -0.5)], snaps, now_epoch=t0 + 120)
+    assert s3[0]["setup_ranking"]["ignition_status"] == "coiling"
+
+    # 4) Extended Schmitt band: enter extended once EWMA-smoothed_s crosses < -1.05
+    s4, _ = engine.score_cross_section([_cand(2.0, 0.1, 0.1, 0.1, 0.1)], snaps, now_epoch=t0 + 180)
+    s4, _ = engine.score_cross_section([_cand(2.2, 0.1, 0.1, 0.1, 0.1)], snaps, now_epoch=t0 + 210)
+    s4, _ = engine.score_cross_section([_cand(2.4, 0.1, 0.1, 0.1, 0.1)], snaps, now_epoch=t0 + 240)
+    assert s4[0]["setup_ranking"]["ignition_status"] == "extended"
+
+    # Tick back to smoothed_s = -0.90 (still <= -0.75) -> MUST HOLD "extended"
+    st = engine._prev_state[("crypto", "1h", "HYSTUSDT")]
+    st["smoothed_s"] = -0.90
+    s5, _ = engine.score_cross_section([_cand(0.90, 0.5, 0.5, 0.5, 0.5)], snaps, now_epoch=t0 + 300)
+    assert s5[0]["setup_ranking"]["ignition_status"] == "extended"
+
+    # Cross back past -0.75 (e.g. smoothed_s = -0.50) -> releases "extended"
+    st["smoothed_s"] = -0.40
+    s6, _ = engine.score_cross_section([_cand(0.20, 0.5, 0.5, 0.5, 0.5)], snaps, now_epoch=t0 + 360)
+    assert s6[0]["setup_ranking"]["ignition_status"] != "extended"
+
+
+def test_strict_stage_ordering_and_zero_fabrication_missing_ls():
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    snaps = _make_positive_snaps(count=55, y_val=1.2)
+
+    # Pre-seed ACTUSDT as confirmed actionable (moderate score) and BLDUSDT as building (high raw technicals)
+    act_cand = {
+        "symbol": "ACTUSDT",
+        "price": 100.0,
+        "atr": 1.0,
+        "price_change_pct": 1.0,
+        "raw_features": {
+            "atr_pct": 2.0,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": 0.0,
+            "ema20_stretch_atr": 0.0,
+            "rvol_log": 0.1,
+            "mtf_alignment": 0.1,
+        },
+        "z_self": {
+            "atr_pct": 0.6,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": 0.0,
+            "ema20_stretch_atr": 0.0,
+            "rvol_log": 0.1,
+            "mtf_alignment": 0.1,
+        },
+        "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+    }
+    # BLDUSDT has milder technical edge so it stays in watch-only building (not auto-promoted to actionable)
+    bld_cand = {
+        "symbol": "BLDUSDT",
+        "price": 50.0,
+        "atr": 1.0,
+        "price_change_pct": 0.5,
+        "raw_features": {
+            "atr_pct": 1.5,
+            "kaufman_efficiency": 0.25,
+            "return_autocorr": 0.1,
+            "vwap_stretch_atr": -1.2,
+            "ema20_stretch_atr": -1.2,
+            "rvol_log": 0.9,
+            "mtf_alignment": 0.8,
+        },
+        "z_self": {
+            "atr_pct": 0.1,
+            "kaufman_efficiency": 0.1,
+            "return_autocorr": 0.05,
+            "vwap_stretch_atr": -1.2,
+            "ema20_stretch_atr": -1.2,
+            "rvol_log": 0.9,
+            "mtf_alignment": 0.8,
+        },
+        "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+    }
+    # Pre-seed states cleanly: ACTUSDT confirmed actionable, BLDUSDT watch-only building
+    engine._prev_state[("crypto", "1h", "ACTUSDT")] = {
+        "direction": "long",
+        "pre_move_stage": "actionable",
+        "smoothed_ev_long": 0.6,
+        "smoothed_ev_short": -0.6,
+        "smoothed_lcb_long": 0.25,
+        "smoothed_lcb_short": -1.0,
+        "qualify_streak_dir": "long",
+        "qualify_streak_count": 3,
+    }
+    engine._prev_state[("crypto", "1h", "BLDUSDT")] = {
+        "direction": "neutral",
+        "pre_move_stage": "building",
+        "building_direction": "long",
+        "smoothed_ev_long": 0.15,
+        "smoothed_ev_short": -0.15,
+        "smoothed_lcb_long": -0.15,
+        "smoothed_lcb_short": -0.9,
+        "smoothed_excursion_margin": 0.5,
+        "smoothed_regime_probs": {"coil": 0.5, "trend": 0.2, "chop": 0.1, "squeeze_stress": 0.2},
+    }
+    # Mildly positive snaps so BLDUSDT stays building (positive EV, negative LCB) while ACTUSDT holds actionable
+    mild_snaps = _make_positive_snaps(count=55, y_val=0.35)
+
+    scored, _ = engine.score_cross_section([bld_cand, act_cand], mild_snaps, now_epoch=1_766_628_000.0)
+    by_sym = {c["symbol"]: c for c in scored}
+    act = by_sym["ACTUSDT"]
+    bld = by_sym["BLDUSDT"]
+
+    # Strict stage ordering: confirmed actionable ALWAYS beats building!
+    assert act["signal_state"]["is_actionable"] is True
+    assert bld["signal_state"]["pre_move_stage"] == "building"
+    assert act["setup_ranking"]["setup_rank"] == 1
+    assert bld["setup_ranking"]["setup_rank"] == 2
+
+    # Zero fabrication check on bulk_only coin with NO derivatives Z-scores
+    assert bld["setup_ranking"]["pillars"]["smart_money"] is None
+    assert bld["setup_ranking"]["confluence_tier"] == "tech_only"
+    assert math.isfinite(bld["setup_ranking"]["setup_score"])
+    assert bld["setup_ranking"]["pillars"]["ignition"] is not None
+    assert bld["setup_ranking"]["pillars"]["ignition"] > 0.15
+
+
 
 

@@ -808,4 +808,129 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     });
     expect(card.textContent).toContain(expectedTimeStr);
   });
+
+  it("strictly separates CONFIRMED vs amber WATCH · BUILDING, enforces mutual exclusion, sorts Best Rank, and filters Igniting Now", () => {
+    window.localStorage.setItem("mersadx:locale", "en");
+
+    const confirmedRank2 = makeCoin("ETHUSDT", {
+      quant: { ...makeCoin("ETHUSDT").quant, expected_value_atr: 0.42, ev_lcb: 0.18 },
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        pre_move_stage: "actionable",
+        dominant_regime: "trend",
+        transition: "entered",
+        setup_rank: 2,
+        setup_score: 76.5,
+        ignition_status: "coiling",
+        confluence_tier: "fuel_aligned",
+        setup_archetype: "trend_continuation",
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 2,
+        setup_score: 76.5,
+        ignition_status: "coiling",
+        confluence_tier: "fuel_aligned",
+        setup_archetype: "trend_continuation",
+        pillars: { edge: 0.5, location: 0.2, smart_money: 0.3, ignition: 0.05, regime: 0.4 },
+      },
+    });
+    const confirmedRank1 = makeCoin("BTCUSDT", {
+      quant: { ...makeCoin("BTCUSDT").quant, expected_value_atr: 0.65, ev_lcb: 0.31 },
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        pre_move_stage: "actionable",
+        dominant_regime: "coil",
+        transition: "entered",
+        setup_rank: 1,
+        setup_score: 88.2,
+        ignition_status: "igniting",
+        confluence_tier: "full_confluence",
+        setup_archetype: "dip_accumulation",
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 1,
+        setup_score: 88.2,
+        ignition_status: "igniting",
+        confluence_tier: "full_confluence",
+        setup_archetype: "dip_accumulation",
+        pillars: { edge: 0.72, location: 0.64, smart_money: 0.55, ignition: 0.48, regime: 0.42 },
+      },
+    });
+    const watchBuildingPositiveLcb = makeCoin("SOLUSDT", {
+      quant: { ...makeCoin("SOLUSDT").quant, expected_value_atr: 0.32, ev_lcb: 0.09 },
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        building_direction: "long",
+        is_actionable: false,
+        pre_move_stage: "building",
+        dominant_regime: "coil",
+        transition: "building",
+        setup_rank: 3,
+        setup_score: 71.0,
+        ignition_status: "igniting",
+        confluence_tier: "tech_only",
+        setup_archetype: "dip_accumulation",
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 3,
+        setup_score: 71.0,
+        ignition_status: "igniting",
+        confluence_tier: "tech_only",
+        setup_archetype: "dip_accumulation",
+        pillars: { edge: 0.4, location: 0.5, smart_money: null, ignition: 0.35, regime: 0.3 },
+      },
+    });
+
+    wrap(
+      <SignalTransitionFeed
+        coins={[confirmedRank2, confirmedRank1, watchBuildingPositiveLcb]}
+        timeframe="1h"
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={vi.fn()}
+      />
+    );
+
+    // Default NEW / FLIP hides BUILDING cards
+    expect(screen.getByTestId("transition-entry-BTCUSDT-entered")).toBeTruthy();
+    expect(screen.getByTestId("transition-entry-ETHUSDT-entered")).toBeTruthy();
+    expect(screen.queryByTestId("transition-entry-SOLUSDT-building")).toBeNull();
+
+    // Confirmed NEW badge label
+    expect(screen.getByTestId("transition-badge-BTCUSDT").textContent).toBe("CONFIRMED · NEW");
+
+    // Best Rank sort orders #1 BTCUSDT before #2 ETHUSDT
+    fireEvent.click(screen.getByTestId("transition-sort-best_rank"));
+    const cards = screen.getAllByTestId(/^transition-entry-/);
+    expect(cards[0].getAttribute("data-testid")).toBe("transition-entry-BTCUSDT-entered");
+    expect(cards[1].getAttribute("data-testid")).toBe("transition-entry-ETHUSDT-entered");
+
+    // Actionable filter MUST exclude unconfirmed BUILDING even when evLcb > 0
+    fireEvent.click(screen.getByTestId("transition-qfilter-actionable"));
+    expect(screen.getByTestId("transition-qfilter-actionable").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("transition-qfilter-building").getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByTestId("transition-entry-SOLUSDT-building")).toBeNull();
+
+    // Mutual exclusion: clicking Pre-Move Building turns Actionable OFF and shows amber WATCH · BUILDING
+    fireEvent.click(screen.getByTestId("transition-qfilter-building"));
+    expect(screen.getByTestId("transition-qfilter-building").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("transition-qfilter-actionable").getAttribute("aria-pressed")).toBe("false");
+    const solBadge = screen.getByTestId("transition-badge-SOLUSDT");
+    expect(solBadge.textContent).toBe("WATCH · BUILDING");
+    expect(solBadge.className).toContain("amber");
+    expect(screen.queryByTestId("transition-entry-BTCUSDT-entered")).toBeNull();
+
+    // Reset and filter ⚡ Igniting Now -> shows BTCUSDT (igniting), excludes ETHUSDT (coiling)
+    fireEvent.click(screen.getByTestId("transition-filter-reset"));
+    fireEvent.click(screen.getByTestId("transition-qfilter-igniting"));
+    expect(screen.getByTestId("transition-entry-BTCUSDT-entered")).toBeTruthy();
+    expect(screen.queryByTestId("transition-entry-ETHUSDT-entered")).toBeNull();
+  });
 });

@@ -923,6 +923,7 @@ class AdaptiveScreenerEngine:
         self.storage = storage or get_screener_storage()
         self._last_snapshot_bucket: Dict[str, int] = {}
         self._prev_state: Dict[Tuple[str, str, str], Dict[str, Any]] = {}  # (market, timeframe, symbol) -> state machine dict
+        self._last_rank_cache: Dict[Tuple[str, str], Dict[str, Optional[int]]] = {}  # (market, timeframe) -> {symbol: setup_rank}
         self._ic_cache: Dict[str, Dict[str, Any]] = {}
         self._scan_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._bootstrap_task: Optional[asyncio.Task] = None
@@ -1702,6 +1703,8 @@ class AdaptiveScreenerEngine:
         rank_mat = cross_sectional_ranks(raw_mat)
 
         # Fill missing self-relative Z for snapshot-only derivatives features using bounded peer robust Z
+        # Also build an unbounded cross-sectional Z matrix (clipped to [-5, 5]) for the 5-pillar ranking layer
+        z_cs_mat = np.full((n, N_FEATURES), np.nan, dtype=np.float64)
         for j in range(N_FEATURES):
             col_raw = raw_mat[:, j]
             valid_raw = np.isfinite(col_raw)
@@ -1710,12 +1713,16 @@ class AdaptiveScreenerEngine:
             med = float(np.median(col_raw[valid_raw]))
             mad = float(np.median(np.abs(col_raw[valid_raw] - med)))
             sigma = 1.4826 * mad if mad > _EPS else float(np.std(col_raw[valid_raw]))
+            valid_cnt = int(valid_raw.sum())
             for i in range(n):
-                if not math.isfinite(z_mat[i, j]) and math.isfinite(col_raw[i]):
-                    if sigma > _EPS:
-                        z_mat[i, j] = math.tanh(((col_raw[i] - med) / sigma) / _TANH_SCALE)
-                    else:
-                        z_mat[i, j] = 0.0
+                if math.isfinite(col_raw[i]):
+                    if valid_cnt >= 4 and sigma > _EPS:
+                        z_cs_mat[i, j] = max(-5.0, min(5.0, (col_raw[i] - med) / sigma))
+                    if not math.isfinite(z_mat[i, j]):
+                        if sigma > _EPS:
+                            z_mat[i, j] = math.tanh(((col_raw[i] - med) / sigma) / _TANH_SCALE)
+                        else:
+                            z_mat[i, j] = 0.0
 
         # Fit or reuse IC weights
         target_key = self._horizon_key(timeframe)
@@ -2471,9 +2478,369 @@ class AdaptiveScreenerEngine:
                 "cooldown_scans_remaining": cd_rem,
                 "last_exit_epoch": last_exit_ep,
                 "last_update_epoch": now_s,
+                # Preserve 5-pillar ranking EWMA & Schmitt state across scans
+                "ignition_status": prev.get("ignition_status") if prev is not None else "coiling",
+                "smoothed_s": prev.get("smoothed_s") if prev is not None else None,
+                "smoothed_smart_money": prev.get("smoothed_smart_money") if prev is not None else None,
+                "smoothed_ignition": prev.get("smoothed_ignition") if prev is not None else None,
+                "smoothed_setup_score": prev.get("smoothed_setup_score") if prev is not None else None,
             }
 
         results.sort(key=lambda r: r["quant"]["ev_lcb"], reverse=True)
+
+        # ── Part 1: 5-Pillar Setup Ranking, Anti-Chase Location, Imminent Ignition & Anti-Flap Hysteresis ──
+        def _masked_mean(vals: Sequence[Optional[float]]) -> Optional[float]:
+            clean = [float(v) for v in vals if v is not None and math.isfinite(v)]
+            return (sum(clean) / len(clean)) if clean else None
+
+        def _clamp(v: float, lo: float, hi: float) -> float:
+            return lo if v < lo else hi if v > hi else v
+
+        def _get_rank_z(row_idx: int, feat_name: str, use_raw_atr_fallback: bool = False) -> Optional[float]:
+            j = FEATURE_INDEX.get(feat_name)
+            if j is None:
+                return None
+            # Prefer cross-sectional unbounded robust Z when available (n >= 4 with spread)
+            zv_cs = z_cs_mat[row_idx, j]
+            if math.isfinite(zv_cs):
+                return float(zv_cs)
+            zv = z_mat[row_idx, j]
+            if math.isfinite(zv):
+                if use_raw_atr_fallback and abs(float(zv)) <= 1.0 and math.isfinite(raw_mat[row_idx, j]):
+                    # For small n (<4), raw vwap/ema20 stretch is already in ATR-sigma units
+                    return _clamp(float(raw_mat[row_idx, j]), -5.0, 5.0)
+                return float(zv)
+            if use_raw_atr_fallback and math.isfinite(raw_mat[row_idx, j]):
+                return _clamp(float(raw_mat[row_idx, j]), -5.0, 5.0)
+            return None
+
+        # Map symbol -> original matrix row index (results were sorted by ev_lcb)
+        sym_to_row_idx = {str(candidates[i]["symbol"]).upper(): i for i in range(n)}
+
+        # Precompute cross-sectional edge inputs & median N_eff across candidates
+        edge_lcb_arr = np.full(n, np.nan, dtype=np.float64)
+        edge_ev_arr = np.full(n, np.nan, dtype=np.float64)
+        edge_asym_arr = np.full(n, np.nan, dtype=np.float64)
+        rank_dirs: List[str] = []
+        pos_neffs: List[float] = []
+
+        for idx_r, item in enumerate(results):
+            sig = item["signal_state"]
+            q_obj = item["quant"]
+            is_act_r = bool(sig.get("is_actionable"))
+            stage_r = str(sig.get("pre_move_stage") or "neutral")
+            if is_act_r and sig.get("direction") in ("long", "short"):
+                r_dir = str(sig["direction"])
+            elif stage_r == "building" and sig.get("building_direction") in ("long", "short"):
+                r_dir = str(sig["building_direction"])
+            else:
+                r_dir = str(sig.get("candidate_direction") or "long")
+                if r_dir not in ("long", "short"):
+                    r_dir = "long"
+            rank_dirs.append(r_dir)
+
+            sm_ev_r = _safe_float(sig.get("smoothed_ev"))
+            sm_lcb_r = _safe_float(sig.get("smoothed_ev_lcb"))
+            if sm_ev_r is None:
+                sm_ev_r = _safe_float(q_obj.get("expected_value_atr"))
+            if sm_lcb_r is None:
+                sm_lcb_r = _safe_float(q_obj.get("ev_lcb"))
+            if sm_lcb_r is not None:
+                edge_lcb_arr[idx_r] = sm_lcb_r
+            if sm_ev_r is not None:
+                edge_ev_arr[idx_r] = sm_ev_r
+
+            mfe_r = _safe_float(q_obj.get("expected_mfe_atr"))
+            mae_r = _safe_float(q_obj.get("expected_mae_atr"))
+            if mfe_r is not None and mae_r is not None:
+                up_exc = max(0.0, mfe_r)
+                dn_exc = abs(min(0.0, mae_r))
+                if r_dir == "long":
+                    edge_asym_arr[idx_r] = math.log(max(up_exc, 1e-4) / max(dn_exc, 1e-4))
+                else:
+                    edge_asym_arr[idx_r] = math.log(max(dn_exc, 1e-4) / max(up_exc, 1e-4))
+
+            ne = _safe_float(q_obj.get("effective_neighbors"))
+            if ne is not None and ne > 0.0:
+                pos_neffs.append(ne)
+
+        median_n_eff = float(np.median(pos_neffs)) if pos_neffs else _BETA_PRIOR_STRENGTH
+        median_n_eff = max(median_n_eff, 1.0)
+
+        def _cs_robust_z_1d(arr: np.ndarray, fallback_scale: float = 1.0) -> np.ndarray:
+            out = np.full(arr.size, np.nan, dtype=np.float64)
+            valid = np.isfinite(arr)
+            cnt = int(valid.sum())
+            if cnt == 0:
+                return out
+            if cnt >= 4:
+                vals = arr[valid]
+                med = float(np.median(vals))
+                mad = float(np.median(np.abs(vals - med)))
+                sigma = 1.4826 * mad if mad > _EPS else float(np.std(vals))
+                if sigma > _EPS:
+                    out[valid] = np.clip((vals - med) / sigma, -5.0, 5.0)
+                    return out
+            out[valid] = np.clip(arr[valid] * fallback_scale, -5.0, 5.0)
+            return out
+
+        z_edge_lcb = _cs_robust_z_1d(edge_lcb_arr, fallback_scale=1.5)
+        z_edge_ev = _cs_robust_z_1d(edge_ev_arr, fallback_scale=1.5)
+        z_edge_asym = _cs_robust_z_1d(edge_asym_arr, fallback_scale=0.6)
+
+        alpha_rank = _EWMA_ALPHA
+        base_weights = {
+            "edge": 0.32,
+            "location": 0.22,
+            "smart_money": 0.20,
+            "ignition": 0.18,
+            "regime": 0.08,
+        }
+
+        for idx_r, item in enumerate(results):
+            sym = item["symbol"]
+            row_idx = sym_to_row_idx[sym]
+            sig = item["signal_state"]
+            q_obj = item["quant"]
+            deriv_i = item.get("derivatives") or {}
+            pos_tier = str(deriv_i.get("positioning_tier") or "bulk_only")
+            reg_p = item["regime_probs"]
+            r_dir = rank_dirs[idx_r]
+            d_sign = 1.0 if r_dir == "long" else -1.0
+
+            state_key = (market, timeframe, sym)
+            prev_st = self._prev_state.get(state_key)
+
+            # Pillar 1 — Statistical Edge
+            edge_parts: List[Optional[float]] = [
+                float(z_edge_lcb[idx_r]) if math.isfinite(z_edge_lcb[idx_r]) else None,
+                float(z_edge_ev[idx_r]) if math.isfinite(z_edge_ev[idx_r]) else None,
+                float(z_edge_asym[idx_r]) if math.isfinite(z_edge_asym[idx_r]) else None,
+            ]
+            raw_edge = _masked_mean(edge_parts)
+            n_eff_val = max(0.0, float(q_obj.get("effective_neighbors") or 0.0))
+            reliability = (n_eff_val / (n_eff_val + median_n_eff)) if n_eff_val > 0.0 else 0.0
+            pillar_edge = _clamp(math.tanh(0.75 * (raw_edge if raw_edge is not None else 0.0)) * reliability, -1.0, 1.0)
+
+            # Pillar 2 — Anti-Chase Dip / Rip Location
+            z_vwap = _get_rank_z(row_idx, "vwap_stretch_atr", use_raw_atr_fallback=True)
+            z_ema20 = _get_rank_z(row_idx, "ema20_stretch_atr", use_raw_atr_fallback=True)
+            stretch_mean = _masked_mean([z_vwap, z_ema20])
+            raw_s: Optional[float] = (-d_sign * stretch_mean) if stretch_mean is not None else None
+
+            prev_sm_s = _safe_float(prev_st.get("smoothed_s")) if prev_st is not None else None
+            if raw_s is not None and prev_sm_s is not None:
+                sm_s: Optional[float] = (1.0 - alpha_rank) * prev_sm_s + alpha_rank * raw_s
+            elif raw_s is not None:
+                sm_s = raw_s
+            else:
+                sm_s = prev_sm_s
+
+            if sm_s is not None:
+                raw_loc = (
+                    math.tanh(sm_s)
+                    - 0.50 * max(0.0, -sm_s)
+                    - 0.35 * max(0.0, sm_s - 2.0)
+                )
+                pillar_location = _clamp(raw_loc, -1.0, 1.0)
+            else:
+                pillar_location = 0.0
+
+            # Pillar 3 — Smart Money & Fuel (strictly None if ALL derivatives Z-scores are None)
+            z_wrd = _get_rank_z(row_idx, "whale_retail_divergence")
+            z_oi_abs_r = _get_rank_z(row_idx, "oi_absorption")
+            z_fund = _get_rank_z(row_idx, "funding_annualized_pct")
+            z_spot_perp = _get_rank_z(row_idx, "spot_perp_vol_ratio")
+            sm_inputs: List[Optional[float]] = [
+                (d_sign * z_wrd) if z_wrd is not None else None,
+                z_oi_abs_r,
+                (-d_sign * z_fund) if z_fund is not None else None,
+                z_spot_perp,
+            ]
+            raw_sm_mean = _masked_mean(sm_inputs)
+            raw_sm: Optional[float] = math.tanh(0.75 * raw_sm_mean) if raw_sm_mean is not None else None
+            prev_sm_smart = _safe_float(prev_st.get("smoothed_smart_money")) if prev_st is not None else None
+            if raw_sm is not None and prev_sm_smart is not None:
+                sm_smart: Optional[float] = _clamp((1.0 - alpha_rank) * prev_sm_smart + alpha_rank * raw_sm, -1.0, 1.0)
+            elif raw_sm is not None:
+                sm_smart = _clamp(raw_sm, -1.0, 1.0)
+            else:
+                # Keep None strictly when no derivatives features exist (zero fabrication!)
+                sm_smart = prev_sm_smart if (prev_sm_smart is not None and pos_tier != "bulk_only") else None
+            pillar_smart_money: Optional[float] = sm_smart
+
+            # Pillar 4 — Imminent Ignition Spark
+            z_taker = _get_rank_z(row_idx, "taker_bs_log")
+            z_oi15 = _get_rank_z(row_idx, "oi_accel_15m")
+            z_rvol = _get_rank_z(row_idx, "rvol_log")
+            z_mtf = _get_rank_z(row_idx, "mtf_alignment")
+            z_atr_pct = _get_rank_z(row_idx, "atr_percentile")
+            ign_inputs: List[Optional[float]] = [
+                (d_sign * z_taker) if z_taker is not None else None,
+                z_oi15,
+                z_rvol,
+                (d_sign * z_mtf) if z_mtf is not None else None,
+                (-0.5 * z_atr_pct) if z_atr_pct is not None else None,
+            ]
+            ign_finite = [float(v) for v in ign_inputs if v is not None and math.isfinite(v)]
+            ign_avail = len(ign_finite)
+            ign_pos = sum(1 for v in ign_finite if v > 0.0)
+            raw_ign_mean = (sum(ign_finite) / ign_avail) if ign_avail > 0 else None
+            raw_ign: Optional[float] = math.tanh(0.75 * raw_ign_mean) if raw_ign_mean is not None else None
+            prev_sm_ign = _safe_float(prev_st.get("smoothed_ignition")) if prev_st is not None else None
+            if raw_ign is not None and prev_sm_ign is not None:
+                sm_ign: Optional[float] = _clamp((1.0 - alpha_rank) * prev_sm_ign + alpha_rank * raw_ign, -1.0, 1.0)
+            elif raw_ign is not None:
+                sm_ign = _clamp(raw_ign, -1.0, 1.0)
+            else:
+                sm_ign = prev_sm_ign
+            pillar_ignition: Optional[float] = sm_ign
+
+            # Pillar 5 — Regime Quality
+            p_coil = float(reg_p.get("coil", 0.0))
+            p_squeeze = float(reg_p.get("squeeze_stress", 0.0))
+            p_trend = float(reg_p.get("trend", 0.0))
+            p_chop = float(reg_p.get("chop", 0.0))
+            pillar_regime = _clamp((p_coil + p_squeeze + p_trend) - 1.5 * p_chop, -1.0, 1.0)
+
+            # Anti-Flap Schmitt Hysteresis for `ignition_status`
+            prev_ign_status = str(prev_st.get("ignition_status") or "coiling") if prev_st is not None else "coiling"
+            if prev_ign_status == "extended":
+                is_extended = sm_s is not None and sm_s <= -0.75
+            else:
+                is_extended = sm_s is not None and sm_s < -1.05
+
+            if is_extended:
+                ignition_status = "extended"
+            elif prev_ign_status == "igniting":
+                ignition_status = "igniting" if (sm_ign is not None and sm_ign >= 0.05) else "coiling"
+            else:
+                if sm_ign is not None and sm_ign > 0.15 and ign_avail >= 2 and ign_pos >= 2:
+                    ignition_status = "igniting"
+                else:
+                    ignition_status = "coiling"
+
+            # Confluence Tier (from smoothed values + Schmitt-held ignition_status)
+            if (
+                pos_tier in ("full", "partial_ls")
+                and sm_smart is not None
+                and sm_smart > 0.0
+                and ignition_status == "igniting"
+                and (sm_s is None or sm_s <= 2.5)
+            ):
+                confluence_tier = "full_confluence"
+            elif sm_smart is not None and sm_smart > 0.0:
+                confluence_tier = "fuel_aligned"
+            else:
+                confluence_tier = "tech_only"
+
+            # Setup Archetype
+            if ignition_status == "extended":
+                setup_archetype = "extended_late"
+            elif d_sign > 0.0 and pillar_location >= 0.0 and (
+                (sm_smart is not None and sm_smart > 0.0) or (p_coil + p_squeeze) >= p_trend
+            ):
+                setup_archetype = "dip_accumulation"
+            elif d_sign < 0.0 and pillar_location >= 0.0 and (
+                (sm_smart is not None and sm_smart > 0.0) or (p_coil + p_squeeze) >= p_trend
+            ):
+                setup_archetype = "rip_distribution"
+            elif ignition_status == "igniting" and (p_coil + p_squeeze) > p_trend:
+                setup_archetype = "squeeze_ignition"
+            else:
+                setup_archetype = "trend_continuation"
+
+            # EWMA-Smoothed Setup Score (0–100) with dynamic weight renormalization
+            pillar_vals: Dict[str, Optional[float]] = {
+                "edge": pillar_edge,
+                "location": pillar_location,
+                "smart_money": pillar_smart_money,
+                "ignition": pillar_ignition,
+                "regime": pillar_regime,
+            }
+            w_sum_p = 0.0
+            weighted_p = 0.0
+            for pk, pw in base_weights.items():
+                pv = pillar_vals[pk]
+                if pv is not None and math.isfinite(pv):
+                    weighted_p += pw * pv
+                    w_sum_p += pw
+            composite = (weighted_p / w_sum_p) if w_sum_p > _EPS else 0.0
+            if confluence_tier == "full_confluence":
+                composite += 0.08
+            elif confluence_tier == "fuel_aligned":
+                composite += 0.03
+            if ignition_status == "extended":
+                composite -= 0.08
+            raw_setup_score = 50.0 * (1.0 + math.tanh(1.35 * composite))
+            prev_setup_score = _safe_float(prev_st.get("smoothed_setup_score")) if prev_st is not None else None
+            if prev_setup_score is not None:
+                sm_setup_score = (1.0 - alpha_rank) * prev_setup_score + alpha_rank * raw_setup_score
+            else:
+                sm_setup_score = raw_setup_score
+            sm_setup_score = _clamp(sm_setup_score, 0.0, 100.0)
+
+            # Persist ranking EWMA & Schmitt state ONLY when update_state=True
+            if update_state and state_key in self._prev_state:
+                self._prev_state[state_key]["ignition_status"] = ignition_status
+                self._prev_state[state_key]["smoothed_s"] = sm_s
+                self._prev_state[state_key]["smoothed_smart_money"] = sm_smart
+                self._prev_state[state_key]["smoothed_ignition"] = sm_ign
+                self._prev_state[state_key]["smoothed_setup_score"] = sm_setup_score
+
+            item["setup_ranking"] = {
+                "direction": r_dir,
+                "setup_rank": None,
+                "setup_score": round(sm_setup_score, 1),
+                "ignition_status": ignition_status,
+                "confluence_tier": confluence_tier,
+                "setup_archetype": setup_archetype,
+                "pillars": {
+                    "edge": round(pillar_edge, 4),
+                    "location": round(pillar_location, 4),
+                    "smart_money": round(pillar_smart_money, 4) if pillar_smart_money is not None else None,
+                    "ignition": round(pillar_ignition, 4) if pillar_ignition is not None else None,
+                    "regime": round(pillar_regime, 4),
+                },
+            }
+            sig["setup_score"] = round(sm_setup_score, 1)
+            sig["ignition_status"] = ignition_status
+            sig["confluence_tier"] = confluence_tier
+            sig["setup_archetype"] = setup_archetype
+            sig["setup_rank"] = None
+
+        # Strict Anti-Jitter Directional Ranking (#1, #2, #3...) per side among actionable & building
+        if update_state:
+            for side in ("long", "short"):
+                side_items = [
+                    it
+                    for it in results
+                    if it["setup_ranking"]["direction"] == side
+                    and str(it["signal_state"].get("pre_move_stage") or "neutral") in ("actionable", "building")
+                ]
+                side_items.sort(
+                    key=lambda it: (
+                        0 if it["signal_state"].get("pre_move_stage") == "actionable" else 1,
+                        1 if it["setup_ranking"]["ignition_status"] == "extended" else 0,
+                        -round(float(it["setup_ranking"]["setup_score"]), 1),
+                        -round(float(_safe_float(it["signal_state"].get("smoothed_ev_lcb")) or float(it["quant"]["ev_lcb"])), 3),
+                        it["symbol"],
+                    )
+                )
+                for rank_idx, it in enumerate(side_items, start=1):
+                    it["setup_ranking"]["setup_rank"] = rank_idx
+                    it["signal_state"]["setup_rank"] = rank_idx
+
+            self._last_rank_cache[(market, timeframe)] = {
+                it["symbol"]: it["setup_ranking"]["setup_rank"] for it in results
+            }
+        else:
+            cached_ranks = self._last_rank_cache.get((market, timeframe)) or {}
+            for it in results:
+                cached_r = cached_ranks.get(it["symbol"])
+                it["setup_ranking"]["setup_rank"] = cached_r
+                it["signal_state"]["setup_rank"] = cached_r
+
         summary = {
             "coin_count": n,
             "actionable_count": actionable_count,

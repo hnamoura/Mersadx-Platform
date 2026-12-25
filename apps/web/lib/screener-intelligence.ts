@@ -20,6 +20,35 @@ export type SignalTransition = "steady" | "entered" | "exited" | "flipped" | "bu
 
 export type PreMoveStage = "actionable" | "building" | "neutral";
 
+export type IgnitionStatus = "igniting" | "coiling" | "extended";
+
+export type ConfluenceTier = "full_confluence" | "fuel_aligned" | "tech_only";
+
+export type SetupArchetype =
+  | "dip_accumulation"
+  | "rip_distribution"
+  | "squeeze_ignition"
+  | "trend_continuation"
+  | "extended_late";
+
+export interface SetupPillars {
+  edge: number | null;
+  location: number | null;
+  smart_money: number | null;
+  ignition: number | null;
+  regime: number | null;
+}
+
+export interface SetupRanking {
+  direction: "long" | "short";
+  setup_rank: number | null;
+  setup_score: number;
+  ignition_status: IgnitionStatus;
+  confluence_tier: ConfluenceTier;
+  setup_archetype: SetupArchetype;
+  pillars: SetupPillars;
+}
+
 export type PositioningTier = "full" | "partial_ls" | "bulk_only";
 
 export type ExchangeSource = "binance" | "bybit" | "okx" | "hybrid" | "none" | string;
@@ -141,6 +170,11 @@ export interface SignalState {
   entry_price?: number | null;
   return_since_entry_pct?: number | null;
   active_age_seconds?: number | null;
+  setup_rank?: number | null;
+  setup_score?: number | null;
+  ignition_status?: IgnitionStatus;
+  confluence_tier?: ConfluenceTier;
+  setup_archetype?: SetupArchetype;
 }
 
 export const EXCLUDED_CROSS_PAIRS = new Set<string>([
@@ -300,6 +334,7 @@ export interface ScreenerCoinIntelligence {
   quant: QuantMetrics;
   top_drivers: TopDriver[];
   signal_state: SignalState;
+  setup_ranking?: SetupRanking | null;
   market_coverage?: "perp_full" | "perp_partial" | "perp_bulk" | "spot_only" | string;
 }
 
@@ -634,6 +669,113 @@ export function getFeatureLabel(
   return locale === "ar" ? meta.label_ar : meta.label_en;
 }
 
+export function getArchetypeLabel(
+  archetype: SetupArchetype | string | null | undefined,
+  locale: "ar" | "en"
+): string {
+  switch (archetype) {
+    case "dip_accumulation":
+      return locale === "ar" ? "قاع ← صعود" : "Dip → Pump";
+    case "rip_distribution":
+      return locale === "ar" ? "قمة ← هبوط" : "Rip → Dump";
+    case "squeeze_ignition":
+      return locale === "ar" ? "انفجار ضغط" : "Squeeze Ignition";
+    case "extended_late":
+      return locale === "ar" ? "ممتد متأخر" : "Extended Late";
+    case "trend_continuation":
+    default:
+      return locale === "ar" ? "استمرار اتجاه" : "Trend Cont.";
+  }
+}
+
+export function getIgnitionBadge(
+  status: IgnitionStatus | string | null | undefined,
+  locale: "ar" | "en"
+): { icon: string; label: string; shortLabel: string; className: string } {
+  switch (status) {
+    case "igniting":
+      return {
+        icon: "⚡",
+        label: locale === "ar" ? "⚡ شرارة فورية" : "⚡ Igniting",
+        shortLabel: locale === "ar" ? "⚡ فوري" : "⚡ Ign.",
+        className:
+          "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+      };
+    case "extended":
+      return {
+        icon: "⚠️",
+        label: locale === "ar" ? "⚠️ ممتد" : "⚠️ Extended",
+        shortLabel: locale === "ar" ? "⚠️ ممتد" : "⚠️ Ext.",
+        className:
+          "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+      };
+    case "coiling":
+    default:
+      return {
+        icon: "⏳",
+        label: locale === "ar" ? "⏳ قيد التجهيز" : "⏳ Coiling",
+        shortLabel: locale === "ar" ? "⏳ تجهيز" : "⏳ Coil",
+        className:
+          "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+      };
+  }
+}
+
+export function getConfluenceBadge(
+  tier: ConfluenceTier | string | null | undefined,
+  locale: "ar" | "en"
+): { label: string; shortLabel: string; className: string } {
+  switch (tier) {
+    case "full_confluence":
+      return {
+        label: locale === "ar" ? "توافق كامل" : "Full Confluence",
+        shortLabel: locale === "ar" ? "كامل" : "Full",
+        className:
+          "border-cyan-500/40 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300",
+      };
+    case "fuel_aligned":
+      return {
+        label: locale === "ar" ? "وقود متوافق" : "Fuel Aligned",
+        shortLabel: locale === "ar" ? "وقود" : "Fuel",
+        className:
+          "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300",
+      };
+    case "tech_only":
+    default:
+      return {
+        label: locale === "ar" ? "فني فقط" : "Tech Only",
+        shortLabel: locale === "ar" ? "فني" : "Tech",
+        className: "border-border bg-surface text-muted",
+      };
+  }
+}
+
+/**
+ * Resolve effective candidate direction from live signal state & setup ranking.
+ */
+export function resolveCandidateDirection(
+  intel: ScreenerCoinIntelligence | null | undefined
+): "long" | "short" | null {
+  if (!intel) return null;
+  const sig = intel.signal_state;
+  if (sig.is_actionable && (sig.direction === "long" || sig.direction === "short")) {
+    return sig.direction;
+  }
+  if (
+    sig.pre_move_stage === "building" &&
+    (sig.building_direction === "long" || sig.building_direction === "short")
+  ) {
+    return sig.building_direction;
+  }
+  if (intel.setup_ranking?.direction === "long" || intel.setup_ranking?.direction === "short") {
+    return intel.setup_ranking.direction;
+  }
+  if (sig.candidate_direction === "long" || sig.candidate_direction === "short") {
+    return sig.candidate_direction;
+  }
+  return null;
+}
+
 /**
  * Single source of truth for dynamic Phase G quant & positioning filters.
  * Shared across the main Quant Screener table and the Hybrid MersadScript scanner tab.
@@ -645,11 +787,32 @@ export function matchesQuantFilter(
   if (!filter || filter === "all") return true;
   if (!intel) return false;
 
+  if (filter === "top-longs") {
+    const stage = intel.signal_state.is_actionable
+      ? "actionable"
+      : intel.signal_state.pre_move_stage ?? "neutral";
+    if (stage !== "actionable" && stage !== "building") return false;
+    return resolveCandidateDirection(intel) === "long";
+  }
+  if (filter === "top-shorts") {
+    const stage = intel.signal_state.is_actionable
+      ? "actionable"
+      : intel.signal_state.pre_move_stage ?? "neutral";
+    if (stage !== "actionable" && stage !== "building") return false;
+    return resolveCandidateDirection(intel) === "short";
+  }
+  if (filter === "igniting") {
+    const status = intel.setup_ranking?.ignition_status ?? intel.signal_state.ignition_status;
+    return status === "igniting";
+  }
   if (filter === "actionable") {
     return intel.signal_state.is_actionable === true;
   }
   if (filter === "building") {
-    return intel.signal_state.pre_move_stage === "building";
+    return (
+      intel.signal_state.pre_move_stage === "building" &&
+      intel.signal_state.is_actionable !== true
+    );
   }
   if (filter === "new-or-flipped") {
     const tr = intel.signal_state.transition;
@@ -674,6 +837,9 @@ export function matchesQuantFilter(
 }
 
 export const QUANT_FILTER_VALUES = new Set<string>([
+  "top-longs",
+  "top-shorts",
+  "igniting",
   "actionable",
   "building",
   "new-or-flipped",

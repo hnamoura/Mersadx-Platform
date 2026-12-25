@@ -958,4 +958,140 @@ describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
     });
     vi.restoreAllMocks();
   });
+
+  it("filters Top Longs & Top Shorts in ascending #1, #2 rank order and renders 5-pillar drawer breakdown with honest OOS note", async () => {
+    const longRank1: ScreenerCoinIntelligence = {
+      ...MOCK_BTC,
+      symbol: "BTCUSDT",
+      signal_state: {
+        ...MOCK_BTC.signal_state,
+        direction: "long",
+        is_actionable: true,
+        pre_move_stage: "actionable",
+        setup_rank: 1,
+        setup_score: 86.4,
+        ignition_status: "igniting",
+        confluence_tier: "full_confluence",
+        setup_archetype: "dip_accumulation",
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 1,
+        setup_score: 86.4,
+        ignition_status: "igniting",
+        confluence_tier: "full_confluence",
+        setup_archetype: "dip_accumulation",
+        pillars: { edge: 0.65, location: 0.58, smart_money: null, ignition: 0.44, regime: 0.36 },
+      },
+    };
+    const longRank2: ScreenerCoinIntelligence = {
+      ...MOCK_SOL,
+      symbol: "SOLUSDT",
+      signal_state: {
+        ...MOCK_SOL.signal_state,
+        direction: "long",
+        is_actionable: false,
+        pre_move_stage: "building",
+        building_direction: "long",
+        setup_rank: 2,
+        setup_score: 72.1,
+        ignition_status: "coiling",
+        confluence_tier: "fuel_aligned",
+        setup_archetype: "dip_accumulation",
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 2,
+        setup_score: 72.1,
+        ignition_status: "coiling",
+        confluence_tier: "fuel_aligned",
+        setup_archetype: "dip_accumulation",
+        pillars: { edge: 0.35, location: 0.41, smart_money: 0.25, ignition: 0.08, regime: 0.22 },
+      },
+    };
+    const shortRank1: ScreenerCoinIntelligence = {
+      ...MOCK_ETH_NULLS,
+      symbol: "ETHUSDT",
+      signal_state: {
+        ...MOCK_ETH_NULLS.signal_state,
+        direction: "short",
+        candidate_direction: "short",
+        is_actionable: true,
+        pre_move_stage: "actionable",
+        setup_rank: 1,
+        setup_score: 80.0,
+        ignition_status: "igniting",
+        confluence_tier: "fuel_aligned",
+        setup_archetype: "rip_distribution",
+      },
+      setup_ranking: {
+        direction: "short",
+        setup_rank: 1,
+        setup_score: 80.0,
+        ignition_status: "igniting",
+        confluence_tier: "fuel_aligned",
+        setup_archetype: "rip_distribution",
+        pillars: { edge: 0.55, location: 0.62, smart_money: 0.4, ignition: 0.3, regime: 0.28 },
+      },
+    };
+
+    const lowOosHealth: EngineHealthResponse = {
+      ...MOCK_HEALTH,
+      oos_hit_rate: 0.44,
+      mean_realized_ev_atr: -0.05,
+    };
+
+    mockFetchEngineHealth.mockResolvedValue(lowOosHealth);
+    mockFetchIntelligence.mockResolvedValue({
+      ...MOCK_INTEL_RESPONSE,
+      coins: [longRank2, shortRank1, longRank1],
+      engine_health: lowOosHealth,
+    });
+    mockFetchSymbolIntelligence.mockResolvedValue({
+      coin: longRank1,
+      matched_analogues: [],
+      model_transparency: {
+        ...MOCK_INTEL_RESPONSE.model_transparency,
+        oos_hit_rate: 0.44,
+        mean_realized_ev_atr: -0.05,
+      },
+      updated_at: "2026-12-25T22:00:00Z",
+    });
+
+    renderScreener();
+    await screen.findByTestId("screener-row-BTCUSDT");
+
+    // Click Top Longs (Dip -> Pump) -> strictly Longs in ascending #1, #2 rank order
+    fireEvent.click(screen.getByTestId("filter-pill-top-longs"));
+    const table = screen.getByTestId("screener-table-overview");
+    await waitFor(() => {
+      const syms = Array.from(
+        table.querySelectorAll("tbody tr[data-testid^='screener-row-']")
+      ).map((tr) => tr.getAttribute("data-testid")?.replace("screener-row-", ""));
+      expect(syms).toEqual(["BTCUSDT", "SOLUSDT"]);
+    });
+
+    // Click Top Shorts (Rip -> Dump) -> strictly Shorts
+    fireEvent.click(screen.getByTestId("filter-pill-top-shorts"));
+    await waitFor(() => {
+      const syms = Array.from(
+        table.querySelectorAll("tbody tr[data-testid^='screener-row-']")
+      ).map((tr) => tr.getAttribute("data-testid")?.replace("screener-row-", ""));
+      expect(syms).toEqual(["ETHUSDT"]);
+    });
+
+    // Reset to All, expand BTCUSDT drawer -> verify 5-pillar card with "—" for null smart_money and OOS amber note
+    fireEvent.click(screen.getByTestId("filter-pill-all"));
+    const btcRow = await screen.findByTestId("screener-row-BTCUSDT");
+    fireEvent.click(btcRow);
+
+    const setupCard = await screen.findByTestId("drawer-card-setup-ranking");
+    expect(setupCard.textContent).toContain("#1 Long");
+    expect(setupCard.textContent).toContain("86/100");
+    expect(setupCard.textContent).toContain("Dip → Pump");
+    expect(within(setupCard).getByTestId("drawer-pillar-smart_money").textContent).toContain("—");
+    expect(within(setupCard).getByTestId("drawer-calibration-note").textContent).toContain(
+      "Model OOS calibration maturing"
+    );
+  });
 });
