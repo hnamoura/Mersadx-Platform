@@ -74,7 +74,7 @@ export function ScriptScreenerPanel({
   onAnalyzeWithAI,
 }: ScriptScreenerPanelProps) {
   const { locale, tx } = useLocale();
-  const { customScripts, watchlist, addToWatchlist } = useChartStore();
+  const { customScripts, watchlist, addToWatchlist, removeFromWatchlist } = useChartStore();
 
   const mersadCustomScripts = React.useMemo(
     () => customScripts.filter((s) => (s.language ?? "mersadscript") === "mersadscript" && s.source?.trim()),
@@ -570,15 +570,27 @@ export function ScriptScreenerPanel({
                         )}
                         <button
                           type="button"
+                          data-testid={`script-watchlist-btn-${row.symbol}`}
                           onClick={() => {
-                            if (!inWatchlist) {
+                            if (inWatchlist) {
+                              removeFromWatchlist(row.symbol);
+                            } else {
                               addToWatchlist(row.symbol);
                             }
                           }}
-                          title={inWatchlist ? tx("في المفضلة", "In Watchlist") : tx("أضف للمفضلة", "Add to Watchlist")}
+                          title={
+                            inWatchlist
+                              ? tx("إزالة من قائمة المراقبة", "Remove from watchlist")
+                              : tx("أضف للمفضلة", "Add to Watchlist")
+                          }
+                          aria-label={
+                            inWatchlist
+                              ? tx("إزالة من قائمة المراقبة", "Remove from watchlist")
+                              : tx("إضافة إلى قائمة المراقبة", "Add to Watchlist")
+                          }
                           className={`p-1 rounded border transition-colors ${
                             inWatchlist
-                              ? "border-accent/40 bg-accent/15 text-accent"
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-rose-500/20 hover:text-rose-400 hover:border-rose-500/40"
                               : "border-border bg-surface text-muted hover:text-text"
                           }`}
                         >

@@ -22,8 +22,22 @@ logger = logging.getLogger("mersadx.screener.storage")
 
 RETENTION_DAYS = 60
 MAX_MEMORY_SNAPSHOTS_PER_KEY = 4000
+MAX_DEDUPE_KEYS = 20000
 PRUNE_INTERVAL_SEC = 3600.0 * 6  # prune at most every 6h
 RETRY_SUPABASE_INTERVAL_SEC = 300.0
+
+_TF_BUCKET_SECONDS: Dict[str, int] = {
+    "15m": 900,
+    "1h": 3600,
+    "4h": 14400,
+    "1d": 86400,
+}
+
+
+def compute_candle_bucket(created_at: Optional[str], timeframe: str) -> int:
+    tf_sec = _TF_BUCKET_SECONDS.get((timeframe or "1h").lower(), 3600)
+    dt = _parse_iso(created_at) or _now_utc()
+    return int(dt.timestamp() // tf_sec)
 
 
 def _now_utc() -> datetime:
@@ -70,6 +84,8 @@ class ScreenerStorage:
         # Bounded in-memory stores: key = f"{market}:{timeframe}"
         self._mem_snapshots: Dict[str, Deque[Dict[str, Any]]] = {}
         self._mem_ic_state: Dict[str, Dict[str, Any]] = {}
+        # Supabase 500 MB free-tier guardrail: at most 1 snapshot per (symbol, timeframe, candle_bucket)
+        self._dedupe_buckets: Dict[Tuple[str, str, str, int], float] = {}
 
         if self._url and self._key:
             self._persistence_mode = "supabase"
@@ -179,12 +195,21 @@ class ScreenerStorage:
         text = resp.text or ""
         return "PGRST205" in text or "does not exist" in text.lower() or "schema cache" in text.lower()
 
+    def _dedupe_key(self, row: Dict[str, Any]) -> Tuple[str, str, str, int]:
+        market = str(row.get("market") or "crypto").lower()
+        symbol = str(row["symbol"]).upper()
+        timeframe = str(row.get("timeframe") or "1h").lower()
+        bucket = compute_candle_bucket(row.get("created_at"), timeframe)
+        return (market, symbol, timeframe, bucket)
+
     async def insert_snapshots(self, rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if not rows:
             return []
         prepared: List[Dict[str, Any]] = []
         now_iso = _now_iso()
+        now_ep = time.time()
         for r in rows:
+            created_at = r.get("created_at") or now_iso
             item = {
                 "symbol": str(r["symbol"]).upper(),
                 "timeframe": str(r.get("timeframe") or "1h").lower(),
@@ -201,9 +226,21 @@ class ScreenerStorage:
                 "mfe_4h": r.get("mfe_4h"),
                 "mae_4h": r.get("mae_4h"),
                 "resolved_at": r.get("resolved_at"),
-                "created_at": r.get("created_at") or now_iso,
+                "created_at": created_at,
             }
+            dk = self._dedupe_key(item)
+            if dk in self._dedupe_buckets:
+                continue
+            if len(self._dedupe_buckets) >= MAX_DEDUPE_KEYS:
+                # Drop oldest quarter of dedupe keys safely
+                drop_n = MAX_DEDUPE_KEYS // 4
+                for old_k in list(self._dedupe_buckets.keys())[:drop_n]:
+                    self._dedupe_buckets.pop(old_k, None)
+            self._dedupe_buckets[dk] = now_ep
             prepared.append(item)
+
+        if not prepared:
+            return []
 
         if self._can_use_supabase():
             try:

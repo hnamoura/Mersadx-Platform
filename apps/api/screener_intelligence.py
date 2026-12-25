@@ -16,13 +16,19 @@ import asyncio
 import logging
 import math
 import time
+from collections import deque
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from screener_derivatives import DerivativesCollector, get_derivatives_collector, is_stablecoin_peg_pair
-from screener_storage import ScreenerStorage, get_screener_storage
+from screener_derivatives import (
+    DerivativesCollector,
+    get_derivatives_collector,
+    is_stablecoin_peg_pair,
+    is_valid_usdt_perp_symbol,
+)
+from screener_storage import ScreenerStorage, compute_candle_bucket, get_screener_storage
 
 logger = logging.getLogger("mersadx.screener.intelligence")
 
@@ -38,10 +44,12 @@ FEATURE_META: Tuple[Tuple[str, str, str], ...] = (
     ("rvol_log", "Log Relative Volume", "الحجم النسبي اللوغاريتمي"),
     ("return_autocorr", "Return Autocorrelation", "الارتباط الذاتي للعوائد"),
     ("mtf_alignment", "Multi-Horizon Alignment", "توافق الأطر الزمنية"),
-    # Derivatives & positioning (12)
+    # Derivatives & positioning (14)
     ("oi_change_1h_pct", "OI Velocity 1h %", "تسارع الفائدة المفتوحة 1س"),
     ("oi_change_4h_pct", "OI Velocity 4h %", "تسارع الفائدة المفتوحة 4س"),
     ("oi_change_24h_pct", "OI Velocity 24h %", "تسارع الفائدة المفتوحة 24س"),
+    ("oi_absorption", "Silent OI Absorption", "امتصاص OI الصامت"),
+    ("oi_accel_15m", "15m OI Acceleration", "تسارع OI (15د)"),
     ("oi_to_mcap_pct", "OI / Market Cap %", "الفائدة المفتوحة للقيمة السوقية"),
     ("funding_annualized_pct", "Annualized Funding %", "التمويل السنوي %"),
     ("basis_pct", "Perp-Spot Basis %", "فارق العقود عن الفوري %"),
@@ -90,6 +98,18 @@ _MIN_KNN_OVERLAP = 3
 _EWMA_ALPHA = 0.45
 _COOLDOWN_SCANS = 3
 _COOLDOWN_MAX_SEC = 600.0  # 10 minutes cap, scaled down by timeframe
+
+# Rolling full-universe harvester constants ($0 infra, Render 512 MB safe)
+KLINE_CACHE_MAX_BARS = 120
+HARVESTER_BATCH_SIZE = 20
+HARVESTER_TICK_SEC = 10.5
+HARVESTER_CONCURRENCY = 6
+TIER1_CORE_SIZE = 60
+TIER2_LIQUID_SIZE = 50
+TIER2_PROMOTE_SIZE = 30
+MAX_EXTRA_SYMBOLS = 30
+KLINE_STALE_SEC = 1800.0  # re-refresh cached 1h bars softly every 30m during sweeps
+_BarTuple = Tuple[float, float, float, float, float, float]
 
 
 def _safe_float(v: Any) -> Optional[float]:
@@ -388,23 +408,65 @@ def compute_technical_features_from_bars(
         "mtf_alignment": mtf_alignment,
     }
 
+    # Raw 1h price change percentage (used by oi_absorption without fabricating values)
+    price_change_1h_pct: Optional[float] = None
+    if n >= 2:
+        # Best effort from closes when bar spacing is ~1h or ~15m
+        ts_last = float(bars[-1].get("timestamp") or 0.0)
+        ts_prev = float(bars[-2].get("timestamp") or 0.0)
+        dt_ms = abs(ts_last - ts_prev)
+        if dt_ms > 0:
+            # convert seconds to ms if timestamps are epoch seconds
+            dt_sec = dt_ms / 1000.0 if dt_ms > 10000 else dt_ms
+            if 2400 <= dt_sec <= 4800:
+                price_change_1h_pct = float(((closes[-1] - closes[-2]) / max(closes[-2], _EPS)) * 100.0)
+            elif 600 <= dt_sec <= 1200 and n >= 5:
+                price_change_1h_pct = float(((closes[-1] - closes[-5]) / max(closes[-5], _EPS)) * 100.0)
+
     return {
         "raw": raw,
         "z_self": z_self,
         "close": float(closes[-1]),
         "atr": atr_now,
+        "atr_pct": atr_pct_now,
+        "price_change_1h_pct": price_change_1h_pct,
         "price_change_pct": float(((closes[-1] - closes[max(0, n - 25)]) / max(closes[max(0, n - 25)], _EPS)) * 100.0),
         "timestamp": float(bars[-1].get("timestamp") or time.time() * 1000.0),
     }
 
 
-def extract_derivatives_raw(deriv_row: Optional[Dict[str, Any]]) -> Dict[str, Optional[float]]:
+def compute_oi_absorption(
+    oi_change_1h_pct: Optional[float],
+    price_change_1h_pct: Optional[float],
+    atr_pct: Optional[float],
+) -> Optional[float]:
+    """Stealth OI buildup while price stays compressed/flat; None when inputs are unavailable."""
+    if oi_change_1h_pct is None or price_change_1h_pct is None or atr_pct is None:
+        return None
+    if not (math.isfinite(oi_change_1h_pct) and math.isfinite(price_change_1h_pct) and math.isfinite(atr_pct)):
+        return None
+    denom = abs(price_change_1h_pct) + max(atr_pct, 1e-4)
+    val = oi_change_1h_pct / denom
+    return val if math.isfinite(val) else None
+
+
+def extract_derivatives_raw(
+    deriv_row: Optional[Dict[str, Any]],
+    price_change_1h_pct: Optional[float] = None,
+    atr_pct: Optional[float] = None,
+) -> Dict[str, Optional[float]]:
     if not deriv_row:
         return {}
+    oi_1h = _safe_float(deriv_row.get("oi_change_1h_pct"))
+    px_1h = price_change_1h_pct if price_change_1h_pct is not None else _safe_float(deriv_row.get("price_change_1h_pct"))
+    oi_abs = compute_oi_absorption(oi_1h, px_1h, atr_pct)
+    oi_accel = _safe_float(deriv_row.get("oi_accel_15m"))
     return {
-        "oi_change_1h_pct": _safe_float(deriv_row.get("oi_change_1h_pct")),
+        "oi_change_1h_pct": oi_1h,
         "oi_change_4h_pct": _safe_float(deriv_row.get("oi_change_4h_pct")),
         "oi_change_24h_pct": _safe_float(deriv_row.get("oi_change_24h_pct")),
+        "oi_absorption": oi_abs,
+        "oi_accel_15m": oi_accel,
         "oi_to_mcap_pct": _safe_float(deriv_row.get("oi_to_mcap_pct")),
         "funding_annualized_pct": _safe_float(deriv_row.get("funding_annualized_pct")),
         "basis_pct": _safe_float(deriv_row.get("basis_pct")),
@@ -852,18 +914,354 @@ class AdaptiveScreenerEngine:
     ) -> None:
         self.collector = collector or get_derivatives_collector()
         self.storage = storage or get_screener_storage()
-        self._last_snapshot_ts: Dict[str, float] = {}
+        self._last_snapshot_bucket: Dict[str, int] = {}
         self._prev_state: Dict[Tuple[str, str, str], Dict[str, Any]] = {}  # (market, timeframe, symbol) -> state machine dict
         self._ic_cache: Dict[str, Dict[str, Any]] = {}
         self._scan_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._bootstrap_task: Optional[asyncio.Task] = None
+        self._harvester_task: Optional[asyncio.Task] = None
         self._bootstrap_done: bool = False
+
+        # Compact rolling full-universe 1h kline ring buffer (~3 MB RAM for 450 coins x 120 bars)
+        self._kline_cache: Dict[str, Deque[_BarTuple]] = {}
+        self._kline_fetched_at: Dict[str, float] = {}
+        self._universe_symbols: List[str] = []
+        self._extra_symbols: Dict[str, float] = {}
+        self._fast_track_queue: List[str] = []
+        self._fast_track_set: set[str] = set()
+        self._last_fast_track_epoch: float = 0.0
+        self._last_midcap_ev_top: List[str] = []
+        self._sweep_cursor: int = 0
+        self._harvester_running: bool = False
+        self._harvester_stop_event: Optional[asyncio.Event] = None
 
     def _horizon_key(self, timeframe: str) -> str:
         return {"15m": "y_1h", "1h": "y_4h", "4h": "y_12h", "1d": "y_24h"}.get(timeframe, "y_4h")
 
     def _horizon_hours(self, timeframe: str) -> float:
         return {"15m": 1.0, "1h": 4.0, "4h": 12.0, "1d": 24.0}.get(timeframe, 4.0)
+
+    @staticmethod
+    def _bars_to_ring(bars: Sequence[Dict[str, float]]) -> Deque[_BarTuple]:
+        dq: Deque[_BarTuple] = deque(maxlen=KLINE_CACHE_MAX_BARS)
+        for b in bars[-KLINE_CACHE_MAX_BARS:]:
+            try:
+                dq.append(
+                    (
+                        float(b.get("timestamp") or 0.0),
+                        float(b.get("open") or 0.0),
+                        float(b.get("high") or 0.0),
+                        float(b.get("low") or 0.0),
+                        float(b.get("close") or 0.0),
+                        float(b.get("volume") or 0.0),
+                    )
+                )
+            except (TypeError, ValueError):
+                continue
+        return dq
+
+    @staticmethod
+    def _ring_to_bars(dq: Deque[_BarTuple]) -> List[Dict[str, float]]:
+        return [
+            {
+                "timestamp": t[0],
+                "open": t[1],
+                "high": t[2],
+                "low": t[3],
+                "close": t[4],
+                "volume": t[5],
+            }
+            for t in dq
+        ]
+
+    def store_bars_in_cache(self, symbol: str, bars: Sequence[Dict[str, float]], now_epoch: Optional[float] = None) -> None:
+        sym = (symbol or "").strip().upper()
+        if not sym or len(bars) < 30:
+            return
+        self._kline_cache[sym] = self._bars_to_ring(bars)
+        self._kline_fetched_at[sym] = time.time() if now_epoch is None else now_epoch
+
+    def register_extra_symbols(self, symbols: Optional[Sequence[str]]) -> None:
+        if not symbols:
+            return
+        now_m = time.monotonic()
+        for raw in symbols:
+            sym = (raw or "").strip().upper()
+            if not sym or len(sym) > 32 or ".." in sym:
+                continue
+            self._extra_symbols[sym] = now_m
+        if len(self._extra_symbols) > MAX_EXTRA_SYMBOLS:
+            # Keep the most recently requested symbols
+            keep = sorted(self._extra_symbols.items(), key=lambda kv: kv[1], reverse=True)[:MAX_EXTRA_SYMBOLS]
+            self._extra_symbols = dict(keep)
+
+    def get_universe_coverage(self) -> Dict[str, int]:
+        if self._universe_symbols:
+            universe_set = set(self._universe_symbols)
+            studied = sum(1 for s in universe_set if len(self._kline_cache.get(s) or ()) >= 30)
+            total = len(self._universe_symbols)
+        else:
+            studied = sum(1 for dq in self._kline_cache.values() if len(dq) >= 30)
+            total = studied
+        return {
+            "universe_total": total,
+            "universe_studied": studied,
+            "fast_tracked_count": len(self._fast_track_queue),
+        }
+
+    def refresh_anomaly_fast_track(
+        self,
+        bulk_map: Dict[str, Dict[str, Any]],
+        sorted_symbols: Optional[Sequence[str]] = None,
+        core_size: int = TIER1_CORE_SIZE,
+        top_k: int = TIER2_PROMOTE_SIZE,
+        now_ts: Optional[float] = None,
+    ) -> List[str]:
+        """Priority Tier 0: 45s cross-sectional bulk anomaly detector (0 extra HTTP calls)."""
+        if sorted_symbols is not None:
+            ordered = [s for s in sorted_symbols if is_valid_usdt_perp_symbol(s) and s in bulk_map]
+        else:
+            ordered = sorted(
+                (s for s in bulk_map.keys() if is_valid_usdt_perp_symbol(s)),
+                key=lambda s: float((bulk_map[s].get("perp_volume_24h_usd") or 0.0)),
+                reverse=True,
+            )
+        self._universe_symbols = ordered
+        midcaps = ordered[core_size:]
+        if not midcaps:
+            self._fast_track_queue = []
+            self._fast_track_set = set()
+            self._last_fast_track_epoch = time.time() if now_ts is None else now_ts
+            return []
+
+        now_s = time.time() if now_ts is None else now_ts
+        # Collect 4 cross-sectional signals across ALL active perps (ranks #1..#N)
+        n_all = len(ordered)
+        oi_15m_arr = np.full(n_all, np.nan, dtype=np.float64)
+        abs_arr = np.full(n_all, np.nan, dtype=np.float64)
+        bf_shift_arr = np.full(n_all, np.nan, dtype=np.float64)
+        vol_acc_arr = np.full(n_all, np.nan, dtype=np.float64)
+
+        # Warmup fallback snapshot magnitudes (used cleanly when ring span < 10m)
+        snap_fb_arr = np.full(n_all, np.nan, dtype=np.float64)
+
+        for i, sym in enumerate(ordered):
+            row = bulk_map[sym]
+            deltas = self.collector.get_bulk_snapshot_deltas(sym, now_ts=now_s)
+            oi15 = _safe_float(row.get("oi_accel_15m"))
+            if oi15 is None:
+                oi15 = _safe_float(deltas.get("oi_accel_15m"))
+            if oi15 is not None:
+                oi_15m_arr[i] = abs(oi15)
+
+            oi_1h = _safe_float(row.get("oi_change_1h_pct"))
+            px_1h = _safe_float(row.get("price_change_1h_pct"))
+            if px_1h is None:
+                px_1h = _safe_float(deltas.get("price_change_1h_pct"))
+            if oi_1h is not None and px_1h is not None:
+                # Stealth OI absorption: OI rising while price stays flat
+                abs_arr[i] = oi_1h / (abs(px_1h) + 0.5)
+            elif oi15 is not None and deltas.get("price_change_15m_pct") is not None:
+                abs_arr[i] = oi15 / (abs(float(deltas["price_change_15m_pct"])) + 0.25)
+
+            bs_sh = _safe_float(deltas.get("basis_shift"))
+            fr_sh = _safe_float(deltas.get("funding_shift"))
+            bf_parts = []
+            if bs_sh is not None:
+                bf_parts.append(abs(bs_sh))
+            if fr_sh is not None:
+                bf_parts.append(abs(fr_sh) * 1000.0)
+            if bf_parts:
+                bf_shift_arr[i] = sum(bf_parts)
+
+            va = _safe_float(deltas.get("vol_accel"))
+            if va is not None:
+                vol_acc_arr[i] = va
+
+            # Snapshot fallback signal (magnitude of funding / basis / OI-to-MCap)
+            fr_ann = _safe_float(row.get("funding_annualized_pct"))
+            bs_pct = _safe_float(row.get("basis_pct"))
+            oi_mc = _safe_float(row.get("oi_to_mcap_pct"))
+            fb_parts = []
+            if fr_ann is not None:
+                fb_parts.append(abs(fr_ann) / 25.0)
+            if bs_pct is not None:
+                fb_parts.append(abs(bs_pct) * 2.0)
+            if oi_mc is not None:
+                fb_parts.append(oi_mc / 5.0)
+            if fb_parts:
+                snap_fb_arr[i] = sum(fb_parts) / len(fb_parts)
+
+        def _robust_z_col(arr: np.ndarray) -> np.ndarray:
+            out = np.full(arr.size, np.nan, dtype=np.float64)
+            valid = np.isfinite(arr)
+            if int(valid.sum()) < 4:
+                return out
+            vals = arr[valid]
+            med = float(np.median(vals))
+            mad = float(np.median(np.abs(vals - med)))
+            sigma = 1.4826 * mad if mad > _EPS else float(np.std(vals))
+            if sigma <= _EPS:
+                return out
+            out[valid] = np.clip((vals - med) / sigma, -5.0, 5.0)
+            return out
+
+        z_oi15 = _robust_z_col(oi_15m_arr)
+        z_abs = _robust_z_col(abs_arr)
+        z_bf = _robust_z_col(bf_shift_arr)
+        z_va = _robust_z_col(vol_acc_arr)
+        z_fb = _robust_z_col(snap_fb_arr)
+
+        scored_midcaps: List[Tuple[float, str]] = []
+        for idx in range(core_size, n_all):
+            parts = []
+            for z_col in (z_oi15, z_abs, z_bf, z_va):
+                v = z_col[idx]
+                if math.isfinite(v):
+                    parts.append(float(v))
+            if parts:
+                comp = sum(parts) / len(parts)
+            elif math.isfinite(z_fb[idx]):
+                comp = float(z_fb[idx])
+            else:
+                continue
+            scored_midcaps.append((comp, ordered[idx]))
+
+        scored_midcaps.sort(key=lambda kv: kv[0], reverse=True)
+        promoted = [sym for _, sym in scored_midcaps[:top_k]]
+        self._fast_track_queue = promoted
+        self._fast_track_set = set(promoted)
+        self._last_fast_track_epoch = now_s
+        return promoted
+
+    def pick_next_harvest_batch(
+        self,
+        bulk_map: Dict[str, Dict[str, Any]],
+        batch_size: int = HARVESTER_BATCH_SIZE,
+        now_epoch: Optional[float] = None,
+    ) -> List[str]:
+        """Select next batch using 3-tier priority: Tier 0 fast-track > Tier 1 core/extra > Tier 2 sweep."""
+        now_s = time.time() if now_epoch is None else now_epoch
+        ordered = self._universe_symbols or sorted(
+            (s for s in bulk_map.keys() if is_valid_usdt_perp_symbol(s)),
+            key=lambda s: float((bulk_map[s].get("perp_volume_24h_usd") or 0.0)),
+            reverse=True,
+        )
+        batch: List[str] = []
+        seen: set[str] = set()
+
+        def _needs_fetch(sym: str, stale_sec: float) -> bool:
+            if sym not in self._kline_cache or len(self._kline_cache[sym]) < 30:
+                return True
+            return (now_s - self._kline_fetched_at.get(sym, 0.0)) >= stale_sec
+
+        # Tier 0: Anomaly Fast-Track mid-caps (refresh if uncached or older than 5m)
+        for sym in self._fast_track_queue:
+            if len(batch) >= batch_size:
+                break
+            if sym not in seen and _needs_fetch(sym, 300.0):
+                batch.append(sym)
+                seen.add(sym)
+
+        # Tier 1: Top 60 liquid core + user extra/watchlist symbols (populate rapidly on cold start)
+        tier1_pool = list(dict.fromkeys([*ordered[:TIER1_CORE_SIZE], *self._extra_symbols.keys()]))
+        for sym in tier1_pool:
+            if len(batch) >= batch_size:
+                break
+            if sym not in seen and _needs_fetch(sym, 900.0):
+                batch.append(sym)
+                seen.add(sym)
+
+        # Tier 2: Full rolling sweep across remaining active USDT perps
+        tier2_pool = ordered[TIER1_CORE_SIZE:]
+        if tier2_pool and len(batch) < batch_size:
+            n_t2 = len(tier2_pool)
+            scanned = 0
+            while len(batch) < batch_size and scanned < n_t2:
+                sym = tier2_pool[self._sweep_cursor % n_t2]
+                self._sweep_cursor = (self._sweep_cursor + 1) % n_t2
+                scanned += 1
+                if sym in seen:
+                    continue
+                if _needs_fetch(sym, KLINE_STALE_SEC):
+                    batch.append(sym)
+                    seen.add(sym)
+
+        return batch
+
+    async def harvest_step(self, batch_size: int = HARVESTER_BATCH_SIZE) -> int:
+        """Execute one gentle background harvester cycle (bulk refresh -> fast-track -> klines -> Tier-2 L/S)."""
+        bulk_map, _ = await self.collector.fetch_tier1_bulk()
+        if not bulk_map:
+            return 0
+        sorted_syms = sorted(
+            (s for s in bulk_map.keys() if is_valid_usdt_perp_symbol(s)),
+            key=lambda s: float((bulk_map[s].get("perp_volume_24h_usd") or 0.0)),
+            reverse=True,
+        )
+        self._universe_symbols = sorted_syms
+
+        now_s = time.time()
+        if now_s - self._last_fast_track_epoch >= 45.0 or not self._fast_track_queue:
+            self.refresh_anomaly_fast_track(bulk_map, sorted_symbols=sorted_syms, now_ts=now_s)
+
+        batch = self.pick_next_harvest_batch(bulk_map, batch_size=batch_size, now_epoch=now_s)
+        if not batch:
+            return 0
+
+        sem = asyncio.Semaphore(HARVESTER_CONCURRENCY)
+
+        async def _load_kline(sym: str) -> bool:
+            async with sem:
+                bars = await self.collector.fetch_historical_klines(
+                    sym, interval="1h", limit=KLINE_CACHE_MAX_BARS, rotate=True
+                )
+            if bars and len(bars) >= 30:
+                self.store_bars_in_cache(sym, bars, now_epoch=now_s)
+                return True
+            return False
+
+        outcomes = await asyncio.gather(*(_load_kline(s) for s in batch), return_exceptions=True)
+        fetched = sum(1 for o in outcomes if o is True)
+
+        # Smart Tier-2 L/S promotion: fast-tracked mid-caps & top liquid coins
+        promote_targets = list(
+            dict.fromkeys([*self._fast_track_queue[:TIER2_PROMOTE_SIZE], *sorted_syms[:TIER2_LIQUID_SIZE]])
+        )
+        t2_batch = [s for s in batch if s in set(promote_targets)]
+        if t2_batch:
+            await self.collector.enrich_batch_tier2(t2_batch, bulk_map, max_symbols=len(t2_batch))
+
+        return fetched
+
+    async def _harvester_loop(self) -> None:
+        stop_ev = self._harvester_stop_event
+        # Initial fast ramp for Tier-1 liquid core (~15s cold start)
+        for _ in range(3):
+            if stop_ev and stop_ev.is_set():
+                return
+            try:
+                await self.harvest_step(batch_size=HARVESTER_BATCH_SIZE)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("Harvester cold-start tick failed: %s", exc)
+            await asyncio.sleep(1.5)
+
+        while not (stop_ev and stop_ev.is_set()):
+            try:
+                await self.harvest_step(batch_size=HARVESTER_BATCH_SIZE)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("Harvester loop tick failed: %s", exc)
+            try:
+                if stop_ev is not None:
+                    await asyncio.wait_for(stop_ev.wait(), timeout=HARVESTER_TICK_SEC)
+                else:
+                    await asyncio.sleep(HARVESTER_TICK_SEC)
+            except asyncio.TimeoutError:
+                continue
 
     def start_background_bootstrap(self) -> None:
         if self._bootstrap_task is not None and not self._bootstrap_task.done():
@@ -872,6 +1270,33 @@ class AdaptiveScreenerEngine:
             self._bootstrap_task = asyncio.create_task(self.bootstrap_if_sparse())
         except RuntimeError:
             pass
+
+    def start_background_harvester(self) -> None:
+        self.start_background_bootstrap()
+        if self._harvester_task is not None and not self._harvester_task.done():
+            return
+        try:
+            self._harvester_stop_event = asyncio.Event()
+            self._harvester_running = True
+            self._harvester_task = asyncio.create_task(self._harvester_loop())
+        except RuntimeError:
+            self._harvester_running = False
+
+    async def stop_background_harvester(self) -> None:
+        self._harvester_running = False
+        if self._harvester_stop_event is not None:
+            self._harvester_stop_event.set()
+        for task in (self._harvester_task, self._bootstrap_task):
+            if task is not None and not task.done():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                except Exception:
+                    pass
+        self._harvester_task = None
+        self._bootstrap_task = None
 
     async def bootstrap_if_sparse(
         self,
@@ -1210,6 +1635,8 @@ class AdaptiveScreenerEngine:
                         "oi_change_1h_pct": deriv.get("oi_change_1h_pct"),
                         "oi_change_4h_pct": deriv.get("oi_change_4h_pct"),
                         "oi_change_24h_pct": deriv.get("oi_change_24h_pct"),
+                        "oi_absorption": (cand.get("raw_features") or {}).get("oi_absorption"),
+                        "oi_accel_15m": deriv.get("oi_accel_15m"),
                         "perp_volume_24h_usd": deriv.get("perp_volume_24h_usd"),
                         "spot_volume_24h_usd": deriv.get("spot_volume_24h_usd"),
                         "spot_perp_vol_ratio": deriv.get("spot_perp_vol_ratio"),
@@ -1253,6 +1680,8 @@ class AdaptiveScreenerEngine:
                         "direction": best_dir if ev_lcb > 0.0 else "neutral",
                         "candidate_direction": best_dir,
                         "is_actionable": False,
+                        "pre_move_stage": "neutral",
+                        "delta_lcb": None,
                         "dominant_regime": dominant_regime,
                         "transition": "steady",
                         "smoothed_ev": round(ev_best, 4),
@@ -1277,6 +1706,7 @@ class AdaptiveScreenerEngine:
         cooldown_max_sec = min(_COOLDOWN_MAX_SEC, max(60.0, tf_sec * 0.25))
 
         actionable_count = 0
+        building_count = 0
         regime_counts = {m: 0 for m in REGIME_NAMES}
         for i, item in enumerate(results):
             q_obj = item["quant"]
@@ -1285,6 +1715,10 @@ class AdaptiveScreenerEngine:
             raw_lcb_long = float(q_obj.pop("_lcb_long"))
             raw_lcb_short = float(q_obj.pop("_lcb_short"))
             ev_se = max(float(q_obj["ev_std_err"]), 1e-4)
+            n_eff_i = float(q_obj.get("effective_neighbors") or 0.0)
+            reg_p = item["regime_probs"]
+            coil_sq_mass = float(reg_p.get("coil", 0.0)) + float(reg_p.get("squeeze_stress", 0.0))
+            chop_tr_mass = float(reg_p.get("chop", 0.0)) + float(reg_p.get("trend", 0.0))
 
             ev_r = float(ev_ranks[i]) if math.isfinite(ev_ranks[i]) else 0.5
             q_obj["ev_market_rank"] = round(ev_r, 4)
@@ -1294,6 +1728,18 @@ class AdaptiveScreenerEngine:
             cur_px = _safe_float(item.get("price"))
             state_key = (market, timeframe, item["symbol"])
             prev = self._prev_state.get(state_key)
+
+            def _compute_pre_move_stage(is_act_flag: bool, sm_ev_v: float, sm_lcb_v: float, d_lcb: Optional[float]) -> str:
+                if is_act_flag:
+                    return "actionable"
+                if (
+                    sm_ev_v > 0.0
+                    and sm_lcb_v > -1.0 * ev_se
+                    and n_eff_i >= 1.0
+                    and ((d_lcb is not None and d_lcb > 0.0) or (coil_sq_mass > chop_tr_mass))
+                ):
+                    return "building"
+                return "neutral"
 
             if not update_state:
                 # Read-only enrichment (e.g. /intelligence/{symbol} or small-limit queries):
@@ -1327,17 +1773,29 @@ class AdaptiveScreenerEngine:
                         else float(prev["smoothed_lcb_short"]) if active_dir == "short"
                         else float(prev.get("smoothed_ev_lcb", q_obj["ev_lcb"]))
                     )
+                    prev_lcb_val = _safe_float(prev.get("smoothed_ev_lcb"))
+                    d_lcb_ro = (q_obj["ev_lcb"] - prev_lcb_val) if prev_lcb_val is not None else None
+                    stage_ro = _compute_pre_move_stage(is_act, sm_ev_out, sm_lcb_out, d_lcb_ro)
                     item["signal_state"]["smoothed_ev"] = round(sm_ev_out, 4)
                     item["signal_state"]["smoothed_ev_lcb"] = round(sm_lcb_out, 4)
+                    item["signal_state"]["pre_move_stage"] = stage_ro
+                    item["signal_state"]["delta_lcb"] = round(d_lcb_ro, 4) if d_lcb_ro is not None else None
                     if is_act:
                         actionable_count += 1
+                    elif stage_ro == "building":
+                        building_count += 1
                 else:
                     is_act = bool(q_obj["ev_lcb"] > 0.0 and ev_r >= upper_tail_threshold)
+                    stage_ro = _compute_pre_move_stage(is_act, q_obj["expected_value_atr"], q_obj["ev_lcb"], None)
                     item["signal_state"]["is_actionable"] = is_act
                     item["signal_state"]["direction"] = item["signal_state"]["candidate_direction"] if is_act else "neutral"
                     item["signal_state"]["transition"] = "steady"
+                    item["signal_state"]["pre_move_stage"] = stage_ro
+                    item["signal_state"]["delta_lcb"] = None
                     if is_act:
                         actionable_count += 1
+                    elif stage_ro == "building":
+                        building_count += 1
                 continue
 
             # ── Full Anti-Flap State Machine (EWMA + Schmitt Trigger + Cooldown + Entry Tracking) ──
@@ -1482,10 +1940,17 @@ class AdaptiveScreenerEngine:
 
             out_sm_ev = sm_ev_long if cur_dir == "long" else sm_ev_short if cur_dir == "short" else cand_sm_ev
             out_sm_lcb = sm_lcb_long if cur_dir == "long" else sm_lcb_short if cur_dir == "short" else cand_sm_lcb
+            prev_sm_lcb = _safe_float(prev.get("smoothed_ev_lcb")) if prev is not None else None
+            delta_lcb = (out_sm_lcb - prev_sm_lcb) if prev_sm_lcb is not None else None
+            stage = _compute_pre_move_stage(is_act, out_sm_ev, out_sm_lcb, delta_lcb)
+            if not is_act and stage == "building":
+                building_count += 1
 
             item["signal_state"]["direction"] = cur_dir
             item["signal_state"]["candidate_direction"] = cand_dir
             item["signal_state"]["is_actionable"] = is_act
+            item["signal_state"]["pre_move_stage"] = stage
+            item["signal_state"]["delta_lcb"] = round(delta_lcb, 4) if delta_lcb is not None else None
             item["signal_state"]["transition"] = transition
             item["signal_state"]["smoothed_ev"] = round(out_sm_ev, 4)
             item["signal_state"]["smoothed_ev_lcb"] = round(out_sm_lcb, 4)
@@ -1518,6 +1983,7 @@ class AdaptiveScreenerEngine:
         summary = {
             "coin_count": n,
             "actionable_count": actionable_count,
+            "building_count": building_count,
             "regime_distribution": {m: round(c / n, 4) for m, c in regime_counts.items()},
             "mean_ev_atr": round(mean_ev, 4),
             "ev_dispersion_atr": round(ev_std, 4),
@@ -1570,13 +2036,15 @@ class AdaptiveScreenerEngine:
                 await self.storage.update_snapshot_outcomes(str(row["id"]), patch)
                 resolved_any = True
 
-        # 2) Record new snapshots (throttled to 1 per symbol/timeframe per bar interval)
+        # 2) Record new snapshots (Supabase 500 MB guardrail: at most 1 per (symbol, timeframe, candle_bucket))
+        now_iso = datetime.fromtimestamp(now_s, tz=timezone.utc).isoformat()
+        cur_bucket = compute_candle_bucket(now_iso, timeframe)
         to_insert: List[Dict[str, Any]] = []
         for item in scored:
             if not item.get("price") or not item.get("atr"):
                 continue
             s_key = f"{market}:{timeframe}:{item['symbol']}"
-            if now_s - self._last_snapshot_ts.get(s_key, 0.0) < tf_sec:
+            if self._last_snapshot_bucket.get(s_key) == cur_bucket:
                 continue
             deriv = item.get("derivatives") or {}
             fr = _safe_float(deriv.get("funding_rate"))
@@ -1591,9 +2059,10 @@ class AdaptiveScreenerEngine:
                     "entry_price": item["price"],
                     "entry_atr": item["atr"],
                     "funding_rate_hourly": (fr / max(fr_int, 0.5)) if fr is not None else None,
+                    "created_at": now_iso,
                 }
             )
-            self._last_snapshot_ts[s_key] = now_s
+            self._last_snapshot_bucket[s_key] = cur_bucket
 
         if to_insert:
             await self.storage.insert_snapshots(to_insert)
@@ -1635,6 +2104,7 @@ class AdaptiveScreenerEngine:
     async def get_engine_health(self, market: str = "crypto", timeframe: str = "1h") -> Dict[str, Any]:
         ic_state = await self.get_ic_state(market, timeframe)
         storage_status = self.storage.get_status()
+        coverage = self.get_universe_coverage()
         return {
             "sample_count": int(ic_state.get("sample_count") or 0),
             "oos_hit_rate": ic_state.get("oos_hit_rate"),
@@ -1645,24 +2115,39 @@ class AdaptiveScreenerEngine:
             "storage": storage_status,
             "exchange_health": self.collector.get_exchange_health(),
             "bootstrap_done": self._bootstrap_done,
+            "universe_total": coverage["universe_total"],
+            "universe_studied": coverage["universe_studied"],
+            "fast_tracked_count": coverage["fast_tracked_count"],
             "updated_at": ic_state.get("updated_at"),
         }
 
     async def scan_market(
         self,
         timeframe: str = "1h",
-        limit: int = 80,
+        limit: int = 500,
         market: str = "crypto",
-        enrich_top_n: int = 20,
+        enrich_top_n: int = TIER2_LIQUID_SIZE,
+        extra_symbols: Optional[Sequence[str]] = None,
     ) -> Dict[str, Any]:
         tf = timeframe if timeframe in TIMEFRAME_SECONDS else "1h"
         mkt = (market or "crypto").strip().lower()
-        lim = max(1, min(int(limit), 200))
+        lim = max(1, min(int(limit), 500))
+
+        cleaned_extras = list(
+            dict.fromkeys(
+                s.strip().upper()
+                for s in (extra_symbols or ())
+                if s and isinstance(s, str) and len(s.strip()) <= 32 and ".." not in s
+            )
+        )[:MAX_EXTRA_SYMBOLS]
+        if cleaned_extras and mkt == "crypto":
+            self.register_extra_symbols(cleaned_extras)
 
         cache_key = f"{mkt}:{tf}:{lim}"
-        cached = self._scan_cache.get(cache_key)
-        if cached is not None and time.monotonic() < cached[0]:
-            return cached[1]
+        if not cleaned_extras:
+            cached = self._scan_cache.get(cache_key)
+            if cached is not None and time.monotonic() < cached[0]:
+                return cached[1]
 
         bulk_map: Dict[str, Dict[str, Any]] = {}
         symbols: List[str] = []
@@ -1672,20 +2157,48 @@ class AdaptiveScreenerEngine:
             bulk_map, exchange_source = await self.collector.fetch_tier1_bulk()
             if bulk_map:
                 sorted_syms = sorted(
-                    (s for s in bulk_map.keys() if not is_stablecoin_peg_pair(s)),
+                    (s for s in bulk_map.keys() if is_valid_usdt_perp_symbol(s)),
                     key=lambda s: float((bulk_map[s].get("perp_volume_24h_usd") or 0.0)),
                     reverse=True,
                 )
-                symbols = sorted_syms[:lim]
-                # Tier 2 enrichment for top liquid & anomalous coins
-                top_enrich = sorted_syms[: min(enrich_top_n, len(sorted_syms))]
-                by_funding = sorted(
-                    sorted_syms[: min(lim, len(sorted_syms))],
-                    key=lambda s: abs(float(bulk_map[s].get("funding_annualized_pct") or 0.0)),
-                    reverse=True,
-                )[:6]
-                enrich_targets = list(dict.fromkeys([*top_enrich, *by_funding]))[: min(24, lim)]
-                bulk_map = await self.collector.enrich_batch_tier2(enrich_targets, bulk_map, max_symbols=24)
+                self._universe_symbols = sorted_syms
+                now_s = time.time()
+                if now_s - self._last_fast_track_epoch >= 45.0 or not self._fast_track_queue:
+                    self.refresh_anomaly_fast_track(bulk_map, sorted_symbols=sorted_syms, now_ts=now_s)
+
+                # Smart Tier-2 L/S promotion: Top 50 liquid + Top 30 highest-EV / anomaly fast-track mid-caps
+                top_liquid = sorted_syms[: min(enrich_top_n, TIER2_LIQUID_SIZE, len(sorted_syms))]
+                promoted_midcaps = list(
+                    dict.fromkeys([*self._fast_track_queue, *self._last_midcap_ev_top])
+                )[:TIER2_PROMOTE_SIZE]
+                enrich_targets = list(dict.fromkeys([*top_liquid, *promoted_midcaps]))[: (TIER2_LIQUID_SIZE + TIER2_PROMOTE_SIZE)]
+
+                # When rolling cache is warm (normal prod), avoid blocking HTTP requests on un-cached Tier-2 calls:
+                # only enrich targets if cache is cold or small limit; harvester handles background enrichment!
+                if len(self._kline_cache) < 25 and lim <= 40:
+                    bulk_map = await self.collector.enrich_batch_tier2(
+                        enrich_targets[: min(24, lim)], bulk_map, max_symbols=min(24, lim)
+                    )
+                else:
+                    # Attach any already-cached Tier-2 positioning without extra latency
+                    for sym in enrich_targets:
+                        cached_t2 = self.collector._tier2_cache.get(sym)
+                        if cached_t2 is not None and sym in bulk_map:
+                            merged_t2 = dict(bulk_map[sym])
+                            merged_t2.update({k: v for k, v in cached_t2[1].items() if v is not None or k not in merged_t2})
+                            bulk_map[sym] = merged_t2
+
+                if tf == "1h" and len(self._kline_cache) >= 1:
+                    # Instant full-universe scoring straight from rolling kline cache (< 50ms)
+                    cached_valid = [s for s in sorted_syms if len(self._kline_cache.get(s) or ()) >= 30]
+                    extra_cached = [
+                        s
+                        for s in cleaned_extras
+                        if s not in cached_valid and len(self._kline_cache.get(s) or ()) >= 30
+                    ]
+                    symbols = list(dict.fromkeys([*cached_valid, *extra_cached]))[:lim]
+                else:
+                    symbols = list(dict.fromkeys([*sorted_syms[:lim], *cleaned_extras]))[:lim]
             else:
                 symbols = list(DEFAULT_ANCHOR_SYMBOLS)[:lim]
         else:
@@ -1697,35 +2210,83 @@ class AdaptiveScreenerEngine:
             except Exception:
                 symbols = []
 
-        # Fetch klines concurrently with bounded semaphore
-        sem = asyncio.Semaphore(8)
+        # Build candidates: read instantly from rolling cache when warm; cold-start fallback capped cleanly
+        candidates: List[Dict[str, Any]] = []
+        to_fetch: List[str] = []
 
-        async def _build_candidate(sym: str) -> Optional[Dict[str, Any]]:
-            async with sem:
-                bars = await self._fetch_bars_for_symbol(sym, tf, mkt)
-            feats = compute_technical_features_from_bars(bars) if bars else None
-            deriv = bulk_map.get(sym) if mkt == "crypto" else None
-            if feats is None:
-                return None
-            raw = dict(feats["raw"])
-            if mkt == "crypto" and deriv:
-                raw.update(extract_derivatives_raw(deriv))
-            return {
-                "symbol": sym,
-                "price": feats["close"],
-                "atr": feats["atr"],
-                "price_change_pct": (
-                    float(deriv["price_change_24h_pct"])
-                    if deriv and deriv.get("price_change_24h_pct") is not None
-                    else feats["price_change_pct"]
-                ),
-                "raw_features": raw,
-                "z_self": feats["z_self"],
-                "derivatives": deriv,
-            }
+        for sym in symbols:
+            if mkt == "crypto" and tf == "1h" and sym in self._kline_cache and len(self._kline_cache[sym]) >= 30:
+                bars = self._ring_to_bars(self._kline_cache[sym])
+                feats = compute_technical_features_from_bars(bars)
+                if feats is None:
+                    continue
+                deriv = bulk_map.get(sym)
+                raw = dict(feats["raw"])
+                if deriv:
+                    raw.update(
+                        extract_derivatives_raw(
+                            deriv,
+                            price_change_1h_pct=feats.get("price_change_1h_pct"),
+                            atr_pct=feats.get("atr_pct"),
+                        )
+                    )
+                candidates.append(
+                    {
+                        "symbol": sym,
+                        "price": feats["close"],
+                        "atr": feats["atr"],
+                        "price_change_pct": (
+                            float(deriv["price_change_24h_pct"])
+                            if deriv and deriv.get("price_change_24h_pct") is not None
+                            else feats["price_change_pct"]
+                        ),
+                        "raw_features": raw,
+                        "z_self": feats["z_self"],
+                        "derivatives": deriv,
+                    }
+                )
+            else:
+                to_fetch.append(sym)
 
-        built = await asyncio.gather(*(_build_candidate(s) for s in symbols), return_exceptions=True)
-        candidates = [c for c in built if isinstance(c, dict)]
+        # Bound cold-start / non-1h inline fetches so HTTP requests never stall or spam exchanges
+        inline_fetch_cap = min(len(to_fetch), 40 if (mkt != "crypto" or tf != "1h" or len(candidates) == 0) else 0)
+        if inline_fetch_cap > 0:
+            sem = asyncio.Semaphore(8)
+
+            async def _build_candidate(sym: str) -> Optional[Dict[str, Any]]:
+                async with sem:
+                    bars = await self._fetch_bars_for_symbol(sym, tf, mkt)
+                if mkt == "crypto" and tf == "1h" and bars and len(bars) >= 30:
+                    self.store_bars_in_cache(sym, bars)
+                feats = compute_technical_features_from_bars(bars) if bars else None
+                deriv = bulk_map.get(sym) if mkt == "crypto" else None
+                if feats is None:
+                    return None
+                raw = dict(feats["raw"])
+                if mkt == "crypto" and deriv:
+                    raw.update(
+                        extract_derivatives_raw(
+                            deriv,
+                            price_change_1h_pct=feats.get("price_change_1h_pct"),
+                            atr_pct=feats.get("atr_pct"),
+                        )
+                    )
+                return {
+                    "symbol": sym,
+                    "price": feats["close"],
+                    "atr": feats["atr"],
+                    "price_change_pct": (
+                        float(deriv["price_change_24h_pct"])
+                        if deriv and deriv.get("price_change_24h_pct") is not None
+                        else feats["price_change_pct"]
+                    ),
+                    "raw_features": raw,
+                    "z_self": feats["z_self"],
+                    "derivatives": deriv,
+                }
+
+            built = await asyncio.gather(*(_build_candidate(s) for s in to_fetch[:inline_fetch_cap]), return_exceptions=True)
+            candidates.extend(c for c in built if isinstance(c, dict))
 
         resolved_rows = await self.storage.fetch_snapshots(
             market=mkt, timeframe=tf, limit=2500, resolved_only=True
@@ -1739,6 +2300,16 @@ class AdaptiveScreenerEngine:
             ic_state=ic_state if resolved_rows else None,
             update_state=(lim >= 15),
         )
+
+        # Track highest-EV mid-caps so the background harvester promotes them to Tier-2 L/S automatically
+        if mkt == "crypto" and self._universe_symbols:
+            core_set = set(self._universe_symbols[:TIER1_CORE_SIZE])
+            midcap_ranked = [
+                r["symbol"]
+                for r in scored
+                if r["symbol"] not in core_set and is_valid_usdt_perp_symbol(r["symbol"])
+            ]
+            self._last_midcap_ev_top = midcap_ranked[:TIER2_PROMOTE_SIZE]
 
         # Shadow snapshot logging & outcome resolution (best-effort)
         try:
@@ -1755,6 +2326,9 @@ class AdaptiveScreenerEngine:
                 "market": mkt,
                 "timeframe": tf,
                 "exchange_source": exchange_source,
+                "universe_total": health["universe_total"],
+                "universe_studied": health["universe_studied"],
+                "fast_tracked_count": health["fast_tracked_count"],
             },
             "model_transparency": {
                 "sample_count": health["sample_count"],
@@ -1766,7 +2340,8 @@ class AdaptiveScreenerEngine:
             "engine_health": health,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        self._scan_cache[cache_key] = (time.monotonic() + 30.0, payload)
+        if not cleaned_extras:
+            self._scan_cache[cache_key] = (time.monotonic() + 30.0, payload)
         return payload
 
     async def analyze_symbol(
@@ -1781,11 +2356,29 @@ class AdaptiveScreenerEngine:
 
         bulk_map: Dict[str, Dict[str, Any]] = {}
         deriv: Optional[Dict[str, Any]] = None
+        market_coverage = "spot_only"
         if mkt == "crypto":
+            self.register_extra_symbols([sym])
             bulk_map, _ = await self.collector.fetch_tier1_bulk()
-            deriv = await self.collector.enrich_symbol_tier2(sym, bulk_map.get(sym), force_refresh=False)
+            lookup_sym = sym.split(":", 1)[1] if ":" in sym else sym
+            base_perp = bulk_map.get(lookup_sym) if is_valid_usdt_perp_symbol(lookup_sym) else None
+            if base_perp is not None:
+                deriv = await self.collector.enrich_symbol_tier2(lookup_sym, base_perp, force_refresh=False)
+                market_coverage = "perp_full" if deriv.get("positioning_tier") == "full" else "perp_bulk"
+            else:
+                deriv = None
+                market_coverage = "spot_only"
 
-        bars = await self._fetch_bars_for_symbol(sym, tf, mkt)
+        bars: List[Dict[str, float]] = []
+        if mkt == "crypto" and tf == "1h" and sym in self._kline_cache:
+            age = time.time() - self._kline_fetched_at.get(sym, 0.0)
+            if age < 300.0 and len(self._kline_cache[sym]) >= 30:
+                bars = self._ring_to_bars(self._kline_cache[sym])
+        if not bars:
+            bars = await self._fetch_bars_for_symbol(sym, tf, mkt)
+            if mkt == "crypto" and tf == "1h" and bars and len(bars) >= 30:
+                self.store_bars_in_cache(sym, bars)
+
         feats = compute_technical_features_from_bars(bars) if bars else None
         if feats is None:
             return {
@@ -1794,12 +2387,19 @@ class AdaptiveScreenerEngine:
                 "timeframe": tf,
                 "error": "Insufficient OHLCV history",
                 "derivatives": deriv if mkt == "crypto" else None,
+                "market_coverage": market_coverage,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
 
         raw = dict(feats["raw"])
         if mkt == "crypto" and deriv:
-            raw.update(extract_derivatives_raw(deriv))
+            raw.update(
+                extract_derivatives_raw(
+                    deriv,
+                    price_change_1h_pct=feats.get("price_change_1h_pct"),
+                    atr_pct=feats.get("atr_pct"),
+                )
+            )
 
         target_cand = {
             "symbol": sym,
@@ -1828,6 +2428,10 @@ class AdaptiveScreenerEngine:
             update_state=False,
         )
         coin = scored[0] if scored else {}
+        if coin:
+            coin["market_coverage"] = market_coverage
+            if market_coverage == "spot_only":
+                coin["derivatives"] = None
 
         # Matched historical context summary (top similar analogues)
         hz_mat, _, hy_arr, hmfe_arr, hmae_arr, _ = _snapshot_rows_to_arrays(
@@ -1867,6 +2471,7 @@ class AdaptiveScreenerEngine:
         health = await self.get_engine_health(mkt, tf)
         return {
             "coin": coin,
+            "market_coverage": market_coverage,
             "matched_analogues": matched_analogues,
             "model_transparency": {
                 "sample_count": health["sample_count"],

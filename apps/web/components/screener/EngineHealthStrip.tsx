@@ -27,6 +27,9 @@ import {
 export interface EngineHealthStripProps {
   health: EngineHealthResponse | null | undefined;
   summaryExchangeSource?: ExchangeSource | null;
+  universeTotal?: number | null;
+  universeStudied?: number | null;
+  fastTrackedCount?: number | null;
   isLoading?: boolean;
   isFallback?: boolean;
 }
@@ -34,6 +37,9 @@ export interface EngineHealthStripProps {
 export function EngineHealthStrip({
   health,
   summaryExchangeSource,
+  universeTotal,
+  universeStudied,
+  fastTrackedCount,
   isLoading = false,
   isFallback = false,
 }: EngineHealthStripProps) {
@@ -57,6 +63,22 @@ export function EngineHealthStrip({
   const meanRealizedEv =
     health && isFiniteNumber(health.mean_realized_ev_atr)
       ? health.mean_realized_ev_atr
+      : null;
+
+  const resolvedTotal = isFiniteNumber(universeTotal)
+    ? universeTotal
+    : isFiniteNumber(health?.universe_total)
+      ? health!.universe_total!
+      : null;
+  const resolvedStudied = isFiniteNumber(universeStudied)
+    ? universeStudied
+    : isFiniteNumber(health?.universe_studied)
+      ? health!.universe_studied!
+      : null;
+  const resolvedFastTracked = isFiniteNumber(fastTrackedCount)
+    ? fastTrackedCount
+    : isFiniteNumber(health?.fast_tracked_count)
+      ? health!.fast_tracked_count!
       : null;
 
   const regimeWeights = React.useMemo(() => {
@@ -147,6 +169,31 @@ export function EngineHealthStrip({
               {formatSignedAtr(meanRealizedEv)}
             </span>
           </div>
+
+          <div className="flex items-center gap-1 whitespace-nowrap">
+            <span className="text-muted">{tx("تمت دراسة:", "Studied:")}</span>
+            <span
+              dir="ltr"
+              data-testid="engine-health-coverage"
+              className="font-mono tabular-nums text-text font-medium"
+            >
+              {resolvedStudied !== null && resolvedTotal !== null
+                ? `${resolvedStudied} / ${resolvedTotal}`
+                : "—"}
+            </span>
+          </div>
+
+          {resolvedFastTracked !== null && resolvedFastTracked > 0 && (
+            <span
+              data-testid="engine-health-fast-tracked"
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px] font-medium whitespace-nowrap"
+            >
+              <span>{tx("رصد فوري:", "Fast-track:")}</span>
+              <span dir="ltr" className="font-mono tabular-nums">
+                {resolvedFastTracked}
+              </span>
+            </span>
+          )}
 
           <div className="flex items-center gap-1 whitespace-nowrap">
             <span className="text-muted">{tx("المصدر:", "Source:")}</span>

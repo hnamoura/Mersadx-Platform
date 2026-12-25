@@ -78,6 +78,25 @@ export function TransitionBadge({
   return null;
 }
 
+export function BuildingBadge({
+  symbol,
+  stage,
+}: {
+  symbol: string;
+  stage: ScreenerCoinIntelligence["signal_state"]["pre_move_stage"] | undefined;
+}) {
+  const { tx } = useLocale();
+  if (stage !== "building") return null;
+  return (
+    <span
+      data-testid={`building-pill-${symbol}`}
+      className="px-1.5 py-0.5 rounded border border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px] font-semibold whitespace-nowrap"
+    >
+      {tx("تشكّل", "BUILDING")}
+    </span>
+  );
+}
+
 export function RegimePill({
   intel,
 }: {
@@ -121,7 +140,12 @@ export function QuantScoreCell({
     );
   }
 
-  const { direction, is_actionable: isActionable, transition } = intel.signal_state;
+  const {
+    direction,
+    is_actionable: isActionable,
+    pre_move_stage: preMoveStage,
+    transition,
+  } = intel.signal_state;
   const ev = intel.quant.expected_value_atr;
   const evClass =
     direction === "long"
@@ -173,6 +197,7 @@ export function QuantScoreCell({
         <span dir="ltr" className={`font-mono tabular-nums text-xs ${evClass}`}>
           {formatSignedAtr(ev)}
         </span>
+        {!isActionable && <BuildingBadge symbol={intel.symbol} stage={preMoveStage} />}
         <TransitionBadge transition={transition} />
       </button>
 

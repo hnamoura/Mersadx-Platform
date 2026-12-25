@@ -532,9 +532,14 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(tracking.textContent).toContain("18m");
     expect(tracking.textContent).toContain("+1.65%");
 
-    // 1-click + Watchlist button adds symbol
-    fireEvent.click(screen.getByTestId("transition-watchlist-btn-BTCUSDT"));
-    expect(screen.getByTestId("transition-watchlist-btn-BTCUSDT").textContent).toMatch(/Added|مضاف/);
+    // 1-click Watchlist toggle: BTCUSDT starts in default watchlist -> 1st click removes, 2nd click re-adds
+    const wlBtn = screen.getByTestId("transition-watchlist-btn-BTCUSDT");
+    expect(wlBtn.getAttribute("title")).toMatch(/Remove|إزالة/);
+    fireEvent.click(wlBtn);
+    expect(wlBtn.getAttribute("title")).not.toMatch(/Remove|إزالة/);
+    fireEvent.click(wlBtn);
+    expect(wlBtn.textContent).toMatch(/Watching|مراقبة/);
+    expect(wlBtn.getAttribute("title")).toMatch(/Remove|إزالة/);
 
     // Filter pills: Long + Squeeze Stress + Actionable + Whales > Retail + Negative Funding
     fireEvent.click(screen.getByTestId("transition-dir-long"));
@@ -583,5 +588,49 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     const envCard = screen.getByTestId("drawer-card-envelope");
     expect(envCard.textContent).not.toContain("0.00 ATR");
     expect(envCard.textContent).toContain("—");
+  });
+
+  it("excludes malformed cross pairs like ETHBTCUSDT and filters pre-move building stage", () => {
+    const crossCoin = makeCoin("ETHBTCUSDT", {
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        dominant_regime: "trend",
+        transition: "entered",
+      },
+    });
+    const buildingCoin = makeCoin("CHIPUSDT", {
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        is_actionable: false,
+        pre_move_stage: "building",
+        dominant_regime: "coil",
+        transition: "entered",
+      },
+      quant: {
+        ...makeCoin("CHIPUSDT").quant,
+        expected_value_atr: 0.18,
+        ev_lcb: -0.05,
+      },
+    });
+
+    const merged = mergeSignalTransitions([], [crossCoin, buildingCoin], "1h", Date.now());
+    expect(merged.entries.map((e) => e.symbol)).toEqual(["CHIPUSDT"]);
+
+    wrap(
+      <SignalTransitionFeed
+        coins={[crossCoin, buildingCoin]}
+        timeframe="1h"
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={vi.fn()}
+      />
+    );
+    expect(screen.queryByTestId("transition-entry-ETHBTCUSDT-entered")).toBeNull();
+    expect(screen.getByTestId("transition-entry-CHIPUSDT-entered")).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId("transition-qfilter-building"));
+    expect(screen.getByTestId("transition-entry-CHIPUSDT-entered")).toBeTruthy();
   });
 });

@@ -785,3 +785,320 @@ def test_masked_knn_bulk_only_negative_similarity_and_zero_neff_null_mfe():
     assert scored[0]["quant"]["expected_mfe_atr"] is None
     assert scored[0]["quant"]["expected_mae_atr"] is None
 
+
+# ── Part 6: Phase G Full-Universe Pre-Move Engine ────────────────────────────
+
+
+def test_cross_pair_symbol_normalization_excludes_ethbtcusdt():
+    from screener_derivatives import (
+        _from_okx_inst_id,
+        is_malformed_cross_pair,
+        is_valid_usdt_perp_symbol,
+    )
+
+    for bad in (
+        "ETHBTCUSDT",
+        "SOLBTCUSDT",
+        "BNBBTCUSDT",
+        "XRPBTCUSDT",
+        "ADABTCUSDT",
+        "SOLETHUSDT",
+        "BNBETHUSDT",
+        "ETHBNBUSDT",
+        "BTCUSDT_260327",
+        "BTC-USDT",
+        "USDCUSDT",
+    ):
+        assert is_valid_usdt_perp_symbol(bad) is False, f"Expected rejected: {bad}"
+
+    assert is_malformed_cross_pair("ETHBTCUSDT") is True
+    assert is_malformed_cross_pair("SOLBTCUSDT") is True
+    assert _from_okx_inst_id("ETHBTC-USDT-SWAP") is None
+
+    for good in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "CHIPUSDT", "WBTCUSDT", "1000PEPEUSDT", "STETHUSDT"):
+        assert is_valid_usdt_perp_symbol(good) is True, f"Expected valid: {good}"
+
+
+@pytest.mark.asyncio
+async def test_anomaly_fast_track_prioritizes_rank_250_midcap_and_promotes_tier2():
+    bars = _make_synthetic_bars(n=120, drift=0.002, seed=21)
+    now_s = time.time()
+
+    class _FakeCollector:
+        def __init__(self):
+            self.bulk: Dict[str, Dict[str, Any]] = {}
+            self.ring_deltas: Dict[str, Dict[str, Optional[float]]] = {}
+            self.enriched: List[str] = []
+            self._tier2_cache: Dict[str, Any] = {}
+            # Build 260 symbols; CHIPUSDT sits at rank ~250 by volume
+            for i in range(260):
+                sym = "CHIPUSDT" if i == 250 else f"TK{i:03d}USDT"
+                vol = float(1_000_000_000 - i * 1_000_000)
+                is_chip = sym == "CHIPUSDT"
+                self.bulk[sym] = {
+                    "symbol": sym,
+                    "perp_volume_24h_usd": vol,
+                    "mark_price": 1.0,
+                    "open_interest_usd": 5_000_000.0,
+                    "oi_change_1h_pct": 18.0 if is_chip else 0.1,
+                    "oi_accel_15m": 9.5 if is_chip else 0.05,
+                    "price_change_1h_pct": 0.1 if is_chip else 0.5,
+                    "funding_annualized_pct": 10.0,
+                    "basis_pct": 0.05,
+                    "exchange_source": "bybit",
+                    "positioning_tier": "bulk_only",
+                }
+                self.ring_deltas[sym] = {
+                    "oi_accel_15m": 9.5 if is_chip else 0.05,
+                    "price_change_15m_pct": 0.08 if is_chip else 0.2,
+                    "price_change_1h_pct": 0.1 if is_chip else 0.5,
+                    "funding_shift": 0.0008 if is_chip else 0.0,
+                    "basis_shift": 0.45 if is_chip else 0.01,
+                    "vol_accel": 65.0 if is_chip else 0.5,
+                }
+
+        def get_bulk_snapshot_deltas(self, symbol: str, now_ts: Optional[float] = None):
+            return self.ring_deltas.get(symbol, {})
+
+        async def fetch_tier1_bulk(self, force_refresh: bool = False):
+            return self.bulk, "bybit"
+
+        async def fetch_historical_klines(self, symbol: str, interval: str = "1h", limit: int = 120, rotate: bool = False):
+            return bars
+
+        async def enrich_batch_tier2(self, symbols, bulk_map, max_symbols=80):
+            self.enriched.extend(symbols)
+            return bulk_map
+
+        def get_exchange_health(self):
+            return {"bybit": {"status": "ok"}}
+
+    col = _FakeCollector()
+    engine = AdaptiveScreenerEngine(
+        collector=col,  # type: ignore[arg-type]
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+
+    promoted = engine.refresh_anomaly_fast_track(col.bulk, now_ts=now_s)
+    assert promoted[0] == "CHIPUSDT"
+
+    fetched = await engine.harvest_step(batch_size=20)
+    assert fetched == 20
+    assert "CHIPUSDT" in engine._kline_cache
+    assert "CHIPUSDT" in col.enriched
+    cov = engine.get_universe_coverage()
+    assert cov["universe_total"] == 260
+    assert cov["universe_studied"] == 20
+    assert cov["fast_tracked_count"] == 30
+
+
+def test_pre_move_features_and_building_vs_actionable_vs_neutral():
+    from screener_intelligence import compute_oi_absorption, extract_derivatives_raw
+
+    # Safe absorption formula & None guards
+    assert compute_oi_absorption(10.0, 0.5, 1.5) == pytest.approx(5.0, rel=1e-6)
+    assert compute_oi_absorption(None, 0.5, 1.5) is None
+    assert compute_oi_absorption(5.0, None, 1.5) is None
+    assert compute_oi_absorption(5.0, 0.5, None) is None
+
+    raw_d = extract_derivatives_raw(
+        {"oi_change_1h_pct": 8.0, "oi_accel_15m": 4.2, "price_change_1h_pct": 0.2},
+        atr_pct=1.8,
+    )
+    assert raw_d["oi_absorption"] == pytest.approx(4.0, rel=1e-6)
+    assert raw_d["oi_accel_15m"] == pytest.approx(4.2, rel=1e-6)
+    assert "oi_absorption" in FEATURE_NAMES
+    assert "oi_accel_15m" in FEATURE_NAMES
+
+    # Verify pre_move_stage: "building" vs "actionable" vs "neutral"
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rng = np.random.default_rng(321)
+
+    # Mildly positive analogues in a COIL regime -> ev > 0, ev_lcb slightly negative (> -1*se), N_eff >= 1 => "building"
+    building_snaps = [
+        {
+            "symbol": "CHIPUSDT",
+            "timeframe": "1h",
+            "market": "crypto",
+            "z_vector": {
+                "atr_pct": -0.7 + float(rng.normal(0, 0.03)),
+                "atr_percentile": -0.7 + float(rng.normal(0, 0.03)),
+                "oi_change_1h_pct": 0.8 + float(rng.normal(0, 0.03)),
+                "rvol_log": 0.7 + float(rng.normal(0, 0.03)),
+            },
+            "regime_probs": {"coil": 0.7, "trend": 0.1, "chop": 0.1, "squeeze_stress": 0.1},
+            "y_4h": 0.25 + float(rng.normal(0, 0.5)),
+            "mfe_4h": 0.9,
+            "mae_4h": -0.4,
+            "created_at": now_iso,
+        }
+        for _ in range(40)
+    ]
+    # Strong positive cluster -> ev_lcb > 0 => "actionable"
+    actionable_snaps = [
+        {
+            "symbol": "BTCUSDT",
+            "timeframe": "1h",
+            "market": "crypto",
+            "z_vector": {
+                "atr_pct": 0.8 + float(rng.normal(0, 0.02)),
+                "kaufman_efficiency": 0.85 + float(rng.normal(0, 0.02)),
+                "return_autocorr": 0.7 + float(rng.normal(0, 0.02)),
+                "mtf_alignment": 0.8 + float(rng.normal(0, 0.02)),
+            },
+            "regime_probs": {"coil": 0.1, "trend": 0.7, "chop": 0.1, "squeeze_stress": 0.1},
+            "y_4h": 1.6 + float(rng.normal(0, 0.1)),
+            "mfe_4h": 2.1,
+            "mae_4h": -0.1,
+            "created_at": now_iso,
+        }
+        for _ in range(60)
+    ]
+
+    # Flat/choppy neutral cluster -> ev ~ 0, ev_lcb well below 0 => "neutral"
+    neutral_snaps = [
+        {
+            "symbol": "QUIETUSDT",
+            "timeframe": "1h",
+            "market": "crypto",
+            "z_vector": {
+                "atr_pct": 0.0 + float(rng.normal(0, 0.03)),
+                "kaufman_efficiency": -0.8 + float(rng.normal(0, 0.03)),
+                "return_autocorr": -0.9 + float(rng.normal(0, 0.03)),
+                "mtf_alignment": 0.0 + float(rng.normal(0, 0.03)),
+            },
+            "regime_probs": {"coil": 0.1, "trend": 0.1, "chop": 0.7, "squeeze_stress": 0.1},
+            "y_4h": float(rng.normal(0.0, 0.7)),
+            "mfe_4h": 0.5,
+            "mae_4h": -0.5,
+            "created_at": now_iso,
+        }
+        for _ in range(60)
+    ]
+
+    # Add a neutral peer with high EV dispersion to check QUIETUSDT stays neutral
+    cands = [
+        {
+            "symbol": "CHIPUSDT",
+            "price": 1.0,
+            "atr": 0.02,
+            "price_change_pct": 0.5,
+            "raw_features": {"atr_pct": 1.2, "atr_percentile": 0.1, "oi_change_1h_pct": 8.0, "rvol_log": 0.8},
+            "z_self": {"atr_pct": -0.7, "atr_percentile": -0.7, "oi_change_1h_pct": 0.8, "rvol_log": 0.7},
+            "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+        },
+        {
+            "symbol": "BTCUSDT",
+            "price": 90000.0,
+            "atr": 1000.0,
+            "price_change_pct": 4.0,
+            "raw_features": {"atr_pct": 2.5, "kaufman_efficiency": 0.9, "return_autocorr": 0.7, "mtf_alignment": 0.8},
+            "z_self": {"atr_pct": 0.8, "kaufman_efficiency": 0.85, "return_autocorr": 0.7, "mtf_alignment": 0.8},
+            "derivatives": {"exchange_source": "bybit", "positioning_tier": "full"},
+        },
+        {
+            "symbol": "QUIETUSDT",
+            "price": 5.0,
+            "atr": 0.1,
+            "price_change_pct": -1.0,
+            "raw_features": {"atr_pct": 2.0, "kaufman_efficiency": -0.8, "return_autocorr": -0.9, "mtf_alignment": 0.0},
+            "z_self": {"atr_pct": 0.0, "kaufman_efficiency": -0.8, "return_autocorr": -0.9, "mtf_alignment": 0.0},
+            "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+        },
+    ]
+
+    scored, summary = engine.score_cross_section(
+        cands, building_snaps + actionable_snaps + neutral_snaps, timeframe="1h", market="crypto"
+    )
+    by_sym = {r["symbol"]: r for r in scored}
+    assert by_sym["BTCUSDT"]["signal_state"]["pre_move_stage"] == "actionable"
+    assert by_sym["CHIPUSDT"]["signal_state"]["pre_move_stage"] == "building"
+    assert by_sym["QUIETUSDT"]["signal_state"]["pre_move_stage"] == "neutral"
+    assert summary["building_count"] >= 1
+
+
+@pytest.mark.asyncio
+async def test_supabase_snapshot_deduplication_per_candle_bucket():
+    store = ScreenerStorage(supabase_url="", service_role_key="")
+    ts_same_hour_1 = "2026-12-25T14:05:00+00:00"
+    ts_same_hour_2 = "2026-12-25T14:42:00+00:00"
+    ts_next_hour = "2026-12-25T15:05:00+00:00"
+
+    saved1 = await store.insert_snapshots(
+        [
+            {"symbol": "CHIPUSDT", "timeframe": "1h", "market": "crypto", "entry_price": 1.0, "entry_atr": 0.05, "created_at": ts_same_hour_1},
+            {"symbol": "CHIPUSDT", "timeframe": "1h", "market": "crypto", "entry_price": 1.01, "entry_atr": 0.05, "created_at": ts_same_hour_2},
+        ]
+    )
+    assert len(saved1) == 1
+
+    saved2 = await store.insert_snapshots(
+        [{"symbol": "CHIPUSDT", "timeframe": "1h", "market": "crypto", "entry_price": 1.02, "entry_atr": 0.05, "created_at": ts_same_hour_2}]
+    )
+    assert len(saved2) == 0
+
+    saved3 = await store.insert_snapshots(
+        [{"symbol": "CHIPUSDT", "timeframe": "1h", "market": "crypto", "entry_price": 1.05, "entry_atr": 0.05, "created_at": ts_next_hour}]
+    )
+    assert len(saved3) == 1
+
+
+@pytest.mark.asyncio
+async def test_analyze_symbol_perp_vs_spot_only(monkeypatch):
+    bars = _make_synthetic_bars(n=120, drift=0.001, seed=55)
+
+    class _FakeCollector:
+        async def fetch_tier1_bulk(self, force_refresh: bool = False):
+            return (
+                {
+                    "CHIPUSDT": {
+                        "symbol": "CHIPUSDT",
+                        "mark_price": 0.5,
+                        "index_price": 0.499,
+                        "funding_rate": -0.0001,
+                        "funding_interval_hours": 8.0,
+                        "funding_annualized_pct": -10.95,
+                        "basis_pct": 0.2,
+                        "open_interest_usd": 12_000_000.0,
+                        "perp_volume_24h_usd": 20_000_000.0,
+                        "exchange_source": "bybit",
+                        "positioning_tier": "bulk_only",
+                    }
+                },
+                "bybit",
+            )
+
+        async def enrich_symbol_tier2(self, symbol, base_row=None, force_refresh=False):
+            return {
+                **(base_row or {"symbol": symbol}),
+                "global_ls_ratio": 1.15,
+                "positioning_tier": "full",
+                "exchange_source": "bybit",
+            }
+
+        def get_exchange_health(self):
+            return {"bybit": {"status": "ok"}}
+
+    engine = AdaptiveScreenerEngine(
+        collector=_FakeCollector(),  # type: ignore[arg-type]
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+
+    async def _fake_bars(sym: str, tf: str, mkt: str):
+        return bars
+
+    monkeypatch.setattr(engine, "_fetch_bars_for_symbol", _fake_bars)
+
+    res_perp = await engine.analyze_symbol("CHIPUSDT", timeframe="1h", market="crypto")
+    assert res_perp["market_coverage"] in ("perp_full", "perp_bulk")
+    assert res_perp["coin"]["derivatives"] is not None
+    assert res_perp["coin"]["derivatives"]["open_interest_usd"] == pytest.approx(12_000_000.0)
+
+    res_spot = await engine.analyze_symbol("SPOTONLYUSDT", timeframe="1h", market="crypto")
+    assert res_spot["market_coverage"] == "spot_only"
+    assert res_spot["coin"]["derivatives"] is None
+

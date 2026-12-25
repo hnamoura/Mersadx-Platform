@@ -4,7 +4,9 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   BarChart3,
+  Check,
   ExternalLink,
+  Plus,
   RefreshCw,
   Sparkles,
   Users,
@@ -13,6 +15,7 @@ import {
 } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import { useChartStore } from "@/lib/store";
+import { useToast } from "@/lib/toast";
 import { launchQuantAIChatHandoff } from "@/lib/ai-chat/quant-handoff";
 import {
   REGIME_ORDER,
@@ -38,6 +41,7 @@ export interface ScreenerRowDrawerProps {
   market: ScreenerMarket;
   initialCoin?: ScreenerCoinIntelligence | null;
   colSpan: number;
+  onDetailLoaded?: (coin: ScreenerCoinIntelligence) => void;
 }
 
 function LsRatioBar({
@@ -94,10 +98,16 @@ export function ScreenerRowDrawer({
   market,
   initialCoin,
   colSpan,
+  onDetailLoaded,
 }: ScreenerRowDrawerProps) {
   const router = useRouter();
   const { locale, tx } = useLocale();
-  const { setPrefillSymbol } = useChartStore();
+  const toast = useToast();
+  const { setPrefillSymbol, watchlist, addToWatchlist, removeFromWatchlist } = useChartStore();
+  const inWatchlist = React.useMemo(
+    () => watchlist.some((w) => w.symbol.toUpperCase() === symbol.toUpperCase()),
+    [watchlist, symbol]
+  );
 
   const [detailCoin, setDetailCoin] = React.useState<ScreenerCoinIntelligence | null>(
     initialCoin ?? null
@@ -120,6 +130,7 @@ export function ScreenerRowDrawer({
         if (controller.signal.aborted) return;
         if (res.coin) {
           setDetailCoin(res.coin);
+          onDetailLoaded?.(res.coin);
         }
         if (Array.isArray(res.matched_analogues)) {
           setAnalogues(res.matched_analogues);
@@ -137,7 +148,7 @@ export function ScreenerRowDrawer({
       });
 
     return () => controller.abort();
-  }, [symbol, timeframe, market]);
+  }, [symbol, timeframe, market, onDetailLoaded]);
 
   const coin = detailCoin ?? initialCoin ?? null;
   const deriv = coin?.derivatives ?? null;
@@ -241,6 +252,48 @@ export function ScreenerRowDrawer({
 
             {coin && (
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="drawer-watchlist-btn"
+                  onClick={() => {
+                    if (inWatchlist) {
+                      removeFromWatchlist(symbol);
+                      toast.add({
+                        title: tx(
+                          `تمت إزالة ${symbol} من المراقبة`,
+                          `Removed ${symbol} from Watchlist`
+                        ),
+                        type: "info",
+                      });
+                    } else {
+                      addToWatchlist(symbol);
+                      toast.add({
+                        title: tx(
+                          `تمت إضافة ${symbol} للمراقبة`,
+                          `Added ${symbol} to Watchlist`
+                        ),
+                        type: "success",
+                      });
+                    }
+                  }}
+                  title={
+                    inWatchlist
+                      ? tx("إزالة من قائمة المراقبة", "Remove from watchlist")
+                      : tx("إضافة لقائمة المراقبة", "Add to watchlist")
+                  }
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-xs font-medium transition-colors ${
+                    inWatchlist
+                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-rose-500/20 hover:text-rose-400 hover:border-rose-500/40"
+                      : "border-border bg-surface-2 text-text hover:border-accent"
+                  }`}
+                >
+                  {inWatchlist ? (
+                    <Check className="w-3 h-3" />
+                  ) : (
+                    <Plus className="w-3 h-3" />
+                  )}
+                  <span>{inWatchlist ? tx("مراقبة", "Watching") : tx("مراقبة", "Watchlist")}</span>
+                </button>
                 <button
                   type="button"
                   data-testid="drawer-open-chart-btn"

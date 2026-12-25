@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from auth_core import MARKET_RATE_BUCKETS, check_sliding_window, extract_client_ip
-from screener_intelligence import TIMEFRAME_SECONDS, get_screener_engine
+from screener_intelligence import MAX_EXTRA_SYMBOLS, TIMEFRAME_SECONDS, get_screener_engine
 
 router = APIRouter(prefix="/api/v1/screener", tags=["screener"])
 
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=_-]{1,32}$")
+_EXTRA_SYMBOL_RE = re.compile(r"^[A-Za-z0-9.:^=_-]{1,32}$")
 
 
 def _rate_limit(request: Request) -> None:
@@ -24,13 +25,30 @@ def _rate_limit(request: Request) -> None:
 async def screener_intelligence(
     request: Request,
     timeframe: str = Query("1h", pattern="^(15m|1h|4h|1d)$"),
-    limit: int = Query(80, ge=1, le=200),
+    limit: int = Query(500, ge=1, le=500),
     market: str = Query("crypto", pattern="^(crypto|forex|us|metals|indices|egx|tadawul)$"),
+    extra_symbols: Optional[str] = Query(None, max_length=600),
 ) -> Dict[str, Any]:
     """Return adaptive IC + Z-Space KNN quant screener rankings & regime telemetry."""
     _rate_limit(request)
+    parsed_extras: List[str] = []
+    if extra_symbols:
+        seen = set()
+        for raw in extra_symbols.split(","):
+            s = raw.strip().upper()
+            if not s or ".." in s or not _EXTRA_SYMBOL_RE.match(s) or s in seen:
+                continue
+            seen.add(s)
+            parsed_extras.append(s)
+            if len(parsed_extras) >= MAX_EXTRA_SYMBOLS:
+                break
     engine = get_screener_engine()
-    return await engine.scan_market(timeframe=timeframe, limit=limit, market=market)
+    return await engine.scan_market(
+        timeframe=timeframe,
+        limit=limit,
+        market=market,
+        extra_symbols=parsed_extras or None,
+    )
 
 
 @router.get("/intelligence/{symbol}")

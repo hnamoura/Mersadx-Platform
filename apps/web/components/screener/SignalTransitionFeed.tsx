@@ -23,6 +23,7 @@ import {
   formatSignedAtr,
   getFeatureLabel,
   getRegimeMeta,
+  isExcludedCrossPair,
   isFiniteNumber,
   type PositioningTier,
   type RegimeKey,
@@ -39,6 +40,7 @@ export type TransitionTypeFilter = "new_flip" | "all" | "entered" | "flipped" | 
 export type TransitionDirectionFilter = "all" | "long" | "short";
 export type TransitionQuantFilter =
   | "actionable"
+  | "building"
   | "coil"
   | "trend"
   | "squeeze_stress"
@@ -151,6 +153,7 @@ export function mergeSignalTransitions(
   });
 
   for (const coin of coins) {
+    if (isExcludedCrossPair(coin.symbol)) continue;
     const tr = coin.signal_state?.transition;
     if (tr !== "entered" && tr !== "flipped" && tr !== "exited") continue;
 
@@ -227,7 +230,8 @@ function readStoredTransitions(): SignalTransitionEntry[] {
           Boolean(e) &&
           typeof e === "object" &&
           typeof e.key === "string" &&
-          typeof e.symbol === "string"
+          typeof e.symbol === "string" &&
+          !isExcludedCrossPair(e.symbol)
       )
       .slice(0, MAX_TRANSITION_ENTRIES);
   } catch {
@@ -281,6 +285,7 @@ const QUANT_FILTER_PILLS: Array<{
   labelEn: string;
 }> = [
   { id: "actionable", labelAr: "قابلة للتنفيذ (LCB > 0)", labelEn: "Actionable (EV LCB > 0)" },
+  { id: "building", labelAr: "تشكّل قبل الحركة", labelEn: "Pre-Move Building" },
   { id: "coil", labelAr: "ضغط تقلب", labelEn: "Coil" },
   { id: "trend", labelAr: "اتجاه", labelEn: "Trend" },
   { id: "squeeze_stress", labelAr: "ضغط تصفية", labelEn: "Squeeze Stress" },
@@ -303,7 +308,7 @@ export function SignalTransitionFeed({
   onAnalyzeWithAI,
 }: SignalTransitionFeedProps) {
   const { locale, tx } = useLocale();
-  const { watchlist, addToWatchlist } = useChartStore();
+  const { watchlist, addToWatchlist, removeFromWatchlist } = useChartStore();
   const toast = useToast();
 
   const [entries, setEntries] = React.useState<SignalTransitionEntry[]>(() =>
@@ -438,6 +443,10 @@ export function SignalTransitionFeed({
           const ok = e.isActionable || (e.evLcb !== null && e.evLcb > 0);
           if (!ok) return false;
         }
+        if (quantFilters.has("building")) {
+          const isBuilding = e.coin?.signal_state?.pre_move_stage === "building";
+          if (!isBuilding) return false;
+        }
         if (regimeTargets.length > 0 && !regimeTargets.includes(e.dominantRegime)) {
           return false;
         }
@@ -498,7 +507,7 @@ export function SignalTransitionFeed({
           <span
             dir="ltr"
             data-testid="transition-feed-count"
-            className={`px-1.5 py-0.5 rounded-full font-mono text-[10px] font-bold ${
+            className={`px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] font-bold ${
               filteredEntries.length > 0
                 ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/35"
                 : "bg-surface-2 text-muted border border-border"
@@ -866,7 +875,16 @@ export function SignalTransitionFeed({
                           data-testid={`transition-watchlist-btn-${entry.symbol}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (!inWl) {
+                            if (inWl) {
+                              removeFromWatchlist(entry.symbol);
+                              toast.add({
+                                title: tx(
+                                  `تمت إزالة ${entry.symbol} من المراقبة`,
+                                  `Removed ${entry.symbol} from Watchlist`
+                                ),
+                                type: "info",
+                              });
+                            } else {
                               addToWatchlist(entry.symbol);
                               toast.add({
                                 title: tx(
@@ -879,17 +897,17 @@ export function SignalTransitionFeed({
                           }}
                           title={
                             inWl
-                              ? tx("في المراقبة", "In Watchlist")
+                              ? tx("إزالة من قائمة المراقبة", "Remove from watchlist")
                               : tx("+ Watchlist", "+ Watchlist")
                           }
                           aria-label={
                             inWl
-                              ? tx("في المراقبة", "In Watchlist")
+                              ? tx("إزالة من قائمة المراقبة", "Remove from watchlist")
                               : tx("إضافة للمراقبة", "+ Watchlist")
                           }
                           className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors ${
                             inWl
-                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-rose-500/20 hover:text-rose-400 hover:border-rose-500/40"
                               : "border-border bg-surface text-muted hover:text-text hover:border-accent"
                           }`}
                         >
@@ -898,7 +916,7 @@ export function SignalTransitionFeed({
                           ) : (
                             <Plus className="w-2.5 h-2.5" />
                           )}
-                          <span>{inWl ? tx("مضاف", "Added") : tx("مراقبة", "Watchlist")}</span>
+                          <span>{inWl ? tx("مراقبة", "Watching") : tx("مراقبة", "Watchlist")}</span>
                         </button>
                         <button
                           type="button"

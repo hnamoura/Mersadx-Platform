@@ -78,8 +78,14 @@ const MOCK_TICKERS_RESULT = {
   dataUpdatedAt: 1735092000000,
 };
 
+let CURRENT_TICKERS = [...MOCK_TICKERS];
+
 vi.mock("@/lib/use-binance-tickers", () => ({
-  useBinanceTickers: () => MOCK_TICKERS_RESULT,
+  useBinanceTickers: () => ({
+    tickers: CURRENT_TICKERS,
+    isLoading: false,
+    dataUpdatedAt: 1735092000000,
+  }),
 }));
 
 vi.mock("@/lib/market-data", async (importOriginal) => {
@@ -339,6 +345,9 @@ const MOCK_HEALTH: EngineHealthResponse = {
   },
   exchange_source: "hybrid",
   bootstrap_done: true,
+  universe_total: 410,
+  universe_studied: 382,
+  fast_tracked_count: 12,
   updated_at: "2026-12-25T02:00:00Z",
 };
 
@@ -347,6 +356,10 @@ const MOCK_INTEL_RESPONSE: ScreenerIntelligenceResponse = {
   market_summary: {
     coin_count: 3,
     actionable_count: 2,
+    building_count: 1,
+    universe_total: 410,
+    universe_studied: 382,
+    fast_tracked_count: 12,
     regime_distribution: { coil: 0.33, trend: 0.33, chop: 0.34, squeeze_stress: 0 },
     mean_ev_atr: 0.32,
     ev_dispersion_atr: 0.28,
@@ -386,6 +399,7 @@ function renderScreener() {
 describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    CURRENT_TICKERS = [...MOCK_TICKERS];
     window.localStorage.setItem("mersadx:locale", "en");
     window.history.replaceState({}, "", "/screener");
     mockFetchIntelligence.mockResolvedValue(MOCK_INTEL_RESPONSE);
@@ -559,6 +573,110 @@ describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
     fireEvent.click(within(icDrawer).getByTestId("engine-ic-regime-trend"));
     await waitFor(() => {
       expect(within(icDrawer).getByTestId("ic-weight-row-kaufman_efficiency").textContent).toContain("+0.188");
+    });
+
+    // Coverage progress rendered inside dir="ltr"
+    const covEl = screen.getByTestId("engine-health-coverage");
+    expect(covEl.getAttribute("dir")).toBe("ltr");
+    expect(covEl.textContent).toContain("382 / 410");
+  });
+
+  it("supports Pre-Move Building filter pill, 1-click watchlist add/remove toggle, RTL dir=ltr headers/ratios, and auto-study search", async () => {
+    const buildingCoin: ScreenerCoinIntelligence = {
+      ...MOCK_ETH_NULLS,
+      symbol: "ETHUSDT",
+      quant: {
+        ...MOCK_ETH_NULLS.quant,
+        expected_value_atr: 0.21,
+        ev_lcb: -0.04,
+      },
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        is_actionable: false,
+        pre_move_stage: "building",
+        dominant_regime: "coil",
+        transition: "steady",
+      },
+    };
+    mockFetchIntelligence.mockResolvedValueOnce({
+      ...MOCK_INTEL_RESPONSE,
+      coins: [MOCK_BTC, MOCK_SOL, buildingCoin],
+    });
+    CURRENT_TICKERS = [
+      ...MOCK_TICKERS,
+      {
+        symbol: "CHIPUSDT",
+        lastPrice: 0.42,
+        priceChange: 0.02,
+        priceChangePercent: 5.0,
+        highPrice: 0.45,
+        lowPrice: 0.39,
+        volume: 1000000,
+        quoteVolume: 420000,
+      },
+    ];
+
+    renderScreener();
+    await screen.findByTestId("screener-row-ETHUSDT");
+
+    // Building badge rendered on non-actionable building row
+    expect(screen.getByTestId("building-pill-ETHUSDT")).toBeTruthy();
+
+    // Summary actionable ratio wrapped in dir="ltr"
+    const ratioEl = screen.getByTestId("summary-actionable-ratio");
+    expect(ratioEl.getAttribute("dir")).toBe("ltr");
+    expect(ratioEl.textContent).toContain("2 / 3");
+
+    // OI Δ 4h header wrapped in dir="ltr"
+    const overviewTable = screen.getByTestId("screener-table-overview");
+    const oiHeaderSpan = within(overviewTable).getByText(/OI Δ 4h/);
+    expect(oiHeaderSpan.getAttribute("dir")).toBe("ltr");
+
+    // Filter pill filters strictly to pre_move_stage === "building"
+    fireEvent.click(screen.getByTestId("filter-pill-building"));
+    await waitFor(() => {
+      expect(screen.getByTestId("screener-row-ETHUSDT")).toBeTruthy();
+      expect(screen.queryByTestId("screener-row-BTCUSDT")).toBeNull();
+    });
+
+    // Clear filter and verify 1-click watchlist add & remove toggle on table row
+    fireEvent.click(screen.getByTestId("filter-pill-all"));
+    await screen.findByTestId("screener-row-SOLUSDT");
+    const wlBtn = screen.getByTestId("row-watchlist-btn-SOLUSDT");
+    // SOLUSDT starts in default watchlist -> first click removes, second click re-adds
+    expect(wlBtn.getAttribute("title")).toMatch(/Remove from watchlist|إزالة/i);
+    fireEvent.click(wlBtn);
+    await waitFor(() => {
+      expect(wlBtn.getAttribute("title")).toMatch(/Watchlist|إضافة/i);
+    });
+    fireEvent.click(wlBtn);
+    await waitFor(() => {
+      expect(wlBtn.getAttribute("title")).toMatch(/Remove from watchlist|إزالة/i);
+    });
+
+    // Auto-study: searching an unstudied symbol triggers fetchSymbolIntelligence and merges score
+    const chipCoin: ScreenerCoinIntelligence = {
+      ...buildingCoin,
+      symbol: "CHIPUSDT",
+    };
+    mockFetchSymbolIntelligence.mockResolvedValueOnce({
+      coin: chipCoin,
+      market_coverage: "perp_full",
+      updated_at: "2026-12-25T02:00:00Z",
+    });
+
+    const searchInput = screen.getByLabelText(/Filter symbol|بحث عن رمز/i);
+    fireEvent.change(searchInput, { target: { value: "CHIP" } });
+
+    await waitFor(
+      () => {
+        expect(mockFetchSymbolIntelligence).toHaveBeenCalledWith("CHIPUSDT", "1h", "crypto");
+      },
+      { timeout: 1500 }
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("building-pill-CHIPUSDT")).toBeTruthy();
     });
   });
 });

@@ -18,6 +18,7 @@ import {
   compareNullableNumbers,
   fetchScreenerEngineHealth,
   fetchScreenerIntelligence,
+  fetchSymbolIntelligence,
   formatExchangeChip,
   formatFundingRatePct,
   formatNullablePercent,
@@ -27,6 +28,7 @@ import {
   formatSignedLog,
   formatZScore,
   getFeatureLabel,
+  isExcludedCrossPair,
   isFiniteNumber,
   isQuantFilterValue,
   mapAssetClassToMarket,
@@ -38,6 +40,7 @@ import { EngineHealthStrip } from "@/components/screener/EngineHealthStrip";
 import { SignalTransitionFeed } from "@/components/screener/SignalTransitionFeed";
 import { ScreenerRowDrawer } from "@/components/screener/ScreenerRowDrawer";
 import {
+  BuildingBadge,
   QuantScoreCell,
   RegimePill,
   SignalDirectionProb,
@@ -122,6 +125,11 @@ const DYNAMIC_PILL_FILTERS: Array<{
     labelEn: "Actionable (EV LCB > 0)",
   },
   {
+    value: "building",
+    labelAr: "تشكّل قبل الحركة",
+    labelEn: "Pre-Move Building",
+  },
+  {
     value: "new-or-flipped",
     labelAr: "دخول جديد / انقلاب",
     labelEn: "New / Flipped",
@@ -164,6 +172,7 @@ const VOL_FILTERS = [
 const FILTER_OPTIONS = [
   { labelAr: "الكل", labelEn: "All", value: "all" },
   { labelAr: "إشارات قابلة للتنفيذ", labelEn: "Actionable (EV LCB > 0)", value: "actionable" },
+  { labelAr: "تشكّل قبل الحركة", labelEn: "Pre-Move Building", value: "building" },
   { labelAr: "دخول جديد / انقلاب", labelEn: "New / Flipped", value: "new-or-flipped" },
   { labelAr: "شراء قوي", labelEn: "Strong Buy", value: "strong-buy" },
   { labelAr: "بيع قوي", labelEn: "Strong Sell", value: "strong-sell" },
@@ -412,7 +421,7 @@ export default function ScreenerPage() {
   const router = useRouter();
   const pathname = usePathname();
   const { tickers, isLoading } = useBinanceTickers();
-  const { setPrefillSymbol, setAlertsModalOpen, watchlist, addToWatchlist } = useChartStore();
+  const { setPrefillSymbol, setAlertsModalOpen, watchlist, addToWatchlist, removeFromWatchlist } = useChartStore();
   const { locale, tx } = useLocale();
   const toast = useToast();
 
@@ -480,10 +489,59 @@ export default function ScreenerPage() {
     }
   }, []);
 
+  const [extraIntelMap, setExtraIntelMap] = React.useState<Map<string, ScreenerCoinIntelligence>>(
+    () => new Map()
+  );
+  const [analyzingCount, setAnalyzingCount] = React.useState(0);
+  const studiedAttemptedRef = React.useRef<Set<string>>(new Set());
+
   const watchlistSymbols = React.useMemo(
-    () => new Set(watchlist.map((w) => w.symbol)),
+    () => new Set(watchlist.map((w) => w.symbol.toUpperCase())),
     [watchlist]
   );
+
+  const watchlistExtraSymbols = React.useMemo(() => {
+    if (activeClass !== "crypto") return [];
+    return watchlist
+      .map((w) => w.symbol.trim().toUpperCase())
+      .filter((s) => s && !s.startsWith("---") && !s.startsWith("===") && !isExcludedCrossPair(s))
+      .slice(0, 30);
+  }, [watchlist, activeClass]);
+
+  const handleToggleWatchlist = React.useCallback(
+    (sym: string) => {
+      const upper = sym.toUpperCase();
+      if (watchlistSymbols.has(upper)) {
+        removeFromWatchlist(sym);
+        toast.add({
+          title: tx(
+            `تمت إزالة ${upper} من المراقبة`,
+            `Removed ${upper} from Watchlist`
+          ),
+          type: "info",
+        });
+      } else {
+        addToWatchlist(sym);
+        toast.add({
+          title: tx(
+            `تمت إضافة ${upper} للمراقبة`,
+            `Added ${upper} to Watchlist`
+          ),
+          type: "success",
+        });
+      }
+    },
+    [watchlistSymbols, removeFromWatchlist, addToWatchlist, toast, tx]
+  );
+
+  const handleDetailLoaded = React.useCallback((coin: ScreenerCoinIntelligence) => {
+    const key = coin.symbol.toUpperCase();
+    setExtraIntelMap((prev) => {
+      const next = new Map(prev);
+      next.set(key, coin);
+      return next;
+    });
+  }, []);
 
   React.useEffect(() => {
     setPage(0);
@@ -491,6 +549,12 @@ export default function ScreenerPage() {
 
   const isCrypto = activeClass === "crypto";
   const marketParam = mapAssetClassToMarket(activeClass);
+
+  // Reset per-timeframe on-demand cache attempts when switching market or timeframe
+  React.useEffect(() => {
+    studiedAttemptedRef.current.clear();
+    setExtraIntelMap(new Map());
+  }, [marketParam, taTimeframe]);
 
   // Auto-hide crypto-only presets when switching to non-crypto markets
   React.useEffect(() => {
@@ -507,13 +571,15 @@ export default function ScreenerPage() {
     retry: 1,
   });
 
+  const extraSymbolsKey = watchlistExtraSymbols.join(",");
   const intelQuery = useQuery({
-    queryKey: ["screener-intelligence", marketParam, taTimeframe],
+    queryKey: ["screener-intelligence", marketParam, taTimeframe, extraSymbolsKey],
     queryFn: ({ signal }) =>
       fetchScreenerIntelligence({
         timeframe: taTimeframe,
-        limit: 80,
+        limit: 500,
         market: marketParam,
+        extraSymbols: watchlistExtraSymbols.length > 0 ? watchlistExtraSymbols : undefined,
         signal,
       }),
     refetchInterval: 45000,
@@ -533,10 +599,16 @@ export default function ScreenerPage() {
   const intelBySymbol = React.useMemo(() => {
     const map = new Map<string, ScreenerCoinIntelligence>();
     for (const coin of intelQuery.data?.coins ?? []) {
-      map.set(coin.symbol.toUpperCase(), coin);
+      const sym = coin.symbol.toUpperCase();
+      if (isExcludedCrossPair(sym)) continue;
+      map.set(sym, coin);
+    }
+    for (const [sym, coin] of extraIntelMap.entries()) {
+      if (isExcludedCrossPair(sym)) continue;
+      map.set(sym, coin);
     }
     return map;
-  }, [intelQuery.data]);
+  }, [intelQuery.data, extraIntelMap]);
 
   const activeHealth = healthQuery.data ?? intelQuery.data?.engine_health ?? null;
   const isIntelFallback = intelQuery.isError && !intelQuery.data;
@@ -719,6 +791,7 @@ export default function ScreenerPage() {
 
     for (const r of sourceRows) {
       const sym = r.symbol.toUpperCase();
+      if (isCrypto && isExcludedCrossPair(sym)) continue;
       seen.add(sym);
       const intel = intelBySymbol.get(sym) ?? null;
       out.push({
@@ -737,6 +810,7 @@ export default function ScreenerPage() {
     // Include intel-only coins if present (e.g. when live WS tickers haven't populated yet)
     for (const coin of intelQuery.data?.coins ?? []) {
       const sym = coin.symbol.toUpperCase();
+      if (isCrypto && isExcludedCrossPair(sym)) continue;
       if (seen.has(sym)) continue;
       seen.add(sym);
       out.push({
@@ -884,6 +958,53 @@ export default function ScreenerPage() {
     const pool = data.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
     return pool.map((r) => r.symbol).join(",");
   }, [data, page]);
+
+  // Auto-study uncached symbols when searching/filtering to <= 10 visible rows (debounced 350ms, max 5 concurrent)
+  const autoStudyCandidateKey = React.useMemo(() => {
+    const isNarrowed = queryText.trim().length > 0 || filter !== "all" || sector !== "all";
+    if (!isNarrowed || data.length === 0 || data.length > 10 || screenerMode !== "ta") return "";
+    return data
+      .filter((r) => !intelBySymbol.has(r.symbol.toUpperCase()))
+      .slice(0, 5)
+      .map((r) => r.symbol.toUpperCase())
+      .join(",");
+  }, [data, queryText, filter, sector, screenerMode, intelBySymbol]);
+
+  React.useEffect(() => {
+    if (!autoStudyCandidateKey) return;
+    const targets = autoStudyCandidateKey
+      .split(",")
+      .filter((sym) => sym && !studiedAttemptedRef.current.has(`${marketParam}:${taTimeframe}:${sym}`));
+    if (targets.length === 0) return;
+
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      for (const sym of targets) {
+        studiedAttemptedRef.current.add(`${marketParam}:${taTimeframe}:${sym}`);
+      }
+      setAnalyzingCount((c) => c + targets.length);
+      void Promise.allSettled(
+        targets.map(async (sym) => {
+          try {
+            const res = await fetchSymbolIntelligence(sym, taTimeframe, marketParam);
+            if (!cancelled && res.coin) {
+              handleDetailLoaded(res.coin);
+            }
+          } finally {
+            if (!cancelled) {
+              setAnalyzingCount((c) => Math.max(0, c - 1));
+            }
+          }
+        })
+      );
+    }, 350);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [autoStudyCandidateKey, marketParam, taTimeframe, handleDetailLoaded]);
 
   React.useEffect(() => {
     if (!visibleSymbolsKey || screenerMode !== "ta") return;
@@ -1125,6 +1246,15 @@ export default function ScreenerPage() {
               className="ps-8 pe-3 py-1 rounded border border-border bg-surface-2 text-xs text-text placeholder:text-muted outline-none focus:border-accent w-32 sm:w-48"
             />
           </div>
+          {analyzingCount > 0 && (
+            <span
+              data-testid="auto-study-indicator"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-accent/40 bg-accent/10 text-accent text-[11px] font-medium whitespace-nowrap"
+            >
+              <RefreshCw className="w-3 h-3 animate-spin" />
+              <span>{tx("جاري التحليل...", "Analyzing...")}</span>
+            </span>
+          )}
           <div className="inline-flex items-center rounded border border-border bg-surface-2 p-0.5">
             {SCREENER_TIMEFRAMES.map((tf) => (
               <button
@@ -1183,6 +1313,15 @@ export default function ScreenerPage() {
       <EngineHealthStrip
         health={activeHealth}
         summaryExchangeSource={intelQuery.data?.market_summary?.exchange_source}
+        universeTotal={
+          intelQuery.data?.market_summary?.universe_total ?? activeHealth?.universe_total
+        }
+        universeStudied={
+          intelQuery.data?.market_summary?.universe_studied ?? activeHealth?.universe_studied
+        }
+        fastTrackedCount={
+          intelQuery.data?.market_summary?.fast_tracked_count ?? activeHealth?.fast_tracked_count
+        }
         isLoading={healthQuery.isLoading || intelQuery.isLoading}
         isFallback={isIntelFallback}
       />
@@ -1321,8 +1460,9 @@ export default function ScreenerPage() {
           </div>
 
           {isCrypto && (
-            <div className="flex items-center gap-1 px-3 py-1.5 border-b border-border bg-surface-2/50 overflow-x-auto no-scrollbar shrink-0">
-              {SECTOR_OPTIONS.map((opt) => (
+            <div className="px-3 py-1.5 border-b border-border bg-surface-2/50 shrink-0">
+              <div className="flex items-center gap-1 px-1 overflow-x-auto no-scrollbar">
+                {SECTOR_OPTIONS.map((opt) => (
                 <button
                   key={opt.key}
                   type="button"
@@ -1349,6 +1489,7 @@ export default function ScreenerPage() {
                   {tx("مسح الفلاتر", "Clear Filters")}
                 </button>
               )}
+              </div>
             </div>
           )}
 
@@ -1597,11 +1738,15 @@ export default function ScreenerPage() {
                     <div className="flex items-center gap-2 text-[11px] text-muted">
                       <span>
                         {tx("إشارات قابلة للتنفيذ:", "Actionable:")}{" "}
-                        <strong dir="ltr" className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
-                          {intelQuery.data.market_summary.actionable_count}
-                        </strong>
-                        /
-                        <span dir="ltr" className="font-mono tabular-nums">
+                        <span
+                          dir="ltr"
+                          data-testid="summary-actionable-ratio"
+                          className="inline-block font-mono tabular-nums"
+                        >
+                          <strong className="text-emerald-700 dark:text-emerald-400">
+                            {intelQuery.data.market_summary.actionable_count}
+                          </strong>
+                          {" / "}
                           {intelQuery.data.market_summary.coin_count}
                         </span>
                       </span>
@@ -1677,13 +1822,17 @@ export default function ScreenerPage() {
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("change")}
                           >
-                            {tx("24س%", "24h%")}{renderSortArrow("change")}
+                            <span dir="ltr" className="inline-block">
+                              {tx("24h%", "24h%")}{renderSortArrow("change")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-center font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("expected_value_atr")}
                           >
-                            {tx("تقييم EV والاحتمال", "Quant EV & Prob")}
+                            {tx("تقييم", "Quant")}{" "}
+                            <span dir="ltr" className="inline-block">EV</span>{" "}
+                            {tx("والاحتمال", "& Prob")}
                             {renderSortArrow("expected_value_atr")}
                           </th>
                           <th className="p-2 text-center font-medium whitespace-nowrap">
@@ -1705,14 +1854,18 @@ export default function ScreenerPage() {
                               className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                               onClick={() => toggleSort("oi_change_4h_pct")}
                             >
-                              {tx("OI Δ 4س", "OI Δ 4h")}{renderSortArrow("oi_change_4h_pct")}
+                              <span dir="ltr" className="inline-block">
+                                OI Δ 4h{renderSortArrow("oi_change_4h_pct")}
+                              </span>
                             </th>
                           )}
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("rvol")}
                           >
-                            RVOL{renderSortArrow("rvol")}
+                            <span dir="ltr" className="inline-block">
+                              RVOL{renderSortArrow("rvol")}
+                            </span>
                           </th>
                           <th className="p-2 text-start font-medium whitespace-nowrap">
                             {tx("إجراء", "Action")}
@@ -1738,31 +1891,41 @@ export default function ScreenerPage() {
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("open_interest_usd")}
                           >
-                            {tx("OI ($)", "Coin OI ($)")}{renderSortArrow("open_interest_usd")}
+                            <span dir="ltr" className="inline-block">
+                              {tx("OI ($)", "Coin OI ($)")}{renderSortArrow("open_interest_usd")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("oi_change_1h_pct")}
                           >
-                            OI Δ 1h{renderSortArrow("oi_change_1h_pct")}
+                            <span dir="ltr" className="inline-block">
+                              OI Δ 1h{renderSortArrow("oi_change_1h_pct")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("oi_change_4h_pct")}
                           >
-                            OI Δ 4h{renderSortArrow("oi_change_4h_pct")}
+                            <span dir="ltr" className="inline-block">
+                              OI Δ 4h{renderSortArrow("oi_change_4h_pct")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("oi_change_24h_pct")}
                           >
-                            OI Δ 24h{renderSortArrow("oi_change_24h_pct")}
+                            <span dir="ltr" className="inline-block">
+                              OI Δ 24h{renderSortArrow("oi_change_24h_pct")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("oi_to_mcap_pct")}
                           >
-                            OI / MCap %{renderSortArrow("oi_to_mcap_pct")}
+                            <span dir="ltr" className="inline-block">
+                              OI / MCap %{renderSortArrow("oi_to_mcap_pct")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
@@ -1775,42 +1938,54 @@ export default function ScreenerPage() {
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("basis_pct")}
                           >
-                            {tx("الفارق Basis %", "Basis %")}{renderSortArrow("basis_pct")}
+                            {tx("الفارق", "")}{" "}
+                            <span dir="ltr" className="inline-block">
+                              Basis %{renderSortArrow("basis_pct")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("global_ls_ratio")}
                           >
-                            {tx("الحسابات العامة L/S", "Global Accounts L/S")}
-                            {renderSortArrow("global_ls_ratio")}
+                            {tx("الحسابات العامة", "Global Accounts")}{" "}
+                            <span dir="ltr" className="inline-block">
+                              L/S{renderSortArrow("global_ls_ratio")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("top_accounts_ls_ratio")}
                           >
-                            {tx("كبار الحسابات L/S", "Top Accounts L/S")}
-                            {renderSortArrow("top_accounts_ls_ratio")}
+                            {tx("كبار الحسابات", "Top Accounts")}{" "}
+                            <span dir="ltr" className="inline-block">
+                              L/S{renderSortArrow("top_accounts_ls_ratio")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("top_positions_ls_ratio")}
                           >
-                            {tx("مراكز الحيتان L/S", "Top Positions L/S")}
-                            {renderSortArrow("top_positions_ls_ratio")}
+                            {tx("مراكز الحيتان", "Top Positions")}{" "}
+                            <span dir="ltr" className="inline-block">
+                              L/S{renderSortArrow("top_positions_ls_ratio")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("whale_retail_divergence")}
                           >
-                            {tx("تباين الحيتان (ln)", "Whale–Retail Div (ln)")}
+                            {tx("تباين الحيتان", "Whale–Retail Div")}{" "}
+                            <span dir="ltr" className="inline-block">(ln)</span>
                             {renderSortArrow("whale_retail_divergence")}
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("taker_buy_sell_ratio")}
                           >
-                            {tx("المبادرين B/S", "Taker B/S")}
-                            {renderSortArrow("taker_buy_sell_ratio")}
+                            {tx("المبادرين", "Taker")}{" "}
+                            <span dir="ltr" className="inline-block">
+                              B/S{renderSortArrow("taker_buy_sell_ratio")}
+                            </span>
                           </th>
                           <th className="p-2 text-center font-medium whitespace-nowrap">
                             {tx("المصدر", "Source")}
@@ -1833,13 +2008,17 @@ export default function ScreenerPage() {
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("expected_value_atr")}
                           >
-                            EV (ATR){renderSortArrow("expected_value_atr")}
+                            <span dir="ltr" className="inline-block">
+                              EV (ATR){renderSortArrow("expected_value_atr")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("ev_lcb")}
                           >
-                            EV LCB{renderSortArrow("ev_lcb")}
+                            <span dir="ltr" className="inline-block">
+                              EV LCB{renderSortArrow("ev_lcb")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
@@ -1851,13 +2030,17 @@ export default function ScreenerPage() {
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("expected_mfe_atr")}
                           >
-                            MFE / MAE (ATR){renderSortArrow("expected_mfe_atr")}
+                            <span dir="ltr" className="inline-block">
+                              MFE / MAE (ATR){renderSortArrow("expected_mfe_atr")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("effective_neighbors")}
                           >
-                            N_eff{renderSortArrow("effective_neighbors")}
+                            <span dir="ltr" className="inline-block">
+                              N_eff{renderSortArrow("effective_neighbors")}
+                            </span>
                           </th>
                           <th className="p-2 text-center font-medium whitespace-nowrap">
                             {tx("النظام الغالب", "Dominant Regime")}
@@ -1889,7 +2072,9 @@ export default function ScreenerPage() {
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("change")}
                           >
-                            24h%{renderSortArrow("change")}
+                            <span dir="ltr" className="inline-block">
+                              24h%{renderSortArrow("change")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
@@ -1916,7 +2101,10 @@ export default function ScreenerPage() {
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("basis_pct")}
                           >
-                            {tx("الفارق Basis %", "Basis %")}{renderSortArrow("basis_pct")}
+                            {tx("الفارق", "")}{" "}
+                            <span dir="ltr" className="inline-block">
+                              Basis %{renderSortArrow("basis_pct")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
@@ -1929,14 +2117,18 @@ export default function ScreenerPage() {
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("taker_buy_sell_ratio")}
                           >
-                            {tx("المبادرين B/S", "Taker B/S")}
-                            {renderSortArrow("taker_buy_sell_ratio")}
+                            {tx("المبادرين", "Taker")}{" "}
+                            <span dir="ltr" className="inline-block">
+                              B/S{renderSortArrow("taker_buy_sell_ratio")}
+                            </span>
                           </th>
                           <th
                             className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("rvol")}
                           >
-                            RVOL{renderSortArrow("rvol")}
+                            <span dir="ltr" className="inline-block">
+                              RVOL{renderSortArrow("rvol")}
+                            </span>
                           </th>
                         </tr>
                       )}
@@ -2098,31 +2290,21 @@ export default function ScreenerPage() {
                                       </button>
                                       <button
                                         type="button"
+                                        data-testid={`row-watchlist-btn-${t.symbol}`}
                                         className={`w-7 py-1 rounded-md border text-xs flex items-center justify-center transition-colors ${
                                           inWl
-                                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                                            ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-rose-500/20 hover:text-rose-400 hover:border-rose-500/40"
                                             : "border-border bg-surface-2 text-muted hover:text-text"
                                         }`}
-                                        onClick={() => {
-                                          if (!inWl) {
-                                            addToWatchlist(t.symbol);
-                                            toast.add({
-                                              title: tx(
-                                                `تمت إضافة ${t.symbol} للمراقبة`,
-                                                `Added ${t.symbol} to Watchlist`
-                                              ),
-                                              type: "success",
-                                            });
-                                          }
-                                        }}
+                                        onClick={() => handleToggleWatchlist(t.symbol)}
                                         title={
                                           inWl
-                                            ? tx("في المراقبة", "In Watchlist")
+                                            ? tx("إزالة من قائمة المراقبة", "Remove from watchlist")
                                             : tx("إضافة للمراقبة", "+ Watchlist")
                                         }
                                         aria-label={
                                           inWl
-                                            ? tx("في المراقبة", "In Watchlist")
+                                            ? tx("إزالة من قائمة المراقبة", "Remove from watchlist")
                                             : tx("إضافة للمراقبة", "+ Watchlist")
                                         }
                                       >
@@ -2285,6 +2467,9 @@ export default function ScreenerPage() {
                                               : tx("صعود قابل للتنفيذ", "Long Actionable")
                                             : tx("محايد", "Neutral")}
                                         </span>
+                                        {!s.is_actionable && (
+                                          <BuildingBadge symbol={t.symbol} stage={s.pre_move_stage} />
+                                        )}
                                         <TransitionBadge transition={s.transition} />
                                       </div>
                                     ) : (
@@ -2483,6 +2668,7 @@ export default function ScreenerPage() {
                                 market={marketParam}
                                 initialCoin={intel}
                                 colSpan={colSpan}
+                                onDetailLoaded={handleDetailLoaded}
                               />
                             )}
                           </React.Fragment>
@@ -2515,7 +2701,7 @@ export default function ScreenerPage() {
                 </div>
               </div>
 
-              <div className="px-3 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] text-xs text-muted border-t border-border bg-surface flex flex-wrap items-center justify-between gap-2 shrink-0">
+              <div className="px-3 py-2.5 ltr:pr-16 rtl:pl-16 pb-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs text-muted border-t border-border bg-surface flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <span>
                   {isCrypto
                     ? tx(
@@ -2538,8 +2724,8 @@ export default function ScreenerPage() {
                       >
                         {tx("السابق", "Prev")}
                       </button>
-                      <span className="font-mono tabular-nums text-text font-semibold px-1">
-                        {page + 1}/{Math.ceil(data.length / PAGE_SIZE)}
+                      <span dir="ltr" className="font-mono tabular-nums text-text font-semibold px-1">
+                        {page + 1} / {Math.ceil(data.length / PAGE_SIZE)}
                       </span>
                       <button
                         type="button"

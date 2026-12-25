@@ -18,6 +18,8 @@ export type SignalDirection = "long" | "short" | "neutral";
 
 export type SignalTransition = "steady" | "entered" | "exited" | "flipped";
 
+export type PreMoveStage = "actionable" | "building" | "neutral";
+
 export type PositioningTier = "full" | "bulk_only";
 
 export type ExchangeSource = "binance" | "bybit" | "okx" | "hybrid" | "none" | string;
@@ -44,6 +46,8 @@ export const FEATURE_LABELS_MAP: Record<
   oi_change_1h_pct: { label_en: "OI Velocity 1h %", label_ar: "تسارع الفائدة المفتوحة 1س" },
   oi_change_4h_pct: { label_en: "OI Velocity 4h %", label_ar: "تسارع الفائدة المفتوحة 4س" },
   oi_change_24h_pct: { label_en: "OI Velocity 24h %", label_ar: "تسارع الفائدة المفتوحة 24س" },
+  oi_absorption: { label_en: "Silent OI Absorption", label_ar: "امتصاص OI الصامت" },
+  oi_accel_15m: { label_en: "15m OI Acceleration", label_ar: "تسارع OI (15د)" },
   oi_to_mcap_pct: { label_en: "OI / Market Cap %", label_ar: "الفائدة المفتوحة للقيمة السوقية" },
   funding_annualized_pct: { label_en: "Annualized Funding %", label_ar: "التمويل السنوي %" },
   basis_pct: { label_en: "Perp-Spot Basis %", label_ar: "فارق العقود عن الفوري %" },
@@ -74,6 +78,8 @@ export interface ScreenerDerivatives {
   oi_change_1h_pct: number | null;
   oi_change_4h_pct: number | null;
   oi_change_24h_pct: number | null;
+  oi_absorption?: number | null;
+  oi_accel_15m?: number | null;
   perp_volume_24h_usd: number | null;
   spot_volume_24h_usd: number | null;
   spot_perp_vol_ratio: number | null;
@@ -123,6 +129,8 @@ export interface SignalState {
   direction: SignalDirection;
   candidate_direction: "long" | "short";
   is_actionable: boolean;
+  pre_move_stage?: PreMoveStage;
+  delta_lcb?: number | null;
   dominant_regime: RegimeKey;
   transition: SignalTransition;
   smoothed_ev?: number | null;
@@ -131,6 +139,63 @@ export interface SignalState {
   entry_price?: number | null;
   return_since_entry_pct?: number | null;
   active_age_seconds?: number | null;
+}
+
+export const EXCLUDED_CROSS_PAIRS = new Set<string>([
+  "ETHBTCUSDT",
+  "SOLBTCUSDT",
+  "BNBBTCUSDT",
+  "XRPBTCUSDT",
+  "ADABTCUSDT",
+  "LTCBTCUSDT",
+  "DOGEBTCUSDT",
+  "AVAXBTCUSDT",
+  "LINKBTCUSDT",
+  "DOTBTCUSDT",
+  "SUIBTCUSDT",
+  "TRXBTCUSDT",
+  "XMRBTCUSDT",
+  "BCHBTCUSDT",
+  "TONBTCUSDT",
+  "NEARBTCUSDT",
+  "ATOMBTCUSDT",
+  "UNIBTCUSDT",
+  "OPBTCUSDT",
+  "ARBBTCUSDT",
+  "AAVEBTCUSDT",
+  "SOLETHUSDT",
+  "BNBETHUSDT",
+  "XRPETHUSDT",
+  "ADAETHUSDT",
+  "ETHBNBUSDT",
+  "SOLBNBUSDT",
+  "BTCBNBUSDT",
+  "ETHSOLUSDT",
+  "BTCSOLUSDT",
+]);
+
+const ALLOWED_WRAPPED_BASES = new Set<string>([
+  "BTC", "WBTC", "TBTC", "CBTC", "FBTC",
+  "ETH", "WETH", "STETH", "WSTETH", "RETH", "WBETH", "CBETH", "EETH", "METH",
+  "BNB", "WBNB", "SLISBNB",
+  "SOL", "WSOL", "JSOL", "MSOL", "BSOL", "JITOSOL", "BNSOL",
+]);
+
+export function isExcludedCrossPair(symbol: string): boolean {
+  let clean = (symbol || "").split("#", 1)[0].trim().toUpperCase();
+  if (clean.includes(":")) {
+    clean = clean.slice(clean.indexOf(":") + 1);
+  }
+  clean = clean.replace(/[-_/]/g, "");
+  if (EXCLUDED_CROSS_PAIRS.has(clean)) return true;
+  if (clean.endsWith("USDT")) {
+    const base = clean.slice(0, -4);
+    if (!base || ALLOWED_WRAPPED_BASES.has(base)) return false;
+    if ((base.endsWith("BTC") || base.endsWith("ETH")) && base.length >= 5) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export const EXCLUDED_STABLECOIN_PAIRS = new Set<string>([
@@ -178,6 +243,7 @@ export function isExcludedStablecoinPair(symbol: string): boolean {
   }
   clean = clean.replace(/[-_/]/g, "");
   if (EXCLUDED_STABLECOIN_PAIRS.has(clean)) return true;
+  if (EXCLUDED_CROSS_PAIRS.has(clean)) return true;
   if (clean.endsWith("USDT") || clean.endsWith("USDC")) {
     const base = clean.slice(0, -4);
     return base.length > 0 && EXCLUDED_STABLE_BASES.has(base);
@@ -199,11 +265,16 @@ export interface ScreenerCoinIntelligence {
   quant: QuantMetrics;
   top_drivers: TopDriver[];
   signal_state: SignalState;
+  market_coverage?: "perp_full" | "perp_bulk" | "spot_only" | string;
 }
 
 export interface MarketSummary {
   coin_count: number;
   actionable_count: number;
+  building_count?: number;
+  universe_total?: number;
+  universe_studied?: number;
+  fast_tracked_count?: number;
   regime_distribution: Record<RegimeKey, number>;
   mean_ev_atr: number;
   ev_dispersion_atr: number;
@@ -248,6 +319,9 @@ export interface EngineHealthResponse {
   exchange_health: Record<string, ExchangeHealthEntry>;
   exchange_source?: ExchangeSource;
   bootstrap_done: boolean;
+  universe_total?: number;
+  universe_studied?: number;
+  fast_tracked_count?: number;
   updated_at: string | null;
 }
 
@@ -278,6 +352,7 @@ export interface SymbolIntelligenceResponse {
   timeframe?: string;
   error?: string;
   derivatives?: ScreenerDerivatives | null;
+  market_coverage?: "perp_full" | "perp_bulk" | "spot_only" | string;
   updated_at: string;
 }
 
@@ -285,6 +360,7 @@ export interface FetchScreenerIntelligenceParams {
   timeframe?: ScreenerIntelTimeframe;
   limit?: number;
   market?: ScreenerMarket;
+  extraSymbols?: string[];
   signal?: AbortSignal;
 }
 
@@ -295,12 +371,24 @@ export function mapAssetClassToMarket(assetClass: AssetClass): ScreenerMarket {
 export async function fetchScreenerIntelligence(
   params: FetchScreenerIntelligenceParams = {}
 ): Promise<ScreenerIntelligenceResponse> {
-  const { timeframe = "1h", limit = 80, market = "crypto", signal } = params;
+  const { timeframe = "1h", limit = 500, market = "crypto", extraSymbols, signal } = params;
   const qs = new URLSearchParams({
     timeframe,
-    limit: String(Math.max(1, Math.min(200, Math.round(limit)))),
+    limit: String(Math.max(1, Math.min(500, Math.round(limit)))),
     market,
   });
+  if (extraSymbols && extraSymbols.length > 0) {
+    const cleaned = Array.from(
+      new Set(
+        extraSymbols
+          .map((s) => s.trim().toUpperCase())
+          .filter((s) => s.length > 0 && s.length <= 32)
+      )
+    ).slice(0, 30);
+    if (cleaned.length > 0) {
+      qs.set("extra_symbols", cleaned.join(","));
+    }
+  }
   const url = `${getApiBaseUrl()}/api/v1/screener/intelligence?${qs.toString()}`;
   const res = await fetch(url, {
     method: "GET",
@@ -521,6 +609,9 @@ export function matchesQuantFilter(
   if (filter === "actionable") {
     return intel.signal_state.is_actionable === true;
   }
+  if (filter === "building") {
+    return intel.signal_state.pre_move_stage === "building";
+  }
   if (filter === "new-or-flipped") {
     const tr = intel.signal_state.transition;
     return tr === "entered" || tr === "flipped";
@@ -545,6 +636,7 @@ export function matchesQuantFilter(
 
 export const QUANT_FILTER_VALUES = new Set<string>([
   "actionable",
+  "building",
   "new-or-flipped",
   "regime-coil",
   "regime-trend",

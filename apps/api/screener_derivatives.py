@@ -81,6 +81,99 @@ EXCLUDED_STABLECOIN_PAIRS = frozenset({
 
 _STABLE_BASES = EXCLUDED_STABLE_BASES
 
+# Crypto-cross ratio perpetuals / synthetic pairs (e.g. Bybit linear ETHBTCUSDT)
+EXCLUDED_CROSS_PAIRS = frozenset({
+    "ETHBTCUSDT",
+    "SOLBTCUSDT",
+    "BNBBTCUSDT",
+    "XRPBTCUSDT",
+    "ADABTCUSDT",
+    "LTCBTCUSDT",
+    "DOGEBTCUSDT",
+    "AVAXBTCUSDT",
+    "LINKBTCUSDT",
+    "DOTBTCUSDT",
+    "SUIBTCUSDT",
+    "TRXBTCUSDT",
+    "XMRBTCUSDT",
+    "BCHBTCUSDT",
+    "TONBTCUSDT",
+    "NEARBTCUSDT",
+    "ATOMBTCUSDT",
+    "UNIBTCUSDT",
+    "OPBTCUSDT",
+    "ARBBTCUSDT",
+    "AAVEBTCUSDT",
+    "SOLETHUSDT",
+    "BNBETHUSDT",
+    "XRPETHUSDT",
+    "ADAETHUSDT",
+    "ETHBNBUSDT",
+    "SOLBNBUSDT",
+    "BTCBNBUSDT",
+    "ETHSOLUSDT",
+    "BTCSOLUSDT",
+})
+
+ALLOWED_WRAPPED_BASES = frozenset({
+    "BTC", "WBTC", "TBTC", "CBTC", "FBTC",
+    "ETH", "WETH", "STETH", "WSTETH", "RETH", "WBETH", "CBETH", "EETH", "METH",
+    "BNB", "WBNB", "SLISBNB",
+    "SOL", "WSOL", "JSOL", "MSOL", "BSOL", "JITOSOL", "BNSOL",
+})
+
+_MAJOR_CROSS_PREFIXES = frozenset({
+    "BTC", "ETH", "BNB", "SOL", "XRP", "ADA", "LTC", "DOGE", "AVAX", "LINK",
+    "DOT", "SUI", "TRX", "XMR", "BCH", "TON", "NEAR", "ATOM", "UNI", "OP",
+    "ARB", "AAVE", "MATIC", "POL", "SHIB", "PEPE", "APT", "FIL", "ICP", "HBAR",
+    "FTM", "INJ", "SEI", "TIA", "ORDI", "WLD", "FET", "RENDER", "TAO", "RUNE",
+    "ALGO", "VET", "ETC", "XLM", "MANA", "SAND", "AXS", "GALA", "CRV", "MKR",
+    "LDO", "SNX", "COMP", "ENS", "PENDLE", "JUP", "WIF", "BONK", "FLOKI",
+})
+
+
+def _strip_symbol_wrappers(symbol: str) -> str:
+    raw = (symbol or "").split("#", 1)[0].strip().upper()
+    if ":" in raw:
+        raw = raw.split(":", 1)[1]
+    return raw.replace("-", "").replace("_", "").replace("/", "")
+
+
+def is_malformed_cross_pair(symbol: str) -> bool:
+    """Return True if symbol is a crypto-vs-crypto ratio pair (e.g. ETHBTCUSDT)."""
+    clean = _strip_symbol_wrappers(symbol)
+    if not clean:
+        return True
+    if clean in EXCLUDED_CROSS_PAIRS:
+        return True
+    if clean.endswith("USDT"):
+        base = clean[:-4]
+        if not base or base in ALLOWED_WRAPPED_BASES:
+            return False
+        if base.endswith(("BTC", "ETH")) and len(base) >= 5:
+            return True
+        if base.endswith(("BNB", "SOL")) and base[:-3] in _MAJOR_CROSS_PREFIXES:
+            return True
+    return False
+
+
+def is_valid_usdt_perp_symbol(symbol: str) -> bool:
+    """Validate strictly against genuine USDT-quoted linear/spot instruments."""
+    raw = (symbol or "").strip().upper()
+    if not raw or not raw.endswith("USDT"):
+        return False
+    # Reject delivery futures, hyphens, dots, slashes, spaces, or non-ASCII
+    if not raw.isascii() or not raw.isalnum():
+        return False
+    base = raw[:-4]
+    if not base or len(base) > 16:
+        return False
+    if is_stablecoin_peg_pair(raw):
+        return False
+    if is_malformed_cross_pair(raw):
+        return False
+    return True
+
 
 def is_stablecoin_peg_pair(symbol: str) -> bool:
     """Return True if symbol is a fiat/USD stablecoin-vs-stablecoin peg pair."""
@@ -130,8 +223,9 @@ def _from_okx_inst_id(inst_id: str) -> Optional[str]:
     clean = (inst_id or "").strip().upper()
     if clean.endswith("-USDT-SWAP"):
         base = clean[: -len("-USDT-SWAP")]
-        if base and base not in _STABLE_BASES:
-            return f"{base}USDT"
+        cand = f"{base}USDT"
+        if base and base not in _STABLE_BASES and is_valid_usdt_perp_symbol(cand):
+            return cand
     return None
 
 
@@ -255,6 +349,13 @@ class DerivativesCollector:
         self._tier2_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         # symbol -> deque of (epoch_sec, oi_usd, mark_price)
         self._ring: Dict[str, Deque[Tuple[float, float, float]]] = {}
+        # symbol -> deque of (epoch_sec, funding_rate, basis_pct, perp_vol_24h, spot_vol_24h)
+        self._meta_ring: Dict[
+            str,
+            Deque[Tuple[float, Optional[float], Optional[float], Optional[float], Optional[float]]],
+        ] = {}
+        self._kline_provider_idx: int = 0
+        self._kline_cooldown: Dict[str, float] = {"bybit": 0.0, "binance_vision": 0.0, "okx": 0.0}
         self._bulk_lock = asyncio.Lock()
         self._sem = asyncio.Semaphore(6)
 
@@ -288,8 +389,100 @@ class DerivativesCollector:
             return
         buf.append((ts, oi_usd, mark))
 
-    def _velocity_from_ring(self, symbol: str, now_ts: float, now_oi: Optional[float]) -> Dict[str, Optional[float]]:
+    def _record_meta_snapshot(
+        self,
+        symbol: str,
+        ts: float,
+        funding_rate: Optional[float],
+        basis_pct: Optional[float],
+        perp_vol_24h: Optional[float],
+        spot_vol_24h: Optional[float],
+    ) -> None:
+        buf = self._meta_ring.get(symbol)
+        if buf is None:
+            buf = deque(maxlen=120)  # ~90m at 45s polls, tiny memory footprint
+            self._meta_ring[symbol] = buf
+        if buf and ts - buf[-1][0] < 30.0:
+            return
+        buf.append((ts, funding_rate, basis_pct, perp_vol_24h, spot_vol_24h))
+
+    def get_bulk_snapshot_deltas(
+        self, symbol: str, now_ts: Optional[float] = None
+    ) -> Dict[str, Optional[float]]:
+        """Return short-horizon in-memory bulk deltas for 45s anomaly fast-track (0 API calls)."""
         out: Dict[str, Optional[float]] = {
+            "oi_accel_15m": None,
+            "price_change_15m_pct": None,
+            "price_change_1h_pct": None,
+            "funding_shift": None,
+            "basis_shift": None,
+            "vol_accel": None,
+        }
+        now_s = time.time() if now_ts is None else now_ts
+        buf = self._ring.get(symbol)
+        if buf and len(buf) >= 2:
+            span = now_s - buf[0][0]
+            now_oi = buf[-1][1]
+            now_px = buf[-1][2]
+            if span >= 600.0:
+                best_dt = float("inf")
+                ref: Optional[Tuple[float, float, float]] = None
+                for pt in buf:
+                    age = now_s - pt[0]
+                    if 600.0 <= age <= 1500.0:
+                        dt = abs(age - 900.0)
+                        if dt < best_dt:
+                            best_dt = dt
+                            ref = pt
+                if ref is not None:
+                    age_s = max(now_s - ref[0], 600.0)
+                    oi_pct = _pct_change(now_oi, ref[1])
+                    px_pct = _pct_change(now_px, ref[2])
+                    if oi_pct is not None:
+                        out["oi_accel_15m"] = oi_pct * (900.0 / age_s)
+                    out["price_change_15m_pct"] = px_pct
+            if span >= 2340.0:
+                best_dt_1h = float("inf")
+                ref_1h: Optional[Tuple[float, float, float]] = None
+                for pt in buf:
+                    dt = abs((now_s - pt[0]) - 3600.0)
+                    if dt < best_dt_1h and dt <= 1260.0:
+                        best_dt_1h = dt
+                        ref_1h = pt
+                if ref_1h is not None:
+                    out["price_change_1h_pct"] = _pct_change(now_px, ref_1h[2])
+
+        mbuf = self._meta_ring.get(symbol)
+        if mbuf and len(mbuf) >= 2:
+            cur_ts, cur_fr, cur_bs, cur_pv, cur_sv = mbuf[-1]
+            # Compare against oldest point within [10m, 60m]
+            ref_m = None
+            for pt in mbuf:
+                age = cur_ts - pt[0]
+                if 600.0 <= age <= 3600.0:
+                    ref_m = pt
+                    break
+            if ref_m is not None:
+                _, ref_fr, ref_bs, ref_pv, ref_sv = ref_m
+                if cur_fr is not None and ref_fr is not None:
+                    out["funding_shift"] = cur_fr - ref_fr
+                if cur_bs is not None and ref_bs is not None:
+                    out["basis_shift"] = cur_bs - ref_bs
+                cur_ratio = compute_spot_perp_vol_ratio(cur_sv, cur_pv)
+                ref_ratio = compute_spot_perp_vol_ratio(ref_sv, ref_pv)
+                if cur_ratio is not None and ref_ratio is not None and ref_ratio > 0:
+                    out["vol_accel"] = ((cur_ratio - ref_ratio) / ref_ratio) * 100.0
+                elif cur_pv is not None and ref_pv is not None and ref_pv > 0:
+                    out["vol_accel"] = ((cur_pv - ref_pv) / ref_pv) * 100.0
+        return out
+
+    def _velocity_from_ring(
+        self, symbol: str, now_ts: float, now_oi: Optional[float], now_mark: Optional[float] = None
+    ) -> Dict[str, Optional[float]]:
+        out: Dict[str, Optional[float]] = {
+            "oi_accel_15m": None,
+            "price_change_15m_pct": None,
+            "price_change_1h_pct": None,
             "oi_change_1h_pct": None,
             "oi_change_4h_pct": None,
             "oi_change_24h_pct": None,
@@ -300,26 +493,48 @@ class DerivativesCollector:
         if not buf or len(buf) < 2:
             return out
 
-        def _closest_before(target_age_sec: float, tolerance_ratio: float = 0.35) -> Optional[float]:
+        def _closest_point(target_age_sec: float, tolerance_ratio: float = 0.35) -> Optional[Tuple[float, float, float]]:
             target_ts = now_ts - target_age_sec
             best_dt = float("inf")
-            best_oi: Optional[float] = None
+            best_pt: Optional[Tuple[float, float, float]] = None
             max_dt = target_age_sec * tolerance_ratio
-            for ts, oi, _ in buf:
-                dt = abs(ts - target_ts)
+            for pt in buf:
+                dt = abs(pt[0] - target_ts)
                 if dt < best_dt and dt <= max_dt:
                     best_dt = dt
-                    best_oi = oi
-            return best_oi
+                    best_pt = pt
+            return best_pt
+
+        # 15m short-horizon OI velocity (requires >= 10m span in ring buffer)
+        span = now_ts - buf[0][0]
+        if span >= 600.0:
+            best_dt_15 = float("inf")
+            ref_15: Optional[Tuple[float, float, float]] = None
+            for pt in buf:
+                age = now_ts - pt[0]
+                if 600.0 <= age <= 1500.0:
+                    dt = abs(age - 900.0)
+                    if dt < best_dt_15:
+                        best_dt_15 = dt
+                        ref_15 = pt
+            if ref_15 is not None:
+                age_s = max(now_ts - ref_15[0], 600.0)
+                oi_pct = _pct_change(now_oi, ref_15[1])
+                if oi_pct is not None:
+                    out["oi_accel_15m"] = oi_pct * (900.0 / age_s)
+                if now_mark is not None and now_mark > 0:
+                    out["price_change_15m_pct"] = _pct_change(now_mark, ref_15[2])
 
         for key, age in (
             ("oi_change_1h_pct", 3600.0),
             ("oi_change_4h_pct", 14400.0),
             ("oi_change_24h_pct", 86400.0),
         ):
-            ref = _closest_before(age)
-            if ref is not None:
-                out[key] = _pct_change(now_oi, ref)
+            pt = _closest_point(age)
+            if pt is not None:
+                out[key] = _pct_change(now_oi, pt[1])
+                if key == "oi_change_1h_pct" and now_mark is not None and now_mark > 0:
+                    out["price_change_1h_pct"] = _pct_change(now_mark, pt[2])
         return out
 
     async def _fetch_spot_volumes(self, client: httpx.AsyncClient) -> Dict[str, float]:
@@ -336,7 +551,7 @@ class DerivativesCollector:
                 if isinstance(rows, list):
                     for r in rows:
                         sym = str(r.get("symbol") or "").upper()
-                        if not sym.endswith("USDT") or is_stablecoin_peg_pair(sym):
+                        if not is_valid_usdt_perp_symbol(sym):
                             continue
                         qv = _safe_float(r.get("quoteVolume"))
                         if qv is not None and qv >= 0:
@@ -352,7 +567,7 @@ class DerivativesCollector:
                     blist = ((resp.json() or {}).get("result") or {}).get("list") or []
                     for r in blist:
                         sym = str(r.get("symbol") or "").upper()
-                        if not sym.endswith("USDT") or is_stablecoin_peg_pair(sym):
+                        if not is_valid_usdt_perp_symbol(sym):
                             continue
                         qv = _safe_float(r.get("turnover24h"))
                         if qv is not None and qv >= 0:
@@ -470,7 +685,7 @@ class DerivativesCollector:
             now_iso = datetime.now(timezone.utc).isoformat()
             for item in prem_data:
                 sym = str(item.get("symbol") or "").upper()
-                if not sym.endswith("USDT") or is_stablecoin_peg_pair(sym):
+                if not is_valid_usdt_perp_symbol(sym):
                     continue
                 base = _base_from_usdt_symbol(sym)
                 if not base or base in _STABLE_BASES:
@@ -522,7 +737,7 @@ class DerivativesCollector:
             now_iso = datetime.now(timezone.utc).isoformat()
             for item in blist:
                 sym = str(item.get("symbol") or "").upper()
-                if not sym.endswith("USDT") or is_stablecoin_peg_pair(sym):
+                if not is_valid_usdt_perp_symbol(sym):
                     continue
                 base = _base_from_usdt_symbol(sym)
                 if not base or base in _STABLE_BASES:
@@ -600,6 +815,8 @@ class DerivativesCollector:
                     inst = str(row.get("instId") or "").upper()
                     if inst.endswith("-USDT"):
                         sym = f"{inst[:-5]}USDT"
+                        if not is_valid_usdt_perp_symbol(sym):
+                            continue
                         ip = _safe_pos_float(row.get("idxPx"))
                         if ip:
                             idx_map[sym] = ip
@@ -700,7 +917,18 @@ class DerivativesCollector:
                 row["oi_to_mcap_pct"] = compute_oi_to_mcap_pct(oi_usd, mc_usd)
 
                 self._record_ring_snapshot(sym, now_epoch, oi_usd, row.get("mark_price"))
-                vel = self._velocity_from_ring(sym, now_epoch, oi_usd)
+                self._record_meta_snapshot(
+                    sym,
+                    now_epoch,
+                    row.get("funding_rate"),
+                    row.get("basis_pct"),
+                    perp_v,
+                    spot_v,
+                )
+                vel = self._velocity_from_ring(sym, now_epoch, oi_usd, row.get("mark_price"))
+                row["oi_accel_15m"] = vel["oi_accel_15m"]
+                row["price_change_15m_pct"] = vel["price_change_15m_pct"]
+                row["price_change_1h_pct"] = vel["price_change_1h_pct"]
                 row["oi_change_1h_pct"] = vel["oi_change_1h_pct"]
                 row["oi_change_4h_pct"] = vel["oi_change_4h_pct"]
                 row["oi_change_24h_pct"] = vel["oi_change_24h_pct"]
@@ -1026,7 +1254,7 @@ class DerivativesCollector:
         self,
         symbols: List[str],
         bulk_map: Dict[str, Dict[str, Any]],
-        max_symbols: int = 24,
+        max_symbols: int = 80,
     ) -> Dict[str, Dict[str, Any]]:
         targets = [s.upper() for s in symbols[:max_symbols] if s]
         results = await asyncio.gather(
@@ -1039,66 +1267,113 @@ class DerivativesCollector:
                 out[sym] = res
         return out
 
-    async def fetch_historical_klines(
-        self, symbol: str, interval: str = "1h", limit: int = 500
+    async def _fetch_klines_from_provider(
+        self, client: httpx.AsyncClient, provider: str, sym: str, interval: str, limit: int
     ) -> List[Dict[str, float]]:
-        """Keyless historical klines for bootstrap (Binance Vision primary, Bybit v5 fallback)."""
+        now_mono = time.monotonic()
+        if now_mono < self._kline_cooldown.get(provider, 0.0):
+            return []
+        try:
+            if provider == "binance_vision":
+                r = await client.get(
+                    f"{BINANCE_SPOT_VISION}/api/v3/klines",
+                    params={"symbol": sym, "interval": interval, "limit": str(min(1000, limit))},
+                )
+                if r.status_code == 429:
+                    self._kline_cooldown[provider] = now_mono + RATE_LIMIT_COOLDOWN_SEC
+                    return []
+                if r.status_code == 200 and isinstance(r.json(), list):
+                    bars: List[Dict[str, float]] = []
+                    for row in r.json():
+                        if not isinstance(row, list) or len(row) < 6:
+                            continue
+                        bars.append(
+                            {
+                                "timestamp": float(row[0]),
+                                "open": float(row[1]),
+                                "high": float(row[2]),
+                                "low": float(row[3]),
+                                "close": float(row[4]),
+                                "volume": float(row[5]),
+                            }
+                        )
+                    return bars
+            elif provider == "bybit":
+                bybit_map = {"15m": "15", "1h": "60", "4h": "240", "1d": "D"}
+                b_int = bybit_map.get(interval, "60")
+                r = await client.get(
+                    f"{BYBIT_API}/v5/market/kline",
+                    params={"category": "linear", "symbol": sym, "interval": b_int, "limit": str(min(1000, limit))},
+                )
+                if r.status_code == 429:
+                    self._kline_cooldown[provider] = now_mono + RATE_LIMIT_COOLDOWN_SEC
+                    return []
+                if r.status_code == 200:
+                    rows = ((r.json() or {}).get("result") or {}).get("list") or []
+                    bars = []
+                    for row in reversed(rows):
+                        if not isinstance(row, list) or len(row) < 6:
+                            continue
+                        bars.append(
+                            {
+                                "timestamp": float(row[0]),
+                                "open": float(row[1]),
+                                "high": float(row[2]),
+                                "low": float(row[3]),
+                                "close": float(row[4]),
+                                "volume": float(row[5]),
+                            }
+                        )
+                    return bars
+            elif provider == "okx":
+                okx_map = {"15m": "15m", "1h": "1H", "4h": "4H", "1d": "1D"}
+                o_int = okx_map.get(interval, "1H")
+                r = await client.get(
+                    f"{OKX_API}/api/v5/market/candles",
+                    params={"instId": _to_okx_inst_id(sym), "bar": o_int, "limit": str(min(300, limit))},
+                )
+                if r.status_code == 429:
+                    self._kline_cooldown[provider] = now_mono + RATE_LIMIT_COOLDOWN_SEC
+                    return []
+                if r.status_code == 200:
+                    rows = (r.json() or {}).get("data") or []
+                    bars = []
+                    for row in reversed(rows):
+                        if not isinstance(row, list) or len(row) < 6:
+                            continue
+                        bars.append(
+                            {
+                                "timestamp": float(row[0]),
+                                "open": float(row[1]),
+                                "high": float(row[2]),
+                                "low": float(row[3]),
+                                "close": float(row[4]),
+                                "volume": float(row[5]),
+                            }
+                        )
+                    return bars
+        except Exception:
+            pass
+        return []
+
+    async def fetch_historical_klines(
+        self, symbol: str, interval: str = "1h", limit: int = 500, rotate: bool = False
+    ) -> List[Dict[str, float]]:
+        """Keyless historical klines rotating cleanly across Bybit v5, Binance Vision & OKX."""
         sym = symbol.upper()
         client = await self._get_client()
-        # 1) Binance Vision spot (globally accessible)
-        try:
-            r = await client.get(
-                f"{BINANCE_SPOT_VISION}/api/v3/klines",
-                params={"symbol": sym, "interval": interval, "limit": str(min(1000, limit))},
-            )
-            if r.status_code == 200 and isinstance(r.json(), list):
-                bars: List[Dict[str, float]] = []
-                for row in r.json():
-                    if not isinstance(row, list) or len(row) < 6:
-                        continue
-                    bars.append(
-                        {
-                            "timestamp": float(row[0]),
-                            "open": float(row[1]),
-                            "high": float(row[2]),
-                            "low": float(row[3]),
-                            "close": float(row[4]),
-                            "volume": float(row[5]),
-                        }
-                    )
-                if bars:
-                    return bars
-        except Exception:
-            pass
+        providers = ("bybit", "binance_vision", "okx")
+        if rotate:
+            start = self._kline_provider_idx % len(providers)
+            self._kline_provider_idx = (self._kline_provider_idx + 1) % len(providers)
+            order = providers[start:] + providers[:start]
+        else:
+            order = ("binance_vision", "bybit", "okx")
 
-        # 2) Bybit v5 linear klines fallback
-        bybit_map = {"15m": "15", "1h": "60", "4h": "240", "1d": "D"}
-        b_int = bybit_map.get(interval, "60")
-        try:
-            r = await client.get(
-                f"{BYBIT_API}/v5/market/kline",
-                params={"category": "linear", "symbol": sym, "interval": b_int, "limit": str(min(1000, limit))},
-            )
-            if r.status_code == 200:
-                rows = ((r.json() or {}).get("result") or {}).get("list") or []
-                bars = []
-                for row in reversed(rows):
-                    if not isinstance(row, list) or len(row) < 6:
-                        continue
-                    bars.append(
-                        {
-                            "timestamp": float(row[0]),
-                            "open": float(row[1]),
-                            "high": float(row[2]),
-                            "low": float(row[3]),
-                            "close": float(row[4]),
-                            "volume": float(row[5]),
-                        }
-                    )
-                if bars:
-                    return bars
-        except Exception:
-            pass
+        for provider in order:
+            bars = await self._fetch_klines_from_provider(client, provider, sym, interval, limit)
+            if bars:
+                return bars
         return []
 
     async def fetch_historical_funding(self, symbol: str, limit: int = 200) -> Dict[int, float]:
