@@ -106,6 +106,12 @@ async def lifespan(_app: FastAPI):
         if (os.getenv("ENABLE_IN_PROCESS_ALERTS_LOOP") or "").strip().lower() in ("1", "true", "yes"):
             interval = max(30, int((os.getenv("ALERTS_LOOP_INTERVAL_SEC") or "60").strip() or "60"))
             alerts_task = asyncio.create_task(_in_process_alerts_scheduler(interval))
+        try:
+            from screener_intelligence import get_screener_engine
+
+            get_screener_engine().start_background_bootstrap()
+        except Exception as exc:
+            logger.warning("Screener bootstrap launch skipped: %s", exc)
     try:
         yield
     finally:
@@ -115,6 +121,14 @@ async def lifespan(_app: FastAPI):
                 await alerts_task
             except asyncio.CancelledError:
                 pass
+        try:
+            from screener_derivatives import get_derivatives_collector
+            from screener_storage import get_screener_storage
+
+            await get_derivatives_collector().close()
+            await get_screener_storage().close()
+        except Exception:
+            pass
         try:
             from market import close_shared_http_client
 
@@ -3185,9 +3199,11 @@ async def step_funded_challenge(
 # ── Admin Router (imported last to avoid circular import with main helpers) ──
 from admin import router as admin_router  # noqa: E402
 from ai_chat import router as ai_chat_router  # noqa: E402
+from screener_router import router as screener_router  # noqa: E402
 
 app.include_router(admin_router)
 app.include_router(ai_chat_router)
+app.include_router(screener_router)
 
 if __name__ == "__main__":
     import uvicorn
