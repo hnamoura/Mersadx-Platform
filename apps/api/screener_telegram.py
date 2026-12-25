@@ -16,10 +16,12 @@ import html
 import logging
 import math
 import os
+import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import quote
 
 import httpx
@@ -62,6 +64,116 @@ _REGIME_LABELS: Dict[str, Tuple[str, str]] = {
     "chop": ("Chop", "تذبذب"),
     "squeeze_stress": ("Squeeze", "ضغط تصفية"),
 }
+
+_NEW_TRANSITIONS = frozenset({"new", "entered"})
+_FLIP_TRANSITIONS = frozenset({"flip", "flipped"})
+_EXIT_TRANSITIONS = frozenset({"exit", "exited"})
+_BUILDING_TRANSITIONS = frozenset({"building"})
+
+_DROP_REASON_KEYS: Tuple[str, ...] = (
+    "cold_boot",
+    "timeframe",
+    "transition",
+    "direction",
+    "chop",
+    "extended",
+    "rank",
+    "not_actionable",
+    "cooldown",
+    "no_loop",
+    "disabled",
+)
+
+
+def normalize_transition(raw: Any) -> str:
+    val = str(raw or "steady").strip().lower()
+    if val in _NEW_TRANSITIONS:
+        return "entered"
+    if val in _FLIP_TRANSITIONS:
+        return "flipped"
+    if val in _EXIT_TRANSITIONS:
+        return "exited"
+    if val in _BUILDING_TRANSITIONS:
+        return "building"
+    return val or "steady"
+
+
+def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
+    """Normalize key paths across signal_state, setup_ranking, and top-level fields."""
+    sig = coin.get("signal_state") if isinstance(coin.get("signal_state"), Mapping) else {}
+    sr = coin.get("setup_ranking") if isinstance(coin.get("setup_ranking"), Mapping) else {}
+
+    raw_transition = sig.get("transition") if sig.get("transition") is not None else coin.get("transition")
+    transition = normalize_transition(raw_transition)
+
+    raw_actionable = sig.get("is_actionable") if "is_actionable" in sig else coin.get("is_actionable")
+    is_actionable = bool(raw_actionable)
+
+    dom_regime = str(
+        sig.get("dominant_regime") or sr.get("dominant_regime") or coin.get("dominant_regime") or ""
+    ).strip().lower()
+
+    raw_chop = sr.get("chop_tier")
+    if raw_chop is None:
+        raw_chop = sig.get("chop_tier")
+    if raw_chop is None:
+        raw_chop = coin.get("chop_tier")
+    chop_tier = _finite_int(raw_chop) if raw_chop is not None else (1 if dom_regime == "chop" else 0)
+
+    ignition_status = str(
+        sr.get("ignition_status") or sig.get("ignition_status") or coin.get("ignition_status") or ""
+    ).strip().lower()
+    confluence_tier = str(
+        sr.get("confluence_tier") or sig.get("confluence_tier") or coin.get("confluence_tier") or ""
+    ).strip().lower()
+    setup_archetype = str(
+        sr.get("setup_archetype") or sig.get("setup_archetype") or coin.get("setup_archetype") or ""
+    ).strip().lower()
+
+    rank = _finite_int(sr.get("setup_rank"))
+    if rank is None:
+        rank = _finite_int(sig.get("setup_rank"))
+    if rank is None:
+        rank = _finite_int(coin.get("setup_rank"))
+
+    score = _finite(sr.get("setup_score"))
+    if score is None:
+        score = _finite(sig.get("setup_score"))
+    if score is None:
+        score = _finite(coin.get("setup_score"))
+
+    direction = str(sig.get("direction") or coin.get("direction") or "").strip().lower()
+    building_direction = str(
+        sig.get("building_direction")
+        or sig.get("candidate_direction")
+        or sr.get("direction")
+        or sig.get("direction")
+        or coin.get("direction")
+        or ""
+    ).strip().lower()
+
+    entry_px = _finite(sig.get("entry_price"))
+    if entry_px is None or entry_px <= 0.0:
+        entry_px = _finite(coin.get("entry_price"))
+    if entry_px is None or entry_px <= 0.0:
+        entry_px = _finite(coin.get("price"))
+    if entry_px is not None and entry_px <= 0.0:
+        entry_px = None
+
+    return {
+        "transition": transition,
+        "is_actionable": is_actionable,
+        "dominant_regime": dom_regime,
+        "chop_tier": chop_tier,
+        "ignition_status": ignition_status,
+        "confluence_tier": confluence_tier,
+        "setup_archetype": setup_archetype,
+        "setup_rank": rank,
+        "setup_score": score,
+        "direction": direction,
+        "building_direction": building_direction,
+        "entry_price": entry_px,
+    }
 
 
 def _parse_bool(raw: Optional[str], default: bool) -> bool:
@@ -240,54 +352,77 @@ def load_telegram_config() -> TelegramConfig:
     )
 
 
+def _evaluate_coin_qualification(
+    coin: Mapping[str, Any],
+    config: TelegramConfig,
+    *,
+    allow_rank_climb: bool = False,
+) -> Tuple[Optional[Tuple[int, int, str, str]], Optional[str]]:
+    """Return ((stage_tier, setup_rank, direction, stage), None) or (None, drop_reason)."""
+    f = _extract_coin_fields(coin)
+    transition = f["transition"]
+    is_actionable = f["is_actionable"]
+    chop_tier = f["chop_tier"]
+    ignition_status = f["ignition_status"]
+    confluence_tier = f["confluence_tier"]
+    rank = f["setup_rank"]
+
+    if transition in ("entered", "flipped"):
+        if not is_actionable:
+            return None, "not_actionable"
+        if chop_tier != 0:
+            return None, "chop"
+        if ignition_status == "extended":
+            return None, "extended"
+        if rank is None or rank < 1 or rank > config.max_rank:
+            return None, "rank"
+        direction = f["direction"]
+        if direction not in ("long", "short") or direction not in config.directions:
+            return None, "direction"
+        return (0, rank, direction, "confirmed"), None
+
+    if transition == "building":
+        if not config.include_igniting_building:
+            return None, "transition"
+        if is_actionable:
+            return None, "not_actionable"
+        if chop_tier != 0:
+            return None, "chop"
+        if ignition_status == "extended":
+            return None, "extended"
+        if rank is None or rank < 1 or rank > config.max_rank:
+            return None, "rank"
+        if ignition_status != "igniting" or confluence_tier != "full_confluence":
+            return None, "not_actionable"
+        direction = f["building_direction"]
+        if direction not in ("long", "short") or direction not in config.directions:
+            return None, "direction"
+        return (1, rank, direction, "building"), None
+
+    if allow_rank_climb and transition == "steady" and is_actionable:
+        if chop_tier != 0:
+            return None, "chop"
+        if ignition_status == "extended":
+            return None, "extended"
+        if rank is None or rank < 1 or rank > config.max_rank:
+            return None, "rank"
+        direction = f["direction"]
+        if direction not in ("long", "short") or direction not in config.directions:
+            return None, "direction"
+        return (0, rank, direction, "confirmed"), None
+
+    return None, "transition"
+
+
 def qualify_coin_for_alert(
     coin: Mapping[str, Any],
     config: TelegramConfig,
+    *,
+    allow_rank_climb: bool = False,
 ) -> Optional[Tuple[int, int, str, str]]:
     """Return (stage_tier, setup_rank, direction, stage) if coin passes strict alert gating."""
-    sig = coin.get("signal_state") or {}
-    sr = coin.get("setup_ranking") or {}
-    transition = str(sig.get("transition") or "steady").lower()
-    is_actionable = bool(sig.get("is_actionable"))
-
-    dom_regime = str(sig.get("dominant_regime") or "").lower()
-    raw_chop = sr.get("chop_tier")
-    chop_tier = _finite_int(raw_chop) if raw_chop is not None else (1 if dom_regime == "chop" else 0)
-    if chop_tier != 0:
-        return None
-
-    ignition_status = str(sr.get("ignition_status") or sig.get("ignition_status") or "").lower()
-    confluence_tier = str(sr.get("confluence_tier") or sig.get("confluence_tier") or "").lower()
-
-    rank = _finite_int(sr.get("setup_rank"))
-    if rank is None:
-        rank = _finite_int(sig.get("setup_rank"))
-    if rank is None or rank < 1 or rank > config.max_rank:
-        return None
-
-    if transition in ("entered", "flipped") and is_actionable:
-        if ignition_status == "extended":
-            return None
-        direction = str(sig.get("direction") or "").lower()
-        if direction not in ("long", "short") or direction not in config.directions:
-            return None
-        return (0, rank, direction, "confirmed")
-
-    if config.include_igniting_building and transition == "building" and not is_actionable:
-        if ignition_status != "igniting" or confluence_tier != "full_confluence":
-            return None
-        direction = str(
-            sig.get("building_direction")
-            or sig.get("candidate_direction")
-            or sr.get("direction")
-            or sig.get("direction")
-            or ""
-        ).lower()
-        if direction not in ("long", "short") or direction not in config.directions:
-            return None
-        return (1, rank, direction, "building")
-
-    return None
+    qual, _ = _evaluate_coin_qualification(coin, config, allow_rank_climb=allow_rank_climb)
+    return qual
 
 
 def _extract_rvol_ratio(coin: Mapping[str, Any], rvol_override: Optional[float] = None) -> Optional[float]:
@@ -324,11 +459,10 @@ def format_signal_message(
     symbol_raw = str(coin.get("symbol") or "").upper()
     sym = html.escape(symbol_raw)
     tf = html.escape(str(timeframe or "").lower())
-    transition = str(sig.get("transition") or "entered").lower()
+    fields = _extract_coin_fields(coin)
+    transition = fields["transition"]
 
-    rank = _finite_int(sr.get("setup_rank"))
-    if rank is None:
-        rank = _finite_int(sig.get("setup_rank"))
+    rank = fields["setup_rank"]
     rank_tag = f"#{rank} " if rank is not None else ""
 
     if stage == "building":
@@ -604,9 +738,15 @@ class TelegramDispatcher:
         self._timeout_sec = max(1.0, float(timeout_sec))
         self._max_per_scan = max(1, int(max_per_scan))
 
+        self._lock = threading.Lock()
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._scan_counts: Dict[Tuple[str, str], int] = {}
         self._cooldowns: Dict[Tuple[str, str, str, str], float] = {}
         self._tracked_positions: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self._boot_active_top: set[Tuple[str, str, str]] = set()
+        self._drop_reasons: Dict[str, int] = {k: 0 for k in _DROP_REASON_KEYS}
+        self._candidates_seen: int = 0
+        self._last_enqueued_symbols: Deque[Dict[str, Any]] = deque(maxlen=5)
         self._queue: Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any]]]] = None
         self._worker_task: Optional[asyncio.Task[None]] = None
 
@@ -618,6 +758,10 @@ class TelegramDispatcher:
     def _is_pytest_blocked(self) -> bool:
         return bool(os.getenv("PYTEST_CURRENT_TEST")) and not self._allow_in_pytest
 
+    def _inc_drop(self, reason: str, count: int = 1) -> None:
+        with self._lock:
+            self._drop_reasons[reason] = self._drop_reasons.get(reason, 0) + count
+
     def _get_client(self) -> httpx.AsyncClient:
         if self._external_client is not None:
             return self._external_client
@@ -625,7 +769,31 @@ class TelegramDispatcher:
             self._owned_client = httpx.AsyncClient(timeout=self._timeout_sec)
         return self._owned_client
 
-    def _ensure_queue_and_worker(self) -> Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any]]]]:
+    def attach_loop(self, loop: Optional[asyncio.AbstractEventLoop] = None) -> None:
+        """Capture the main FastAPI event loop and ensure the background worker task is running."""
+        target_loop = loop
+        if target_loop is None:
+            try:
+                target_loop = asyncio.get_running_loop()
+            except RuntimeError:
+                logger.warning("Telegram attach_loop called without a running event loop")
+                return
+        if target_loop.is_closed():
+            logger.warning("Telegram attach_loop received a closed event loop")
+            return
+        self._loop = target_loop
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is target_loop:
+            self._ensure_queue_and_worker_on_loop()
+        else:
+            target_loop.call_soon_threadsafe(self._ensure_queue_and_worker_on_loop)
+
+    def _ensure_queue_and_worker_on_loop(
+        self,
+    ) -> Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any]]]]:
         if self._queue is None:
             self._queue = asyncio.Queue(maxsize=_MAX_QUEUE_SIZE)
         if self._worker_task is None or self._worker_task.done():
@@ -633,8 +801,48 @@ class TelegramDispatcher:
                 loop = asyncio.get_running_loop()
             except RuntimeError:
                 return None
+            self._loop = loop
             self._worker_task = loop.create_task(self._worker_loop())
         return self._queue
+
+    def _enqueue_item_on_loop(self, item: Tuple[TelegramConfig, str, Dict[str, Any]]) -> bool:
+        queue = self._ensure_queue_and_worker_on_loop()
+        if queue is None:
+            self._inc_drop("no_loop")
+            logger.warning("Telegram alert dropped: worker loop unavailable")
+            return False
+        try:
+            queue.put_nowait(item)
+            return True
+        except asyncio.QueueFull:
+            logger.warning("Telegram alert queue full; dropping excess alert")
+            return False
+
+    def _dispatch_enqueue(self, item: Tuple[TelegramConfig, str, Dict[str, Any]]) -> bool:
+        """Thread-safe queue push: direct on the attached loop, call_soon_threadsafe from worker threads."""
+        running: Optional[asyncio.AbstractEventLoop]
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+
+        if running is not None and (self._loop is None or self._loop is running or self._loop.is_closed()):
+            self._loop = running
+            return self._enqueue_item_on_loop(item)
+
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(self._enqueue_item_on_loop, item)
+                return True
+            except RuntimeError as exc:
+                self._inc_drop("no_loop")
+                logger.warning("Telegram call_soon_threadsafe failed: %s", exc)
+                return False
+
+        self._inc_drop("no_loop")
+        logger.warning("Telegram enqueue dropped: no attached running event loop")
+        return False
 
     def _prune_cooldowns(self, now_s: float, cooldown_sec: int) -> None:
         if len(self._cooldowns) <= _MAX_COOLDOWN_ENTRIES:
@@ -676,82 +884,139 @@ class TelegramDispatcher:
             return 0
 
         config = load_telegram_config()
-        if not config.enabled or tf not in config.timeframes:
+        if not config.enabled:
+            self._inc_drop("disabled")
             return 0
-
-        scan_key = (mkt, tf)
-        scan_count = self._scan_counts.get(scan_key, 0) + 1
-        self._scan_counts[scan_key] = scan_count
-
-        # Cold-boot flood guard: suppress alerts on initial warmup scan after restart
-        if scan_count < 2:
+        if tf not in config.timeframes:
+            self._inc_drop("timeframe")
             return 0
 
         now_s = time.time() if now_epoch is None else float(now_epoch)
-        self._prune_cooldowns(now_s, config.cooldown_sec)
-        self._prune_tracked_positions(now_s)
+        scan_key = (mkt, tf)
+        with self._lock:
+            scan_count = self._scan_counts.get(scan_key, 0) + 1
+            self._scan_counts[scan_key] = scan_count
 
-        candidates: List[Tuple[int, int, float, str, str, str, Mapping[str, Any]]] = []
-        for coin in coins:
-            if not isinstance(coin, Mapping):
-                continue
-            qual = qualify_coin_for_alert(coin, config)
-            if qual is None:
-                continue
-            stage_tier, rank, direction, stage = qual
-            sr = coin.get("setup_ranking") or {}
-            score = _finite(sr.get("setup_score")) or 0.0
-            sym = str(coin.get("symbol") or "").upper()
-            if not sym:
-                continue
-            candidates.append((stage_tier, rank, -score, sym, direction, stage, coin))
+            # Cold-boot flood guard: suppress alerts on initial warmup scan after restart
+            # and record already-active top-rank symbols so scan 2 rank-climb catch won't flood.
+            if scan_count < 2:
+                self._drop_reasons["cold_boot"] = self._drop_reasons.get("cold_boot", 0) + 1
+                for coin in coins:
+                    if not isinstance(coin, Mapping):
+                        continue
+                    sym = str(coin.get("symbol") or "").upper()
+                    if not sym:
+                        continue
+                    fields = _extract_coin_fields(coin)
+                    if (
+                        fields["is_actionable"]
+                        and fields["direction"] in ("long", "short")
+                        and fields["setup_rank"] is not None
+                        and 1 <= fields["setup_rank"] <= config.max_rank
+                    ):
+                        self._boot_active_top.add((sym, tf, fields["direction"]))
+                return 0
 
-        selected_entries: List[Tuple[str, str, str, int, Optional[float], str, Dict[str, Any]]] = []
-        if candidates:
-            candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-            for _, rank, _, sym, direction, stage, coin in candidates:
-                cd_key = (sym, tf, direction, stage)
-                prev_ts = self._cooldowns.get(cd_key)
-                if prev_ts is not None and config.cooldown_sec > 0 and (now_s - prev_ts) < float(config.cooldown_sec):
-                    self.skipped_cooldown_count += 1
+            self._prune_cooldowns(now_s, config.cooldown_sec)
+            self._prune_tracked_positions(now_s)
+
+            candidates: List[Tuple[int, int, float, str, str, str, Mapping[str, Any]]] = []
+            for coin in coins:
+                if not isinstance(coin, Mapping):
+                    continue
+                self._candidates_seen += 1
+                sym = str(coin.get("symbol") or "").upper()
+                if not sym:
                     continue
 
-                sig = coin.get("signal_state") or {}
-                entry_px = _finite(sig.get("entry_price"))
-                if entry_px is None or entry_px <= 0.0:
-                    entry_px = _finite(coin.get("price"))
-                if entry_px is not None and entry_px <= 0.0:
-                    entry_px = None
+                fields = _extract_coin_fields(coin)
+                transition = fields["transition"]
+                is_actionable = fields["is_actionable"]
+                cur_dir = fields["direction"]
 
-                rvol_ratio = rvol_map.get(sym) if rvol_map else None
-                text, markup = format_signal_message(
-                    coin=coin,
-                    timeframe=tf,
-                    stage=stage,
-                    direction=direction,
-                    engine_health=engine_health,
-                    lang=config.lang,
-                    public_url=config.public_url,
-                    rvol_ratio=rvol_ratio,
+                # Release cold-boot suppression when a symbol exits or flips away
+                if not is_actionable or cur_dir not in ("long", "short"):
+                    for side in ("long", "short"):
+                        self._boot_active_top.discard((sym, tf, side))
+                else:
+                    opp = "short" if cur_dir == "long" else "long"
+                    self._boot_active_top.discard((sym, tf, opp))
+
+                qual, drop_reason = _evaluate_coin_qualification(
+                    coin,
+                    config,
+                    allow_rank_climb=True,
                 )
-                self._cooldowns[cd_key] = now_s
-                selected_entries.append((sym, direction, stage, rank, entry_px, text, markup))
-                if len(selected_entries) >= self._max_per_scan:
-                    break
+                if qual is None:
+                    if drop_reason:
+                        self._drop_reasons[drop_reason] = self._drop_reasons.get(drop_reason, 0) + 1
+                    continue
+
+                stage_tier, rank, direction, stage = qual
+
+                # Rank-Climb Catch guard: only fire once per active (symbol, tf, direction)
+                # and never flood coins that were already active top-N at cold boot.
+                if transition == "steady" and stage == "confirmed":
+                    tracked = self._tracked_positions.get((sym, tf))
+                    if tracked is not None and str(tracked.get("direction") or "").lower() == direction:
+                        self._drop_reasons["cooldown"] = self._drop_reasons.get("cooldown", 0) + 1
+                        continue
+                    if (sym, tf, direction) in self._boot_active_top:
+                        self._drop_reasons["cold_boot"] = self._drop_reasons.get("cold_boot", 0) + 1
+                        continue
+
+                score = fields["setup_score"] or 0.0
+                candidates.append((stage_tier, rank, -score, sym, direction, stage, coin))
+
+            selected_entries: List[Tuple[str, str, str, int, Optional[float], str, Dict[str, Any]]] = []
+            if candidates:
+                candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+                for _, rank, _, sym, direction, stage, coin in candidates:
+                    cd_key = (sym, tf, direction, stage)
+                    prev_ts = self._cooldowns.get(cd_key)
+                    if prev_ts is not None and config.cooldown_sec > 0 and (now_s - prev_ts) < float(config.cooldown_sec):
+                        self.skipped_cooldown_count += 1
+                        self._drop_reasons["cooldown"] = self._drop_reasons.get("cooldown", 0) + 1
+                        continue
+
+                    fields = _extract_coin_fields(coin)
+                    entry_px = fields["entry_price"]
+                    rvol_ratio = rvol_map.get(sym) if rvol_map else None
+                    text, markup = format_signal_message(
+                        coin=coin,
+                        timeframe=tf,
+                        stage=stage,
+                        direction=direction,
+                        engine_health=engine_health,
+                        lang=config.lang,
+                        public_url=config.public_url,
+                        rvol_ratio=rvol_ratio,
+                    )
+                    selected_entries.append((sym, direction, stage, rank, entry_px, text, markup))
+                    if len(selected_entries) >= self._max_per_scan:
+                        break
 
         queued = 0
         confirmed_enqueued_syms = set()
-        queue: Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any]]]] = None
+        enqueued_tags: List[str] = []
+        now_iso = datetime.fromtimestamp(now_s, tz=timezone.utc).isoformat()
         if selected_entries:
-            queue = self._ensure_queue_and_worker()
-            if queue is not None:
-                for sym, direction, stage, rank, entry_px, text, markup in selected_entries:
-                    try:
-                        queue.put_nowait((config, text, markup))
-                        queued += 1
-                    except asyncio.QueueFull:
-                        logger.warning("Telegram alert queue full; dropping excess alert")
-                        break
+            for sym, direction, stage, rank, entry_px, text, markup in selected_entries:
+                if not self._dispatch_enqueue((config, text, markup)):
+                    break
+                queued += 1
+                enqueued_tags.append(f"#{rank} {sym} {direction}/{stage}")
+                with self._lock:
+                    self._cooldowns[(sym, tf, direction, stage)] = now_s
+                    self._last_enqueued_symbols.appendleft(
+                        {
+                            "symbol": sym,
+                            "tf": tf,
+                            "stage": stage,
+                            "rank": rank,
+                            "at": now_iso,
+                        }
+                    )
                     if stage == "confirmed":
                         self._tracked_positions[(sym, tf)] = {
                             "direction": direction,
@@ -759,11 +1024,14 @@ class TelegramDispatcher:
                             "entered_at": now_s,
                             "setup_rank": rank,
                         }
+                        self._boot_active_top.discard((sym, tf, direction))
                         confirmed_enqueued_syms.add(sym)
 
         # Exit detection strictly for previously alerted confirmed positions present in this scan
-        if self._tracked_positions:
-            exit_candidates: List[Tuple[Tuple[str, str], str, Dict[str, Any]]] = []
+        exit_candidates: List[Tuple[Tuple[str, str], str, Dict[str, Any], str]] = []
+        with self._lock:
+            has_tracked = bool(self._tracked_positions)
+        if has_tracked:
             for coin in coins:
                 if not isinstance(coin, Mapping):
                     continue
@@ -771,14 +1039,15 @@ class TelegramDispatcher:
                 if not sym or sym in confirmed_enqueued_syms:
                     continue
                 pos_key = (sym, tf)
-                tracked = self._tracked_positions.get(pos_key)
+                with self._lock:
+                    tracked = self._tracked_positions.get(pos_key)
                 if tracked is None:
                     continue
 
-                sig = coin.get("signal_state") or {}
-                transition = str(sig.get("transition") or "steady").lower()
-                is_actionable = bool(sig.get("is_actionable"))
-                cur_dir = str(sig.get("direction") or "").lower()
+                fields = _extract_coin_fields(coin)
+                transition = fields["transition"]
+                is_actionable = fields["is_actionable"]
+                cur_dir = fields["direction"]
                 old_dir = str(tracked.get("direction") or "").lower()
 
                 exit_kind: Optional[str] = None
@@ -809,7 +1078,8 @@ class TelegramDispatcher:
 
                 if not config.alert_exits:
                     # Keep tracked state clean without sending alerts when exits are disabled
-                    self._tracked_positions.pop(pos_key, None)
+                    with self._lock:
+                        self._tracked_positions.pop(pos_key, None)
                     continue
 
                 text, markup = format_exit_alert(
@@ -823,21 +1093,27 @@ class TelegramDispatcher:
                     public_url=config.public_url,
                     now_epoch=now_s,
                 )
-                exit_candidates.append((pos_key, text, markup))
+                exit_candidates.append((pos_key, text, markup, f"{sym} {exit_kind}"))
 
-            if exit_candidates:
-                if queue is None:
-                    queue = self._ensure_queue_and_worker()
-                if queue is not None:
-                    for pos_key, text, markup in exit_candidates:
-                        try:
-                            queue.put_nowait((config, text, markup))
-                            queued += 1
-                            self._tracked_positions.pop(pos_key, None)
-                        except asyncio.QueueFull:
-                            logger.warning("Telegram alert queue full; dropping excess exit alert")
-                            break
+            for pos_key, text, markup, tag in exit_candidates:
+                if not self._dispatch_enqueue((config, text, markup)):
+                    break
+                queued += 1
+                enqueued_tags.append(tag)
+                with self._lock:
+                    self._tracked_positions.pop(pos_key, None)
+                    self._last_enqueued_symbols.appendleft(
+                        {
+                            "symbol": pos_key[0],
+                            "tf": tf,
+                            "stage": "exit",
+                            "rank": None,
+                            "at": now_iso,
+                        }
+                    )
 
+        if queued > 0:
+            logger.info("Telegram enqueued %d alert(s) [tf=%s]: %s", queued, tf, ", ".join(enqueued_tags))
         return queued
 
     async def _send_to_chat(
@@ -922,6 +1198,8 @@ class TelegramDispatcher:
                 last_err = err
                 self.last_error = err
                 logger.warning("Telegram dispatch failed: %s", err)
+        if delivered > 0:
+            logger.info("Telegram delivered %d/%d message(s)", delivered, len(config.chat_ids))
         return delivered, last_err
 
     async def _worker_loop(self) -> None:
@@ -981,6 +1259,15 @@ class TelegramDispatcher:
 
     def get_status(self) -> Dict[str, Any]:
         config = load_telegram_config()
+        with self._lock:
+            scans_seen = {f"{mkt}:{tf}": cnt for (mkt, tf), cnt in self._scan_counts.items()}
+            drop_reasons = dict(self._drop_reasons)
+            candidates_seen = self._candidates_seen
+            last_enqueued = list(self._last_enqueued_symbols)
+            tracked_count = len(self._tracked_positions)
+            skipped_cd = self.skipped_cooldown_count
+        worker_running = bool(self._worker_task is not None and not self._worker_task.done())
+        queue_size = int(self._queue.qsize() if self._queue is not None else 0)
         return {
             "enabled": config.enabled,
             "configured": config.configured,
@@ -990,15 +1277,23 @@ class TelegramDispatcher:
             "max_rank": config.max_rank,
             "include_igniting_building": config.include_igniting_building,
             "alert_exits": config.alert_exits,
-            "tracked_positions_count": len(self._tracked_positions),
+            "tracked_positions_count": tracked_count,
             "cooldown_sec": config.cooldown_sec,
             "sent_count": self.sent_count,
-            "skipped_cooldown_count": self.skipped_cooldown_count,
+            "skipped_cooldown_count": skipped_cd,
             "last_sent_at": self.last_sent_at,
             "last_error": self.last_error,
+            "scans_seen": scans_seen,
+            "worker_running": worker_running,
+            "queue_size": queue_size,
+            "candidates_seen": candidates_seen,
+            "drop_reasons": drop_reasons,
+            "last_enqueued_symbols": last_enqueued,
         }
 
     async def flush(self) -> None:
+        # Yield once so any call_soon_threadsafe enqueue callbacks run before joining.
+        await asyncio.sleep(0)
         if self._queue is not None:
             await self._queue.join()
 
@@ -1012,6 +1307,7 @@ class TelegramDispatcher:
             except Exception:
                 pass
         self._worker_task = None
+        self._queue = None
         if self._owned_client is not None and not self._owned_client.is_closed:
             await self._owned_client.aclose()
             self._owned_client = None

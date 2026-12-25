@@ -1154,4 +1154,53 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(screen.getByTestId("transition-entry-SOLUSDT-building")).toBeTruthy();
     expect(screen.getByTestId("transition-rank-SOLUSDT").textContent).toBe("#2");
   });
+
+  it("guards against bogus single-poll entry/live price jumps (e.g., -96.26% in 13m)", () => {
+    window.localStorage.setItem("mersadx:locale", "en");
+
+    const bogusHnt = makeCoin("HNTUSDT", {
+      price: 1.5,
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        dominant_regime: "coil",
+        transition: "entered",
+        entry_price: 40.0,
+        return_since_entry_pct: -96.26,
+        active_age_seconds: 780, // 13m
+      },
+    });
+    const validSui = makeCoin("SUIUSDT", {
+      price: 2.05,
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        dominant_regime: "trend",
+        transition: "entered",
+        entry_price: 2.0,
+        return_since_entry_pct: 2.5,
+        active_age_seconds: 300, // 5m
+      },
+    });
+
+    wrap(
+      <SignalTransitionFeed
+        coins={[bogusHnt, validSui]}
+        timeframe="1h"
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={vi.fn()}
+      />
+    );
+
+    const hntTracking = screen.getByTestId("transition-entry-tracking-HNTUSDT");
+    expect(hntTracking.textContent).toContain("13m");
+    expect(hntTracking.textContent).not.toContain("-96.26%");
+    expect(hntTracking.textContent).toContain("—");
+
+    const suiTracking = screen.getByTestId("transition-entry-tracking-SUIUSDT");
+    expect(suiTracking.textContent).toContain("5m");
+    expect(suiTracking.textContent).toContain("+2.50%");
+  });
 });

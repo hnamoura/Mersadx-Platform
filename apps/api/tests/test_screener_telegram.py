@@ -371,6 +371,26 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
         assert "skipped_cooldown_count" in body
         assert "last_sent_at" in body
         assert "last_error" in body
+        assert "scans_seen" in body
+        assert "worker_running" in body
+        assert "queue_size" in body
+        assert "candidates_seen" in body
+        assert "drop_reasons" in body
+        assert "last_enqueued_symbols" in body
+        for reason_key in (
+            "cold_boot",
+            "timeframe",
+            "transition",
+            "direction",
+            "chop",
+            "extended",
+            "rank",
+            "not_actionable",
+            "cooldown",
+            "no_loop",
+            "disabled",
+        ):
+            assert reason_key in body["drop_reasons"]
 
         r_test = tc.post("/api/screener/telegram/test")
         assert r_test.status_code == 200
@@ -747,5 +767,310 @@ async def test_tracked_positions_ttl_prune_after_7_days(monkeypatch: pytest.Monk
         assert dispatcher.get_status()["tracked_positions_count"] == 0
         await dispatcher.flush()
         assert len(sent_texts) == 1
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_transition_aliases_rank_climb_catch_and_drop_reasons(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100401",
+        TELEGRAM_ALERT_DIRECTIONS="long",
+        TELEGRAM_MAX_RANK="5",
+        TELEGRAM_ALERT_EXITS="true",
+    )
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+
+        # Scan 1 (cold boot): BOOTUSDT already active at #1 must NOT flood on scan 2
+        boot_top = _make_coin("BOOTUSDT", transition="steady", direction="long", is_actionable=True, rank=1)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[boot_top], now_epoch=1000.0) == 0
+
+        # Scan 2: alias "new" qualifies ENAUSDT; RANKCLIMB enters at #7 (dropped with reason "rank");
+        # BOOTUSDT steady #1 is cold-boot suppressed; chop/extended/short counted in drop_reasons.
+        ena_new = _make_coin("ENAUSDT", transition="new", direction="long", is_actionable=True, rank=2)
+        climber_r7 = _make_coin("CLIMBUSDT", transition="new", direction="long", is_actionable=True, rank=7)
+        chop_coin = _make_coin("CHOPUSDT", transition="new", direction="long", is_actionable=True, rank=1, chop_tier=1, dominant_regime="chop")
+        ext_coin = _make_coin("EXTUSDT", transition="new", direction="long", is_actionable=True, rank=1, ignition_status="extended")
+        short_coin = _make_coin("SHORTUSDT", transition="flip", direction="short", is_actionable=True, rank=1)
+        q2 = dispatcher.enqueue_transitions(
+            market="crypto",
+            timeframe="1h",
+            coins=[boot_top, ena_new, climber_r7, chop_coin, ext_coin, short_coin],
+            now_epoch=1060.0,
+        )
+        assert q2 == 1
+
+        # Scan 3: CLIMBUSDT climbs from #7 -> #3 while still steady & actionable -> fires ONCE!
+        # ENAUSDT steady #2 stays tracked -> must NOT double-fire.
+        ena_steady = _make_coin("ENAUSDT", transition="steady", direction="long", is_actionable=True, rank=2)
+        climber_r3 = _make_coin("CLIMBUSDT", transition="steady", direction="long", is_actionable=True, rank=3)
+        q3 = dispatcher.enqueue_transitions(
+            market="crypto",
+            timeframe="1h",
+            coins=[boot_top, ena_steady, climber_r3],
+            now_epoch=1120.0,
+        )
+        assert q3 == 1
+
+        # Scan 4: CLIMBUSDT still steady #3 -> MUST NOT double-fire!
+        q4 = dispatcher.enqueue_transitions(
+            market="crypto",
+            timeframe="1h",
+            coins=[boot_top, ena_steady, climber_r3],
+            now_epoch=1180.0,
+        )
+        assert q4 == 0
+
+        await dispatcher.flush()
+        assert len(sent_payloads) == 2
+        assert "ENAUSDT" in sent_payloads[0]["text"]
+        assert "CLIMBUSDT" in sent_payloads[1]["text"]
+
+        status = dispatcher.get_status()
+        assert status["scans_seen"]["crypto:1h"] == 4
+        assert status["tracked_positions_count"] == 2
+        assert status["drop_reasons"]["rank"] >= 1
+        assert status["drop_reasons"]["chop"] >= 1
+        assert status["drop_reasons"]["extended"] >= 1
+        assert status["drop_reasons"]["direction"] >= 1
+        assert status["drop_reasons"]["cold_boot"] >= 2
+        assert len(status["last_enqueued_symbols"]) == 2
+        assert status["last_enqueued_symbols"][0]["symbol"] == "CLIMBUSDT"
+        assert status["last_enqueued_symbols"][1]["symbol"] == "ENAUSDT"
+        assert status["worker_running"] is True
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_worker_thread_enqueue_via_attached_loop(monkeypatch: pytest.MonkeyPatch):
+    import asyncio
+
+    _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100402", TELEGRAM_ALERT_DIRECTIONS="long")
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        dispatcher.attach_loop(asyncio.get_running_loop())
+
+        coin = _make_coin("LAUSDT", transition="entered", direction="long", is_actionable=True, rank=3)
+
+        # Call enqueue_transitions from a real worker thread (no running loop in thread)
+        q1 = await asyncio.to_thread(
+            dispatcher.enqueue_transitions,
+            market="crypto",
+            timeframe="1h",
+            coins=[coin],
+            now_epoch=2000.0,
+        )
+        assert q1 == 0
+
+        q2 = await asyncio.to_thread(
+            dispatcher.enqueue_transitions,
+            market="crypto",
+            timeframe="1h",
+            coins=[coin],
+            now_epoch=2060.0,
+        )
+        assert q2 == 1
+
+        await dispatcher.flush()
+        assert len(sent_payloads) == 1
+        assert "LAUSDT" in sent_payloads[0]["text"]
+        assert dispatcher.sent_count == 1
+        assert dispatcher.get_status()["drop_reasons"]["no_loop"] == 0
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_end_to_end_real_scan_market_with_extra_symbols_dispatches_telegram(monkeypatch: pytest.MonkeyPatch):
+    """Real pipeline test: screener_intelligence.scan_market (with watchlist extra_symbols)
+    -> score_cross_section() -> TelegramDispatcher.enqueue_transitions() -> mocked sendMessage."""
+    import screener_intelligence as si
+    import screener_telegram as st
+
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100403",
+        TELEGRAM_ALERT_DIRECTIONS="long",
+        TELEGRAM_MAX_RANK="5",
+        TELEGRAM_ALERT_TIMEFRAMES="1h,4h",
+        TELEGRAM_COOLDOWN_SEC="2700",
+    )
+
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_payloads)}})
+
+    # Build realistic resolved historical snapshots strongly rewarding high rvol_log + coil
+    resolved_rows: List[Dict[str, Any]] = []
+    for i in range(40):
+        pos = i % 2 == 0
+        resolved_rows.append(
+            {
+                "symbol": f"HIST{i}USDT",
+                "market": "crypto",
+                "timeframe": "1h",
+                "created_at": "2026-12-25T10:00:00Z",
+                "y_4h": 2.4 if pos else -1.8,
+                "mfe_4h": 3.0 if pos else 0.4,
+                "mae_4h": -0.3 if pos else -2.2,
+                "regime_probs": {"coil": 0.65, "trend": 0.2, "chop": 0.1, "squeeze_stress": 0.05},
+                "z_vector": {
+                    "rvol_log": 0.85 if pos else -0.85,
+                    "atr_pct": -0.6 if pos else 0.6,
+                    "atr_percentile": -0.5 if pos else 0.5,
+                    "kaufman_efficiency": 0.2 if pos else -0.3,
+                    "vwap_stretch_atr": -0.2 if pos else 0.8,
+                    "ema20_stretch_atr": -0.2 if pos else 0.8,
+                    "return_autocorr": 0.2 if pos else -0.2,
+                    "mtf_alignment": 0.4 if pos else -0.4,
+                },
+            }
+        )
+
+    def _make_bars(symbol_idx: int, strong_coil: bool) -> List[Dict[str, float]]:
+        bars: List[Dict[str, float]] = []
+        base_ts = 1_766_600_000_000.0
+        px = 10.0 + symbol_idx
+        for b in range(60):
+            drift = 0.0005 if strong_coil else (-0.0005 if symbol_idx % 2 == 0 else 0.0001)
+            step = math.sin(b * 0.4 + symbol_idx) * (0.004 if strong_coil and b >= 45 else 0.015)
+            o = px
+            c = px * (1.0 + drift + step * 0.3)
+            hi = max(o, c) * (1.003 if strong_coil and b >= 45 else 1.012)
+            lo = min(o, c) * (0.997 if strong_coil and b >= 45 else 0.988)
+            vol = 1000.0 if b < 58 else (5000.0 if strong_coil else 600.0)
+            bars.append({"timestamp": base_ts + b * 3_600_000.0, "open": o, "high": hi, "low": lo, "close": c, "volume": vol})
+            px = c
+        return bars
+
+    syms = ["ENAUSDT", "LAUSDT", "EDENUSDT"] + [f"ALT{i}USDT" for i in range(15)]
+    state_holder = {"bullish": False}
+
+    class _FakeCollector:
+        async def fetch_tier1_bulk(self):
+            bulk = {}
+            for idx, sym in enumerate(syms):
+                is_bull = state_holder["bullish"] and idx < 2
+                bulk[sym] = {
+                    "symbol": sym,
+                    "mark_price": 10.0 + idx,
+                    "index_price": 10.0 + idx,
+                    "price_change_24h_pct": 1.2 if is_bull else -0.5,
+                    "perp_volume_24h_usd": 50_000_000.0 - idx * 1_000_000.0,
+                    "spot_volume_24h_usd": 20_000_000.0,
+                    "spot_perp_vol_ratio": 0.4,
+                    "funding_rate": -0.0001,
+                    "funding_annualized_pct": -10.95,
+                    "open_interest_usd": 15_000_000.0,
+                    "oi_change_1h_pct": 3.0 if is_bull else -0.5,
+                    "oi_change_4h_pct": 8.0 if is_bull else -1.0,
+                    "oi_change_24h_pct": 12.0 if is_bull else 0.0,
+                    "whale_retail_divergence": 0.45 if is_bull else -0.25,
+                    "top_positions_ls_ratio": 1.8 if is_bull else 0.9,
+                    "global_ls_ratio": 1.1 if is_bull else 1.2,
+                    "taker_buy_sell_ratio": 1.4 if is_bull else 0.85,
+                    "oi_accel_15m": 1.8 if is_bull else -0.5,
+                    "positioning_tier": "full",
+                    "exchange_source": "binance",
+                }
+            return bulk, "binance"
+
+        def merge_cached_tier2(self, _sym: str, row: Dict[str, Any]) -> Dict[str, Any]:
+            return row
+
+        async def enrich_batch_tier2(self, _syms, bulk_map, **_kwargs):
+            return bulk_map
+
+        def get_exchange_health(self):
+            return {"binance": {"status": "ok", "last_status_code": 200, "last_ok_at": None, "last_error": None, "in_cooldown": False}}
+
+    class _FakeStorage:
+        async def fetch_snapshots(self, **_kwargs):
+            return resolved_rows
+
+        async def fetch_ic_state(self, _market: str, _timeframe: str):
+            return None
+
+        def get_status(self):
+            return {
+                "persistence_mode": "memory_fallback",
+                "configured": False,
+                "memory_snapshot_count": len(resolved_rows),
+                "memory_ic_keys": 0,
+                "last_error": None,
+            }
+
+        async def record_snapshots(self, _rows):
+            return 0
+
+        async def resolve_due_snapshots(self, *_args, **_kwargs):
+            return 0
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        monkeypatch.setattr(st, "get_telegram_dispatcher", lambda: dispatcher)
+
+        engine = si.AdaptiveScreenerEngine(collector=_FakeCollector(), storage=_FakeStorage())
+        for idx, sym in enumerate(syms):
+            engine.store_bars_in_cache(sym, _make_bars(idx, strong_coil=False))
+
+        # Seed IC state so positive rvol_log/coil produces genuine confirmed longs via real score_cross_section()
+        engine._ic_cache["crypto:1h"] = {
+            "ic_weights": {
+                m: {"rvol_log": 0.45, "oi_change_4h_pct": 0.35, "whale_retail_divergence": 0.35}
+                for m in si.REGIME_NAMES
+            },
+            "effective_n": {m: 80.0 for m in si.REGIME_NAMES} | {"global": 80.0},
+            "sample_count": len(resolved_rows),
+            "target_std_atr": 1.8,
+        }
+
+        # Warmup scan 1 WITH watchlist extra_symbols — ENAUSDT/LAUSDT start flat (neutral),
+        # so cold-boot guard records scan 1 without flooding.
+        await engine.scan_market(timeframe="1h", limit=500, market="crypto", extra_symbols=["BTCUSDT", "ETHUSDT"])
+        assert dispatcher.get_status()["scans_seen"]["crypto:1h"] == 1
+        assert dispatcher.sent_count == 0
+
+        # Now ENAUSDT & LAUSDT transition into strong Coil + volume spike (simulating live breakout)
+        for idx, sym in enumerate(syms):
+            if sym in ("ENAUSDT", "LAUSDT"):
+                engine.store_bars_in_cache(sym, _make_bars(idx, strong_coil=True))
+        # Also switch collector data for ENAUSDT/LAUSDT to bullish flow on scans 2 & 3
+        state_holder["bullish"] = True
+
+        # Scan 2 (live poll with extra_symbols!) — MUST NOT be blocked by cleaned_extras!
+        await engine.scan_market(timeframe="1h", limit=500, market="crypto", extra_symbols=["BTCUSDT", "ETHUSDT"])
+        # Scan 3 confirms 2-scan entry streak in score_cross_section() -> transition="entered"
+        res3 = await engine.scan_market(timeframe="1h", limit=500, market="crypto", extra_symbols=["BTCUSDT", "ETHUSDT"])
+        await dispatcher.flush()
+
+        confirmed_longs = [
+            c["symbol"]
+            for c in res3["coins"]
+            if (c.get("signal_state") or {}).get("is_actionable") is True
+            and (c.get("signal_state") or {}).get("direction") == "long"
+        ]
+        assert len(confirmed_longs) >= 1, f"Expected real score_cross_section() to emit a confirmed long, got {confirmed_longs}"
+        assert dispatcher.sent_count >= 1
+        assert dispatcher.get_status()["tracked_positions_count"] >= 1
+        assert dispatcher.get_status()["scans_seen"]["crypto:1h"] == 3
+        assert any(s in sent_payloads[0]["text"] for s in ("ENAUSDT", "LAUSDT"))
         await dispatcher.close()
 

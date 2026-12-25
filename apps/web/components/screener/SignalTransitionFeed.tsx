@@ -98,6 +98,45 @@ export function buildTransitionDedupeKey(
   return `${symbol.toUpperCase()}:${timeframe}:${transition}:${direction}:${minuteBucket}`;
 }
 
+export function computePlausibleReturnPct(
+  entryPrice: number | null | undefined,
+  livePrice: number | null | undefined,
+  rawReturnPct: number | null | undefined,
+  direction: SignalDirection,
+  elapsedSeconds: number | null | undefined
+): number | null {
+  const isEarlyWindow = !isFiniteNumber(elapsedSeconds) || elapsedSeconds < 900;
+  const hasEntry = isFiniteNumber(entryPrice) && entryPrice > 0;
+  const hasLive = isFiniteNumber(livePrice) && livePrice > 0;
+
+  // Reject impossible single-poll ratio jumps (< 0.2x or > 5.0x within < 15m)
+  if (hasEntry && hasLive) {
+    const ratio = livePrice / entryPrice;
+    if (!Number.isFinite(ratio) || ratio <= 0) return null;
+    if (isEarlyWindow && (ratio < 0.2 || ratio > 5.0)) return null;
+  }
+
+  if (isFiniteNumber(rawReturnPct)) {
+    if (isEarlyWindow) {
+      const impliedRatio = 1 + rawReturnPct / 100;
+      if (!Number.isFinite(impliedRatio) || impliedRatio < 0.2 || impliedRatio > 5.0) {
+        return null;
+      }
+    }
+    return rawReturnPct;
+  }
+
+  if (hasEntry && hasLive) {
+    const computed =
+      direction === "short"
+        ? ((entryPrice - livePrice) / entryPrice) * 100
+        : ((livePrice - entryPrice) / entryPrice) * 100;
+    return Number.isFinite(computed) ? computed : null;
+  }
+
+  return null;
+}
+
 export function formatActiveDuration(
   seconds: number | null | undefined,
   locale: "ar" | "en"
@@ -175,7 +214,8 @@ function buildTransitionEntryFromCoin(
     setupArchetype: coin.setup_ranking?.setup_archetype ?? sig.setup_archetype ?? null,
     enteredAt: effEnteredAt,
     buildingEnteredAt: stickyBldEnteredAt,
-    entryPrice: isFiniteNumber(sig.entry_price) ? sig.entry_price : null,
+    entryPrice:
+      isFiniteNumber(sig.entry_price) && sig.entry_price > 0 ? sig.entry_price : null,
     returnSinceEntryPct: isFiniteNumber(sig.return_since_entry_pct)
       ? sig.return_since_entry_pct
       : null,
@@ -279,9 +319,12 @@ export function mergeSignalTransitions(
       ? liveSig.active_age_seconds
       : item.activeAgeSeconds;
     const nextEnteredAt = liveSig.entered_at ?? item.enteredAt;
-    const nextEntryPx = isFiniteNumber(liveSig.entry_price)
-      ? liveSig.entry_price
-      : item.entryPrice;
+    const nextEntryPx =
+      isFiniteNumber(item.entryPrice) && item.entryPrice > 0
+        ? item.entryPrice
+        : isFiniteNumber(liveSig.entry_price) && liveSig.entry_price > 0
+          ? liveSig.entry_price
+          : null;
     if (
       nextRet !== item.returnSinceEntryPct ||
       nextAge !== item.activeAgeSeconds ||
@@ -1064,9 +1107,17 @@ export function SignalTransitionFeed({
                   : null;
                 const elapsedSec = computeElapsedSeconds(entry);
                 const hasEntryPrice = isFiniteNumber(entry.entryPrice) && entry.entryPrice > 0;
-                const retPct = isFiniteNumber(entry.returnSinceEntryPct)
-                  ? entry.returnSinceEntryPct
-                  : null;
+                const liveCoinPrice =
+                  isFiniteNumber(entry.coin?.price) && entry.coin.price > 0
+                    ? entry.coin.price
+                    : null;
+                const retPct = computePlausibleReturnPct(
+                  entry.entryPrice,
+                  liveCoinPrice,
+                  entry.returnSinceEntryPct,
+                  entry.direction,
+                  elapsedSec
+                );
                 const inWl = watchlistSymbols.has(entry.symbol.toUpperCase());
 
                 const dirBadgeClass =

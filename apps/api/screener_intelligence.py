@@ -3209,8 +3209,8 @@ class AdaptiveScreenerEngine:
         health = await self.get_engine_health(mkt, tf)
         health["exchange_source"] = exchange_source
 
-        # Non-blocking $0 Telegram signal dispatch (crypto full scans only, skipped in pytest)
-        if mkt == "crypto" and lim >= 15 and not cleaned_extras:
+        # Non-blocking $0 Telegram signal dispatch (crypto full scans; includes watchlist extra_symbols)
+        if mkt == "crypto" and lim >= 15:
             try:
                 from screener_telegram import get_telegram_dispatcher
 
@@ -3229,7 +3229,7 @@ class AdaptiveScreenerEngine:
                     rvol_map=rvol_map,
                 )
             except Exception as exc:
-                logger.debug("Telegram transition enqueue skipped: %s", exc)
+                logger.warning("Telegram transition enqueue failed: %s: %s", type(exc).__name__, exc)
 
         payload = {
             "coins": scored,

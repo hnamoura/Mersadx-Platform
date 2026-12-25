@@ -633,14 +633,28 @@ export default function ScreenerPage() {
   const extraSymbolsKey = watchlistExtraSymbols.join(",");
   const intelQuery = useQuery({
     queryKey: ["screener-intelligence", marketParam, taTimeframe, extraSymbolsKey],
-    queryFn: ({ signal }) =>
-      fetchScreenerIntelligence({
-        timeframe: taTimeframe,
-        limit: 500,
-        market: marketParam,
-        extraSymbols: watchlistExtraSymbols.length > 0 ? watchlistExtraSymbols : undefined,
-        signal,
-      }),
+    queryFn: async ({ signal }) => {
+      const controller = new AbortController();
+      const onParentAbort = () => controller.abort();
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        signal.addEventListener("abort", onParentAbort, { once: true });
+      }
+      const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
+      try {
+        return await fetchScreenerIntelligence({
+          timeframe: taTimeframe,
+          limit: 500,
+          market: marketParam,
+          extraSymbols: watchlistExtraSymbols.length > 0 ? watchlistExtraSymbols : undefined,
+          signal: controller.signal,
+        });
+      } finally {
+        window.clearTimeout(timeoutId);
+        signal.removeEventListener("abort", onParentAbort);
+      }
+    },
     refetchInterval: 45000,
     staleTime: 25000,
     retry: 1,

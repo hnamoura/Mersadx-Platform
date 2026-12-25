@@ -107,6 +107,12 @@ async def lifespan(_app: FastAPI):
             interval = max(30, int((os.getenv("ALERTS_LOOP_INTERVAL_SEC") or "60").strip() or "60"))
             alerts_task = asyncio.create_task(_in_process_alerts_scheduler(interval))
         try:
+            from screener_telegram import get_telegram_dispatcher
+
+            get_telegram_dispatcher().attach_loop(asyncio.get_running_loop())
+        except Exception as exc:
+            logger.warning("Telegram dispatcher loop attach skipped: %s", exc)
+        try:
             from screener_intelligence import get_screener_engine
 
             get_screener_engine().start_background_harvester()
