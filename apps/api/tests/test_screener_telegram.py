@@ -10,8 +10,8 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-import admin as admin_mod
 import main as api_main
+import admin as admin_mod
 import screener_router
 from screener_telegram import (
     TelegramDispatcher,
@@ -360,6 +360,7 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
         assert body["configured"] is True
         assert body["chat_count"] == 1
         assert body["timeframes"] == ["1h", "4h"]
+        assert body["directions"] == ["long", "short"]
         assert body["max_rank"] == 5
         assert body["include_igniting_building"] is False
         assert body["cooldown_sec"] == 2700
@@ -373,3 +374,65 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
         assert r_test.json() == {"ok": True, "delivered_count": 1, "error": None}
     finally:
         api_main.app.dependency_overrides.pop(admin_mod.require_admin, None)
+
+
+@pytest.mark.asyncio
+async def test_direction_filter_long_only_suppresses_shorts_and_short_flips(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100888",
+        TELEGRAM_ALERT_DIRECTIONS="long",
+        TELEGRAM_INCLUDE_IGNITING_BUILDING="true",
+    )
+    cfg = load_telegram_config()
+    assert cfg.directions == ("long",)
+
+    # Verify parsing variants (both, csv, short, case-insensitive)
+    monkeypatch.setenv("TELEGRAM_ALERT_DIRECTIONS", "SHORT, long")
+    assert load_telegram_config().directions == ("short", "long")
+    monkeypatch.setenv("TELEGRAM_ALERT_DIRECTIONS", "BOTH")
+    assert load_telegram_config().directions == ("long", "short")
+    monkeypatch.setenv("TELEGRAM_ALERT_DIRECTIONS", "short")
+    assert load_telegram_config().directions == ("short",)
+    monkeypatch.setenv("TELEGRAM_ALERT_DIRECTIONS", "long")
+
+    sent_texts: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_texts.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_texts)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        # Warmup scan
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=2000.0) == 0
+
+        long_entered = _make_coin("BTCUSDT", transition="entered", direction="long", is_actionable=True, rank=1)
+        short_entered = _make_coin("ETHUSDT", transition="entered", direction="short", is_actionable=True, rank=1)
+        short_flip = _make_coin("SOLUSDT", transition="flipped", direction="short", is_actionable=True, rank=2)
+        short_bld = _make_coin(
+            "AVAXUSDT",
+            transition="building",
+            direction="short",
+            is_actionable=False,
+            rank=1,
+            ignition_status="igniting",
+            confluence_tier="full_confluence",
+        )
+
+        queued = dispatcher.enqueue_transitions(
+            market="crypto",
+            timeframe="1h",
+            coins=[long_entered, short_entered, short_flip, short_bld],
+            now_epoch=2060.0,
+        )
+        assert queued == 1
+        await dispatcher.flush()
+        assert len(sent_texts) == 1
+        assert "BTCUSDT" in sent_texts[0]
+        assert "ETHUSDT" not in sent_texts[0]
+        assert "SOLUSDT" not in sent_texts[0]
+        assert "AVAXUSDT" not in sent_texts[0]
+        await dispatcher.close()
+

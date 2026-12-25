@@ -143,12 +143,26 @@ def _format_price(price: float) -> str:
     return f"${price:.7f}".rstrip("0").rstrip(".")
 
 
+def _parse_directions(raw: Optional[str]) -> Tuple[str, ...]:
+    if raw is None or not raw.strip():
+        return ("long", "short")
+    parsed: List[str] = []
+    for part in raw.split(","):
+        tok = part.strip().lower()
+        if tok == "both":
+            return ("long", "short")
+        if tok in ("long", "short") and tok not in parsed:
+            parsed.append(tok)
+    return tuple(parsed) if parsed else ("long", "short")
+
+
 @dataclass(frozen=True)
 class TelegramConfig:
     bot_token: str
     chat_ids: Tuple[str, ...]
     enabled_flag: bool
     timeframes: Tuple[str, ...]
+    directions: Tuple[str, ...]
     max_rank: int
     include_igniting_building: bool
     cooldown_sec: int
@@ -169,6 +183,7 @@ def load_telegram_config() -> TelegramConfig:
     chat_ids = _parse_csv(os.getenv("TELEGRAM_CHAT_ID"), (), lower=False)
     enabled_flag = _parse_bool(os.getenv("TELEGRAM_ALERTS_ENABLED"), True)
     timeframes = _parse_csv(os.getenv("TELEGRAM_ALERT_TIMEFRAMES"), ("1h", "4h"), lower=True)
+    directions = _parse_directions(os.getenv("TELEGRAM_ALERT_DIRECTIONS"))
     max_rank = _parse_int(os.getenv("TELEGRAM_MAX_RANK"), 5, minimum=1)
     include_igniting_building = _parse_bool(os.getenv("TELEGRAM_INCLUDE_IGNITING_BUILDING"), False)
     cooldown_sec = _parse_int(os.getenv("TELEGRAM_COOLDOWN_SEC"), 2700, minimum=0)
@@ -185,6 +200,7 @@ def load_telegram_config() -> TelegramConfig:
         chat_ids=chat_ids,
         enabled_flag=enabled_flag,
         timeframes=timeframes,
+        directions=directions,
         max_rank=max_rank,
         include_igniting_building=include_igniting_building,
         cooldown_sec=cooldown_sec,
@@ -222,7 +238,7 @@ def qualify_coin_for_alert(
         if ignition_status == "extended":
             return None
         direction = str(sig.get("direction") or "").lower()
-        if direction not in ("long", "short"):
+        if direction not in ("long", "short") or direction not in config.directions:
             return None
         return (0, rank, direction, "confirmed")
 
@@ -236,7 +252,7 @@ def qualify_coin_for_alert(
             or sig.get("direction")
             or ""
         ).lower()
-        if direction not in ("long", "short"):
+        if direction not in ("long", "short") or direction not in config.directions:
             return None
         return (1, rank, direction, "building")
 
@@ -731,6 +747,7 @@ class TelegramDispatcher:
             "configured": config.configured,
             "chat_count": len(config.chat_ids),
             "timeframes": list(config.timeframes),
+            "directions": list(config.directions),
             "max_rank": config.max_rank,
             "include_igniting_building": config.include_igniting_building,
             "cooldown_sec": config.cooldown_sec,
