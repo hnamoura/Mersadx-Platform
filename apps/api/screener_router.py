@@ -5,12 +5,15 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
+from admin import require_admin
 from auth_core import MARKET_RATE_BUCKETS, check_sliding_window, extract_client_ip
 from screener_intelligence import MAX_EXTRA_SYMBOLS, TIMEFRAME_SECONDS, get_screener_engine
+from screener_telegram import get_telegram_dispatcher
 
 router = APIRouter(prefix="/api/v1/screener", tags=["screener"])
+telegram_router = APIRouter(prefix="/api/screener/telegram", tags=["screener"])
 
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=_-]{1,32}$")
 _EXTRA_SYMBOL_RE = re.compile(r"^[A-Za-z0-9.:^=_-]{1,32}$")
@@ -79,3 +82,19 @@ async def screener_engine_health(
     _rate_limit(request)
     engine = get_screener_engine()
     return await engine.get_engine_health(market=market, timeframe=timeframe)
+
+
+@telegram_router.get("/status")
+async def screener_telegram_status(
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Admin-only Telegram dispatcher status (never exposes bot token or chat IDs)."""
+    return get_telegram_dispatcher().get_status()
+
+
+@telegram_router.post("/test")
+async def screener_telegram_test(
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Admin-only connectivity check sending one test message via Telegram Bot API."""
+    return await get_telegram_dispatcher().send_test_message()

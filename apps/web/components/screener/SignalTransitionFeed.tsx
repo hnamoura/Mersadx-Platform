@@ -163,8 +163,10 @@ function buildTransitionEntryFromCoin(
       : null,
     positioningTier: coin.derivatives?.positioning_tier ?? null,
     setupRank:
-      coin.setup_ranking?.setup_rank ??
-      (isFiniteNumber(sig.setup_rank) ? sig.setup_rank : null),
+      tr === "exited" || dir === "neutral"
+        ? null
+        : coin.setup_ranking?.setup_rank ??
+          (isFiniteNumber(sig.setup_rank) ? sig.setup_rank : null),
     setupScore:
       coin.setup_ranking?.setup_score ??
       (isFiniteNumber(sig.setup_score) ? sig.setup_score : null),
@@ -342,6 +344,11 @@ function readStoredTransitions(): SignalTransitionEntry[] {
           typeof e.key === "string" &&
           typeof e.symbol === "string" &&
           !isExcludedNonCryptoPerp(e.symbol)
+      )
+      .map((e) =>
+        e.transition === "exited" || e.direction === "neutral"
+          ? { ...e, setupRank: null }
+          : e
       )
       .slice(0, MAX_TRANSITION_ENTRIES);
   } catch {
@@ -567,16 +574,23 @@ export function SignalTransitionFeed({
 
   const hydrateEntry = React.useCallback(
     (entry: SignalTransitionEntry): SignalTransitionEntry => {
+      const isExitedOrNeutral =
+        entry.transition === "exited" || entry.direction === "neutral";
       const live = liveCoinMap.get(entry.symbol.toUpperCase());
-      if (!live || live.timeframe !== entry.timeframe) return entry;
+      if (!live || live.timeframe !== entry.timeframe) {
+        return isExitedOrNeutral && entry.setupRank !== null
+          ? { ...entry, setupRank: null }
+          : entry;
+      }
       const sig = live.signal_state;
       const sr = live.setup_ranking;
       return {
         ...entry,
         isActionable: Boolean(sig.is_actionable),
-        setupRank:
-          sr?.setup_rank ??
-          (isFiniteNumber(sig.setup_rank) ? sig.setup_rank : entry.setupRank ?? null),
+        setupRank: isExitedOrNeutral
+          ? null
+          : sr?.setup_rank ??
+            (isFiniteNumber(sig.setup_rank) ? sig.setup_rank : entry.setupRank ?? null),
         setupScore:
           sr?.setup_score ??
           (isFiniteNumber(sig.setup_score) ? sig.setup_score : entry.setupScore ?? null),
@@ -1076,7 +1090,12 @@ export function SignalTransitionFeed({
                     ? tx("بانتظار التأكيد — للمراقبة فقط", "Awaiting confirmation — watch only")
                     : undefined;
 
-                const rankVal = isFiniteNumber(entry.setupRank) ? entry.setupRank : null;
+                const rankVal =
+                  entry.transition === "exited" || entry.direction === "neutral"
+                    ? null
+                    : isFiniteNumber(entry.setupRank)
+                      ? entry.setupRank
+                      : null;
                 const ignStatus = entry.ignitionStatus ?? null;
                 const ignBadge = ignStatus ? getIgnitionBadge(ignStatus, locale) : null;
                 const archVal = entry.setupArchetype ?? null;

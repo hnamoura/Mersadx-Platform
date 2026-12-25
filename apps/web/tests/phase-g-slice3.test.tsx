@@ -989,4 +989,169 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(screen.getByTestId("transition-entry-BTCUSDT-entered")).toBeTruthy();
     expect(screen.getByTestId("transition-entry-ETHUSDT-exited")).toBeTruthy();
   });
+
+  it("strips stale #rank pills from EXIT and neutral cards while keeping ranks on NEW and WATCH · BUILDING", () => {
+    window.localStorage.setItem("mersadx:locale", "en");
+
+    // Seed sessionStorage with stale ranks on EXIT / neutral cards (ACEUSDT #4, ARPAUSDT #8)
+    window.sessionStorage.setItem(
+      TRANSITION_FEED_STORAGE_KEY,
+      JSON.stringify([
+        {
+          key: "ACEUSDT:1h:exited:neutral:100",
+          symbol: "ACEUSDT",
+          timeframe: "1h",
+          transition: "exited",
+          direction: "neutral",
+          isActionable: false,
+          expectedValueAtr: 0.1,
+          evLcb: -0.2,
+          dominantRegime: "chop",
+          dominantRegimeProb: 0.55,
+          whaleRetailDivergence: null,
+          fundingRate: null,
+          positioningTier: "bulk_only",
+          setupRank: 4,
+          setupScore: 61,
+          enteredAt: null,
+          entryPrice: null,
+          returnSinceEntryPct: null,
+          activeAgeSeconds: null,
+          topDriverLabelEn: null,
+          topDriverLabelAr: null,
+          topDriverFeature: null,
+          timestampMs: Date.now() - 60_000,
+          coin: makeCoin("ACEUSDT", {
+            signal_state: {
+              direction: "neutral",
+              candidate_direction: "long",
+              is_actionable: false,
+              dominant_regime: "chop",
+              transition: "exited",
+              setup_rank: 4,
+            },
+          }),
+        },
+        {
+          key: "ARPAUSDT:1h:exited:neutral:101",
+          symbol: "ARPAUSDT",
+          timeframe: "1h",
+          transition: "exited",
+          direction: "neutral",
+          isActionable: false,
+          expectedValueAtr: -0.1,
+          evLcb: -0.3,
+          dominantRegime: "chop",
+          dominantRegimeProb: 0.6,
+          whaleRetailDivergence: null,
+          fundingRate: null,
+          positioningTier: "bulk_only",
+          setupRank: 8,
+          setupScore: 54,
+          enteredAt: null,
+          entryPrice: null,
+          returnSinceEntryPct: null,
+          activeAgeSeconds: null,
+          topDriverLabelEn: null,
+          topDriverLabelAr: null,
+          topDriverFeature: null,
+          timestampMs: Date.now() - 50_000,
+          coin: makeCoin("ARPAUSDT", {
+            signal_state: {
+              direction: "neutral",
+              candidate_direction: "short",
+              is_actionable: false,
+              dominant_regime: "chop",
+              transition: "exited",
+              setup_rank: 8,
+            },
+          }),
+        },
+      ])
+    );
+
+    const liveAce = makeCoin("ACEUSDT", {
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        is_actionable: false,
+        dominant_regime: "chop",
+        transition: "exited",
+        setup_rank: 4,
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 4,
+        setup_score: 61,
+        ignition_status: "coiling",
+        confluence_tier: "tech_only",
+        setup_archetype: "trend_continuation",
+        pillars: { edge: 0.1, location: 0.1, smart_money: null, ignition: 0.0, regime: -0.2 },
+      },
+    });
+    const newBtc = makeCoin("BTCUSDT", {
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        dominant_regime: "coil",
+        transition: "entered",
+        setup_rank: 1,
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 1,
+        setup_score: 84,
+        ignition_status: "igniting",
+        confluence_tier: "full_confluence",
+        setup_archetype: "dip_accumulation",
+        pillars: { edge: 0.6, location: 0.5, smart_money: 0.4, ignition: 0.5, regime: 0.4 },
+      },
+    });
+    const bldSol = makeCoin("SOLUSDT", {
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        building_direction: "long",
+        is_actionable: false,
+        pre_move_stage: "building",
+        dominant_regime: "coil",
+        transition: "building",
+        setup_rank: 2,
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 2,
+        setup_score: 77,
+        ignition_status: "igniting",
+        confluence_tier: "full_confluence",
+        setup_archetype: "dip_accumulation",
+        pillars: { edge: 0.4, location: 0.4, smart_money: 0.3, ignition: 0.4, regime: 0.3 },
+      },
+    });
+
+    wrap(
+      <SignalTransitionFeed
+        coins={[liveAce, newBtc, bldSol]}
+        timeframe="1h"
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={vi.fn()}
+      />
+    );
+
+    // Switch to All tab to inspect EXIT cards alongside NEW
+    fireEvent.click(screen.getByTestId("transition-type-all"));
+    expect(screen.getByTestId("transition-entry-ACEUSDT-exited")).toBeTruthy();
+    expect(screen.getByTestId("transition-entry-ARPAUSDT-exited")).toBeTruthy();
+    expect(screen.queryByTestId("transition-rank-ACEUSDT")).toBeNull();
+    expect(screen.queryByTestId("transition-rank-ARPAUSDT")).toBeNull();
+
+    // Active NEW card keeps #1 rank pill
+    expect(screen.getByTestId("transition-rank-BTCUSDT").textContent).toBe("#1");
+
+    // Pre-Move Building card keeps #2 rank pill
+    fireEvent.click(screen.getByTestId("transition-qfilter-building"));
+    expect(screen.getByTestId("transition-entry-SOLUSDT-building")).toBeTruthy();
+    expect(screen.getByTestId("transition-rank-SOLUSDT").textContent).toBe("#2");
+  });
 });

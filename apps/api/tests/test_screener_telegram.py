@@ -1,0 +1,375 @@
+"""Unit tests for Phase H $0 anti-spam Telegram signal dispatcher."""
+
+from __future__ import annotations
+
+import json
+import math
+from typing import Any, Dict, List
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+import admin as admin_mod
+import main as api_main
+import screener_router
+from screener_telegram import (
+    TelegramDispatcher,
+    format_signal_message,
+    load_telegram_config,
+    qualify_coin_for_alert,
+)
+
+
+def _make_coin(
+    symbol: str = "BERAUSDT",
+    *,
+    transition: str = "entered",
+    direction: str = "long",
+    is_actionable: bool = True,
+    rank: int | None = 1,
+    score: float = 82.0,
+    chop_tier: int = 0,
+    dominant_regime: str = "coil",
+    ignition_status: str = "igniting",
+    confluence_tier: str = "full_confluence",
+    setup_archetype: str = "dip_accumulation",
+    derivatives: Dict[str, Any] | None = None,
+    mfe: float | None = 1.8,
+    mae: float | None = -0.45,
+) -> Dict[str, Any]:
+    return {
+        "symbol": symbol,
+        "timeframe": "1h",
+        "price": 5.2345,
+        "regime_probs": {"coil": 0.41, "trend": 0.30, "chop": 0.14, "squeeze_stress": 0.15},
+        "quant": {
+            "expected_value_atr": 0.52,
+            "ev_lcb": 0.21,
+            "expected_mfe_atr": mfe,
+            "expected_mae_atr": mae,
+        },
+        "derivatives": derivatives
+        if derivatives is not None
+        else {
+            "funding_rate": -0.00015,
+            "oi_change_4h_pct": 6.4,
+            "oi_accel_15m": 1.2,
+            "whale_retail_divergence": 0.38,
+            "top_positions_ls_ratio": 1.75,
+            "global_ls_ratio": 1.20,
+        },
+        "signal_state": {
+            "transition": transition,
+            "direction": direction if is_actionable else "neutral",
+            "candidate_direction": direction,
+            "building_direction": direction if transition == "building" else None,
+            "is_actionable": is_actionable,
+            "dominant_regime": dominant_regime,
+            "entry_price": 5.2345,
+            "smoothed_ev": 0.52,
+            "smoothed_ev_lcb": 0.21,
+            "setup_rank": rank,
+            "setup_score": score,
+            "ignition_status": ignition_status,
+            "confluence_tier": confluence_tier,
+            "setup_archetype": setup_archetype,
+        },
+        "setup_ranking": {
+            "direction": direction,
+            "setup_rank": rank,
+            "setup_score": score,
+            "chop_tier": chop_tier,
+            "ignition_status": ignition_status,
+            "confluence_tier": confluence_tier,
+            "setup_archetype": setup_archetype,
+        },
+        "top_drivers": [
+            {"feature": "rvol_log", "raw_value": math.log(2.4), "z_score": 1.5},
+        ],
+    }
+
+
+def _configure_env(monkeypatch: pytest.MonkeyPatch, **overrides: str) -> None:
+    defaults = {
+        "TELEGRAM_BOT_TOKEN": "123456:SECRET_TEST_TOKEN_DO_NOT_LEAK",
+        "TELEGRAM_CHAT_ID": "-1001234567890,99887766",
+        "TELEGRAM_ALERTS_ENABLED": "true",
+        "TELEGRAM_ALERT_TIMEFRAMES": "1h,4h",
+        "TELEGRAM_MAX_RANK": "5",
+        "TELEGRAM_INCLUDE_IGNITING_BUILDING": "false",
+        "TELEGRAM_COOLDOWN_SEC": "2700",
+        "TELEGRAM_ALERT_LANG": "both",
+        "MERSADX_PUBLIC_URL": "https://mersadx.com",
+    }
+    defaults.update(overrides)
+    for k, v in defaults.items():
+        monkeypatch.setenv(k, v)
+
+
+@pytest.mark.asyncio
+async def test_cold_boot_suppression_and_second_scan_dispatch(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100999")
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        coins = [_make_coin("BERAUSDT", rank=1)]
+
+        # Scan 1 (cold-boot warmup) must suppress outbound alerts
+        q1 = dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=coins, now_epoch=1000.0)
+        assert q1 == 0
+        await dispatcher.flush()
+        assert len(sent_payloads) == 0
+
+        # Scan 2 dispatches eligible #1 confirmed setup
+        q2 = dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=coins, now_epoch=1060.0)
+        assert q2 == 1
+        await dispatcher.flush()
+        assert len(sent_payloads) == 1
+        assert sent_payloads[0]["parse_mode"] == "HTML"
+        assert "BERAUSDT" in sent_payloads[0]["text"]
+        assert "CONFIRMED · NEW" in sent_payloads[0]["text"]
+        assert dispatcher.sent_count == 1
+        await dispatcher.close()
+
+
+def test_quality_gating_filters_chop_extended_and_out_of_rank(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(monkeypatch, TELEGRAM_MAX_RANK="5", TELEGRAM_INCLUDE_IGNITING_BUILDING="false")
+    cfg = load_telegram_config()
+
+    # Passes: confirmed #1 non-Chop Dip -> Pump
+    ok = _make_coin("BTCUSDT", rank=1, chop_tier=0, ignition_status="igniting", setup_archetype="dip_accumulation")
+    assert qualify_coin_for_alert(ok, cfg) == (0, 1, "long", "confirmed")
+
+    # Filtered: Chop-dominant (chop_tier == 1)
+    chop = _make_coin("CHOPUSDT", rank=1, chop_tier=1, dominant_regime="chop")
+    assert qualify_coin_for_alert(chop, cfg) is None
+
+    # Filtered: Extended chased candle
+    ext = _make_coin("EXTUSDT", rank=1, ignition_status="extended")
+    assert qualify_coin_for_alert(ext, cfg) is None
+
+    # Filtered: Rank > max_rank
+    low_rank = _make_coin("RANKUSDT", rank=6)
+    assert qualify_coin_for_alert(low_rank, cfg) is None
+
+    # Filtered: Building disabled by default
+    bld = _make_coin(
+        "BLDUSDT",
+        transition="building",
+        is_actionable=False,
+        rank=1,
+        ignition_status="igniting",
+        confluence_tier="full_confluence",
+    )
+    assert qualify_coin_for_alert(bld, cfg) is None
+
+    # When TELEGRAM_INCLUDE_IGNITING_BUILDING=true, only igniting + full_confluence passes
+    monkeypatch.setenv("TELEGRAM_INCLUDE_IGNITING_BUILDING", "true")
+    cfg_bld = load_telegram_config()
+    assert qualify_coin_for_alert(bld, cfg_bld) == (1, 1, "long", "building")
+
+    bld_coiling = _make_coin(
+        "COILUSDT",
+        transition="building",
+        is_actionable=False,
+        rank=1,
+        ignition_status="coiling",
+        confluence_tier="full_confluence",
+    )
+    assert qualify_coin_for_alert(bld_coiling, cfg_bld) is None
+
+    bld_tech_only = _make_coin(
+        "TECHUSDT",
+        transition="building",
+        is_actionable=False,
+        rank=1,
+        ignition_status="igniting",
+        confluence_tier="tech_only",
+    )
+    assert qualify_coin_for_alert(bld_tech_only, cfg_bld) is None
+
+
+@pytest.mark.asyncio
+async def test_cooldown_dedup_upgrade_flip_and_per_scan_cap(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100111",
+        TELEGRAM_INCLUDE_IGNITING_BUILDING="true",
+        TELEGRAM_COOLDOWN_SEC="2700",
+        TELEGRAM_MAX_RANK="10",
+    )
+    sent_texts: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_texts.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_texts)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+
+        # Warmup scan (suppressed)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # Early building alert for SOLUSDT LONG
+        sol_bld = _make_coin(
+            "SOLUSDT",
+            transition="building",
+            direction="long",
+            is_actionable=False,
+            rank=1,
+            ignition_status="igniting",
+            confluence_tier="full_confluence",
+        )
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol_bld], now_epoch=1100.0) == 1
+
+        # Duplicate building alert within cooldown is blocked
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol_bld], now_epoch=1200.0) == 0
+        assert dispatcher.skipped_cooldown_count == 1
+
+        # Upgrade building -> confirmed for same symbol/direction alerts immediately
+        sol_conf = _make_coin("SOLUSDT", transition="entered", direction="long", is_actionable=True, rank=1)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol_conf], now_epoch=1250.0) == 1
+
+        # Opposite-direction FLIP alerts immediately
+        sol_flip = _make_coin("SOLUSDT", transition="flipped", direction="short", is_actionable=True, rank=1)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol_flip], now_epoch=1300.0) == 1
+
+        # Duplicate confirmed short within cooldown is blocked
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol_flip], now_epoch=1400.0) == 0
+        assert dispatcher.skipped_cooldown_count == 2
+
+        # Per-scan cap of 5 sorted by (stage_tier, setup_rank)
+        batch = [_make_coin(f"C{i}USDT", rank=i, is_actionable=True, transition="entered") for i in range(1, 9)]
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=batch, now_epoch=1500.0) == 5
+
+        await dispatcher.flush()
+        assert len(sent_texts) == 8  # 1 bld + 1 conf + 1 flip + 5 capped batch
+        await dispatcher.close()
+
+
+def test_formatter_omits_missing_fields_and_appends_oos_disclaimer():
+    coin = _make_coin(
+        "NO_LS<X>",
+        derivatives={
+            "funding_rate": -0.0001,
+            "oi_change_4h_pct": None,
+            "oi_accel_15m": 2.15,
+            "whale_retail_divergence": None,
+            "top_positions_ls_ratio": None,
+            "global_ls_ratio": None,
+        },
+        mfe=float("nan"),
+        mae=None,
+    )
+    text, markup = format_signal_message(
+        coin=coin,
+        timeframe="1h",
+        stage="confirmed",
+        direction="long",
+        engine_health={"oos_hit_rate": 0.44, "mean_realized_ev_atr": -0.08},
+        lang="both",
+        public_url="https://mersadx.com",
+    )
+    assert "None" not in text
+    assert "NaN" not in text
+    assert "Whale–Retail" not in text
+    assert "OI Δ 15m" in text
+    assert "NO_LS&lt;X&gt;" in text
+    assert "OOS calibration maturing" in text
+    assert "MFE" not in text
+    assert markup["inline_keyboard"][0][0]["text"] == "📈 Open Chart on MersadX"
+    assert markup["inline_keyboard"][0][0]["url"].startswith("https://mersadx.com/chart?symbol=")
+    assert markup["inline_keyboard"][0][1]["url"] == "https://mersadx.com/screener"
+
+    # Healthy OOS omits disclaimer
+    text_ok, _ = format_signal_message(
+        coin=coin,
+        timeframe="1h",
+        stage="confirmed",
+        direction="long",
+        engine_health={"oos_hit_rate": 0.58, "mean_realized_ev_atr": 0.22},
+        lang="en",
+    )
+    assert "OOS calibration maturing" not in text_ok
+    assert "مؤكد · جديد" not in text_ok
+
+
+@pytest.mark.asyncio
+async def test_graceful_noop_when_token_unset_and_429_retry(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("TELEGRAM_CHAT_ID", raising=False)
+    dispatcher = TelegramDispatcher(allow_in_pytest=True, min_interval_sec=0.0)
+    assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[_make_coin()]) == 0
+    test_res = await dispatcher.send_test_message()
+    assert test_res["ok"] is False
+    assert test_res["delivered_count"] == 0
+
+    # Verify HTTP 429 Retry-After retry succeeds
+    _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100777")
+    attempts = {"n": 0}
+
+    def retry_handler(_request: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return httpx.Response(429, json={"ok": False, "parameters": {"retry_after": 0.2}})
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 99}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(retry_handler)) as client:
+        d2 = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        res = await d2.send_test_message()
+        assert attempts["n"] == 2
+        assert res == {"ok": True, "delivered_count": 1, "error": None}
+        await d2.close()
+
+
+def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: pytest.MonkeyPatch):
+    secret_token = "987654:SUPER_SECRET_BOT_TOKEN"
+    secret_chat = "-100444555666"
+    _configure_env(monkeypatch, TELEGRAM_BOT_TOKEN=secret_token, TELEGRAM_CHAT_ID=secret_chat)
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+    client_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    fake_dispatcher = TelegramDispatcher(http_client=client_http, allow_in_pytest=True, min_interval_sec=0.0)
+    monkeypatch.setattr(screener_router, "get_telegram_dispatcher", lambda: fake_dispatcher)
+
+    tc = TestClient(api_main.app)
+
+    # Unauthenticated access must fail closed with 401
+    assert tc.get("/api/screener/telegram/status").status_code == 401
+    assert tc.post("/api/screener/telegram/test").status_code == 401
+
+    api_main.app.dependency_overrides[admin_mod.require_admin] = lambda: {"sub": "admin-test-id"}
+    try:
+        r_status = tc.get("/api/screener/telegram/status")
+        assert r_status.status_code == 200
+        body = r_status.json()
+        raw_json = r_status.text
+        assert secret_token not in raw_json
+        assert secret_chat not in raw_json
+        assert body["enabled"] is True
+        assert body["configured"] is True
+        assert body["chat_count"] == 1
+        assert body["timeframes"] == ["1h", "4h"]
+        assert body["max_rank"] == 5
+        assert body["include_igniting_building"] is False
+        assert body["cooldown_sec"] == 2700
+        assert "sent_count" in body
+        assert "skipped_cooldown_count" in body
+        assert "last_sent_at" in body
+        assert "last_error" in body
+
+        r_test = tc.post("/api/screener/telegram/test")
+        assert r_test.status_code == 200
+        assert r_test.json() == {"ok": True, "delivered_count": 1, "error": None}
+    finally:
+        api_main.app.dependency_overrides.pop(admin_mod.require_admin, None)
