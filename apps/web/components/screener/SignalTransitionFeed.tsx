@@ -992,10 +992,32 @@ export function SignalTransitionFeed({
               )}
             </p>
           ) : filteredEntries.length === 0 ? (
-            <p className="text-[11px] text-muted py-1">
-              {tx(
-                "لا توجد إشارات مطابقة للفلاتر المحددة حالياً.",
-                "No transitions match the active filters."
+            <p className="text-[11px] text-muted py-1 flex flex-wrap items-center gap-1.5">
+              <span>
+                {tx(
+                  "لا توجد إشارات مطابقة للفلاتر المحددة حالياً.",
+                  "No transitions match the active filters."
+                )}
+              </span>
+              {entries.length > 0 && (
+                <button
+                  type="button"
+                  data-testid="transition-show-all-btn"
+                  onClick={() => {
+                    setTypeFilter("all");
+                    setDirFilter("all");
+                    setSortMode("latest");
+                    setQuantFilters(new Set());
+                    setDedupeLatest(false);
+                    setSearchText("");
+                  }}
+                  className="text-accent hover:underline font-semibold whitespace-nowrap cursor-pointer"
+                >
+                  {tx(
+                    `عرض كل ${entries.length} إشارات`,
+                    `Show all ${entries.length} transitions`
+                  )}
+                </button>
               )}
             </p>
           ) : (

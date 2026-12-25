@@ -1913,7 +1913,7 @@ export default function ScreenerPage() {
                 </div>
 
                 {/* Dynamic Quant & Positioning Filter Pills */}
-                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                <div className="flex flex-wrap items-center gap-1.5 pb-0.5">
                   <button
                     type="button"
                     data-testid="filter-pill-all"
@@ -1963,19 +1963,19 @@ export default function ScreenerPage() {
                       {viewPreset === "overview" && (
                         <tr>
                           <th
-                            className="p-2 text-start font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-start font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("symbol")}
                           >
                             {tx("الرمز", "Symbol")}{renderSortArrow("symbol")}
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("price")}
                           >
                             {tx("السعر", "Price")}{renderSortArrow("price")}
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("change")}
                           >
                             <span dir="ltr" className="inline-block">
@@ -1983,7 +1983,7 @@ export default function ScreenerPage() {
                             </span>
                           </th>
                           <th
-                            className="p-2 text-center font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-center font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("expected_value_atr")}
                           >
                             {tx("تقييم", "Quant")}{" "}
@@ -1991,15 +1991,15 @@ export default function ScreenerPage() {
                             {tx("والاحتمال", "& Prob")}
                             {renderSortArrow("expected_value_atr")}
                           </th>
-                          <th className="p-2 text-center font-medium whitespace-nowrap">
+                          <th className="px-2 py-2 text-center font-medium whitespace-nowrap">
                             {tx("نظام السوق", "Regime")}
                           </th>
-                          <th className="p-2 text-start font-medium whitespace-nowrap">
+                          <th className="px-2 py-2 text-start font-medium whitespace-nowrap">
                             {tx("المحرك الأبرز", "Top Driver")}
                           </th>
                           {isCrypto && (
                             <th
-                              className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                              className="px-2 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                               onClick={() => toggleSort("funding_rate")}
                             >
                               {tx("التمويل", "Funding")}{renderSortArrow("funding_rate")}
@@ -2007,7 +2007,7 @@ export default function ScreenerPage() {
                           )}
                           {isCrypto && (
                             <th
-                              className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                              className="px-2 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                               onClick={() => toggleSort("oi_change_4h_pct")}
                             >
                               <span dir="ltr" className="inline-block">
@@ -2016,14 +2016,14 @@ export default function ScreenerPage() {
                             </th>
                           )}
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("rvol")}
                           >
                             <span dir="ltr" className="inline-block">
                               RVOL{renderSortArrow("rvol")}
                             </span>
                           </th>
-                          <th className="p-2 text-start font-medium whitespace-nowrap">
+                          <th className="px-2.5 py-2 text-start font-medium whitespace-nowrap">
                             {tx("إجراء", "Action")}
                           </th>
                         </tr>
@@ -2347,30 +2347,30 @@ export default function ScreenerPage() {
                                   {symbolCell}
                                   <td
                                     dir="ltr"
-                                    className="p-2 font-mono tabular-nums text-text text-end whitespace-nowrap"
+                                    className="px-2 py-2 font-mono tabular-nums text-text text-end whitespace-nowrap"
                                   >
                                     {t.lastPrice > 0 ? formatAssetPrice(t.lastPrice, t.symbol) : "—"}
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end whitespace-nowrap ${
+                                    className={`px-2 py-2 font-mono tabular-nums text-end whitespace-nowrap ${
                                       up ? "text-up" : "text-down"
                                     }`}
                                   >
                                     {formatSignedPercent(t.priceChangePercent)}
                                   </td>
-                                  <td className="p-2 text-center whitespace-nowrap">
+                                  <td className="px-2.5 py-2 text-start whitespace-nowrap">
                                     <QuantScoreCell
                                       intel={intel}
                                       onInspectDrivers={handleInspectDrivers}
                                     />
                                   </td>
-                                  <td className="p-2 text-center whitespace-nowrap">
+                                  <td className="px-2 py-2 text-center whitespace-nowrap">
                                     <RegimePill intel={intel} />
                                   </td>
-                                  <td className="p-2 text-start max-w-[200px] whitespace-nowrap">
+                                  <td className="px-2 py-2 text-start max-w-[170px] overflow-hidden whitespace-nowrap">
                                     {topDriver ? (
-                                      <div className="flex items-center gap-1.5 text-[11px]">
+                                      <div className="flex items-center gap-1.5 text-[11px] min-w-0 max-w-[170px]">
                                         <span className="truncate text-text">
                                           {getFeatureLabel(topDriver.feature, locale, topDriver)}
                                         </span>
@@ -2392,7 +2392,7 @@ export default function ScreenerPage() {
                                   {isCrypto && (
                                     <td
                                       dir="ltr"
-                                      className={`p-2 font-mono tabular-nums text-xs text-end whitespace-nowrap ${signedPctClass(
+                                      className={`px-2 py-2 font-mono tabular-nums text-xs text-end whitespace-nowrap ${signedPctClass(
                                         d?.funding_rate
                                       )}`}
                                     >
@@ -2402,7 +2402,7 @@ export default function ScreenerPage() {
                                   {isCrypto && (
                                     <td
                                       dir="ltr"
-                                      className={`p-2 font-mono tabular-nums text-xs text-end whitespace-nowrap ${signedPctClass(
+                                      className={`px-2 py-2 font-mono tabular-nums text-xs text-end whitespace-nowrap ${signedPctClass(
                                         d?.oi_change_4h_pct
                                       )}`}
                                     >
@@ -2411,14 +2411,14 @@ export default function ScreenerPage() {
                                   )}
                                   <td
                                     dir="ltr"
-                                    className="p-2 font-mono tabular-nums text-xs text-end text-muted whitespace-nowrap"
+                                    className="px-2 py-2 font-mono tabular-nums text-xs text-end text-muted whitespace-nowrap"
                                   >
                                     {ta?.rvol !== null && ta?.rvol !== undefined
                                       ? `${ta.rvol.toFixed(1)}x`
                                       : "—"}
                                   </td>
                                   <td
-                                    className="p-2 whitespace-nowrap"
+                                    className="px-2.5 py-2 whitespace-nowrap"
                                     onClick={(e) => e.stopPropagation()}
                                   >
                                     <div className="flex items-center gap-1">

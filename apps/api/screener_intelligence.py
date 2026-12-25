@@ -2703,6 +2703,9 @@ class AdaptiveScreenerEngine:
             p_chop = float(reg_p.get("chop", 0.0))
             pillar_regime = _clamp((p_coil + p_squeeze + p_trend) - 1.5 * p_chop, -1.0, 1.0)
 
+            # Dead-volume statistical guard (zero hardcoded price/volume cutoffs)
+            is_dead_volume = z_rvol is not None and math.isfinite(z_rvol) and z_rvol < -1.0
+
             # Anti-Flap Schmitt Hysteresis for `ignition_status`
             prev_ign_status = str(prev_st.get("ignition_status") or "coiling") if prev_st is not None else "coiling"
             if prev_ign_status == "extended":
@@ -2712,6 +2715,8 @@ class AdaptiveScreenerEngine:
 
             if is_extended:
                 ignition_status = "extended"
+            elif is_dead_volume:
+                ignition_status = "coiling"
             elif prev_ign_status == "igniting":
                 ignition_status = "igniting" if (sm_ign is not None and sm_ign >= 0.05) else "coiling"
             else:
@@ -2772,6 +2777,14 @@ class AdaptiveScreenerEngine:
                 composite += 0.03
             if ignition_status == "extended":
                 composite -= 0.08
+            if is_dead_volume:
+                composite -= 0.18 * min(2.0, abs(float(z_rvol)) - 1.0)
+            dom_regime_r = str(
+                sig.get("dominant_regime") or max(REGIME_NAMES, key=lambda m: reg_p.get(m, 0.0))
+            )
+            chop_tier = 1 if dom_regime_r == "chop" else 0
+            if chop_tier == 1:
+                composite -= 0.15 * p_chop
             raw_setup_score = 50.0 * (1.0 + math.tanh(1.35 * composite))
             prev_setup_score = _safe_float(prev_st.get("smoothed_setup_score")) if prev_st is not None else None
             if prev_setup_score is not None:
@@ -2795,6 +2808,7 @@ class AdaptiveScreenerEngine:
                 "ignition_status": ignition_status,
                 "confluence_tier": confluence_tier,
                 "setup_archetype": setup_archetype,
+                "chop_tier": chop_tier,
                 "pillars": {
                     "edge": round(pillar_edge, 4),
                     "location": round(pillar_location, 4),
@@ -2821,7 +2835,8 @@ class AdaptiveScreenerEngine:
                 side_items.sort(
                     key=lambda it: (
                         0 if it["signal_state"].get("pre_move_stage") == "actionable" else 1,
-                        1 if it["setup_ranking"]["ignition_status"] == "extended" else 0,
+                        int(it["setup_ranking"].get("chop_tier", 1 if str(it["signal_state"].get("dominant_regime") or "") == "chop" else 0)),
+                        0 if it["setup_ranking"]["ignition_status"] == "igniting" else 1 if it["setup_ranking"]["ignition_status"] == "coiling" else 2,
                         -round(float(it["setup_ranking"]["setup_score"]), 1),
                         -round(float(_safe_float(it["signal_state"].get("smoothed_ev_lcb")) or float(it["quant"]["ev_lcb"])), 3),
                         it["symbol"],

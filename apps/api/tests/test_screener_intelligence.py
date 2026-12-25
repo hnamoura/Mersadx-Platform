@@ -2171,5 +2171,210 @@ def test_strict_stage_ordering_and_zero_fabrication_missing_ls():
     assert bld["setup_ranking"]["pillars"]["ignition"] > 0.15
 
 
+def test_igniting_non_chop_outranks_chop_and_dead_volume_and_blocks_igniting():
+    """A non-Chop ⚡ Igniting setup must outrank Chop-dominant & dead-volume (z_rvol_log < -1.5)
+    setups within the same stage tier, and z_rvol_log < -1.5 must block 'igniting' activation."""
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    snaps = _make_positive_snaps(count=55, y_val=1.4, seed=99)
+
+    def _base_state(ev_long: float, lcb_long: float, dom_regime: str):
+        rp = {
+            "coil": 0.55 if dom_regime == "coil" else 0.15,
+            "trend": 0.25 if dom_regime != "chop" else 0.15,
+            "squeeze_stress": 0.12 if dom_regime != "chop" else 0.10,
+            "chop": 0.08 if dom_regime != "chop" else 0.60,
+        }
+        return {
+            "direction": "long",
+            "pre_move_stage": "actionable",
+            "dominant_regime": dom_regime,
+            "smoothed_regime_probs": rp,
+            "smoothed_ev_long": ev_long,
+            "smoothed_ev_short": -ev_long,
+            "smoothed_lcb_long": lcb_long,
+            "smoothed_lcb_short": -0.8,
+            "qualify_streak_dir": "long",
+            "qualify_streak_count": 3,
+        }
+
+    # 1) Real non-Chop igniting dip setup
+    igniting_cand = {
+        "symbol": "IGNITEUSDT",
+        "price": 100.0,
+        "atr": 2.0,
+        "price_change_pct": 1.5,
+        "raw_features": {
+            "atr_pct": 2.0,
+            "atr_percentile": 0.25,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -0.8,
+            "ema20_stretch_atr": -0.7,
+            "rvol_log": 0.9,
+            "mtf_alignment": 0.6,
+            "taker_bs_log": 0.7,
+            "oi_accel_15m": 1.5,
+        },
+        "z_self": {
+            "atr_pct": 0.6,
+            "atr_percentile": -0.6,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -0.8,
+            "ema20_stretch_atr": -0.7,
+            "rvol_log": 0.9,
+            "mtf_alignment": 0.6,
+            "taker_bs_log": 0.8,
+            "oi_accel_15m": 0.9,
+        },
+        "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+    }
+
+    # 2) Chop-dominant setup with strong raw edge and ignition inputs
+    chop_cand = {
+        "symbol": "CHOPUSDT",
+        "price": 50.0,
+        "atr": 1.0,
+        "price_change_pct": 2.0,
+        "raw_features": {
+            "atr_pct": 2.0,
+            "atr_percentile": 0.25,
+            "kaufman_efficiency": -0.8,
+            "return_autocorr": -0.9,
+            "vwap_stretch_atr": -0.9,
+            "ema20_stretch_atr": -0.8,
+            "rvol_log": 0.8,
+            "mtf_alignment": 0.6,
+            "taker_bs_log": 0.8,
+            "oi_accel_15m": 1.6,
+        },
+        "z_self": {
+            "atr_pct": 0.6,
+            "atr_percentile": -0.6,
+            "kaufman_efficiency": -0.95,
+            "return_autocorr": -0.95,
+            "vwap_stretch_atr": -0.9,
+            "ema20_stretch_atr": -0.8,
+            "rvol_log": 0.8,
+            "mtf_alignment": 0.6,
+            "taker_bs_log": 0.9,
+            "oi_accel_15m": 1.0,
+        },
+        "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+    }
+
+    # 3) Dead-volume setup (z_rvol_log < -1.5) with strong taker/OI/mtf signals
+    #    Must NEVER activate 'igniting' AND must be penalized & ranked behind IGNITEUSDT
+    dead_vol_cand = {
+        "symbol": "DEADVOLUSDT",
+        "price": 20.0,
+        "atr": 0.5,
+        "price_change_pct": 0.2,
+        "raw_features": {
+            "atr_pct": 2.0,
+            "atr_percentile": 0.2,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -0.8,
+            "ema20_stretch_atr": -0.7,
+            "rvol_log": -2.5,
+            "mtf_alignment": 0.8,
+            "taker_bs_log": 0.9,
+            "oi_accel_15m": 1.8,
+        },
+        "z_self": {
+            "atr_pct": 0.6,
+            "atr_percentile": -0.7,
+            "kaufman_efficiency": 0.7,
+            "return_autocorr": 0.4,
+            "vwap_stretch_atr": -0.8,
+            "ema20_stretch_atr": -0.7,
+            "rvol_log": -2.0,
+            "mtf_alignment": 0.8,
+            "taker_bs_log": 0.9,
+            "oi_accel_15m": 1.0,
+        },
+        "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+    }
+
+    # 4) Neutral filler peers so the cross-sectional median sits near 0.0 (realistic market)
+    fillers = [
+        {
+            "symbol": f"FILLER{i}USDT",
+            "price": 10.0 + i,
+            "atr": 0.4,
+            "price_change_pct": 0.0,
+            "raw_features": {
+                "atr_pct": 2.0,
+                "atr_percentile": 0.5 + (i - 2) * 0.05,
+                "kaufman_efficiency": 0.2 + (i - 2) * 0.05,
+                "return_autocorr": 0.1 + (i - 2) * 0.03,
+                "vwap_stretch_atr": 0.0 + (i - 2) * 0.1,
+                "ema20_stretch_atr": 0.0 + (i - 2) * 0.1,
+                "rvol_log": 0.0 + (i - 2) * 0.1,
+                "mtf_alignment": 0.0 + (i - 2) * 0.05,
+                "taker_bs_log": 0.0 + (i - 2) * 0.05,
+                "oi_accel_15m": 0.0 + (i - 2) * 0.1,
+            },
+            "z_self": {
+                "atr_pct": 0.0,
+                "atr_percentile": 0.0,
+                "kaufman_efficiency": 0.1,
+                "return_autocorr": 0.05,
+                "vwap_stretch_atr": 0.0,
+                "ema20_stretch_atr": 0.0,
+                "rvol_log": 0.0,
+                "mtf_alignment": 0.0,
+                "taker_bs_log": 0.0,
+                "oi_accel_15m": 0.0,
+            },
+            "derivatives": {"exchange_source": "binance", "positioning_tier": "full"},
+        }
+        for i in range(5)
+    ]
+
+    # Seed all 3 contenders in the exact same confirmed 'actionable' stage tier
+    engine._prev_state[("crypto", "1h", "IGNITEUSDT")] = _base_state(0.7, 0.35, "coil")
+    engine._prev_state[("crypto", "1h", "CHOPUSDT")] = _base_state(0.85, 0.45, "chop")
+    engine._prev_state[("crypto", "1h", "DEADVOLUSDT")] = _base_state(0.8, 0.40, "coil")
+
+    scored, _ = engine.score_cross_section(
+        [chop_cand, dead_vol_cand, *fillers, igniting_cand],
+        snaps,
+        timeframe="1h",
+        market="crypto",
+        now_epoch=1_766_628_000.0,
+    )
+    by_sym = {c["symbol"]: c for c in scored}
+    ign = by_sym["IGNITEUSDT"]
+    chop = by_sym["CHOPUSDT"]
+    dead = by_sym["DEADVOLUSDT"]
+
+    # Same actionable tier for all three
+    assert ign["signal_state"]["pre_move_stage"] == "actionable"
+    assert chop["signal_state"]["pre_move_stage"] == "actionable"
+    assert dead["signal_state"]["pre_move_stage"] == "actionable"
+
+    # Non-Chop igniting MUST claim #1 ahead of both dead-volume and Chop-dominant
+    assert ign["setup_ranking"]["chop_tier"] == 0
+    assert ign["setup_ranking"]["ignition_status"] == "igniting"
+    assert ign["setup_ranking"]["setup_rank"] == 1
+
+    # Dead-volume guard MUST block 'igniting' activation and penalize setup_score
+    assert dead["setup_ranking"]["ignition_status"] != "igniting"
+    assert dead["setup_ranking"]["setup_rank"] > ign["setup_ranking"]["setup_rank"]
+    assert dead["setup_ranking"]["setup_score"] < ign["setup_ranking"]["setup_score"]
+
+    # Chop-dominant MUST be marked chop_tier == 1 and demoted behind non-Chop setups
+    assert chop["signal_state"]["dominant_regime"] == "chop"
+    assert chop["setup_ranking"]["chop_tier"] == 1
+    assert chop["setup_ranking"]["setup_rank"] > dead["setup_ranking"]["setup_rank"]
+    assert chop["setup_ranking"]["setup_rank"] > ign["setup_ranking"]["setup_rank"]
+
+
+
 
 

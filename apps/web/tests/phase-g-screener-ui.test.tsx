@@ -811,16 +811,18 @@ describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
     renderScreener();
     await screen.findByTestId("screener-row-ETHUSDT");
 
-    // Directional building badges (never Neutral · BUILDING)
+    // Compact 2-line QuantScoreCell drops redundant direction text when ▲/▼ arrow is already shown
     const ethBadge = screen.getByTestId("building-pill-ETHUSDT");
-    expect(ethBadge.textContent).toBe("▲ Long · BUILDING");
+    expect(ethBadge.textContent).toBe("BUILDING");
     const solBadge = screen.getByTestId("building-pill-SOLUSDT");
-    expect(solBadge.textContent).toBe("▼ Short · BUILDING");
+    expect(solBadge.textContent).toBe("BUILDING");
 
-    // QuantScoreCell displays colored directional Win Prob (▲ 63%), not grey ● 63%
+    // QuantScoreCell displays colored directional Win Prob (▲ 63% / ▼ 61%), not grey ● 63%
     const ethScoreBtn = screen.getByTestId("quant-score-btn-ETHUSDT");
     expect(ethScoreBtn.textContent).toContain("▲ 63%");
     expect(ethScoreBtn.textContent).not.toContain("● 63%");
+    const solScoreBtn = screen.getByTestId("quant-score-btn-SOLUSDT");
+    expect(solScoreBtn.textContent).toContain("▼ 61%");
 
     // Legacy Strong Buy / Strong Sell MUST NOT appear in Crypto Quant sidebar
     expect(screen.queryByTestId("sidebar-filter-strong-buy")).toBeNull();
@@ -1093,5 +1095,62 @@ describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
     expect(within(setupCard).getByTestId("drawer-calibration-note").textContent).toContain(
       "Model OOS calibration maturing"
     );
+  });
+
+  it("renders compact 2-line QuantScoreCell (max-w-[235px]) and wrapping filter pill strip", async () => {
+    const rank1Squeeze: ScreenerCoinIntelligence = {
+      ...MOCK_BTC,
+      symbol: "BTCUSDT",
+      signal_state: {
+        ...MOCK_BTC.signal_state,
+        direction: "long",
+        is_actionable: true,
+        pre_move_stage: "actionable",
+        transition: "flipped",
+        setup_rank: 1,
+        setup_score: 78.4,
+        ignition_status: "igniting",
+        confluence_tier: "full_confluence",
+        setup_archetype: "squeeze_ignition",
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 1,
+        setup_score: 78.4,
+        ignition_status: "igniting",
+        confluence_tier: "full_confluence",
+        setup_archetype: "squeeze_ignition",
+        pillars: { edge: 0.65, location: 0.52, smart_money: 0.4, ignition: 0.48, regime: 0.36 },
+      },
+    };
+    mockFetchIntelligence.mockResolvedValue({
+      ...MOCK_INTEL_RESPONSE,
+      coins: [rank1Squeeze, MOCK_SOL, MOCK_ETH_NULLS],
+    });
+
+    renderScreener();
+    const btn = await screen.findByTestId("quant-score-btn-BTCUSDT");
+    // Stacked 2-line compact container with max-w-[235px]
+    expect(btn.className).toContain("flex-col");
+    expect(btn.className).toContain("max-w-[235px]");
+
+    // Line 1: #1, win prob arrow, EV, FLIP stage tag (cyan)
+    const line1 = btn.children[0] as HTMLElement;
+    expect(line1.textContent).toContain("#1");
+    expect(line1.textContent).toContain("▲ 68%");
+    expect(line1.textContent).toContain("+0.62 ATR");
+    expect(line1.textContent).toContain("FLIP");
+    expect(line1.innerHTML).toContain("cyan");
+
+    // Line 2: score · timing icon + short archetype ("Squeeze")
+    const line2 = btn.children[1] as HTMLElement;
+    expect(line2.textContent).toContain("78");
+    expect(line2.textContent).toContain("⚡");
+    expect(line2.textContent).toContain("Squeeze");
+
+    // Filter pill bar wraps cleanly instead of clipping horizontally
+    const negFundingPill = screen.getByTestId("filter-pill-negative-funding");
+    expect(negFundingPill.parentElement?.className).toContain("flex-wrap");
+    expect(negFundingPill.parentElement?.className).not.toContain("overflow-x-auto");
   });
 });

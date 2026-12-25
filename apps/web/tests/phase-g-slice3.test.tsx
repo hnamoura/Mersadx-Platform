@@ -933,4 +933,60 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(screen.getByTestId("transition-entry-BTCUSDT-entered")).toBeTruthy();
     expect(screen.queryByTestId("transition-entry-ETHUSDT-entered")).toBeNull();
   });
+
+  it("shows inline 'Show all N transitions' reset link when filters hide available transitions", () => {
+    window.localStorage.setItem("mersadx:locale", "en");
+
+    const coilingActionable = makeCoin("BTCUSDT", {
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        pre_move_stage: "actionable",
+        dominant_regime: "coil",
+        transition: "entered",
+        ignition_status: "coiling",
+      },
+      setup_ranking: {
+        direction: "long",
+        setup_rank: 1,
+        setup_score: 72.0,
+        ignition_status: "coiling",
+        confluence_tier: "fuel_aligned",
+        setup_archetype: "dip_accumulation",
+        pillars: { edge: 0.4, location: 0.3, smart_money: 0.2, ignition: 0.05, regime: 0.3 },
+      },
+    });
+    const exitedEth = makeCoin("ETHUSDT", {
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        is_actionable: false,
+        dominant_regime: "chop",
+        transition: "exited",
+      },
+    });
+
+    wrap(
+      <SignalTransitionFeed
+        coins={[coilingActionable, exitedEth]}
+        timeframe="1h"
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={vi.fn()}
+      />
+    );
+
+    // Combine Actionable + ⚡ Igniting Now -> hides both available entries (0 shown, 2 exist)
+    fireEvent.click(screen.getByTestId("transition-qfilter-actionable"));
+    fireEvent.click(screen.getByTestId("transition-qfilter-igniting"));
+
+    expect(screen.getByText("No transitions match the active filters.")).toBeTruthy();
+    const showAllBtn = screen.getByTestId("transition-show-all-btn");
+    expect(showAllBtn.textContent).toBe("Show all 2 transitions");
+
+    // 1-click reset reveals all 2 transitions (including exited)
+    fireEvent.click(showAllBtn);
+    expect(screen.getByTestId("transition-entry-BTCUSDT-entered")).toBeTruthy();
+    expect(screen.getByTestId("transition-entry-ETHUSDT-exited")).toBeTruthy();
+  });
 });

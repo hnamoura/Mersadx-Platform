@@ -75,14 +75,14 @@ export function TransitionBadge({
   const { tx } = useLocale();
   if (transition === "entered") {
     return (
-      <span className="px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[10px] font-bold whitespace-nowrap">
+      <span className="px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[10px] font-bold leading-none whitespace-nowrap">
         {tx("جديد", "NEW")}
       </span>
     );
   }
   if (transition === "flipped") {
     return (
-      <span className="px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold whitespace-nowrap">
+      <span className="px-1.5 py-0.5 rounded border border-cyan-500/40 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 text-[10px] font-bold leading-none whitespace-nowrap">
         {tx("انقلب", "FLIP")}
       </span>
     );
@@ -94,17 +94,20 @@ export function BuildingBadge({
   symbol,
   stage,
   direction,
+  compact = false,
 }: {
   symbol: string;
   stage: ScreenerCoinIntelligence["signal_state"]["pre_move_stage"] | undefined;
   direction?: "long" | "short" | null;
+  compact?: boolean;
 }) {
   const { tx } = useLocale();
   if (stage !== "building") return null;
   // Strictly amber for watch-only BUILDING so it never looks like confirmed emerald signals
   const colorClass = "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35";
-  const label =
-    direction === "long"
+  const label = compact
+    ? tx("تشكّل", "BUILDING")
+    : direction === "long"
       ? tx("▲ شراء · تشكّل", "▲ Long · BUILDING")
       : direction === "short"
         ? tx("▼ بيع · تشكّل", "▼ Short · BUILDING")
@@ -113,11 +116,30 @@ export function BuildingBadge({
   return (
     <span
       data-testid={`building-pill-${symbol}`}
-      className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${colorClass}`}
+      className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold leading-none whitespace-nowrap ${colorClass}`}
     >
       {label}
     </span>
   );
+}
+
+function getShortArchetypeLabel(
+  archetype: ScreenerCoinIntelligence["signal_state"]["setup_archetype"],
+  locale: "ar" | "en"
+): string {
+  switch (archetype) {
+    case "dip_accumulation":
+      return locale === "ar" ? "قاع ← صعود" : "Dip → Pump";
+    case "rip_distribution":
+      return locale === "ar" ? "قمة ← هبوط" : "Rip → Dump";
+    case "squeeze_ignition":
+      return locale === "ar" ? "انفجار" : "Squeeze";
+    case "extended_late":
+      return locale === "ar" ? "ممتد" : "Extended";
+    case "trend_continuation":
+    default:
+      return locale === "ar" ? "اتجاه" : "Trend";
+  }
 }
 
 export function RegimePill({
@@ -206,9 +228,11 @@ export function QuantScoreCell({
   const archVal = sr?.setup_archetype ?? intel.signal_state.setup_archetype ?? null;
   const top3 = intel.top_drivers.slice(0, 3);
 
+  const hasSubRow = scoreVal !== null || ignBadge !== null || archVal !== null;
+
   return (
     <div
-      className="relative inline-block"
+      className="relative inline-block max-w-[235px] align-middle"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
@@ -219,66 +243,84 @@ export function QuantScoreCell({
           e.stopPropagation();
           onInspectDrivers?.(e, intel);
         }}
-        className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border transition-colors cursor-pointer whitespace-nowrap ${wrapperClass}`}
+        className={`flex flex-col items-start gap-0.5 max-w-[235px] px-2 py-1 rounded-md border transition-colors cursor-pointer text-start ${wrapperClass}`}
         aria-label={tx(
           `تقييم ${intel.symbol} الكمي — اضغط لعرض المحركات`,
           `${intel.symbol} quant score — click to inspect drivers`
         )}
       >
-        {isActionable && (
-          <span
-            data-testid={`actionable-pulse-${intel.symbol}`}
-            className={`w-1.5 h-1.5 rounded-full shrink-0 animate-pulse ${
-              direction === "short" ? "bg-rose-500" : "bg-emerald-500"
-            }`}
-          />
-        )}
-        {rankVal !== null && (
-          <span
-            dir="ltr"
-            data-testid={`quant-rank-${intel.symbol}`}
-            className={`px-1 py-0.2 rounded border font-mono tabular-nums text-[10px] font-bold whitespace-nowrap ${
-              rankVal <= 3
-                ? "border-accent/50 bg-accent/15 text-accent"
-                : "border-border bg-surface text-muted"
-            }`}
-          >
-            #{rankVal}
+        {/* Line 1: Rank + Directional Win Prob + EV + Compact Stage Tag */}
+        <div className="flex items-center gap-1 whitespace-nowrap">
+          {isActionable && (
+            <span
+              data-testid={`actionable-pulse-${intel.symbol}`}
+              className={`w-1.5 h-1.5 rounded-full shrink-0 animate-pulse ${
+                direction === "short" ? "bg-rose-500" : "bg-emerald-500"
+              }`}
+            />
+          )}
+          {rankVal !== null && (
+            <span
+              dir="ltr"
+              data-testid={`quant-rank-${intel.symbol}`}
+              className={`px-1 py-0.5 rounded border font-mono tabular-nums text-[10px] font-bold leading-none whitespace-nowrap ${
+                rankVal <= 3
+                  ? "border-accent/50 bg-accent/15 text-accent"
+                  : "border-border bg-surface text-muted"
+              }`}
+            >
+              #{rankVal}
+            </span>
+          )}
+          <SignalDirectionProb intel={intel} />
+          <span dir="ltr" className={`font-mono tabular-nums text-[11px] leading-none ${evClass}`}>
+            {formatSignedAtr(ev)}
           </span>
+          {isBuilding && (
+            <BuildingBadge
+              symbol={intel.symbol}
+              stage={preMoveStage}
+              direction={resolvedBuildingDir}
+              compact
+            />
+          )}
+          <TransitionBadge transition={transition} />
+        </div>
+
+        {/* Line 2: Score · Timing Icon + Short Archetype */}
+        {hasSubRow && (
+          <div className="flex items-center gap-1 text-[11px] leading-tight text-muted whitespace-nowrap min-w-0 max-w-full">
+            {scoreVal !== null && (
+              <span
+                dir="ltr"
+                className="font-mono tabular-nums font-semibold text-text/80 shrink-0"
+              >
+                {Math.round(scoreVal)}
+              </span>
+            )}
+            {scoreVal !== null && (ignBadge || archVal) && (
+              <span aria-hidden="true" className="text-muted/60 shrink-0">
+                ·
+              </span>
+            )}
+            {ignBadge && (
+              <span
+                title={ignBadge.label}
+                className="text-[11px] leading-none shrink-0"
+              >
+                {ignBadge.icon}
+              </span>
+            )}
+            {archVal && (
+              <span
+                title={getArchetypeLabel(archVal, locale)}
+                className="font-medium truncate"
+              >
+                {getShortArchetypeLabel(archVal, locale)}
+              </span>
+            )}
+          </div>
         )}
-        <SignalDirectionProb intel={intel} />
-        <span dir="ltr" className={`font-mono tabular-nums text-xs ${evClass}`}>
-          {formatSignedAtr(ev)}
-        </span>
-        {scoreVal !== null && (
-          <span
-            dir="ltr"
-            className="font-mono tabular-nums text-[10px] font-semibold text-muted"
-          >
-            {Math.round(scoreVal)}
-          </span>
-        )}
-        {ignBadge && (
-          <span
-            title={ignBadge.label}
-            className="text-[10px] leading-none whitespace-nowrap"
-          >
-            {ignBadge.icon}
-          </span>
-        )}
-        {archVal && (
-          <span className="hidden xl:inline text-[10px] text-muted font-medium whitespace-nowrap">
-            {getArchetypeLabel(archVal, locale)}
-          </span>
-        )}
-        {isBuilding && (
-          <BuildingBadge
-            symbol={intel.symbol}
-            stage={preMoveStage}
-            direction={resolvedBuildingDir}
-          />
-        )}
-        <TransitionBadge transition={transition} />
       </button>
 
       {hovered && top3.length > 0 && (
