@@ -16,7 +16,7 @@ export type RegimeKey = "coil" | "trend" | "chop" | "squeeze_stress";
 
 export type SignalDirection = "long" | "short" | "neutral";
 
-export type SignalTransition = "steady" | "entered" | "exited" | "flipped";
+export type SignalTransition = "steady" | "entered" | "exited" | "flipped" | "building";
 
 export type PreMoveStage = "actionable" | "building" | "neutral";
 
@@ -128,6 +128,7 @@ export interface TopDriver {
 export interface SignalState {
   direction: SignalDirection;
   candidate_direction: "long" | "short";
+  building_direction?: "long" | "short" | null;
   is_actionable: boolean;
   pre_move_stage?: PreMoveStage;
   delta_lcb?: number | null;
@@ -235,6 +236,39 @@ const EXCLUDED_STABLE_BASES = new Set<string>([
   "AEUR",
   "EURI",
 ]);
+
+export const EXCLUDED_EQUITY_TRADFI_BASES = new Set<string>([
+  "SAMSUNG", "DUOL", "TSLA", "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "GOOG",
+  "META", "NFLX", "COIN", "MSTR", "QQQ", "SPY", "AMD", "INTC", "PLTR", "CRCL",
+  "HOOD", "BABA", "TSM", "ASML", "AVGO", "SMCI", "ARM", "ORCL", "ADBE", "CRM",
+  "IBM", "PYPL", "DIS", "UBER", "SHOP", "SNOW", "MARA", "RIOT", "GME", "AMC",
+  "RIVN", "LCID", "NIO", "IWM", "DIA", "TLT", "GLD", "SLV", "SOXL", "TQQQ",
+  "SQQQ", "HYUNDAI", "SKHYNIX", "SONY", "NOK", "QCOM", "TXN", "CSCO", "WMT",
+  "COST", "JNJ", "LLY", "JPM", "BAC", "NET", "MU",
+  "XAU", "XAG", "PAXG", "XAUT", "XPT", "XPD", "WTI", "BRENT", "NGAS",
+  "SPX500", "NAS100", "US30", "US500", "USTEC", "DJ30", "NDX",
+  "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD",
+]);
+
+export function isExcludedEquityOrTradfiPair(symbol: string): boolean {
+  let clean = (symbol || "").split("#", 1)[0].trim().toUpperCase();
+  if (clean.includes(":")) {
+    clean = clean.slice(clean.indexOf(":") + 1);
+  }
+  clean = clean.replace(/[-_/]/g, "");
+  if (!clean) return false;
+  const base = clean.endsWith("USDT") || clean.endsWith("USDC") ? clean.slice(0, -4) : clean;
+  return EXCLUDED_EQUITY_TRADFI_BASES.has(base);
+}
+
+/** Combined Crypto perp universe guard: rejects cross pairs, stablecoin pegs & equity/TradFi perps. */
+export function isExcludedNonCryptoPerp(symbol: string): boolean {
+  return (
+    isExcludedCrossPair(symbol) ||
+    isExcludedStablecoinPair(symbol) ||
+    isExcludedEquityOrTradfiPair(symbol)
+  );
+}
 
 export function isExcludedStablecoinPair(symbol: string): boolean {
   let clean = (symbol || "").split("#", 1)[0].trim().toUpperCase();

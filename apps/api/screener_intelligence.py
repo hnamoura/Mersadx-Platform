@@ -100,6 +100,8 @@ _COOLDOWN_SCANS = 3
 _COOLDOWN_MAX_SEC = 600.0  # 10 minutes cap, scaled down by timeframe
 
 # Rolling full-universe harvester constants ($0 infra, Render 512 MB safe)
+ACTIVE_UNIVERSE_MAX = 500  # Matched cleanly to GET /api/v1/screener/intelligence?limit=500
+UNIVERSE_REGISTRY_TTL_SEC = 21600.0  # Keep active symbol registry stable across transient exchange switches (6h)
 KLINE_CACHE_MAX_BARS = 120
 HARVESTER_BATCH_SIZE = 20
 HARVESTER_TICK_SEC = 10.5
@@ -926,6 +928,7 @@ class AdaptiveScreenerEngine:
         self._kline_cache: Dict[str, Deque[_BarTuple]] = {}
         self._kline_fetched_at: Dict[str, float] = {}
         self._universe_symbols: List[str] = []
+        self._universe_registry: Dict[str, Tuple[float, float]] = {}  # symbol -> (last_seen_epoch, last_perp_vol)
         self._extra_symbols: Dict[str, float] = {}
         self._fast_track_queue: List[str] = []
         self._fast_track_set: set[str] = set()
@@ -995,6 +998,50 @@ class AdaptiveScreenerEngine:
             keep = sorted(self._extra_symbols.items(), key=lambda kv: kv[1], reverse=True)[:MAX_EXTRA_SYMBOLS]
             self._extra_symbols = dict(keep)
 
+    def _update_active_universe(
+        self,
+        bulk_map: Dict[str, Dict[str, Any]],
+        now_ts: Optional[float] = None,
+    ) -> List[str]:
+        """Filter & stabilize active tradable crypto USDT perps (non-zero vol & OI, capped at ACTIVE_UNIVERSE_MAX)."""
+        now_s = time.time() if now_ts is None else now_ts
+        for sym, row in bulk_map.items():
+            if not is_valid_usdt_perp_symbol(sym):
+                continue
+            vol = _safe_float(row.get("perp_volume_24h_usd"))
+            if vol is None or vol <= 0.0:
+                continue
+            oi = _safe_float(row.get("open_interest_usd"))
+            ex_src = str(row.get("exchange_source") or "").lower()
+            # Require non-zero OI when OI is supplied (or always on Bybit/OKX bulk feeds)
+            if oi is not None and oi <= 0.0:
+                continue
+            if oi is None and ex_src in ("bybit", "okx"):
+                continue
+            self._universe_registry[sym] = (now_s, vol)
+
+        # Prune stale or newly invalidated entries from the merged registry
+        expired = [
+            s
+            for s, (seen_at, _) in self._universe_registry.items()
+            if (now_s - seen_at) > UNIVERSE_REGISTRY_TTL_SEC or not is_valid_usdt_perp_symbol(s)
+        ]
+        for s in expired:
+            self._universe_registry.pop(s, None)
+
+        # Order by latest known volume desc and cap cleanly to match API limit=500
+        ordered = sorted(
+            self._universe_registry.keys(),
+            key=lambda s: (
+                float((bulk_map.get(s) or {}).get("perp_volume_24h_usd") or self._universe_registry[s][1]),
+                s,
+            ),
+            reverse=True,
+        )[:ACTIVE_UNIVERSE_MAX]
+
+        self._universe_symbols = ordered
+        return ordered
+
     def get_universe_coverage(self) -> Dict[str, int]:
         if self._universe_symbols:
             universe_set = set(self._universe_symbols)
@@ -1005,7 +1052,7 @@ class AdaptiveScreenerEngine:
             total = studied
         return {
             "universe_total": total,
-            "universe_studied": studied,
+            "universe_studied": min(studied, total),
             "fast_tracked_count": len(self._fast_track_queue),
         }
 
@@ -1018,23 +1065,19 @@ class AdaptiveScreenerEngine:
         now_ts: Optional[float] = None,
     ) -> List[str]:
         """Priority Tier 0: 45s cross-sectional bulk anomaly detector (0 extra HTTP calls)."""
+        now_s = time.time() if now_ts is None else now_ts
         if sorted_symbols is not None:
             ordered = [s for s in sorted_symbols if is_valid_usdt_perp_symbol(s) and s in bulk_map]
+            self._universe_symbols = [s for s in sorted_symbols if is_valid_usdt_perp_symbol(s)][:ACTIVE_UNIVERSE_MAX]
         else:
-            ordered = sorted(
-                (s for s in bulk_map.keys() if is_valid_usdt_perp_symbol(s)),
-                key=lambda s: float((bulk_map[s].get("perp_volume_24h_usd") or 0.0)),
-                reverse=True,
-            )
-        self._universe_symbols = ordered
+            merged_ordered = self._update_active_universe(bulk_map, now_ts=now_s)
+            ordered = [s for s in merged_ordered if s in bulk_map]
         midcaps = ordered[core_size:]
         if not midcaps:
             self._fast_track_queue = []
             self._fast_track_set = set()
-            self._last_fast_track_epoch = time.time() if now_ts is None else now_ts
+            self._last_fast_track_epoch = now_s
             return []
-
-        now_s = time.time() if now_ts is None else now_ts
         # Collect 4 cross-sectional signals across ALL active perps (ranks #1..#N)
         n_all = len(ordered)
         oi_15m_arr = np.full(n_all, np.nan, dtype=np.float64)
@@ -1194,18 +1237,16 @@ class AdaptiveScreenerEngine:
         bulk_map, _ = await self.collector.fetch_tier1_bulk()
         if not bulk_map:
             return 0
-        sorted_syms = sorted(
-            (s for s in bulk_map.keys() if is_valid_usdt_perp_symbol(s)),
-            key=lambda s: float((bulk_map[s].get("perp_volume_24h_usd") or 0.0)),
-            reverse=True,
-        )
-        self._universe_symbols = sorted_syms
-
         now_s = time.time()
+        sorted_syms = self._update_active_universe(bulk_map, now_ts=now_s)
+        live_syms = [s for s in sorted_syms if s in bulk_map]
+
         if now_s - self._last_fast_track_epoch >= 45.0 or not self._fast_track_queue:
             self.refresh_anomaly_fast_track(bulk_map, sorted_symbols=sorted_syms, now_ts=now_s)
 
         batch = self.pick_next_harvest_batch(bulk_map, batch_size=batch_size, now_epoch=now_s)
+        # Filter batch to live bulk symbols so we don't waste requests on momentarily offline pairs
+        batch = [s for s in batch if s in bulk_map]
         if not batch:
             return 0
 
@@ -1679,6 +1720,7 @@ class AdaptiveScreenerEngine:
                     "signal_state": {
                         "direction": best_dir if ev_lcb > 0.0 else "neutral",
                         "candidate_direction": best_dir,
+                        "building_direction": None,
                         "is_actionable": False,
                         "pre_move_stage": "neutral",
                         "delta_lcb": None,
@@ -1716,9 +1758,18 @@ class AdaptiveScreenerEngine:
             raw_lcb_short = float(q_obj.pop("_lcb_short"))
             ev_se = max(float(q_obj["ev_std_err"]), 1e-4)
             n_eff_i = float(q_obj.get("effective_neighbors") or 0.0)
+            exp_mfe_i = _safe_float(q_obj.get("expected_mfe_atr"))
+            exp_mae_i = _safe_float(q_obj.get("expected_mae_atr"))
             reg_p = item["regime_probs"]
-            coil_sq_mass = float(reg_p.get("coil", 0.0)) + float(reg_p.get("squeeze_stress", 0.0))
-            chop_tr_mass = float(reg_p.get("chop", 0.0)) + float(reg_p.get("trend", 0.0))
+            non_chop_mass = (
+                float(reg_p.get("coil", 0.0))
+                + float(reg_p.get("squeeze_stress", 0.0))
+                + float(reg_p.get("trend", 0.0))
+            )
+            chop_mass = float(reg_p.get("chop", 0.0))
+            z_vec_i = item.get("z_vector") or {}
+            z_oi_abs = _safe_float(z_vec_i.get("oi_absorption"))
+            z_oi_acc = _safe_float(z_vec_i.get("oi_accel_15m"))
 
             ev_r = float(ev_ranks[i]) if math.isfinite(ev_ranks[i]) else 0.5
             q_obj["ev_market_rank"] = round(ev_r, 4)
@@ -1729,14 +1780,35 @@ class AdaptiveScreenerEngine:
             state_key = (market, timeframe, item["symbol"])
             prev = self._prev_state.get(state_key)
 
-            def _compute_pre_move_stage(is_act_flag: bool, sm_ev_v: float, sm_lcb_v: float, d_lcb: Optional[float]) -> str:
+            def _has_favorable_asymmetry(cand_side: str) -> bool:
+                """Directional favorable excursion must exceed adverse excursion (never MAE > MFE)."""
+                if exp_mfe_i is None or exp_mae_i is None:
+                    return False
+                up_exc = max(0.0, exp_mfe_i)
+                dn_exc = abs(min(0.0, exp_mae_i))
+                if cand_side == "short":
+                    return dn_exc > up_exc
+                return up_exc > dn_exc
+
+            def _compute_pre_move_stage(
+                is_act_flag: bool,
+                sm_ev_v: float,
+                sm_lcb_v: float,
+                cand_side: str,
+            ) -> str:
                 if is_act_flag:
                     return "actionable"
                 if (
-                    sm_ev_v > 0.0
-                    and sm_lcb_v > -1.0 * ev_se
-                    and n_eff_i >= 1.0
-                    and ((d_lcb is not None and d_lcb > 0.0) or (coil_sq_mass > chop_tr_mass))
+                    n_eff_i >= 1.0
+                    and sm_ev_v > 0.0
+                    and sm_lcb_v > -0.5 * ev_se
+                    and _has_favorable_asymmetry(cand_side)
+                    and dom_r != "chop"
+                    and (
+                        non_chop_mass > chop_mass
+                        or (z_oi_abs is not None and z_oi_abs > 0.0)
+                        or (z_oi_acc is not None and z_oi_acc > 0.0)
+                    )
                 ):
                     return "building"
                 return "neutral"
@@ -1775,10 +1847,12 @@ class AdaptiveScreenerEngine:
                     )
                     prev_lcb_val = _safe_float(prev.get("smoothed_ev_lcb"))
                     d_lcb_ro = (q_obj["ev_lcb"] - prev_lcb_val) if prev_lcb_val is not None else None
-                    stage_ro = _compute_pre_move_stage(is_act, sm_ev_out, sm_lcb_out, d_lcb_ro)
+                    cand_ro = item["signal_state"]["candidate_direction"]
+                    stage_ro = _compute_pre_move_stage(is_act, sm_ev_out, sm_lcb_out, cand_ro)
                     item["signal_state"]["smoothed_ev"] = round(sm_ev_out, 4)
                     item["signal_state"]["smoothed_ev_lcb"] = round(sm_lcb_out, 4)
                     item["signal_state"]["pre_move_stage"] = stage_ro
+                    item["signal_state"]["building_direction"] = cand_ro if stage_ro == "building" else None
                     item["signal_state"]["delta_lcb"] = round(d_lcb_ro, 4) if d_lcb_ro is not None else None
                     if is_act:
                         actionable_count += 1
@@ -1786,11 +1860,13 @@ class AdaptiveScreenerEngine:
                         building_count += 1
                 else:
                     is_act = bool(q_obj["ev_lcb"] > 0.0 and ev_r >= upper_tail_threshold)
-                    stage_ro = _compute_pre_move_stage(is_act, q_obj["expected_value_atr"], q_obj["ev_lcb"], None)
+                    cand_ro = item["signal_state"]["candidate_direction"]
+                    stage_ro = _compute_pre_move_stage(is_act, q_obj["expected_value_atr"], q_obj["ev_lcb"], cand_ro)
                     item["signal_state"]["is_actionable"] = is_act
-                    item["signal_state"]["direction"] = item["signal_state"]["candidate_direction"] if is_act else "neutral"
+                    item["signal_state"]["direction"] = cand_ro if is_act else "neutral"
                     item["signal_state"]["transition"] = "steady"
                     item["signal_state"]["pre_move_stage"] = stage_ro
+                    item["signal_state"]["building_direction"] = cand_ro if stage_ro == "building" else None
                     item["signal_state"]["delta_lcb"] = None
                     if is_act:
                         actionable_count += 1
@@ -1942,12 +2018,26 @@ class AdaptiveScreenerEngine:
             out_sm_lcb = sm_lcb_long if cur_dir == "long" else sm_lcb_short if cur_dir == "short" else cand_sm_lcb
             prev_sm_lcb = _safe_float(prev.get("smoothed_ev_lcb")) if prev is not None else None
             delta_lcb = (out_sm_lcb - prev_sm_lcb) if prev_sm_lcb is not None else None
-            stage = _compute_pre_move_stage(is_act, out_sm_ev, out_sm_lcb, delta_lcb)
+            stage = _compute_pre_move_stage(is_act, out_sm_ev, out_sm_lcb, cand_dir)
+            building_dir = cand_dir if stage == "building" else None
+            prev_stage = str(prev.get("pre_move_stage") or "neutral") if prev is not None else "neutral"
+            prev_bld_cd = int(prev.get("building_cooldown_scans") or 0) if prev is not None else 0
+            bld_cd_rem = max(0, prev_bld_cd - 1) if prev_bld_cd > 0 else 0
             if not is_act and stage == "building":
                 building_count += 1
+                if (
+                    prev is not None
+                    and transition == "steady"
+                    and prev_stage != "building"
+                    and not in_cooldown
+                    and prev_bld_cd == 0
+                ):
+                    transition = "building"
+                    bld_cd_rem = _COOLDOWN_SCANS
 
             item["signal_state"]["direction"] = cur_dir
             item["signal_state"]["candidate_direction"] = cand_dir
+            item["signal_state"]["building_direction"] = building_dir
             item["signal_state"]["is_actionable"] = is_act
             item["signal_state"]["pre_move_stage"] = stage
             item["signal_state"]["delta_lcb"] = round(delta_lcb, 4) if delta_lcb is not None else None
@@ -1961,6 +2051,8 @@ class AdaptiveScreenerEngine:
 
             self._prev_state[state_key] = {
                 "direction": cur_dir,
+                "pre_move_stage": stage,
+                "building_cooldown_scans": bld_cd_rem,
                 "dominant_regime": dom_r,
                 "smoothed_ev": out_sm_ev,
                 "smoothed_ev_lcb": out_sm_lcb,
@@ -2156,13 +2248,8 @@ class AdaptiveScreenerEngine:
         if mkt == "crypto":
             bulk_map, exchange_source = await self.collector.fetch_tier1_bulk()
             if bulk_map:
-                sorted_syms = sorted(
-                    (s for s in bulk_map.keys() if is_valid_usdt_perp_symbol(s)),
-                    key=lambda s: float((bulk_map[s].get("perp_volume_24h_usd") or 0.0)),
-                    reverse=True,
-                )
-                self._universe_symbols = sorted_syms
                 now_s = time.time()
+                sorted_syms = self._update_active_universe(bulk_map, now_ts=now_s)
                 if now_s - self._last_fast_track_epoch >= 45.0 or not self._fast_track_queue:
                     self.refresh_anomaly_fast_track(bulk_map, sorted_symbols=sorted_syms, now_ts=now_s)
 

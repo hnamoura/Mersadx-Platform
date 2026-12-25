@@ -633,4 +633,95 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     fireEvent.click(screen.getByTestId("transition-qfilter-building"));
     expect(screen.getByTestId("transition-entry-CHIPUSDT-entered")).toBeTruthy();
   });
+
+  it("surfaces live active building setups (never 0 / N) when Pre-Move Building is clicked and prunes SAMSUNGUSDT/DUOLUSDT", () => {
+    window.sessionStorage.setItem(
+      TRANSITION_FEED_STORAGE_KEY,
+      JSON.stringify([
+        {
+          key: "SAMSUNGUSDT:1h:entered:long:1",
+          symbol: "SAMSUNGUSDT",
+          timeframe: "1h",
+          transition: "entered",
+          direction: "long",
+          isActionable: true,
+          expectedValueAtr: 0.4,
+          evLcb: 0.1,
+          dominantRegime: "trend",
+          dominantRegimeProb: 0.6,
+          whaleRetailDivergence: null,
+          fundingRate: null,
+          positioningTier: "bulk_only",
+          enteredAt: null,
+          entryPrice: null,
+          returnSinceEntryPct: null,
+          activeAgeSeconds: null,
+          topDriverLabelEn: null,
+          topDriverLabelAr: null,
+          topDriverFeature: null,
+          timestampMs: Date.now(),
+          coin: makeCoin("SAMSUNGUSDT"),
+        },
+        {
+          key: "DUOLUSDT:1h:entered:short:1",
+          symbol: "DUOLUSDT",
+          timeframe: "1h",
+          transition: "entered",
+          direction: "short",
+          isActionable: true,
+          expectedValueAtr: 0.3,
+          evLcb: 0.08,
+          dominantRegime: "coil",
+          dominantRegimeProb: 0.5,
+          whaleRetailDivergence: null,
+          fundingRate: null,
+          positioningTier: "bulk_only",
+          enteredAt: null,
+          entryPrice: null,
+          returnSinceEntryPct: null,
+          activeAgeSeconds: null,
+          topDriverLabelEn: null,
+          topDriverLabelAr: null,
+          topDriverFeature: null,
+          timestampMs: Date.now(),
+          coin: makeCoin("DUOLUSDT"),
+        },
+      ])
+    );
+
+    const steadyBuildingLong = makeCoin("AVAXUSDT", {
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        building_direction: "long",
+        is_actionable: false,
+        pre_move_stage: "building",
+        dominant_regime: "coil",
+        transition: "steady",
+      },
+      quant: {
+        ...makeCoin("AVAXUSDT").quant,
+        expected_value_atr: 0.22,
+        ev_lcb: -0.04,
+      },
+    });
+    const equityCoin = makeCoin("SAMSUNGUSDT");
+
+    wrap(
+      <SignalTransitionFeed
+        coins={[steadyBuildingLong, equityCoin]}
+        timeframe="1h"
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByTestId("transition-entry-SAMSUNGUSDT-entered")).toBeNull();
+    expect(screen.queryByTestId("transition-entry-DUOLUSDT-entered")).toBeNull();
+
+    // Clicking Pre-Move Building immediately surfaces the live steady building coin
+    fireEvent.click(screen.getByTestId("transition-qfilter-building"));
+    expect(screen.getByTestId("transition-entry-AVAXUSDT-building")).toBeTruthy();
+    expect(screen.getByTestId("transition-feed-count").textContent).toBe("1 / 1");
+  });
 });

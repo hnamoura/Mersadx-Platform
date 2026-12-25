@@ -157,8 +157,51 @@ def is_malformed_cross_pair(symbol: str) -> bool:
     return False
 
 
+# Tokenized equity / ETF / index / forex / commodity perpetuals listed on Bybit/OKX
+# that must NOT pollute the Crypto perpetual screener universe.
+EXCLUDED_EQUITY_TRADFI_BASES = frozenset({
+    # Single-stock & ETF tokenized perps
+    "SAMSUNG", "DUOL", "TSLA", "NVDA", "AAPL", "MSFT", "AMZN", "GOOGL", "GOOG",
+    "META", "NFLX", "COIN", "MSTR", "QQQ", "SPY", "AMD", "INTC", "PLTR", "CRCL",
+    "HOOD", "BABA", "TSM", "ASML", "AVGO", "SMCI", "ARM", "ORCL", "ADBE", "CRM",
+    "IBM", "PYPL", "DIS", "UBER", "SHOP", "SNOW", "MARA", "RIOT", "GME", "AMC",
+    "RIVN", "LCID", "NIO", "IWM", "DIA", "TLT", "GLD", "SLV", "SOXL", "TQQQ",
+    "SQQQ", "HYUNDAI", "SKHYNIX", "SONY", "NOK", "QCOM", "TXN", "CSCO", "WMT",
+    "COST", "JNJ", "LLY", "JPM", "BAC", "NET", "MU",
+    # Precious metals / commodities / indices / forex perps
+    "XAU", "XAG", "PAXG", "XAUT", "XPT", "XPD", "WTI", "BRENT", "NGAS",
+    "SPX500", "NAS100", "US30", "US500", "USTEC", "DJ30", "NDX",
+    "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "USDCHF", "NZDUSD",
+})
+
+_NON_CRYPTO_METADATA_TYPES = frozenset({
+    "stock", "equity", "equities", "tradfi", "commodity", "commodities",
+    "forex", "fx", "index", "indices", "etf", "metal", "metals",
+})
+
+
+def is_equity_or_tradfi_perp(symbol: str, metadata: Optional[Dict[str, Any]] = None) -> bool:
+    """Return True if symbol or exchange metadata indicates an equity/TradFi/commodity/index perp."""
+    if metadata:
+        for field in ("symbolType", "assetClass", "category", "instFamily", "ctType", "underlyingType"):
+            val = str(metadata.get(field) or "").strip().lower()
+            if val in _NON_CRYPTO_METADATA_TYPES:
+                return True
+        if metadata.get("isTradFi") is True or str(metadata.get("isTradFi") or "").lower() == "true":
+            return True
+
+    clean = _strip_symbol_wrappers(symbol)
+    if not clean:
+        return False
+    if clean.endswith(("USDT", "USDC")):
+        base = clean[:-4]
+    else:
+        base = clean
+    return base in EXCLUDED_EQUITY_TRADFI_BASES
+
+
 def is_valid_usdt_perp_symbol(symbol: str) -> bool:
-    """Validate strictly against genuine USDT-quoted linear/spot instruments."""
+    """Validate strictly against genuine crypto USDT-quoted linear/spot instruments."""
     raw = (symbol or "").strip().upper()
     if not raw or not raw.endswith("USDT"):
         return False
@@ -171,6 +214,8 @@ def is_valid_usdt_perp_symbol(symbol: str) -> bool:
     if is_stablecoin_peg_pair(raw):
         return False
     if is_malformed_cross_pair(raw):
+        return False
+    if is_equity_or_tradfi_perp(raw):
         return False
     return True
 
@@ -737,7 +782,7 @@ class DerivativesCollector:
             now_iso = datetime.now(timezone.utc).isoformat()
             for item in blist:
                 sym = str(item.get("symbol") or "").upper()
-                if not is_valid_usdt_perp_symbol(sym):
+                if not is_valid_usdt_perp_symbol(sym) or is_equity_or_tradfi_perp(sym, item):
                     continue
                 base = _base_from_usdt_symbol(sym)
                 if not base or base in _STABLE_BASES:
@@ -825,7 +870,7 @@ class DerivativesCollector:
             now_iso = datetime.now(timezone.utc).isoformat()
             for item in tk_data:
                 sym = _from_okx_inst_id(str(item.get("instId") or ""))
-                if not sym:
+                if not sym or is_equity_or_tradfi_perp(sym, item):
                     continue
                 last_px = _safe_pos_float(item.get("last"))
                 open_24h = _safe_pos_float(item.get("open24h"))

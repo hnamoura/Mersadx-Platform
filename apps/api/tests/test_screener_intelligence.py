@@ -1102,3 +1102,147 @@ async def test_analyze_symbol_perp_vs_spot_only(monkeypatch):
     assert res_spot["market_coverage"] == "spot_only"
     assert res_spot["coin"]["derivatives"] is None
 
+
+def test_equity_tradfi_perps_excluded_and_universe_stable():
+    from screener_derivatives import is_equity_or_tradfi_perp, is_valid_usdt_perp_symbol
+
+    for equity in (
+        "SAMSUNGUSDT",
+        "DUOLUSDT",
+        "TSLAUSDT",
+        "NVDAUSDT",
+        "AAPLUSDT",
+        "MSFTUSDT",
+        "AMZNUSDT",
+        "GOOGLUSDT",
+        "METAUSDT",
+        "NFLXUSDT",
+        "COINUSDT",
+        "MSTRUSDT",
+        "QQQUSDT",
+        "SPYUSDT",
+        "XAUUSDT",
+        "XAGUSDT",
+        "PAXGUSDT",
+        "XAUTUSDT",
+        "SPX500USDT",
+        "NAS100USDT",
+    ):
+        assert is_equity_or_tradfi_perp(equity) is True, f"Expected equity/TradFi excluded: {equity}"
+        assert is_valid_usdt_perp_symbol(equity) is False, f"Expected rejected from crypto perp pool: {equity}"
+
+    # Metadata-driven rejection catches unlisted tokenized equities dynamically
+    assert is_equity_or_tradfi_perp("NEWSTOCKUSDT", {"symbolType": "stock"}) is True
+    assert is_equity_or_tradfi_perp("NEWTFIUSDT", {"isTradFi": True}) is True
+    assert is_valid_usdt_perp_symbol("SPXUSDT") is True  # crypto memecoin SPX6900 must remain valid
+    assert is_valid_usdt_perp_symbol("BTCUSDT") is True
+
+    # Universe registry stability across transient HYB -> BY drop + zero-vol / zero-OI filtering
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    t0 = 1_766_628_000.0
+    hyb_bulk = {
+        "BTCUSDT": {"perp_volume_24h_usd": 1e9, "open_interest_usd": 5e8, "exchange_source": "hybrid"},
+        "ETHUSDT": {"perp_volume_24h_usd": 8e8, "open_interest_usd": 3e8, "exchange_source": "hybrid"},
+        "SOLUSDT": {"perp_volume_24h_usd": 5e8, "open_interest_usd": 2e8, "exchange_source": "hybrid"},
+        "SAMSUNGUSDT": {"perp_volume_24h_usd": 9e8, "open_interest_usd": 4e8, "exchange_source": "bybit"},
+        "DUOLUSDT": {"perp_volume_24h_usd": 7e8, "open_interest_usd": 1e8, "exchange_source": "bybit"},
+        "DEADVOLUSDT": {"perp_volume_24h_usd": 0.0, "open_interest_usd": 1e6, "exchange_source": "bybit"},
+        "DEADOIUSDT": {"perp_volume_24h_usd": 1e6, "open_interest_usd": 0.0, "exchange_source": "bybit"},
+    }
+    ordered1 = engine._update_active_universe(hyb_bulk, now_ts=t0)
+    assert ordered1 == ["BTCUSDT", "ETHUSDT", "SOLUSDT"]
+
+    # Transient single-exchange refresh drops SOLUSDT briefly; universe_total stays stable at 3
+    by_bulk = {
+        "BTCUSDT": {"perp_volume_24h_usd": 1e9, "open_interest_usd": 5e8, "exchange_source": "bybit"},
+        "ETHUSDT": {"perp_volume_24h_usd": 8e8, "open_interest_usd": 3e8, "exchange_source": "bybit"},
+    }
+    ordered2 = engine._update_active_universe(by_bulk, now_ts=t0 + 60.0)
+    assert len(ordered2) == 3
+    assert set(ordered2) == {"BTCUSDT", "ETHUSDT", "SOLUSDT"}
+
+
+def test_building_stage_rejects_chop_and_mae_gt_mfe_and_sets_building_direction():
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rng = np.random.default_rng(2026)
+
+    def _cluster(sym: str, z_base: Dict[str, float], reg: Dict[str, float], y_mean: float, y_std: float, mfe: float, mae: float, n: int = 45):
+        return [
+            {
+                "symbol": sym,
+                "timeframe": "1h",
+                "market": "crypto",
+                "z_vector": {k: v + float(rng.normal(0, 0.02)) for k, v in z_base.items()},
+                "regime_probs": reg,
+                "y_4h": y_mean + float(rng.normal(0, y_std)),
+                "mfe_4h": mfe,
+                "mae_4h": mae,
+                "created_at": now_iso,
+            }
+            for _ in range(n)
+        ]
+
+    # 1) Valid LONG coil launchpad (MFE > |MAE|, non-chop) -> building, building_direction="long"
+    z_long = {"atr_pct": -0.8, "atr_percentile": -0.8, "oi_change_1h_pct": 0.9, "rvol_log": 0.8}
+    snaps = _cluster("COILLONGUSDT", z_long, {"coil": 0.7, "trend": 0.1, "chop": 0.1, "squeeze_stress": 0.1}, 0.04, 0.55, 1.35, -0.42, n=80)
+
+    # 2) Valid SHORT squeeze launchpad (|MAE| > MFE for short, non-chop) -> building, building_direction="short"
+    z_short = {"funding_annualized_pct": 0.9, "basis_pct": 0.9, "whale_retail_divergence": -0.9, "taker_bs_log": -0.6}
+    snaps += _cluster("SQSHORTUSDT", z_short, {"coil": 0.15, "trend": 0.15, "chop": 0.1, "squeeze_stress": 0.6}, -0.27, 0.55, 0.38, -1.42, n=80)
+
+    # 3) MNTUSDT-like setup with MAE > MFE (+0.62 / -0.94) on long candidate -> MUST be rejected (neutral)
+    z_bad_ex = {"atr_pct": -0.5, "atr_percentile": -0.6, "oi_change_1h_pct": -0.2, "rvol_log": 0.4}
+    snaps += _cluster("MNTUSDT", z_bad_ex, {"coil": 0.6, "trend": 0.15, "chop": 0.15, "squeeze_stress": 0.1}, 0.14, 0.55, 0.62, -0.94, n=80)
+
+    # 4) Chop-dominant setup even with MFE > |MAE| -> MUST be rejected (neutral)
+    z_chop = {"atr_pct": 0.0, "kaufman_efficiency": -0.9, "return_autocorr": -0.9, "mtf_alignment": 0.0}
+    snaps += _cluster("CHOPUSDT", z_chop, {"coil": 0.1, "trend": 0.05, "chop": 0.75, "squeeze_stress": 0.1}, 0.14, 0.55, 1.2, -0.4, n=80)
+
+    # 5) Anchor actionable peer so top tail contains only strong actionable anchors
+    z_act = {"atr_pct": 0.9, "kaufman_efficiency": 0.9, "return_autocorr": 0.9, "mtf_alignment": 0.9}
+    snaps += _cluster("ANCHORUSDT", z_act, {"coil": 0.1, "trend": 0.7, "chop": 0.1, "squeeze_stress": 0.1}, 1.8, 0.1, 2.3, -0.1, n=80)
+
+    cands = [
+        {"symbol": "COILLONGUSDT", "price": 1.0, "atr": 0.02, "price_change_pct": 0.5, "raw_features": {"atr_pct": 1.1, "atr_percentile": 0.1, "oi_change_1h_pct": 7.0, "rvol_log": 0.8}, "z_self": z_long, "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"}},
+        {"symbol": "SQSHORTUSDT", "price": 2.0, "atr": 0.05, "price_change_pct": -0.5, "raw_features": {"funding_annualized_pct": 80.0, "basis_pct": 0.5, "whale_retail_divergence": -0.5, "taker_bs_log": -0.4}, "z_self": z_short, "derivatives": {"exchange_source": "bybit", "positioning_tier": "full"}},
+        {"symbol": "MNTUSDT", "price": 0.8, "atr": 0.02, "price_change_pct": 0.2, "raw_features": {"atr_pct": 1.5, "atr_percentile": 0.2, "oi_change_1h_pct": -1.0, "rvol_log": 0.4}, "z_self": z_bad_ex, "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"}},
+        {"symbol": "CHOPUSDT", "price": 3.0, "atr": 0.06, "price_change_pct": 0.0, "raw_features": {"atr_pct": 2.0, "kaufman_efficiency": 0.05, "return_autocorr": -0.4, "mtf_alignment": 0.0}, "z_self": z_chop, "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"}},
+        {"symbol": "ANCHORUSDT", "price": 100.0, "atr": 1.5, "price_change_pct": 5.0, "raw_features": {"atr_pct": 2.5, "kaufman_efficiency": 0.9, "return_autocorr": 0.8, "mtf_alignment": 0.9}, "z_self": z_act, "derivatives": {"exchange_source": "bybit", "positioning_tier": "full"}},
+    ]
+
+    # Pass neutral IC weights so KNN analogue EV, excursion asymmetry & regime structure govern cleanly
+    zero_ic = {
+        "ic_weights": {m: {f: 0.0 for f in FEATURE_NAMES} for m in REGIME_NAMES},
+        "effective_n": {m: 0.0 for m in (*REGIME_NAMES, "global")},
+        "sample_count": 0,
+        "target_std_atr": 1.0,
+    }
+    scored, _ = engine.score_cross_section(
+        cands, snaps, timeframe="1h", market="crypto", ic_state=zero_ic
+    )
+    by_sym = {r["symbol"]: r for r in scored}
+
+    assert by_sym["ANCHORUSDT"]["signal_state"]["pre_move_stage"] == "actionable"
+    assert by_sym["ANCHORUSDT"]["signal_state"]["building_direction"] is None
+
+    assert by_sym["COILLONGUSDT"]["signal_state"]["pre_move_stage"] == "building"
+    assert by_sym["COILLONGUSDT"]["signal_state"]["building_direction"] == "long"
+
+    assert by_sym["SQSHORTUSDT"]["signal_state"]["pre_move_stage"] == "building"
+    assert by_sym["SQSHORTUSDT"]["signal_state"]["building_direction"] == "short"
+
+    # Rejected: MAE > MFE and Chop-dominant
+    assert by_sym["MNTUSDT"]["signal_state"]["pre_move_stage"] == "neutral"
+    assert by_sym["MNTUSDT"]["signal_state"]["building_direction"] is None
+
+    assert by_sym["CHOPUSDT"]["signal_state"]["pre_move_stage"] == "neutral"
+    assert by_sym["CHOPUSDT"]["signal_state"]["building_direction"] is None
+
+

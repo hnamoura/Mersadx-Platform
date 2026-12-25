@@ -33,15 +33,25 @@ export function SignalDirectionProb({
       </span>
     );
   }
-  const dir = intel.signal_state.direction;
+  const {
+    direction,
+    is_actionable: isActionable,
+    pre_move_stage: preMoveStage,
+    building_direction: buildingDirection,
+    candidate_direction: candidateDirection,
+  } = intel.signal_state;
+  const effectiveDir =
+    !isActionable && preMoveStage === "building"
+      ? buildingDirection ?? candidateDirection ?? direction
+      : direction;
   const probPct = isFiniteNumber(intel.quant.win_prob_active)
     ? Math.round(intel.quant.win_prob_active * 100)
     : null;
-  const symbol = dir === "long" ? "▲" : dir === "short" ? "▼" : "●";
+  const symbol = effectiveDir === "long" ? "▲" : effectiveDir === "short" ? "▼" : "●";
   const colorClass =
-    dir === "long"
+    effectiveDir === "long"
       ? "text-up"
-      : dir === "short"
+      : effectiveDir === "short"
         ? "text-down"
         : "text-muted";
 
@@ -81,18 +91,33 @@ export function TransitionBadge({
 export function BuildingBadge({
   symbol,
   stage,
+  direction,
 }: {
   symbol: string;
   stage: ScreenerCoinIntelligence["signal_state"]["pre_move_stage"] | undefined;
+  direction?: "long" | "short" | null;
 }) {
   const { tx } = useLocale();
   if (stage !== "building") return null;
+  const colorClass =
+    direction === "long"
+      ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+      : direction === "short"
+        ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400"
+        : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300";
+  const label =
+    direction === "long"
+      ? tx("▲ شراء · تشكّل", "▲ Long · BUILDING")
+      : direction === "short"
+        ? tx("▼ بيع · تشكّل", "▼ Short · BUILDING")
+        : tx("تشكّل", "BUILDING");
+
   return (
     <span
       data-testid={`building-pill-${symbol}`}
-      className="px-1.5 py-0.5 rounded border border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300 text-[10px] font-semibold whitespace-nowrap"
+      className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${colorClass}`}
     >
-      {tx("تشكّل", "BUILDING")}
+      {label}
     </span>
   );
 }
@@ -144,15 +169,22 @@ export function QuantScoreCell({
     direction,
     is_actionable: isActionable,
     pre_move_stage: preMoveStage,
+    building_direction: buildingDirection,
+    candidate_direction: candidateDirection,
     transition,
   } = intel.signal_state;
+  const isBuilding = !isActionable && preMoveStage === "building";
+  const resolvedBuildingDir: "long" | "short" | null = isBuilding
+    ? buildingDirection ?? candidateDirection ?? null
+    : null;
+  const displayDir = isBuilding && resolvedBuildingDir ? resolvedBuildingDir : direction;
   const ev = intel.quant.expected_value_atr;
   const evClass =
-    direction === "long"
+    displayDir === "long"
       ? isActionable
         ? "text-emerald-700 dark:text-emerald-400 font-bold"
         : "text-up"
-      : direction === "short"
+      : displayDir === "short"
         ? isActionable
           ? "text-rose-700 dark:text-rose-400 font-bold"
           : "text-down"
@@ -197,7 +229,13 @@ export function QuantScoreCell({
         <span dir="ltr" className={`font-mono tabular-nums text-xs ${evClass}`}>
           {formatSignedAtr(ev)}
         </span>
-        {!isActionable && <BuildingBadge symbol={intel.symbol} stage={preMoveStage} />}
+        {isBuilding && (
+          <BuildingBadge
+            symbol={intel.symbol}
+            stage={preMoveStage}
+            direction={resolvedBuildingDir}
+          />
+        )}
         <TransitionBadge transition={transition} />
       </button>
 

@@ -28,7 +28,7 @@ import {
   formatSignedLog,
   formatZScore,
   getFeatureLabel,
-  isExcludedCrossPair,
+  isExcludedNonCryptoPerp,
   isFiniteNumber,
   isQuantFilterValue,
   mapAssetClassToMarket,
@@ -169,13 +169,26 @@ const VOL_FILTERS = [
   { labelAr: "$100M+", labelEn: "$100M+", value: "100000000" },
 ];
 
+// Adaptive Quant sidebar filter list for Crypto Quant mode (ZERO legacy static Strong Buy / Sell)
+const CRYPTO_QUANT_FILTER_OPTIONS = [
+  { labelAr: "الكل", labelEn: "All", value: "all" },
+  { labelAr: "إشارات قابلة للتنفيذ", labelEn: "Actionable (EV LCB > 0)", value: "actionable" },
+  { labelAr: "تشكّل قبل الحركة", labelEn: "Pre-Move Building", value: "building" },
+  { labelAr: "دخول جديد / انقلاب", labelEn: "New / Flipped", value: "new-or-flipped" },
+  { labelAr: "ضغط تقلب (Coil)", labelEn: "Coil", value: "regime-coil" },
+  { labelAr: "اتجاه (Trend)", labelEn: "Trend", value: "regime-trend" },
+  { labelAr: "ضغط تصفية (Squeeze Stress)", labelEn: "Squeeze Stress", value: "regime-squeeze_stress" },
+  { labelAr: "تذبذب (Chop)", labelEn: "Chop", value: "regime-chop" },
+  { labelAr: "تباين الحيتان > التجزئة", labelEn: "Whales > Retail", value: "whale-gt-retail" },
+  { labelAr: "تمويل سالب", labelEn: "Negative Funding", value: "negative-funding" },
+  { labelAr: "بيانات L/S كاملة", labelEn: "Full L/S Data", value: "full-ls" },
+];
+
 const FILTER_OPTIONS = [
   { labelAr: "الكل", labelEn: "All", value: "all" },
   { labelAr: "إشارات قابلة للتنفيذ", labelEn: "Actionable (EV LCB > 0)", value: "actionable" },
   { labelAr: "تشكّل قبل الحركة", labelEn: "Pre-Move Building", value: "building" },
   { labelAr: "دخول جديد / انقلاب", labelEn: "New / Flipped", value: "new-or-flipped" },
-  { labelAr: "شراء قوي", labelEn: "Strong Buy", value: "strong-buy" },
-  { labelAr: "بيع قوي", labelEn: "Strong Sell", value: "strong-sell" },
   { labelAr: "حجم نسبي مرتفع (>2x)", labelEn: "High RVOL (>2x)", value: "high-rvol" },
   { labelAr: "أعلى VWAP + اتجاه صاعد", labelEn: "Above VWAP + Bull Trend", value: "above-vwap-bull" },
   { labelAr: "تدفق سيولة متشبع بيعياً", labelEn: "MFI Oversold", value: "mfi-oversold" },
@@ -189,7 +202,6 @@ const FILTER_OPTIONS = [
   { labelAr: "تقاطع MACD إيجابي", labelEn: "MACD Bull Cross", value: "macd-bull" },
   { labelAr: "تقاطع ذهبي", labelEn: "Golden Cross", value: "golden-cross" },
   { labelAr: "تذبذب مرتفع (ATR%)", labelEn: "High Vol (ATR%)", value: "high-vol" },
-  { labelAr: "سيولة عالية", labelEn: "High Liquidity", value: "high-liquidity" },
   { labelAr: "قريب من القمة", labelEn: "Near High", value: "near-high" },
   { labelAr: "قريب من القاع", labelEn: "Near Low", value: "near-low" },
 ];
@@ -504,7 +516,7 @@ export default function ScreenerPage() {
     if (activeClass !== "crypto") return [];
     return watchlist
       .map((w) => w.symbol.trim().toUpperCase())
-      .filter((s) => s && !s.startsWith("---") && !s.startsWith("===") && !isExcludedCrossPair(s))
+      .filter((s) => s && !s.startsWith("---") && !s.startsWith("===") && !isExcludedNonCryptoPerp(s))
       .slice(0, 30);
   }, [watchlist, activeClass]);
 
@@ -600,15 +612,15 @@ export default function ScreenerPage() {
     const map = new Map<string, ScreenerCoinIntelligence>();
     for (const coin of intelQuery.data?.coins ?? []) {
       const sym = coin.symbol.toUpperCase();
-      if (isExcludedCrossPair(sym)) continue;
+      if (isCrypto && isExcludedNonCryptoPerp(sym)) continue;
       map.set(sym, coin);
     }
     for (const [sym, coin] of extraIntelMap.entries()) {
-      if (isExcludedCrossPair(sym)) continue;
+      if (isCrypto && isExcludedNonCryptoPerp(sym)) continue;
       map.set(sym, coin);
     }
     return map;
-  }, [intelQuery.data, extraIntelMap]);
+  }, [intelQuery.data, extraIntelMap, isCrypto]);
 
   const activeHealth = healthQuery.data ?? intelQuery.data?.engine_health ?? null;
   const isIntelFallback = intelQuery.isError && !intelQuery.data;
@@ -791,7 +803,7 @@ export default function ScreenerPage() {
 
     for (const r of sourceRows) {
       const sym = r.symbol.toUpperCase();
-      if (isCrypto && isExcludedCrossPair(sym)) continue;
+      if (isCrypto && isExcludedNonCryptoPerp(sym)) continue;
       seen.add(sym);
       const intel = intelBySymbol.get(sym) ?? null;
       out.push({
@@ -810,7 +822,7 @@ export default function ScreenerPage() {
     // Include intel-only coins if present (e.g. when live WS tickers haven't populated yet)
     for (const coin of intelQuery.data?.coins ?? []) {
       const sym = coin.symbol.toUpperCase();
-      if (isCrypto && isExcludedCrossPair(sym)) continue;
+      if (isCrypto && isExcludedNonCryptoPerp(sym)) continue;
       if (seen.has(sym)) continue;
       seen.add(sym);
       out.push({
@@ -1435,10 +1447,7 @@ export default function ScreenerPage() {
               aria-label={tx("التصفية", "Filter")}
               className="rounded border border-border bg-surface px-2 py-1 text-xs text-text outline-none"
             >
-              {(isCrypto
-                ? FILTER_OPTIONS
-                : FILTER_OPTIONS.filter((f) => f.value !== "high-liquidity")
-              ).map((f) => (
+              {(isCrypto ? CRYPTO_QUANT_FILTER_OPTIONS : FILTER_OPTIONS).map((f) => (
                 <option key={f.value} value={f.value}>
                   {locale === "ar" ? f.labelAr : f.labelEn}
                 </option>
@@ -1532,15 +1541,13 @@ export default function ScreenerPage() {
                     {tx("التصفية", "Filter")}
                   </h3>
                   <div className="space-y-1">
-                    {(isCrypto
-                      ? FILTER_OPTIONS
-                      : FILTER_OPTIONS.filter((f) => f.value !== "high-liquidity")
-                    ).map((f) => {
+                    {(isCrypto ? CRYPTO_QUANT_FILTER_OPTIONS : FILTER_OPTIONS).map((f) => {
                       const active = filter === f.value;
                       return (
                         <button
                           key={f.value}
                           type="button"
+                          data-testid={`sidebar-filter-${f.value}`}
                           onClick={() => {
                             setFilter(f.value);
                             syncUrl({ filter: f.value });
@@ -1876,27 +1883,27 @@ export default function ScreenerPage() {
                       {viewPreset === "derivatives" && (
                         <tr>
                           <th
-                            className="p-2 text-start font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-start font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("symbol")}
                           >
                             {tx("الرمز", "Symbol")}{renderSortArrow("symbol")}
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("price")}
                           >
                             {tx("السعر", "Price")}{renderSortArrow("price")}
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("open_interest_usd")}
                           >
                             <span dir="ltr" className="inline-block">
-                              {tx("OI ($)", "Coin OI ($)")}{renderSortArrow("open_interest_usd")}
+                              {tx("OI ($)", "OI ($)")}{renderSortArrow("open_interest_usd")}
                             </span>
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("oi_change_1h_pct")}
                           >
                             <span dir="ltr" className="inline-block">
@@ -1904,7 +1911,7 @@ export default function ScreenerPage() {
                             </span>
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("oi_change_4h_pct")}
                           >
                             <span dir="ltr" className="inline-block">
@@ -1912,7 +1919,7 @@ export default function ScreenerPage() {
                             </span>
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("oi_change_24h_pct")}
                           >
                             <span dir="ltr" className="inline-block">
@@ -1920,75 +1927,71 @@ export default function ScreenerPage() {
                             </span>
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("oi_to_mcap_pct")}
                           >
                             <span dir="ltr" className="inline-block">
-                              OI / MCap %{renderSortArrow("oi_to_mcap_pct")}
+                              OI/MCap %{renderSortArrow("oi_to_mcap_pct")}
                             </span>
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("funding_rate")}
                           >
-                            {tx("التمويل (حالي / سنوي)", "Funding (Cur / Ann.)")}
+                            {tx("التمويل (حالي/سنوي)", "Funding (Cur/Ann)")}
                             {renderSortArrow("funding_rate")}
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("basis_pct")}
                           >
-                            {tx("الفارق", "")}{" "}
                             <span dir="ltr" className="inline-block">
                               Basis %{renderSortArrow("basis_pct")}
                             </span>
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("global_ls_ratio")}
                           >
-                            {tx("الحسابات العامة", "Global Accounts")}{" "}
                             <span dir="ltr" className="inline-block">
-                              L/S{renderSortArrow("global_ls_ratio")}
+                              {tx("عام L/S", "Global L/S")}{renderSortArrow("global_ls_ratio")}
                             </span>
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("top_accounts_ls_ratio")}
                           >
-                            {tx("كبار الحسابات", "Top Accounts")}{" "}
                             <span dir="ltr" className="inline-block">
-                              L/S{renderSortArrow("top_accounts_ls_ratio")}
+                              {tx("كبار L/S", "Top Acc L/S")}{renderSortArrow("top_accounts_ls_ratio")}
                             </span>
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("top_positions_ls_ratio")}
                           >
-                            {tx("مراكز الحيتان", "Top Positions")}{" "}
                             <span dir="ltr" className="inline-block">
-                              L/S{renderSortArrow("top_positions_ls_ratio")}
+                              {tx("مراكز L/S", "Top Pos L/S")}{renderSortArrow("top_positions_ls_ratio")}
                             </span>
                           </th>
                           <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
                             onClick={() => toggleSort("whale_retail_divergence")}
                           >
-                            {tx("تباين الحيتان", "Whale–Retail Div")}{" "}
-                            <span dir="ltr" className="inline-block">(ln)</span>
-                            {renderSortArrow("whale_retail_divergence")}
-                          </th>
-                          <th
-                            className="p-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
-                            onClick={() => toggleSort("taker_buy_sell_ratio")}
-                          >
-                            {tx("المبادرين", "Taker")}{" "}
                             <span dir="ltr" className="inline-block">
-                              B/S{renderSortArrow("taker_buy_sell_ratio")}
+                              {tx("حيتان–أفراد (ln)", "Whale–Retail (ln)")}
+                              {renderSortArrow("whale_retail_divergence")}
                             </span>
                           </th>
-                          <th className="p-2 text-center font-medium whitespace-nowrap">
-                            {tx("المصدر", "Source")}
+                          <th
+                            className="px-2.5 py-2 text-end font-medium cursor-pointer hover:text-text whitespace-nowrap"
+                            onClick={() => toggleSort("taker_buy_sell_ratio")}
+                          >
+                            <span dir="ltr" className="inline-block">
+                              {tx("مبادر B/S", "Taker B/S")}{renderSortArrow("taker_buy_sell_ratio")}
+                            </span>
+                          </th>
+                          <th className="px-2.5 py-2 text-center font-medium whitespace-nowrap">
+                            {tx("المصدر", "Src")}
                           </th>
                         </tr>
                       )}
@@ -2336,27 +2339,46 @@ export default function ScreenerPage() {
                                   {symbolCell}
                                   <td
                                     dir="ltr"
-                                    className="p-2 font-mono tabular-nums text-end whitespace-nowrap"
+                                    className="px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap"
                                   >
                                     {t.lastPrice > 0 ? formatAssetPrice(t.lastPrice, t.symbol) : "—"}
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className="p-2 font-mono tabular-nums text-end text-text whitespace-nowrap"
+                                    className="px-2.5 py-2 font-mono tabular-nums text-end text-text whitespace-nowrap"
                                   >
                                     {fmtUsdOrDash(d?.open_interest_usd)}
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end whitespace-nowrap ${signedPctClass(
-                                      d?.oi_change_1h_pct
-                                    )}`}
+                                    title={
+                                      isFiniteNumber(d?.oi_accel_15m)
+                                        ? `15m: ${formatNullablePercent(d.oi_accel_15m, 2, true)}`
+                                        : undefined
+                                    }
+                                    className={`px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap ${
+                                      isFiniteNumber(d?.oi_change_1h_pct)
+                                        ? signedPctClass(d.oi_change_1h_pct)
+                                        : signedPctClass(d?.oi_accel_15m)
+                                    }`}
                                   >
-                                    {formatNullablePercent(d?.oi_change_1h_pct, 2, true)}
+                                    {isFiniteNumber(d?.oi_change_1h_pct) ? (
+                                      formatNullablePercent(d.oi_change_1h_pct, 2, true)
+                                    ) : isFiniteNumber(d?.oi_accel_15m) ? (
+                                      <span
+                                        data-testid={`oi-15m-fallback-${t.symbol}`}
+                                        className="text-[11px]"
+                                      >
+                                        <span className="text-[9px] text-muted me-0.5">15m:</span>
+                                        {formatNullablePercent(d.oi_accel_15m, 2, true)}
+                                      </span>
+                                    ) : (
+                                      "—"
+                                    )}
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end whitespace-nowrap ${signedPctClass(
+                                    className={`px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap ${signedPctClass(
                                       d?.oi_change_4h_pct
                                     )}`}
                                   >
@@ -2364,7 +2386,7 @@ export default function ScreenerPage() {
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end whitespace-nowrap ${signedPctClass(
+                                    className={`px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap ${signedPctClass(
                                       d?.oi_change_24h_pct
                                     )}`}
                                   >
@@ -2372,13 +2394,13 @@ export default function ScreenerPage() {
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className="p-2 font-mono tabular-nums text-end text-muted whitespace-nowrap"
+                                    className="px-2.5 py-2 font-mono tabular-nums text-end text-muted whitespace-nowrap"
                                   >
                                     {formatNullablePercent(d?.oi_to_mcap_pct, 2, false)}
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className="p-2 font-mono tabular-nums text-end whitespace-nowrap"
+                                    className="px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap"
                                   >
                                     <div className={signedPctClass(d?.funding_rate)}>
                                       {formatFundingRatePct(d?.funding_rate)}
@@ -2389,7 +2411,7 @@ export default function ScreenerPage() {
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end whitespace-nowrap ${signedPctClass(
+                                    className={`px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap ${signedPctClass(
                                       d?.basis_pct
                                     )}`}
                                   >
@@ -2397,7 +2419,7 @@ export default function ScreenerPage() {
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end whitespace-nowrap ${ratioBiasClass(
+                                    className={`px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap ${ratioBiasClass(
                                       d?.global_ls_ratio
                                     )}`}
                                   >
@@ -2405,7 +2427,7 @@ export default function ScreenerPage() {
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end whitespace-nowrap ${ratioBiasClass(
+                                    className={`px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap ${ratioBiasClass(
                                       d?.top_accounts_ls_ratio
                                     )}`}
                                   >
@@ -2413,7 +2435,7 @@ export default function ScreenerPage() {
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end whitespace-nowrap ${ratioBiasClass(
+                                    className={`px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap ${ratioBiasClass(
                                       d?.top_positions_ls_ratio
                                     )}`}
                                   >
@@ -2421,7 +2443,7 @@ export default function ScreenerPage() {
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end font-semibold whitespace-nowrap ${signedPctClass(
+                                    className={`px-2.5 py-2 font-mono tabular-nums text-end font-semibold whitespace-nowrap ${signedPctClass(
                                       d?.whale_retail_divergence
                                     )}`}
                                   >
@@ -2429,13 +2451,13 @@ export default function ScreenerPage() {
                                   </td>
                                   <td
                                     dir="ltr"
-                                    className={`p-2 font-mono tabular-nums text-end whitespace-nowrap ${ratioBiasClass(
+                                    className={`px-2.5 py-2 font-mono tabular-nums text-end whitespace-nowrap ${ratioBiasClass(
                                       d?.taker_buy_sell_ratio
                                     )}`}
                                   >
                                     {formatRatio(d?.taker_buy_sell_ratio, 2)}
                                   </td>
-                                  <td className="p-2 text-center whitespace-nowrap">
+                                  <td className="px-2.5 py-2 text-center whitespace-nowrap">
                                     <span
                                       dir="ltr"
                                       className="px-1.5 py-0.5 rounded border border-border bg-surface-2 font-mono text-[10px] font-semibold text-text"
@@ -2452,23 +2474,30 @@ export default function ScreenerPage() {
                                   <td className="p-2 text-center whitespace-nowrap">
                                     {s ? (
                                       <div className="inline-flex items-center gap-1">
-                                        <span
-                                          className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
-                                            s.is_actionable
-                                              ? s.direction === "short"
+                                        {s.is_actionable ? (
+                                          <span
+                                            className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold ${
+                                              s.direction === "short"
                                                 ? "border-rose-500/45 bg-rose-500/15 text-rose-700 dark:text-rose-400"
                                                 : "border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
-                                              : "border-border bg-surface-2 text-muted"
-                                          }`}
-                                        >
-                                          {s.is_actionable
-                                            ? s.direction === "short"
+                                            }`}
+                                          >
+                                            {s.direction === "short"
                                               ? tx("هبوط قابل للتنفيذ", "Short Actionable")
-                                              : tx("صعود قابل للتنفيذ", "Long Actionable")
-                                            : tx("محايد", "Neutral")}
-                                        </span>
-                                        {!s.is_actionable && (
-                                          <BuildingBadge symbol={t.symbol} stage={s.pre_move_stage} />
+                                              : tx("صعود قابل للتنفيذ", "Long Actionable")}
+                                          </span>
+                                        ) : s.pre_move_stage === "building" ? (
+                                          <BuildingBadge
+                                            symbol={t.symbol}
+                                            stage={s.pre_move_stage}
+                                            direction={
+                                              s.building_direction ?? s.candidate_direction ?? null
+                                            }
+                                          />
+                                        ) : (
+                                          <span className="px-1.5 py-0.5 rounded border border-border bg-surface-2 text-muted text-[10px] font-semibold">
+                                            {tx("محايد", "Neutral")}
+                                          </span>
                                         )}
                                         <TransitionBadge transition={s.transition} />
                                       </div>
@@ -2481,9 +2510,15 @@ export default function ScreenerPage() {
                                     className={`p-2 font-mono tabular-nums text-end font-semibold whitespace-nowrap ${
                                       !s
                                         ? "text-muted"
-                                        : s.direction === "long"
+                                        : s.direction === "long" ||
+                                            (s.pre_move_stage === "building" &&
+                                              (s.building_direction ?? s.candidate_direction) ===
+                                                "long")
                                           ? "text-up"
-                                          : s.direction === "short"
+                                          : s.direction === "short" ||
+                                              (s.pre_move_stage === "building" &&
+                                                (s.building_direction ?? s.candidate_direction) ===
+                                                  "short")
                                             ? "text-down"
                                             : "text-muted"
                                     }`}
@@ -2737,8 +2772,9 @@ export default function ScreenerPage() {
                       </button>
                     </div>
                   )}
-                  <span className="font-mono shrink-0">
-                    <span dir="ltr">{data.length}</span> {tx("زوج", "pairs")}
+                  <span data-testid="screener-pair-count" className="font-mono shrink-0">
+                    <span dir="ltr">{data.length}</span>{" "}
+                    {data.length === 1 ? tx("زوج", "pair") : tx("أزواج", "pairs")}
                   </span>
                 </div>
               </div>

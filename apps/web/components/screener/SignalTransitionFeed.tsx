@@ -23,7 +23,7 @@ import {
   formatSignedAtr,
   getFeatureLabel,
   getRegimeMeta,
-  isExcludedCrossPair,
+  isExcludedNonCryptoPerp,
   isFiniteNumber,
   type PositioningTier,
   type RegimeKey,
@@ -101,24 +101,78 @@ export function formatActiveDuration(
   return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`;
 }
 
+function buildTransitionEntryFromCoin(
+  coin: ScreenerCoinIntelligence,
+  timeframe: string,
+  tr: Exclude<SignalTransition, "steady">,
+  nowMs: number
+): SignalTransitionEntry {
+  const sig = coin.signal_state;
+  const isBuilding = tr === "building" || sig.pre_move_stage === "building";
+  const dir: SignalDirection =
+    !sig.is_actionable && isBuilding
+      ? sig.building_direction ?? sig.candidate_direction ?? sig.direction ?? "neutral"
+      : sig.direction ?? "neutral";
+  const domReg = sig.dominant_regime ?? "chop";
+  const domProb = coin.regime_probs?.[domReg];
+  const drv = coin.top_drivers?.[0] ?? null;
+
+  return {
+    key: buildTransitionDedupeKey(coin.symbol, timeframe, tr, dir, nowMs),
+    symbol: coin.symbol.toUpperCase(),
+    timeframe,
+    transition: tr,
+    direction: dir,
+    isActionable: Boolean(sig.is_actionable),
+    expectedValueAtr: isFiniteNumber(coin.quant?.expected_value_atr)
+      ? coin.quant.expected_value_atr
+      : null,
+    evLcb: isFiniteNumber(coin.quant?.ev_lcb) ? coin.quant.ev_lcb : null,
+    dominantRegime: domReg,
+    dominantRegimeProb: isFiniteNumber(domProb) ? domProb : null,
+    whaleRetailDivergence: isFiniteNumber(coin.derivatives?.whale_retail_divergence)
+      ? coin.derivatives!.whale_retail_divergence
+      : null,
+    fundingRate: isFiniteNumber(coin.derivatives?.funding_rate)
+      ? coin.derivatives!.funding_rate
+      : null,
+    positioningTier: coin.derivatives?.positioning_tier ?? null,
+    enteredAt: sig.entered_at ?? null,
+    entryPrice: isFiniteNumber(sig.entry_price) ? sig.entry_price : null,
+    returnSinceEntryPct: isFiniteNumber(sig.return_since_entry_pct)
+      ? sig.return_since_entry_pct
+      : null,
+    activeAgeSeconds: isFiniteNumber(sig.active_age_seconds)
+      ? sig.active_age_seconds
+      : null,
+    topDriverLabelEn: drv?.label_en ?? null,
+    topDriverLabelAr: drv?.label_ar ?? null,
+    topDriverFeature: drv?.feature ?? null,
+    timestampMs: nowMs,
+    coin,
+  };
+}
+
 export function mergeSignalTransitions(
   existing: SignalTransitionEntry[],
   coins: ScreenerCoinIntelligence[],
   timeframe: string,
   nowMs = Date.now()
 ): { entries: SignalTransitionEntry[]; newlyActionable: SignalTransitionEntry[] } {
-  const seen = new Set(existing.map((e) => e.key));
+  const cleanedExisting = existing.filter((e) => !isExcludedNonCryptoPerp(e.symbol));
+  const seen = new Set(cleanedExisting.map((e) => e.key));
   const added: SignalTransitionEntry[] = [];
   const newlyActionable: SignalTransitionEntry[] = [];
 
   // Refresh live entry metrics on existing active cards matching latest coin snapshots
   const coinMap = new Map<string, ScreenerCoinIntelligence>();
   for (const c of coins) {
+    if (isExcludedNonCryptoPerp(c.symbol)) continue;
     coinMap.set(c.symbol.toUpperCase(), c);
   }
 
-  let updatedExisting = false;
-  const refreshedExisting = existing.map((item) => {
+  let updatedExisting = cleanedExisting.length !== existing.length;
+  const refreshedExisting = cleanedExisting.map((item) => {
     const live = coinMap.get(item.symbol.toUpperCase());
     if (!live || live.timeframe !== item.timeframe) return item;
     if (item.transition === "exited") return item;
@@ -153,56 +207,19 @@ export function mergeSignalTransitions(
   });
 
   for (const coin of coins) {
-    if (isExcludedCrossPair(coin.symbol)) continue;
+    if (isExcludedNonCryptoPerp(coin.symbol)) continue;
     const tr = coin.signal_state?.transition;
-    if (tr !== "entered" && tr !== "flipped" && tr !== "exited") continue;
+    if (tr !== "entered" && tr !== "flipped" && tr !== "exited" && tr !== "building") continue;
 
-    const dir = coin.signal_state.direction ?? "neutral";
+    const dir =
+      tr === "building" || (!coin.signal_state.is_actionable && coin.signal_state.pre_move_stage === "building")
+        ? coin.signal_state.building_direction ?? coin.signal_state.candidate_direction ?? "neutral"
+        : coin.signal_state.direction ?? "neutral";
     const key = buildTransitionDedupeKey(coin.symbol, timeframe, tr, dir, nowMs);
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const domReg = coin.signal_state.dominant_regime ?? "chop";
-    const domProb = coin.regime_probs?.[domReg];
-    const drv = coin.top_drivers?.[0] ?? null;
-
-    const entry: SignalTransitionEntry = {
-      key,
-      symbol: coin.symbol.toUpperCase(),
-      timeframe,
-      transition: tr,
-      direction: dir,
-      isActionable: Boolean(coin.signal_state.is_actionable),
-      expectedValueAtr: isFiniteNumber(coin.quant?.expected_value_atr)
-        ? coin.quant.expected_value_atr
-        : null,
-      evLcb: isFiniteNumber(coin.quant?.ev_lcb) ? coin.quant.ev_lcb : null,
-      dominantRegime: domReg,
-      dominantRegimeProb: isFiniteNumber(domProb) ? domProb : null,
-      whaleRetailDivergence: isFiniteNumber(coin.derivatives?.whale_retail_divergence)
-        ? coin.derivatives!.whale_retail_divergence
-        : null,
-      fundingRate: isFiniteNumber(coin.derivatives?.funding_rate)
-        ? coin.derivatives!.funding_rate
-        : null,
-      positioningTier: coin.derivatives?.positioning_tier ?? null,
-      enteredAt: coin.signal_state.entered_at ?? null,
-      entryPrice: isFiniteNumber(coin.signal_state.entry_price)
-        ? coin.signal_state.entry_price
-        : null,
-      returnSinceEntryPct: isFiniteNumber(coin.signal_state.return_since_entry_pct)
-        ? coin.signal_state.return_since_entry_pct
-        : null,
-      activeAgeSeconds: isFiniteNumber(coin.signal_state.active_age_seconds)
-        ? coin.signal_state.active_age_seconds
-        : null,
-      topDriverLabelEn: drv?.label_en ?? null,
-      topDriverLabelAr: drv?.label_ar ?? null,
-      topDriverFeature: drv?.feature ?? null,
-      timestampMs: nowMs,
-      coin,
-    };
-
+    const entry = buildTransitionEntryFromCoin(coin, timeframe, tr, nowMs);
     added.push(entry);
     if (entry.isActionable && (tr === "entered" || tr === "flipped")) {
       newlyActionable.push(entry);
@@ -231,7 +248,7 @@ function readStoredTransitions(): SignalTransitionEntry[] {
           typeof e === "object" &&
           typeof e.key === "string" &&
           typeof e.symbol === "string" &&
-          !isExcludedCrossPair(e.symbol)
+          !isExcludedNonCryptoPerp(e.symbol)
       )
       .slice(0, MAX_TRANSITION_ENTRIES);
   } catch {
@@ -404,8 +421,44 @@ export function SignalTransitionFeed({
     writeStoredTransitions([]);
   };
 
+  const activeBuildingEntries = React.useMemo<SignalTransitionEntry[]>(() => {
+    const nowMs = Date.now();
+    return (coins ?? [])
+      .filter(
+        (c) =>
+          c.signal_state?.pre_move_stage === "building" &&
+          !c.signal_state?.is_actionable &&
+          !isExcludedNonCryptoPerp(c.symbol)
+      )
+      .map((c) => buildTransitionEntryFromCoin(c, timeframe, "building", nowMs))
+      .sort((a, b) => (b.evLcb ?? -Infinity) - (a.evLcb ?? -Infinity));
+  }, [coins, timeframe]);
+
   const filteredEntries = React.useMemo(() => {
+    const buildingSelected = quantFilters.has("building");
     let list = entries;
+
+    // When Pre-Move Building is selected, surface active building launchpad coins live
+    // so users never see 0 / 60 while the table has building setups.
+    if (buildingSelected) {
+      const seenBld = new Set<string>();
+      const combined: SignalTransitionEntry[] = [];
+      for (const item of entries) {
+        if (item.coin?.signal_state?.pre_move_stage === "building" || item.transition === "building") {
+          const k = `${item.symbol.toUpperCase()}:${item.timeframe}`;
+          if (seenBld.has(k)) continue;
+          seenBld.add(k);
+          combined.push(item);
+        }
+      }
+      for (const bld of activeBuildingEntries) {
+        const k = `${bld.symbol.toUpperCase()}:${bld.timeframe}`;
+        if (seenBld.has(k)) continue;
+        seenBld.add(k);
+        combined.push(bld);
+      }
+      list = combined;
+    }
 
     // 1) Deduplicate latest per symbol (default ON)
     if (dedupeLatest) {
@@ -420,11 +473,13 @@ export function SignalTransitionFeed({
       list = deduped;
     }
 
-    // 2) Transition type filter
-    if (typeFilter === "new_flip") {
-      list = list.filter((e) => e.transition === "entered" || e.transition === "flipped");
-    } else if (typeFilter !== "all") {
-      list = list.filter((e) => e.transition === typeFilter);
+    // 2) Transition type filter (bypass default NEW/FLIP hide when Pre-Move Building is active)
+    if (!buildingSelected) {
+      if (typeFilter === "new_flip") {
+        list = list.filter((e) => e.transition === "entered" || e.transition === "flipped");
+      } else if (typeFilter !== "all") {
+        list = list.filter((e) => e.transition === typeFilter);
+      }
     }
 
     // 3) Direction filter
@@ -443,8 +498,9 @@ export function SignalTransitionFeed({
           const ok = e.isActionable || (e.evLcb !== null && e.evLcb > 0);
           if (!ok) return false;
         }
-        if (quantFilters.has("building")) {
-          const isBuilding = e.coin?.signal_state?.pre_move_stage === "building";
+        if (buildingSelected) {
+          const isBuilding =
+            e.coin?.signal_state?.pre_move_stage === "building" || e.transition === "building";
           if (!isBuilding) return false;
         }
         if (regimeTargets.length > 0 && !regimeTargets.includes(e.dominantRegime)) {
@@ -469,7 +525,11 @@ export function SignalTransitionFeed({
     }
 
     return list;
-  }, [entries, dedupeLatest, typeFilter, dirFilter, quantFilters, searchText]);
+  }, [entries, activeBuildingEntries, dedupeLatest, typeFilter, dirFilter, quantFilters, searchText]);
+
+  const totalPoolCount = quantFilters.has("building")
+    ? Math.max(entries.length, filteredEntries.length)
+    : entries.length;
 
   const computeElapsedSeconds = (entry: SignalTransitionEntry): number | null => {
     if (isFiniteNumber(entry.activeAgeSeconds)) {
@@ -513,7 +573,7 @@ export function SignalTransitionFeed({
                 : "bg-surface-2 text-muted border border-border"
             }`}
           >
-            {isFiltered ? `${filteredEntries.length} / ${entries.length}` : `${filteredEntries.length}`}
+            {isFiltered ? `${filteredEntries.length} / ${totalPoolCount}` : `${filteredEntries.length}`}
           </span>
           {expanded ? (
             <ChevronUp className="w-3.5 h-3.5 text-muted" />
@@ -703,7 +763,7 @@ export function SignalTransitionFeed({
             </div>
           </div>
 
-          {entries.length === 0 ? (
+          {totalPoolCount === 0 && filteredEntries.length === 0 ? (
             <p className="text-[11px] text-muted py-1">
               {tx(
                 "لا توجد تحولات إشارة جديدة في هذه الجلسة بعد — يتم الرصد تلقائياً مع كل تحديث.",
@@ -753,7 +813,13 @@ export function SignalTransitionFeed({
                     ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
                     : entry.transition === "flipped"
                       ? "border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                      : "border-border bg-surface text-muted";
+                      : entry.transition === "building"
+                        ? entry.direction === "long"
+                          ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+                          : entry.direction === "short"
+                            ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-400"
+                            : "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                        : "border-border bg-surface text-muted";
 
                 return (
                   <div
@@ -785,7 +851,9 @@ export function SignalTransitionFeed({
                             ? tx("جديد", "NEW")
                             : entry.transition === "flipped"
                               ? tx("انقلب", "FLIP")
-                              : tx("خروج", "EXIT")}
+                              : entry.transition === "building"
+                                ? tx("تشكّل", "BUILDING")
+                                : tx("خروج", "EXIT")}
                         </span>
                       </div>
                       <span

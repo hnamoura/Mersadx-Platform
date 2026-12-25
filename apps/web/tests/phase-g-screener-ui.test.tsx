@@ -72,12 +72,6 @@ const MOCK_TICKERS = [
     quoteVolume: 315_000_000,
   },
 ];
-const MOCK_TICKERS_RESULT = {
-  tickers: MOCK_TICKERS,
-  isLoading: false,
-  dataUpdatedAt: 1735092000000,
-};
-
 let CURRENT_TICKERS = [...MOCK_TICKERS];
 
 vi.mock("@/lib/use-binance-tickers", () => ({
@@ -516,8 +510,8 @@ describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
     fireEvent.click(screen.getByTestId("preset-tab-derivatives"));
     const table = await screen.findByTestId("screener-table-derivatives");
 
-    // Click Whale–Retail Div header (first click -> desc, second -> asc)
-    const whaleHeader = within(table).getByText(/Whale–Retail Div/i);
+    // Click Whale–Retail header (first click -> desc, second -> asc)
+    const whaleHeader = within(table).getByText(/Whale–Retail/i);
     fireEvent.click(whaleHeader);
 
     const getRowSymbols = () =>
@@ -678,5 +672,93 @@ describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
     await waitFor(() => {
       expect(screen.getByTestId("building-pill-CHIPUSDT")).toBeTruthy();
     });
+  });
+
+  it("renders directional ▲ Long · BUILDING / ▼ Short · BUILDING, hides Strong Buy in Crypto Quant sidebar, shows 15m OI fallback, and uses singular 1 pair", async () => {
+    const longBuilding: ScreenerCoinIntelligence = {
+      ...MOCK_ETH_NULLS,
+      symbol: "ETHUSDT",
+      derivatives: {
+        ...MOCK_ETH_NULLS.derivatives!,
+        oi_change_1h_pct: null,
+        oi_accel_15m: 1.35,
+      },
+      quant: {
+        ...MOCK_ETH_NULLS.quant,
+        expected_value_atr: 0.25,
+        ev_lcb: -0.04,
+        win_prob_active: 0.63,
+      },
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        building_direction: "long",
+        is_actionable: false,
+        pre_move_stage: "building",
+        dominant_regime: "coil",
+        transition: "steady",
+      },
+    };
+    const shortBuilding: ScreenerCoinIntelligence = {
+      ...MOCK_SOL,
+      symbol: "SOLUSDT",
+      quant: {
+        ...MOCK_SOL.quant,
+        expected_value_atr: 0.21,
+        ev_lcb: -0.03,
+        win_prob_active: 0.61,
+      },
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "short",
+        building_direction: "short",
+        is_actionable: false,
+        pre_move_stage: "building",
+        dominant_regime: "squeeze_stress",
+        transition: "steady",
+      },
+    };
+
+    mockFetchIntelligence.mockResolvedValueOnce({
+      ...MOCK_INTEL_RESPONSE,
+      coins: [MOCK_BTC, longBuilding, shortBuilding],
+    });
+
+    renderScreener();
+    await screen.findByTestId("screener-row-ETHUSDT");
+
+    // Directional building badges (never Neutral · BUILDING)
+    const ethBadge = screen.getByTestId("building-pill-ETHUSDT");
+    expect(ethBadge.textContent).toBe("▲ Long · BUILDING");
+    const solBadge = screen.getByTestId("building-pill-SOLUSDT");
+    expect(solBadge.textContent).toBe("▼ Short · BUILDING");
+
+    // QuantScoreCell displays colored directional Win Prob (▲ 63%), not grey ● 63%
+    const ethScoreBtn = screen.getByTestId("quant-score-btn-ETHUSDT");
+    expect(ethScoreBtn.textContent).toContain("▲ 63%");
+    expect(ethScoreBtn.textContent).not.toContain("● 63%");
+
+    // Legacy Strong Buy / Strong Sell MUST NOT appear in Crypto Quant sidebar
+    expect(screen.queryByTestId("sidebar-filter-strong-buy")).toBeNull();
+    expect(screen.queryByTestId("sidebar-filter-strong-sell")).toBeNull();
+    expect(screen.getByTestId("sidebar-filter-actionable")).toBeTruthy();
+    expect(screen.getByTestId("sidebar-filter-building")).toBeTruthy();
+
+    // Singular/plural grammar: 3 pairs initially, 1 pair when filtered to single match
+    expect(screen.getByTestId("screener-pair-count").textContent?.trim()).toBe("3 pairs");
+    const searchInput = screen.getByLabelText(/Filter symbol|بحث عن رمز/i);
+    fireEvent.change(searchInput, { target: { value: "ETHUSDT" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("screener-pair-count").textContent?.trim()).toBe("1 pair");
+    });
+
+    // Derivatives & L/S preset shows inline 15m OI fallback when 1h OI Δ is null
+    fireEvent.click(screen.getByTestId("preset-tab-derivatives"));
+    await screen.findByTestId("screener-table-derivatives");
+    const fallback15m = screen.getByTestId("oi-15m-fallback-ETHUSDT");
+    expect(fallback15m.textContent).toContain("15m:");
+    expect(fallback15m.textContent).toContain("+1.35%");
+    // Compact Src header
+    expect(screen.getByText("Src")).toBeTruthy();
   });
 });
