@@ -363,6 +363,7 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
         assert body["timeframes"] == ["1h", "4h"]
         assert body["directions"] == ["long", "short"]
         assert body["max_rank"] == 5
+        assert body["min_confluence"] == "fuel"
         assert body["include_igniting_building"] is False
         assert body["alert_exits"] is True
         assert body["tracked_positions_count"] == 0
@@ -385,6 +386,7 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
             "chop",
             "extended",
             "rank",
+            "confluence",
             "not_actionable",
             "cooldown",
             "no_loop",
@@ -1072,5 +1074,173 @@ async def test_end_to_end_real_scan_market_with_extra_symbols_dispatches_telegra
         assert dispatcher.get_status()["tracked_positions_count"] >= 1
         assert dispatcher.get_status()["scans_seen"]["crypto:1h"] == 3
         assert any(s in sent_payloads[0]["text"] for s in ("ENAUSDT", "LAUSDT"))
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_min_confluence_gate_blocks_tech_only_and_allows_fuel_and_full(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100501",
+        TELEGRAM_MIN_CONFLUENCE="fuel",
+        TELEGRAM_MAX_RANK="5",
+    )
+    cfg_default = load_telegram_config()
+    assert cfg_default.min_confluence == "fuel"
+
+    # Parsing variants (case-insensitive + invalid fallback to fuel)
+    monkeypatch.setenv("TELEGRAM_MIN_CONFLUENCE", "FULL")
+    assert load_telegram_config().min_confluence == "full"
+    monkeypatch.setenv("TELEGRAM_MIN_CONFLUENCE", "TECH")
+    assert load_telegram_config().min_confluence == "tech"
+    monkeypatch.setenv("TELEGRAM_MIN_CONFLUENCE", "invalid_value")
+    assert load_telegram_config().min_confluence == "fuel"
+    monkeypatch.setenv("TELEGRAM_MIN_CONFLUENCE", "fuel")
+
+    cfg = load_telegram_config()
+    tech_coin = _make_coin("TECHUSDT", rank=1, confluence_tier="tech_only")
+    fuel_coin = _make_coin("FUELUSDT", rank=2, confluence_tier="fuel_aligned")
+    full_coin = _make_coin("FULLUSDT", rank=3, confluence_tier="full_confluence")
+    climb_tech = _make_coin("CLTECHUSDT", transition="steady", rank=1, confluence_tier="tech_only")
+
+    assert qualify_coin_for_alert(tech_coin, cfg) is None
+    assert qualify_coin_for_alert(climb_tech, cfg, allow_rank_climb=True) is None
+    assert qualify_coin_for_alert(fuel_coin, cfg) == (0, 2, "long", "confirmed")
+    assert qualify_coin_for_alert(full_coin, cfg) == (0, 3, "long", "confirmed")
+
+    # End-to-end dispatcher increments drop_reasons["confluence"]
+    sent_texts: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_texts.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_texts)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+        queued = dispatcher.enqueue_transitions(
+            market="crypto",
+            timeframe="1h",
+            coins=[tech_coin, fuel_coin, full_coin, climb_tech],
+            now_epoch=1060.0,
+        )
+        assert queued == 2
+        await dispatcher.flush()
+
+        assert len(sent_texts) == 2
+        combined = "\n".join(sent_texts)
+        assert "TECHUSDT" not in combined
+        assert "CLTECHUSDT" not in combined
+        assert "FUELUSDT" in combined
+        assert "FULLUSDT" in combined
+
+        status = dispatcher.get_status()
+        assert status["min_confluence"] == "fuel"
+        assert status["drop_reasons"]["confluence"] == 2
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_telegram_history_endpoint_records_delivered_entries_and_exits_without_secrets(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    secret_token = "555555:HISTORY_SECRET_TOKEN_XYZ"
+    secret_chat = "-100999888777"
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_BOT_TOKEN=secret_token,
+        TELEGRAM_CHAT_ID=secret_chat,
+        TELEGRAM_ALERT_EXITS="true",
+        TELEGRAM_MIN_CONFLUENCE="fuel",
+    )
+
+    fail_next = {"flag": False}
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        if fail_next["flag"]:
+            return httpx.Response(500, json={"ok": False, "description": "boom"})
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 42}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        monkeypatch.setattr(screener_router, "get_telegram_dispatcher", lambda: dispatcher)
+
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # Delivered entry
+        entry_coin = _make_coin(
+            "AVAXUSDT",
+            transition="entered",
+            direction="long",
+            rank=1,
+            confluence_tier="fuel_aligned",
+            setup_archetype="dip_accumulation",
+            dominant_regime="coil",
+        )
+        entry_coin["price"] = 40.0
+        entry_coin["signal_state"]["entry_price"] = 40.0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[entry_coin], now_epoch=2000.0) == 1
+        await dispatcher.flush()
+
+        # Check active_positions & entry item via HTTP endpoint (no admin required)
+        tc = TestClient(api_main.app)
+        r1 = tc.get("/api/screener/telegram/history?limit=50")
+        assert r1.status_code == 200
+        assert secret_token not in r1.text
+        assert secret_chat not in r1.text
+        d1 = r1.json()
+        assert len(d1["active_positions"]) == 1
+        assert d1["active_positions"][0]["symbol"] == "AVAXUSDT"
+        assert d1["active_positions"][0]["timeframe"] == "1h"
+        assert len(d1["items"]) == 1
+        e_item = d1["items"][0]
+        assert e_item["event_type"] == "entry"
+        assert e_item["symbol"] == "AVAXUSDT"
+        assert e_item["timeframe"] == "1h"
+        assert e_item["direction"] == "long"
+        assert e_item["setup_rank"] == 1
+        assert e_item["confluence_tier"] == "fuel_aligned"
+        assert e_item["setup_archetype"] == "dip_accumulation"
+        assert e_item["dominant_regime"] == "coil"
+        assert e_item["entry_price"] == 40.0
+        assert e_item["exit_price"] is None
+        assert e_item["delta_pct"] is None
+        assert e_item["hold_duration"] is None
+        assert e_item["sent_at"]
+
+        # Failed delivery must NOT appear in history
+        fail_next["flag"] = True
+        failed_coin = _make_coin("FAILUSDT", transition="entered", direction="long", rank=2, confluence_tier="full_confluence")
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[failed_coin], now_epoch=2100.0) == 1
+        await dispatcher.flush()
+        fail_next["flag"] = False
+
+        # Delivered exit 1h 30m (5400s) later @ 44.0 (+10.0%)
+        exit_coin = _make_coin("AVAXUSDT", transition="exited", direction="neutral", is_actionable=False, rank=None)
+        exit_coin["price"] = 44.0
+        exit_coin["signal_state"]["entry_price"] = None
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[exit_coin], now_epoch=7400.0) == 1
+        await dispatcher.flush()
+
+        r2 = tc.get("/api/screener/telegram/history?limit=50")
+        assert r2.status_code == 200
+        assert secret_token not in r2.text
+        assert secret_chat not in r2.text
+        d2 = r2.json()
+        assert len(d2["active_positions"]) == 0
+        assert len(d2["items"]) == 2
+        # Newest first: exit then entry; failed FAILUSDT absent
+        x_item = d2["items"][0]
+        assert x_item["event_type"] == "exit"
+        assert x_item["symbol"] == "AVAXUSDT"
+        assert x_item["setup_rank"] is None
+        assert x_item["entry_price"] == 40.0
+        assert x_item["exit_price"] == 44.0
+        assert x_item["delta_pct"] == 10.0
+        assert x_item["hold_duration"] == "1h 30m"
+        assert all(it["symbol"] != "FAILUSDT" for it in d2["items"])
         await dispatcher.close()
 

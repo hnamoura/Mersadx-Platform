@@ -1203,4 +1203,127 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(suiTracking.textContent).toContain("5m");
     expect(suiTracking.textContent).toContain("+2.50%");
   });
+
+  it("renders Telegram tab with delivered entry & exit cards, hides #rank on exits, and shows Sent badge on active transitions", () => {
+    window.localStorage.setItem("mersadx:locale", "en");
+
+    const btcActive = makeCoin("BTCUSDT", {
+      price: 92700,
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        dominant_regime: "coil",
+        transition: "entered",
+        setup_rank: 1,
+      },
+    });
+    const ethRegular = makeCoin("ETHUSDT", {
+      price: 3400,
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        dominant_regime: "trend",
+        transition: "entered",
+        setup_rank: 2,
+      },
+    });
+
+    const telegramHistory = {
+      items: [
+        {
+          id: "SOLUSDT:1h:exit_flipped:2000:2",
+          event_type: "exit_flipped" as const,
+          symbol: "SOLUSDT",
+          timeframe: "1h",
+          direction: "long" as const,
+          setup_rank: 3, // even if backend ever sent a rank, UI must hide it on exits
+          confluence_tier: "fuel_aligned",
+          setup_archetype: "dip_accumulation",
+          dominant_regime: "trend",
+          entry_price: 200,
+          exit_price: 210,
+          delta_pct: 5.0,
+          hold_duration: "1h 24m",
+          ev_atr: -0.1,
+          lcb_atr: -0.25,
+          sent_at: "2026-12-26T00:00:00Z",
+        },
+        {
+          id: "BTCUSDT:1h:entry:1000:1",
+          event_type: "entry" as const,
+          symbol: "BTCUSDT",
+          timeframe: "1h",
+          direction: "long" as const,
+          setup_rank: 1,
+          confluence_tier: "full_confluence",
+          setup_archetype: "squeeze_ignition",
+          dominant_regime: "coil",
+          entry_price: 90000,
+          exit_price: null,
+          delta_pct: null,
+          hold_duration: null,
+          ev_atr: 0.55,
+          lcb_atr: 0.24,
+          sent_at: "2026-12-25T23:00:00Z",
+        },
+      ],
+      active_positions: [
+        {
+          symbol: "BTCUSDT",
+          timeframe: "1h",
+          direction: "long" as const,
+          entry_price: 90000,
+          entered_at: "2026-12-25T23:00:00Z",
+          setup_rank: 1,
+          confluence_tier: "full_confluence",
+          setup_archetype: "squeeze_ignition",
+          dominant_regime: "coil",
+        },
+      ],
+    };
+
+    const onAnalyzeWithAI = vi.fn();
+    wrap(
+      <SignalTransitionFeed
+        coins={[btcActive, ethRegular]}
+        timeframe="1h"
+        telegramHistory={telegramHistory}
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={onAnalyzeWithAI}
+      />
+    );
+
+    // Subtle Sent badge appears ONLY on active Telegram position (BTCUSDT), not ETHUSDT
+    expect(screen.getByTestId("transition-tg-sent-BTCUSDT")).toBeTruthy();
+    expect(screen.queryByTestId("transition-tg-sent-ETHUSDT")).toBeNull();
+
+    // Switch to Telegram (2) tab
+    const tgTab = screen.getByTestId("transition-type-telegram");
+    expect(tgTab.textContent).toContain("Telegram (2)");
+    fireEvent.click(tgTab);
+
+    // Both exit_flipped and entry cards render in newest-first order
+    const cards = screen.getAllByTestId(/^telegram-history-entry-/);
+    expect(cards).toHaveLength(2);
+    expect(cards[0].getAttribute("data-testid")).toBe("telegram-history-entry-SOLUSDT-exit_flipped");
+    expect(cards[1].getAttribute("data-testid")).toBe("telegram-history-entry-BTCUSDT-entry");
+
+    // Badges, #rank visibility (shown on entry, hidden on exit), delta%, hold duration
+    expect(screen.getByTestId("telegram-badge-BTCUSDT-entry").textContent).toContain("SENT · ENTRY");
+    expect(screen.getByTestId("telegram-badge-SOLUSDT-exit_flipped").textContent).toContain("SENT · EXIT · FLIPPED");
+    expect(screen.getByTestId("telegram-rank-BTCUSDT").textContent).toBe("#1");
+    expect(screen.queryByTestId("telegram-rank-SOLUSDT")).toBeNull();
+    expect(screen.getByTestId("telegram-delta-SOLUSDT-exit_flipped").textContent).toBe("+5.00%");
+    expect(screen.getByTestId("telegram-hold-SOLUSDT").textContent).toContain("1h 24m");
+    expect(cards[0].textContent).toContain("Fuel");
+    expect(cards[1].textContent).toContain("Full");
+    expect(cards[1].textContent).toContain("$90,000.00");
+
+    // Watchlist and AI buttons exist and work
+    expect(screen.getByTestId("telegram-watchlist-btn-SOLUSDT")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("telegram-ai-btn-BTCUSDT"));
+    expect(onAnalyzeWithAI).toHaveBeenCalledWith("BTCUSDT", expect.objectContaining({ symbol: "BTCUSDT" }));
+  });
 });

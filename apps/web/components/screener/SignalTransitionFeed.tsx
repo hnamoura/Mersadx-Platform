@@ -36,13 +36,21 @@ import {
   type SetupArchetype,
   type SignalDirection,
   type SignalTransition,
+  type TelegramHistoryItem,
+  type TelegramHistoryResponse,
 } from "@/lib/screener-intelligence";
 
 export const TRANSITION_FEED_STORAGE_KEY = "mersadx:screener-transitions:v1";
 export const TRANSITION_CHIME_STORAGE_KEY = "mersadx:screener-transition-chime";
 export const MAX_TRANSITION_ENTRIES = 60;
 
-export type TransitionTypeFilter = "new_flip" | "all" | "entered" | "flipped" | "exited";
+export type TransitionTypeFilter =
+  | "new_flip"
+  | "all"
+  | "entered"
+  | "flipped"
+  | "exited"
+  | "telegram";
 export type TransitionDirectionFilter = "all" | "long" | "short";
 export type TransitionSortMode = "latest" | "best_rank";
 export type TransitionQuantFilter =
@@ -455,16 +463,38 @@ const QUANT_FILTER_PILLS: Array<{
   { id: "negative_funding", labelAr: "تمويل سالب", labelEn: "Negative Funding" },
 ];
 
+function formatTelegramPrice(price: number | null | undefined): string {
+  if (!isFiniteNumber(price) || price <= 0) return "—";
+  const ap = Math.abs(price);
+  if (ap >= 1000) {
+    return `$${price.toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }
+  if (ap >= 10) {
+    return `$${price.toLocaleString("en-US", {
+      minimumFractionDigits: 3,
+      maximumFractionDigits: 3,
+    })}`;
+  }
+  if (ap >= 1) return `$${price.toFixed(4)}`;
+  if (ap >= 0.01) return `$${price.toFixed(5)}`;
+  return `$${price.toFixed(7).replace(/\.?0+$/, "")}`;
+}
+
 export interface SignalTransitionFeedProps {
   coins: ScreenerCoinIntelligence[];
   timeframe: string;
+  telegramHistory?: TelegramHistoryResponse | null;
   onSelectSymbol: (symbol: string) => void;
-  onAnalyzeWithAI: (symbol: string, coin: ScreenerCoinIntelligence) => void;
+  onAnalyzeWithAI: (symbol: string, coin: ScreenerCoinIntelligence | null) => void;
 }
 
 export function SignalTransitionFeed({
   coins,
   timeframe,
+  telegramHistory = null,
   onSelectSymbol,
   onAnalyzeWithAI,
 }: SignalTransitionFeedProps) {
@@ -779,9 +809,43 @@ export function SignalTransitionFeed({
     searchText,
   ]);
 
-  const totalPoolCount = quantFilters.has("building")
-    ? Math.max(entries.length, filteredEntries.length)
-    : entries.length;
+  const telegramItems = React.useMemo<TelegramHistoryItem[]>(() => {
+    const raw = telegramHistory?.items;
+    return Array.isArray(raw) ? raw : [];
+  }, [telegramHistory]);
+
+  const activeTelegramKeys = React.useMemo(() => {
+    const set = new Set<string>();
+    for (const pos of telegramHistory?.active_positions ?? []) {
+      if (!pos?.symbol || !pos?.timeframe) continue;
+      set.add(`${pos.symbol.toUpperCase()}:${pos.timeframe.toLowerCase()}`);
+    }
+    return set;
+  }, [telegramHistory]);
+
+  const filteredTelegramItems = React.useMemo(() => {
+    let list = telegramItems;
+    if (dirFilter !== "all") {
+      list = list.filter((item) => item.direction === dirFilter);
+    }
+    const q = searchText.trim().toUpperCase();
+    if (q) {
+      list = list.filter((item) => item.symbol.toUpperCase().includes(q));
+    }
+    return list;
+  }, [telegramItems, dirFilter, searchText]);
+
+  const isTelegramTab = typeFilter === "telegram";
+
+  const totalPoolCount = isTelegramTab
+    ? telegramItems.length
+    : quantFilters.has("building")
+      ? Math.max(entries.length, filteredEntries.length)
+      : entries.length;
+
+  const displayedCount = isTelegramTab
+    ? filteredTelegramItems.length
+    : filteredEntries.length;
 
   const computeElapsedSeconds = (entry: SignalTransitionEntry): number | null => {
     if (isFiniteNumber(entry.activeAgeSeconds)) {
@@ -812,7 +876,7 @@ export function SignalTransitionFeed({
         >
           <Radio
             className={`w-3.5 h-3.5 ${
-              filteredEntries.length > 0 ? "text-emerald-500 animate-pulse" : "text-muted"
+              displayedCount > 0 ? "text-emerald-500 animate-pulse" : "text-muted"
             }`}
           />
           <span>{tx("إشارات حية الآن", "Live Signal Transitions")}</span>
@@ -820,12 +884,12 @@ export function SignalTransitionFeed({
             dir="ltr"
             data-testid="transition-feed-count"
             className={`px-1.5 py-0.5 rounded-full font-mono tabular-nums text-[10px] font-bold ${
-              filteredEntries.length > 0
+              displayedCount > 0
                 ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/35"
                 : "bg-surface-2 text-muted border border-border"
             }`}
           >
-            {isFiltered ? `${filteredEntries.length} / ${totalPoolCount}` : `${filteredEntries.length}`}
+            {isFiltered ? `${displayedCount} / ${totalPoolCount}` : `${displayedCount}`}
           </span>
           {expanded ? (
             <ChevronUp className="w-3.5 h-3.5 text-muted" />
@@ -916,6 +980,21 @@ export function SignalTransitionFeed({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                data-testid="transition-type-telegram"
+                aria-pressed={typeFilter === "telegram"}
+                onClick={() => setTypeFilter("telegram")}
+                className={`px-1.5 py-0.5 rounded font-semibold transition-colors whitespace-nowrap ${
+                  typeFilter === "telegram"
+                    ? "bg-sky-500 text-white"
+                    : "text-muted hover:text-text"
+                }`}
+              >
+                {locale === "ar"
+                  ? `✈️ تيليجرام (${telegramItems.length})`
+                  : `✈️ Telegram (${telegramItems.length})`}
+              </button>
             </div>
 
             {/* Direction */}
@@ -1041,7 +1120,302 @@ export function SignalTransitionFeed({
             </div>
           </div>
 
-          {totalPoolCount === 0 && filteredEntries.length === 0 ? (
+          {isTelegramTab ? (
+            filteredTelegramItems.length === 0 ? (
+              <p className="text-[11px] text-muted py-1" data-testid="telegram-history-empty">
+                {telegramItems.length === 0
+                  ? tx(
+                      "لم يتم إرسال تنبيهات تيليجرام في هذه الدورة بعد — تظهر هنا تلقائياً عند تسليمها.",
+                      "No delivered Telegram alerts recorded yet — sent entries and exits appear here automatically."
+                    )
+                  : tx(
+                      "لا توجد تنبيهات تيليجرام مطابقة للفلاتر المحددة.",
+                      "No delivered Telegram alerts match the active filters."
+                    )}
+              </p>
+            ) : (
+              <div
+                data-testid="telegram-history-list"
+                className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5"
+              >
+                {filteredTelegramItems.map((item) => {
+                  const isExit = item.event_type === "exit" || item.event_type === "exit_flipped";
+                  const isExitFlipped = item.event_type === "exit_flipped";
+                  const isFlip = item.event_type === "flip";
+                  const liveCoin = liveCoinMap.get(item.symbol.toUpperCase()) ?? null;
+                  const regMeta = item.dominant_regime ? getRegimeMeta(item.dominant_regime) : null;
+                  const confBadge = item.confluence_tier
+                    ? getConfluenceBadge(item.confluence_tier, locale)
+                    : null;
+                  const inWl = watchlistSymbols.has(item.symbol.toUpperCase());
+
+                  const sentTimeStr = (() => {
+                    const parsed = Date.parse(item.sent_at);
+                    if (!Number.isFinite(parsed)) return "—";
+                    return new Date(parsed).toLocaleTimeString(
+                      locale === "ar" ? "ar-EG" : "en-US",
+                      { hour: "2-digit", minute: "2-digit", hour12: false }
+                    );
+                  })();
+
+                  const badgeClass = isExitFlipped
+                    ? "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-400"
+                    : isExit
+                      ? "border-slate-400/40 bg-slate-500/15 text-slate-700 dark:text-slate-300"
+                      : "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400";
+
+                  const badgeLabel = isExitFlipped
+                    ? tx("✈️ مُرسل · خروج انقلاب", "✈️ SENT · EXIT · FLIPPED")
+                    : isExit
+                      ? tx("✈️ مُرسل · خروج", "✈️ SENT · EXIT")
+                      : isFlip
+                        ? tx("✈️ مُرسل · انقلاب", "✈️ SENT · FLIP")
+                        : tx("✈️ مُرسل · دخول", "✈️ SENT · ENTRY");
+
+                  const dirBadgeClass =
+                    item.direction === "long"
+                      ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/35"
+                      : item.direction === "short"
+                        ? "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/35"
+                        : "bg-surface text-muted border-border";
+
+                  const showRank = !isExit && isFiniteNumber(item.setup_rank);
+
+                  const entryPx = isFiniteNumber(item.entry_price) && item.entry_price > 0
+                    ? item.entry_price
+                    : null;
+                  const exitPx = isFiniteNumber(item.exit_price) && item.exit_price > 0
+                    ? item.exit_price
+                    : null;
+                  const livePrice =
+                    liveCoin && isFiniteNumber(liveCoin.price) && liveCoin.price > 0
+                      ? liveCoin.price
+                      : null;
+                  const elapsedSec = (() => {
+                    const parsed = Date.parse(item.sent_at);
+                    if (!Number.isFinite(parsed)) return null;
+                    return Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+                  })();
+
+                  const displayDeltaPct = isExit
+                    ? isFiniteNumber(item.delta_pct)
+                      ? item.delta_pct
+                      : null
+                    : computePlausibleReturnPct(
+                        entryPx,
+                        livePrice,
+                        null,
+                        item.direction ?? "neutral",
+                        elapsedSec
+                      );
+
+                  return (
+                    <div
+                      key={item.id}
+                      data-testid={`telegram-history-entry-${item.symbol}-${item.event_type}`}
+                      onClick={() => onSelectSymbol(item.symbol)}
+                      role="button"
+                      tabIndex={0}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onSelectSymbol(item.symbol);
+                        }
+                      }}
+                      className="shrink-0 min-w-[260px] max-w-[310px] rounded-lg border border-sky-500/30 bg-surface-2 hover:border-sky-400/70 p-2 text-[11px] space-y-1 cursor-pointer transition-colors"
+                    >
+                      <div className="flex items-center justify-between gap-1.5">
+                        <div className="flex items-center gap-1 min-w-0">
+                          {showRank && (
+                            <span
+                              dir="ltr"
+                              data-testid={`telegram-rank-${item.symbol}`}
+                              className={`px-1 py-0.2 rounded border font-mono text-[9px] font-bold shrink-0 ${
+                                (item.setup_rank as number) <= 3
+                                  ? "border-accent/50 bg-accent/15 text-accent"
+                                  : "border-border bg-surface text-muted"
+                              }`}
+                            >
+                              #{item.setup_rank}
+                            </span>
+                          )}
+                          <span dir="ltr" className="font-mono font-bold text-text truncate">
+                            {item.symbol}
+                          </span>
+                          <span dir="ltr" className="text-[10px] font-mono text-muted">
+                            {item.timeframe}
+                          </span>
+                        </div>
+                        <span
+                          dir="ltr"
+                          className="text-[10px] font-mono tabular-nums text-muted shrink-0"
+                        >
+                          {sentTimeStr}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span
+                          data-testid={`telegram-badge-${item.symbol}-${item.event_type}`}
+                          className={`px-1.5 py-0.5 rounded border text-[9px] font-bold whitespace-nowrap ${badgeClass}`}
+                        >
+                          {badgeLabel}
+                        </span>
+                        {item.direction && (
+                          <span
+                            className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${dirBadgeClass}`}
+                          >
+                            {item.direction === "long"
+                              ? tx("▲ شراء", "▲ Long")
+                              : item.direction === "short"
+                                ? tx("▼ بيع", "▼ Short")
+                                : tx("● محايد", "● Neutral")}
+                          </span>
+                        )}
+                      </div>
+
+                      {(confBadge || item.setup_archetype || regMeta) && (
+                        <div className="flex flex-wrap items-center gap-1 text-[9px]">
+                          {confBadge && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded border font-medium whitespace-nowrap ${confBadge.className}`}
+                            >
+                              {confBadge.shortLabel}
+                            </span>
+                          )}
+                          {item.setup_archetype && (
+                            <span className="px-1.5 py-0.5 rounded bg-surface border border-border text-text font-medium whitespace-nowrap">
+                              {getArchetypeLabel(item.setup_archetype, locale)}
+                            </span>
+                          )}
+                          {regMeta && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded-full border font-medium whitespace-nowrap ${regMeta.pillClass}`}
+                            >
+                              {locale === "ar" ? regMeta.labelAr : regMeta.labelEn}
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-muted">
+                        <span dir="ltr">
+                          {tx("الدخول", "Entry")}{" "}
+                          <span className="text-text font-semibold">
+                            {formatTelegramPrice(entryPx)}
+                          </span>
+                          {isExit && exitPx !== null ? (
+                            <>
+                              {" "}
+                              →{" "}
+                              <span className="text-text font-semibold">
+                                {formatTelegramPrice(exitPx)}
+                              </span>
+                            </>
+                          ) : null}
+                        </span>
+                        <span
+                          dir="ltr"
+                          data-testid={`telegram-delta-${item.symbol}-${item.event_type}`}
+                          className={
+                            displayDeltaPct === null
+                              ? "text-muted"
+                              : displayDeltaPct > 0
+                                ? "text-up font-semibold"
+                                : displayDeltaPct < 0
+                                  ? "text-down font-semibold"
+                                  : "text-muted"
+                          }
+                        >
+                          {displayDeltaPct !== null
+                            ? `${displayDeltaPct > 0 ? "+" : ""}${displayDeltaPct.toFixed(2)}%`
+                            : "—"}
+                        </span>
+                      </div>
+
+                      {(isExit && item.hold_duration) ||
+                      isFiniteNumber(item.ev_atr) ||
+                      isFiniteNumber(item.lcb_atr) ? (
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-muted">
+                          <span className="inline-flex items-center gap-1">
+                            {isExit && item.hold_duration ? (
+                              <span
+                                data-testid={`telegram-hold-${item.symbol}`}
+                                className="inline-flex items-center gap-0.5"
+                              >
+                                <Clock className="w-2.5 h-2.5" />
+                                <span>{item.hold_duration}</span>
+                              </span>
+                            ) : isFiniteNumber(item.ev_atr) ? (
+                              <span>EV {formatSignedAtr(item.ev_atr, 2)}</span>
+                            ) : null}
+                          </span>
+                          {isFiniteNumber(item.lcb_atr) ? (
+                            <span className={item.lcb_atr > 0 ? "text-up" : "text-muted"}>
+                              LCB {formatSignedAtr(item.lcb_atr, 2)}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      <div className="flex items-center justify-end gap-1 pt-0.5 border-t border-border/60">
+                        <button
+                          type="button"
+                          data-testid={`telegram-watchlist-btn-${item.symbol}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (inWl) {
+                              removeFromWatchlist(item.symbol);
+                              toast.add({
+                                title: tx(
+                                  `تمت إزالة ${item.symbol} من المراقبة`,
+                                  `Removed ${item.symbol} from Watchlist`
+                                ),
+                                type: "info",
+                              });
+                            } else {
+                              addToWatchlist(item.symbol);
+                              toast.add({
+                                title: tx(
+                                  `تمت إضافة ${item.symbol} للمراقبة`,
+                                  `Added ${item.symbol} to Watchlist`
+                                ),
+                                type: "success",
+                              });
+                            }
+                          }}
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors ${
+                            inWl
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 hover:bg-rose-500/20 hover:text-rose-400 hover:border-rose-500/40"
+                              : "border-border bg-surface text-muted hover:text-text hover:border-accent"
+                          }`}
+                        >
+                          {inWl ? (
+                            <Check className="w-2.5 h-2.5" />
+                          ) : (
+                            <Plus className="w-2.5 h-2.5" />
+                          )}
+                          <span>{inWl ? tx("مراقبة", "Watching") : tx("مراقبة", "Watchlist")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`telegram-ai-btn-${item.symbol}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAnalyzeWithAI(item.symbol, liveCoin);
+                          }}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-accent hover:bg-accent-hover text-white text-[10px] font-semibold transition-colors"
+                        >
+                          <Sparkles className="w-2.5 h-2.5" />
+                          <span>AI</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : totalPoolCount === 0 && filteredEntries.length === 0 ? (
             <p className="text-[11px] text-muted py-1">
               {tx(
                 "لا توجد تحولات إشارة جديدة في هذه الجلسة بعد — يتم الرصد تلقائياً مع كل تحديث.",
@@ -1202,6 +1576,20 @@ export function SignalTransitionFeed({
                                 ? tx("مراقبة · تشكّل", "WATCH · BUILDING")
                                 : tx("خروج", "EXIT")}
                         </span>
+                        {activeTelegramKeys.has(
+                          `${entry.symbol.toUpperCase()}:${entry.timeframe.toLowerCase()}`
+                        ) && (
+                          <span
+                            data-testid={`transition-tg-sent-${entry.symbol}`}
+                            title={tx(
+                              "تم إرسال هذه الإشارة إلى تيليجرام",
+                              "Alert sent to Telegram"
+                            )}
+                            className="px-1 py-0.2 rounded border border-sky-500/35 bg-sky-500/15 text-sky-700 dark:text-sky-300 text-[9px] font-semibold whitespace-nowrap shrink-0"
+                          >
+                            {tx("✈️ أُرسلت", "✈️ Sent")}
+                          </span>
+                        )}
                       </div>
                       <span
                         dir="ltr"

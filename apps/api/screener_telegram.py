@@ -31,6 +31,7 @@ logger = logging.getLogger("mersadx.screener.telegram")
 _DEFAULT_PUBLIC_URL = "https://mersadx.com"
 _TELEGRAM_API_BASE = "https://api.telegram.org"
 _MAX_COOLDOWN_ENTRIES = 2000
+_MAX_SENT_HISTORY = 50
 _TRACKED_TTL_SEC = 7 * 86400.0
 _MAX_QUEUE_SIZE = 50
 _DEFAULT_MAX_PER_SCAN = 5
@@ -78,11 +79,41 @@ _DROP_REASON_KEYS: Tuple[str, ...] = (
     "chop",
     "extended",
     "rank",
+    "confluence",
     "not_actionable",
     "cooldown",
     "no_loop",
     "disabled",
 )
+
+_CONFLUENCE_RANK: Dict[str, int] = {
+    "tech": 0,
+    "tech_only": 0,
+    "fuel": 1,
+    "fuel_aligned": 1,
+    "full": 2,
+    "full_confluence": 2,
+}
+
+_VALID_MIN_CONFLUENCE: Dict[str, str] = {
+    "tech": "tech",
+    "tech_only": "tech",
+    "fuel": "fuel",
+    "fuel_aligned": "fuel",
+    "full": "full",
+    "full_confluence": "full",
+}
+
+
+def confluence_tier_rank(raw: Any) -> int:
+    key = str(raw or "").strip().lower()
+    return _CONFLUENCE_RANK.get(key, 0)
+
+
+def _parse_min_confluence(raw: Optional[str], default: str = "fuel") -> str:
+    if raw is None or not raw.strip():
+        return default
+    return _VALID_MIN_CONFLUENCE.get(raw.strip().lower(), default)
 
 
 def normalize_transition(raw: Any) -> str:
@@ -160,6 +191,18 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
     if entry_px is not None and entry_px <= 0.0:
         entry_px = None
 
+    q = coin.get("quant") if isinstance(coin.get("quant"), Mapping) else {}
+    ev_atr = _finite(sig.get("smoothed_ev"))
+    if ev_atr is None:
+        ev_atr = _finite(q.get("expected_value_atr"))
+    lcb_atr = _finite(sig.get("smoothed_ev_lcb"))
+    if lcb_atr is None:
+        lcb_atr = _finite(q.get("ev_lcb"))
+
+    live_px = _finite(coin.get("price"))
+    if live_px is not None and live_px <= 0.0:
+        live_px = None
+
     return {
         "transition": transition,
         "is_actionable": is_actionable,
@@ -173,6 +216,9 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
         "direction": direction,
         "building_direction": building_direction,
         "entry_price": entry_px,
+        "price": live_px,
+        "ev_atr": ev_atr,
+        "lcb_atr": lcb_atr,
     }
 
 
@@ -304,6 +350,7 @@ class TelegramConfig:
     timeframes: Tuple[str, ...]
     directions: Tuple[str, ...]
     max_rank: int
+    min_confluence: str
     include_igniting_building: bool
     alert_exits: bool
     cooldown_sec: int
@@ -326,6 +373,7 @@ def load_telegram_config() -> TelegramConfig:
     timeframes = _parse_csv(os.getenv("TELEGRAM_ALERT_TIMEFRAMES"), ("1h", "4h"), lower=True)
     directions = _parse_directions(os.getenv("TELEGRAM_ALERT_DIRECTIONS"))
     max_rank = _parse_int(os.getenv("TELEGRAM_MAX_RANK"), 5, minimum=1)
+    min_confluence = _parse_min_confluence(os.getenv("TELEGRAM_MIN_CONFLUENCE"), "fuel")
     include_igniting_building = _parse_bool(os.getenv("TELEGRAM_INCLUDE_IGNITING_BUILDING"), False)
     alert_exits = _parse_bool(os.getenv("TELEGRAM_ALERT_EXITS"), True)
     cooldown_sec = _parse_int(os.getenv("TELEGRAM_COOLDOWN_SEC"), 2700, minimum=0)
@@ -344,6 +392,7 @@ def load_telegram_config() -> TelegramConfig:
         timeframes=timeframes,
         directions=directions,
         max_rank=max_rank,
+        min_confluence=min_confluence,
         include_igniting_building=include_igniting_building,
         alert_exits=alert_exits,
         cooldown_sec=cooldown_sec,
@@ -367,6 +416,8 @@ def _evaluate_coin_qualification(
     confluence_tier = f["confluence_tier"]
     rank = f["setup_rank"]
 
+    min_conf_rank = confluence_tier_rank(config.min_confluence)
+
     if transition in ("entered", "flipped"):
         if not is_actionable:
             return None, "not_actionable"
@@ -379,6 +430,8 @@ def _evaluate_coin_qualification(
         direction = f["direction"]
         if direction not in ("long", "short") or direction not in config.directions:
             return None, "direction"
+        if confluence_tier_rank(confluence_tier) < min_conf_rank:
+            return None, "confluence"
         return (0, rank, direction, "confirmed"), None
 
     if transition == "building":
@@ -409,6 +462,8 @@ def _evaluate_coin_qualification(
         direction = f["direction"]
         if direction not in ("long", "short") or direction not in config.directions:
             return None, "direction"
+        if confluence_tier_rank(confluence_tier) < min_conf_rank:
+            return None, "confluence"
         return (0, rank, direction, "confirmed"), None
 
     return None, "transition"
@@ -747,7 +802,11 @@ class TelegramDispatcher:
         self._drop_reasons: Dict[str, int] = {k: 0 for k in _DROP_REASON_KEYS}
         self._candidates_seen: int = 0
         self._last_enqueued_symbols: Deque[Dict[str, Any]] = deque(maxlen=5)
-        self._queue: Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any]]]] = None
+        self._sent_history: Deque[Dict[str, Any]] = deque(maxlen=_MAX_SENT_HISTORY)
+        self._history_seq: int = 0
+        self._queue: Optional[
+            asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any], Optional[Dict[str, Any]]]]
+        ] = None
         self._worker_task: Optional[asyncio.Task[None]] = None
 
         self.sent_count: int = 0
@@ -793,7 +852,7 @@ class TelegramDispatcher:
 
     def _ensure_queue_and_worker_on_loop(
         self,
-    ) -> Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any]]]]:
+    ) -> Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any], Optional[Dict[str, Any]]]]]:
         if self._queue is None:
             self._queue = asyncio.Queue(maxsize=_MAX_QUEUE_SIZE)
         if self._worker_task is None or self._worker_task.done():
@@ -805,7 +864,9 @@ class TelegramDispatcher:
             self._worker_task = loop.create_task(self._worker_loop())
         return self._queue
 
-    def _enqueue_item_on_loop(self, item: Tuple[TelegramConfig, str, Dict[str, Any]]) -> bool:
+    def _enqueue_item_on_loop(
+        self, item: Tuple[TelegramConfig, str, Dict[str, Any], Optional[Dict[str, Any]]]
+    ) -> bool:
         queue = self._ensure_queue_and_worker_on_loop()
         if queue is None:
             self._inc_drop("no_loop")
@@ -818,7 +879,9 @@ class TelegramDispatcher:
             logger.warning("Telegram alert queue full; dropping excess alert")
             return False
 
-    def _dispatch_enqueue(self, item: Tuple[TelegramConfig, str, Dict[str, Any]]) -> bool:
+    def _dispatch_enqueue(
+        self, item: Tuple[TelegramConfig, str, Dict[str, Any], Optional[Dict[str, Any]]]
+    ) -> bool:
         """Thread-safe queue push: direct on the attached loop, call_soon_threadsafe from worker threads."""
         running: Optional[asyncio.AbstractEventLoop]
         try:
@@ -968,7 +1031,19 @@ class TelegramDispatcher:
                 score = fields["setup_score"] or 0.0
                 candidates.append((stage_tier, rank, -score, sym, direction, stage, coin))
 
-            selected_entries: List[Tuple[str, str, str, int, Optional[float], str, Dict[str, Any]]] = []
+            selected_entries: List[
+                Tuple[
+                    str,
+                    str,
+                    str,
+                    int,
+                    Optional[float],
+                    str,
+                    Dict[str, Any],
+                    Optional[Dict[str, Any]],
+                    Dict[str, Any],
+                ]
+            ] = []
             if candidates:
                 candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
                 for _, rank, _, sym, direction, stage, coin in candidates:
@@ -992,7 +1067,30 @@ class TelegramDispatcher:
                         public_url=config.public_url,
                         rvol_ratio=rvol_ratio,
                     )
-                    selected_entries.append((sym, direction, stage, rank, entry_px, text, markup))
+                    history_meta: Optional[Dict[str, Any]] = None
+                    if stage == "confirmed":
+                        self._history_seq += 1
+                        event_type = "flip" if fields["transition"] == "flipped" else "entry"
+                        history_meta = {
+                            "id": f"{sym}:{tf}:{event_type}:{int(now_s * 1000)}:{self._history_seq}",
+                            "event_type": event_type,
+                            "symbol": sym,
+                            "timeframe": tf,
+                            "direction": direction,
+                            "setup_rank": rank,
+                            "confluence_tier": fields["confluence_tier"] or None,
+                            "setup_archetype": fields["setup_archetype"] or None,
+                            "dominant_regime": fields["dominant_regime"] or None,
+                            "entry_price": entry_px,
+                            "exit_price": None,
+                            "delta_pct": None,
+                            "hold_duration": None,
+                            "ev_atr": fields["ev_atr"],
+                            "lcb_atr": fields["lcb_atr"],
+                        }
+                    selected_entries.append(
+                        (sym, direction, stage, rank, entry_px, text, markup, history_meta, fields)
+                    )
                     if len(selected_entries) >= self._max_per_scan:
                         break
 
@@ -1001,8 +1099,8 @@ class TelegramDispatcher:
         enqueued_tags: List[str] = []
         now_iso = datetime.fromtimestamp(now_s, tz=timezone.utc).isoformat()
         if selected_entries:
-            for sym, direction, stage, rank, entry_px, text, markup in selected_entries:
-                if not self._dispatch_enqueue((config, text, markup)):
+            for sym, direction, stage, rank, entry_px, text, markup, history_meta, fields in selected_entries:
+                if not self._dispatch_enqueue((config, text, markup, history_meta)):
                     break
                 queued += 1
                 enqueued_tags.append(f"#{rank} {sym} {direction}/{stage}")
@@ -1019,16 +1117,20 @@ class TelegramDispatcher:
                     )
                     if stage == "confirmed":
                         self._tracked_positions[(sym, tf)] = {
+                            "alert_id": history_meta["id"] if history_meta is not None else None,
                             "direction": direction,
                             "entry_price": entry_px,
                             "entered_at": now_s,
                             "setup_rank": rank,
+                            "confluence_tier": fields["confluence_tier"] or None,
+                            "setup_archetype": fields["setup_archetype"] or None,
+                            "dominant_regime": fields["dominant_regime"] or None,
                         }
                         self._boot_active_top.discard((sym, tf, direction))
                         confirmed_enqueued_syms.add(sym)
 
         # Exit detection strictly for previously alerted confirmed positions present in this scan
-        exit_candidates: List[Tuple[Tuple[str, str], str, Dict[str, Any], str]] = []
+        exit_candidates: List[Tuple[Tuple[str, str], str, Dict[str, Any], str, Dict[str, Any]]] = []
         with self._lock:
             has_tracked = bool(self._tracked_positions)
         if has_tracked:
@@ -1093,10 +1195,53 @@ class TelegramDispatcher:
                     public_url=config.public_url,
                     now_epoch=now_s,
                 )
-                exit_candidates.append((pos_key, text, markup, f"{sym} {exit_kind}"))
 
-            for pos_key, text, markup, tag in exit_candidates:
-                if not self._dispatch_enqueue((config, text, markup)):
+                tracked_entry_px = _finite(tracked.get("entry_price"))
+                if tracked_entry_px is not None and tracked_entry_px <= 0.0:
+                    tracked_entry_px = None
+                exit_px = fields["price"]
+                delta_pct: Optional[float] = None
+                if tracked_entry_px is not None and exit_px is not None:
+                    raw_delta = (
+                        ((tracked_entry_px - exit_px) / tracked_entry_px) * 100.0
+                        if old_dir == "short"
+                        else ((exit_px - tracked_entry_px) / tracked_entry_px) * 100.0
+                    )
+                    if math.isfinite(raw_delta):
+                        delta_pct = round(raw_delta, 4)
+
+                entered_at_s = _finite(tracked.get("entered_at"))
+                hold_duration = (
+                    _format_duration(now_s - entered_at_s)
+                    if entered_at_s is not None
+                    else None
+                )
+
+                exit_event_type = "exit_flipped" if exit_kind == "flipped" else "exit"
+                with self._lock:
+                    self._history_seq += 1
+                    seq = self._history_seq
+                exit_meta: Dict[str, Any] = {
+                    "id": f"{sym}:{tf}:{exit_event_type}:{int(now_s * 1000)}:{seq}",
+                    "event_type": exit_event_type,
+                    "symbol": sym,
+                    "timeframe": tf,
+                    "direction": old_dir or None,
+                    "setup_rank": None,
+                    "confluence_tier": tracked.get("confluence_tier") or fields["confluence_tier"] or None,
+                    "setup_archetype": tracked.get("setup_archetype") or fields["setup_archetype"] or None,
+                    "dominant_regime": fields["dominant_regime"] or tracked.get("dominant_regime") or None,
+                    "entry_price": tracked_entry_px,
+                    "exit_price": exit_px,
+                    "delta_pct": delta_pct,
+                    "hold_duration": hold_duration,
+                    "ev_atr": fields["ev_atr"],
+                    "lcb_atr": fields["lcb_atr"],
+                }
+                exit_candidates.append((pos_key, text, markup, f"{sym} {exit_kind}", exit_meta))
+
+            for pos_key, text, markup, tag, exit_meta in exit_candidates:
+                if not self._dispatch_enqueue((config, text, markup, exit_meta)):
                     break
                 queued += 1
                 enqueued_tags.append(tag)
@@ -1182,6 +1327,7 @@ class TelegramDispatcher:
         config: TelegramConfig,
         text: str,
         reply_markup: Optional[Dict[str, Any]] = None,
+        history_meta: Optional[Dict[str, Any]] = None,
     ) -> Tuple[int, Optional[str]]:
         if not config.configured:
             return 0, "Telegram credentials not configured"
@@ -1199,7 +1345,23 @@ class TelegramDispatcher:
                 self.last_error = err
                 logger.warning("Telegram dispatch failed: %s", err)
         if delivered > 0:
+            if history_meta is not None:
+                entry = dict(history_meta)
+                entry["sent_at"] = self.last_sent_at or datetime.now(timezone.utc).isoformat()
+                with self._lock:
+                    self._sent_history.appendleft(entry)
             logger.info("Telegram delivered %d/%d message(s)", delivered, len(config.chat_ids))
+        elif history_meta is not None and history_meta.get("event_type") in ("entry", "flip"):
+            # Roll back tracked position if the entry alert itself failed delivery
+            pos_key = (
+                str(history_meta.get("symbol") or "").upper(),
+                str(history_meta.get("timeframe") or "").lower(),
+            )
+            alert_id = history_meta.get("id")
+            with self._lock:
+                existing = self._tracked_positions.get(pos_key)
+                if existing is not None and existing.get("alert_id") == alert_id:
+                    self._tracked_positions.pop(pos_key, None)
         return delivered, last_err
 
     async def _worker_loop(self) -> None:
@@ -1207,7 +1369,7 @@ class TelegramDispatcher:
         last_dispatch_mono = 0.0
         while True:
             try:
-                config, text, markup = await self._queue.get()
+                config, text, markup, history_meta = await self._queue.get()
             except asyncio.CancelledError:
                 raise
             try:
@@ -1216,7 +1378,12 @@ class TelegramDispatcher:
                     wait_s = self._min_interval_sec - elapsed
                     if wait_s > 0.0:
                         await asyncio.sleep(wait_s)
-                await self._deliver_message(config, text, reply_markup=markup)
+                await self._deliver_message(
+                    config,
+                    text,
+                    reply_markup=markup,
+                    history_meta=history_meta,
+                )
                 last_dispatch_mono = time.monotonic()
             except asyncio.CancelledError:
                 raise
@@ -1257,6 +1424,35 @@ class TelegramDispatcher:
             "error": err if delivered == 0 else None,
         }
 
+    def get_history(self, limit: int = _MAX_SENT_HISTORY) -> Dict[str, Any]:
+        safe_limit = max(1, min(_MAX_SENT_HISTORY, int(limit or _MAX_SENT_HISTORY)))
+        with self._lock:
+            items = [dict(item) for item in list(self._sent_history)[:safe_limit]]
+            active_positions = []
+            for (sym, pos_tf), pos in self._tracked_positions.items():
+                entered_at_s = _finite(pos.get("entered_at"))
+                active_positions.append(
+                    {
+                        "symbol": sym,
+                        "timeframe": pos_tf,
+                        "direction": pos.get("direction"),
+                        "entry_price": pos.get("entry_price"),
+                        "entered_at": (
+                            datetime.fromtimestamp(entered_at_s, tz=timezone.utc).isoformat()
+                            if entered_at_s is not None
+                            else None
+                        ),
+                        "setup_rank": pos.get("setup_rank"),
+                        "confluence_tier": pos.get("confluence_tier"),
+                        "setup_archetype": pos.get("setup_archetype"),
+                        "dominant_regime": pos.get("dominant_regime"),
+                    }
+                )
+        return {
+            "items": items,
+            "active_positions": active_positions,
+        }
+
     def get_status(self) -> Dict[str, Any]:
         config = load_telegram_config()
         with self._lock:
@@ -1275,6 +1471,7 @@ class TelegramDispatcher:
             "timeframes": list(config.timeframes),
             "directions": list(config.directions),
             "max_rank": config.max_rank,
+            "min_confluence": config.min_confluence,
             "include_igniting_building": config.include_igniting_building,
             "alert_exits": config.alert_exits,
             "tracked_positions_count": tracked_count,

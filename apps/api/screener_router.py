@@ -84,6 +84,16 @@ async def screener_engine_health(
     return await engine.get_engine_health(market=market, timeframe=timeframe)
 
 
+@telegram_router.get("/history")
+async def screener_telegram_history(
+    request: Request,
+    limit: int = Query(50, ge=1, le=50),
+) -> Dict[str, Any]:
+    """Return delivered Telegram signal history and active positions (no secrets)."""
+    _rate_limit(request)
+    return get_telegram_dispatcher().get_history(limit=limit)
+
+
 @telegram_router.get("/status")
 async def screener_telegram_status(
     _admin: Dict[str, Any] = Depends(require_admin),

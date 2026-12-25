@@ -19,6 +19,7 @@ import {
   fetchScreenerEngineHealth,
   fetchScreenerIntelligence,
   fetchSymbolIntelligence,
+  fetchTelegramHistory,
   formatExchangeChip,
   formatFundingRatePct,
   formatNullablePercent,
@@ -667,6 +668,14 @@ export default function ScreenerPage() {
     refetchInterval: 60000,
     staleTime: 30000,
     retry: 1,
+  });
+
+  const telegramHistoryQuery = useQuery({
+    queryKey: ["screener-telegram-history"],
+    queryFn: ({ signal }) => fetchTelegramHistory(50, signal),
+    refetchInterval: 45000,
+    staleTime: 25000,
+    retry: 0,
   });
 
   const intelBySymbol = React.useMemo(() => {
@@ -1454,6 +1463,7 @@ export default function ScreenerPage() {
               setScanTrigger((c) => c + 1);
               void intelQuery.refetch();
               void healthQuery.refetch();
+              void telegramHistoryQuery.refetch();
             }}
             disabled={scanningTa || intelQuery.isFetching}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-border bg-surface-2 text-xs text-accent hover:border-accent disabled:opacity-50"
@@ -1509,6 +1519,7 @@ export default function ScreenerPage() {
       <SignalTransitionFeed
         coins={intelQuery.data?.coins ?? []}
         timeframe={taTimeframe}
+        telegramHistory={telegramHistoryQuery.data ?? null}
         onSelectSymbol={handleSelectTransitionSymbol}
         onAnalyzeWithAI={(sym, coin) => handleAnalyzeWithAI(sym, coin)}
       />

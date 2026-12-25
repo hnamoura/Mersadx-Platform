@@ -495,6 +495,69 @@ export async function fetchSymbolIntelligence(
   return (await res.json()) as SymbolIntelligenceResponse;
 }
 
+export type TelegramHistoryEventType = "entry" | "flip" | "exit" | "exit_flipped";
+
+export interface TelegramHistoryItem {
+  id: string;
+  event_type: TelegramHistoryEventType;
+  symbol: string;
+  timeframe: string;
+  direction: SignalDirection | null;
+  setup_rank: number | null;
+  confluence_tier: string | null;
+  setup_archetype: string | null;
+  dominant_regime: string | null;
+  entry_price: number | null;
+  exit_price: number | null;
+  delta_pct: number | null;
+  hold_duration: string | null;
+  ev_atr: number | null;
+  lcb_atr: number | null;
+  sent_at: string;
+}
+
+export interface TelegramActivePosition {
+  symbol: string;
+  timeframe: string;
+  direction: SignalDirection | null;
+  entry_price: number | null;
+  entered_at: string | null;
+  setup_rank: number | null;
+  confluence_tier: string | null;
+  setup_archetype: string | null;
+  dominant_regime: string | null;
+}
+
+export interface TelegramHistoryResponse {
+  items: TelegramHistoryItem[];
+  active_positions: TelegramActivePosition[];
+}
+
+export async function fetchTelegramHistory(
+  limit = 50,
+  signal?: AbortSignal
+): Promise<TelegramHistoryResponse> {
+  const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
+  const url = `${getApiBaseUrl()}/api/screener/telegram/history?limit=${safeLimit}`;
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal,
+    });
+    if (!res.ok) {
+      return { items: [], active_positions: [] };
+    }
+    const data = (await res.json()) as Partial<TelegramHistoryResponse>;
+    return {
+      items: Array.isArray(data?.items) ? data.items : [],
+      active_positions: Array.isArray(data?.active_positions) ? data.active_positions : [],
+    };
+  } catch {
+    return { items: [], active_positions: [] };
+  }
+}
+
 export async function fetchScreenerEngineHealth(
   timeframe: ScreenerIntelTimeframe = "1h",
   market: ScreenerMarket = "crypto",
@@ -726,6 +789,7 @@ export function getConfluenceBadge(
   locale: "ar" | "en"
 ): { label: string; shortLabel: string; className: string } {
   switch (tier) {
+    case "full":
     case "full_confluence":
       return {
         label: locale === "ar" ? "توافق كامل" : "Full Confluence",
@@ -733,6 +797,7 @@ export function getConfluenceBadge(
         className:
           "border-cyan-500/40 bg-cyan-500/15 text-cyan-700 dark:text-cyan-300",
       };
+    case "fuel":
     case "fuel_aligned":
       return {
         label: locale === "ar" ? "وقود متوافق" : "Fuel Aligned",
