@@ -32,6 +32,7 @@ export const ConfirmationCard: React.FC<ChatSlotProps["confirmation_card"]> = ({
     setAlertsModalOpen,
     placePaperOrder,
     clearDrawings,
+    resetPaperAccount,
   } = useChartStore();
 
   const submittingRef = React.useRef(false);
@@ -132,7 +133,13 @@ export const ConfirmationCard: React.FC<ChatSlotProps["confirmation_card"]> = ({
 
         usePaperStore.getState().setPaperTerminalOpen(true);
       } else if (isDestructive) {
-        if (typeof clearDrawings === "function") {
+        if (payload.action.type === "reset_paper_account") {
+          if (typeof resetPaperAccount === "function") {
+            resetPaperAccount();
+          } else {
+            usePaperStore.getState().resetPaperAccount();
+          }
+        } else if (typeof clearDrawings === "function") {
           clearDrawings();
         } else {
           useDrawingStore.getState().clearDrawings(activeSymbol);

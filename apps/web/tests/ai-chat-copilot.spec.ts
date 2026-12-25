@@ -93,6 +93,42 @@ async function mockExternalAndAIRoutes(page: Page) {
     const body = route.request().postDataJSON() as { message?: string };
     const msg = String(body?.message ?? "").toLowerCase();
 
+    if (msg.includes("reset") && msg.includes("paper")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          reply: "Account wipe requires confirmation.",
+          actions: [],
+          citations: [],
+          confirmation_required: {
+            kind: "destructive",
+            title_ar: "تأكيد تصفير الحساب التجريبي",
+            title_en: "Confirm Reset Paper Account",
+            summary_ar: "سيتم حذف جميع الصفقات الورقية وإعادة الرصيد.",
+            summary_en: "This will wipe all paper orders and reset the balance.",
+            action: { type: "reset_paper_account", params: {} },
+          },
+          quota_remaining: 9,
+          provider: "mock-llm",
+        }),
+      });
+    }
+
+    if (msg.includes("bold")) {
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          reply: "Key level: **اختراق أعلى** 70000 using `BTCUSDT`.",
+          actions: [],
+          citations: [],
+          quota_remaining: 9,
+          provider: "mock-llm",
+        }),
+      });
+    }
+
     if (msg.includes("order")) {
       return route.fulfill({
         status: 200,
@@ -218,7 +254,7 @@ test("AI chat persists across /chart → /screener → /journal with RTL & zero 
   expect(errors).toEqual([]);
 });
 
-test("confirm-before-commit cards require explicit confirmation for alert and paper order", async ({
+test("reset_paper_account renders ConfirmationCard while markdown renders bold safely without literal asterisks", async ({
   page,
 }) => {
   const errors: string[] = [];
@@ -230,32 +266,30 @@ test("confirm-before-commit cards require explicit confirmation for alert and pa
   await page.getByTestId("ai-chat-fab").click();
   const input = page.getByTestId("ai-chat-input");
 
-  // Paper order draft card
-  await input.fill("draft a buy paper order for BTCUSDT");
+  // 1. Destructive account wipe -> ConfirmationCard required
+  await input.fill("reset paper account");
   await page.getByTestId("ai-chat-send-btn").click();
 
-  const orderCard = page.getByTestId("ai-chat-confirm-card").last();
-  await expect(orderCard).toBeVisible({ timeout: 15_000 });
-  await expect(orderCard).toHaveAttribute("data-kind", "place_paper_order");
-  await expect(orderCard).toHaveAttribute("data-status", "pending");
+  const wipeCard = page.getByTestId("ai-chat-confirm-card").last();
+  await expect(wipeCard).toBeVisible({ timeout: 15_000 });
+  await expect(wipeCard).toHaveAttribute("data-kind", "destructive");
+  await expect(wipeCard).toHaveAttribute("data-status", "pending");
 
-  // Verify zero backdrop-filter on confirmation card
-  const cardBlur = await orderCard.evaluate((el) => window.getComputedStyle(el).backdropFilter);
+  const cardBlur = await wipeCard.evaluate((el) => window.getComputedStyle(el).backdropFilter);
   expect(cardBlur).toBe("none");
 
-  await orderCard.getByTestId("ai-chat-confirm-btn").click();
-  await expect(orderCard).toHaveAttribute("data-status", "confirmed");
-  await expect(orderCard.getByTestId("ai-chat-confirm-status")).toBeVisible();
+  await wipeCard.getByTestId("ai-chat-cancel-btn").click();
+  await expect(wipeCard).toHaveAttribute("data-status", "cancelled");
 
-  // Alert draft card -> Cancel leaves it cancelled
-  await input.fill("create an alert for BTCUSDT");
+  // 2. Markdown bold & inline code render safely (zero literal **)
+  await input.fill("show bold markdown");
   await page.getByTestId("ai-chat-send-btn").click();
-
-  const alertCard = page.getByTestId("ai-chat-confirm-card").last();
-  await expect(alertCard).toBeVisible({ timeout: 15_000 });
-  await expect(alertCard).toHaveAttribute("data-kind", "create_alert");
-  await alertCard.getByTestId("ai-chat-cancel-btn").click();
-  await expect(alertCard).toHaveAttribute("data-status", "cancelled");
+  const lastMsg = page.getByTestId("ai-chat-msg-assistant").last();
+  await expect(lastMsg).toContainText("اختراق أعلى", { timeout: 15_000 });
+  const strongCount = await lastMsg.locator("strong").count();
+  expect(strongCount).toBeGreaterThanOrEqual(1);
+  const rawText = (await lastMsg.textContent()) ?? "";
+  expect(rawText).not.toContain("**");
 
   expect(errors).toEqual([]);
 });

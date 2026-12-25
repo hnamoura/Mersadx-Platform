@@ -1002,3 +1002,139 @@ def test_broadened_send_phrase_and_hallucination_pipeline():
     assert ai_chat._strip_trailing_send_command("open btc 1h, okay send.") == "open btc 1h"
     assert ai_chat._strip_trailing_send_command("analyze gold send it!") == "analyze gold"
     assert ai_chat._strip_trailing_send_command("explain book send") == "explain book send"
+
+
+# ── Phase F Upgrade: All 15 Canonical Schools + Hands-Free Actions + Zero-Bluff ──
+
+_ALL_15_SCHOOL_PROMPTS = [
+    ("elliott", "حلل بموجات إليوت", "analyze with elliott wave"),
+    ("harmonic", "حلل الشارت بمدرسة الهارمونيك", "analyze harmonic pattern"),
+    ("wyckoff", "حلل بمنهجية وايكوف", "analyze wyckoff"),
+    ("patterns", "حلل النماذج الكلاسيكية", "analyze classical patterns"),
+    ("price_action", "حلل بالبرايس أكشن", "analyze price action"),
+    ("liquidity", "حلل بمدرسة السيولة", "analyze liquidity"),
+    ("divergence", "حلل الدايفرجنس", "analyze divergence"),
+    ("volume_profile", "حلل فوليوم بروفايل", "analyze volume profile"),
+    ("mtf", "حلل الأطر الزمنية المتعددة", "analyze mtf"),
+    ("regime", "حلل نظام السوق", "analyze market regime"),
+    ("gann_cycles", "حلل بزوايا جان", "analyze gann cycles"),
+    ("smc", "حلل بسمارت موني", "analyze smc"),
+    ("ict", "حلل بمدرسة ICT", "analyze ict"),
+    ("fibonacci", "حلل فيبوناتشي", "analyze fibonacci"),
+    ("sr", "حلل الدعم والمقاومة", "analyze support and resistance"),
+]
+
+
+def test_canonical_15_school_count_matches_registry():
+    assert len(ai_chat.CANONICAL_SCHOOLS) == 15
+    assert len(_ALL_15_SCHOOL_PROMPTS) == 15
+    assert {s for s, _, _ in _ALL_15_SCHOOL_PROMPTS} == set(ai_chat.CANONICAL_SCHOOLS)
+
+
+@pytest.mark.parametrize("school_id,ar_prompt,en_prompt", _ALL_15_SCHOOL_PROMPTS)
+def test_detect_school_request_all_15_ar_and_en(school_id, ar_prompt, en_prompt):
+    ar_res = ai_chat.detect_school_request(ar_prompt)
+    en_res = ai_chat.detect_school_request(en_prompt)
+    assert school_id in (ar_res["schools"] or [])
+    assert school_id in (en_res["schools"] or [])
+
+
+def test_detect_school_combo_all_and_lookback():
+    combo = ai_chat.detect_school_request("حلل بـ SMC والهارمونيك معاً على آخر 200 شمعة")
+    assert "smc" in combo["schools"]
+    assert "harmonic" in combo["schools"]
+    assert combo["lookback"] == 200
+
+    all_req = ai_chat.detect_school_request("ارجع للتحليل الشامل كل المدارس")
+    assert all_req["schools"] == "all"
+
+
+def test_stale_school_snapshot_triggers_mismatch_handoff():
+    req = ai_chat.AIChatRequest(
+        message="حلل الشارت بمدرسة الهارمونيك وارسم التحليل",
+        locale="ar",
+        route="/chart",
+        symbol="BTCUSDT",
+        timeframe="1h",
+        chart_snapshot={
+            "symbol": "BTCUSDT",
+            "timeframe": "1h",
+            "requestedSchools": list(ai_chat.CANONICAL_SCHOOLS),
+        },
+    )
+    assert ai_chat._is_snapshot_mismatched(req) is True
+
+    # Matching scoped snapshot is NOT mismatched
+    scoped_req = req.model_copy(
+        update={
+            "chart_snapshot": {
+                "symbol": "BTCUSDT",
+                "timeframe": "1h",
+                "requestedSchools": ["harmonic"],
+            }
+        }
+    )
+    assert ai_chat._is_snapshot_mismatched(scoped_req) is False
+
+
+def test_new_hands_free_and_chart_control_actions_validate():
+    action_types = [
+        ("set_ai_schools", {"schools": ["harmonic"], "lookback": 200}),
+        ("clear_drawings", {}),
+        ("clear_ai_drawings", {}),
+        ("undo_drawings", {}),
+        ("create_alert", {"symbol": "btc", "price": 95000}),
+        ("place_paper_order", {"symbol": "btc", "side": "buy", "qty": 0.01}),
+        ("set_chart_type", {"chartType": "heikin-ashi"}),
+        ("remove_indicator", {"defId": "rsi"}),
+        ("clear_indicators", {}),
+        ("set_layout", {"layout": "2x1"}),
+        ("watchlist_add", {"symbol": "sol"}),
+        ("watchlist_remove", {"symbol": "btc"}),
+        ("chart_view_action", {"action": "screenshot"}),
+        ("reset_paper_account", {}),
+    ]
+    sanitized = ai_chat._sanitize_actions(
+        [{"type": t, "params": p} for t, p in action_types]
+    )
+    assert len(sanitized) == 6  # sanitized max cap is 6 per response
+
+    # Verify symbol normalization on watchlist/alert/order individually
+    for t, p in action_types:
+        parsed = ai_chat._sanitize_actions([{"type": t, "params": p}])
+        assert len(parsed) == 1
+        assert parsed[0].type == t
+        if p.get("symbol") == "btc":
+            assert parsed[0].params["symbol"] == "BTCUSDT"
+        if p.get("symbol") == "sol":
+            assert parsed[0].params["symbol"] == "SOLUSDT"
+
+
+def test_zero_bluff_and_active_script_in_prompts():
+    req = ai_chat.AIChatRequest(
+        message="عدّل السكربت وخلي EMA 50 بدل 21",
+        locale="ar",
+        route="/chart",
+        symbol="BTCUSDT",
+        timeframe="1h",
+        chart_snapshot={
+            "symbol": "BTCUSDT",
+            "timeframe": "1h",
+            "lastPrice": 90000,
+            "requestedSchools": ["harmonic"],
+            "schoolFindings": [
+                {"school": "harmonic", "status": "no_pattern", "bias": "neutral", "confidence": 40, "structures": []}
+            ],
+        },
+        active_script=ai_chat.ActiveScriptContext(
+            title="My EMA",
+            language="mersadscript",
+            code='indicator "My EMA" overlay\nlet e = ema(close, 21)\ndraw e name "E" color sky',
+        ),
+    )
+    sys_prompt = ai_chat._build_system_prompt(req, [], is_analysis=True, include_script_rules=True)
+    usr_prompt = ai_chat._build_user_prompt(req, [])
+    assert "no_pattern" in sys_prompt
+    assert "ZERO-BLUFF" in sys_prompt
+    assert "ACTIVE SCRIPT EDITING" in sys_prompt
+    assert "ema(close, 21)" in usr_prompt

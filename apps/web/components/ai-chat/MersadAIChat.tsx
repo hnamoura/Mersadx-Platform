@@ -12,6 +12,9 @@ import {
   Zap,
   ShieldAlert,
   Check,
+  Undo2,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import { useChartStore } from "@/lib/store";
@@ -25,6 +28,128 @@ import {
   subscribePluginRegistry,
 } from "@/lib/ai-chat/action-bus";
 import type { ActionExecutionContext, ChatMessage } from "@/lib/ai-chat/types";
+
+const TTS_STORAGE_KEY = "mersadx:ai-chat:tts";
+
+function readTtsPref(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(TTS_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function stripMarkdownForSpeech(raw: string): string {
+  return raw
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/^[-•*]\s+/gm, "")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cancelSpeech(): void {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // ignore speech cancel errors
+  }
+}
+
+function speakText(raw: string, locale: "ar" | "en"): void {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  const text = stripMarkdownForSpeech(raw);
+  if (!text) return;
+  try {
+    window.speechSynthesis.cancel();
+    const utter = new SpeechSynthesisUtterance(text.slice(0, 600));
+    utter.lang = locale === "ar" ? "ar-SA" : "en-US";
+    utter.rate = 1.0;
+    window.speechSynthesis.speak(utter);
+  } catch {
+    // ignore speech errors
+  }
+}
+
+function renderInlineMarkdown(line: string, keyPrefix: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let partIdx = 0;
+  while ((match = tokenRe.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(line.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      nodes.push(
+        <strong key={`${keyPrefix}-b-${partIdx++}`} className="font-bold text-text">
+          {token.slice(2, -2)}
+        </strong>
+      );
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      nodes.push(
+        <code
+          key={`${keyPrefix}-c-${partIdx++}`}
+          dir="ltr"
+          className="rounded bg-surface border border-border px-1 py-0.2 font-mono text-[11px] text-accent"
+        >
+          {token.slice(1, -1)}
+        </code>
+      );
+    }
+    lastIndex = match.index + token.length;
+  }
+  if (lastIndex < line.length) {
+    nodes.push(line.slice(lastIndex));
+  }
+  return nodes;
+}
+
+export function renderSafeMarkdown(content: string): React.ReactNode {
+  const lines = content.split(/\r?\n/);
+  const blocks: React.ReactNode[] = [];
+  let listItems: string[] = [];
+
+  const flushList = (idx: number) => {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul key={`ul-${idx}`} className="list-disc ps-4 space-y-0.5 my-1">
+        {listItems.map((item, li) => (
+          <li key={`li-${idx}-${li}`}>{renderInlineMarkdown(item, `li-${idx}-${li}`)}</li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const trimmed = rawLine.trim();
+    const bulletMatch = /^[-•*]\s+(.+)$/.exec(trimmed);
+    if (bulletMatch) {
+      listItems.push(bulletMatch[1]);
+      return;
+    }
+    flushList(idx);
+    if (!trimmed) {
+      blocks.push(<div key={`sp-${idx}`} className="h-1" />);
+      return;
+    }
+    blocks.push(
+      <p key={`p-${idx}`} className="whitespace-pre-wrap break-words">
+        {renderInlineMarkdown(rawLine, `p-${idx}`)}
+      </p>
+    );
+  });
+  flushList(lines.length);
+
+  return <div className="space-y-0.5">{blocks}</div>;
+}
 
 const QUICK_SUGGESTIONS: Array<{ ar: string; en: string }> = [
   { ar: "افتح الذهب 4 ساعات", en: "open gold on 4 hours" },
@@ -55,8 +180,39 @@ export const MersadAIChat: React.FC = () => {
 
   const [input, setInput] = React.useState("");
   const [voiceStopSignal, setVoiceStopSignal] = React.useState(0);
+  const [ttsEnabled, setTtsEnabled] = React.useState(false);
+  const lastSpokenIdRef = React.useRef<string | null>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const listEndRef = React.useRef<HTMLDivElement>(null);
+
+  const lastClearedCount = useAIChatStore((s) => s.lastClearedDrawings.length);
+
+  React.useEffect(() => {
+    setTtsEnabled(readTtsPref());
+  }, []);
+
+  const toggleTts = () => {
+    const next = !ttsEnabled;
+    setTtsEnabled(next);
+    if (!next) cancelSpeech();
+    try {
+      window.localStorage.setItem(TTS_STORAGE_KEY, next ? "1" : "0");
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  React.useEffect(() => {
+    if (!open) cancelSpeech();
+  }, [open]);
+
+  React.useEffect(() => {
+    if (!ttsEnabled || !open) return;
+    const last = messages[messages.length - 1];
+    if (!last || last.role !== "assistant" || last.id === lastSpokenIdRef.current) return;
+    lastSpokenIdRef.current = last.id;
+    speakText(last.content, locale);
+  }, [messages, ttsEnabled, open, locale]);
 
   const buildContext = React.useCallback((): ActionExecutionContext => {
     return {
@@ -176,7 +332,25 @@ export const MersadAIChat: React.FC = () => {
             </div>
           )}
 
-          <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+          {renderSafeMarkdown(msg.content)}
+
+          {!isUser &&
+            lastClearedCount > 0 &&
+            msg.actions?.some(
+              (a) => a.type === "clear_drawings" || a.type === "clear_ai_drawings"
+            ) && (
+              <div className="mt-1.5">
+                <button
+                  type="button"
+                  data-testid="ai-chat-undo-drawings-chip"
+                  onClick={() => void handleSend(tx("تراجع", "undo"))}
+                  className="inline-flex items-center gap-1 rounded-full bg-surface hover:bg-surface-3 border border-border px-2 py-0.5 text-[10px] font-medium text-accent transition-colors"
+                >
+                  <Undo2 className="w-3 h-3" />
+                  <span>{tx("تراجع", "Undo")}</span>
+                </button>
+              </div>
+            )}
 
           {msg.disclaimer && (
             <p className="mt-1.5 pt-1.5 border-t border-border text-[10px] text-muted">
@@ -356,6 +530,30 @@ export const MersadAIChat: React.FC = () => {
 
               <button
                 type="button"
+                data-testid="ai-chat-tts-toggle"
+                onClick={toggleTts}
+                aria-pressed={ttsEnabled}
+                aria-label={tx("قراءة الردود صوتياً", "Speak replies aloud")}
+                title={
+                  ttsEnabled
+                    ? tx("إيقاف القراءة الصوتية للردود", "Disable spoken replies")
+                    : tx("تشغيل القراءة الصوتية للردود", "Speak replies aloud")
+                }
+                className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors ${
+                  ttsEnabled
+                    ? "bg-accent/15 border-accent/50 text-accent"
+                    : "bg-surface border-border text-muted hover:text-text"
+                }`}
+              >
+                {ttsEnabled ? (
+                  <Volume2 className="w-3.5 h-3.5" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
                 data-testid="ai-chat-clear-btn"
                 onClick={clearMessages}
                 disabled={messages.length === 0}
@@ -466,6 +664,9 @@ export const MersadAIChat: React.FC = () => {
                 if (!clean) return;
                 setInput("");
                 void handleSend(clean);
+              },
+              onListeningChange: (listening) => {
+                if (listening) cancelSpeech();
               },
             })}
 

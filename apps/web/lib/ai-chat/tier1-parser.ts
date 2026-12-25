@@ -1,5 +1,10 @@
 import type { Timeframe } from "@/lib/stores/market-store";
+import type { ChartType, SplitLayout } from "@/lib/stores/market-store";
 import type { ChatAction, Tier1ParseResult } from "@/lib/ai-chat/types";
+import {
+  formatSchoolSelectionLabel,
+  resolveSchoolRequest,
+} from "@/lib/ai-chat/school-resolver";
 
 const CRYPTO_ALIAS_MAP: Record<string, string> = {
   BTC: "BTCUSDT",
@@ -32,14 +37,6 @@ export function normalizeCryptoSymbolAlias(raw: string): string {
   return CRYPTO_ALIAS_MAP[cleaned] ?? cleaned;
 }
 
-/**
- * Normalize Arabic/English text for deterministic matching:
- * - Strip tashkeel (harakat) and tatweel
- * - Normalize Arabic-Indic digits (٠-٩ -> 0-9)
- * - Insert a space between digits and Arabic letters (e.g. 4ساعات -> 4 ساعات, 1ساعة -> 1 ساعه)
- * - Fold hamza variants (أ/إ/آ → ا), taa marbuta (ة → ه), alif maqsura (ى → ي)
- * - Lowercase & collapse whitespace
- */
 function normalizeText(raw: string): string {
   return raw
     .trim()
@@ -62,7 +59,6 @@ function escapeRegExp(s: string): string {
 function hasPhrase(text: string, phrase: string): boolean {
   const normPhrase = normalizeText(phrase);
   if (!normPhrase) return false;
-  // Use whitespace/boundary delimiters so short ASCII tokens like "btc" or "1h" don't match inside words
   const pattern = new RegExp(`(?:^|\\s)${escapeRegExp(normPhrase)}(?:$|\\s)`);
   return pattern.test(text);
 }
@@ -100,6 +96,42 @@ const TIMEFRAME_ENTRIES: Array<{ tf: Timeframe; patterns: string[]; labelAr: str
   { tf: "1d", patterns: ["1d", "daily", "day", "1 day", "يومي", "اليومي", "يوم"], labelAr: "يومي (1d)", labelEn: "1d" },
   { tf: "1w", patterns: ["1w", "weekly", "week", "1 week", "اسبوعي", "الاسبوعي", "اسبوع"], labelAr: "أسبوعي (1w)", labelEn: "1w" },
   { tf: "1M", patterns: ["1mo", "monthly", "شهري", "الشهري"], labelAr: "شهري (1M)", labelEn: "1M" },
+];
+
+const CHART_TYPE_ENTRIES: Array<{ type: ChartType; aliases: string[]; labelAr: string; labelEn: string }> = [
+  { type: "hollow-heikin", aliases: ["hollow heikin ashi", "hollow heikin", "هايكين اشي مجوف", "هايكن اشي مجوف"], labelAr: "هايكين آشي مجوف", labelEn: "Hollow Heikin Ashi" },
+  { type: "heikin-ashi", aliases: ["heikin ashi", "heikin-ashi", "heiken ashi", "هايكين اشي", "هايكن اشي", "هيكن اشي"], labelAr: "هايكين آشي", labelEn: "Heikin Ashi" },
+  { type: "hollow-candles", aliases: ["hollow candles", "hollow candle", "شموع مجوفه"], labelAr: "شموع مجوفة", labelEn: "Hollow Candles" },
+  { type: "hollow-up", aliases: ["hollow up", "مجوفه صاعد"], labelAr: "شموع مجوفة صاعدة", labelEn: "Hollow Up" },
+  { type: "hollow-down", aliases: ["hollow down", "مجوفه هابط"], labelAr: "شموع مجوفة هابطة", labelEn: "Hollow Down" },
+  { type: "volume-candles", aliases: ["volume candles", "شموع الحجم"], labelAr: "شموع الحجم", labelEn: "Volume Candles" },
+  { type: "candles", aliases: ["candlesticks", "candlestick", "candles", "شموع يابانيه", "الشموع اليابانيه", "شارت شموع", "شموع عاديه"], labelAr: "شموع يابانية", labelEn: "Candles" },
+  { type: "ohlc", aliases: ["ohlc bars", "ohlc", "bar chart", "bars chart", "اعمدة ohlc", "شارت بار", "بار"], labelAr: "أعمدة OHLC", labelEn: "OHLC Bars" },
+  { type: "hlc-area", aliases: ["hlc area", "مساحة hlc"], labelAr: "مساحة HLC", labelEn: "HLC Area" },
+  { type: "area", aliases: ["area chart", "area", "مساحي", "شارت مساحي", "مساحة"], labelAr: "مساحي", labelEn: "Area" },
+  { type: "line-markers", aliases: ["line with markers", "line markers", "خط بنقاط"], labelAr: "خط بنقاط", labelEn: "Line with Markers" },
+  { type: "line-break", aliases: ["line break", "فاصل الخطوط"], labelAr: "فاصل الخطوط", labelEn: "Line Break" },
+  { type: "step-line", aliases: ["step line", "خط متدرج"], labelAr: "خط متدرج", labelEn: "Step Line" },
+  { type: "smooth-line", aliases: ["smooth line", "خط انسيابي"], labelAr: "خط انسيابي", labelEn: "Smooth Line" },
+  { type: "line", aliases: ["line chart", "شارت خطي", "خطي", "رسم خطي"], labelAr: "شارت خطي", labelEn: "Line Chart" },
+  { type: "columns", aliases: ["columns chart", "columns", "اعمدة"], labelAr: "أعمدة", labelEn: "Columns" },
+  { type: "baseline", aliases: ["baseline chart", "baseline", "خط الاساس"], labelAr: "خط الأساس", labelEn: "Baseline" },
+  { type: "histogram-bar", aliases: ["histogram bar", "histogram", "هيستوجرام"], labelAr: "هيستوجرام", labelEn: "Histogram" },
+  { type: "range-bar", aliases: ["range bars", "range bar", "اعمدة المدى"], labelAr: "أعمدة المدى", labelEn: "Range Bars" },
+  { type: "kagi-style", aliases: ["kagi chart", "kagi", "كاجي", "شارت كاجي"], labelAr: "كاجي", labelEn: "Kagi" },
+  { type: "renko-style", aliases: ["renko chart", "renko", "رينكو", "شارت رينكو"], labelAr: "رينكو", labelEn: "Renko" },
+  { type: "point-figure", aliases: ["point and figure", "point figure", "p&f", "النقطة والشكل"], labelAr: "النقطة والشكل", labelEn: "Point & Figure" },
+];
+
+const LAYOUT_ENTRIES: Array<{ layout: SplitLayout; aliases: string[]; labelAr: string; labelEn: string }> = [
+  { layout: "1x1", aliases: ["1x1", "single chart", "one chart", "reset layout", "شارت واحد", "رجع شارت واحد", "شاشة واحدة", "شاشه واحده"], labelAr: "شارت واحد (1×1)", labelEn: "Single Chart (1x1)" },
+  { layout: "2x2", aliases: ["2x2", "four charts", "4 charts", "quad layout", "اربع شارتات", "4 شارتات", "اربع شاشات"], labelAr: "أربع شارتات (2×2)", labelEn: "4-Chart Grid (2x2)" },
+  { layout: "1x2", aliases: ["1x2", "vertical split"], labelAr: "شارتين عمودياً (1×2)", labelEn: "Split Vertical (1x2)" },
+  { layout: "2x1", aliases: ["2x1", "two charts", "2 charts", "split chart", "split screen", "قسم الشاشه لشارتين", "قسم الشاشه", "شارتين", "2 شارت"], labelAr: "شارتين (2×1)", labelEn: "Split 2 Charts (2x1)" },
+  { layout: "1x3", aliases: ["1x3", "three charts", "3 charts", "ثلاث شارتات", "3 شارتات"], labelAr: "ثلاث شارتات (1×3)", labelEn: "3 Charts (1x3)" },
+  { layout: "2x3", aliases: ["2x3", "6 charts", "ست شارتات", "6 شارتات"], labelAr: "ست شارتات (2×3)", labelEn: "6 Charts (2x3)" },
+  { layout: "3x2", aliases: ["3x2"], labelAr: "تخطيط (3×2)", labelEn: "3x2 Grid" },
+  { layout: "4x2", aliases: ["4x2", "8 charts", "ثمان شارتات", "8 شارتات"], labelAr: "ثماني شارتات (4×2)", labelEn: "8 Charts (4x2)" },
 ];
 
 const ROUTE_ENTRIES: Array<{
@@ -151,22 +183,12 @@ const PANEL_ENTRIES: Array<{
   { panel: "ai", anchor: "right-rail-tab-ai", aliases: ["ai history", "سجل ai", "سجل الذكاء"], labelAr: "سجل AI", labelEn: "AI History" },
 ];
 
-/**
- * Queries that require reasoning, analysis, coding, news grounding, or coaching
- * MUST always return `null` from Tier 1 so they route to Tier 2 LLM.
- */
 const COMPLEX_INTENT_PATTERNS: RegExp[] = [
-  // Analysis / opinions / predictions / scenarios
   /\b(analyz\w*|analys\w*|forecast\w*|predict\w*|scenario\w*|outlook|setup|entry|target\w*|invalidation|support|resistance|bias|signal\w*|trend\s+direction|bullish\s+or\s+bearish|should\s+i|recommend\w*|buy\s+or\s+sell|compare|explain|why|how|what\s+is|what\s+are|what\s+happened|tell\s+me|summariz\w*|review|coach\w*|audit)\b/i,
-  // Script authoring / code generation / debugging / drawing levels
   /\b(write|create|build|generate|code|program|fix|debug|repair|pine|mersadscript|quickjs|strategy|backtest|custom\s+indicator|auto[\s-]?draw|draw\s+(?:analysis|levels?|zones?|support|resistance|lines?|trend\w*|fib\w*|fvg|ob|order\s*blocks?|liquidity|structure|patterns?)|plot\s+|mark\s+)\b/i,
-  // Macro / news Q&A (must distinguish "open news" panel from "what's the news on Fed?")
   /\b(fed|fomc|cpi|nfp|inflation|powell|interest\s+rate|macro|earnings|headline|breaking|latest\s+news|why\s+did)\b/i,
-  // Screener / discovery / filtering queries (route to Tier 2 apply_screener_filter)
   /\b(find|scan|filter|sort\s+by|rank\s+by|oversold|overbought|volume\s+over|high\s+volume|top\s+gainers|top\s+losers|screener\s+with)\b/i,
-  // Arabic complex intent keywords
   /(حلل|تحليل|توقع|توقعات|سيناريو|رايك|ما\s+رايك|شو\s+رايك|هل\s+اشتري|هل\s+ابيع|توصيه|دعم\s+ومقاومه|اشرح|لماذا|ليش|كيف|ما\s+هو|ما\s+هي|ماذا|اخر\s+اخبار|الفيدرالي|التضخم|الفائده|الوظائف|اكتب|برمج|صمم|انشئ|عدل|اصلح|استراتيجيه|مؤشر\s+مخصص|ارسم\s+تحليل|ارسم\s+الدعم|ارسم\s+المقاومه|ارسم\s+(?:المستويات|مستويات|المناطق|مناطق|الخطوط|الترند|الفيبو|فيبوناتشي|السيوله|النماذج)|قارن|راجع|لخص|نصيحه|اداء\s+تداولي|نقاط\s+ضعفي|اخبرني|رتب|فلتر|ابحث|الاعلي\s+تغيرا|الحجم\s+العالي|تشبع\s+بيعي|تشبع\s+شرائي|جوله\s+تعليميه)/,
-  // Explicit alert/paper order drafting (needs LLM extraction or F3 handler, not naive Tier 1)
   /\b(alert\s+me|set\s+alert|create\s+alert|buy\s+\d|sell\s+\d|place\s+order|paper\s+order|long\s+\d|short\s+\d)\b/i,
   /(نبهني|اضبط\s+تنبيه|انشئ\s+تنبيه|اشتر\s+\d|بع\s+\d|امر\s+شراء|امر\s+بيع|صفقه\s+وهميه|ورقي)/,
 ];
@@ -178,11 +200,8 @@ const COMPOUND_AR_RE =
   /(?:^|\s)(?:ثم\s+|و)(?:حلل|ارسم|اكتب|اضف|افتح|اعرض|اظهر|اخف|شغل|عطل|فعل|نبهني|اشتر|بع|قارن|راجع|اشرح|لخص|اخبرني|ابحث|فلتر|حول|بدل|امسح|احذف)/;
 
 function isComplexPrompt(raw: string, normalized: string): boolean {
-  // Very long prompts are almost certainly conversational or analytical
   if (normalized.split(" ").length > 10) return true;
-  // Question mark with more than 3 words usually asks for an answer, not a local command
   if (/[؟?]/.test(raw) && normalized.split(" ").length >= 3) return true;
-  // Compound multi-intent prompts (e.g. "open gold 4h and draw levels", "افتح الذهب 4 ساعات وحلل الشارت")
   if (COMPOUND_EN_RE.test(normalized) || COMPOUND_AR_RE.test(normalized)) return true;
   for (const rx of COMPLEX_INTENT_PATTERNS) {
     if (rx.test(normalized) || rx.test(raw)) return true;
@@ -200,7 +219,6 @@ export function normalizeSymbol(input: string): string | null {
 
 export function normalizeTimeframe(input: string): Timeframe | null {
   const norm = normalizeText(input);
-  // Check exact case-sensitive "1M" before lowercased "1m"
   if (/(?:^|\s)1M(?:$|\s)/.test(input.trim())) return "1M";
   for (const entry of TIMEFRAME_ENTRIES) {
     if (hasAnyPhrase(norm, entry.patterns)) return entry.tf;
@@ -227,7 +245,8 @@ export interface Tier1ParseOptions {
 /**
  * Tier 1: Pure deterministic bilingual (AR/EN) local command parser.
  * Zero LLM tokens, zero network calls, <5ms execution.
- * Returns `null` when a prompt should route to Tier 2 cloud reasoning.
+ * Hands-free zero-press execution for drawings (+ undo), school switching,
+ * chart types, layouts, watchlist, view actions, and indicators.
  */
 export function parseTier1Command(
   rawInput: string,
@@ -239,11 +258,67 @@ export function parseTier1Command(
   const norm = normalizeText(raw);
   if (!norm) return null;
 
-  if (isComplexPrompt(raw, norm)) return null;
+  // 0a. Undo drawings — ALWAYS instant Tier 1
+  if (
+    hasAnyPhrase(norm, [
+      "تراجع",
+      "رجع الرسومات",
+      "استعد الرسومات",
+      "ارجع الرسومات",
+      "undo drawings",
+      "restore drawings",
+      "undo clear",
+      "undo",
+    ])
+  ) {
+    return {
+      intent: "undo_drawings",
+      actions: [
+        {
+          type: "undo_drawings",
+          target_anchor: null,
+          label_ar: "استعادة الرسومات",
+          label_en: "Restore drawings",
+          params: {},
+        },
+      ],
+      replyAr: "تمت استعادة الرسومات المحذوفة.",
+      replyEn: "Restored cleared drawings.",
+    };
+  }
 
-  const currentRoute = options.currentRoute ?? "/chart";
+  // 0b. Clear AI-only drawings — instant Tier 1 (preserves manual drawings!)
+  if (
+    hasAnyPhrase(norm, [
+      "امسح رسومات الذكاء الاصطناعي",
+      "امسح رسومات ai",
+      "احذف رسومات الذكاء الاصطناعي",
+      "امسح التحليل",
+      "احذف التحليل",
+      "clear ai drawings",
+      "delete ai drawings",
+      "remove ai drawings",
+      "clear ai analysis",
+    ])
+  ) {
+    const clearOverlay = hasAnyPhrase(norm, ["امسح التحليل", "احذف التحليل", "clear ai analysis"]);
+    return {
+      intent: "clear_ai_drawings",
+      actions: [
+        {
+          type: "clear_ai_drawings",
+          target_anchor: "drawing-rail-visibility-btn",
+          label_ar: "مسح رسومات الذكاء الاصطناعي",
+          label_en: "Clear AI drawings",
+          params: { clearOverlay },
+        },
+      ],
+      replyAr: "تم مسح رسومات الذكاء الاصطناعي مع الإبقاء على رسوماتك اليدوية. قل «تراجع» لاستعادتها.",
+      replyEn: "Cleared AI drawings while keeping your manual drawings. Say 'undo' to restore.",
+    };
+  }
 
-  // 1. Destructive clear drawings (Safety-gated — NEVER executes silently!)
+  // 0c. Instant clear ALL drawings + Undo stack (ZERO ConfirmationCard!)
   if (
     hasAnyPhrase(norm, [
       "clear drawings",
@@ -253,28 +328,261 @@ export function parseTier1Command(
       "wipe drawings",
       "wipe all drawings",
       "remove all drawings",
+      "clean chart",
       "امسح الرسومات",
       "احذف الرسومات",
       "مسح الرسومات",
       "حذف جميع الرسومات",
       "امسح كل الرسومات",
+      "نظف الشارت",
+      "نظف الشارت بالكامل",
     ])
   ) {
+    const clearAI = hasAnyPhrase(norm, ["نظف الشارت بالكامل", "clean chart completely"]);
     return {
       intent: "clear_drawings",
       actions: [
         {
-          type: "request_clear_drawings",
+          type: "clear_drawings",
           target_anchor: "drawing-rail-visibility-btn",
-          label_ar: "طلب مسح الرسومات",
-          label_en: "Request clear drawings",
+          label_ar: "مسح جميع الرسومات",
+          label_en: "Clear all drawings",
+          params: { clearAI },
+        },
+      ],
+      replyAr: clearAI
+        ? "تم تنظيف الشارت ومسح الرسومات والتحليل الذكي. قل «تراجع» لاستعادة الرسومات."
+        : "تم مسح جميع الرسومات. قل «تراجع» لاستعادتها.",
+      replyEn: clearAI
+        ? "Cleaned chart drawings and AI overlays. Say 'undo' to restore drawings."
+        : "Cleared all drawings. Say 'undo' to restore.",
+    };
+  }
+
+  // 0d. Pure AI school switch / lookback / overlay toggle (no analyze/draw/explain/question intent)
+  const schoolCheck = resolveSchoolRequest(raw);
+  if (
+    (schoolCheck.schools !== null ||
+      schoolCheck.lookback !== null ||
+      schoolCheck.enableOverlay !== null) &&
+    !schoolCheck.hasAnalysisIntent &&
+    !isComplexPrompt(raw, norm) &&
+    !findSymbolEntry(norm) &&
+    !findTimeframeEntry(raw, norm) &&
+    norm.split(" ").length <= 8
+  ) {
+    const params: Record<string, unknown> = {};
+    if (schoolCheck.schools !== null) params.schools = schoolCheck.schools;
+    if (schoolCheck.lookback !== null) params.lookback = schoolCheck.lookback;
+    if (schoolCheck.enableOverlay !== null) params.enableOverlay = schoolCheck.enableOverlay;
+
+    const labelAr = schoolCheck.schools
+      ? formatSchoolSelectionLabel(schoolCheck.schools, "ar")
+      : "";
+    const labelEn = schoolCheck.schools
+      ? formatSchoolSelectionLabel(schoolCheck.schools, "en")
+      : "";
+
+    const partsAr: string[] = [];
+    const partsEn: string[] = [];
+    if (labelAr) {
+      partsAr.push(`تم التبديل إلى مدرسة ${labelAr}`);
+      partsEn.push(`Switched AI school to ${labelEn}`);
+    }
+    if (schoolCheck.lookback !== null) {
+      partsAr.push(`نافذة التحليل: آخر ${schoolCheck.lookback} شمعة`);
+      partsEn.push(`lookback: ${schoolCheck.lookback} bars`);
+    }
+    if (schoolCheck.enableOverlay !== null) {
+      partsAr.push(
+        schoolCheck.enableOverlay ? "تم تشغيل التحليل الذكي" : "تم إخفاء التحليل الذكي"
+      );
+      partsEn.push(
+        schoolCheck.enableOverlay ? "AI overlay enabled" : "AI overlay hidden"
+      );
+    }
+
+    return {
+      intent: "school_switch",
+      actions: [
+        {
+          type: "set_ai_schools",
+          target_anchor: "topbar-ai-btn",
+          label_ar: labelAr ? `مدرسة ${labelAr}` : "إعدادات التحليل الذكي",
+          label_en: labelEn ? `School: ${labelEn}` : "AI Settings",
+          params,
+        },
+      ],
+      replyAr: `${partsAr.join(" · ")}.`,
+      replyEn: `${partsEn.join(" · ")}.`,
+    };
+  }
+
+  // 0e. Clear all indicators — instant Tier 1
+  if (
+    hasAnyPhrase(norm, [
+      "clear indicators",
+      "clear all indicators",
+      "remove all indicators",
+      "امسح كل المؤشرات",
+      "احذف كل المؤشرات",
+      "امسح المؤشرات",
+      "احذف المؤشرات",
+    ])
+  ) {
+    return {
+      intent: "clear_indicators",
+      actions: [
+        {
+          type: "clear_indicators",
+          target_anchor: "topbar-indicators-btn",
+          label_ar: "مسح كل المؤشرات",
+          label_en: "Clear all indicators",
           params: {},
         },
       ],
-      replyAr: "هذا الإجراء يمسح الرسومات على الشارت. يرجى التأكيد من البطاقة أدناه.",
-      replyEn: "Clearing drawings requires confirmation. Please confirm in the card below.",
+      replyAr: "تم مسح جميع المؤشرات من الشارت.",
+      replyEn: "Cleared all indicators from the chart.",
     };
   }
+
+  // 0f. Chart View & Screenshot actions
+  if (
+    hasAnyPhrase(norm, [
+      "كبر الشارت",
+      "تكبير الشارت",
+      "زوم ان",
+      "zoom in",
+    ])
+  ) {
+    return {
+      intent: "chart_view",
+      actions: [{ type: "chart_view_action", params: { action: "zoom_in" } }],
+      replyAr: "تم تكبير الشارت.",
+      replyEn: "Zoomed in.",
+    };
+  }
+  if (
+    hasAnyPhrase(norm, [
+      "صغر الشارت",
+      "تصغير الشارت",
+      "زوم اوت",
+      "zoom out",
+    ])
+  ) {
+    return {
+      intent: "chart_view",
+      actions: [{ type: "chart_view_action", params: { action: "zoom_out" } }],
+      replyAr: "تم تصغير الشارت.",
+      replyEn: "Zoomed out.",
+    };
+  }
+  if (
+    hasAnyPhrase(norm, [
+      "رجع الشارت لاخر شمعه",
+      "رجع الشارت",
+      "اخر شمعه",
+      "reset view",
+      "reset chart",
+      "scroll to latest",
+    ])
+  ) {
+    return {
+      intent: "chart_view",
+      actions: [{ type: "chart_view_action", params: { action: "reset_view" } }],
+      replyAr: "تم إعادة الشارت إلى آخر شمعة.",
+      replyEn: "Chart reset to latest candle.",
+    };
+  }
+  if (
+    hasAnyPhrase(norm, [
+      "صور الشارت",
+      "صوره للشارت",
+      "لقطه شاشه",
+      "لقطه للشارت",
+      "screenshot chart",
+      "take screenshot",
+      "screenshot",
+      "export chart",
+    ])
+  ) {
+    return {
+      intent: "chart_view",
+      actions: [{ type: "chart_view_action", params: { action: "screenshot" } }],
+      replyAr: "تم تصدير صورة الشارت.",
+      replyEn: "Exported chart screenshot.",
+    };
+  }
+
+  // 0g. Watchlist add/remove
+  const wantsWatchlistAdd = hasAnyPhrase(norm, ["اضف", "اضافه", "add"]) &&
+    hasAnyPhrase(norm, ["قائمه المراقبه", "المراقبه", "المفضله", "watchlist", "favorites"]);
+  const wantsWatchlistRemove = hasAnyPhrase(norm, ["احذف", "ازل", "امسح", "remove", "delete"]) &&
+    hasAnyPhrase(norm, ["قائمه المراقبه", "المراقبه", "المفضله", "watchlist", "favorites"]);
+  if (wantsWatchlistAdd || wantsWatchlistRemove) {
+    const symMatch = findSymbolEntry(norm);
+    if (symMatch) {
+      const isAdd = wantsWatchlistAdd && !wantsWatchlistRemove;
+      return {
+        intent: "watchlist",
+        actions: [
+          {
+            type: isAdd ? "watchlist_add" : "watchlist_remove",
+            target_anchor: "right-rail-tab-watchlist",
+            label_ar: isAdd ? `إضافة ${symMatch.symbol}` : `حذف ${symMatch.symbol}`,
+            label_en: isAdd ? `Add ${symMatch.symbol}` : `Remove ${symMatch.symbol}`,
+            params: { symbol: symMatch.symbol },
+          },
+        ],
+        replyAr: isAdd
+          ? `تمت إضافة ${symMatch.labelAr} إلى قائمة المراقبة.`
+          : `تم حذف ${symMatch.labelAr} من قائمة المراقبة.`,
+        replyEn: isAdd
+          ? `Added ${symMatch.labelEn} to your watchlist.`
+          : `Removed ${symMatch.labelEn} from your watchlist.`,
+      };
+    }
+  }
+
+  // 0h. Multi-pane Split Layouts
+  const layoutEntry = LAYOUT_ENTRIES.find((e) => hasAnyPhrase(norm, e.aliases));
+  if (layoutEntry && norm.split(" ").length <= 6 && !isComplexPrompt(raw, norm)) {
+    return {
+      intent: "layout",
+      actions: [
+        {
+          type: "set_layout",
+          label_ar: layoutEntry.labelAr,
+          label_en: layoutEntry.labelEn,
+          params: { layout: layoutEntry.layout },
+        },
+      ],
+      replyAr: `تم تغيير التخطيط إلى ${layoutEntry.labelAr}.`,
+      replyEn: `Switched layout to ${layoutEntry.labelEn}.`,
+    };
+  }
+
+  // 0i. Chart Types (all 22)
+  const chartTypeEntry = CHART_TYPE_ENTRIES.find((e) => hasAnyPhrase(norm, e.aliases));
+  if (chartTypeEntry && norm.split(" ").length <= 7 && !isComplexPrompt(raw, norm)) {
+    return {
+      intent: "chart_type",
+      actions: [
+        {
+          type: "set_chart_type",
+          label_ar: chartTypeEntry.labelAr,
+          label_en: chartTypeEntry.labelEn,
+          params: { chartType: chartTypeEntry.type },
+        },
+      ],
+      replyAr: `تم تغيير نوع الشارت إلى ${chartTypeEntry.labelAr}.`,
+      replyEn: `Switched chart type to ${chartTypeEntry.labelEn}.`,
+    };
+  }
+
+  if (isComplexPrompt(raw, norm)) return null;
+
+  const currentRoute = options.currentRoute ?? "/chart";
 
   // 2. Theme toggle
   if (hasAnyPhrase(norm, ["light mode", "light theme", "الوضع الفاتح", "وضع فاتح", "ثيم فاتح", "المظهر الفاتح"])) {
@@ -378,8 +686,11 @@ export function parseTier1Command(
     };
   }
 
-  // 5. Orderflow modes (footprint / volume bubbles / bar stats)
-  const wantsDisable = hasAnyPhrase(norm, ["disable", "off", "hide", "remove", "stop", "عطل", "اوقف", "اطفئ", "اخف", "اخفي", "ازل", "احذف"]);
+  // 5. Orderflow modes
+  const wantsDisable = hasAnyPhrase(norm, [
+    "disable", "off", "hide", "remove", "stop",
+    "عطل", "اوقف", "اطفئ", "اطفي", "اخف", "اخفي", "ازل", "احذف",
+  ]);
   if (hasAnyPhrase(norm, ["footprint", "الفوتبرنت", "فوتبرنت", "فوت برنت", "الفوت برنت"])) {
     const enabled = !wantsDisable;
     return {
@@ -434,37 +745,36 @@ export function parseTier1Command(
 
   // 6. Indicator add / remove
   const wantsAddInd = hasAnyPhrase(norm, ["add", "enable", "show", "put", "اضف", "اضافه", "شغل", "فعل", "اظهر", "اركب"]);
-  const wantsRemoveInd = hasAnyPhrase(norm, ["remove", "delete", "disable", "hide", "ازل", "احذف", "امسح", "عطل", "اخف", "اخفي"]);
+  const wantsRemoveInd = hasAnyPhrase(norm, ["remove", "delete", "disable", "hide", "ازل", "احذف", "امسح", "عطل", "اطفي", "اطفئ", "اخف", "اخفي"]);
   const indEntry = INDICATOR_ENTRIES.find((e) => hasAnyPhrase(norm, e.aliases));
   if (indEntry && (wantsAddInd || wantsRemoveInd)) {
-    const mode = wantsRemoveInd && !wantsAddInd ? "remove" : "add";
+    const isRemove = wantsRemoveInd && !wantsAddInd;
     return {
       intent: "indicator",
       actions: [
         {
-          type: "toggle_indicator",
+          type: isRemove ? "remove_indicator" : "toggle_indicator",
           target_anchor: "topbar-indicators-btn",
-          label_ar: mode === "add" ? `إضافة ${indEntry.label}` : `إزالة ${indEntry.label}`,
-          label_en: mode === "add" ? `Add ${indEntry.label}` : `Remove ${indEntry.label}`,
-          params: { defId: indEntry.defId, mode },
+          label_ar: isRemove ? `إزالة ${indEntry.label}` : `إضافة ${indEntry.label}`,
+          label_en: isRemove ? `Remove ${indEntry.label}` : `Add ${indEntry.label}`,
+          params: isRemove
+            ? { defId: indEntry.defId }
+            : { defId: indEntry.defId, mode: "add" },
         },
       ],
-      replyAr:
-        mode === "add"
-          ? `تمت إضافة مؤشر ${indEntry.label} إلى الشارت.`
-          : `تمت إزالة مؤشر ${indEntry.label} من الشارت.`,
-      replyEn:
-        mode === "add"
-          ? `Added ${indEntry.label} to the chart.`
-          : `Removed ${indEntry.label} from the chart.`,
+      replyAr: isRemove
+        ? `تمت إزالة مؤشر ${indEntry.label} من الشارت.`
+        : `تمت إضافة مؤشر ${indEntry.label} إلى الشارت.`,
+      replyEn: isRemove
+        ? `Removed ${indEntry.label} from the chart.`
+        : `Added ${indEntry.label} to the chart.`,
     };
   }
 
-  // 7. Panel opens (check before route navigation so "open news" opens rail tab)
+  // 7. Panel opens
   const wantsOpen = hasAnyPhrase(norm, ["open", "show", "go", "switch", "take", "افتح", "افتحلي", "وريني", "عرض", "اظهر", "اذهب", "خذني", "ودني"]);
   const panelEntry = PANEL_ENTRIES.find((e) => hasAnyPhrase(norm, e.aliases));
   if (panelEntry) {
-    // Require either an open verb or a short exact phrase (<=2 words)
     if (wantsOpen || norm.split(" ").length <= 2) {
       return {
         intent: "open_panel",
@@ -488,7 +798,6 @@ export function parseTier1Command(
   if (routeEntry) {
     const symCheck = findSymbolEntry(norm);
     const tfCheck = findTimeframeEntry(raw, norm);
-    // Let symbol/timeframe handler win for `/chart` combined commands like "open gold 4h"
     if (!(routeEntry.path === "/chart" && (symCheck || tfCheck))) {
       return {
         intent: "navigate",
@@ -507,7 +816,7 @@ export function parseTier1Command(
     }
   }
 
-  // 9. Symbol + timeframe combinations (or either alone)
+  // 9. Symbol + timeframe combinations
   const symEntry = findSymbolEntry(norm);
   const tfEntry = findTimeframeEntry(raw, norm);
   if (symEntry || tfEntry) {

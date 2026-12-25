@@ -52,6 +52,18 @@ export function trimTrailingSilentChunks(
   return kept;
 }
 
+const VOICE_DRAFT_CANCEL_RE =
+  /^(?:الغاء|إلغاء|امسح\s+الكلام|امسح|كنسل|cancel\s+draft|cancel|clear\s+draft|abort)[.!?،,\s]*$/i;
+
+function isVoiceDraftCancelPhrase(raw: string): boolean {
+  const folded = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+    .replace(/[أإآ]/g, "ا");
+  return VOICE_DRAFT_CANCEL_RE.test(folded);
+}
+
 const PREFERRED_MIME_TYPES = [
   "audio/webm;codecs=opus",
   "audio/webm",
@@ -525,8 +537,18 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
           cancelCountdownResume();
         }
 
-        // Trigger 1: Explicit voice send phrase ("أوكي أرسل" / "وكى أرسل" / "ok send")
+        // Trigger 0: Voice draft cancel ("إلغاء" / "امسح الكلام" / "cancel draft")
         const speechBody = joinVoiceChunks(accumulatedFinalRef.current, interim);
+        if (isVoiceDraftCancelPhrase(speechBody) || isVoiceDraftCancelPhrase(interim)) {
+          prefixTextRef.current = "";
+          accumulatedFinalRef.current = "";
+          liveInterimRef.current = "";
+          onTranscriptRef.current("");
+          finishCapture("discard", false);
+          return;
+        }
+
+        // Trigger 1: Explicit voice send phrase ("أوكي أرسل" / "وكى أرسل" / "ok send")
         const cmdCheck = stripTrailingSendPhrase(speechBody);
         if (cmdCheck.matched) {
           // Strip immediately so live preview never displays trailing send commands

@@ -2,11 +2,22 @@
 
 import { create } from "zustand";
 import type {
+  ActiveScriptContext,
   ChatMessage,
   ConfirmationStatus,
   ExecutionMode,
   GhostCursorState,
 } from "@/lib/ai-chat/types";
+import type { Drawing } from "@/lib/stores/drawing-store";
+import type { AISchool } from "@/lib/ai/types";
+
+export interface ClearedDrawingsSnapshot {
+  symbol: string;
+  drawings: Drawing[];
+  timestamp: number;
+}
+
+const MAX_CLEARED_UNDO_LEVELS = 5;
 
 export interface PendingScriptInjection {
   title: string;
@@ -29,6 +40,8 @@ export interface PendingScreenerFilter {
 export interface PendingChartAnalysis {
   symbol?: string;
   timeframe?: string;
+  schools?: AISchool[] | "all";
+  lookback?: 30 | 60 | 120 | 200;
   prompt: string;
   drawLevels: boolean;
   locale: "ar" | "en";
@@ -113,6 +126,8 @@ export interface AIChatStoreState {
   pendingRightRailTab: string | null;
   pendingChartAnalysis: PendingChartAnalysis | null;
   ghostCursor: GhostCursorState;
+  lastClearedDrawings: ClearedDrawingsSnapshot[];
+  activeScript: ActiveScriptContext | null;
 
   setOpen: (open: boolean) => void;
   toggleOpen: () => void;
@@ -147,6 +162,10 @@ export interface AIChatStoreState {
   setGhostCursor: (patch: Partial<GhostCursorState>) => void;
   resetGhostCursor: () => void;
 
+  pushClearedDrawingsSnapshot: (snapshot: ClearedDrawingsSnapshot) => void;
+  popClearedDrawingsSnapshot: () => ClearedDrawingsSnapshot | null;
+  setActiveScript: (script: ActiveScriptContext | null) => void;
+
   hydrate: () => void;
   resetStore: () => void;
 }
@@ -164,6 +183,8 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
   pendingRightRailTab: null,
   pendingChartAnalysis: null,
   ghostCursor: { ...INITIAL_GHOST_CURSOR },
+  lastClearedDrawings: [],
+  activeScript: null,
 
   setOpen: (open) => set({ open }),
   toggleOpen: () => set((s) => ({ open: !s.open })),
@@ -242,6 +263,26 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
     set((s) => ({ ghostCursor: { ...s.ghostCursor, ...patch } })),
   resetGhostCursor: () => set({ ghostCursor: { ...INITIAL_GHOST_CURSOR } }),
 
+  pushClearedDrawingsSnapshot: (snapshot) =>
+    set((s) => ({
+      lastClearedDrawings: [
+        ...s.lastClearedDrawings.slice(-(MAX_CLEARED_UNDO_LEVELS - 1)),
+        {
+          symbol: snapshot.symbol,
+          drawings: snapshot.drawings.map((d) => ({ ...d })),
+          timestamp: snapshot.timestamp,
+        },
+      ],
+    })),
+  popClearedDrawingsSnapshot: () => {
+    const stack = get().lastClearedDrawings;
+    if (stack.length === 0) return null;
+    const latest = stack[stack.length - 1];
+    set({ lastClearedDrawings: stack.slice(0, -1) });
+    return latest;
+  },
+  setActiveScript: (activeScript) => set({ activeScript }),
+
   hydrate: () => {
     if (get().hydrated) return;
     const saved = readPersistedState();
@@ -270,5 +311,7 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
       pendingRightRailTab: null,
       pendingChartAnalysis: null,
       ghostCursor: { ...INITIAL_GHOST_CURSOR },
+      lastClearedDrawings: [],
+      activeScript: null,
     }),
 }));

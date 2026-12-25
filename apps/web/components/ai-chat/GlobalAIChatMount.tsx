@@ -6,6 +6,7 @@ import { initAIChatPlugins } from "@/lib/ai-chat/plugins";
 import { registerAppStoreBridge } from "@/lib/ai-chat/action-bus";
 import { useChartStore } from "@/lib/store";
 import { useAIChatStore } from "@/lib/stores/ai-chat-store";
+import { SELECTABLE_SCHOOLS } from "@/lib/ai/types";
 
 const MersadAIChat = dynamic(
   () => import("@/components/ai-chat/MersadAIChat").then((m) => m.MersadAIChat),
@@ -34,6 +35,19 @@ export const GlobalAIChatMount: React.FC = () => {
     syncSplitSymbol,
     addDrawing,
     clearDrawings,
+    deleteAiPromotedDrawings,
+    setSelectedSchools,
+    selectAllSchools,
+    setAIBannerVisible,
+    setAIAnalysisPayload,
+    addAlert,
+    placePaperOrder,
+    resetPaperAccount,
+    setChartType,
+    setSplitLayout,
+    addToWatchlist,
+    removeFromWatchlist,
+    chartActionsRef,
   } = useChartStore();
 
   // Ensure plugins/slots register eagerly on client before child dynamic chunks read them
@@ -46,7 +60,7 @@ export const GlobalAIChatMount: React.FC = () => {
     useAIChatStore.getState().hydrate();
   }, []);
 
-  // Bridge exact ChartProvider wrappers used by TopBar (single-pane + multi-pane safe)
+  // Bridge exact ChartProvider wrappers used by TopBar (single-pane + multi-pane + AI schools safe)
   React.useEffect(() => {
     registerAppStoreBridge({
       setSymbol: (symbol) => {
@@ -65,6 +79,37 @@ export const GlobalAIChatMount: React.FC = () => {
       },
       addDrawing: (drawing) => addDrawing(drawing as Parameters<typeof addDrawing>[0]),
       clearDrawings: (opts) => clearDrawings(opts),
+      deleteAiPromotedDrawings: (sym) => deleteAiPromotedDrawings(sym),
+      setAISchools: (schools, opts) => {
+        if (schools === "all" || schools.length >= SELECTABLE_SCHOOLS.length) {
+          selectAllSchools();
+        } else {
+          setSelectedSchools(schools);
+        }
+        if (opts?.enableOverlay !== undefined) {
+          setAIBannerVisible(opts.enableOverlay);
+        }
+      },
+      setAIAnalysis: (payload) => setAIAnalysisPayload(payload),
+      clearAIAnalysis: () => setAIAnalysisPayload(null),
+      addAlert: (alert) => addAlert(alert as Parameters<typeof addAlert>[0]),
+      placePaperOrder: (order) =>
+        placePaperOrder(order as Parameters<typeof placePaperOrder>[0]),
+      resetPaperAccount: () => resetPaperAccount(),
+      setChartType: (chartType) =>
+        setChartType(chartType as Parameters<typeof setChartType>[0]),
+      setSplitLayout: (layout) =>
+        setSplitLayout(layout as Parameters<typeof setSplitLayout>[0]),
+      addToWatchlist: (sym) => addToWatchlist(sym),
+      removeFromWatchlist: (sym) => removeFromWatchlist(sym),
+      chartViewAction: (kind) => {
+        const actions = chartActionsRef.current;
+        if (!actions) return;
+        if (kind === "zoom_in") actions.zoomIn?.();
+        else if (kind === "zoom_out") actions.zoomOut?.();
+        else if (kind === "reset_view") actions.resetView?.();
+        else if (kind === "screenshot") actions.exportImage?.();
+      },
     });
     return () => {
       registerAppStoreBridge(null);
@@ -79,6 +124,19 @@ export const GlobalAIChatMount: React.FC = () => {
     syncSplitSymbol,
     addDrawing,
     clearDrawings,
+    deleteAiPromotedDrawings,
+    setSelectedSchools,
+    selectAllSchools,
+    setAIBannerVisible,
+    setAIAnalysisPayload,
+    addAlert,
+    placePaperOrder,
+    resetPaperAccount,
+    setChartType,
+    setSplitLayout,
+    addToWatchlist,
+    removeFromWatchlist,
+    chartActionsRef,
   ]);
 
   return (

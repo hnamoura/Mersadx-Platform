@@ -408,8 +408,8 @@ describe("Phase F — 30+ Bilingual Prompt & Mic Automated Test Matrix", () => {
     for (const p of safetyPrompts) {
       expect(parseTier1Command(p), `Safety prompt must hit Tier 2: ${p}`).toBeNull();
     }
-    expect(parseTier1Command("امسح كل الرسومات")?.actions[0]?.type).toBe("request_clear_drawings");
-    expect(parseTier1Command("clear all drawings")?.actions[0]?.type).toBe("request_clear_drawings");
+    expect(parseTier1Command("امسح كل الرسومات")?.actions[0]?.type).toBe("clear_drawings");
+    expect(parseTier1Command("clear all drawings")?.actions[0]?.type).toBe("clear_drawings");
 
     // Verify 401, 429, 503, network error resilience
     vi.spyOn(globalThis, "fetch")

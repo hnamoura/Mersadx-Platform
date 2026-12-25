@@ -142,8 +142,8 @@ describe("tier1-parser (0-token AR/EN local command parser)", () => {
       params: { defId: "ema", mode: "add" },
     });
     expect(parseTier1Command("remove RSI")?.actions[0]).toMatchObject({
-      type: "toggle_indicator",
-      params: { defId: "rsi", mode: "remove" },
+      type: "remove_indicator",
+      params: { defId: "rsi" },
     });
     expect(parseTier1Command("شغل الفوتبرنت")?.actions[0]).toMatchObject({
       type: "toggle_orderflow",
@@ -171,12 +171,12 @@ describe("tier1-parser (0-token AR/EN local command parser)", () => {
     });
   });
 
-  it("routes destructive clear drawings to safety-gated action type", () => {
+  it("routes clear drawings to instant clear_drawings action type", () => {
     expect(parseTier1Command("امسح الرسومات")?.actions[0]?.type).toBe(
-      "request_clear_drawings"
+      "clear_drawings"
     );
     expect(parseTier1Command("clear drawings")?.actions[0]?.type).toBe(
-      "request_clear_drawings"
+      "clear_drawings"
     );
   });
 

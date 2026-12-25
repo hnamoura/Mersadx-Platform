@@ -1,11 +1,15 @@
 "use client";
 
 import { useAIChatStore } from "@/lib/stores/ai-chat-store";
-import { useMarketStore, type Timeframe } from "@/lib/stores/market-store";
+import { useAIStore } from "@/lib/stores/ai-store";
+import { useMarketStore, type ChartType, type SplitLayout, type Timeframe } from "@/lib/stores/market-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
 import { useDrawingStore, type Drawing } from "@/lib/stores/drawing-store";
+import { usePaperStore } from "@/lib/stores/paper-store";
 import { useUIStore } from "@/lib/stores/ui-store";
 import { INDICATOR_DEFS } from "@/lib/indicators";
+import { SELECTABLE_SCHOOLS, type AIAnalysisPayload, type AISchool } from "@/lib/ai/types";
+import { normalizeSchoolIds } from "@/lib/ai-chat/school-resolver";
 import {
   normalizeCryptoSymbolAlias,
   normalizeTimeframe,
@@ -156,9 +160,18 @@ export const RIGHT_RAIL_OPEN_TAB_EVENT = "mersadx:right-rail-open-tab";
 const CHART_ONLY_ACTIONS = new Set<string>([
   "set_symbol",
   "set_timeframe",
+  "set_ai_schools",
   "toggle_indicator",
+  "remove_indicator",
+  "clear_indicators",
   "toggle_orderflow",
   "toggle_drawings_visibility",
+  "clear_drawings",
+  "clear_ai_drawings",
+  "undo_drawings",
+  "set_chart_type",
+  "set_layout",
+  "chart_view_action",
   "open_panel",
   "auto_draw_analysis",
   "open_script_editor",
@@ -193,6 +206,38 @@ export interface AppStoreBridge {
   setTimeframe?: (timeframe: Timeframe) => void;
   addDrawing?: (drawing: Omit<Drawing, "id"> & { id?: string }) => void;
   clearDrawings?: (opts?: { includeLocked?: boolean }) => unknown;
+  deleteAiPromotedDrawings?: (symbol?: string) => unknown;
+  setAISchools?: (
+    schools: readonly AISchool[] | "all",
+    opts?: { enableOverlay?: boolean }
+  ) => void;
+  setAIAnalysis?: (payload: AIAnalysisPayload | null) => void;
+  clearAIAnalysis?: () => void;
+  addAlert?: (alert: {
+    symbol: string;
+    condition: string;
+    value: number;
+    timeframe?: string;
+    active: boolean;
+    repeat?: boolean;
+    customMessage?: string;
+  }) => void;
+  placePaperOrder?: (order: {
+    symbol: string;
+    side: "buy" | "sell";
+    orderType: "market" | "limit" | "stop";
+    qty: number;
+    marketPrice: number;
+    limitPrice?: number;
+    sl?: number;
+    tp?: number;
+  }) => unknown;
+  resetPaperAccount?: () => unknown;
+  setChartType?: (chartType: ChartType) => void;
+  setSplitLayout?: (layout: SplitLayout) => void;
+  addToWatchlist?: (symbol: string) => void;
+  removeFromWatchlist?: (symbol: string) => void;
+  chartViewAction?: (kind: "zoom_in" | "zoom_out" | "reset_view" | "screenshot") => void;
 }
 
 const MOBILE_ANCHOR_FALLBACKS: Record<string, string> = {
@@ -214,10 +259,10 @@ import type {
   Tier2TransportFn,
 } from "@/lib/ai-chat/types";
 
+// ONLY irreversible account-wide wipes require a ConfirmationCard.
+// Drawings (with Undo), explicit alerts, and simulated paper orders execute hands-free!
 const SAFETY_GATED_ACTIONS = new Set<ChatActionType>([
-  "request_clear_drawings",
-  "draft_alert",
-  "draft_paper_order",
+  "reset_paper_account",
 ]);
 
 let tier2Transport: Tier2TransportFn | null = null;
@@ -416,39 +461,23 @@ export async function animateGhostCursorToAnchor(
 }
 
 function buildSafetyConfirmation(action: ChatAction): ConfirmationPayload {
-  if (action.type === "request_clear_drawings") {
-    const activeSymbol = useMarketStore.getState().symbol;
+  if (action.type === "reset_paper_account") {
     return {
       kind: "destructive",
-      title_ar: "تأكيد مسح الرسومات",
-      title_en: "Confirm Clear Drawings",
-      summary_ar: `سيتم مسح الرسومات غير المقفلة على ${activeSymbol}. لا يمكن التراجع إلا عبر Undo.`,
-      summary_en: `This will clear unlocked drawings on ${activeSymbol}. You can restore them with Undo.`,
+      title_ar: "تأكيد تصفير الحساب التجريبي",
+      title_en: "Confirm Reset Paper Account",
+      summary_ar: "سيتم حذف جميع الصفقات الورقية وإعادة الرصيد إلى القيمة الافتراضية. لا يمكن التراجع عن هذا الإجراء.",
+      summary_en: "This will wipe all paper orders and reset the simulated balance. This cannot be undone.",
       action,
     };
   }
-  if (action.type === "draft_alert") {
-    const sym = String(action.params.symbol ?? useMarketStore.getState().symbol);
-    const price = action.params.price != null ? String(action.params.price) : "—";
-    const cond = String(action.params.condition ?? "cross");
-    return {
-      kind: "create_alert",
-      title_ar: "تأكيد إنشاء تنبيه سعري",
-      title_en: "Confirm Price Alert",
-      summary_ar: `${sym} · ${cond} @ ${price}`,
-      summary_en: `${sym} · ${cond} @ ${price}`,
-      action,
-    };
-  }
-  const sym = String(action.params.symbol ?? useMarketStore.getState().symbol);
-  const side = String(action.params.side ?? "buy").toUpperCase();
-  const size = action.params.size != null ? String(action.params.size) : "—";
+  const activeSymbol = useMarketStore.getState().symbol;
   return {
-    kind: "place_paper_order",
-    title_ar: "تأكيد أمر تداول ورقي",
-    title_en: "Confirm Paper Order",
-    summary_ar: `${side} ${sym} · الحجم: ${size}`,
-    summary_en: `${side} ${sym} · Size: ${size}`,
+    kind: "destructive",
+    title_ar: "تأكيد إجراء نهائي",
+    title_en: "Confirm Destructive Action",
+    summary_ar: `تأكيد تنفيذ ${action.type} على ${activeSymbol}.`,
+    summary_en: `Confirm executing ${action.type} on ${activeSymbol}.`,
     action,
   };
 }
@@ -674,18 +703,272 @@ function executeCoreAction(
       }
       return { ok: true };
     }
+    case "set_ai_schools": {
+      const normalized =
+        action.params.schools !== undefined
+          ? normalizeSchoolIds(action.params.schools)
+          : null;
+      const enableOverlay =
+        typeof action.params.enableOverlay === "boolean"
+          ? action.params.enableOverlay
+          : undefined;
+      if (normalized) {
+        if (appStoreBridge?.setAISchools) {
+          appStoreBridge.setAISchools(
+            normalized.length >= SELECTABLE_SCHOOLS.length ? "all" : normalized,
+            enableOverlay !== undefined ? { enableOverlay } : undefined
+          );
+        } else {
+          const aiStore = useAIStore.getState();
+          if (normalized.length >= SELECTABLE_SCHOOLS.length) {
+            aiStore.selectAllSchools();
+          } else {
+            aiStore.setSelectedSchools(normalized);
+          }
+          if (enableOverlay !== undefined) aiStore.setAIBannerVisible(enableOverlay);
+        }
+      } else if (enableOverlay !== undefined) {
+        if (appStoreBridge?.setAISchools) {
+          appStoreBridge.setAISchools(useAIStore.getState().selectedSchools, {
+            enableOverlay,
+          });
+        } else {
+          useAIStore.getState().setAIBannerVisible(enableOverlay);
+        }
+      }
+      return { ok: true };
+    }
+    case "remove_indicator": {
+      const defId = String(action.params.defId ?? "").trim().toLowerCase();
+      if (!defId) return { ok: false };
+      const store = useIndicatorStore.getState();
+      const matches = store.activeIndicators.filter(
+        (i) => i.defId.toLowerCase() === defId
+      );
+      for (const m of matches) store.removeIndicator(m.id);
+      return { ok: true };
+    }
+    case "clear_indicators": {
+      const store = useIndicatorStore.getState();
+      store.setActiveIndicators([]);
+      return { ok: true };
+    }
+    case "set_chart_type": {
+      const chartType = String(action.params.chartType ?? action.params.type ?? "candles") as ChartType;
+      if (appStoreBridge?.setChartType) {
+        appStoreBridge.setChartType(chartType);
+      } else {
+        useMarketStore.getState().setChartType(chartType);
+      }
+      return { ok: true };
+    }
+    case "set_layout": {
+      const layout = String(action.params.layout ?? "1x1") as SplitLayout;
+      if (appStoreBridge?.setSplitLayout) {
+        appStoreBridge.setSplitLayout(layout);
+      } else {
+        useMarketStore.getState().setSplitLayoutState(layout);
+      }
+      return { ok: true };
+    }
+    case "watchlist_add": {
+      const sym = extractSymbolParam(action.params);
+      if (!sym) return { ok: false };
+      if (appStoreBridge?.addToWatchlist) {
+        appStoreBridge.addToWatchlist(sym);
+      } else {
+        useMarketStore.getState().addToWatchlist(sym);
+      }
+      return { ok: true };
+    }
+    case "watchlist_remove": {
+      const sym = extractSymbolParam(action.params);
+      if (!sym) return { ok: false };
+      if (appStoreBridge?.removeFromWatchlist) {
+        appStoreBridge.removeFromWatchlist(sym);
+      } else {
+        useMarketStore.getState().removeFromWatchlist(sym);
+      }
+      return { ok: true };
+    }
+    case "chart_view_action": {
+      const kind = String(action.params.action ?? "reset_view") as
+        | "zoom_in"
+        | "zoom_out"
+        | "reset_view"
+        | "screenshot";
+      appStoreBridge?.chartViewAction?.(kind);
+      return { ok: true };
+    }
+    case "clear_drawings":
     case "request_clear_drawings": {
-      // Only reached when `confirmed === true`
+      // Hands-free immediate execution with Undo snapshot (ZERO ConfirmationCard!)
       const activeSymbol = useMarketStore.getState().symbol;
+      const toClear = useDrawingStore
+        .getState()
+        .drawings.filter((d) => !d.locked && (!d.symbol || d.symbol === activeSymbol));
+      if (toClear.length > 0) {
+        useAIChatStore.getState().pushClearedDrawingsSnapshot({
+          symbol: activeSymbol,
+          drawings: toClear,
+          timestamp: Date.now(),
+        });
+      }
       if (appStoreBridge?.clearDrawings) {
         appStoreBridge.clearDrawings();
       } else {
         useDrawingStore.getState().clearDrawings(activeSymbol);
       }
+      if (action.params.clearAI) {
+        if (appStoreBridge?.clearAIAnalysis) {
+          appStoreBridge.clearAIAnalysis();
+        } else {
+          useAIStore.getState().clearAIAnalysis();
+        }
+      }
       return {
         ok: true,
-        messageAr: `تم مسح الرسومات غير المقفلة على ${activeSymbol}.`,
-        messageEn: `Cleared unlocked drawings on ${activeSymbol}.`,
+        messageAr: `تم مسح جميع الرسومات على ${activeSymbol}. قل «تراجع» لاستعادتها.`,
+        messageEn: `Cleared all drawings on ${activeSymbol}. Say 'undo' to restore.`,
+      };
+    }
+    case "clear_ai_drawings": {
+      const activeSymbol = useMarketStore.getState().symbol;
+      const aiDrawings = useDrawingStore
+        .getState()
+        .drawings.filter(
+          (d) =>
+            d.source === "ai-promoted" &&
+            !d.locked &&
+            (!d.symbol || d.symbol === activeSymbol)
+        );
+      if (aiDrawings.length > 0) {
+        useAIChatStore.getState().pushClearedDrawingsSnapshot({
+          symbol: activeSymbol,
+          drawings: aiDrawings,
+          timestamp: Date.now(),
+        });
+      }
+      if (appStoreBridge?.deleteAiPromotedDrawings) {
+        appStoreBridge.deleteAiPromotedDrawings(activeSymbol);
+      } else {
+        useDrawingStore
+          .getState()
+          .deleteDrawingsByFilter((d) => d.source === "ai-promoted", {
+            activeSymbol,
+          });
+      }
+      if (action.params.clearOverlay) {
+        if (appStoreBridge?.clearAIAnalysis) {
+          appStoreBridge.clearAIAnalysis();
+        } else {
+          useAIStore.getState().clearAIAnalysis();
+        }
+      }
+      return {
+        ok: true,
+        messageAr: `تم مسح رسومات الذكاء الاصطناعي (${aiDrawings.length}) على ${activeSymbol}.`,
+        messageEn: `Cleared ${aiDrawings.length} AI drawings on ${activeSymbol}.`,
+      };
+    }
+    case "undo_drawings": {
+      const snap = useAIChatStore.getState().popClearedDrawingsSnapshot();
+      if (!snap || snap.drawings.length === 0) {
+        return {
+          ok: true,
+          messageAr: "لا توجد رسومات محذوفة لاستعادتها.",
+          messageEn: "No cleared drawings to restore.",
+        };
+      }
+      for (const d of snap.drawings) {
+        if (appStoreBridge?.addDrawing) {
+          appStoreBridge.addDrawing(d);
+        } else {
+          useDrawingStore.getState().addDrawing(d, snap.symbol);
+        }
+      }
+      return {
+        ok: true,
+        messageAr: `تمت استعادة ${snap.drawings.length} رسم على ${snap.symbol}.`,
+        messageEn: `Restored ${snap.drawings.length} drawings on ${snap.symbol}.`,
+      };
+    }
+    case "create_alert":
+    case "draft_alert": {
+      const sym = extractSymbolParam(action.params) ?? useMarketStore.getState().symbol;
+      const rawPrice = Number(action.params.price ?? action.params.targetPrice ?? action.params.value);
+      const condition = String(action.params.condition ?? "cross");
+      // If price missing, fall back to opening pre-filled Alerts modal
+      if (!Number.isFinite(rawPrice) || rawPrice <= 0) {
+        useUIStore.getState().setAlertsModalOpen(true);
+        return {
+          ok: true,
+          messageAr: "يرجى تحديد السعر المستهدف للتنبيه.",
+          messageEn: "Please enter the target price in the Alerts modal.",
+        };
+      }
+      if (appStoreBridge?.addAlert) {
+        appStoreBridge.addAlert({
+          symbol: sym,
+          condition,
+          value: rawPrice,
+          timeframe: useMarketStore.getState().timeframe,
+          active: true,
+        });
+      }
+      return {
+        ok: true,
+        messageAr: `تم تفعيل التنبيه: ${sym} @ ${rawPrice}`,
+        messageEn: `Active alert set: ${sym} @ ${rawPrice}`,
+      };
+    }
+    case "place_paper_order":
+    case "draft_paper_order": {
+      const sym = extractSymbolParam(action.params) ?? useMarketStore.getState().symbol;
+      const side: "buy" | "sell" =
+        String(action.params.side ?? "buy").toLowerCase() === "sell" ? "sell" : "buy";
+      const orderTypeRaw = String(action.params.orderType ?? action.params.order_type ?? "market").toLowerCase();
+      const orderType: "market" | "limit" | "stop" =
+        orderTypeRaw === "limit" ? "limit" : orderTypeRaw === "stop" ? "stop" : "market";
+      const marketPrice = Number(
+        action.params.marketPrice ?? action.params.price ?? action.params.entryPrice ?? 0
+      );
+      const rawSize = Number(action.params.qty ?? action.params.size ?? action.params.amount ?? 0);
+      const notional = Number(action.params.notional ?? action.params.usd ?? 0);
+      const qty =
+        rawSize > 0
+          ? rawSize
+          : notional > 0 && marketPrice > 0
+            ? Number((notional / marketPrice).toPrecision(6))
+            : 0;
+      if (qty > 0 && marketPrice > 0 && appStoreBridge?.placePaperOrder) {
+        appStoreBridge.placePaperOrder({
+          symbol: sym,
+          side,
+          orderType,
+          qty,
+          marketPrice,
+          sl: Number(action.params.sl ?? action.params.stopLoss) || undefined,
+          tp: Number(action.params.tp ?? action.params.takeProfit) || undefined,
+        });
+      }
+      usePaperStore.getState().setPaperTerminalOpen(true);
+      return {
+        ok: true,
+        messageAr: `تم تنفيذ أمر ورقي: ${side.toUpperCase()} ${sym} (${qty || notional}).`,
+        messageEn: `Paper order placed: ${side.toUpperCase()} ${sym} (${qty || notional}).`,
+      };
+    }
+    case "reset_paper_account": {
+      if (appStoreBridge?.resetPaperAccount) {
+        appStoreBridge.resetPaperAccount();
+      } else {
+        usePaperStore.getState().resetPaperAccount();
+      }
+      return {
+        ok: true,
+        messageAr: "تم تصفير الحساب التجريبي.",
+        messageEn: "Paper account reset.",
       };
     }
     default:
@@ -835,11 +1118,12 @@ export async function executeChatActions(
       (a.type === "navigate" && isChartPathname(String(a.params?.path ?? "")))
   );
 
-  // Ensure navigate / set_symbol / set_timeframe ALWAYS run before auto_draw_analysis
+  // Ensure navigate / set_symbol / set_timeframe / set_ai_schools run before auto_draw_analysis
   const priorityOf = (t: ChatActionType): number => {
     if (t === "navigate") return 0;
     if (t === "set_symbol") return 1;
     if (t === "set_timeframe") return 2;
+    if (t === "set_ai_schools") return 2.5;
     if (t === "auto_draw_analysis") return 4;
     return 3;
   };

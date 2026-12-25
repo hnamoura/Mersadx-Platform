@@ -1391,7 +1391,16 @@ export const TopBar: React.FC<TopBarProps> = ({
                 >
                   {selectedSchools.length >= SELECTABLE_SCHOOLS.length
                     ? tx(`الشامل (${SELECTABLE_SCHOOLS.length})`, `ALL (${SELECTABLE_SCHOOLS.length})`)
-                    : `${selectedSchools.length}/${SELECTABLE_SCHOOLS.length}`}
+                    : selectedSchools.length === 1
+                      ? `${
+                          SCHOOL_TOOLTIP_LABELS[selectedSchools[0]]
+                            ? tx(
+                                SCHOOL_TOOLTIP_LABELS[selectedSchools[0]].ar,
+                                SCHOOL_TOOLTIP_LABELS[selectedSchools[0]].en
+                              )
+                            : selectedSchools[0]
+                        } (1)`
+                      : `${selectedSchools.length}/${SELECTABLE_SCHOOLS.length}`}
                 </span>
                 <span dir="ltr" className="hidden 2xl:inline text-xs font-mono tabular-nums text-muted whitespace-nowrap shrink-0">
                   {quotaUsed}/{quotaLimit}

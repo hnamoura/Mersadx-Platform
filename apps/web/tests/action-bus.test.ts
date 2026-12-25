@@ -176,15 +176,19 @@ describe("action-bus, safety gate, extension registry & ghost cursor", () => {
     expect(getChatSlot("news_citation")).toBeUndefined();
   });
 
-  it("gates request_clear_drawings, draft_alert, and draft_paper_order behind explicit confirmation", async () => {
+  it("executes clear drawings (+undo), explicit alerts, and paper orders hands-free while gating reset_paper_account", async () => {
     const ctx = createMockContext();
-    const clearSpy = vi.spyOn(useDrawingStore.getState(), "clearDrawings");
-    const customAlertExec = vi.fn();
-    const customPaperExec = vi.fn();
-    registerActionExecutor("draft_alert", customAlertExec);
-    registerActionExecutor("draft_paper_order", customPaperExec);
+    const addAlertSpy = vi.fn();
+    const placePaperOrderSpy = vi.fn();
+    const resetPaperSpy = vi.fn();
+    const { registerAppStoreBridge } = await import("@/lib/ai-chat/action-bus");
+    registerAppStoreBridge({
+      addAlert: addAlertSpy,
+      placePaperOrder: placePaperOrderSpy,
+      resetPaperAccount: resetPaperSpy,
+    });
 
-    // 1. Clear drawings via Tier 1 prompt -> MUST NOT clear silently
+    // 1. Clear drawings via Tier 1 prompt -> executes IMMEDIATELY (ZERO ConfirmationCard)
     useDrawingStore.getState().addDrawing(
       {
         id: "d1",
@@ -196,44 +200,48 @@ describe("action-bus, safety gate, extension registry & ghost cursor", () => {
       "BTCUSDT"
     );
     await dispatchUserPrompt("clear drawings", ctx);
-    expect(clearSpy).not.toHaveBeenCalled();
-    expect(useDrawingStore.getState().drawings).toHaveLength(1);
-    const clearMsg = useAIChatStore.getState().messages.at(-1)!;
-    expect(clearMsg.confirmationRequired?.kind).toBe("destructive");
-    expect(clearMsg.confirmationStatus).toBe("pending");
-
-    // Cancel keeps drawings intact
-    cancelChatAction(clearMsg.id);
-    expect(useAIChatStore.getState().messages.at(-1)?.confirmationStatus).toBe("cancelled");
-    expect(useDrawingStore.getState().drawings).toHaveLength(1);
-
-    // Confirm actually executes
-    await dispatchUserPrompt("clear drawings", ctx);
-    const confirmMsg = useAIChatStore.getState().messages.at(-1)!;
-    await confirmChatAction(confirmMsg.id, ctx);
     expect(useDrawingStore.getState().drawings).toHaveLength(0);
+    expect(useAIChatStore.getState().messages.at(-1)?.confirmationRequired).toBeUndefined();
 
-    // 2. draft_alert NEVER invokes custom executor silently
+    // Undo restores cleared drawing
+    await dispatchUserPrompt("undo", ctx);
+    expect(useDrawingStore.getState().drawings).toHaveLength(1);
+
+    // 2. Explicit alert executes directly (no confirm gate)
     const alertRes = await executeChatAction(
-      { type: "draft_alert", params: { symbol: "BTCUSDT", price: 100000 } },
+      { type: "create_alert", params: { symbol: "BTCUSDT", price: 100000 } },
       ctx
     );
-    expect(alertRes.gated).toBe(true);
-    expect(customAlertExec).not.toHaveBeenCalled();
-    const alertMsg = useAIChatStore.getState().messages.at(-1)!;
-    await confirmChatAction(alertMsg.id, ctx);
-    expect(customAlertExec).toHaveBeenCalledTimes(1);
+    expect(alertRes.gated).toBeUndefined();
+    expect(addAlertSpy).toHaveBeenCalledTimes(1);
 
-    // 3. draft_paper_order NEVER invokes custom executor silently
+    // 3. Explicit paper order executes directly (no confirm gate)
     const orderRes = await executeChatAction(
-      { type: "draft_paper_order", params: { symbol: "ETHUSDT", side: "buy", size: 1 } },
+      { type: "place_paper_order", params: { symbol: "ETHUSDT", side: "buy", qty: 1, marketPrice: 3500 } },
       ctx
     );
-    expect(orderRes.gated).toBe(true);
-    expect(customPaperExec).not.toHaveBeenCalled();
-    const orderMsg = useAIChatStore.getState().messages.at(-1)!;
-    await confirmChatAction(orderMsg.id, ctx);
-    expect(customPaperExec).toHaveBeenCalledTimes(1);
+    expect(orderRes.gated).toBeUndefined();
+    expect(placePaperOrderSpy).toHaveBeenCalledTimes(1);
+
+    // 4. Irreversible reset_paper_account MUST remain confirmation-gated
+    const resetRes = await executeChatAction(
+      { type: "reset_paper_account", params: {} },
+      ctx
+    );
+    expect(resetRes.gated).toBe(true);
+    expect(resetPaperSpy).not.toHaveBeenCalled();
+    const resetMsg = useAIChatStore.getState().messages.at(-1)!;
+    expect(resetMsg.confirmationRequired?.kind).toBe("destructive");
+    expect(resetMsg.confirmationStatus).toBe("pending");
+
+    cancelChatAction(resetMsg.id);
+    expect(useAIChatStore.getState().messages.at(-1)?.confirmationStatus).toBe("cancelled");
+    expect(resetPaperSpy).not.toHaveBeenCalled();
+
+    const resetRes2 = await executeChatAction({ type: "reset_paper_account", params: {} }, ctx);
+    expect(resetRes2.gated).toBe(true);
+    await confirmChatAction(useAIChatStore.getState().messages.at(-1)!.id, ctx);
+    expect(resetPaperSpy).toHaveBeenCalledTimes(1);
   });
 
   it("handles guided vs instant mode, reduced motion, and missing/offscreen anchors", async () => {

@@ -134,13 +134,8 @@ export function registerF3Extensions(): () => void {
     })
   );
 
-  // Concrete commits for alerts and paper orders happen inside ConfirmationCard on explicit user click.
-  cleanups.push(
-    registerActionExecutor("draft_alert", () => ({ ok: true }))
-  );
-  cleanups.push(
-    registerActionExecutor("draft_paper_order", () => ({ ok: true }))
-  );
+  // Hands-free alerts & paper orders execute directly in action-bus.ts;
+  // ConfirmationCard is reserved for irreversible wipes (`reset_paper_account`).
 
   cleanups.push(
     registerChatSlot("confirmation_card", (props) =>

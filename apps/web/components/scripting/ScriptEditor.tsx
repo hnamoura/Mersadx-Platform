@@ -1073,6 +1073,22 @@ export function ScriptEditor({ open, onClose, standalone = false, onAddToChart }
     };
   }, []);
 
+  // Sync active script context to AI Chat store so iterative script edits see user's real code
+  React.useEffect(() => {
+    if (!open || !source.trim()) {
+      useAIChatStore.getState().setActiveScript(null);
+      return;
+    }
+    useAIChatStore.getState().setActiveScript({
+      title: title || "Active Script",
+      language,
+      code: source.slice(0, 2500),
+    });
+    return () => {
+      useAIChatStore.getState().setActiveScript(null);
+    };
+  }, [open, title, language, source]);
+
   if (!open) return null;
 
   return (

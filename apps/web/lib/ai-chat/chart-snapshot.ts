@@ -2,7 +2,12 @@
 
 import { buildAutoDrawingsFromAI } from "@/lib/ai/auto-draw";
 import { analyzeChartLocally, type SimpleBar } from "@/lib/ai/structural-engine";
-import type { AIAnalysisPayload, AISchool } from "@/lib/ai/types";
+import {
+  normalizeSelectedSchools,
+  SELECTABLE_SCHOOLS,
+  type AIAnalysisPayload,
+  type AISchool,
+} from "@/lib/ai/types";
 import { useAIStore } from "@/lib/stores/ai-store";
 import { useDrawingStore } from "@/lib/stores/drawing-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
@@ -18,6 +23,12 @@ import {
   registerActionExecutor,
   resolveCurrentRoute,
 } from "@/lib/ai-chat/action-bus";
+import {
+  normalizeLookbackWindow,
+  normalizeSchoolIds,
+  resolveSchoolRequest,
+  type AILookbackWindow,
+} from "@/lib/ai-chat/school-resolver";
 import { normalizeCryptoSymbolAlias } from "@/lib/ai-chat/tier1-parser";
 import {
   useAIChatStore,
@@ -30,12 +41,15 @@ import type {
   AIChatResponse,
   ChatAction,
   CompactChartSnapshot,
+  SchoolFinding,
+  SchoolFindingStructure,
 } from "@/lib/ai-chat/types";
 
-export const MAX_SNAPSHOT_TOKENS = 500;
+export const MAX_SNAPSHOT_TOKENS = 550;
 const MAX_TOP_LEVELS = 6;
 const MAX_LIQUIDITY = 4;
 const MAX_INDICATORS = 6;
+const MIN_TRIGGER_SEPARATION = 0.0015; // 0.15%
 
 export interface RawChartBar {
   timestamp?: number;
@@ -108,22 +122,305 @@ function roundNum(val: number): number {
   return Number(val.toPrecision(5));
 }
 
-function extractScenario(
-  sc: AIAnalysisPayload["bullScenario"],
-  fallbackTrigger: number
-): { trigger: number; target: number; invalidation: number } | null {
-  if (
-    !sc ||
-    !Number.isFinite(sc.targetPrice) ||
-    !Number.isFinite(sc.invalidationPrice)
-  ) {
-    return null;
+/**
+ * Collect distinct structural candidate prices from an analysis payload.
+ */
+function collectCandidatePrices(payload: AIAnalysisPayload): number[] {
+  const pool: number[] = [];
+  for (const z of payload.zones ?? []) {
+    if (Number.isFinite(z.price_high) && z.price_high > 0) pool.push(z.price_high);
+    if (Number.isFinite(z.price_low) && z.price_low > 0) pool.push(z.price_low);
   }
+  for (const lvl of payload.keyLevels ?? []) {
+    if (Number.isFinite(lvl) && lvl > 0) pool.push(lvl);
+  }
+  for (const brk of payload.structureBreaks ?? []) {
+    if (Number.isFinite(brk.price) && brk.price > 0) pool.push(brk.price);
+  }
+  for (const eq of payload.liquidity?.equalLevels ?? []) {
+    if (Number.isFinite(eq.price) && eq.price > 0) pool.push(eq.price);
+  }
+  if (payload.volumeProfile) {
+    if (payload.volumeProfile.vah > 0) pool.push(payload.volumeProfile.vah);
+    if (payload.volumeProfile.val > 0) pool.push(payload.volumeProfile.val);
+    if (payload.volumeProfile.poc > 0) pool.push(payload.volumeProfile.poc);
+  }
+  for (const f of payload.fibLevels ?? []) {
+    if (f.price > 0) pool.push(f.price);
+  }
+  if (payload.wyckoff) {
+    if (payload.wyckoff.rangeHigh > 0) pool.push(payload.wyckoff.rangeHigh);
+    if (payload.wyckoff.rangeLow > 0) pool.push(payload.wyckoff.rangeLow);
+  }
+  if (payload.primaryHarmonic?.prz) {
+    pool.push(payload.primaryHarmonic.prz.high, payload.primaryHarmonic.prz.low);
+  }
+  if (payload.invalidationPrice && payload.invalidationPrice > 0) {
+    pool.push(payload.invalidationPrice);
+  }
+  return Array.from(new Set(pool.filter((p) => Number.isFinite(p) && p > 0)));
+}
+
+/**
+ * Guarantee distinct structural breakout/breakdown triggers:
+ * - bullCase: trigger > lastPrice (>= 0.15%), target > trigger, invalidation < lastPrice
+ * - bearCase: trigger < lastPrice (>= 0.15%), target < trigger, invalidation > lastPrice
+ */
+function buildStructuralScenarios(
+  payload: AIAnalysisPayload,
+  lastPrice: number
+): {
+  bullCase: CompactChartSnapshot["bullCase"];
+  bearCase: CompactChartSnapshot["bearCase"];
+} {
+  if (!Number.isFinite(lastPrice) || lastPrice <= 0) {
+    return { bullCase: null, bearCase: null };
+  }
+
+  const minBullTrigger = lastPrice * (1 + MIN_TRIGGER_SEPARATION);
+  const maxBearTrigger = lastPrice * (1 - MIN_TRIGGER_SEPARATION);
+  const candidates = collectCandidatePrices(payload);
+
+  const above = candidates.filter((p) => p >= minBullTrigger).sort((a, b) => a - b);
+  const below = candidates.filter((p) => p <= maxBearTrigger).sort((a, b) => b - a);
+
+  const bullRaw = payload.bullScenario;
+  const bearRaw = payload.bearScenario;
+
+  const bullTrigger = above[0] ?? lastPrice * 1.003;
+  const bullTargetCand =
+    bullRaw && Number.isFinite(bullRaw.targetPrice) && bullRaw.targetPrice > bullTrigger
+      ? bullRaw.targetPrice
+      : above[1] ?? bullTrigger * 1.012;
+  const bullInvCand =
+    bullRaw && Number.isFinite(bullRaw.invalidationPrice) && bullRaw.invalidationPrice < lastPrice
+      ? bullRaw.invalidationPrice
+      : below[0] ?? lastPrice * 0.988;
+
+  const bearTrigger = below[0] ?? lastPrice * 0.997;
+  const bearTargetCand =
+    bearRaw && Number.isFinite(bearRaw.targetPrice) && bearRaw.targetPrice < bearTrigger && bearRaw.targetPrice > 0
+      ? bearRaw.targetPrice
+      : below[1] ?? Math.max(lastPrice * 0.5, bearTrigger * 0.988);
+  const bearInvCand =
+    bearRaw && Number.isFinite(bearRaw.invalidationPrice) && bearRaw.invalidationPrice > lastPrice
+      ? bearRaw.invalidationPrice
+      : above[0] ?? lastPrice * 1.012;
+
   return {
-    trigger: roundNum(fallbackTrigger),
-    target: roundNum(sc.targetPrice),
-    invalidation: roundNum(sc.invalidationPrice),
+    bullCase: {
+      trigger: roundNum(bullTrigger),
+      target: roundNum(Math.max(bullTargetCand, bullTrigger * 1.002)),
+      invalidation: roundNum(Math.min(bullInvCand, lastPrice * 0.998)),
+    },
+    bearCase: {
+      trigger: roundNum(bearTrigger),
+      target: roundNum(Math.max(0.00001, Math.min(bearTargetCand, bearTrigger * 0.998))),
+      invalidation: roundNum(Math.max(bearInvCand, lastPrice * 1.002)),
+    },
   };
+}
+
+/**
+ * Extract compact honest per-school findings across the requested schools.
+ * If a school has zero detected structures, emits `status: "no_pattern"` so the LLM
+ * never bluffs or invents patterns!
+ */
+export function extractSchoolFindings(
+  payload: AIAnalysisPayload,
+  requestedSchools: readonly AISchool[]
+): SchoolFinding[] {
+  const voteBySchool = new Map(
+    (payload.consensus?.votes ?? []).map((v) => [v.school, v])
+  );
+  const out: SchoolFinding[] = [];
+
+  for (const school of requestedSchools) {
+    const vote = voteBySchool.get(school);
+    const structures: SchoolFindingStructure[] = [];
+    let bias = vote?.bias ?? payload.bias ?? "neutral";
+    let confidence = vote?.confidence ?? payload.confidence ?? 0;
+
+    switch (school) {
+      case "harmonic":
+        if (payload.primaryHarmonic) {
+          const ph = payload.primaryHarmonic;
+          bias = ph.direction;
+          confidence = ph.accuracyScore;
+          structures.push({
+            name: `${ph.pattern} (${ph.status})`,
+            direction: ph.direction,
+            prices: [roundNum(ph.prz.low), roundNum(ph.prz.high), roundNum(ph.tp1)],
+          });
+        }
+        break;
+      case "elliott":
+        if (payload.primaryWave) {
+          const pw = payload.primaryWave;
+          bias = pw.actionableBias ?? pw.direction;
+          confidence = pw.confidence;
+          structures.push({
+            name: `${pw.pattern} ${pw.activeWave}`,
+            direction: pw.direction,
+            prices: [roundNum(pw.invalidationPrice), roundNum(pw.targetZone.low), roundNum(pw.targetZone.high)],
+          });
+        }
+        break;
+      case "wyckoff":
+        if (payload.wyckoff) {
+          const wy = payload.wyckoff;
+          bias = wy.direction;
+          confidence = wy.confidence;
+          structures.push({
+            name: `${wy.schematic} Ph ${wy.phase}`,
+            direction: wy.direction,
+            prices: [roundNum(wy.rangeLow), roundNum(wy.rangeHigh), roundNum(wy.creekOrIce)],
+          });
+        }
+        break;
+      case "patterns":
+        for (const p of (payload.chartPatterns ?? []).slice(0, 2)) {
+          structures.push({
+            name: p.name,
+            direction: p.bias,
+            prices: [p.necklinePrice, p.targetPrice]
+              .filter((x): x is number => typeof x === "number" && x > 0)
+              .map(roundNum),
+          });
+        }
+        break;
+      case "price_action":
+        if (payload.priceAction) {
+          const pa = payload.priceAction;
+          bias = pa.direction;
+          confidence = pa.confidence;
+          if (pa.quasimodo) {
+            structures.push({
+              name: "Quasimodo QML",
+              direction: pa.quasimodo.direction,
+              prices: [roundNum(pa.quasimodo.qmlPrice)],
+            });
+          }
+          for (const z of pa.zones.slice(0, 2)) {
+            structures.push({
+              name: z.type,
+              prices: [roundNum(z.price_low), roundNum(z.price_high)],
+            });
+          }
+        }
+        break;
+      case "liquidity":
+        if (payload.liquidity) {
+          const liq = payload.liquidity;
+          bias = liq.direction;
+          confidence = liq.confidence;
+          for (const eq of liq.equalLevels.slice(0, 2)) {
+            structures.push({ name: eq.kind, prices: [roundNum(eq.price)] });
+          }
+          for (const sw of liq.sweeps.slice(0, 2)) {
+            structures.push({ name: sw.kind, direction: sw.direction, prices: [roundNum(sw.levelPrice)] });
+          }
+        }
+        break;
+      case "divergence":
+        for (const d of (payload.divergences ?? []).slice(0, 2)) {
+          structures.push({
+            name: `${d.kind} ${d.indicator}`,
+            direction: d.direction,
+            prices: [roundNum(d.p2.price)],
+          });
+        }
+        break;
+      case "volume_profile":
+        if (payload.volumeProfile) {
+          const vp = payload.volumeProfile;
+          bias = vp.direction;
+          confidence = vp.confidence;
+          structures.push({
+            name: `POC/VA (${vp.pricePosition})`,
+            prices: [roundNum(vp.val), roundNum(vp.poc), roundNum(vp.vah)],
+          });
+        }
+        break;
+      case "mtf":
+        if (payload.mtfSignals?.length) {
+          structures.push({
+            name: "MTF",
+            note: payload.mtfSignals.map((m) => `${m.timeframe}:${m.bias[0]}`).join(","),
+          });
+        }
+        break;
+      case "regime":
+        if (payload.regime) {
+          confidence = payload.regime.confidence;
+          structures.push({
+            name: payload.regime.regime,
+            note: `ADX ${payload.regime.adx14}`,
+          });
+        }
+        break;
+      case "gann_cycles":
+        if (payload.gannCycles) {
+          const gc = payload.gannCycles;
+          bias = gc.direction;
+          confidence = gc.confidence;
+          structures.push({
+            name: `Cycle ${gc.dominantCycleBars}b`,
+            prices: gc.squareOf9Levels.slice(0, 2).map((s) => roundNum(s.price)),
+          });
+        }
+        break;
+      case "smc": {
+        const obs = (payload.zones ?? []).filter((z) => z.type === "OB" || z.type === "SUPPLY" || z.type === "DEMAND");
+        for (const z of obs.slice(0, 2)) {
+          structures.push({ name: z.type, prices: [roundNum(z.price_low), roundNum(z.price_high)] });
+        }
+        for (const b of (payload.structureBreaks ?? []).slice(-2)) {
+          structures.push({ name: b.kind, direction: b.direction, prices: [roundNum(b.price)] });
+        }
+        break;
+      }
+      case "ict": {
+        const fvgs = (payload.zones ?? []).filter((z) => z.type === "FVG" || z.type === "IFVG" || z.type === "OTE" || z.type === "LIQ");
+        for (const z of fvgs.slice(0, 2)) {
+          structures.push({ name: z.type, prices: [roundNum(z.price_low), roundNum(z.price_high)] });
+        }
+        break;
+      }
+      case "fibonacci": {
+        const golden = (payload.fibLevels ?? []).filter((f) => f.isGolden);
+        if (golden.length > 0) {
+          structures.push({
+            name: "Golden Pocket",
+            prices: golden.map((f) => roundNum(f.price)),
+          });
+        }
+        break;
+      }
+      case "sr": {
+        const srs = (payload.zones ?? []).filter((z) => z.type === "SR" || z.type === "SR_FLIP");
+        for (const z of srs.slice(0, 3)) {
+          structures.push({
+            name: z.label || "SR",
+            prices: [roundNum((z.price_low + z.price_high) / 2)],
+          });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+
+    out.push({
+      school,
+      status: structures.length > 0 ? "detected" : "no_pattern",
+      bias,
+      confidence: Math.round(Math.max(0, Math.min(100, confidence))),
+      structures,
+    });
+  }
+
+  return out;
 }
 
 function deriveTrend(payload: AIAnalysisPayload): "bullish" | "bearish" {
@@ -145,6 +442,10 @@ function trimToTokenBudget(snap: CompactChartSnapshot): CompactChartSnapshot {
     activeIndicators: snap.activeIndicators
       .slice(0, MAX_INDICATORS)
       .map((name) => name.slice(0, 18)),
+    schoolFindings: snap.schoolFindings.slice(0, 15).map((f) => ({
+      ...f,
+      structures: f.structures.slice(0, snap.requestedSchools.length <= 3 ? 3 : 1),
+    })),
   };
 
   while (estimateSnapshotTokens(out) > MAX_SNAPSHOT_TOKENS) {
@@ -157,6 +458,13 @@ function trimToTokenBudget(snap: CompactChartSnapshot): CompactChartSnapshot {
         0,
         out.activeIndicators.length - 1
       );
+    } else if (out.schoolFindings.some((f) => f.structures.length > 1)) {
+      out.schoolFindings = out.schoolFindings.map((f) => ({
+        ...f,
+        structures: f.structures.slice(0, 1),
+      }));
+    } else if (out.schoolFindings.length > 4) {
+      out.schoolFindings = out.schoolFindings.slice(0, 4);
     } else if (out.topLevels.some((l) => l.label.length > 8)) {
       out.topLevels = out.topLevels.map((l) => ({
         ...l,
@@ -170,8 +478,8 @@ function trimToTokenBudget(snap: CompactChartSnapshot): CompactChartSnapshot {
 }
 
 /**
- * Compress an `AIAnalysisPayload` into a strict <= 500-token `CompactChartSnapshot`.
- * Never serializes raw OHLCV candle arrays.
+ * Compress an `AIAnalysisPayload` into a strict <= 550-token `CompactChartSnapshot`.
+ * Includes `requestedSchools`, honest `schoolFindings`, and distinct structural triggers.
  */
 export function compressChartAnalysis(
   payload: AIAnalysisPayload,
@@ -179,6 +487,7 @@ export function compressChartAnalysis(
     lastPrice?: number;
     changePct24h?: number;
     activeIndicators?: string[];
+    requestedSchools?: readonly AISchool[];
   }
 ): CompactChartSnapshot {
   const rawLastPrice =
@@ -188,6 +497,10 @@ export function compressChartAnalysis(
     payload.keyLevels?.[0] ??
     payload.zones?.[0]?.price_low ??
     0;
+
+  const requestedSchools = normalizeSelectedSchools(
+    options?.requestedSchools ?? payload.selectedSchools ?? payload.school
+  );
 
   const topLevels: CompactChartSnapshot["topLevels"] = [];
   const seenLevelKeys = new Set<string>();
@@ -267,17 +580,11 @@ export function compressChartAnalysis(
   const bearVotes = payload.consensus?.bearishCount ?? 0;
   const neutralVotes = payload.consensus?.neutralCount ?? 0;
 
-  const bullTrigger =
-    payload.tradeSetup?.direction === "long"
-      ? payload.tradeSetup.entry
-      : rawLastPrice;
-  const bearTrigger =
-    payload.tradeSetup?.direction === "short"
-      ? payload.tradeSetup.entry
-      : rawLastPrice;
-
+  const { bullCase, bearCase } = buildStructuralScenarios(payload, rawLastPrice);
   const bias: CompactChartSnapshot["bias"] =
     payload.verdictStatus ?? payload.consensus?.verdictStatus ?? payload.bias;
+
+  const schoolFindings = extractSchoolFindings(payload, requestedSchools);
 
   const snapshot: CompactChartSnapshot = {
     symbol: payload.symbol,
@@ -292,11 +599,13 @@ export function compressChartAnalysis(
       Math.max(0, Math.min(100, Number(payload.confidence) || 0))
     ),
     trend: deriveTrend(payload),
+    requestedSchools: [...requestedSchools],
+    schoolFindings,
     topLevels,
     liquidity,
     consensusSummary: { bullVotes, bearVotes, neutralVotes },
-    bullCase: extractScenario(payload.bullScenario, bullTrigger),
-    bearCase: extractScenario(payload.bearScenario, bearTrigger),
+    bullCase,
+    bearCase,
     activeIndicators,
   };
 
@@ -304,8 +613,8 @@ export function compressChartAnalysis(
 }
 
 /**
- * Run the local 15-school structural engine on active chart bars and compress
- * the output into a <= 500-token `CompactChartSnapshot`.
+ * Run the local 15-school structural engine on active chart bars (optionally sliced by `lookback`)
+ * and compress the output into a <= 550-token `CompactChartSnapshot`.
  */
 export function buildCompactChartSnapshot(
   bars: RawChartBar[],
@@ -313,12 +622,18 @@ export function buildCompactChartSnapshot(
   timeframe: string,
   options?: {
     selectedSchools?: readonly AISchool[];
+    lookback?: AILookbackWindow | null;
     activeIndicators?: string[];
   }
 ): { snapshot: CompactChartSnapshot; payload: AIAnalysisPayload } {
-  const normBars = normalizeBars(bars);
-  const schools =
-    options?.selectedSchools ?? useAIStore.getState().selectedSchools;
+  const allNorm = normalizeBars(bars);
+  const normBars =
+    options?.lookback && allNorm.length > options.lookback
+      ? allNorm.slice(-options.lookback)
+      : allNorm;
+  const schools = normalizeSelectedSchools(
+    options?.selectedSchools ?? useAIStore.getState().selectedSchools
+  );
   const payload = analyzeChartLocally(normBars, schools, symbol, timeframe);
   const first = normBars[0]?.close;
   const last = normBars[normBars.length - 1]?.close;
@@ -331,32 +646,101 @@ export function buildCompactChartSnapshot(
     lastPrice: last,
     changePct24h,
     activeIndicators: options?.activeIndicators,
+    requestedSchools: schools,
   });
 
   return { snapshot, payload };
 }
 
 /**
- * Resolve the best available `CompactChartSnapshot` for Tier-2 chat requests
- * without sending raw OHLCV candle arrays.
+ * Apply school selection + analysis payload through AppStoreBridge (same setters TopBar uses),
+ * falling back directly to `useAIStore` in headless/unit environments.
  */
-export function resolveCurrentChartSnapshot(): CompactChartSnapshot | null {
+export function commitAISchoolsAndAnalysis(
+  schools: readonly AISchool[] | "all",
+  payload?: AIAnalysisPayload | null,
+  opts?: { enableOverlay?: boolean }
+): AISchool[] {
+  const normalized =
+    schools === "all"
+      ? [...SELECTABLE_SCHOOLS]
+      : normalizeSelectedSchools(schools);
+  const bridge = getAppStoreBridge();
+  if (bridge?.setAISchools) {
+    bridge.setAISchools(normalized, opts);
+  } else {
+    const aiStore = useAIStore.getState();
+    if (normalized.length >= SELECTABLE_SCHOOLS.length) {
+      aiStore.selectAllSchools();
+    } else {
+      aiStore.setSelectedSchools(normalized);
+    }
+    if (opts?.enableOverlay !== undefined) {
+      aiStore.setAIBannerVisible(opts.enableOverlay);
+    }
+  }
+  if (payload !== undefined) {
+    if (bridge?.setAIAnalysis) {
+      bridge.setAIAnalysis(payload);
+    } else {
+      useAIStore.getState().applyAIAnalysisPayload(payload);
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Pre-flight school scoping before Tier-2 chat requests:
+ * If the user asks for specific school(s) and we're on `/chart` with >= 20 live bars,
+ * IMMEDIATELY switch TopBar/useAIStore to those schools, recompute locally, commit the
+ * scoped payload, and return a fresh scoped `CompactChartSnapshot`.
+ */
+export function resolveCurrentChartSnapshot(promptHint?: string): CompactChartSnapshot | null {
+  const schoolReq = promptHint ? resolveSchoolRequest(promptHint) : null;
+  const requestedSchools =
+    schoolReq?.schools === "all"
+      ? [...SELECTABLE_SCHOOLS]
+      : schoolReq?.schools ?? null;
+  const lookback = schoolReq?.lookback ?? null;
+
   const active = getChartSnapshotFromActiveChart();
   if (active && active.bars.length >= 10) {
     const names = (active.indicators ?? [])
       .map((i) => String(i.name || i.id || "").trim())
       .filter(Boolean);
-    return buildCompactChartSnapshot(
+    const schoolsToUse = requestedSchools ?? useAIStore.getState().selectedSchools;
+    const { snapshot, payload } = buildCompactChartSnapshot(
       active.bars,
       active.symbol,
       active.timeframe,
-      { activeIndicators: names.length > 0 ? names : undefined }
-    ).snapshot;
+      {
+        selectedSchools: schoolsToUse,
+        lookback,
+        activeIndicators: names.length > 0 ? names : undefined,
+      }
+    );
+
+    if (requestedSchools) {
+      commitAISchoolsAndAnalysis(requestedSchools, payload, {
+        enableOverlay: schoolReq?.enableOverlay ?? true,
+      });
+    }
+    return snapshot;
   }
 
   const cachedAnalysis = useAIStore.getState().aiAnalysis;
   const activeSymbol = useMarketStore.getState().symbol;
   if (cachedAnalysis && cachedAnalysis.symbol === activeSymbol) {
+    // If prompt asks for a different school than cached, don't return stale snapshot
+    if (requestedSchools) {
+      const cachedSchools = normalizeSelectedSchools(
+        cachedAnalysis.selectedSchools ?? cachedAnalysis.school
+      );
+      const same =
+        cachedSchools.length === requestedSchools.length &&
+        cachedSchools.every((s) => requestedSchools.includes(s as typeof requestedSchools[number]));
+      if (!same) return null;
+    }
     return compressChartAnalysis(cachedAnalysis);
   }
   return null;
@@ -391,10 +775,6 @@ function timeframesMatch(actual: string, expected: string): boolean {
   return a.toLowerCase() === e.toLowerCase();
 }
 
-/**
- * Poll the registered live chart snapshot provider until at least `minBars`
- * candles matching target symbol/timeframe are available (with timeout & abort safety).
- */
 export async function waitForChartBars(
   options: WaitForChartBarsOptions = {}
 ): Promise<ActiveChartSnapshotInput | null> {
@@ -440,7 +820,7 @@ function formatPrice(val: number): string {
 
 /**
  * Deterministic bilingual 2-scenario educational summary built strictly from
- * `CompactChartSnapshot` so users always receive real levels if the LLM fails.
+ * `CompactChartSnapshot` with distinct breakout/breakdown triggers.
  */
 export function buildDeterministicSnapshotSummary(
   snapshot: CompactChartSnapshot,
@@ -469,20 +849,12 @@ export function buildDeterministicSnapshotSummary(
     if (levelsText) lines.push(`أبرز المستويات: ${levelsText}`);
     if (bull) {
       lines.push(
-        `1) السيناريو الصاعد: تفعيل فوق ${formatPrice(bull.trigger)} → هدف تعليمي ${formatPrice(bull.target)} · إبطال عند ${formatPrice(bull.invalidation)}.`
-      );
-    } else {
-      lines.push(
-        `1) السيناريو الصاعد: الحفاظ على الزخم فوق ${formatPrice(snapshot.lastPrice)} يستهدف أقرب مقاومة هيكلية.`
+        `1) السيناريو الصاعد: **اختراق أعلى** ${formatPrice(bull.trigger)} → هدف تعليمي ${formatPrice(bull.target)} · إبطال عند ${formatPrice(bull.invalidation)}.`
       );
     }
     if (bear) {
       lines.push(
-        `2) السيناريو الهابط: تفعيل دون ${formatPrice(bear.trigger)} → هدف تعليمي ${formatPrice(bear.target)} · إبطال عند ${formatPrice(bear.invalidation)}.`
-      );
-    } else {
-      lines.push(
-        `2) السيناريو الهابط: كسر الزخم دون ${formatPrice(snapshot.lastPrice)} يختبر أقرب منطقة دعم هيكلية.`
+        `2) السيناريو الهابط: **كسر أسفل** ${formatPrice(bear.trigger)} → هدف تعليمي ${formatPrice(bear.target)} · إبطال عند ${formatPrice(bear.invalidation)}.`
       );
     }
     return { reply: lines.join("\n"), disclaimer: DEFAULT_DISCLAIMER_AR };
@@ -494,38 +866,52 @@ export function buildDeterministicSnapshotSummary(
   if (levelsText) lines.push(`Key levels: ${levelsText}`);
   if (bull) {
     lines.push(
-      `1) Bullish scenario: trigger above ${formatPrice(bull.trigger)} -> target ${formatPrice(bull.target)} · invalidation ${formatPrice(bull.invalidation)}.`
-    );
-  } else {
-    lines.push(
-      `1) Bullish scenario: sustained momentum above ${formatPrice(snapshot.lastPrice)} targets the nearest structural resistance.`
+      `1) Bullish scenario: **breakout above** ${formatPrice(bull.trigger)} -> target ${formatPrice(bull.target)} · invalidation ${formatPrice(bull.invalidation)}.`
     );
   }
   if (bear) {
     lines.push(
-      `2) Bearish scenario: trigger below ${formatPrice(bear.trigger)} -> target ${formatPrice(bear.target)} · invalidation ${formatPrice(bear.invalidation)}.`
-    );
-  } else {
-    lines.push(
-      `2) Bearish scenario: breakdown below ${formatPrice(snapshot.lastPrice)} tests the nearest structural support.`
+      `2) Bearish scenario: **breakdown below** ${formatPrice(bear.trigger)} -> target ${formatPrice(bear.target)} · invalidation ${formatPrice(bear.invalidation)}.`
     );
   }
   return { reply: lines.join("\n"), disclaimer: DEFAULT_DISCLAIMER_EN };
 }
 
-function applyAutoDrawingsFromPayload(
+/**
+ * Remove prior `source === "ai-promoted"` drawings on `targetSymbol` (preserving manual user drawings),
+ * then plot editable drawings scoped strictly to `allowedSchools`.
+ */
+export function applyAutoDrawingsFromPayload(
   payload: AIAnalysisPayload,
-  targetSymbol: string
+  targetSymbol: string,
+  allowedSchools?: readonly AISchool[]
 ): number {
+  const bridge = getAppStoreBridge();
   const drawingStore = useDrawingStore.getState();
+
+  // Clear previous AI-promoted drawings on this symbol so unrelated schools never linger
+  const hasPriorAI = drawingStore.drawings.some(
+    (d) => d.source === "ai-promoted" && (!d.symbol || d.symbol === targetSymbol)
+  );
+  if (hasPriorAI) {
+    if (bridge?.deleteAiPromotedDrawings) {
+      bridge.deleteAiPromotedDrawings(targetSymbol);
+    } else {
+      drawingStore.deleteDrawingsByFilter((d) => d.source === "ai-promoted", {
+        activeSymbol: targetSymbol,
+      });
+    }
+  }
+
+  const remainingDrawings = useDrawingStore.getState().drawings;
   const candidates = buildAutoDrawingsFromAI(
     payload,
     payload.zones ?? [],
-    drawingStore.drawings,
-    targetSymbol
+    remainingDrawings,
+    targetSymbol,
+    allowedSchools
   );
 
-  const bridge = getAppStoreBridge();
   const stamp = Date.now();
   let added = 0;
   for (let i = 0; i < candidates.length; i++) {
@@ -538,7 +924,7 @@ function applyAutoDrawingsFromPayload(
     if (bridge?.addDrawing) {
       bridge.addDrawing(nextDrawing);
     } else {
-      drawingStore.addDrawing(nextDrawing);
+      useDrawingStore.getState().addDrawing(nextDrawing);
     }
     added += 1;
   }
@@ -557,14 +943,6 @@ export interface RunPendingChartAnalysisOptions {
   followupFn?: ChartFollowupFn;
 }
 
-/**
- * Two-step live candle analysis runner executed after `/chart` mounts (or after switching symbol/TF):
- * 1. Waits for >= 20 live bars matching the target symbol/timeframe.
- * 2. Builds a real CompactChartSnapshot via `analyzeChartLocally`.
- * 3. Plots editable deduplicated levels via `AppStoreBridge.addDrawing` when `drawLevels` is true.
- * 4. Calls `POST /api/v1/ai/chat` with `mode: "chart_followup"` (zero double-charge on quota),
- *    falling back deterministically to a bilingual 2-scenario summary on LLM error/timeout.
- */
 export async function runPendingChartAnalysis(
   pending: PendingChartAnalysis,
   options: RunPendingChartAnalysisOptions = {}
@@ -577,6 +955,16 @@ export async function runPendingChartAnalysis(
   const store = useAIChatStore.getState();
   store.setBusy(true);
   try {
+    // Apply requested school scoping immediately on entry so TopBar matches
+    const requestedSchools = pending.schools
+      ? pending.schools === "all"
+        ? [...SELECTABLE_SCHOOLS]
+        : normalizeSelectedSchools(pending.schools)
+      : null;
+    if (requestedSchools) {
+      commitAISchoolsAndAnalysis(requestedSchools, undefined, { enableOverlay: true });
+    }
+
     let active = await waitForChartBars({
       symbol: pending.symbol,
       timeframe: pending.timeframe,
@@ -615,7 +1003,6 @@ export async function runPendingChartAnalysis(
       .map((i) => String(i.name || i.id || "").trim())
       .filter(Boolean);
 
-    // Emit visible live progress update so the user knows bars loaded & analysis is running
     const statusMsg = store.addMessage({
       role: "assistant",
       tier: "system",
@@ -629,15 +1016,23 @@ export async function runPendingChartAnalysis(
             : `Loaded ${normalizedSymbol} (${active.timeframe}) candles — drawing levels & analyzing...`,
     });
 
+    const schoolsToUse = requestedSchools ?? useAIStore.getState().selectedSchools;
     const { snapshot, payload } = buildCompactChartSnapshot(
       active.bars,
       normalizedSymbol,
       active.timeframe,
-      { activeIndicators: names.length > 0 ? names : undefined }
+      {
+        selectedSchools: schoolsToUse,
+        lookback: pending.lookback ?? null,
+        activeIndicators: names.length > 0 ? names : undefined,
+      }
     );
 
+    // Commit scoped payload so TopBar & KLineChartAdapter overlay update cleanly
+    commitAISchoolsAndAnalysis(schoolsToUse, payload, { enableOverlay: true });
+
     const drawingsAdded = pending.drawLevels
-      ? applyAutoDrawingsFromPayload(payload, normalizedSymbol)
+      ? applyAutoDrawingsFromPayload(payload, normalizedSymbol, schoolsToUse)
       : 0;
 
     const timeoutNoteAr = timedOutToLoadedBars && pending.timeframe
@@ -697,7 +1092,6 @@ export async function runPendingChartAnalysis(
       return { ok: true, snapshot, drawingsAdded, usedFallback: true };
     }
   } catch (err) {
-    // Guaranteed fallback so pendingChartAnalysis NEVER swallows errors silently
     const detail = err instanceof Error ? err.message : "";
     store.addMessage({
       role: "assistant",
@@ -722,16 +1116,22 @@ function executeAutoDrawAnalysis(
   const targetSymbol = extractSymbolParam(action.params) ?? normalizeCryptoSymbolAlias(market.symbol);
   const targetTf = extractTimeframeParam(action.params) ?? market.timeframe;
 
+  const requestedSchools = normalizeSchoolIds(action.params.schools);
+  const lookback = normalizeLookbackWindow(action.params.lookback);
+  const schoolsToUse = requestedSchools ?? useAIStore.getState().selectedSchools;
+
   const switchedInBatch = Boolean(action.params._switchedInBatch);
   const marketBeforeSym = market.symbol;
   const marketBeforeTf = market.timeframe;
 
-  // Ensure store symbol & timeframe always reflect the target before polling live bars
   if (!symbolsMatch(marketBeforeSym, targetSymbol)) {
     applySymbolToActiveStore(targetSymbol);
   }
   if (!timeframesMatch(marketBeforeTf, targetTf)) {
     applyTimeframeToActiveStore(targetTf);
+  }
+  if (requestedSchools) {
+    commitAISchoolsAndAnalysis(requestedSchools, undefined, { enableOverlay: true });
   }
 
   const onChart = isChartPathname(resolveCurrentRoute(context.currentRoute));
@@ -746,21 +1146,26 @@ function executeAutoDrawAnalysis(
       symbolsMatch(active!.symbol, targetSymbol) &&
       timeframesMatch(active!.timeframe, targetTf);
 
-    // NEVER draw synchronously against pre-switch bars when the batch switched symbol/timeframe
     if (onChart && barsReady && active && !switchedInBatch) {
+      const sliced =
+        lookback && active.bars.length > lookback
+          ? active.bars.slice(-lookback)
+          : active.bars;
       payload = analyzeChartLocally(
-        normalizeBars(active.bars),
-        useAIStore.getState().selectedSchools,
+        normalizeBars(sliced),
+        schoolsToUse,
         targetSymbol,
         active.timeframe || targetTf
       );
+      commitAISchoolsAndAnalysis(schoolsToUse, payload, { enableOverlay: true });
     } else {
       const existing = useAIStore.getState().aiAnalysis;
       if (
         onChart &&
         !active &&
         existing &&
-        symbolsMatch(existing.symbol, targetSymbol)
+        symbolsMatch(existing.symbol, targetSymbol) &&
+        !requestedSchools
       ) {
         payload = existing;
       } else {
@@ -773,6 +1178,8 @@ function executeAutoDrawAnalysis(
         useAIChatStore.getState().setPendingChartAnalysis({
           symbol: targetSymbol,
           timeframe: targetTf,
+          schools: requestedSchools ?? undefined,
+          lookback: lookback ?? undefined,
           prompt: promptText,
           drawLevels: true,
           locale: context.locale,
@@ -797,18 +1204,18 @@ function executeAutoDrawAnalysis(
     };
   }
 
-  const added = applyAutoDrawingsFromPayload(payload, targetSymbol);
+  const added = applyAutoDrawingsFromPayload(payload, targetSymbol, schoolsToUse);
 
   return {
     ok: true,
     messageAr:
       added > 0
         ? `تمت إضافة ${added} رسم تحليلي قابل للتعديل على ${targetSymbol}.`
-        : `جميع مستويات التحليل مرسومة مسبقاً على ${targetSymbol}.`,
+        : `لا توجد هياكل جديدة للرسم على ${targetSymbol} للمدرسة المحددة.`,
     messageEn:
       added > 0
         ? `Added ${added} editable AI drawings on ${targetSymbol}.`
-        : `All analysis levels are already drawn on ${targetSymbol}.`,
+        : `No new structures to draw on ${targetSymbol} for the selected school.`,
   };
 }
 

@@ -9,17 +9,31 @@ export type ChatActionType =
   | "set_timeframe"
   | "set_theme"
   | "set_locale"
+  | "set_ai_schools"
   | "toggle_indicator"
+  | "remove_indicator"
+  | "clear_indicators"
   | "toggle_orderflow"
   | "toggle_drawings_visibility"
+  | "clear_drawings"
+  | "clear_ai_drawings"
+  | "undo_drawings"
+  | "set_chart_type"
+  | "set_layout"
+  | "watchlist_add"
+  | "watchlist_remove"
+  | "chart_view_action"
   | "open_panel"
   | "auto_draw_analysis"
   | "open_script_editor"
   | "apply_screener_filter"
   | "start_tour"
+  | "create_alert"
+  | "place_paper_order"
   | "draft_alert"
   | "draft_paper_order"
-  | "request_clear_drawings";
+  | "request_clear_drawings"
+  | "reset_paper_account";
 
 export interface ChatAction {
   type: ChatActionType;
@@ -55,6 +69,21 @@ export interface ConfirmationPayload {
   action: ChatAction;
 }
 
+export interface SchoolFindingStructure {
+  name: string;
+  direction?: string;
+  prices?: number[];
+  note?: string;
+}
+
+export interface SchoolFinding {
+  school: string;
+  status: "detected" | "no_pattern";
+  bias: string;
+  confidence: number;
+  structures: SchoolFindingStructure[];
+}
+
 export interface CompactChartSnapshot {
   symbol: string;
   timeframe: string;
@@ -63,6 +92,8 @@ export interface CompactChartSnapshot {
   bias: "bullish" | "bearish" | "neutral" | "mixed";
   confidence: number;
   trend: "bullish" | "bearish";
+  requestedSchools: string[];
+  schoolFindings: SchoolFinding[];
   topLevels: Array<{
     kind: string;
     price: number;
@@ -81,6 +112,12 @@ export interface CompactChartSnapshot {
   activeIndicators: string[];
 }
 
+export interface ActiveScriptContext {
+  title?: string;
+  language: "mersadscript" | "js_wasm";
+  code: string;
+}
+
 export interface ChatHistoryTurn {
   role: "user" | "assistant";
   content: string;
@@ -95,6 +132,7 @@ export interface AIChatRequest {
   history: ChatHistoryTurn[];
   chart_snapshot?: CompactChartSnapshot | null;
   journal_summary?: Record<string, unknown> | null;
+  active_script?: ActiveScriptContext | null;
   mode?: "chat" | "script_repair" | "chart_followup";
   repair_attempt?: number;
 }
@@ -207,10 +245,18 @@ export interface Tier1ParseResult {
     | "navigate"
     | "theme"
     | "locale"
+    | "school_switch"
     | "indicator"
+    | "clear_indicators"
     | "orderflow"
+    | "chart_type"
+    | "layout"
+    | "watchlist"
+    | "chart_view"
     | "drawings_visibility"
     | "clear_drawings"
+    | "clear_ai_drawings"
+    | "undo_drawings"
     | "open_panel";
   actions: ChatAction[];
   replyAr: string;

@@ -69,15 +69,130 @@ _ANALYSIS_INTENT_RE = re.compile(
     r"\b("
     r"analyz\w*|analysis|chart|level|levels|support|resistance|scenario|scenarios|"
     r"setup|bias|trend|bullish|bearish|target|invalidation|auto[\s_-]?draw|"
-    r"draw\s+levels|order\s*block|fvg|liquidity|elliott|harmonic|smc|ict"
+    r"draw\s+levels|order\s*block|fvg|liquidity|elliott|harmonic|wyckoff|smc|ict|"
+    r"fibonacci|fib|volume\s*profile|divergence|gann|cycles|regime|mtf|price\s*action|"
+    r"classical\s*patterns?"
     r")\b"
     r"|("
     r"حلل|تحليل|الشارت|شارت|مستوى|مستويات|دعم|مقاومة|سيناريو|سيناريوهات|"
     r"اتجاه|صعود|هبوط|صاعد|هابط|هدف|أهداف|ابطال|إبطال|ارسم|رسم|"
-    r"سيولة|طلب|عرض|إليوت|هارمونيك"
+    r"سيولة|طلب|عرض|إليوت|اليوت|هارمونيك|الهارمونك|وايكوف|فيبوناتشي|فيبو|"
+    r"دايفرجنس|بروفايل\s+الحجم|فوليوم\s+بروفايل|جان|دورات|زوايا\s+جان|سمارت\s+موني|"
+    r"كلاسيكي|نماذج\s+كلاسيكية|برايس\s+أكشن|برايس\s+اكشن|نظام\s+السوق|تعدد\s+الفريمات"
     r")",
     re.IGNORECASE,
 )
+
+# ── Canonical 15-School Resolver (mirrors apps/web/lib/ai-chat/school-resolver.ts) ──
+
+CANONICAL_SCHOOLS: Tuple[str, ...] = tuple(_main_mod.ALLOWED_SCHOOLS)
+VALID_LOOKBACK_WINDOWS = (30, 60, 120, 200)
+
+_SCHOOL_ALIAS_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
+    ("elliott", re.compile(r"\b(?:elliott(?:\s+waves?)?|wave\s+count|ew)\b|اليوت|إليوت|الاليوت|الإليوت|موجات\s+اليوت|موجات\s+إليوت|العد\s+الموجي", re.IGNORECASE)),
+    ("harmonic", re.compile(r"\b(?:harmonics?|xabcd|prz|gartley|cypher|bat\s+pattern|butterfly\s+pattern|crab\s+pattern|shark\s+pattern)\b|هارمونيك|الهارمونيك|هارمونك|الهارمونك|توافقي|التوافقي|توافقيه|التوافقيه|نماذج\s+الهارمونيك", re.IGNORECASE)),
+    ("wyckoff", re.compile(r"\b(?:wyckoff|accumulation|distribution|spring\s+utad)\b|وايكوف|الوايكوف|ويكوف|منهجيه\s+وايكوف|تجميع\s+وتصريف", re.IGNORECASE)),
+    ("patterns", re.compile(r"\b(?:classical(?:\s+patterns?)?|chart\s+patterns?|head\s*(?:and|&)\s*shoulders|double\s+top|double\s+bottom|triangles?|wedges?|flags?)\b|النماذج\s+الكلاسيكيه|نماذج\s+كلاسيكيه|كلاسيكي|الكلاسيكي|نماذج\s+سعريه|النماذج\s+السعريه|النماذج\s+الفنيه|نماذج\s+فنيه|مدرسه\s+النماذج|الشموع\s+اليابانيه|شموع\s+يابانيه|نماذج\s+الشموع|انماط\s+السعر|راس\s+وكتفين", re.IGNORECASE)),
+    ("price_action", re.compile(r"\b(?:price\s*action|supply\s*(?:and|&)\s*demand|s&d|quasimodo|qml|rbr|dbd)\b|برايس\s*اكشن|البرايس\s*اكشن|حركه\s+السعر|العرض\s+والطلب|عرض\s+وطلب|الطلب\s+والعرض|كوازيمودو|سلوك\s+سعري", re.IGNORECASE)),
+    ("liquidity", re.compile(r"\b(?:liquidity|liq\s+sweep|eqh|eql|stop\s*hunt|order\s*flow\s+liquidity)\b|السيوله|سيوله|مدرسه\s+السيوله|مصائد\s+السعر|سحب\s+السيوله|سيوله\s+ومصائد", re.IGNORECASE)),
+    ("divergence", re.compile(r"\b(?:divergences?|regular\s+div|hidden\s+div)\b|دايفرجنس|الدايفرجنس|انحراف|الانحراف\s+السعري|تباعد", re.IGNORECASE)),
+    ("volume_profile", re.compile(r"\b(?:volume\s*profile|vpvr|market\s*profile|poc\s*vah\s*val)\b|فوليوم\s*بروفايل|الفوليوم\s*بروفايل|بروفايل\s+الحجم|ملف\s+الحجم|توزيع\s+الحجم|حجم\s+التداول\s+الافقي", re.IGNORECASE)),
+    ("mtf", re.compile(r"\b(?:mtf|multi[\s-]?timeframe|multiple\s+timeframes?)\b|الأطر\s+الزمنيه|الاطر\s+الزمنيه|اطر\s+متعدده|تعدد\s+الفريمات|تعدد\s+الاطر|متعدد\s+الاطر|فريمات\s+متعدده", re.IGNORECASE)),
+    ("regime", re.compile(r"\b(?:market\s+regime|regime|adx\s+regime|volatility\s+squeeze)\b|نظام\s+السوق|حاله\s+السوق|بيئه\s+السوق|تصنيف\s+السوق|التذبذب\s+ونظام", re.IGNORECASE)),
+    ("gann_cycles", re.compile(r"\b(?:gann(?:[\s_-]+cycles?)?|square\s+of\s+9|time\s+cycles?|gann\s+angles?)\b|جان|زوايا\s+جان|الدورات\s+الزمنيه|دورات\s+زمنيه|مربع\s+التسعه|مدرسه\s+جان|تحليل\s+زمني", re.IGNORECASE)),
+    ("smc", re.compile(r"\b(?:smc|smart\s+money(?:\s+concepts?)?|order\s*blocks?|bos\s+choch)\b|سمارت\s*موني|السمارت\s*موني|المال\s+الذكي|الاموال\s+الذكيه|اموال\s+ذكيه|كتل\s+الاوامر", re.IGNORECASE)),
+    ("ict", re.compile(r"\b(?:ict|inner\s+circle\s+trader|ote|fair\s+value\s+gap|ifvg)\b|اي\s*سي\s*تي|آي\s*سي\s*تي|منهجيه\s+ict|مدرسه\s+ict|فجوات\s+سعريه", re.IGNORECASE)),
+    ("fibonacci", re.compile(r"\b(?:fibonacci|fib(?:s)?|golden\s+pocket|retracement)\b|فيبوناتشي|الفيبوناتشي|فيبو|الفيبو|الجيب\s+الذهبي|تصحيح\s+فيبو", re.IGNORECASE)),
+    ("sr", re.compile(r"\b(?:s\s*/\s*r|support\s*(?:and|&|\/)\s*resistance|key\s+levels?)\b|الدعم\s+والمقاومه|دعم\s+ومقاومه|دعوم\s+ومقاومات|الدعوم\s+والمقاومات|مستويات\s+الدعم|دعم\/مقاومه", re.IGNORECASE)),
+)
+
+_ALL_SCHOOLS_RE = re.compile(
+    r"\b(?:all\s+(?:15\s+)?schools?|full\s+confluence|confluence|every\s+school)\b|"
+    r"الشامل|التحليل\s+الشامل|كل\s+المدارس|جميع\s+المدارس|كافه\s+المدارس|المدارس\s+كلها|15\s+مدرسه",
+    re.IGNORECASE,
+)
+
+_LOOKBACK_RE = re.compile(
+    r"(?:اخر|آخر|علي\s+اخر|علي\s+آخر|على\s+اخر|على\s+آخر|last|window|lookback)?\s*\b(30|60|120|200)\b\s*(?:شمعه|شمعة|شموع|bars?|candles?)",
+    re.IGNORECASE,
+)
+
+_HIDE_AI_OVERLAY_RE = re.compile(
+    r"(?:اخف|أخف|اخفي|أخفي|اطفي|أطفئ|عطل|اقفل|hide|turn\s+off|disable)\s+(?:تحليل\s+الذكاء(?:\s+الاصطناعي)?|التحليل\s+الذكي|لوحه\s+ai|لوحة\s+ai|ai\s+overlay|ai\s+analysis)",
+    re.IGNORECASE,
+)
+_SHOW_AI_OVERLAY_RE = re.compile(
+    r"(?:شغل|أظهر|اظهر|اعرض|فعل|show|enable|turn\s+on)\s+(?:تحليل\s+الذكاء(?:\s+الاصطناعي)?|التحليل\s+الذكي|لوحه\s+ai|لوحة\s+ai|ai\s+overlay|ai\s+analysis)",
+    re.IGNORECASE,
+)
+
+
+def _fold_ar_simple(text: str) -> str:
+    s = (text or "").lower()
+    s = re.sub(r"[\u064B-\u065F\u0670\u0640]", "", s)
+    s = s.translate(str.maketrans("أإآةى٠١٢٣٤٥٦٧٨٩", "اااهي0123456789"))
+    return s
+
+
+def detect_school_request(message: str) -> Dict[str, Any]:
+    """Detect canonical 15-school IDs, 'all', lookback window (30/60/120/200), and overlay toggle."""
+    raw = str(message or "")
+    folded = _fold_ar_simple(raw)
+
+    enable_overlay: Optional[bool] = None
+    if _HIDE_AI_OVERLAY_RE.search(folded):
+        enable_overlay = False
+    elif _SHOW_AI_OVERLAY_RE.search(folded):
+        enable_overlay = True
+
+    lookback: Optional[int] = None
+    m_lb = _LOOKBACK_RE.search(folded)
+    if m_lb:
+        try:
+            cand = int(m_lb.group(1))
+            if cand in VALID_LOOKBACK_WINDOWS:
+                lookback = cand
+        except ValueError:
+            pass
+
+    if _ALL_SCHOOLS_RE.search(folded):
+        return {
+            "schools": "all",
+            "lookback": lookback,
+            "enable_overlay": enable_overlay,
+        }
+
+    matched: List[str] = []
+    for school_id, pat in _SCHOOL_ALIAS_PATTERNS:
+        if pat.search(raw) or pat.search(folded):
+            if school_id not in matched:
+                matched.append(school_id)
+
+    return {
+        "schools": matched if matched else None,
+        "lookback": lookback,
+        "enable_overlay": enable_overlay,
+    }
+
+
+def _normalize_schools_list(raw: Any) -> Optional[List[str]]:
+    if raw == "all":
+        return list(CANONICAL_SCHOOLS)
+    if isinstance(raw, str):
+        items = [raw]
+    elif isinstance(raw, list):
+        items = [str(x) for x in raw]
+    else:
+        return None
+    cleaned: List[str] = []
+    allowed = set(CANONICAL_SCHOOLS)
+    for item in items:
+        key = item.strip().lower()
+        if key in ("all", "confluence", "general"):
+            return list(CANONICAL_SCHOOLS)
+        if key in allowed and key not in cleaned:
+            cleaned.append(key)
+    return cleaned if cleaned else None
 
 _SCRIPT_INTENT_RE = re.compile(
     r"\b("
@@ -317,6 +432,15 @@ def _is_snapshot_mismatched(req: "AIChatRequest") -> bool:
         return True
     if req_tf and snap_tf and snap_tf.lower() != req_tf.lower():
         return True
+
+    # School scoping mismatch check (prevents stale ALL-15 snapshot bluffing)
+    school_req = detect_school_request(req.message)
+    requested = school_req.get("schools")
+    if requested is not None:
+        expected_schools = list(CANONICAL_SCHOOLS) if requested == "all" else list(requested)
+        snap_schools = _normalize_schools_list(req.chart_snapshot.get("requestedSchools"))
+        if snap_schools is None or set(snap_schools) != set(expected_schools):
+            return True
     return False
 
 
@@ -560,6 +684,12 @@ class ChatHistoryTurn(BaseModel):
     content: str = Field(..., max_length=600)
 
 
+class ActiveScriptContext(BaseModel):
+    title: Optional[str] = Field(None, max_length=120)
+    language: Literal["mersadscript", "js_wasm"] = "mersadscript"
+    code: str = Field(..., min_length=1, max_length=2500)
+
+
 class AIChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=1200)
     locale: Literal["ar", "en"] = "ar"
@@ -569,6 +699,7 @@ class AIChatRequest(BaseModel):
     history: List[ChatHistoryTurn] = Field(default_factory=list, max_length=6)
     chart_snapshot: Optional[Dict[str, Any]] = None
     journal_summary: Optional[Dict[str, Any]] = None
+    active_script: Optional[ActiveScriptContext] = None
     mode: Literal["chat", "script_repair", "chart_followup"] = "chat"
     repair_attempt: int = Field(0, ge=0, le=2)
 
@@ -588,17 +719,31 @@ class ChatAction(BaseModel):
         "set_timeframe",
         "set_theme",
         "set_locale",
+        "set_ai_schools",
         "toggle_indicator",
+        "remove_indicator",
+        "clear_indicators",
         "toggle_orderflow",
         "toggle_drawings_visibility",
+        "clear_drawings",
+        "clear_ai_drawings",
+        "undo_drawings",
+        "set_chart_type",
+        "set_layout",
+        "watchlist_add",
+        "watchlist_remove",
+        "chart_view_action",
         "open_panel",
         "auto_draw_analysis",
         "open_script_editor",
         "apply_screener_filter",
         "start_tour",
+        "create_alert",
+        "place_paper_order",
         "draft_alert",
         "draft_paper_order",
         "request_clear_drawings",
+        "reset_paper_account",
     ]
     target_anchor: Optional[str] = None  # data-testid for AgentGhostCursor
     label_ar: Optional[str] = None
@@ -1001,7 +1146,7 @@ def _strip_trailing_send_command(text: str) -> str:
 
 
 def _normalize_action_symbols(actions: List[ChatAction]) -> List[ChatAction]:
-    """Normalize symbol/ticker/pair/asset & timeframe/interval/tf/resolution parameter keys and values."""
+    """Normalize symbol/ticker/pair/asset & timeframe/interval/tf/resolution/schools parameter keys and values."""
     out: List[ChatAction] = []
     for act in actions:
         params = dict(act.params or {})
@@ -1019,7 +1164,16 @@ def _normalize_action_symbols(actions: List[ChatAction]) -> List[ChatAction]:
             elif tf_alias in params:
                 params.pop(tf_alias, None)
 
-        if act.type in ("set_symbol", "auto_draw_analysis", "draft_alert", "draft_paper_order"):
+        if act.type in (
+            "set_symbol",
+            "auto_draw_analysis",
+            "create_alert",
+            "place_paper_order",
+            "draft_alert",
+            "draft_paper_order",
+            "watchlist_add",
+            "watchlist_remove",
+        ):
             raw_sym = params.get("symbol")
             if isinstance(raw_sym, str) and raw_sym.strip():
                 params["symbol"] = normalize_crypto_symbol(raw_sym)
@@ -1027,6 +1181,25 @@ def _normalize_action_symbols(actions: List[ChatAction]) -> List[ChatAction]:
             norm_tf = normalize_timeframe_value(params.get("timeframe"))
             if norm_tf:
                 params["timeframe"] = norm_tf
+        if act.type in ("set_ai_schools", "auto_draw_analysis"):
+            if "schools" in params:
+                if params["schools"] == "all":
+                    params["schools"] = "all"
+                else:
+                    norm_schools = _normalize_schools_list(params["schools"])
+                    if norm_schools:
+                        params["schools"] = norm_schools
+                    else:
+                        params.pop("schools", None)
+            if "lookback" in params:
+                try:
+                    lb = int(params["lookback"])
+                    if lb in VALID_LOOKBACK_WINDOWS:
+                        params["lookback"] = lb
+                    else:
+                        params.pop("lookback", None)
+                except (TypeError, ValueError):
+                    params.pop("lookback", None)
         elif act.type == "navigate":
             raw_path = str(params.get("path") or "")
             if raw_path.startswith("/chart?"):
@@ -1135,13 +1308,24 @@ def _build_system_prompt(
         "reply (string), disclaimer (string|null), actions (array max 6), citations (array max 8), "
         "script_payload (object|null), confirmation_required (object|null).",
         "Allowed action.type values: navigate, set_symbol, set_timeframe, set_theme, set_locale, "
-        "toggle_indicator, toggle_orderflow, toggle_drawings_visibility, open_panel, auto_draw_analysis, "
-        "open_script_editor, apply_screener_filter, start_tour, draft_alert, draft_paper_order, request_clear_drawings.",
+        "set_ai_schools, toggle_indicator, remove_indicator, clear_indicators, toggle_orderflow, "
+        "toggle_drawings_visibility, clear_drawings, clear_ai_drawings, undo_drawings, "
+        "set_chart_type, set_layout, watchlist_add, watchlist_remove, chart_view_action, "
+        "open_panel, auto_draw_analysis, open_script_editor, apply_screener_filter, start_tour, "
+        "create_alert, place_paper_order, draft_alert, draft_paper_order, request_clear_drawings, reset_paper_account.",
+        f"CANONICAL 15 AI SCHOOLS: {', '.join(CANONICAL_SCHOOLS)} (or \"all\"). "
+        "When user specifies lookback (30/60/120/200 bars), pass `lookback` in `set_ai_schools` / `auto_draw_analysis`.",
         "SYMBOLS: Always use Binance USDT tickers for crypto (`BTCUSDT`, `ETHUSDT`, `SOLUSDT` — NEVER `BTCUSD`). "
         "Keep FX/metals (`XAUUSD`, `XAGUSD`, `EURUSD`, `USOIL`) and equities (`2222.SR`, `AAPL`) unchanged.",
-        "NO INTERNAL LEAKS: NEVER mention `CHART_SNAPSHOT`, `GROUNDED_ITEMS`, `script_payload`, `JOURNAL_SUMMARY`, "
+        "NO INTERNAL LEAKS: NEVER mention `CHART_SNAPSHOT`, `GROUNDED_ITEMS`, `script_payload`, `JOURNAL_SUMMARY`, `ACTIVE_SCRIPT`, "
         "or ask the user to upload/attach a chart screenshot or candle data.",
-        "SAFETY: Never auto-execute alerts, paper orders, or clearing drawings — always wrap them in `confirmation_required`.",
+        "HANDS-FREE EXECUTION: Execute drawing clears (`clear_drawings`, `clear_ai_drawings`, `undo_drawings`), "
+        "explicit alerts with price (`create_alert`), and explicit paper orders with symbol+side+size (`place_paper_order`) directly via `actions` "
+        "(do NOT block them behind `confirmation_required`). Reserve `confirmation_required` ONLY for irreversible account-wide wipes "
+        "like `reset_paper_account` or clearing journal history. Only emit `draft_alert` if price is missing.",
+        "CHART CONTROLS: `set_chart_type` (candles, heikin-ashi, line, area, ohlc, renko-style, kagi-style, etc.), "
+        "`remove_indicator` (`{ defId }`), `clear_indicators`, `set_layout` (`{ layout: '1x1'|'2x1'|'1x2'|'2x2' }`), "
+        "`watchlist_add`/`watchlist_remove` (`{ symbol }`), `chart_view_action` (`{ action: 'zoom_in'|'zoom_out'|'reset_view'|'screenshot' }`).",
     ]
 
     if req.mode == "script_repair":
@@ -1158,7 +1342,17 @@ def _build_system_prompt(
         )
         parts.append(_MERSADSCRIPT_RULES)
 
+    if req.active_script and req.active_script.code.strip():
+        parts.append(
+            "ACTIVE SCRIPT EDITING: The user currently has a script open in ScriptEditor (`ACTIVE_SCRIPT`). "
+            "Modify THAT existing code to fulfill their request instead of writing an unrelated script from scratch. "
+            "Return the full updated code inside `script_payload`."
+        )
+
     if is_analysis:
+        school_req = detect_school_request(req.message)
+        req_schools = school_req.get("schools")
+        req_lookback = school_req.get("lookback")
         if req.mode == "chat" and _is_snapshot_mismatched(req):
             target_sym = _extract_requested_symbol(req.message) or normalize_crypto_symbol(req.symbol) or "BTCUSDT"
             target_tf = _extract_requested_timeframe(req.message) or req.timeframe or "1h"
@@ -1169,19 +1363,30 @@ def _build_system_prompt(
                 else "Return ONE short English-only handoff sentence (NO Arabic words or translations) "
                 "explaining that you are opening the chart and waiting for live candles to analyze and draw levels."
             )
+            school_hint = ""
+            if req_schools is not None:
+                school_val = json.dumps(req_schools, ensure_ascii=False)
+                school_hint = f", `set_ai_schools` (schools: {school_val})"
+            lb_hint = f", lookback: {req_lookback}" if req_lookback else ""
             parts.append(
-                f"HANDOFF REQUIRED (live bars not loaded yet for {target_sym} {target_tf}): "
+                f"HANDOFF REQUIRED (live bars or requested school scope not loaded yet for {target_sym} {target_tf}): "
                 f"Emit actions `navigate` (path: \"/chart?symbol={target_sym}&interval={target_tf}\"), "
-                f"`set_symbol` (symbol: \"{target_sym}\"), `set_timeframe` (timeframe: \"{target_tf}\"), and "
-                f"`auto_draw_analysis` (symbol, timeframe). {handoff_lang_rule} "
+                f"`set_symbol` (symbol: \"{target_sym}\"), `set_timeframe` (timeframe: \"{target_tf}\"){school_hint}, and "
+                f"`auto_draw_analysis` (symbol, timeframe{lb_hint}). {handoff_lang_rule} "
                 "Do NOT ask for a screenshot or candle data and do NOT invent prices."
             )
         else:
             disc = DEFAULT_DISCLAIMER_AR if req.locale == "ar" else DEFAULT_DISCLAIMER_EN
             parts.append(
                 "EDUCATIONAL ANALYSIS GUARDRAIL: Present EXACTLY 2 balanced educational scenarios: "
-                "(1) Bullish Scenario (trigger, target, invalidation) and (2) Bearish Scenario (trigger, target, invalidation), "
-                "strictly anchored to numbers inside the provided snapshot data. Never invent prices and never give financial advice. "
+                "(1) Bullish Scenario (trigger ABOVE lastPrice — breakout above / اختراق أعلى, target > trigger, invalidation < lastPrice) "
+                "and (2) Bearish Scenario (trigger BELOW lastPrice — breakdown below / كسر أسفل, target < trigger, invalidation > lastPrice), "
+                "strictly anchored to numbers inside the provided snapshot data. Never say 'approaching <lastPrice>'. "
+                "Never invent prices and never give financial advice. "
+                "ZERO-BLUFF SCHOOL GROUNDING: Discuss ONLY schools listed in `requestedSchools` and ONLY structures present in `schoolFindings`. "
+                "If a requested school has `status: \"no_pattern\"`, explicitly and honestly state that no complete pattern was detected "
+                "for that school on this timeframe, cite the nearest structural watch levels from the snapshot, and suggest checking `4h`/`1d` "
+                "or `200` bars. NEVER fabricate or bluff patterns that are not in `schoolFindings`! "
                 f"Set `disclaimer` to: \"{disc}\"."
             )
 
@@ -1208,9 +1413,17 @@ def _build_user_prompt(
     if hist:
         sections.append(f"RECENT_HISTORY:\n{hist}")
 
-    snap_json = _compact_json(req.chart_snapshot, max_chars=2200)
+    snap_json = _compact_json(req.chart_snapshot, max_chars=2600)
     if snap_json:
         sections.append(f"CHART_SNAPSHOT: {snap_json}")
+
+    if req.active_script and req.active_script.code.strip():
+        script_meta = {
+            "title": req.active_script.title or "Active Script",
+            "language": req.active_script.language,
+            "code": req.active_script.code[:2500],
+        }
+        sections.append(f"ACTIVE_SCRIPT: {json.dumps(script_meta, ensure_ascii=False, separators=(',', ':'))}")
 
     journal_json = _compact_json(req.journal_summary, max_chars=1200)
     if journal_json:
@@ -1344,10 +1557,14 @@ async def ai_chat(
         )
 
         # GUARANTEE complete two-step handoff actions even when LLM emits partial
-        # `auto_draw_analysis` (e.g. omitting `set_timeframe`, `set_symbol`, or `params.timeframe`)
+        # `auto_draw_analysis` (e.g. omitting `set_timeframe`, `set_symbol`, `set_ai_schools`, or `params.timeframe`)
         if is_handoff and target_sym_hint:
             target_sym = target_sym_hint
             target_tf = target_tf_hint
+            school_req = detect_school_request(req.message)
+            target_schools = school_req.get("schools")
+            target_lookback = school_req.get("lookback")
+            target_overlay = school_req.get("enable_overlay")
 
             if not req.route.startswith("/chart") and not any(a.type == "navigate" for a in actions):
                 qs = f"symbol={target_sym}" + (f"&interval={target_tf}" if target_tf else "")
@@ -1386,11 +1603,37 @@ async def ai_chat(
                         for a in actions
                     ]
 
+            if target_schools is not None:
+                school_params: Dict[str, Any] = {"schools": target_schools}
+                if target_lookback is not None:
+                    school_params["lookback"] = target_lookback
+                if target_overlay is not None:
+                    school_params["enableOverlay"] = target_overlay
+                if not any(a.type == "set_ai_schools" for a in actions):
+                    actions.append(ChatAction(type="set_ai_schools", params=school_params))
+                else:
+                    actions = [
+                        a.model_copy(update={"params": {**school_params, **a.params, "schools": target_schools}})
+                        if a.type == "set_ai_schools"
+                        else a
+                        for a in actions
+                    ]
+
+            extra_auto_params: Dict[str, Any] = {}
+            if target_schools is not None:
+                extra_auto_params["schools"] = target_schools
+            if target_lookback is not None:
+                extra_auto_params["lookback"] = target_lookback
+
             if not any(a.type == "auto_draw_analysis" for a in actions):
                 actions.append(
                     ChatAction(
                         type="auto_draw_analysis",
-                        params={"symbol": target_sym, **({"timeframe": target_tf} if target_tf else {})},
+                        params={
+                            "symbol": target_sym,
+                            **({"timeframe": target_tf} if target_tf else {}),
+                            **extra_auto_params,
+                        },
                     )
                 )
             else:
@@ -1401,6 +1644,7 @@ async def ai_chat(
                                 **a.params,
                                 "symbol": a.params.get("symbol") or target_sym,
                                 **({"timeframe": target_tf} if target_tf and not a.params.get("timeframe") else {}),
+                                **extra_auto_params,
                             }
                         }
                     )

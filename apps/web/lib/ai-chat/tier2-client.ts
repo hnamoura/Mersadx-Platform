@@ -105,7 +105,10 @@ export function normalizeAIChatResponse(raw: unknown): AIChatResponse {
 }
 
 const CHART_SNAPSHOT_INTENT_RE =
-  /\b(chart|analyz\w*|analysis|level|levels|support|resistance|draw|scenario|setup|bias|trend|bullish|bearish|target|invalidation|order\s*block|fvg|liquidity|elliott|harmonic|smc|ict)\b|(الشارت|شارت|حلل|تحليل|مستوى|مستويات|دعم|مقاومة|ارسم|رسم|سيناريو|اتجاه|صعود|هبوط|صاعد|هابط|هدف|ابطال|إبطال|سيولة|إليوت|هارمونيك)/i;
+  /\b(chart|analyz\w*|analysis|level|levels|support|resistance|draw|scenario|setup|bias|trend|bullish|bearish|target|invalidation|order\s*block|fvg|liquidity|elliott|harmonic|wyckoff|smc|ict|fibonacci|fib|volume\s*profile|divergence|gann|cycles|regime|mtf|price\s*action|classical\s*patterns?)\b|(الشارت|شارت|حلل|تحليل|مستوى|مستويات|دعم|مقاومة|ارسم|رسم|سيناريو|اتجاه|صعود|هبوط|صاعد|هابط|هدف|ابطال|إبطال|سيولة|إليوت|اليوت|هارمونيك|الهارمونك|وايكوف|فيبوناتشي|فيبو|دايفرجنس|بروفايل|جان|سمارت\s*موني|كلاسيكي|برايس\s*اكشن|برايس\s*أكشن)/i;
+
+const SCRIPT_EDIT_INTENT_RE =
+  /\b(modify|update|edit|change|fix|adjust|replace|tweak|add\s+to|remove\s+from)\b.*\b(script|code|indicator|strategy|ema|sma|rsi|macd)\b|(عدل|عدّل|غير|غيّر|حدث|حدّث|اصلح|أصلح|صلح|صلّح|اضف\s+على|بدل)\s+.*(السكربت|سكربت|الكود|كود|المؤشر|استراتيجيه|استراتيجية)/i;
 
 export interface BYOKConfig {
   provider: "groq" | "gemini" | "openrouter";
@@ -251,8 +254,12 @@ export async function tier2Transport(
 ): Promise<AIChatResponse> {
   const market = useMarketStore.getState();
   const chartSnapshot = shouldAttachChartSnapshot(prompt, context.currentRoute)
-    ? resolveCurrentChartSnapshot()
+    ? resolveCurrentChartSnapshot(prompt)
     : null;
+
+  const activeScriptState = useAIChatStore.getState().activeScript;
+  const shouldAttachScript =
+    Boolean(activeScriptState?.code?.trim()) && SCRIPT_EDIT_INTENT_RE.test(prompt || "");
 
   const request: AIChatRequest = {
     message: prompt.slice(0, 1200),
@@ -265,6 +272,15 @@ export async function tier2Transport(
       content: h.content.slice(0, 400),
     })),
     chart_snapshot: chartSnapshot,
+    ...(shouldAttachScript && activeScriptState
+      ? {
+          active_script: {
+            title: activeScriptState.title?.slice(0, 120),
+            language: activeScriptState.language,
+            code: activeScriptState.code.slice(0, 2500),
+          },
+        }
+      : {}),
     mode: "chat",
     repair_attempt: 0,
   };

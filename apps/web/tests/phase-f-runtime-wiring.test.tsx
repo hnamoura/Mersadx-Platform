@@ -276,9 +276,12 @@ describe("Phase F end-to-end runtime wiring regressions", () => {
       type: "auto_draw_analysis" as const,
       params: {
         symbol: "BTCUSDT",
+        schools: ["sr"],
         payload: {
           symbol: "BTCUSDT",
           timeframe: "1h",
+          school: "sr",
+          selectedSchools: ["sr"],
           bias: "bullish" as const,
           confidence: 80,
           keyLevels: [68000, 70000],
@@ -294,9 +297,9 @@ describe("Phase F end-to-end runtime wiring regressions", () => {
     expect(addDrawingSpy).toHaveBeenCalledTimes(2);
 
     const confirmRes = await executeChatAction(
-      { type: "request_clear_drawings", params: {} },
+      { type: "clear_drawings", params: {} },
       ctx,
-      { confirmed: true, skipCursor: true }
+      { skipCursor: true }
     );
     expect(confirmRes.ok).toBe(true);
     expect(clearDrawingsSpy).toHaveBeenCalledTimes(1);
