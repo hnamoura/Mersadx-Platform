@@ -30,6 +30,7 @@ export interface EngineHealthStripProps {
   universeTotal?: number | null;
   universeStudied?: number | null;
   fullLsStudied?: number | null;
+  lsStudied?: number | null;
   fastTrackedCount?: number | null;
   isLoading?: boolean;
   isFallback?: boolean;
@@ -41,6 +42,7 @@ export function EngineHealthStrip({
   universeTotal,
   universeStudied,
   fullLsStudied,
+  lsStudied,
   fastTrackedCount,
   isLoading = false,
   isFallback = false,
@@ -82,6 +84,11 @@ export function EngineHealthStrip({
     : isFiniteNumber(health?.full_ls_studied)
       ? health!.full_ls_studied!
       : null;
+  const resolvedLsStudied = isFiniteNumber(lsStudied)
+    ? lsStudied
+    : isFiniteNumber(health?.ls_studied)
+      ? health!.ls_studied!
+      : resolvedFullLs;
   const resolvedFastTracked = isFiniteNumber(fastTrackedCount)
     ? fastTrackedCount
     : isFiniteNumber(health?.fast_tracked_count)
@@ -190,15 +197,25 @@ export function EngineHealthStrip({
             </span>
           </div>
 
-          <div className="flex items-center gap-1 whitespace-nowrap">
-            <span className="text-muted">{tx("بيانات L/S:", "Full L/S:")}</span>
+          <div
+            className="flex items-center gap-1 whitespace-nowrap"
+            title={
+              resolvedFullLs !== null && resolvedLsStudied !== null
+                ? tx(
+                    `3-مستويات كاملة: ${resolvedFullLs} · Global L/S (شامل الجزئي): ${resolvedLsStudied}`,
+                    `Full 3-tier: ${resolvedFullLs} · Global L/S (incl. partial): ${resolvedLsStudied}`
+                  )
+                : undefined
+            }
+          >
+            <span className="text-muted">{tx("بيانات L/S:", "L/S:")}</span>
             <span
               dir="ltr"
               data-testid="engine-health-full-ls"
               className="font-mono tabular-nums text-text font-medium"
             >
-              {resolvedFullLs !== null && resolvedTotal !== null
-                ? `${resolvedFullLs} / ${resolvedTotal}`
+              {resolvedLsStudied !== null && resolvedTotal !== null
+                ? `${resolvedLsStudied} / ${resolvedTotal}`
                 : "—"}
             </span>
           </div>

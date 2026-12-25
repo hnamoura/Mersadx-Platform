@@ -109,11 +109,11 @@ HARVESTER_CONCURRENCY = 6
 TIER1_CORE_SIZE = 60
 TIER2_LIQUID_SIZE = 50
 TIER2_PROMOTE_SIZE = 30
-TIER2_PRIORITY_A_TTL_SEC = 300.0  # 5 minutes
-TIER2_PRIORITY_B_TTL_SEC = 1200.0  # 20 minutes
-TIER2_SWEEP_BATCH_SIZE = 4
-TIER2_SWEEP_CONCURRENCY = 4
-TIER2_SWEEP_TICK_SEC = 11.0  # gentle ~1.3-1.6 req/s public rate-limit safe cadence
+TIER2_PRIORITY_A_TTL_SEC = 600.0  # 10 minutes
+TIER2_PRIORITY_B_TTL_SEC = 1500.0  # 25 minutes
+TIER2_SWEEP_BATCH_SIZE = 6
+TIER2_SWEEP_CONCURRENCY = 6
+TIER2_SWEEP_TICK_SEC = 10.0  # 1:3 A/B weighted sweep under Semaphore(6) (Binance itself paced at Semaphore(3))
 MAX_EXTRA_SYMBOLS = 30
 KLINE_STALE_SEC = 1800.0  # re-refresh cached 1h bars softly every 30m during sweeps
 _BarTuple = Tuple[float, float, float, float, float, float]
@@ -944,10 +944,18 @@ class AdaptiveScreenerEngine:
         self._sweep_cursor: int = 0
         self._tier2_sweep_cursor_a: int = 0
         self._tier2_sweep_cursor_b: int = 0
-        self._tier2_prefer_b: bool = False
+        self._tier2_turn_idx: int = 0  # 1:3 schedule: 0=Priority A, 1/2/3=Priority B
         self._tier2_sweeper_task: Optional[asyncio.Task] = None
         self._harvester_running: bool = False
         self._harvester_stop_event: Optional[asyncio.Event] = None
+
+    @property
+    def _tier2_prefer_b(self) -> bool:
+        return (self._tier2_turn_idx % 4) != 0
+
+    @_tier2_prefer_b.setter
+    def _tier2_prefer_b(self, value: bool) -> None:
+        self._tier2_turn_idx = 1 if value else 0
 
     def _horizon_key(self, timeframe: str) -> str:
         return {"15m": "y_1h", "1h": "y_4h", "4h": "y_12h", "1d": "y_24h"}.get(timeframe, "y_4h")
@@ -1063,6 +1071,11 @@ class AdaptiveScreenerEngine:
                 if hasattr(self.collector, "count_fresh_full_ls")
                 else 0
             )
+            ls_studied = (
+                self.collector.count_fresh_ls(self._universe_symbols)
+                if hasattr(self.collector, "count_fresh_ls")
+                else full_ls
+            )
         else:
             studied = sum(1 for dq in self._kline_cache.values() if len(dq) >= 30)
             total = studied
@@ -1071,10 +1084,16 @@ class AdaptiveScreenerEngine:
                 if hasattr(self.collector, "count_fresh_full_ls")
                 else 0
             )
+            ls_studied = (
+                self.collector.count_fresh_ls()
+                if hasattr(self.collector, "count_fresh_ls")
+                else full_ls
+            )
         return {
             "universe_total": total,
             "universe_studied": min(studied, total),
             "full_ls_studied": min(full_ls, total) if total > 0 else full_ls,
+            "ls_studied": min(ls_studied, total) if total > 0 else ls_studied,
             "fast_tracked_count": len(self._fast_track_queue),
         }
 
@@ -1335,7 +1354,7 @@ class AdaptiveScreenerEngine:
             pass
 
     def _tier2_priority_pools(self, bulk_map: Dict[str, Dict[str, Any]]) -> Tuple[List[str], List[str]]:
-        """Split active USDT perps into Priority A (5m TTL) and Priority B (20m TTL full sweep)."""
+        """Split active USDT perps into Priority A (10m TTL) and Priority B (25m TTL full sweep)."""
         ordered = [s for s in self._universe_symbols if s in bulk_map]
         if not ordered:
             ordered = sorted(
@@ -1362,11 +1381,17 @@ class AdaptiveScreenerEngine:
         batch_size: int = TIER2_SWEEP_BATCH_SIZE,
         now_mono: Optional[float] = None,
     ) -> Tuple[List[str], List[str]]:
-        """Pick next gentle Tier-2 L/S batch balancing Priority A (5m) and Priority B (20m) without starvation."""
+        """Pick next gentle Tier-2 L/S batch using a weighted 1:3 Priority A (10m) : Priority B (25m) schedule.
+
+        Respects `tier2_fetched_at` (last completed Tier-2 attempt) independently of `positioning_tier`
+        so Bybit-only / partial_ls symbols yield the queue instead of starving Priority B.
+        """
         now_m = time.monotonic() if now_mono is None else now_mono
         pool_a, pool_b = self._tier2_priority_pools(bulk_map)
 
         def _is_stale(sym: str, max_ttl: float) -> bool:
+            if hasattr(self.collector, "has_fresh_tier2_attempt"):
+                return not self.collector.has_fresh_tier2_attempt(sym, max_ttl, now_mono=now_m)
             cache = getattr(self.collector, "_tier2_cache", None)
             if not isinstance(cache, dict):
                 return True
@@ -1374,12 +1399,11 @@ class AdaptiveScreenerEngine:
             if entry is None:
                 return True
             expires_at, data = entry
-            if now_m >= expires_at:
-                return True
-            # If cached with a longer TTL than Priority A requires, refresh gently once age >= max_ttl
-            if max_ttl < TIER2_PRIORITY_B_TTL_SEC and (expires_at - now_m) > max_ttl:
-                return False
-            return not (isinstance(data, dict) and data.get("positioning_tier") == "full")
+            if isinstance(data, dict):
+                fetched_at = _safe_float(data.get("tier2_fetched_at"))
+                if fetched_at is not None:
+                    return (now_m - fetched_at) >= max_ttl
+            return now_m >= expires_at
 
         def _drain(pool: List[str], cursor_attr: str, max_take: int, max_ttl: float, seen: set[str]) -> List[str]:
             if not pool or max_take <= 0:
@@ -1401,18 +1425,19 @@ class AdaptiveScreenerEngine:
             return picked
 
         seen: set[str] = set()
-        if self._tier2_prefer_b:
+        prefer_b = (self._tier2_turn_idx % 4) != 0
+        if prefer_b:
             picked_b = _drain(pool_b, "_tier2_sweep_cursor_b", batch_size, TIER2_PRIORITY_B_TTL_SEC, seen)
             picked_a = _drain(pool_a, "_tier2_sweep_cursor_a", batch_size - len(picked_b), TIER2_PRIORITY_A_TTL_SEC, seen)
         else:
             picked_a = _drain(pool_a, "_tier2_sweep_cursor_a", batch_size, TIER2_PRIORITY_A_TTL_SEC, seen)
             picked_b = _drain(pool_b, "_tier2_sweep_cursor_b", batch_size - len(picked_a), TIER2_PRIORITY_B_TTL_SEC, seen)
 
-        self._tier2_prefer_b = not self._tier2_prefer_b
+        self._tier2_turn_idx = (self._tier2_turn_idx + 1) % 4
         return picked_a, picked_b
 
     async def tier2_sweep_step(self, batch_size: int = TIER2_SWEEP_BATCH_SIZE) -> int:
-        """Execute one gentle rate-limit-safe Tier-2 L/S background sweep (Priority A + B)."""
+        """Execute one gentle rate-limit-safe Tier-2 L/S background sweep (1:3 Priority A / B)."""
         if hasattr(self.collector, "is_tier2_backed_off") and self.collector.is_tier2_backed_off():
             return 0
         bulk_map, _ = await self.collector.fetch_tier1_bulk()
@@ -1434,7 +1459,9 @@ class AdaptiveScreenerEngine:
                 ttl_sec=TIER2_PRIORITY_A_TTL_SEC,
             )
             enriched_count += sum(
-                1 for s in picked_a if isinstance(res_a.get(s), dict) and res_a[s].get("positioning_tier") == "full"
+                1
+                for s in picked_a
+                if isinstance(res_a.get(s), dict) and res_a[s].get("positioning_tier") in ("full", "partial_ls")
             )
         if picked_b and not (
             hasattr(self.collector, "is_tier2_backed_off") and self.collector.is_tier2_backed_off()
@@ -1448,7 +1475,9 @@ class AdaptiveScreenerEngine:
                 ttl_sec=TIER2_PRIORITY_B_TTL_SEC,
             )
             enriched_count += sum(
-                1 for s in picked_b if isinstance(res_b.get(s), dict) and res_b[s].get("positioning_tier") == "full"
+                1
+                for s in picked_b
+                if isinstance(res_b.get(s), dict) and res_b[s].get("positioning_tier") in ("full", "partial_ls")
             )
         return enriched_count
 
@@ -2583,6 +2612,7 @@ class AdaptiveScreenerEngine:
             "universe_total": coverage["universe_total"],
             "universe_studied": coverage["universe_studied"],
             "full_ls_studied": coverage["full_ls_studied"],
+            "ls_studied": coverage["ls_studied"],
             "fast_tracked_count": coverage["fast_tracked_count"],
             "updated_at": ic_state.get("updated_at"),
         }
@@ -2806,6 +2836,7 @@ class AdaptiveScreenerEngine:
                 "universe_total": health["universe_total"],
                 "universe_studied": health["universe_studied"],
                 "full_ls_studied": health["full_ls_studied"],
+                "ls_studied": health["ls_studied"],
                 "fast_tracked_count": health["fast_tracked_count"],
             },
             "model_transparency": {
@@ -2842,7 +2873,12 @@ class AdaptiveScreenerEngine:
             base_perp = bulk_map.get(lookup_sym) if is_valid_usdt_perp_symbol(lookup_sym) else None
             if base_perp is not None:
                 deriv = await self.collector.enrich_symbol_tier2(lookup_sym, base_perp, force_refresh=False)
-                market_coverage = "perp_full" if deriv.get("positioning_tier") == "full" else "perp_bulk"
+                p_tier = deriv.get("positioning_tier")
+                market_coverage = (
+                    "perp_full" if p_tier == "full"
+                    else "perp_partial" if p_tier == "partial_ls"
+                    else "perp_bulk"
+                )
             else:
                 deriv = None
                 market_coverage = "spot_only"

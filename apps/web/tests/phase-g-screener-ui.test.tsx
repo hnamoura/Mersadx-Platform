@@ -845,4 +845,117 @@ describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
     // Compact Src header
     expect(screen.getByText("Src")).toBeTruthy();
   });
+
+  it("searching LIGHTUSDT (bulk_only) triggers fetchSymbolIntelligence, renders Bybit partial_ls Global L/S + OI Δ 1h/4h/24h, and retries after failure", async () => {
+    const lightBulk: ScreenerCoinIntelligence = {
+      ...MOCK_ETH_NULLS,
+      symbol: "LIGHTUSDT",
+      derivatives: {
+        ...MOCK_ETH_NULLS.derivatives!,
+        exchange_source: "bybit",
+        oi_change_1h_pct: null,
+        oi_change_4h_pct: null,
+        oi_change_24h_pct: null,
+        global_ls_ratio: null,
+        top_accounts_ls_ratio: null,
+        top_positions_ls_ratio: null,
+        whale_retail_divergence: null,
+        taker_buy_sell_ratio: null,
+        positioning_tier: "bulk_only",
+      },
+    };
+    const lightPartial: ScreenerCoinIntelligence = {
+      ...lightBulk,
+      derivatives: {
+        ...lightBulk.derivatives!,
+        exchange_source: "bybit",
+        oi_change_1h_pct: 3.45,
+        oi_change_4h_pct: -2.15,
+        oi_change_24h_pct: 12.8,
+        global_ls_ratio: 1.54,
+        top_accounts_ls_ratio: null,
+        top_positions_ls_ratio: null,
+        whale_retail_divergence: null,
+        taker_buy_sell_ratio: null,
+        positioning_tier: "partial_ls",
+      },
+    };
+
+    CURRENT_TICKERS = [
+      ...MOCK_TICKERS,
+      {
+        symbol: "LIGHTUSDT",
+        lastPrice: 1.12,
+        priceChange: 0.05,
+        priceChangePercent: 4.67,
+        highPrice: 1.18,
+        lowPrice: 1.04,
+        volume: 2_000_000,
+        quoteVolume: 2_240_000,
+      },
+    ];
+    mockFetchIntelligence.mockResolvedValueOnce({
+      ...MOCK_INTEL_RESPONSE,
+      coins: [MOCK_BTC, MOCK_SOL, MOCK_ETH_NULLS, lightBulk],
+    });
+    // First lookup fails -> must NOT permanently dedupe; second lookup succeeds!
+    mockFetchSymbolIntelligence
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({
+        coin: lightPartial,
+        market_coverage: "perp_partial",
+        updated_at: "2026-12-25T21:30:00Z",
+      });
+
+    renderScreener();
+    await screen.findByTestId("screener-row-LIGHTUSDT");
+
+    fireEvent.click(screen.getByTestId("preset-tab-derivatives"));
+    await screen.findByTestId("screener-table-derivatives");
+
+    const searchInput = screen.getByLabelText(/Filter symbol|بحث عن رمز/i);
+    fireEvent.change(searchInput, { target: { value: "light" } });
+
+    await waitFor(
+      () => {
+        expect(mockFetchSymbolIntelligence).toHaveBeenCalledTimes(1);
+        expect(mockFetchSymbolIntelligence).toHaveBeenLastCalledWith("LIGHTUSDT", "1h", "crypto");
+      },
+      { timeout: 1500 }
+    );
+    // Ensure the failed lookup finished settling and cleared the in-flight indicator
+    await waitFor(() => {
+      expect(screen.queryByTestId("auto-study-indicator")).toBeNull();
+    });
+
+    // Advance past 60s failure retry cooldown and trigger a fresh search re-evaluation
+    const baseNow = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(baseNow + 65_000);
+    fireEvent.change(searchInput, { target: { value: "lightu" } });
+    await waitFor(() => {
+      expect(screen.getByTestId("screener-row-LIGHTUSDT")).toBeTruthy();
+    });
+    // Trigger effect re-run with a different narrowed match count / query
+    fireEvent.change(searchInput, { target: { value: "zzzz_none" } });
+    await waitFor(() => {
+      expect(screen.queryByTestId("screener-row-LIGHTUSDT")).toBeNull();
+    });
+    fireEvent.change(searchInput, { target: { value: "light" } });
+
+    await waitFor(
+      () => {
+        expect(mockFetchSymbolIntelligence).toHaveBeenCalledTimes(2);
+      },
+      { timeout: 1500 }
+    );
+
+    const lightRow = await screen.findByTestId("screener-row-LIGHTUSDT");
+    await waitFor(() => {
+      expect(within(lightRow).getByText("1.54")).toBeTruthy();
+      expect(within(lightRow).getByText("+3.45%")).toBeTruthy();
+      expect(within(lightRow).getByText("-2.15%")).toBeTruthy();
+      expect(within(lightRow).getByText("+12.80%")).toBeTruthy();
+    });
+    vi.restoreAllMocks();
+  });
 });

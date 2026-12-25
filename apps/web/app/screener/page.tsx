@@ -505,7 +505,11 @@ export default function ScreenerPage() {
     () => new Map()
   );
   const [analyzingCount, setAnalyzingCount] = React.useState(0);
-  const studiedAttemptedRef = React.useRef<Set<string>>(new Set());
+  // symbolKey -> nextRetryEpochMs (Infinity after successful Tier-2 fetch, Date.now()+60_000 after failure/timeout/bulk_only)
+  const studiedAttemptedRef = React.useRef<Map<string, number>>(new Map());
+  const studiedInFlightRef = React.useRef<Set<string>>(new Set());
+  const [autoStudyRetryTick, setAutoStudyRetryTick] = React.useState(0);
+  const autoStudyRetryTimerRef = React.useRef<number | null>(null);
 
   const watchlistSymbols = React.useMemo(
     () => new Set(watchlist.map((w) => w.symbol.toUpperCase())),
@@ -565,8 +569,22 @@ export default function ScreenerPage() {
   // Reset per-timeframe on-demand cache attempts when switching market or timeframe
   React.useEffect(() => {
     studiedAttemptedRef.current.clear();
+    studiedInFlightRef.current.clear();
+    if (autoStudyRetryTimerRef.current !== null) {
+      window.clearTimeout(autoStudyRetryTimerRef.current);
+      autoStudyRetryTimerRef.current = null;
+    }
     setExtraIntelMap(new Map());
   }, [marketParam, taTimeframe]);
+
+  React.useEffect(() => {
+    return () => {
+      if (autoStudyRetryTimerRef.current !== null) {
+        window.clearTimeout(autoStudyRetryTimerRef.current);
+        autoStudyRetryTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Auto-hide crypto-only presets when switching to non-crypto markets
   React.useEffect(() => {
@@ -609,6 +627,12 @@ export default function ScreenerPage() {
   });
 
   const intelBySymbol = React.useMemo(() => {
+    const tierRank = (c: ScreenerCoinIntelligence | undefined): number => {
+      const t = c?.derivatives?.positioning_tier;
+      if (t === "full") return 3;
+      if (t === "partial_ls") return 2;
+      return 1;
+    };
     const map = new Map<string, ScreenerCoinIntelligence>();
     for (const coin of intelQuery.data?.coins ?? []) {
       const sym = coin.symbol.toUpperCase();
@@ -617,7 +641,11 @@ export default function ScreenerPage() {
     }
     for (const [sym, coin] of extraIntelMap.entries()) {
       if (isCrypto && isExcludedNonCryptoPerp(sym)) continue;
-      map.set(sym, coin);
+      const existing = map.get(sym);
+      // Prefer richer Tier-2 positioning if a background poll upgraded partial_ls -> full
+      if (!existing || tierRank(coin) >= tierRank(existing)) {
+        map.set(sym, coin);
+      }
     }
     return map;
   }, [intelQuery.data, extraIntelMap, isCrypto]);
@@ -997,16 +1025,31 @@ export default function ScreenerPage() {
 
   React.useEffect(() => {
     if (!autoStudyCandidateKey) return;
+    const nowMs = Date.now();
     const targets = autoStudyCandidateKey
       .split(",")
-      .filter((sym) => sym && !studiedAttemptedRef.current.has(`${marketParam}:${taTimeframe}:${sym}`));
+      .filter((sym) => {
+        if (!sym) return false;
+        const key = `${marketParam}:${taTimeframe}:${sym}`;
+        if (studiedInFlightRef.current.has(key)) return false;
+        const retryAt = studiedAttemptedRef.current.get(key);
+        return retryAt === undefined || nowMs >= retryAt;
+      });
     if (targets.length === 0) return;
 
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled) return;
+      const RETRY_DELAY_MS = 60_000;
+      const scheduleRetryTick = () => {
+        if (autoStudyRetryTimerRef.current !== null) return;
+        autoStudyRetryTimerRef.current = window.setTimeout(() => {
+          autoStudyRetryTimerRef.current = null;
+          setAutoStudyRetryTick((t) => t + 1);
+        }, RETRY_DELAY_MS);
+      };
       for (const sym of targets) {
-        studiedAttemptedRef.current.add(`${marketParam}:${taTimeframe}:${sym}`);
+        studiedInFlightRef.current.add(`${marketParam}:${taTimeframe}:${sym}`);
       }
       setAnalyzingCount((c) => c + targets.length);
       const MAX_CONCURRENT = 3;
@@ -1014,14 +1057,29 @@ export default function ScreenerPage() {
       const runWorker = async () => {
         while (!cancelled && nextIdx < targets.length) {
           const sym = targets[nextIdx++];
+          const key = `${marketParam}:${taTimeframe}:${sym}`;
           try {
             const res = await fetchSymbolIntelligence(sym, taTimeframe, marketParam);
             if (!cancelled && res.coin) {
               handleDetailLoaded(res.coin);
+              const tier = res.coin.derivatives?.positioning_tier;
+              if (tier === "full" || tier === "partial_ls" || !isCrypto) {
+                studiedAttemptedRef.current.set(key, Number.POSITIVE_INFINITY);
+              } else {
+                // Retry bulk_only lookups cleanly after 60s instead of locking out forever
+                studiedAttemptedRef.current.set(key, Date.now() + RETRY_DELAY_MS);
+                scheduleRetryTick();
+              }
+            } else if (!cancelled) {
+              studiedAttemptedRef.current.set(key, Date.now() + RETRY_DELAY_MS);
+              scheduleRetryTick();
             }
           } catch {
-            // keep existing bulk row cleanly without fabricating values
+            // Do not permanently dedupe failed/timed-out requests; retry cleanly after 60s
+            studiedAttemptedRef.current.set(key, Date.now() + RETRY_DELAY_MS);
+            if (!cancelled) scheduleRetryTick();
           } finally {
+            studiedInFlightRef.current.delete(key);
             if (!cancelled) {
               setAnalyzingCount((c) => Math.max(0, c - 1));
             }
@@ -1036,7 +1094,7 @@ export default function ScreenerPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [autoStudyCandidateKey, marketParam, taTimeframe, handleDetailLoaded]);
+  }, [autoStudyCandidateKey, autoStudyRetryTick, marketParam, taTimeframe, isCrypto, handleDetailLoaded]);
 
   React.useEffect(() => {
     if (!visibleSymbolsKey || screenerMode !== "ta") return;
@@ -1353,6 +1411,9 @@ export default function ScreenerPage() {
         }
         fullLsStudied={
           intelQuery.data?.market_summary?.full_ls_studied ?? activeHealth?.full_ls_studied
+        }
+        lsStudied={
+          intelQuery.data?.market_summary?.ls_studied ?? activeHealth?.ls_studied
         }
         fastTrackedCount={
           intelQuery.data?.market_summary?.fast_tracked_count ?? activeHealth?.fast_tracked_count

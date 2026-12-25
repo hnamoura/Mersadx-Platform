@@ -20,7 +20,7 @@ export type SignalTransition = "steady" | "entered" | "exited" | "flipped" | "bu
 
 export type PreMoveStage = "actionable" | "building" | "neutral";
 
-export type PositioningTier = "full" | "bulk_only";
+export type PositioningTier = "full" | "partial_ls" | "bulk_only";
 
 export type ExchangeSource = "binance" | "bybit" | "okx" | "hybrid" | "none" | string;
 
@@ -300,7 +300,7 @@ export interface ScreenerCoinIntelligence {
   quant: QuantMetrics;
   top_drivers: TopDriver[];
   signal_state: SignalState;
-  market_coverage?: "perp_full" | "perp_bulk" | "spot_only" | string;
+  market_coverage?: "perp_full" | "perp_partial" | "perp_bulk" | "spot_only" | string;
 }
 
 export interface MarketSummary {
@@ -310,6 +310,7 @@ export interface MarketSummary {
   universe_total?: number;
   universe_studied?: number;
   full_ls_studied?: number;
+  ls_studied?: number;
   fast_tracked_count?: number;
   regime_distribution: Record<RegimeKey, number>;
   mean_ev_atr: number;
@@ -358,6 +359,7 @@ export interface EngineHealthResponse {
   universe_total?: number;
   universe_studied?: number;
   full_ls_studied?: number;
+  ls_studied?: number;
   fast_tracked_count?: number;
   updated_at: string | null;
 }
@@ -389,7 +391,7 @@ export interface SymbolIntelligenceResponse {
   timeframe?: string;
   error?: string;
   derivatives?: ScreenerDerivatives | null;
-  market_coverage?: "perp_full" | "perp_bulk" | "spot_only" | string;
+  market_coverage?: "perp_full" | "perp_partial" | "perp_bulk" | "spot_only" | string;
   updated_at: string;
 }
 

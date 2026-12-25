@@ -34,13 +34,15 @@ OKX_API = "https://www.okx.com"
 BULK_TTL_SEC = 45.0
 SPOT_TTL_SEC = 90.0
 MCAP_TTL_SEC = 600.0
-TIER2_TTL_SEC = 300.0  # 5 minutes (Priority A default)
-TIER2_TTL_PRIORITY_A_SEC = 300.0  # 5 minutes
-TIER2_TTL_PRIORITY_B_SEC = 1200.0  # 20 minutes
-GEO_BLOCK_COOLDOWN_SEC = 900.0  # 15 minutes on HTTP 451 / 403
+TIER2_TTL_SEC = 600.0  # 10 minutes (Priority A default)
+TIER2_TTL_PRIORITY_A_SEC = 600.0  # 10 minutes
+TIER2_TTL_PRIORITY_B_SEC = 1500.0  # 25 minutes
+GEO_BLOCK_COOLDOWN_SEC = 900.0  # 15 minutes strictly on HTTP 451 / 403
 RATE_LIMIT_COOLDOWN_SEC = 120.0
-TIER2_BACKOFF_BASE_SEC = 30.0
-TIER2_BACKOFF_MAX_SEC = 600.0
+BINANCE_429_COOLDOWN_SEC = 20.0  # Brief isolated 429 backoff (never conflated with 451 geo-block)
+TIER2_BACKOFF_BASE_SEC = 20.0
+TIER2_BACKOFF_MAX_SEC = 120.0
+BINANCE_TIER2_STAGGER_SEC = 0.12  # ~120ms gentle stagger for Binance futures/data/*
 ERROR_COOLDOWN_SEC = 60.0
 MAX_RING_POINTS = 1600  # ~20h at 45s polls, capped safely for Render 512MB
 MAX_TIER2_CACHE = 600
@@ -344,10 +346,20 @@ class _ExchangeHealth:
         self.last_ok_at: Optional[str] = None
         self.last_error: Optional[str] = None
         self.cooldown_until: float = 0.0
+        self.geo_block_until: float = 0.0
+        self.rate_limit_until: float = 0.0
 
     def in_cooldown(self, now_mono: Optional[float] = None) -> bool:
         now = time.monotonic() if now_mono is None else now_mono
-        return now < self.cooldown_until
+        return now < max(self.cooldown_until, self.geo_block_until)
+
+    def in_geo_block(self, now_mono: Optional[float] = None) -> bool:
+        now = time.monotonic() if now_mono is None else now_mono
+        return now < self.geo_block_until
+
+    def in_rate_limit(self, now_mono: Optional[float] = None) -> bool:
+        now = time.monotonic() if now_mono is None else now_mono
+        return now < self.rate_limit_until
 
     def mark_ok(self, status_code: int = 200) -> None:
         self.status = "ok"
@@ -355,20 +367,32 @@ class _ExchangeHealth:
         self.last_ok_at = datetime.now(timezone.utc).isoformat()
         self.last_error = None
         self.cooldown_until = 0.0
+        self.geo_block_until = 0.0
+        self.rate_limit_until = 0.0
 
-    def mark_failure(self, status_code: Optional[int], error: str) -> None:
+    def mark_failure(self, status_code: Optional[int], error: str, rate_limit_sec: Optional[float] = None) -> None:
         now = time.monotonic()
         self.last_status_code = status_code
         self.last_error = (error or "")[:200]
         if status_code in (451, 403):
             self.status = "geo_blocked"
-            self.cooldown_until = now + GEO_BLOCK_COOLDOWN_SEC
+            self.geo_block_until = max(self.geo_block_until, now + GEO_BLOCK_COOLDOWN_SEC)
+            self.cooldown_until = max(self.cooldown_until, self.geo_block_until)
         elif status_code == 429:
-            self.status = "rate_limited"
-            self.cooldown_until = now + RATE_LIMIT_COOLDOWN_SEC
+            delay = BINANCE_429_COOLDOWN_SEC if (rate_limit_sec is None and self.name == "binance") else (
+                rate_limit_sec if rate_limit_sec is not None else RATE_LIMIT_COOLDOWN_SEC
+            )
+            self.rate_limit_until = max(self.rate_limit_until, now + delay)
+            # Keep 429 isolated from 451 geo-block cooldown; never shorten an active geo-block.
+            if not self.in_geo_block(now):
+                self.status = "rate_limited"
+                # Only apply short bulk cooldown for non-tier2 callers when explicitly requested
+                if self.name != "binance":
+                    self.cooldown_until = max(self.cooldown_until, now + delay)
         else:
-            self.status = "error"
-            self.cooldown_until = now + ERROR_COOLDOWN_SEC
+            if not self.in_geo_block(now):
+                self.status = "error"
+            self.cooldown_until = max(self.cooldown_until, now + ERROR_COOLDOWN_SEC)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -377,6 +401,8 @@ class _ExchangeHealth:
             "last_ok_at": self.last_ok_at,
             "last_error": self.last_error,
             "in_cooldown": self.in_cooldown(),
+            "in_geo_block": self.in_geo_block(),
+            "in_rate_limit": self.in_rate_limit(),
         }
 
 
@@ -396,6 +422,17 @@ class DerivativesCollector:
         self._mcap_cache: Tuple[float, Dict[str, float]] = (0.0, {})
         self._funding_interval_cache: Tuple[float, Dict[str, float]] = (0.0, {})
         self._tier2_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._tier2_fetched_at: Dict[str, float] = {}
+        self._exchange_tier2_backoff_until: Dict[str, float] = {
+            "binance": 0.0,
+            "bybit": 0.0,
+            "okx": 0.0,
+        }
+        self._exchange_tier2_backoff_streak: Dict[str, int] = {
+            "binance": 0,
+            "bybit": 0,
+            "okx": 0,
+        }
         self._tier2_backoff_until: float = 0.0
         self._tier2_backoff_streak: int = 0
         # symbol -> deque of (epoch_sec, oi_usd, mark_price)
@@ -409,6 +446,9 @@ class DerivativesCollector:
         self._kline_cooldown: Dict[str, float] = {"bybit": 0.0, "binance_vision": 0.0, "okx": 0.0}
         self._bulk_lock = asyncio.Lock()
         self._sem = asyncio.Semaphore(6)
+        self._binance_tier2_sem = asyncio.Semaphore(3)
+        self._binance_tier2_last_ts: float = 0.0
+        self._binance_tier2_pace_lock = asyncio.Lock()
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._injected_client is not None:
@@ -429,24 +469,72 @@ class DerivativesCollector:
     def get_exchange_health(self) -> Dict[str, Dict[str, Any]]:
         return {name: h.to_dict() for name, h in self._health.items()}
 
-    def is_tier2_backed_off(self, now_mono: Optional[float] = None) -> bool:
+    def is_tier2_backed_off(self, now_mono: Optional[float] = None, source: Optional[str] = None) -> bool:
         now = time.monotonic() if now_mono is None else now_mono
-        return now < self._tier2_backoff_until
+        if source is not None:
+            return now < self._exchange_tier2_backoff_until.get(source, 0.0)
+        # Global backoff is True only when every non-geo-blocked Tier-2 exchange is backed off
+        # (so a single Binance 429 never stops Bybit / OKX from populating Tier-2!).
+        available = [
+            ex for ex in ("binance", "bybit", "okx")
+            if not self._health[ex].in_geo_block(now) and now >= self._exchange_tier2_backoff_until.get(ex, 0.0)
+        ]
+        return len(available) == 0
 
     def _record_tier2_429(self, source: str, error: str = "HTTP 429 rate limited") -> None:
         now = time.monotonic()
-        delay = min(TIER2_BACKOFF_MAX_SEC, TIER2_BACKOFF_BASE_SEC * (2 ** min(self._tier2_backoff_streak, 5)))
-        self._tier2_backoff_streak = min(self._tier2_backoff_streak + 1, 8)
-        self._tier2_backoff_until = max(self._tier2_backoff_until, now + delay)
+        streak = self._exchange_tier2_backoff_streak.get(source, 0)
+        base = BINANCE_429_COOLDOWN_SEC if source == "binance" else TIER2_BACKOFF_BASE_SEC
+        delay = min(TIER2_BACKOFF_MAX_SEC, base * (2 ** min(streak, 3)))
+        self._exchange_tier2_backoff_streak[source] = min(streak + 1, 6)
+        self._exchange_tier2_backoff_until[source] = max(self._exchange_tier2_backoff_until.get(source, 0.0), now + delay)
+        self._tier2_backoff_until = min(self._exchange_tier2_backoff_until.values())
+        self._tier2_backoff_streak = max(self._exchange_tier2_backoff_streak.values())
         if source in self._health:
-            self._health[source].mark_failure(429, error)
-        logger.warning("Tier-2 L/S sweeper hit 429 on %s; backing off for %.0fs", source, delay)
+            self._health[source].mark_failure(429, error, rate_limit_sec=delay)
+        logger.warning("Tier-2 L/S sweeper hit 429 on %s; backing off %s for %.0fs", source, source, delay)
 
     def _record_tier2_ok(self, source: str) -> None:
         if source in self._health:
             self._health[source].mark_ok(200)
-        if not self.is_tier2_backed_off():
-            self._tier2_backoff_streak = 0
+        if not self.is_tier2_backed_off(source=source):
+            self._exchange_tier2_backoff_streak[source] = 0
+        self._tier2_backoff_streak = max(self._exchange_tier2_backoff_streak.values())
+
+    @staticmethod
+    def classify_positioning_tier(row: Optional[Dict[str, Any]]) -> str:
+        if not isinstance(row, dict):
+            return "bulk_only"
+        has_global = _safe_pos_float(row.get("global_ls_ratio")) is not None
+        has_top = (
+            _safe_pos_float(row.get("top_positions_ls_ratio")) is not None
+            or _safe_pos_float(row.get("top_accounts_ls_ratio")) is not None
+        )
+        if has_global and has_top:
+            return "full"
+        if has_global:
+            return "partial_ls"
+        return "bulk_only"
+
+    def has_fresh_tier2_attempt(
+        self, symbol: str, max_age_sec: float, now_mono: Optional[float] = None
+    ) -> bool:
+        """Return True if symbol completed a Tier-2 fetch attempt within max_age_sec (regardless of tier)."""
+        sym = (symbol or "").strip().upper()
+        now = time.monotonic() if now_mono is None else now_mono
+        fetched_at = self._tier2_fetched_at.get(sym)
+        if fetched_at is not None and (now - fetched_at) < max_age_sec:
+            return True
+        entry = self._tier2_cache.get(sym)
+        if entry is not None:
+            expires_at, data = entry
+            if isinstance(data, dict):
+                data_fetched_at = _safe_float(data.get("tier2_fetched_at"))
+                if data_fetched_at is not None and (now - data_fetched_at) < max_age_sec:
+                    return True
+            if now < expires_at:
+                return True
+        return False
 
     def has_recent_oi_history(self, symbol: str, base_row: Optional[Dict[str, Any]] = None) -> bool:
         """Return True if >= 1h of bulk OI ring-buffer history or cached oi_change_1h_pct exists."""
@@ -473,6 +561,16 @@ class DerivativesCollector:
         data = self.get_cached_tier2_fresh(symbol, now_mono=now_mono)
         return bool(data and data.get("positioning_tier") == "full")
 
+    def has_fresh_ls(self, symbol: str, now_mono: Optional[float] = None) -> bool:
+        data = self.get_cached_tier2_fresh(symbol, now_mono=now_mono)
+        return bool(
+            data
+            and (
+                data.get("positioning_tier") in ("full", "partial_ls")
+                or _safe_pos_float(data.get("global_ls_ratio")) is not None
+            )
+        )
+
     def count_fresh_full_ls(
         self,
         symbols: Optional[List[str]] = None,
@@ -485,6 +583,25 @@ class DerivativesCollector:
             1
             for expires_at, data in self._tier2_cache.values()
             if now < expires_at and isinstance(data, dict) and data.get("positioning_tier") == "full"
+        )
+
+    def count_fresh_ls(
+        self,
+        symbols: Optional[List[str]] = None,
+        now_mono: Optional[float] = None,
+    ) -> int:
+        now = time.monotonic() if now_mono is None else now_mono
+        if symbols is not None:
+            return sum(1 for s in symbols if self.has_fresh_ls(s, now_mono=now))
+        return sum(
+            1
+            for expires_at, data in self._tier2_cache.values()
+            if now < expires_at
+            and isinstance(data, dict)
+            and (
+                data.get("positioning_tier") in ("full", "partial_ls")
+                or _safe_pos_float(data.get("global_ls_ratio")) is not None
+            )
         )
 
     def merge_cached_tier2(
@@ -1086,41 +1203,52 @@ class DerivativesCollector:
     async def _fetch_tier2_binance(
         self, client: httpx.AsyncClient, symbol: str, skip_oi_hist: bool = False
     ) -> Dict[str, Any]:
-        if self._health["binance"].in_cooldown():
+        if self._health["binance"].in_geo_block() or self.is_tier2_backed_off(source="binance"):
             return {}
         data: Dict[str, Any] = {}
         try:
-            coros: List[Any] = [
-                client.get(
-                    f"{BINANCE_FAPI}/futures/data/globalLongShortAccountRatio",
-                    params={"symbol": symbol, "period": "1h", "limit": "1"},
-                ),
-                client.get(
-                    f"{BINANCE_FAPI}/futures/data/topLongShortAccountRatio",
-                    params={"symbol": symbol, "period": "1h", "limit": "1"},
-                ),
-                client.get(
-                    f"{BINANCE_FAPI}/futures/data/topLongShortPositionRatio",
-                    params={"symbol": symbol, "period": "1h", "limit": "1"},
-                ),
-                client.get(
-                    f"{BINANCE_FAPI}/futures/data/takerlongshortRatio",
-                    params={"symbol": symbol, "period": "1h", "limit": "1"},
-                ),
-                client.get(
-                    f"{BINANCE_FAPI}/futures/data/takerlongshortRatio",
-                    params={"symbol": symbol, "period": "4h", "limit": "1"},
-                ),
-            ]
-            if not skip_oi_hist:
-                coros.append(
-                    client.get(
-                        f"{BINANCE_FAPI}/futures/data/openInterestHist",
-                        params={"symbol": symbol, "period": "1h", "limit": "25"},
-                    )
-                )
+            async with self._binance_tier2_sem:
+                if self._health["binance"].in_geo_block() or self.is_tier2_backed_off(source="binance"):
+                    return {}
+                async with self._binance_tier2_pace_lock:
+                    now_p = time.monotonic()
+                    wait_s = BINANCE_TIER2_STAGGER_SEC - (now_p - self._binance_tier2_last_ts)
+                    if wait_s > 0:
+                        await asyncio.sleep(wait_s)
+                    self._binance_tier2_last_ts = time.monotonic()
 
-            responses = await asyncio.gather(*coros, return_exceptions=True)
+                coros: List[Any] = [
+                    client.get(
+                        f"{BINANCE_FAPI}/futures/data/globalLongShortAccountRatio",
+                        params={"symbol": symbol, "period": "1h", "limit": "1"},
+                    ),
+                    client.get(
+                        f"{BINANCE_FAPI}/futures/data/topLongShortAccountRatio",
+                        params={"symbol": symbol, "period": "1h", "limit": "1"},
+                    ),
+                    client.get(
+                        f"{BINANCE_FAPI}/futures/data/topLongShortPositionRatio",
+                        params={"symbol": symbol, "period": "1h", "limit": "1"},
+                    ),
+                    client.get(
+                        f"{BINANCE_FAPI}/futures/data/takerlongshortRatio",
+                        params={"symbol": symbol, "period": "1h", "limit": "1"},
+                    ),
+                    client.get(
+                        f"{BINANCE_FAPI}/futures/data/takerlongshortRatio",
+                        params={"symbol": symbol, "period": "4h", "limit": "1"},
+                    ),
+                ]
+                if not skip_oi_hist:
+                    coros.append(
+                        client.get(
+                            f"{BINANCE_FAPI}/futures/data/openInterestHist",
+                            params={"symbol": symbol, "period": "1h", "limit": "25"},
+                        )
+                    )
+
+                responses = await asyncio.gather(*coros, return_exceptions=True)
+
             g_r, ta_r, tp_r, tk1_r, tk4_r = responses[:5]
             oi_r = responses[5] if not skip_oi_hist else None
 
@@ -1146,14 +1274,15 @@ class DerivativesCollector:
                 data["taker_buy_sell_ratio_4h"] = _safe_pos_float(tk4_r.json()[-1].get("buySellRatio"))
 
             if isinstance(oi_r, httpx.Response) and oi_r.status_code == 200 and isinstance(oi_r.json(), list):
+                oi_rows = oi_r.json()
                 pts = [
                     _safe_pos_float(row.get("sumOpenInterestValue")) or _safe_pos_float(row.get("sumOpenInterest"))
-                    for row in oi_r.json()
+                    for row in oi_rows
                 ]
                 pts_clean = [p for p in pts if p is not None]
                 if len(pts_clean) >= 2:
                     now_oi = pts_clean[-1]
-                    if _safe_pos_float(oi_r.json()[-1].get("sumOpenInterestValue")):
+                    if _safe_pos_float(oi_rows[-1].get("sumOpenInterestValue")):
                         data["open_interest_usd"] = now_oi
                     data["oi_change_1h_pct"] = _pct_change(now_oi, pts_clean[-2])
                 if len(pts_clean) >= 5:
@@ -1171,14 +1300,14 @@ class DerivativesCollector:
     async def _fetch_tier2_bybit(
         self, client: httpx.AsyncClient, symbol: str, skip_oi_hist: bool = False
     ) -> Dict[str, Any]:
-        if self._health["bybit"].in_cooldown():
+        if self._health["bybit"].in_geo_block() or self.is_tier2_backed_off(source="bybit"):
             return {}
         data: Dict[str, Any] = {}
         try:
             coros: List[Any] = [
                 client.get(
                     f"{BYBIT_API}/v5/market/account-ratio",
-                    params={"category": "linear", "symbol": symbol, "period": "1h", "limit": "1"},
+                    params={"category": "linear", "symbol": symbol, "period": "1h", "limit": "2"},
                 )
             ]
             if not skip_oi_hist:
@@ -1198,23 +1327,44 @@ class DerivativesCollector:
                     return {}
 
             if isinstance(ls_r, httpx.Response) and ls_r.status_code == 200:
-                rows = ((ls_r.json() or {}).get("result") or {}).get("list") or []
-                if rows:
-                    buy_r = _safe_pos_float(rows[0].get("buyRatio"))
-                    sell_r = _safe_pos_float(rows[0].get("sellRatio"))
-                    if buy_r is not None and sell_r is not None and sell_r > 0:
-                        data["global_ls_ratio"] = buy_r / sell_r
+                ls_payload = ls_r.json() or {}
+                if ls_payload.get("retCode", 0) == 0:
+                    rows = (ls_payload.get("result") or {}).get("list") or []
+                    if isinstance(rows, list) and rows:
+                        # Sort safely descending by timestamp so index 0 is always newest
+                        rows_sorted = sorted(
+                            (r for r in rows if isinstance(r, dict)),
+                            key=lambda r: _safe_float(r.get("timestamp")) or 0.0,
+                            reverse=True,
+                        )
+                        if rows_sorted:
+                            buy_r = _safe_pos_float(rows_sorted[0].get("buyRatio"))
+                            sell_r = _safe_pos_float(rows_sorted[0].get("sellRatio"))
+                            if buy_r is not None and sell_r is not None and sell_r > 0:
+                                data["global_ls_ratio"] = buy_r / sell_r
             if isinstance(oi_r, httpx.Response) and oi_r.status_code == 200:
-                rows = ((oi_r.json() or {}).get("result") or {}).get("list") or []
-                # Bybit returns newest first
-                pts = [_safe_pos_float(r.get("openInterest")) for r in rows]
-                pts_clean = [p for p in pts if p is not None]
-                if len(pts_clean) >= 2:
-                    data["oi_change_1h_pct"] = _pct_change(pts_clean[0], pts_clean[1])
-                if len(pts_clean) >= 5:
-                    data["oi_change_4h_pct"] = _pct_change(pts_clean[0], pts_clean[4])
-                if len(pts_clean) >= 24:
-                    data["oi_change_24h_pct"] = _pct_change(pts_clean[0], pts_clean[-1])
+                oi_payload = oi_r.json() or {}
+                if oi_payload.get("retCode", 0) == 0:
+                    rows = (oi_payload.get("result") or {}).get("list") or []
+                    if isinstance(rows, list) and rows:
+                        # Sort safely descending by timestamp (immune to ascending vs descending ordering)
+                        ts_oi: List[Tuple[float, float]] = []
+                        for r in rows:
+                            if not isinstance(r, dict):
+                                continue
+                            oi_val = _safe_pos_float(r.get("openInterest"))
+                            if oi_val is None:
+                                continue
+                            ts_val = _safe_float(r.get("timestamp")) or 0.0
+                            ts_oi.append((ts_val, oi_val))
+                        ts_oi.sort(key=lambda pair: pair[0], reverse=True)
+                        pts_clean = [oi for _, oi in ts_oi]
+                        if len(pts_clean) >= 2:
+                            data["oi_change_1h_pct"] = _pct_change(pts_clean[0], pts_clean[1])
+                        if len(pts_clean) >= 5:
+                            data["oi_change_4h_pct"] = _pct_change(pts_clean[0], pts_clean[4])
+                        if len(pts_clean) >= 24:
+                            data["oi_change_24h_pct"] = _pct_change(pts_clean[0], pts_clean[-1])
             if any(v is not None for v in data.values()):
                 data["exchange_source"] = "bybit"
                 self._record_tier2_ok("bybit")
@@ -1223,20 +1373,28 @@ class DerivativesCollector:
         return data
 
     async def _fetch_tier2_okx(self, client: httpx.AsyncClient, symbol: str) -> Dict[str, Any]:
-        if self._health["okx"].in_cooldown():
+        if self._health["okx"].in_geo_block() or self.is_tier2_backed_off(source="okx"):
             return {}
         base = _base_from_usdt_symbol(symbol)
         inst_id = _to_okx_inst_id(symbol)
         data: Dict[str, Any] = {}
         try:
-            ls_r, tk_r, fr_r = await asyncio.gather(
+            ls_r, top_acc_r, top_pos_r, tk_contract_r, fr_r = await asyncio.gather(
                 client.get(
                     f"{OKX_API}/api/v5/rubik/stat/contracts/long-short-account-ratio",
                     params={"ccy": base, "period": "1H"},
                 ),
                 client.get(
-                    f"{OKX_API}/api/v5/rubik/stat/taker-volume",
-                    params={"ccy": base, "instType": "CONTRACTS", "period": "1H"},
+                    f"{OKX_API}/api/v5/rubik/stat/contracts/long-short-account-ratio-contract-top-trader",
+                    params={"instId": inst_id, "period": "1H"},
+                ),
+                client.get(
+                    f"{OKX_API}/api/v5/rubik/stat/contracts/long-short-position-ratio-contract-top-trader",
+                    params={"instId": inst_id, "period": "1H"},
+                ),
+                client.get(
+                    f"{OKX_API}/api/v5/rubik/stat/taker-volume-contract",
+                    params={"instId": inst_id, "period": "1H"},
                 ),
                 client.get(
                     f"{OKX_API}/api/v5/public/funding-rate",
@@ -1244,23 +1402,63 @@ class DerivativesCollector:
                 ),
                 return_exceptions=True,
             )
-            for r in (ls_r, tk_r, fr_r):
+            for r in (ls_r, top_acc_r, top_pos_r, tk_contract_r, fr_r):
                 if isinstance(r, httpx.Response) and r.status_code == 429:
                     self._record_tier2_429("okx", r.text)
                     return {}
-            if isinstance(ls_r, httpx.Response) and ls_r.status_code == 200:
-                rows = (ls_r.json() or {}).get("data") or []
-                if rows and isinstance(rows[0], list) and len(rows[0]) >= 2:
-                    data["global_ls_ratio"] = _safe_pos_float(rows[0][1])
-            if isinstance(tk_r, httpx.Response) and tk_r.status_code == 200:
-                rows = (tk_r.json() or {}).get("data") or []
-                if rows and isinstance(rows[0], list) and len(rows[0]) >= 3:
-                    sell_v = _safe_pos_float(rows[0][1])
-                    buy_v = _safe_pos_float(rows[0][2])
+
+            def _latest_okx_row(resp: Any) -> Optional[List[Any]]:
+                if not isinstance(resp, httpx.Response) or resp.status_code != 200:
+                    return None
+                payload = resp.json() or {}
+                if str(payload.get("code", "0")) != "0":
+                    return None
+                rows = payload.get("data") or []
+                if not isinstance(rows, list) or not rows:
+                    return None
+                valid = [row for row in rows if isinstance(row, list) and len(row) >= 2]
+                if not valid:
+                    return None
+                valid.sort(key=lambda row: _safe_float(row[0]) or 0.0, reverse=True)
+                return valid[0]
+
+            ls_row = _latest_okx_row(ls_r)
+            if ls_row is not None:
+                data["global_ls_ratio"] = _safe_pos_float(ls_row[1])
+            top_acc_row = _latest_okx_row(top_acc_r)
+            if top_acc_row is not None:
+                data["top_accounts_ls_ratio"] = _safe_pos_float(top_acc_row[1])
+            top_pos_row = _latest_okx_row(top_pos_r)
+            if top_pos_row is not None:
+                data["top_positions_ls_ratio"] = _safe_pos_float(top_pos_row[1])
+
+            tk_row = _latest_okx_row(tk_contract_r)
+            if tk_row is not None and len(tk_row) >= 3:
+                sell_v = _safe_pos_float(tk_row[1])
+                buy_v = _safe_pos_float(tk_row[2])
+                if buy_v is not None and sell_v is not None and sell_v > 0:
+                    ratio = buy_v / sell_v
+                    data["taker_buy_sell_ratio_1h"] = ratio
+                    data["taker_buy_sell_ratio"] = ratio
+
+            # Fallback to currency-level OKX taker-volume if contract endpoint had no data
+            if data.get("taker_buy_sell_ratio") is None and not self.is_tier2_backed_off(source="okx"):
+                tk_fallback_r = await client.get(
+                    f"{OKX_API}/api/v5/rubik/stat/taker-volume",
+                    params={"ccy": base, "instType": "CONTRACTS", "period": "1H"},
+                )
+                if tk_fallback_r.status_code == 429:
+                    self._record_tier2_429("okx", tk_fallback_r.text)
+                    return {}
+                tk_fb_row = _latest_okx_row(tk_fallback_r)
+                if tk_fb_row is not None and len(tk_fb_row) >= 3:
+                    sell_v = _safe_pos_float(tk_fb_row[1])
+                    buy_v = _safe_pos_float(tk_fb_row[2])
                     if buy_v is not None and sell_v is not None and sell_v > 0:
                         ratio = buy_v / sell_v
                         data["taker_buy_sell_ratio_1h"] = ratio
                         data["taker_buy_sell_ratio"] = ratio
+
             if isinstance(fr_r, httpx.Response) and fr_r.status_code == 200:
                 rows = (fr_r.json() or {}).get("data") or []
                 if rows:
@@ -1319,14 +1517,18 @@ class DerivativesCollector:
                 sources_used.append("binance")
                 t2.update(bin_data)
 
-            # Stop early without fabricating values if 429 backoff just engaged
+            # Stop early ONLY if all Tier-2 exchanges are backed off (a Binance-only 429 falls through to Bybit & OKX!)
             if self.is_tier2_backed_off():
                 return dict(base_row or {"symbol": sym, "positioning_tier": "bulk_only"})
 
             # Fallback/complement via Bybit if missing global L/S or (when not skipping) OI velocity
             need_bybit = t2.get("global_ls_ratio") is None or (
                 not skip_oi_hist
-                and (t2.get("oi_change_1h_pct") is None or t2.get("oi_change_4h_pct") is None)
+                and (
+                    t2.get("oi_change_1h_pct") is None
+                    or t2.get("oi_change_4h_pct") is None
+                    or t2.get("oi_change_24h_pct") is None
+                )
             )
             if need_bybit:
                 byb_data = await self._fetch_tier2_bybit(client, sym, skip_oi_hist=skip_oi_hist)
@@ -1341,9 +1543,11 @@ class DerivativesCollector:
             if self.is_tier2_backed_off():
                 return dict(base_row or {"symbol": sym, "positioning_tier": "bulk_only"})
 
-            # Fallback/complement via OKX for L/S, taker ratio, funding
+            # Fallback/complement via OKX for global L/S, top accounts, top positions, taker B/S, funding
             need_okx = (
                 t2.get("global_ls_ratio") is None
+                or t2.get("top_accounts_ls_ratio") is None
+                or t2.get("top_positions_ls_ratio") is None
                 or t2.get("taker_buy_sell_ratio") is None
                 or (base_row is not None and base_row.get("funding_rate") is None)
             )
@@ -1367,7 +1571,15 @@ class DerivativesCollector:
                 if v is not None:
                     merged[k] = v
 
-            # Always compute whale-retail divergence strictly from positive ratios
+            merged.setdefault("global_ls_ratio", None)
+            merged.setdefault("top_accounts_ls_ratio", None)
+            merged.setdefault("top_positions_ls_ratio", None)
+            merged.setdefault("taker_buy_sell_ratio", None)
+            merged.setdefault("oi_change_1h_pct", None)
+            merged.setdefault("oi_change_4h_pct", None)
+            merged.setdefault("oi_change_24h_pct", None)
+
+            # Always compute whale-retail divergence strictly from positive ratios (never fabricated)
             div = compute_whale_retail_divergence(
                 merged.get("top_positions_ls_ratio"),
                 merged.get("global_ls_ratio"),
@@ -1388,20 +1600,13 @@ class DerivativesCollector:
             else:
                 merged["exchange_source"] = merged.get("exchange_source") or "none"
 
-            has_deep = any(
-                merged.get(f) is not None
-                for f in (
-                    "global_ls_ratio",
-                    "top_accounts_ls_ratio",
-                    "top_positions_ls_ratio",
-                    "taker_buy_sell_ratio",
-                    "oi_change_1h_pct",
-                )
-            )
-            merged["positioning_tier"] = "full" if has_deep else "bulk_only"
+            merged["positioning_tier"] = self.classify_positioning_tier(merged)
             merged["derivatives_updated_at"] = datetime.now(timezone.utc).isoformat()
+            fetched_mono = time.monotonic()
+            self._tier2_fetched_at[sym] = fetched_mono
 
-            # Cache Tier-2 payload (bounded)
+            # Cache Tier-2 payload (bounded) — including partial_ls / bulk_only attempt timestamp
+            # so Priority A never re-fetches Bybit-only or unavailable symbols in a tight loop.
             if sym not in self._tier2_cache and len(self._tier2_cache) >= MAX_TIER2_CACHE:
                 oldest_key = min(self._tier2_cache, key=lambda k: self._tier2_cache[k][0])
                 self._tier2_cache.pop(oldest_key, None)
@@ -1423,7 +1628,8 @@ class DerivativesCollector:
                     "derivatives_updated_at",
                 )
             }
-            self._tier2_cache[sym] = (time.monotonic() + effective_ttl, cache_fields)
+            cache_fields["tier2_fetched_at"] = fetched_mono
+            self._tier2_cache[sym] = (fetched_mono + effective_ttl, cache_fields)
             return merged
 
     async def enrich_batch_tier2(
@@ -1431,7 +1637,7 @@ class DerivativesCollector:
         symbols: List[str],
         bulk_map: Dict[str, Dict[str, Any]],
         max_symbols: int = 80,
-        concurrency: int = 4,
+        concurrency: int = 6,
         skip_oi_hist: bool = False,
         ttl_sec: Optional[float] = None,
     ) -> Dict[str, Dict[str, Any]]:

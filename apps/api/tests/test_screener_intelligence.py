@@ -161,7 +161,7 @@ async def test_binance_451_falls_back_to_bybit_and_okx_cleanly():
         assert enriched["taker_buy_sell_ratio"] == pytest.approx(1.5, rel=1e-6)
         assert enriched["oi_change_1h_pct"] == pytest.approx(((1000 - 990) / 990) * 100.0, rel=1e-5)
         assert enriched["whale_retail_divergence"] is None
-        assert enriched["positioning_tier"] == "full"
+        assert enriched["positioning_tier"] == "partial_ls"
         assert enriched["exchange_source"] == "hybrid"
 
 
@@ -1509,6 +1509,203 @@ async def test_tier2_sweeper_429_backoff_pauses_cleanly_without_fabricating():
         res2 = await engine.tier2_sweep_step(batch_size=4)
         assert res2 == 0
         assert call_count == calls_after_first
+
+
+@pytest.mark.asyncio
+async def test_bybit_only_lightusdt_partial_ls_oi_history_sorting_and_no_priority_a_starvation():
+    """When Binance is on 451 geo-block cooldown:
+    - Bybit v5 populates real global_ls_ratio (limit=2 sorted by ts) & oi_change_1h/4h/24h (sorted safely by ts!).
+    - Positioning tier is 'partial_ls' (never fabricating top_acc / top_pos / whale_retail_divergence).
+    - tier2_fetched_at TTL prevents Priority A starvation so Priority B advances past 105 coins cleanly.
+    """
+    base_ts = 1_766_700_000_000
+    # Provide 25 hourly OI points in ASCENDING order deliberately to prove timestamp sorting prevents inverted signs!
+    # Oldest = 100.0 -> 4h ago = 110.0 -> 1h ago = 120.0 -> newest = 132.0
+    oi_asc = []
+    for h in range(25):
+        if h == 0:
+            val = 100.0
+        elif h == 20:
+            val = 110.0
+        elif h == 23:
+            val = 120.0
+        elif h == 24:
+            val = 132.0
+        else:
+            val = 105.0
+        oi_asc.append({"timestamp": str(base_ts + h * 3_600_000), "openInterest": f"{val:.2f}"})
+
+    bybit_calls: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        sym = request.url.params.get("symbol", "")
+        if "fapi.binance.com" in url:
+            return httpx.Response(451, text="Service unavailable from a restricted location")
+        if "api.bybit.com/v5/market/account-ratio" in url:
+            bybit_calls.append(f"ls:{sym}")
+            assert request.url.params.get("limit") == "2"
+            # Intentionally return older row first so timestamp sorting picks newest (0.60 / 0.40 = 1.50)
+            return httpx.Response(
+                200,
+                json={
+                    "retCode": 0,
+                    "result": {
+                        "list": [
+                            {"timestamp": str(base_ts), "buyRatio": "0.45", "sellRatio": "0.55"},
+                            {"timestamp": str(base_ts + 3_600_000), "buyRatio": "0.60", "sellRatio": "0.40"},
+                        ]
+                    },
+                },
+            )
+        if "api.bybit.com/v5/market/open-interest" in url:
+            bybit_calls.append(f"oi:{sym}")
+            return httpx.Response(200, json={"retCode": 0, "result": {"list": oi_asc}})
+        if "www.okx.com" in url:
+            return httpx.Response(200, json={"code": "0", "data": []})
+        return httpx.Response(404, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        collector = DerivativesCollector(http_client=client)
+        # Put Binance into 451 geo-block cooldown
+        collector._health["binance"].mark_failure(451, "geo blocked")
+
+        # 200-coin universe with LIGHTUSDT in Priority A (top 50)
+        bulk: Dict[str, Dict[str, Any]] = {}
+        for i in range(200):
+            sym = "LIGHTUSDT" if i == 10 else f"C{i:03d}USDT"
+            bulk[sym] = {
+                "symbol": sym,
+                "perp_volume_24h_usd": float(1_000_000_000 - i * 1_000_000),
+                "open_interest_usd": 5_000_000.0,
+                "exchange_source": "bybit",
+                "positioning_tier": "bulk_only",
+            }
+        collector._bulk_cache = (time.monotonic() + 600.0, bulk, "bybit")
+
+        # Enrich LIGHTUSDT directly
+        enriched_light = await collector.enrich_symbol_tier2("LIGHTUSDT", bulk["LIGHTUSDT"])
+        assert enriched_light["positioning_tier"] == "partial_ls"
+        assert enriched_light["global_ls_ratio"] == pytest.approx(1.50, rel=1e-6)
+        assert enriched_light["top_accounts_ls_ratio"] is None
+        assert enriched_light["top_positions_ls_ratio"] is None
+        assert enriched_light["whale_retail_divergence"] is None
+        assert enriched_light["oi_change_1h_pct"] == pytest.approx(((132.0 - 120.0) / 120.0) * 100.0, rel=1e-5)
+        assert enriched_light["oi_change_4h_pct"] == pytest.approx(((132.0 - 110.0) / 110.0) * 100.0, rel=1e-5)
+        assert enriched_light["oi_change_24h_pct"] == pytest.approx(((132.0 - 100.0) / 100.0) * 100.0, rel=1e-5)
+        assert collector.has_fresh_full_ls("LIGHTUSDT") is False
+        assert collector.has_fresh_ls("LIGHTUSDT") is True
+        assert collector.has_fresh_tier2_attempt("LIGHTUSDT", 600.0) is True
+
+        # Now verify 1:3 A/B turn schedule marches steadily past 105 coins WITHOUT re-fetching partial_ls LIGHTUSDT
+        engine = AdaptiveScreenerEngine(
+            collector=collector,
+            storage=ScreenerStorage(supabase_url="", service_role_key=""),
+        )
+        engine._update_active_universe(bulk)
+        pool_a, pool_b = engine._tier2_priority_pools(bulk)
+        assert len(pool_a) == 50
+        assert len(pool_b) == 150
+
+        # Pre-seed ALL Priority A coins as fresh partial_ls (tier2_fetched_at = now)
+        now_m = time.monotonic()
+        for s in pool_a:
+            collector._tier2_fetched_at[s] = now_m
+            collector._tier2_cache[s] = (
+                now_m + 600.0,
+                {"global_ls_ratio": 1.25, "positioning_tier": "partial_ls", "tier2_fetched_at": now_m},
+            )
+
+        # Simulate 25 batches of size 6 (150 Priority B slots) — MUST visit all 150 Priority B coins without touching Priority A!
+        visited_b = set()
+        for _ in range(25):
+            pa, pb = engine.pick_next_tier2_batch(bulk, batch_size=6, now_mono=now_m + 10.0)
+            assert pa == [], f"Priority A should yield while within 10m TTL, got {pa}"
+            visited_b.update(pb)
+            for s in pb:
+                collector._tier2_fetched_at[s] = now_m + 10.0
+                collector._tier2_cache[s] = (
+                    now_m + 1510.0,
+                    {"global_ls_ratio": 1.1, "positioning_tier": "partial_ls", "tier2_fetched_at": now_m + 10.0},
+                )
+        assert len(visited_b) == 150
+        assert collector.count_fresh_ls(list(bulk.keys()), now_mono=now_m + 10.0) == 200
+        assert collector.count_fresh_full_ls(list(bulk.keys()), now_mono=now_m + 10.0) == 0
+
+
+@pytest.mark.asyncio
+async def test_1_to_3_priority_ab_schedule_advances_past_105_coins_and_okx_top_traders():
+    """Verify exact 1:3 A/B turn ratio (1 A batch, 3 B batches) and OKX top-trader fallback."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "fapi.binance.com" in url:
+            return httpx.Response(429, text="rate limited")
+        if "api.bybit.com/v5/market/account-ratio" in url:
+            return httpx.Response(200, json={"retCode": 0, "result": {"list": [{"timestamp": "1000", "buyRatio": "0.52", "sellRatio": "0.48"}]}})
+        if "api.bybit.com/v5/market/open-interest" in url:
+            return httpx.Response(200, json={"retCode": 0, "result": {"list": []}})
+        if "long-short-account-ratio-contract-top-trader" in url:
+            return httpx.Response(200, json={"code": "0", "data": [["1000", "1.30"]]})
+        if "long-short-position-ratio-contract-top-trader" in url:
+            return httpx.Response(200, json={"code": "0", "data": [["1000", "1.55"]]})
+        if "taker-volume-contract" in url:
+            return httpx.Response(200, json={"code": "0", "data": [["1000", "100", "140"]]})
+        if "long-short-account-ratio" in url:
+            return httpx.Response(200, json={"code": "0", "data": [["1000", "1.05"]]})
+        return httpx.Response(200, json={"code": "0", "data": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        collector = DerivativesCollector(http_client=client)
+        # Binance 429 must NOT put Binance into 451 geo-block cooldown or block Bybit/OKX fallback!
+        enriched = await collector.enrich_symbol_tier2("BTCUSDT", {"symbol": "BTCUSDT", "funding_rate": 0.0001})
+        assert collector._health["binance"].in_geo_block() is False
+        assert collector._health["binance"].in_rate_limit() is True
+        assert collector.is_tier2_backed_off(source="binance") is True
+        assert collector.is_tier2_backed_off() is False  # Bybit & OKX remain healthy!
+        assert enriched["positioning_tier"] == "full"
+        assert enriched["top_accounts_ls_ratio"] == pytest.approx(1.30, rel=1e-6)
+        assert enriched["top_positions_ls_ratio"] == pytest.approx(1.55, rel=1e-6)
+        assert enriched["taker_buy_sell_ratio"] == pytest.approx(1.40, rel=1e-6)
+        assert enriched["whale_retail_divergence"] == pytest.approx(math.log(1.55 / (0.52 / 0.48)), rel=1e-5)
+
+        # Verify 1:3 A/B turn schedule across 40 turns on a 250-coin universe
+        bulk = {
+            f"U{i:03d}USDT": {
+                "symbol": f"U{i:03d}USDT",
+                "perp_volume_24h_usd": float(1_000_000_000 - i * 1_000_000),
+                "open_interest_usd": 5_000_000.0,
+                "exchange_source": "bybit",
+                "positioning_tier": "bulk_only",
+            }
+            for i in range(250)
+        }
+        engine = AdaptiveScreenerEngine(
+            collector=DerivativesCollector(),
+            storage=ScreenerStorage(supabase_url="", service_role_key=""),
+        )
+        engine._update_active_universe(bulk)
+        now_m = time.monotonic()
+        a_turns = 0
+        b_turns = 0
+        seen_all = set()
+        for _ in range(40):
+            pa, pb = engine.pick_next_tier2_batch(bulk, batch_size=6, now_mono=now_m)
+            if pa:
+                a_turns += 1
+            if pb:
+                b_turns += 1
+            for s in (*pa, *pb):
+                seen_all.add(s)
+                engine.collector._tier2_fetched_at[s] = now_m
+                engine.collector._tier2_cache[s] = (
+                    now_m + 600.0,
+                    {"global_ls_ratio": 1.1, "positioning_tier": "partial_ls", "tier2_fetched_at": now_m},
+                )
+        # First 50 in A take 9 batches (54/6 = 9 A-turns); B gets 3x as many turns -> easily sweeps past 105 (all 240+ coins!)
+        assert len(seen_all) > 105
+        assert len(seen_all) == 240  # 40 batches * 6 symbols = 240 unique symbols with zero wasted re-fetches!
+        assert b_turns >= 3 * a_turns
+
 
 
 
