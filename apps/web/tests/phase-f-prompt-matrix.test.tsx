@@ -725,6 +725,11 @@ describe("Phase F — 30+ Bilingual Prompt & Mic Automated Test Matrix", () => {
         fireEvent.click(voiceBtn);
       });
       expect(recorderInstance?.state).toBe("recording");
+      // Brief 120ms audio warmup settle before flipping initializing -> recording cue
+      expect(screen.getByTestId("voice-initializing-pill")).toBeTruthy();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 150));
+      });
       expect(screen.getByTestId("voice-recording-pill")).toBeTruthy();
 
       await act(async () => {

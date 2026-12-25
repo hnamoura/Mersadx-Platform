@@ -23,6 +23,7 @@ const VAD_RMS_THRESHOLD = 0.025;
 const RESTART_DELAY_MS = 120;
 const RECORDER_TIMESLICE_MS = 250;
 const TRAILING_SILENCE_GRACE_MS = 600;
+const MIC_WARMUP_SETTLE_MS = 120;
 const FATAL_ERRORS = new Set(["not-allowed", "service-not-allowed", "audio-capture"]);
 
 export interface TimedAudioChunk {
@@ -166,6 +167,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
   const [interimText, setInterimText] = React.useState("");
   const [statusError, setStatusError] = React.useState<string | null>(null);
   const [autoSendEnabled, setAutoSendEnabled] = React.useState(true);
+  const [warmupFlash, setWarmupFlash] = React.useState(false);
 
   const whisperUnavailableRef = React.useRef(false);
   const mediaRecorderRef = React.useRef<MediaRecorder | null>(null);
@@ -177,6 +179,8 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
   const recordTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const maxDurationTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const warmupTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const warmupFlashTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const vadTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const countdownTimerRef = React.useRef<ReturnType<typeof setInterval> | null>(null);
   const errorTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -251,6 +255,14 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     if (maxDurationTimerRef.current !== null) {
       clearTimeout(maxDurationTimerRef.current);
       maxDurationTimerRef.current = null;
+    }
+    if (warmupTimerRef.current !== null) {
+      clearTimeout(warmupTimerRef.current);
+      warmupTimerRef.current = null;
+    }
+    if (warmupFlashTimerRef.current !== null) {
+      clearTimeout(warmupFlashTimerRef.current);
+      warmupFlashTimerRef.current = null;
     }
     if (vadTimerRef.current !== null) {
       clearInterval(vadTimerRef.current);
@@ -689,20 +701,48 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
     mediaRecorderRef.current = recorder;
 
+    const playWarmupCue = () => {
+      try {
+        const ctx = audioCtxRef.current;
+        if (ctx && ctx.state !== "closed") {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = 660;
+          gain.gain.value = 0.03;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          const now = ctx.currentTime;
+          osc.start(now);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.07);
+          osc.stop(now + 0.075);
+        }
+      } catch {
+        // Ignore audio cue errors in restricted/headless environments
+      }
+      if (!unmountedRef.current) {
+        setWarmupFlash(true);
+        if (warmupFlashTimerRef.current !== null) clearTimeout(warmupFlashTimerRef.current);
+        warmupFlashTimerRef.current = setTimeout(() => {
+          warmupFlashTimerRef.current = null;
+          if (!unmountedRef.current) setWarmupFlash(false);
+        }, 280);
+      }
+    };
+
     let didEnterRecording = false;
-    const enterRecordingState = () => {
+    const activateRecordingUI = () => {
       if (
-        didEnterRecording ||
         unmountedRef.current ||
         manualStopRef.current ||
         pendingActionRef.current === "discard"
       ) {
         return;
       }
-      didEnterRecording = true;
       lastSpeechAtRef.current = Date.now();
       setElapsedSec(0);
       setActiveMode("recording");
+      playWarmupCue();
 
       const startedAt = Date.now();
       recordTimerRef.current = setInterval(() => {
@@ -719,12 +759,29 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
         }
       }, MAX_RECORDING_SECONDS * 1000);
 
-      // Start SpeechRecognition cleanly in parallel once mic capture is actually live
+      // Start SpeechRecognition cleanly in parallel once mic capture is genuinely live
       if (getSpeechRecognitionCtor()) {
         startLiveSpeechTrack(false);
       }
       // Track B: RMS silence detector (VAD) for smart 2.5s silence -> 2s countdown auto-send
       startSilenceWatcher();
+    };
+
+    const enterRecordingState = () => {
+      if (
+        didEnterRecording ||
+        unmountedRef.current ||
+        manualStopRef.current ||
+        pendingActionRef.current === "discard"
+      ) {
+        return;
+      }
+      didEnterRecording = true;
+      // Wait 120ms audio pipeline settle before flipping "جاري فتح الميكروفون..." -> "تحدث الآن..."
+      warmupTimerRef.current = setTimeout(() => {
+        warmupTimerRef.current = null;
+        activateRecordingUI();
+      }, MIC_WARMUP_SETTLE_MS);
     };
 
     recorder.onstart = enterRecordingState;
@@ -989,7 +1046,9 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
           role="status"
           aria-live="polite"
           data-testid="voice-recording-pill"
-          className="absolute bottom-full mb-2 start-0 flex items-center gap-2 whitespace-nowrap rounded-lg bg-surface border border-down/60 px-2.5 py-1 text-[11px] text-text shadow-lg z-20"
+          className={`absolute bottom-full mb-2 start-0 flex items-center gap-2 whitespace-nowrap rounded-lg bg-surface border px-2.5 py-1 text-[11px] text-text shadow-lg z-20 transition-colors ${
+            warmupFlash ? "border-up ring-2 ring-up/40" : "border-down/60"
+          }`}
         >
           <span className="w-2 h-2 rounded-full bg-down animate-pulse shrink-0" />
           <span className="font-mono tabular-nums text-down font-semibold">

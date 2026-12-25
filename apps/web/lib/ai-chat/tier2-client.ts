@@ -105,7 +105,7 @@ export function normalizeAIChatResponse(raw: unknown): AIChatResponse {
 }
 
 const CHART_SNAPSHOT_INTENT_RE =
-  /\b(chart|analyz\w*|analysis|level|levels|support|resistance|draw|scenario|setup|bias|trend|bullish|bearish|target|invalidation|order\s*block|fvg|liquidity|elliott|harmonic|wyckoff|smc|ict|fibonacci|fib|volume\s*profile|divergence|gann|cycles|regime|mtf|price\s*action|classical\s*patterns?)\b|(الشارت|شارت|حلل|تحليل|مستوى|مستويات|دعم|مقاومة|ارسم|رسم|سيناريو|اتجاه|صعود|هبوط|صاعد|هابط|هدف|ابطال|إبطال|سيولة|إليوت|اليوت|هارمونيك|الهارمونك|وايكوف|فيبوناتشي|فيبو|دايفرجنس|بروفايل|جان|سمارت\s*موني|كلاسيكي|برايس\s*اكشن|برايس\s*أكشن)/i;
+  /\b(chart|analyz\w*|analysis|level|levels|support|resistance|draw|scenario|setup|bias|trend|bullish|bearish|target|invalidation|order\s*block|fvg|liquidity|elliott|harmonic|wyckoff|smc|ict|fibonacci|fib|volume\s*profile|vp|divergence|gann|cycles|regime|mtf|price\s*action|classical\s*patterns?)\b|(الشارت|شارت|حلل|تحليل|مستوى|مستويات|دعم|مقاوم[ةه]|ارسم|رسم|باستخدام\s+مدرس[ةه]|سيناريو|اتجاه|صعود|هبوط|صاعد|هابط|هدف|ابطال|إبطال|سيول[ةه]|ليكويديتي|إليوت|اليوت|إيليوت|ايليوت|هارمونيك|الهارمونك|جارتلي|باترفلاي|وايكوف|وايكف|ويكوف|فيبوناتشي|فيبو|دايفرجنس|دايفرجنت|بروفايل|في\s+بي|جان|سمارت\s*(?:موني|مني)|اس\s+ام\s+سي|إس\s+إم\s+سي|الاس\s+ام\s+سي|اوردر\s+بلوك|أوردر\s+بلوك|اي\s+سي\s+تي|آي\s+سي\s+تي|الاي\s+سي\s+تي|ام\s+تي\s+اف|إم\s+تي\s+إف|اس\s+ار|إس\s+آر|ريجيم|كلاسيكي|النماذج|برايس\s*(?:اكشن|أكشن))/i;
 
 const SCRIPT_EDIT_INTENT_RE =
   /\b(modify|update|edit|change|fix|adjust|replace|tweak|add\s+to|remove\s+from)\b.*\b(script|code|indicator|strategy|ema|sma|rsi|macd)\b|(عدل|عدّل|غير|غيّر|حدث|حدّث|اصلح|أصلح|صلح|صلّح|اضف\s+على|بدل)\s+.*(السكربت|سكربت|الكود|كود|المؤشر|استراتيجيه|استراتيجية)/i;

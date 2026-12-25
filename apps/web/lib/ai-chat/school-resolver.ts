@@ -32,63 +32,63 @@ export const SCHOOL_DISPLAY_LABELS: Record<
 const SCHOOL_PATTERNS: ReadonlyArray<[SelectableSchool, RegExp]> = [
   [
     "elliott",
-    /\b(?:elliott(?:\s+waves?)?|wave\s+count|ew)\b|اليوت|الاليوت|موجات\s+اليوت|العد\s+الموجي/i,
+    /\b(?:elliott(?:\s+waves?)?|wave\s+count|ew)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:اليوت|ايليوت|موجي)(?=$|[^\u0621-\u064A])|موجات\s+(?:ال)?(?:اليوت|ايليوت)|(?:ال)?عد\s+(?:ال)?موجي|(?:ال)?تحليل\s+(?:ال)?موجي/i,
   ],
   [
     "harmonic",
-    /\b(?:harmonics?|xabcd|prz|gartley|cypher|bat\s+pattern|butterfly\s+pattern|crab\s+pattern|shark\s+pattern)\b|هارمونيك|الهارمونيك|هارمونك|الهارمونك|توافقي|التوافقي|توافقيه|التوافقيه|نماذج\s+الهارمونيك/i,
+    /\b(?:harmonics?|xabcd|prz|gartley|cypher|bat\s+pattern|butterfly\s+pattern|crab\s+pattern|shark\s+pattern)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:هارمونيك|هارمونك|توافقي|توافقيه|جارتلي|باترفلاي|فراشه|خفاش|كراب)(?=$|[^\u0621-\u064A])|نماذج\s+(?:ال)?(?:هارمونيك|هارمونك|توافقيه)/i,
   ],
   [
     "wyckoff",
-    /\b(?:wyckoff|accumulation|distribution|spring\s+utad)\b|وايكوف|الوايكوف|ويكوف|منهجيه\s+وايكوف|تجميع\s+وتصريف/i,
+    /\b(?:wyckoff|accumulation|distribution|spring\s+utad)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:وايكوف|ويكوف|وايكف)(?=$|[^\u0621-\u064A])|منهجيه\s+(?:ال)?(?:وايكوف|ويكوف)|(?:ال)?تجميع\s+و(?:ال)?تصريف/i,
   ],
   [
     "patterns",
-    /\b(?:classical(?:\s+patterns?)?|chart\s+patterns?|head\s*(?:and|&)\s*shoulders|double\s+top|double\s+bottom|triangles?|wedges?|flags?)\b|النماذج\s+الكلاسيكيه|نماذج\s+كلاسيكيه|كلاسيكي|الكلاسيكي|نماذج\s+سعريه|النماذج\s+السعريه|النماذج\s+الفنيه|نماذج\s+فنيه|مدرسه\s+النماذج|الشموع\s+اليابانيه|شموع\s+يابانيه|نماذج\s+الشموع|انماط\s+السعر|راس\s+وكتفين/i,
+    /\b(?:classical(?:\s+patterns?)?|chart\s+patterns?|head\s*(?:and|&)\s*shoulders|double\s+top|double\s+bottom|triangles?|wedges?|flags?|patterns?)\b|النماذج\s+الكلاسيكيه|نماذج\s+كلاسيكيه|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?كلاسيكي(?=$|[^\u0621-\u064A])|(?:ال)?نماذج\s+(?:ال)?سعريه|(?:ال)?نماذج\s+(?:ال)?فنيه|مدرسه\s+النماذج|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل]?ال)نماذج(?=$|[^\u0621-\u064A])|(?:ال)?مثلثات|انماط\s+السعر|(?:ال)?راس\s+و(?:ال)?كتفين/i,
   ],
   [
     "price_action",
-    /\b(?:price\s*action|supply\s*(?:and|&)\s*demand|s&d|quasimodo|qml|rbr|dbd)\b|برايس\s*اكشن|البرايس\s*اكشن|حركه\s+السعر|العرض\s+والطلب|عرض\s+وطلب|الطلب\s+والعرض|كوازيمودو|سلوك\s+سعري/i,
+    /\b(?:price\s*action|supply\s*(?:and|&)\s*demand|s&d|quasimodo|qml|rbr|dbd)\b|(?:و)?(?:لل|[بفكل](?:ال)?|ال)?برايس\s*اكشن|(?:ال)?حركه\s+(?:ال)?سعر|حركه\s+السعر|(?:ال)?سلوك\s+(?:ال)?سعري|(?:ال)?عرض\s+و(?:ال)?طلب|(?:ال)?طلب\s+و(?:ال)?عرض|كوازيمودو|(?:ال)?شموع\s+(?:ال)?يابانيه|نماذج\s+الشموع/i,
   ],
   [
     "liquidity",
-    /\b(?:liquidity|liq\s+sweep|eqh|eql|stop\s*hunt|order\s*flow\s+liquidity)\b|السيوله|سيوله|مدرسه\s+السيوله|مصائد\s+السعر|سحب\s+السيوله|سيوله\s+ومصائد/i,
+    /\b(?:liquidity|liq\s+sweep|eqh|eql|stop\s*hunt|order\s*flow\s+liquidity)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:سيوله|ليكويديتي)(?=$|[^\u0621-\u064A])|مناطق\s+السيوله|سحب\s+السيوله|كشط\s+السيوله|مدرسه\s+السيوله|مصائد\s+السعر|سيوله\s+ومصائد/i,
   ],
   [
     "divergence",
-    /\b(?:divergences?|regular\s+div|hidden\s+div)\b|دايفرجنس|الدايفرجنس|انحراف|الانحراف\s+السعري|تباعد/i,
+    /\b(?:divergences?|regular\s+div|hidden\s+div)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:دايفرجنس|دايفرجنت|تباعد|اختلاف|انحراف)(?=$|[^\u0621-\u064A])|الانحراف\s+السعري/i,
   ],
   [
     "volume_profile",
-    /\b(?:volume\s*profile|vpvr|market\s*profile|poc\s*vah\s*val)\b|فوليوم\s*بروفايل|الفوليوم\s*بروفايل|بروفايل\s+الحجم|ملف\s+الحجم|توزيع\s+الحجم|حجم\s+التداول\s+الافقي/i,
+    /\b(?:volume\s*profile|vpvr|market\s*profile|poc\s*vah\s*val|vp)\b|(?:و)?(?:لل|[بفكل](?:ال)?|ال)?فوليوم\s*بروفايل|بروفايل\s+(?:ال)?حجم|ملف\s+(?:ال)?حجم|توزيع\s+(?:ال)?حجم|حجم\s+التداول\s+الافقي|(?:^|[^\u0621-\u064A])في\s+بي(?=$|[^\u0621-\u064A])/i,
   ],
   [
     "mtf",
-    /\b(?:mtf|multi[\s-]?timeframe|multiple\s+timeframes?)\b|الاطر\s+الزمنيه|اطر\s+متعدده|تعدد\s+الفريمات|تعدد\s+الاطر|متعدد\s+الاطر|فريمات\s+متعدده/i,
+    /\b(?:mtf|multi[\s-]?timeframe|multiple\s+timeframes?)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?ام\s+تي\s+اف(?=$|[^\u0621-\u064A])|متعدد\s+(?:ال)?اطر|متعدد\s+(?:ال)?فريمات|(?:ال)?اطر\s+(?:ال)?متعدده|(?:ال)?فريمات\s+(?:ال)?متعدده|(?:ال)?اطر\s+الزمنيه|تعدد\s+(?:ال)?فريمات|تعدد\s+(?:ال)?اطر|(?:ال)?توافق\s+(?:ال)?زمني/i,
   ],
   [
     "regime",
-    /\b(?:market\s+regime|regime|adx\s+regime|volatility\s+squeeze)\b|نظام\s+السوق|حاله\s+السوق|بيئه\s+السوق|تصنيف\s+السوق|التذبذب\s+ونظام/i,
+    /\b(?:market\s+regime|regime|adx\s+regime|volatility\s+squeeze)\b|(?:ال)?نظام\s+(?:ال)?سعري|نظام\s+السوق|حاله\s+السوق|بيئه\s+السوق|تصنيف\s+السوق|اتجاه\s+السوق|التذبذب\s+ونظام|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?ريجيم(?=$|[^\u0621-\u064A])/i,
   ],
   [
     "gann_cycles",
-    /\b(?:gann(?:[\s_-]+cycles?)?|square\s+of\s+9|time\s+cycles?|gann\s+angles?)\b|جان|زوايا\s+جان|الدورات\s+الزمنيه|دورات\s+زمنيه|مربع\s+التسعه|مدرسه\s+جان|تحليل\s+زمني/i,
+    /\b(?:gann(?:[\s_-]+cycles?)?|square\s+of\s+9|time\s+cycles?|cycles?|gann\s+angles?)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?جان(?=$|[^\u0621-\u064A])|مربع\s+جان|زوايا\s+جان|دورات\s+جان|(?:ال)?دورات\s+(?:ال)?زمنيه|مربع\s+التسعه|مدرسه\s+جان|تحليل\s+زمني|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل]?ال)زمني(?=$|[^\u0621-\u064A])/i,
   ],
   [
     "smc",
-    /\b(?:smc|smart\s+money(?:\s+concepts?)?|order\s*blocks?|bos\s+choch)\b|سمارت\s*موني|السمارت\s*موني|المال\s+الذكي|الاموال\s+الذكيه|اموال\s+ذكيه|كتل\s+الاوامر/i,
+    /\b(?:smc|smart\s+money(?:\s+concepts?)?|order\s*blocks?|bos\s+choch)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?اس\s+ام\s+سي(?=$|[^\u0621-\u064A])|(?:و)?(?:لل|[بفكل](?:ال)?|ال)?سمارت\s*(?:موني|مني)|(?:ال)?اموال\s+(?:ال)?ذكيه|(?:ال)?مال\s+(?:ال)?ذكي|(?:ال)?اوردر\s*بلوك|كتل\s+الاوامر|فجو(?:ه|ات)\s+سعريه/i,
   ],
   [
     "ict",
-    /\b(?:ict|inner\s+circle\s+trader|ote|fair\s+value\s+gap|ifvg)\b|اي\s*سي\s*تي|منهجيه\s+ict|مدرسه\s+ict|فجوات\s+سعريه/i,
+    /\b(?:ict|inner\s+circle\s+trader|ote|fair\s+value\s+gap|ifvg)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?اي\s+سي\s+تي(?=$|[^\u0621-\u064A])|(?:و)?(?:لل|[بفكل](?:ال)?|ال)?ايستي|انر\s+سيركل|منهجيه\s+ict|مدرسه\s+ict/i,
   ],
   [
     "fibonacci",
-    /\b(?:fibonacci|fib(?:s)?|golden\s+pocket|retracement)\b|فيبوناتشي|الفيبوناتشي|فيبو|الفيبو|الجيب\s+الذهبي|تصحيح\s+فيبو/i,
+    /\b(?:fibonacci|fib(?:s)?|golden\s+pocket|retracement)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:فيبوناتشي|فيبو)(?=$|[^\u0621-\u064A])|نسب\s+فيبوناتشي|الجيب\s+الذهبي|تصحيح\s+فيبو/i,
   ],
   [
     "sr",
-    /\b(?:s\s*\/\s*r|support\s*(?:and|&|\/)\s*resistance|key\s+levels?)\b|الدعم\s+والمقاومه|دعم\s+ومقاومه|دعوم\s+ومقاومات|الدعوم\s+والمقاومات|مستويات\s+الدعم|دعم\/مقاومه/i,
+    /(?<![.\w])sr(?![.\w])|\bs\s*\/\s*r\b|\bsupport\s*(?:and|&|\/)?\s*resistance\b|\bkey\s+levels?\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?اس\s+ار(?=$|[^\u0621-\u064A])|(?:ال)?دعم\s+و(?:ال)?مقاومه|(?:ال)?دعوم\s+و(?:ال)?مقاومات|مستويات\s+الدعم|دعم\s*\/\s*مقاومه/i,
   ],
 ];
 
@@ -105,7 +105,7 @@ const SHOW_AI_OVERLAY_RE =
   /(?:شغل|اظهر|اعرض|فعل|show|enable|turn\s+on)\s+(?:تحليل\s+الذكاء(?:\s+الاصطناعي)?|التحليل\s+الذكي|لوحه\s+ai|ai\s+overlay|ai\s+analysis)/i;
 
 const ANALYSIS_VERB_RE =
-  /\b(?:analyz\w*|analysis|scan|draw|plot|show\s+levels|find|detect|scenario\w*|outlook|bias|setup)\b|حلل|تحليل|ارسم|رسم|فحص|افحص|اكتشف|سيناريو|توقع|اتجاه|مستويات/i;
+  /\b(?:analyz\w*|analysis|scan|draw|plot|show\s+levels|find|detect|scenario\w*|outlook|bias|setup|using\s+(?:the\s+)?\w+\s+school)\b|حلل|تحليل|ارسم|رسم|فحص|افحص|اكتشف|سيناريو|توقع|اتجاه|مستويات|باستخدام\s+مدرسه|بمدرسه/i;
 
 /** Fold Arabic diacritics, hamzas, taa marbuta, alif maqsura, and Arabic-Indic digits. */
 export function foldArabic(raw: string): string {

@@ -16,7 +16,9 @@ import {
   registerAppStoreBridge,
   resetActionBusForTests,
 } from "@/lib/ai-chat/action-bus";
+import { buildAutoDrawingsFromAI } from "@/lib/ai/auto-draw";
 import { analyzeChartLocally } from "@/lib/ai/structural-engine";
+import { getAllowedLayerKeysForSchools, getDefaultLayersForSchools } from "@/lib/ai/types";
 import { useAIStore } from "@/lib/stores/ai-store";
 import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import { useDrawingStore } from "@/lib/stores/drawing-store";
@@ -351,5 +353,77 @@ describe("Phase F ALL 15 AI schools, hands-free execution & chart controls", () 
     });
     expect(snapshot.requestedSchools).toHaveLength(15);
     expect(Math.ceil(JSON.stringify(snapshot).length / 4)).toBeLessThanOrEqual(550);
+  });
+
+  it("resolves exact live clipped Arabic prompt 'الهارمونيك + الاس ام سي' to 2 schools, combines overlay + drawings + findings", () => {
+    const livePrompt =
+      "الشارت باستخدام مدرسة الهارمونيك، مدرسة الاس ام سي معا، معا، وارسم التحليل على الشارت";
+    const resolved = resolveSchoolRequest(livePrompt);
+    expect(resolved.hasAnalysisIntent).toBe(true);
+    expect(resolved.schools).toEqual(expect.arrayContaining(["harmonic", "smc"]));
+    expect(Array.isArray(resolved.schools) ? resolved.schools.length : 0).toBe(2);
+
+    // Phonetic Arabic acronyms for smc, ict, mtf, sr (and 2222.SR does not false-match sr)
+    expect(resolveSchoolRequest("حلل بمدرسة الاس ام سي").schools).toContain("smc");
+    expect(resolveSchoolRequest("حلل بإس إم سي").schools).toContain("smc");
+    expect(resolveSchoolRequest("سمارت مني وفجوة سعرية").schools).toContain("smc");
+    expect(resolveSchoolRequest("حلل بآي سي تي").schools).toContain("ict");
+    expect(resolveSchoolRequest("الاي سي تي").schools).toContain("ict");
+    expect(resolveSchoolRequest("ام تي اف متعدد الفريمات").schools).toContain("mtf");
+    expect(resolveSchoolRequest("اس ار الدعوم والمقاومات").schools).toContain("sr");
+    expect(resolveSchoolRequest("حلل أرامكو 2222.SR").schools).toBeNull();
+
+    // Even without 'ارسم' or 'حلل', 'باستخدام مدرسة ...' retains analysis intent
+    expect(
+      resolveSchoolRequest("الشارت باستخدام مدرسة الهارمونيك ومدرسة الاس ام سي").hasAnalysisIntent
+    ).toBe(true);
+
+    const bars = makeBars(80);
+    registerChartSnapshotProvider(() => ({
+      symbol: "BTCUSDT",
+      timeframe: "1h",
+      bars,
+    }));
+
+    const snap = resolveCurrentChartSnapshot(livePrompt);
+    expect(snap).not.toBeNull();
+    expect(snap!.requestedSchools).toEqual(expect.arrayContaining(["harmonic", "smc"]));
+    expect(snap!.requestedSchools).toHaveLength(2);
+    expect(snap!.schoolFindings.map((f) => f.school)).toEqual(
+      expect.arrayContaining(["harmonic", "smc"])
+    );
+    expect(useAIStore.getState().selectedSchools).toEqual(
+      expect.arrayContaining(["harmonic", "smc"])
+    );
+    expect(useAIStore.getState().selectedSchools).toHaveLength(2);
+
+    // Multi-school layer visibility enables BOTH harmonic AND smc layers simultaneously
+    const allowed = getAllowedLayerKeysForSchools(["harmonic", "smc"]);
+    expect(allowed.has("harmonics")).toBe(true);
+    expect(allowed.has("zones")).toBe(true);
+    expect(allowed.has("structure")).toBe(true);
+    const defaultLayers = getDefaultLayersForSchools(["harmonic", "smc"]);
+    expect(defaultLayers.harmonics).toBe(true);
+    expect(defaultLayers.zones).toBe(true);
+    expect(defaultLayers.structure).toBe(true);
+
+    // analyzeChartLocally + buildAutoDrawingsFromAI preserve structures from BOTH schools
+    const payload = analyzeChartLocally(bars, ["harmonic", "smc"], "BTCUSDT", "1h");
+    expect(payload.selectedSchools).toEqual(expect.arrayContaining(["harmonic", "smc"]));
+    const autoDrawings = buildAutoDrawingsFromAI(
+      payload,
+      payload.zones ?? [],
+      [],
+      "BTCUSDT",
+      ["harmonic", "smc"]
+    );
+    expect(autoDrawings.length).toBeGreaterThan(0);
+    // SMC zones or breaks must be promoted alongside harmonic (never silently dropped)
+    const hasSmcDrawing = autoDrawings.some(
+      (d) =>
+        d.tool === "rectangle" ||
+        d.tool === "trendline"
+    );
+    expect(hasSmcDrawing).toBe(true);
   });
 });

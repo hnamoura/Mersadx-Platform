@@ -683,7 +683,9 @@ export function analyzeChartLocally(
     }
     if (has("smc")) {
       pool.push(
-        ...baseZones.filter((z) => z.type === "OB" || z.type === "SUPPLY" || z.type === "DEMAND").slice(0, 4)
+        ...baseZones
+          .filter((z) => z.type === "OB" || z.type === "FVG" || z.type === "SUPPLY" || z.type === "DEMAND")
+          .slice(0, 4)
       );
     }
     if (has("sr")) pool.push(...baseZones.filter((z) => z.type === "SR").slice(0, 4));
@@ -735,7 +737,7 @@ export function analyzeChartLocally(
     ].slice(0, 4);
   } else if (school === "smc") {
     filteredZones = baseZones
-      .filter((z) => z.type === "OB" || z.type === "SUPPLY" || z.type === "DEMAND")
+      .filter((z) => z.type === "OB" || z.type === "FVG" || z.type === "SUPPLY" || z.type === "DEMAND")
       .slice(0, 4);
   } else if (school === "sr") {
     filteredZones = baseZones.filter((z) => z.type === "SR").slice(0, 4);

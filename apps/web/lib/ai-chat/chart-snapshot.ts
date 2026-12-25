@@ -371,8 +371,10 @@ export function extractSchoolFindings(
         }
         break;
       case "smc": {
-        const obs = (payload.zones ?? []).filter((z) => z.type === "OB" || z.type === "SUPPLY" || z.type === "DEMAND");
-        for (const z of obs.slice(0, 2)) {
+        const obs = (payload.zones ?? []).filter(
+          (z) => z.type === "OB" || z.type === "FVG" || z.type === "SUPPLY" || z.type === "DEMAND"
+        );
+        for (const z of obs.slice(0, 3)) {
           structures.push({ name: z.type, prices: [roundNum(z.price_low), roundNum(z.price_high)] });
         }
         for (const b of (payload.structureBreaks ?? []).slice(-2)) {

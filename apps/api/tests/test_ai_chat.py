@@ -1220,3 +1220,53 @@ def test_zero_bluff_and_active_script_in_prompts():
     assert "ZERO-BLUFF" in sys_prompt
     assert "ACTIVE SCRIPT EDITING" in sys_prompt
     assert "ema(close, 21)" in usr_prompt
+
+
+def test_arabic_phonetic_acronyms_and_live_combo_prompt():
+    live_prompt = "الشارت باستخدام مدرسة الهارمونيك، مدرسة الاس ام سي معا، معا، وارسم التحليل على الشارت"
+    res = ai_chat.detect_school_request(live_prompt)
+    assert set(res["schools"]) == {"harmonic", "smc"}
+    assert len(res["schools"]) == 2
+
+    # Phonetic Arabic acronyms for smc, ict, mtf, sr
+    assert "smc" in ai_chat.detect_school_request("حلل بمدرسة الاس ام سي")["schools"]
+    assert "smc" in ai_chat.detect_school_request("حلل بإس إم سي")["schools"]
+    assert "smc" in ai_chat.detect_school_request("سمارت مني وفجوة سعرية")["schools"]
+    assert "ict" in ai_chat.detect_school_request("حلل بآي سي تي")["schools"]
+    assert "ict" in ai_chat.detect_school_request("الاي سي تي")["schools"]
+    assert "mtf" in ai_chat.detect_school_request("ام تي اف متعدد الفريمات")["schools"]
+    assert "sr" in ai_chat.detect_school_request("اس ار الدعوم والمقاومات")["schools"]
+    # Ensure equity ticker 2222.SR does NOT falsely match sr school
+    assert ai_chat.detect_school_request("حلل أرامكو 2222.SR")["schools"] is None
+
+    # Double-word stutter collapse ("معا، معا" -> "معا", "ساعة، ساعة" -> "ساعة")
+    cleaned = ai_chat._clean_whisper_hallucinations(live_prompt)
+    assert "معا، معا" not in cleaned
+    assert "معا" in cleaned
+    assert ai_chat._clean_whisper_hallucinations("افتح الذهب ساعة، ساعة") == "افتح الذهب ساعة"
+    assert ai_chat._clean_whisper_hallucinations("حلل الشارت معاً، معاً") == "حلل الشارت معاً"
+
+    # Arabic trading glossary prompt stays 100% pure Arabic script
+    import re as _re
+    assert not _re.search(r"[A-Za-z]", ai_chat.TRADING_WHISPER_PROMPT_AR)
+    assert "إس إم سي" in ai_chat.TRADING_WHISPER_PROMPT_AR
+    assert "آي سي تي" in ai_chat.TRADING_WHISPER_PROMPT_AR
+
+
+def test_arabic_trading_phrasing_sanitizer_and_prompt_rules():
+    assert ai_chat._sanitize_arabic_trading_phrasing("تحليل آخر 200 شريط على BTCUSDT") == "تحليل آخر 200 شمعة على BTCUSDT"
+    assert ai_chat._sanitize_arabic_trading_phrasing("مقارنة 60 شريط مع 120 شريط") == "مقارنة 60 شمعة مع 120 شمعة"
+
+    req = ai_chat.AIChatRequest(
+        message="حلل BTCUSDT باستخدام مدرسة الهارمونيك ومدرسة الاس ام سي",
+        locale="ar",
+        route="/chart",
+        symbol="BTCUSDT",
+        timeframe="1h",
+    )
+    sys_prompt = ai_chat._build_system_prompt(req, [], is_analysis=True, include_script_rules=False)
+    assert "200 شمعة" in sys_prompt
+    assert "200 شريط" in sys_prompt
+    assert "عند اختراق المقاومة" in sys_prompt
+    assert "عند كسر الدعم" in sys_prompt
+    assert "يعتبر المؤشر" in sys_prompt

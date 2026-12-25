@@ -70,15 +70,18 @@ _ANALYSIS_INTENT_RE = re.compile(
     r"analyz\w*|analysis|chart|level|levels|support|resistance|scenario|scenarios|"
     r"setup|bias|trend|bullish|bearish|target|invalidation|auto[\s_-]?draw|"
     r"draw\s+levels|order\s*block|fvg|liquidity|elliott|harmonic|wyckoff|smc|ict|"
-    r"fibonacci|fib|volume\s*profile|divergence|gann|cycles|regime|mtf|price\s*action|"
+    r"fibonacci|fib|volume\s*profile|vp|divergence|gann|cycles|regime|mtf|price\s*action|"
     r"classical\s*patterns?"
     r")\b"
     r"|("
     r"حلل|تحليل|الشارت|شارت|مستوى|مستويات|دعم|مقاومة|سيناريو|سيناريوهات|"
-    r"اتجاه|صعود|هبوط|صاعد|هابط|هدف|أهداف|ابطال|إبطال|ارسم|رسم|"
-    r"سيولة|طلب|عرض|إليوت|اليوت|هارمونيك|الهارمونك|وايكوف|فيبوناتشي|فيبو|"
-    r"دايفرجنس|بروفايل\s+الحجم|فوليوم\s+بروفايل|جان|دورات|زوايا\s+جان|سمارت\s+موني|"
-    r"كلاسيكي|نماذج\s+كلاسيكية|برايس\s+أكشن|برايس\s+اكشن|نظام\s+السوق|تعدد\s+الفريمات"
+    r"اتجاه|صعود|هبوط|صاعد|هابط|هدف|أهداف|ابطال|إبطال|ارسم|رسم|باستخدام\s+مدرس[ةه]|"
+    r"سيولة|سيوله|ليكويديتي|طلب|عرض|إليوت|اليوت|إيليوت|ايليوت|هارمونيك|الهارمونك|جارتلي|باترفلاي|"
+    r"وايكوف|وايكف|ويكوف|فيبوناتشي|فيبو|دايفرجنس|دايفرجنت|بروفايل\s+الحجم|فوليوم\s+بروفايل|في\s+بي|"
+    r"جان|دورات|زوايا\s+جان|سمارت\s+موني|سمارت\s+مني|اس\s+ام\s+سي|إس\s+إم\s+سي|أوردر\s+بلوك|اوردر\s+بلوك|"
+    r"اي\s+سي\s+تي|آي\s+سي\s+تي|ام\s+تي\s+اف|إم\s+تي\s+إف|اس\s+ار|إس\s+آر|ريجيم|"
+    r"كلاسيكي|نماذج\s+كلاسيكيه|نماذج\s+كلاسيكية|النماذج\s+السعرية|النماذج\s+السعريه|"
+    r"برايس\s+أكشن|برايس\s+اكشن|نظام\s+السوق|تعدد\s+الفريمات"
     r")",
     re.IGNORECASE,
 )
@@ -89,21 +92,21 @@ CANONICAL_SCHOOLS: Tuple[str, ...] = tuple(_main_mod.ALLOWED_SCHOOLS)
 VALID_LOOKBACK_WINDOWS = (30, 60, 120, 200)
 
 _SCHOOL_ALIAS_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
-    ("elliott", re.compile(r"\b(?:elliott(?:\s+waves?)?|wave\s+count|ew)\b|اليوت|إليوت|الاليوت|الإليوت|موجات\s+اليوت|موجات\s+إليوت|العد\s+الموجي", re.IGNORECASE)),
-    ("harmonic", re.compile(r"\b(?:harmonics?|xabcd|prz|gartley|cypher|bat\s+pattern|butterfly\s+pattern|crab\s+pattern|shark\s+pattern)\b|هارمونيك|الهارمونيك|هارمونك|الهارمونك|توافقي|التوافقي|توافقيه|التوافقيه|نماذج\s+الهارمونيك", re.IGNORECASE)),
-    ("wyckoff", re.compile(r"\b(?:wyckoff|accumulation|distribution|spring\s+utad)\b|وايكوف|الوايكوف|ويكوف|منهجيه\s+وايكوف|تجميع\s+وتصريف", re.IGNORECASE)),
-    ("patterns", re.compile(r"\b(?:classical(?:\s+patterns?)?|chart\s+patterns?|head\s*(?:and|&)\s*shoulders|double\s+top|double\s+bottom|triangles?|wedges?|flags?)\b|النماذج\s+الكلاسيكيه|نماذج\s+كلاسيكيه|كلاسيكي|الكلاسيكي|نماذج\s+سعريه|النماذج\s+السعريه|النماذج\s+الفنيه|نماذج\s+فنيه|مدرسه\s+النماذج|الشموع\s+اليابانيه|شموع\s+يابانيه|نماذج\s+الشموع|انماط\s+السعر|راس\s+وكتفين", re.IGNORECASE)),
-    ("price_action", re.compile(r"\b(?:price\s*action|supply\s*(?:and|&)\s*demand|s&d|quasimodo|qml|rbr|dbd)\b|برايس\s*اكشن|البرايس\s*اكشن|حركه\s+السعر|العرض\s+والطلب|عرض\s+وطلب|الطلب\s+والعرض|كوازيمودو|سلوك\s+سعري", re.IGNORECASE)),
-    ("liquidity", re.compile(r"\b(?:liquidity|liq\s+sweep|eqh|eql|stop\s*hunt|order\s*flow\s+liquidity)\b|السيوله|سيوله|مدرسه\s+السيوله|مصائد\s+السعر|سحب\s+السيوله|سيوله\s+ومصائد", re.IGNORECASE)),
-    ("divergence", re.compile(r"\b(?:divergences?|regular\s+div|hidden\s+div)\b|دايفرجنس|الدايفرجنس|انحراف|الانحراف\s+السعري|تباعد", re.IGNORECASE)),
-    ("volume_profile", re.compile(r"\b(?:volume\s*profile|vpvr|market\s*profile|poc\s*vah\s*val)\b|فوليوم\s*بروفايل|الفوليوم\s*بروفايل|بروفايل\s+الحجم|ملف\s+الحجم|توزيع\s+الحجم|حجم\s+التداول\s+الافقي", re.IGNORECASE)),
-    ("mtf", re.compile(r"\b(?:mtf|multi[\s-]?timeframe|multiple\s+timeframes?)\b|الأطر\s+الزمنيه|الاطر\s+الزمنيه|اطر\s+متعدده|تعدد\s+الفريمات|تعدد\s+الاطر|متعدد\s+الاطر|فريمات\s+متعدده", re.IGNORECASE)),
-    ("regime", re.compile(r"\b(?:market\s+regime|regime|adx\s+regime|volatility\s+squeeze)\b|نظام\s+السوق|حاله\s+السوق|بيئه\s+السوق|تصنيف\s+السوق|التذبذب\s+ونظام", re.IGNORECASE)),
-    ("gann_cycles", re.compile(r"\b(?:gann(?:[\s_-]+cycles?)?|square\s+of\s+9|time\s+cycles?|gann\s+angles?)\b|جان|زوايا\s+جان|الدورات\s+الزمنيه|دورات\s+زمنيه|مربع\s+التسعه|مدرسه\s+جان|تحليل\s+زمني", re.IGNORECASE)),
-    ("smc", re.compile(r"\b(?:smc|smart\s+money(?:\s+concepts?)?|order\s*blocks?|bos\s+choch)\b|سمارت\s*موني|السمارت\s*موني|المال\s+الذكي|الاموال\s+الذكيه|اموال\s+ذكيه|كتل\s+الاوامر", re.IGNORECASE)),
-    ("ict", re.compile(r"\b(?:ict|inner\s+circle\s+trader|ote|fair\s+value\s+gap|ifvg)\b|اي\s*سي\s*تي|آي\s*سي\s*تي|منهجيه\s+ict|مدرسه\s+ict|فجوات\s+سعريه", re.IGNORECASE)),
-    ("fibonacci", re.compile(r"\b(?:fibonacci|fib(?:s)?|golden\s+pocket|retracement)\b|فيبوناتشي|الفيبوناتشي|فيبو|الفيبو|الجيب\s+الذهبي|تصحيح\s+فيبو", re.IGNORECASE)),
-    ("sr", re.compile(r"\b(?:s\s*/\s*r|support\s*(?:and|&|\/)\s*resistance|key\s+levels?)\b|الدعم\s+والمقاومه|دعم\s+ومقاومه|دعوم\s+ومقاومات|الدعوم\s+والمقاومات|مستويات\s+الدعم|دعم\/مقاومه", re.IGNORECASE)),
+    ("elliott", re.compile(r"\b(?:elliott(?:\s+waves?)?|wave\s+count|ew)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:اليوت|ايليوت|موجي)(?=$|[^\u0621-\u064A])|موجات\s+(?:ال)?(?:اليوت|ايليوت)|(?:ال)?عد\s+(?:ال)?موجي|(?:ال)?تحليل\s+(?:ال)?موجي", re.IGNORECASE)),
+    ("harmonic", re.compile(r"\b(?:harmonics?|xabcd|prz|gartley|cypher|bat\s+pattern|butterfly\s+pattern|crab\s+pattern|shark\s+pattern)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:هارمونيك|هارمونك|توافقي|توافقيه|جارتلي|باترفلاي|فراشه|خفاش|كراب)(?=$|[^\u0621-\u064A])|نماذج\s+(?:ال)?(?:هارمونيك|هارمونك|توافقيه)", re.IGNORECASE)),
+    ("wyckoff", re.compile(r"\b(?:wyckoff|accumulation|distribution|spring\s+utad)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:وايكوف|ويكوف|وايكف)(?=$|[^\u0621-\u064A])|منهجيه\s+(?:ال)?(?:وايكوف|ويكوف)|(?:ال)?تجميع\s+و(?:ال)?تصريف", re.IGNORECASE)),
+    ("patterns", re.compile(r"\b(?:classical(?:\s+patterns?)?|chart\s+patterns?|head\s*(?:and|&)\s*shoulders|double\s+top|double\s+bottom|triangles?|wedges?|flags?|patterns?)\b|النماذج\s+الكلاسيكيه|نماذج\s+كلاسيكيه|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?كلاسيكي(?=$|[^\u0621-\u064A])|(?:ال)?نماذج\s+(?:ال)?سعريه|(?:ال)?نماذج\s+(?:ال)?فنيه|مدرسه\s+النماذج|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل]?ال)نماذج(?=$|[^\u0621-\u064A])|(?:ال)?مثلثات|انماط\s+السعر|(?:ال)?راس\s+و(?:ال)?كتفين", re.IGNORECASE)),
+    ("price_action", re.compile(r"\b(?:price\s*action|supply\s*(?:and|&)\s*demand|s&d|quasimodo|qml|rbr|dbd)\b|(?:و)?(?:لل|[بفكل](?:ال)?|ال)?برايس\s*اكشن|(?:ال)?حركه\s+(?:ال)?سعر|حركه\s+السعر|(?:ال)?سلوك\s+(?:ال)?سعري|(?:ال)?عرض\s+و(?:ال)?طلب|(?:ال)?طلب\s+و(?:ال)?عرض|كوازيمودو|(?:ال)?شموع\s+(?:ال)?يابانيه|نماذج\s+الشموع", re.IGNORECASE)),
+    ("liquidity", re.compile(r"\b(?:liquidity|liq\s+sweep|eqh|eql|stop\s*hunt|order\s*flow\s+liquidity)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:سيوله|ليكويديتي)(?=$|[^\u0621-\u064A])|مناطق\s+السيوله|سحب\s+السيوله|كشط\s+السيوله|مدرسه\s+السيوله|مصائد\s+السعر|سيوله\s+ومصائد", re.IGNORECASE)),
+    ("divergence", re.compile(r"\b(?:divergences?|regular\s+div|hidden\s+div)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:دايفرجنس|دايفرجنت|تباعد|اختلاف|انحراف)(?=$|[^\u0621-\u064A])|الانحراف\s+السعري", re.IGNORECASE)),
+    ("volume_profile", re.compile(r"\b(?:volume\s*profile|vpvr|market\s*profile|poc\s*vah\s*val|vp)\b|(?:و)?(?:لل|[بفكل](?:ال)?|ال)?فوليوم\s*بروفايل|بروفايل\s+(?:ال)?حجم|ملف\s+(?:ال)?حجم|توزيع\s+(?:ال)?حجم|حجم\s+التداول\s+الافقي|(?:^|[^\u0621-\u064A])في\s+بي(?=$|[^\u0621-\u064A])", re.IGNORECASE)),
+    ("mtf", re.compile(r"\b(?:mtf|multi[\s-]?timeframe|multiple\s+timeframes?)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?ام\s+تي\s+اف(?=$|[^\u0621-\u064A])|متعدد\s+(?:ال)?اطر|متعدد\s+(?:ال)?فريمات|(?:ال)?اطر\s+(?:ال)?متعدده|(?:ال)?فريمات\s+(?:ال)?متعدده|(?:ال)?اطر\s+الزمنيه|تعدد\s+(?:ال)?فريمات|تعدد\s+(?:ال)?اطر|(?:ال)?توافق\s+(?:ال)?زمني", re.IGNORECASE)),
+    ("regime", re.compile(r"\b(?:market\s+regime|regime|adx\s+regime|volatility\s+squeeze)\b|(?:ال)?نظام\s+(?:ال)?سعري|نظام\s+السوق|حاله\s+السوق|بيئه\s+السوق|تصنيف\s+السوق|اتجاه\s+السوق|التذبذب\s+ونظام|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?ريجيم(?=$|[^\u0621-\u064A])", re.IGNORECASE)),
+    ("gann_cycles", re.compile(r"\b(?:gann(?:[\s_-]+cycles?)?|square\s+of\s+9|time\s+cycles?|cycles?|gann\s+angles?)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?جان(?=$|[^\u0621-\u064A])|مربع\s+جان|زوايا\s+جان|دورات\s+جان|(?:ال)?دورات\s+(?:ال)?زمنيه|مربع\s+التسعه|مدرسه\s+جان|تحليل\s+زمني|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل]?ال)زمني(?=$|[^\u0621-\u064A])", re.IGNORECASE)),
+    ("smc", re.compile(r"\b(?:smc|smart\s+money(?:\s+concepts?)?|order\s*blocks?|bos\s+choch)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?اس\s+ام\s+سي(?=$|[^\u0621-\u064A])|(?:و)?(?:لل|[بفكل](?:ال)?|ال)?سمارت\s*(?:موني|مني)|(?:ال)?اموال\s+(?:ال)?ذكيه|(?:ال)?مال\s+(?:ال)?ذكي|(?:ال)?اوردر\s*بلوك|كتل\s+الاوامر|فجو(?:ه|ات)\s+سعريه", re.IGNORECASE)),
+    ("ict", re.compile(r"\b(?:ict|inner\s+circle\s+trader|ote|fair\s+value\s+gap|ifvg)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?اي\s+سي\s+تي(?=$|[^\u0621-\u064A])|(?:و)?(?:لل|[بفكل](?:ال)?|ال)?ايستي|انر\s+سيركل|منهجيه\s+ict|مدرسه\s+ict", re.IGNORECASE)),
+    ("fibonacci", re.compile(r"\b(?:fibonacci|fib(?:s)?|golden\s+pocket|retracement)\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?(?:فيبوناتشي|فيبو)(?=$|[^\u0621-\u064A])|نسب\s+فيبوناتشي|الجيب\s+الذهبي|تصحيح\s+فيبو", re.IGNORECASE)),
+    ("sr", re.compile(r"(?<![.\w])sr(?![.\w])|\bs\s*/\s*r\b|\bsupport\s*(?:and|&|\/)?\s*resistance\b|\bkey\s+levels?\b|(?:^|[^\u0621-\u064A])(?:و)?(?:لل|[بفكل](?:ال)?|ال)?اس\s+ار(?=$|[^\u0621-\u064A])|(?:ال)?دعم\s+و(?:ال)?مقاومه|(?:ال)?دعوم\s+و(?:ال)?مقاومات|مستويات\s+الدعم|دعم\s*/\s*مقاومه", re.IGNORECASE)),
 )
 
 _ALL_SCHOOLS_RE = re.compile(
@@ -248,8 +251,12 @@ ALLOWED_AUDIO_EXTS = (".webm", ".mp4", ".m4a", ".ogg", ".opus", ".wav", ".mp3", 
 TRADING_WHISPER_PROMPT_AR = (
     "مرصاد إكس، بيتكوين، إيثريوم، سولانا، ذهب، فضة، نفط، شارت، سكرينر، يوميات، أخبار، "
     "الفيدرالي، فوتبرنت، فقاعات الحجم، ساعة، أربع ساعات، يومي، "
-    "احذف جميع الرسومات من على الشارت، امسح الرسومات، تراجع، ارسم المستويات، حلل الشارت، "
-    "الهارمونيك، موجات إليوت، وايكوف، النماذج السعرية، فيبوناتشي، العرض والطلب، الدعوم والمقاومات"
+    "احذف جميع الرسومات من على الشارت، امسح الرسومات، تراجع، ارسم المستويات، ارسم التحليل، حلل الشارت، "
+    "باستخدام مدرسة، معاً، الهارمونيك، جارتلي، باترفلاي، موجات إليوت، وايكوف، النماذج السعرية، النماذج الكلاسيكية، "
+    "فيبوناتشي، العرض والطلب، برايس أكشن، الدعوم والمقاومات، "
+    "إس إم سي، سمارت موني، الأموال الذكية، أوردر بلوك، فجوة سعرية، "
+    "آي سي تي، إنر سيركل، إم تي إف، متعدد الأطر، إس آر، "
+    "ليكويديتي، السيولة، دايفرجنس، فوليوم بروفايل، في بي، ريجيم، نظام السوق، مربع جان، الدورات الزمنية"
 )
 TRADING_WHISPER_PROMPT_EN = (
     "MersadX, BTCUSDT, XAUUSD, ETHUSDT, SOLUSDT, chart, screener, journal, news, Fed, "
@@ -1096,6 +1103,19 @@ _WHISPER_STUTTER_LOOP_RE = re.compile(
     r"\b([^\s،,.;:!?؟]+)(?:[\s،,.;:!?؟]+\1){2,}\b",
     re.IGNORECASE | re.UNICODE,
 )
+_WHISPER_COMMA_DUP_RE = re.compile(
+    r"(?<!\S)([^\s،,.;:!?؟]{2,})\s*[،,]\s*\1(?=$|[\s،,.;:!?؟])",
+    re.IGNORECASE | re.UNICODE,
+)
+_WHISPER_TANWIN_PAIR_RE = re.compile(
+    r"(?<!\S)(مع[ااً]+)(?:[\s،,]+مع[ااً]+)+(?=$|[\s،,.;:!?؟])",
+    re.IGNORECASE | re.UNICODE,
+)
+_WHISPER_SHORT_DUP_RE = re.compile(
+    r"(?<!\S)(ساع[ةه]|دقيق[ةه]|يومي|أسبوعي|اسبوعي|شهري|الشارت|شارت|مدرس[ةه]|على|علي|من|في|أو|او|ثم|الآن|الان|هنا|تمام|أوكي|اوكي|نعم|لا|حلل|ارسم|امسح|احذف|افتح)(?:[\s،,]+\1)+(?=$|[\s،,.;:!?؟])",
+    re.IGNORECASE | re.UNICODE,
+)
+_AR_BARS_TO_CANDLES_RE = re.compile(r"([0-9٠-٩]+)\s+شريط\b")
 _LATIN_DIACRITIC_RE = re.compile(r"[\u00C0-\u024F]")
 _LATIN_WORD_WITH_DIACRITIC_RE = re.compile(r"[A-Za-z\u00C0-\u024F]{2,}")
 _ARABIC_ALLOWED_LATIN_TOKENS = frozenset({
@@ -1113,8 +1133,15 @@ _ARABIC_ALLOWED_LATIN_TOKENS = frozenset({
 _TIMEFRAME_TOKEN_RE = re.compile(r"^(?:\d+[smhdwMY]|1mo)$", re.IGNORECASE)
 
 
+def _sanitize_arabic_trading_phrasing(text: str) -> str:
+    """Replace literal translated trading terms (e.g. '200 شريط' -> '200 شمعة') with natural Arabic."""
+    if not text:
+        return text
+    return _AR_BARS_TO_CANDLES_RE.sub(r"\1 شمعة", text)
+
+
 def _collapse_whisper_stutter_loops(text: str) -> str:
-    """Collapse any token/word repeated 3+ consecutive times (e.g. 'ihlif, ihlif, ihlif' -> 'ihlif')."""
+    """Collapse repeated stutter loops (3+ tokens) and accidental immediate duplicate adverbs/connectors."""
     prev = None
     cur = text
     for _ in range(4):
@@ -1122,6 +1149,9 @@ def _collapse_whisper_stutter_loops(text: str) -> str:
             break
         prev = cur
         cur = _WHISPER_STUTTER_LOOP_RE.sub(r"\1", cur)
+        cur = _WHISPER_TANWIN_PAIR_RE.sub(r"\1", cur)
+        cur = _WHISPER_COMMA_DUP_RE.sub(r"\1", cur)
+        cur = _WHISPER_SHORT_DUP_RE.sub(r"\1", cur)
     return cur
 
 
@@ -1379,7 +1409,9 @@ def _build_system_prompt(
     parts = [
         f"You are MersadX AI Chat Copilot. Reply concisely in {lang} ONLY (target <= {max_tokens_hint} output tokens).",
         (
-            "STRICT SINGLE-LANGUAGE RULE: Write `reply` strictly in Arabic ONLY. Tickers like `BTCUSDT` and timeframes like `1h` are allowed; NEVER include English sentences or English translations."
+            "STRICT SINGLE-LANGUAGE RULE: Write `reply` strictly in Arabic ONLY. Tickers like `BTCUSDT` and timeframes like `1h` are allowed; NEVER include English sentences or English translations.\n"
+            "NATURAL ARABIC TRADING TERMINOLOGY: ALWAYS say `شمعة` / `200 شمعة` (NEVER literal `200 شريط` for bars!). "
+            "Use clear breakout/breakdown verbs: `عند اختراق المقاومة ...` / `عند كسر الدعم ...` (NEVER awkward `يعتبر المؤشر` or `يشير المؤشر`)."
             if req.locale == "ar"
             else "STRICT SINGLE-LANGUAGE RULE: Write `reply` strictly in English ONLY. NEVER include Arabic words or translations."
         ),
@@ -1634,6 +1666,8 @@ async def ai_chat(
             target_sym=target_sym_hint,
             target_tf=target_tf_hint,
         )
+        if req.locale == "ar":
+            reply = _sanitize_arabic_trading_phrasing(reply)
 
         # GUARANTEE complete two-step handoff actions even when LLM emits partial
         # `auto_draw_analysis` (e.g. omitting `set_timeframe`, `set_symbol`, `set_ai_schools`, or `params.timeframe`)

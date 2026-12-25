@@ -793,6 +793,9 @@ describe("VoiceInputButton", () => {
         fireEvent.click(screen.getByTestId("ai-chat-voice-btn"));
       });
       expect(mrStartArg).toBe(250);
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 150));
+      });
 
       await act(async () => {
         srInstances[0].onresult({
@@ -900,6 +903,9 @@ describe("VoiceInputButton", () => {
         fireEvent.click(screen.getByTestId("ai-chat-voice-btn"));
       });
       expect(mrInstance?.state).toBe("recording");
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 150));
+      });
       expect(srInstances).toHaveLength(1);
 
       // Live words appear in composer BEFORE saying send phrase
@@ -1128,9 +1134,13 @@ describe("VoiceInputButton", () => {
       expect(screen.getByTestId("voice-initializing-pill")).toBeTruthy();
       expect(screen.queryByTestId("voice-recording-pill")).toBeNull();
 
-      // Fire onstart -> transitions to recording ("تحدث الآن...") and starts SpeechRecognition
+      // Fire onstart -> brief 120ms warmup settle -> transitions to recording ("تحدث الآن...") and starts SpeechRecognition
       act(() => {
         mrInstance.onstart?.();
+      });
+      expect(screen.getByTestId("voice-initializing-pill")).toBeTruthy();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 150));
       });
       expect(screen.getByTestId("voice-recording-pill").textContent).toContain("تحدث الآن...");
       expect(srInstances).toHaveLength(1);
