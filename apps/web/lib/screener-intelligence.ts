@@ -1,0 +1,450 @@
+import { getApiBaseUrl } from "@/lib/api";
+import type { AssetClass } from "@mersadx/shared";
+
+export type ScreenerIntelTimeframe = "15m" | "1h" | "4h" | "1d";
+
+export type ScreenerMarket =
+  | "crypto"
+  | "forex"
+  | "us"
+  | "metals"
+  | "indices"
+  | "egx"
+  | "tadawul";
+
+export type RegimeKey = "coil" | "trend" | "chop" | "squeeze_stress";
+
+export type SignalDirection = "long" | "short" | "neutral";
+
+export type SignalTransition = "steady" | "entered" | "exited" | "flipped";
+
+export type PositioningTier = "full" | "bulk_only";
+
+export type ExchangeSource = "binance" | "bybit" | "okx" | "hybrid" | "none" | string;
+
+export const REGIME_ORDER: readonly RegimeKey[] = [
+  "coil",
+  "trend",
+  "chop",
+  "squeeze_stress",
+] as const;
+
+export const FEATURE_LABELS_MAP: Record<
+  string,
+  { label_en: string; label_ar: string }
+> = {
+  atr_pct: { label_en: "ATR % Volatility", label_ar: "التذبذب النسبي ATR%" },
+  atr_percentile: { label_en: "ATR Self-Percentile", label_ar: "رتبة التذبذب الذاتية" },
+  kaufman_efficiency: { label_en: "Kaufman Efficiency", label_ar: "كفاءة الحركة الاتجاهية" },
+  vwap_stretch_atr: { label_en: "VWAP Stretch (ATR)", label_ar: "التمدد عن VWAP (ATR)" },
+  ema20_stretch_atr: { label_en: "EMA20 Stretch (ATR)", label_ar: "التمدد عن EMA20 (ATR)" },
+  rvol_log: { label_en: "Log Relative Volume", label_ar: "الحجم النسبي اللوغاريتمي" },
+  return_autocorr: { label_en: "Return Autocorrelation", label_ar: "الارتباط الذاتي للعوائد" },
+  mtf_alignment: { label_en: "Multi-Horizon Alignment", label_ar: "توافق الأطر الزمنية" },
+  oi_change_1h_pct: { label_en: "OI Velocity 1h %", label_ar: "تسارع الفائدة المفتوحة 1س" },
+  oi_change_4h_pct: { label_en: "OI Velocity 4h %", label_ar: "تسارع الفائدة المفتوحة 4س" },
+  oi_change_24h_pct: { label_en: "OI Velocity 24h %", label_ar: "تسارع الفائدة المفتوحة 24س" },
+  oi_to_mcap_pct: { label_en: "OI / Market Cap %", label_ar: "الفائدة المفتوحة للقيمة السوقية" },
+  funding_annualized_pct: { label_en: "Annualized Funding %", label_ar: "التمويل السنوي %" },
+  basis_pct: { label_en: "Perp-Spot Basis %", label_ar: "فارق العقود عن الفوري %" },
+  spot_perp_vol_ratio: { label_en: "Spot / Perp Flow Ratio", label_ar: "نسبة سيولة الفوري للعقود" },
+  global_ls_log: { label_en: "Global L/S (log)", label_ar: "نسبة الشراء/البيع العامة" },
+  top_accounts_ls_log: { label_en: "Top Accounts L/S (log)", label_ar: "نسبة كبار الحسابات" },
+  top_positions_ls_log: { label_en: "Top Positions L/S (log)", label_ar: "نسبة مراكز الحيتان" },
+  whale_retail_divergence: { label_en: "Whale-Retail Divergence", label_ar: "تباعد الحيتان عن الأفراد" },
+  taker_bs_log: { label_en: "Taker Buy/Sell (log)", label_ar: "نسبة المبادرين شراء/بيع" },
+};
+
+export interface RegimeProbs {
+  coil: number;
+  trend: number;
+  chop: number;
+  squeeze_stress: number;
+}
+
+export interface ScreenerDerivatives {
+  mark_price: number | null;
+  index_price: number | null;
+  funding_rate: number | null;
+  funding_interval_hours: number | null;
+  funding_annualized_pct: number | null;
+  basis_pct: number | null;
+  open_interest_usd: number | null;
+  oi_to_mcap_pct: number | null;
+  oi_change_1h_pct: number | null;
+  oi_change_4h_pct: number | null;
+  oi_change_24h_pct: number | null;
+  perp_volume_24h_usd: number | null;
+  spot_volume_24h_usd: number | null;
+  spot_perp_vol_ratio: number | null;
+  global_ls_ratio: number | null;
+  top_accounts_ls_ratio: number | null;
+  top_positions_ls_ratio: number | null;
+  whale_retail_divergence: number | null;
+  taker_buy_sell_ratio: number | null;
+  taker_buy_sell_ratio_1h: number | null;
+  taker_buy_sell_ratio_4h: number | null;
+  exchange_source: ExchangeSource;
+  derivatives_updated_at: string | null;
+  positioning_tier: PositioningTier;
+}
+
+export interface QuantMetrics {
+  expected_value_atr: number;
+  ev_lcb: number;
+  ev_std_err: number;
+  ev_ic_atr: number;
+  ev_knn_atr: number;
+  funding_carry_atr: number;
+  expected_mfe_atr: number;
+  expected_mae_atr: number;
+  win_prob_long: number;
+  win_prob_short: number;
+  win_prob_active: number;
+  effective_neighbors: number;
+  matched_count: number;
+  top_similarity: number;
+  confidence: number;
+  ev_market_rank: number;
+}
+
+export interface TopDriver {
+  feature: string;
+  raw_value: number | null;
+  z_score: number;
+  market_rank: number | null;
+  learned_ic_weight: number;
+  contribution_atr: number;
+  label_en: string;
+  label_ar: string;
+}
+
+export interface SignalState {
+  direction: SignalDirection;
+  candidate_direction: "long" | "short";
+  is_actionable: boolean;
+  dominant_regime: RegimeKey;
+  transition: SignalTransition;
+}
+
+export interface ScreenerCoinIntelligence {
+  symbol: string;
+  market: string;
+  timeframe: string;
+  price: number | null;
+  atr: number | null;
+  price_change_pct: number;
+  z_vector: Record<string, number | null>;
+  market_ranks: Record<string, number | null>;
+  regime_probs: RegimeProbs;
+  derivatives: ScreenerDerivatives | null;
+  quant: QuantMetrics;
+  top_drivers: TopDriver[];
+  signal_state: SignalState;
+}
+
+export interface MarketSummary {
+  coin_count: number;
+  actionable_count: number;
+  regime_distribution: Record<RegimeKey, number>;
+  mean_ev_atr: number;
+  ev_dispersion_atr: number;
+  upper_tail_rank_threshold: number;
+  market: string;
+  timeframe: string;
+  exchange_source: ExchangeSource;
+}
+
+export interface ModelTransparency {
+  sample_count: number;
+  oos_hit_rate: number | null;
+  mean_realized_ev_atr: number | null;
+  learned_ic_weights: Record<RegimeKey, Record<string, number>>;
+  persistence_mode: "supabase" | "memory_fallback" | string;
+}
+
+export interface ExchangeHealthEntry {
+  status: string;
+  last_status_code: number | null;
+  last_ok_at: string | null;
+  last_error: string | null;
+  in_cooldown: boolean;
+}
+
+export interface StorageStatus {
+  persistence_mode: "supabase" | "memory_fallback" | string;
+  configured: boolean;
+  memory_snapshot_count: number;
+  memory_ic_keys: number;
+  last_error: string | null;
+}
+
+export interface EngineHealthResponse {
+  sample_count: number;
+  oos_hit_rate: number | null;
+  mean_realized_ev_atr: number | null;
+  effective_n: Record<string, number>;
+  learned_ic_weights: Record<RegimeKey, Record<string, number>>;
+  persistence_mode: "supabase" | "memory_fallback" | string;
+  storage: StorageStatus;
+  exchange_health: Record<string, ExchangeHealthEntry>;
+  exchange_source?: ExchangeSource;
+  bootstrap_done: boolean;
+  updated_at: string | null;
+}
+
+export interface ScreenerIntelligenceResponse {
+  coins: ScreenerCoinIntelligence[];
+  market_summary: MarketSummary;
+  model_transparency: ModelTransparency;
+  engine_health: EngineHealthResponse;
+  updated_at: string;
+}
+
+export interface MatchedAnalogue {
+  symbol: string | null;
+  created_at: string | null;
+  similarity: number;
+  realized_y_atr: number | null;
+  mfe_4h_atr: number | null;
+  mae_4h_atr: number | null;
+}
+
+export interface SymbolIntelligenceResponse {
+  coin?: ScreenerCoinIntelligence;
+  matched_analogues?: MatchedAnalogue[];
+  model_transparency?: ModelTransparency;
+  engine_health?: EngineHealthResponse;
+  symbol?: string;
+  market?: string;
+  timeframe?: string;
+  error?: string;
+  derivatives?: ScreenerDerivatives | null;
+  updated_at: string;
+}
+
+export interface FetchScreenerIntelligenceParams {
+  timeframe?: ScreenerIntelTimeframe;
+  limit?: number;
+  market?: ScreenerMarket;
+  signal?: AbortSignal;
+}
+
+export function mapAssetClassToMarket(assetClass: AssetClass): ScreenerMarket {
+  return assetClass as ScreenerMarket;
+}
+
+export async function fetchScreenerIntelligence(
+  params: FetchScreenerIntelligenceParams = {}
+): Promise<ScreenerIntelligenceResponse> {
+  const { timeframe = "1h", limit = 80, market = "crypto", signal } = params;
+  const qs = new URLSearchParams({
+    timeframe,
+    limit: String(Math.max(1, Math.min(200, Math.round(limit)))),
+    market,
+  });
+  const url = `${getApiBaseUrl()}/api/v1/screener/intelligence?${qs.toString()}`;
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`Screener intelligence HTTP ${res.status}`);
+  }
+  return (await res.json()) as ScreenerIntelligenceResponse;
+}
+
+export async function fetchSymbolIntelligence(
+  symbol: string,
+  timeframe: ScreenerIntelTimeframe = "1h",
+  market: ScreenerMarket = "crypto",
+  signal?: AbortSignal
+): Promise<SymbolIntelligenceResponse> {
+  const cleanSym = encodeURIComponent(symbol.trim().toUpperCase());
+  const qs = new URLSearchParams({ timeframe, market });
+  const url = `${getApiBaseUrl()}/api/v1/screener/intelligence/${cleanSym}?${qs.toString()}`;
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`Symbol intelligence HTTP ${res.status}`);
+  }
+  return (await res.json()) as SymbolIntelligenceResponse;
+}
+
+export async function fetchScreenerEngineHealth(
+  timeframe: ScreenerIntelTimeframe = "1h",
+  market: ScreenerMarket = "crypto",
+  signal?: AbortSignal
+): Promise<EngineHealthResponse> {
+  const qs = new URLSearchParams({ timeframe, market });
+  const url = `${getApiBaseUrl()}/api/v1/screener/engine-health?${qs.toString()}`;
+  const res = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`Engine health HTTP ${res.status}`);
+  }
+  return (await res.json()) as EngineHealthResponse;
+}
+
+export function isFiniteNumber(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+/**
+ * Null-safe numeric comparator that ALWAYS places null, undefined, and NaN
+ * values at the bottom of the sorted list regardless of ascending/descending order.
+ */
+export function compareNullableNumbers(
+  a: number | null | undefined,
+  b: number | null | undefined,
+  order: "asc" | "desc"
+): number {
+  const aValid = isFiniteNumber(a);
+  const bValid = isFiniteNumber(b);
+  if (!aValid && !bValid) return 0;
+  if (!aValid) return 1;
+  if (!bValid) return -1;
+  return order === "asc" ? a - b : b - a;
+}
+
+export function formatRatio(v: number | null | undefined, digits = 2): string {
+  if (!isFiniteNumber(v)) return "—";
+  return v.toFixed(digits);
+}
+
+export function formatSignedLog(v: number | null | undefined, digits = 2): string {
+  if (!isFiniteNumber(v)) return "—";
+  return `${v > 0 ? "+" : ""}${v.toFixed(digits)}`;
+}
+
+export function formatSignedAtr(v: number | null | undefined, digits = 2): string {
+  if (!isFiniteNumber(v)) return "—";
+  return `${v > 0 ? "+" : ""}${v.toFixed(digits)} ATR`;
+}
+
+export function formatNullablePercent(
+  v: number | null | undefined,
+  digits = 2,
+  signed = true
+): string {
+  if (!isFiniteNumber(v)) return "—";
+  const prefix = signed && v > 0 ? "+" : "";
+  return `${prefix}${v.toFixed(digits)}%`;
+}
+
+export function formatFundingRatePct(v: number | null | undefined): string {
+  if (!isFiniteNumber(v)) return "—";
+  const pct = v * 100;
+  return `${pct > 0 ? "+" : ""}${pct.toFixed(4)}%`;
+}
+
+export function formatZScore(v: number | null | undefined): string {
+  if (!isFiniteNumber(v)) return "—";
+  return `${v > 0 ? "+" : ""}${v.toFixed(2)}σ`;
+}
+
+export function formatRankPct(v: number | null | undefined): string {
+  if (!isFiniteNumber(v)) return "—";
+  return `${Math.round(v * 100)}%`;
+}
+
+export function formatExchangeChip(source: ExchangeSource | null | undefined): string {
+  if (!source) return "—";
+  const s = source.toLowerCase();
+  if (s === "binance") return "BN";
+  if (s === "bybit") return "BY";
+  if (s === "okx") return "OKX";
+  if (s === "hybrid") return "HYB";
+  if (s === "none") return "—";
+  return s.slice(0, 3).toUpperCase();
+}
+
+export function resolveActiveExchangeSource(
+  health: EngineHealthResponse | null | undefined,
+  summarySource?: ExchangeSource | null
+): ExchangeSource {
+  if (summarySource && summarySource !== "none") return summarySource;
+  if (health?.exchange_source && health.exchange_source !== "none") {
+    return health.exchange_source;
+  }
+  const ex = health?.exchange_health;
+  if (!ex) return "none";
+  const okList = Object.entries(ex)
+    .filter(([, entry]) => entry?.status === "ok")
+    .map(([name]) => name);
+  if (okList.length > 1) return "hybrid";
+  if (okList.length === 1) return okList[0];
+  return "none";
+}
+
+export interface RegimeVisualMeta {
+  key: RegimeKey;
+  labelAr: string;
+  labelEn: string;
+  pillClass: string;
+  barClass: string;
+  textClass: string;
+}
+
+export function getRegimeMeta(regime: RegimeKey | string | undefined): RegimeVisualMeta {
+  switch (regime) {
+    case "coil":
+      return {
+        key: "coil",
+        labelAr: "ضغط تقلب",
+        labelEn: "Coil",
+        pillClass: "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35",
+        barClass: "bg-amber-500",
+        textClass: "text-amber-700 dark:text-amber-300",
+      };
+    case "trend":
+      return {
+        key: "trend",
+        labelAr: "اتجاه",
+        labelEn: "Trend",
+        pillClass: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/35",
+        barClass: "bg-emerald-500",
+        textClass: "text-emerald-700 dark:text-emerald-400",
+      };
+    case "squeeze_stress":
+      return {
+        key: "squeeze_stress",
+        labelAr: "ضغط تصفية",
+        labelEn: "Squeeze Stress",
+        pillClass: "bg-rose-500/15 text-rose-700 dark:text-rose-400 border-rose-500/35",
+        barClass: "bg-rose-500",
+        textClass: "text-rose-700 dark:text-rose-400",
+      };
+    case "chop":
+    default:
+      return {
+        key: "chop",
+        labelAr: "تذبذب",
+        labelEn: "Chop",
+        pillClass: "bg-surface-2 text-muted border-border",
+        barClass: "bg-slate-400 dark:bg-slate-500",
+        textClass: "text-muted",
+      };
+  }
+}
+
+export function getFeatureLabel(
+  featureKey: string,
+  locale: "ar" | "en",
+  override?: { label_ar?: string; label_en?: string }
+): string {
+  if (override) {
+    const text = locale === "ar" ? override.label_ar : override.label_en;
+    if (text) return text;
+  }
+  const meta = FEATURE_LABELS_MAP[featureKey];
+  if (!meta) return featureKey;
+  return locale === "ar" ? meta.label_ar : meta.label_en;
+}

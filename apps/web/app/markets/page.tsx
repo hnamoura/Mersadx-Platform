@@ -467,7 +467,7 @@ export default function MarketsPage() {
                 {corrSubMode === "gold" ? (
                   <GoldMapPanel onOpenChart={openInChart} />
                 ) : corrQuery.data ? (
-                  <div className="overflow-x-auto glass-panel rounded-xl p-3">
+                  <div className="overflow-x-auto glass-panel rounded-xl p-3 pb-16 md:rtl:pl-16 md:ltr:pr-16">
                     <table dir="ltr" className="border-collapse text-xs font-mono tabular-nums">
                       <thead>
                         <tr>

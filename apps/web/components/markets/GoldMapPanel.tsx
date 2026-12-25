@@ -305,8 +305,8 @@ export function GoldMapPanel({ onOpenChart }: GoldMapPanelProps) {
             })}
           </div>
 
-          {/* Rolling NxN Correlation Matrix Table */}
-          <div className="glass-panel rounded-xl p-3 overflow-x-auto">
+          {/* Rolling NxN Correlation Matrix Table (outer corner gutter clears AI Chat FAB in both RTL & LTR) */}
+          <div className="glass-panel rounded-xl p-3 pb-16 md:rtl:pl-16 md:ltr:pr-16 overflow-x-auto">
             <div className="flex items-center justify-between gap-2 mb-2 text-xs">
               <span className="font-semibold text-text">
                 {tx(`مصفوفة الارتباط (${windowBars} يوم تداول)`, `Rolling Correlation Matrix (${windowBars}D Window)`)}

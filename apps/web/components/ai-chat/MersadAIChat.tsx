@@ -444,7 +444,7 @@ export const MersadAIChat: React.FC = () => {
     <>
       {walkthroughTourSlot?.({ locale })}
 
-      {/* Persistent Floating Orb (logical end-4 bottom-4 for automatic RTL/LTR mirroring) */}
+      {/* Persistent Floating Orb (logical end gutter; compact on non-chart routes so tables never collide) */}
       {!open && (
         <button
           type="button"
@@ -458,7 +458,11 @@ export const MersadAIChat: React.FC = () => {
             "مساعد مرصاد الذكي (Ctrl+Shift+K أو Alt+M)",
             "MersadX AI Chat (Ctrl+Shift+K or Alt+M)"
           )}
-          className="fixed end-4 bottom-4 z-[140] w-12 h-12 rounded-full bg-accent hover:bg-accent-hover text-white border border-border shadow-2xl flex items-center justify-center transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent"
+          className={`fixed z-[140] rounded-full bg-accent hover:bg-accent-hover text-white border border-border shadow-2xl flex items-center justify-center transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent ${
+            pathname.startsWith("/chart")
+              ? "end-4 bottom-4 w-12 h-12"
+              : "end-3 bottom-[calc(4.25rem+env(safe-area-inset-bottom))] md:bottom-4 w-11 h-11"
+          }`}
         >
           <Sparkles className="w-5 h-5" />
         </button>
