@@ -15,6 +15,7 @@ import admin as admin_mod
 import screener_router
 from screener_telegram import (
     TelegramDispatcher,
+    format_exit_alert,
     format_signal_message,
     load_telegram_config,
     qualify_coin_for_alert,
@@ -363,6 +364,8 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
         assert body["directions"] == ["long", "short"]
         assert body["max_rank"] == 5
         assert body["include_igniting_building"] is False
+        assert body["alert_exits"] is True
+        assert body["tracked_positions_count"] == 0
         assert body["cooldown_sec"] == 2700
         assert "sent_count" in body
         assert "skipped_cooldown_count" in body
@@ -434,5 +437,315 @@ async def test_direction_filter_long_only_suppresses_shorts_and_short_flips(monk
         assert "ETHUSDT" not in sent_texts[0]
         assert "SOLUSDT" not in sent_texts[0]
         assert "AVAXUSDT" not in sent_texts[0]
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_tracked_entry_to_exit_and_no_double_fire(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100300", TELEGRAM_ALERT_EXITS="true")
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+
+        # Warmup scan
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # Entry scan: BERAUSDT LONG @ 5.0000
+        entry_coin = _make_coin("BERAUSDT", transition="entered", direction="long", is_actionable=True, rank=1)
+        entry_coin["price"] = 5.0
+        entry_coin["signal_state"]["entry_price"] = 5.0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[entry_coin], now_epoch=2000.0) == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 1
+
+        # Exit scan 1h 24m (5040s) later @ 5.5000 (+10.00%)
+        exit_coin = _make_coin("BERAUSDT", transition="exited", direction="neutral", is_actionable=False, rank=None)
+        exit_coin["price"] = 5.5
+        exit_coin["signal_state"]["entry_price"] = None
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[exit_coin], now_epoch=7040.0) == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 0
+
+        # Next scan repeating exited state must NOT double-fire
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[exit_coin], now_epoch=7100.0) == 0
+
+        # Short entry -> negative exit Δ% check (short @ 10.000 -> exit @ 10.500 = -5.00%)
+        short_entry = _make_coin("SOLUSDT", transition="entered", direction="short", is_actionable=True, rank=1)
+        short_entry["price"] = 10.0
+        short_entry["signal_state"]["entry_price"] = 10.0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[short_entry], now_epoch=7200.0) == 1
+
+        short_exit = _make_coin("SOLUSDT", transition="exited", direction="neutral", is_actionable=False, rank=None)
+        short_exit["price"] = 10.5
+        short_exit["signal_state"]["entry_price"] = None
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[short_exit], now_epoch=7500.0) == 1
+
+        await dispatcher.flush()
+        assert len(sent_payloads) == 4
+
+        long_exit_msg = sent_payloads[1]
+        assert "⚪ <b>EXIT | BERAUSDT (1h)</b>" in long_exit_msg["text"]
+        assert "خروج من الإشارة" in long_exit_msg["text"]
+        assert "▲ LONG" in long_exit_msg["text"]
+        assert "Signal Exited" in long_exit_msg["text"]
+        assert "انتهاء الإشارة" in long_exit_msg["text"]
+        assert "$5.0000 → $5.5000" in long_exit_msg["text"]
+        assert "+10.00%" in long_exit_msg["text"]
+        assert "1h 24m" in long_exit_msg["text"]
+        assert long_exit_msg["reply_markup"]["inline_keyboard"][0][0]["url"].startswith("https://mersadx.com/chart?symbol=")
+        assert long_exit_msg["reply_markup"]["inline_keyboard"][0][1]["url"] == "https://mersadx.com/screener"
+
+        short_exit_msg = sent_payloads[3]
+        assert "▼ SHORT" in short_exit_msg["text"]
+        assert "$10.000 → $10.500" in short_exit_msg["text"]
+        assert "-5.00%" in short_exit_msg["text"]
+        assert "5m" in short_exit_msg["text"]
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_untracked_and_building_coins_never_fire_exit_alerts(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100301",
+        TELEGRAM_ALERT_EXITS="true",
+        TELEGRAM_INCLUDE_IGNITING_BUILDING="true",
+    )
+    sent_texts: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_texts.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_texts)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # WATCH · BUILDING alert must NOT be recorded in _tracked_positions
+        bld = _make_coin(
+            "AVAXUSDT",
+            transition="building",
+            direction="long",
+            is_actionable=False,
+            rank=1,
+            ignition_status="igniting",
+            confluence_tier="full_confluence",
+        )
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[bld], now_epoch=1100.0) == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 0
+
+        # Untracked exited coin & previously-building exited coin must emit 0 exit alerts
+        untracked_exit = _make_coin("DOGEUSDT", transition="exited", direction="neutral", is_actionable=False, rank=None)
+        bld_exit = _make_coin("AVAXUSDT", transition="exited", direction="neutral", is_actionable=False, rank=None)
+        assert (
+            dispatcher.enqueue_transitions(
+                market="crypto",
+                timeframe="1h",
+                coins=[untracked_exit, bld_exit],
+                now_epoch=1200.0,
+            )
+            == 0
+        )
+
+        await dispatcher.flush()
+        assert len(sent_texts) == 1
+        assert "WATCH · BUILDING" in sent_texts[0]
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_long_only_mode_tracked_long_flip_to_short_emits_exit_flipped(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100302",
+        TELEGRAM_ALERT_DIRECTIONS="long",
+        TELEGRAM_ALERT_EXITS="true",
+    )
+    sent_texts: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_texts.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_texts)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # Confirmed Long entry is alerted & tracked
+        long_coin = _make_coin("BERAUSDT", transition="entered", direction="long", is_actionable=True, rank=1)
+        long_coin["price"] = 4.0
+        long_coin["signal_state"]["entry_price"] = 4.0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[long_coin], now_epoch=2000.0) == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 1
+
+        # Coin flips to Short (suppressed by long-only filter) -> must fire EXIT · FLIPPED!
+        short_flip = _make_coin("BERAUSDT", transition="flipped", direction="short", is_actionable=True, rank=1)
+        short_flip["price"] = 4.2
+        short_flip["signal_state"]["entry_price"] = 4.2
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[short_flip], now_epoch=3800.0) == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 0
+
+        # Subsequent scan still short must NOT double-fire
+        short_steady = _make_coin("BERAUSDT", transition="steady", direction="short", is_actionable=True, rank=1)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[short_steady], now_epoch=3860.0) == 0
+
+        await dispatcher.flush()
+        assert len(sent_texts) == 2
+        assert "🔴 <b>EXIT · FLIPPED | BERAUSDT (1h)</b>" in sent_texts[1]
+        assert "خروج · انقلاب الاتجاه" in sent_texts[1]
+        assert "▲ LONG" in sent_texts[1]
+        assert "Flipped to Short" in sent_texts[1]
+        assert "انقلاب إلى بيع" in sent_texts[1]
+        assert "$4.0000 → $4.2000" in sent_texts[1]
+        assert "+5.00%" in sent_texts[1]
+        assert "30m" in sent_texts[1]
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_partial_scan_safety_and_case_c_fallback_exit(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100303", TELEGRAM_ALERT_EXITS="true")
+    sent_texts: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_texts.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_texts)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        btc_entry = _make_coin("BTCUSDT", transition="entered", direction="long", is_actionable=True, rank=1)
+        btc_entry["price"] = 90000.0
+        btc_entry["signal_state"]["entry_price"] = 90000.0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[btc_entry], now_epoch=2000.0) == 1
+
+        # Partial scan omitting BTCUSDT must NOT trigger an exit
+        other_coin = _make_coin("ETHUSDT", transition="steady", direction="neutral", is_actionable=False, rank=None)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[other_coin], now_epoch=2100.0) == 0
+        assert dispatcher.get_status()["tracked_positions_count"] == 1
+
+        # Case C: BTCUSDT IS present with transition="steady" but is_actionable=False & neutral
+        btc_gone = _make_coin("BTCUSDT", transition="steady", direction="neutral", is_actionable=False, rank=None)
+        btc_gone["price"] = 89100.0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[btc_gone], now_epoch=2600.0) == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 0
+
+        await dispatcher.flush()
+        assert len(sent_texts) == 2
+        assert "⚪ <b>EXIT | BTCUSDT (1h)</b>" in sent_texts[1]
+        assert "-1.00%" in sent_texts[1]
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_alert_exits_toggle_off_suppresses_exits_and_reports_status(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100304", TELEGRAM_ALERT_EXITS="false")
+    sent_texts: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_texts.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_texts)}})
+
+    client_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    dispatcher = TelegramDispatcher(http_client=client_http, allow_in_pytest=True, min_interval_sec=0.0)
+    monkeypatch.setattr(screener_router, "get_telegram_dispatcher", lambda: dispatcher)
+
+    tc = TestClient(api_main.app)
+    api_main.app.dependency_overrides[admin_mod.require_admin] = lambda: {"sub": "admin-test-id"}
+    try:
+        r_status = tc.get("/api/screener/telegram/status")
+        assert r_status.status_code == 200
+        assert r_status.json()["alert_exits"] is False
+    finally:
+        api_main.app.dependency_overrides.pop(admin_mod.require_admin, None)
+
+    assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+    entry = _make_coin("LINKUSDT", transition="entered", direction="long", is_actionable=True, rank=1)
+    assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[entry], now_epoch=2000.0) == 1
+    assert dispatcher.get_status()["tracked_positions_count"] == 1
+
+    exited = _make_coin("LINKUSDT", transition="exited", direction="neutral", is_actionable=False, rank=None)
+    assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[exited], now_epoch=2600.0) == 0
+    assert dispatcher.get_status()["tracked_positions_count"] == 0
+
+    await dispatcher.flush()
+    assert len(sent_texts) == 1
+    assert "CONFIRMED · NEW" in sent_texts[0]
+    await dispatcher.close()
+    await client_http.aclose()
+
+
+def test_format_exit_alert_omits_none_and_nan_fields():
+    coin = {
+        "symbol": "X<Y>USDT",
+        "price": None,
+        "quant": {"expected_value_atr": float("nan"), "ev_lcb": None},
+        "signal_state": {
+            "smoothed_ev": None,
+            "smoothed_ev_lcb": None,
+            "dominant_regime": None,
+        },
+        "regime_probs": {},
+    }
+    tracked = {"direction": "long", "entry_price": None, "entered_at": 1000.0, "setup_rank": 1}
+    text, markup = format_exit_alert(
+        coin=coin,
+        timeframe="4h",
+        tracked=tracked,
+        lang="en",
+        now_epoch=6040.0,
+    )
+    assert "None" not in text
+    assert "NaN" not in text
+    assert "EV:" not in text
+    assert "LCB:" not in text
+    assert "→" not in text
+    assert "X&lt;Y&gt;USDT" in text
+    assert "Held: <code>1h 24m</code>" in text
+    assert "خروج من الإشارة" not in text
+    assert len(markup["inline_keyboard"][0]) == 2
+
+
+@pytest.mark.asyncio
+async def test_tracked_positions_ttl_prune_after_7_days(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100305", TELEGRAM_ALERT_EXITS="true")
+    sent_texts: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_texts.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_texts)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        entry = _make_coin("OLDUSDT", transition="entered", direction="long", is_actionable=True, rank=1)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[entry], now_epoch=2000.0) == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 1
+
+        # 7 days + 1s later, entry is pruned before exit detection so no stale exit fires
+        exited = _make_coin("OLDUSDT", transition="exited", direction="neutral", is_actionable=False, rank=None)
+        assert (
+            dispatcher.enqueue_transitions(
+                market="crypto",
+                timeframe="1h",
+                coins=[exited],
+                now_epoch=2000.0 + 7 * 86400.0 + 1.0,
+            )
+            == 0
+        )
+        assert dispatcher.get_status()["tracked_positions_count"] == 0
+        await dispatcher.flush()
+        assert len(sent_texts) == 1
         await dispatcher.close()
 

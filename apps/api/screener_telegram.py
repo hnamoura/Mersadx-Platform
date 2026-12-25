@@ -29,6 +29,7 @@ logger = logging.getLogger("mersadx.screener.telegram")
 _DEFAULT_PUBLIC_URL = "https://mersadx.com"
 _TELEGRAM_API_BASE = "https://api.telegram.org"
 _MAX_COOLDOWN_ENTRIES = 2000
+_TRACKED_TTL_SEC = 7 * 86400.0
 _MAX_QUEUE_SIZE = 50
 _DEFAULT_MAX_PER_SCAN = 5
 _DEFAULT_MIN_INTERVAL_SEC = 1.5
@@ -143,6 +144,33 @@ def _format_price(price: float) -> str:
     return f"${price:.7f}".rstrip("0").rstrip(".")
 
 
+def _format_duration(seconds: float) -> str:
+    total_sec = max(0, int(round(seconds)))
+    days, rem = divmod(total_sec, 86400)
+    hours, rem = divmod(rem, 3600)
+    mins, secs = divmod(rem, 60)
+    if days > 0:
+        return f"{days}d {hours}h {mins}m" if mins > 0 else f"{days}d {hours}h"
+    if hours > 0:
+        return f"{hours}h {mins}m"
+    if mins > 0:
+        return f"{mins}m"
+    return f"{secs}s"
+
+
+def _build_coin_reply_markup(symbol_raw: str, public_url: str) -> Dict[str, Any]:
+    base = (public_url or _DEFAULT_PUBLIC_URL).strip().rstrip("/") or _DEFAULT_PUBLIC_URL
+    quoted_sym = quote(symbol_raw, safe="")
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "📈 Open Chart on MersadX", "url": f"{base}/chart?symbol={quoted_sym}"},
+                {"text": "🔍 Open Screener", "url": f"{base}/screener"},
+            ]
+        ]
+    }
+
+
 def _parse_directions(raw: Optional[str]) -> Tuple[str, ...]:
     if raw is None or not raw.strip():
         return ("long", "short")
@@ -165,6 +193,7 @@ class TelegramConfig:
     directions: Tuple[str, ...]
     max_rank: int
     include_igniting_building: bool
+    alert_exits: bool
     cooldown_sec: int
     lang: str
     public_url: str
@@ -186,6 +215,7 @@ def load_telegram_config() -> TelegramConfig:
     directions = _parse_directions(os.getenv("TELEGRAM_ALERT_DIRECTIONS"))
     max_rank = _parse_int(os.getenv("TELEGRAM_MAX_RANK"), 5, minimum=1)
     include_igniting_building = _parse_bool(os.getenv("TELEGRAM_INCLUDE_IGNITING_BUILDING"), False)
+    alert_exits = _parse_bool(os.getenv("TELEGRAM_ALERT_EXITS"), True)
     cooldown_sec = _parse_int(os.getenv("TELEGRAM_COOLDOWN_SEC"), 2700, minimum=0)
     raw_lang = (os.getenv("TELEGRAM_ALERT_LANG") or "both").strip().lower()
     lang = raw_lang if raw_lang in ("ar", "en", "both") else "both"
@@ -203,6 +233,7 @@ def load_telegram_config() -> TelegramConfig:
         directions=directions,
         max_rank=max_rank,
         include_igniting_building=include_igniting_building,
+        alert_exits=alert_exits,
         cooldown_sec=cooldown_sec,
         lang=lang,
         public_url=public_url,
@@ -435,16 +466,122 @@ def format_signal_message(
         else:
             lines.append("⚠️ OOS calibration maturing — verify chart structure before entry.")
 
-    base = (public_url or _DEFAULT_PUBLIC_URL).strip().rstrip("/") or _DEFAULT_PUBLIC_URL
-    quoted_sym = quote(symbol_raw, safe="")
-    reply_markup: Dict[str, Any] = {
-        "inline_keyboard": [
-            [
-                {"text": "📈 Open Chart on MersadX", "url": f"{base}/chart?symbol={quoted_sym}"},
-                {"text": "🔍 Open Screener", "url": f"{base}/screener"},
-            ]
-        ]
-    }
+    reply_markup = _build_coin_reply_markup(symbol_raw, public_url)
+    return "\n".join(lines), reply_markup
+
+
+def format_exit_alert(
+    coin: Mapping[str, Any],
+    timeframe: str,
+    tracked: Mapping[str, Any],
+    *,
+    exit_kind: str = "exited",
+    reason_en: str = "Signal Exited",
+    reason_ar: str = "انتهاء الإشارة",
+    lang: str = "both",
+    public_url: str = _DEFAULT_PUBLIC_URL,
+    now_epoch: Optional[float] = None,
+) -> Tuple[str, Dict[str, Any]]:
+    """Build safe HTML Telegram EXIT alert for a previously alerted position."""
+    sig = coin.get("signal_state") or {}
+    q = coin.get("quant") or {}
+    reg_probs = coin.get("regime_probs") if isinstance(coin.get("regime_probs"), Mapping) else {}
+
+    symbol_raw = str(coin.get("symbol") or "").upper()
+    sym = html.escape(symbol_raw)
+    tf = html.escape(str(timeframe or "").lower())
+
+    if exit_kind == "flipped":
+        hdr_en = f"🔴 <b>EXIT · FLIPPED | {sym} ({tf})</b>"
+        hdr_ar = f"🔴 <b>خروج · انقلاب الاتجاه | {sym} ({tf})</b>"
+    else:
+        hdr_en = f"⚪ <b>EXIT | {sym} ({tf})</b>"
+        hdr_ar = f"⚪ <b>خروج من الإشارة | {sym} ({tf})</b>"
+
+    lines: List[str] = []
+    if lang == "ar":
+        lines.append(hdr_ar)
+    elif lang == "en":
+        lines.append(hdr_en)
+    else:
+        lines.append(hdr_en)
+        lines.append(hdr_ar)
+
+    use_ar_only = lang == "ar"
+    closed_dir = str(tracked.get("direction") or "").lower()
+    if closed_dir == "short":
+        dir_txt = "▼ بيع" if use_ar_only else "▼ SHORT"
+    else:
+        dir_txt = "▲ شراء" if use_ar_only else "▲ LONG"
+
+    if lang == "ar":
+        reason_txt = html.escape(reason_ar)
+    elif lang == "en":
+        reason_txt = html.escape(reason_en)
+    else:
+        reason_txt = f"{html.escape(reason_en)} · {html.escape(reason_ar)}"
+    lines.append(f"<b>{dir_txt}</b> · {reason_txt}")
+
+    # Entry -> Exit price, directional Δ%, and hold duration
+    perf_parts: List[str] = []
+    entry_px = _finite(tracked.get("entry_price"))
+    exit_px = _finite(coin.get("price"))
+    has_entry = entry_px is not None and entry_px > 0.0
+    has_exit = exit_px is not None and exit_px > 0.0
+    if has_entry and has_exit:
+        if closed_dir == "short":
+            pnl_pct = ((entry_px - exit_px) / entry_px) * 100.0
+        else:
+            pnl_pct = ((exit_px - entry_px) / entry_px) * 100.0
+        if math.isfinite(pnl_pct):
+            perf_parts.append(
+                f"<code>{_format_price(entry_px)} → {_format_price(exit_px)}</code> (<code>{pnl_pct:+.2f}%</code>)"
+            )
+        else:
+            perf_parts.append(f"<code>{_format_price(entry_px)} → {_format_price(exit_px)}</code>")
+    elif has_entry:
+        lbl = "الدخول" if use_ar_only else "Entry"
+        perf_parts.append(f"{lbl}: <code>{_format_price(entry_px)}</code>")
+    elif has_exit:
+        lbl = "الخروج" if use_ar_only else "Exit"
+        perf_parts.append(f"{lbl}: <code>{_format_price(exit_px)}</code>")
+
+    entered_at = _finite(tracked.get("entered_at"))
+    if entered_at is not None:
+        now_s = time.time() if now_epoch is None else float(now_epoch)
+        hold_lbl = "المدة" if use_ar_only else "Held"
+        perf_parts.append(f"{hold_lbl}: <code>{_format_duration(now_s - entered_at)}</code>")
+
+    if perf_parts:
+        lines.append(" | ".join(perf_parts))
+
+    # Current EV / LCB & Dominant Regime (omit None / non-finite)
+    ctx_parts: List[str] = []
+    ev_val = _finite(sig.get("smoothed_ev"))
+    if ev_val is None:
+        ev_val = _finite(q.get("expected_value_atr"))
+    lcb_val = _finite(sig.get("smoothed_ev_lcb"))
+    if lcb_val is None:
+        lcb_val = _finite(q.get("ev_lcb"))
+    if ev_val is not None:
+        ctx_parts.append(f"EV: <code>{ev_val:+.2f} ATR</code>")
+    if lcb_val is not None:
+        ctx_parts.append(f"LCB: <code>{lcb_val:+.2f} ATR</code>")
+
+    dom_reg = str(sig.get("dominant_regime") or "").lower()
+    if dom_reg in _REGIME_LABELS:
+        en_r, ar_r = _REGIME_LABELS[dom_reg]
+        reg_lbl = ar_r if use_ar_only else en_r
+        reg_p = _finite(reg_probs.get(dom_reg))
+        if reg_p is not None:
+            ctx_parts.append(f"{html.escape(reg_lbl)} <code>{reg_p * 100.0:.0f}%</code>")
+        else:
+            ctx_parts.append(html.escape(reg_lbl))
+
+    if ctx_parts:
+        lines.append(" | ".join(ctx_parts))
+
+    reply_markup = _build_coin_reply_markup(symbol_raw, public_url)
     return "\n".join(lines), reply_markup
 
 
@@ -469,6 +606,7 @@ class TelegramDispatcher:
 
         self._scan_counts: Dict[Tuple[str, str], int] = {}
         self._cooldowns: Dict[Tuple[str, str, str, str], float] = {}
+        self._tracked_positions: Dict[Tuple[str, str], Dict[str, Any]] = {}
         self._queue: Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any]]]] = None
         self._worker_task: Optional[asyncio.Task[None]] = None
 
@@ -508,6 +646,17 @@ class TelegramDispatcher:
         while len(self._cooldowns) > _MAX_COOLDOWN_ENTRIES:
             self._cooldowns.pop(next(iter(self._cooldowns)), None)
 
+    def _prune_tracked_positions(self, now_s: float) -> None:
+        if not self._tracked_positions:
+            return
+        expired = [
+            k
+            for k, pos in self._tracked_positions.items()
+            if (now_s - float(pos.get("entered_at") or 0.0)) >= _TRACKED_TTL_SEC
+        ]
+        for k in expired:
+            self._tracked_positions.pop(k, None)
+
     def enqueue_transitions(
         self,
         *,
@@ -518,7 +667,7 @@ class TelegramDispatcher:
         rvol_map: Optional[Mapping[str, float]] = None,
         now_epoch: Optional[float] = None,
     ) -> int:
-        """Filter, deduplicate, cap, and enqueue eligible alerts without blocking scan latency."""
+        """Filter, deduplicate, cap, and enqueue eligible entry & exit alerts without blocking scan latency."""
         if self._is_pytest_blocked():
             return 0
         mkt = (market or "").strip().lower()
@@ -538,6 +687,10 @@ class TelegramDispatcher:
         if scan_count < 2:
             return 0
 
+        now_s = time.time() if now_epoch is None else float(now_epoch)
+        self._prune_cooldowns(now_s, config.cooldown_sec)
+        self._prune_tracked_positions(now_s)
+
         candidates: List[Tuple[int, int, float, str, str, str, Mapping[str, Any]]] = []
         for coin in coins:
             if not isinstance(coin, Mapping):
@@ -553,52 +706,138 @@ class TelegramDispatcher:
                 continue
             candidates.append((stage_tier, rank, -score, sym, direction, stage, coin))
 
-        if not candidates:
-            return 0
+        selected_entries: List[Tuple[str, str, str, int, Optional[float], str, Dict[str, Any]]] = []
+        if candidates:
+            candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+            for _, rank, _, sym, direction, stage, coin in candidates:
+                cd_key = (sym, tf, direction, stage)
+                prev_ts = self._cooldowns.get(cd_key)
+                if prev_ts is not None and config.cooldown_sec > 0 and (now_s - prev_ts) < float(config.cooldown_sec):
+                    self.skipped_cooldown_count += 1
+                    continue
 
-        candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-        now_s = time.time() if now_epoch is None else float(now_epoch)
-        self._prune_cooldowns(now_s, config.cooldown_sec)
+                sig = coin.get("signal_state") or {}
+                entry_px = _finite(sig.get("entry_price"))
+                if entry_px is None or entry_px <= 0.0:
+                    entry_px = _finite(coin.get("price"))
+                if entry_px is not None and entry_px <= 0.0:
+                    entry_px = None
 
-        selected: List[Tuple[str, Dict[str, Any]]] = []
-        for _, _, _, sym, direction, stage, coin in candidates:
-            cd_key = (sym, tf, direction, stage)
-            prev_ts = self._cooldowns.get(cd_key)
-            if prev_ts is not None and config.cooldown_sec > 0 and (now_s - prev_ts) < float(config.cooldown_sec):
-                self.skipped_cooldown_count += 1
-                continue
-
-            rvol_ratio = rvol_map.get(sym) if rvol_map else None
-            text, markup = format_signal_message(
-                coin=coin,
-                timeframe=tf,
-                stage=stage,
-                direction=direction,
-                engine_health=engine_health,
-                lang=config.lang,
-                public_url=config.public_url,
-                rvol_ratio=rvol_ratio,
-            )
-            self._cooldowns[cd_key] = now_s
-            selected.append((text, markup))
-            if len(selected) >= self._max_per_scan:
-                break
-
-        if not selected:
-            return 0
-
-        queue = self._ensure_queue_and_worker()
-        if queue is None:
-            return 0
+                rvol_ratio = rvol_map.get(sym) if rvol_map else None
+                text, markup = format_signal_message(
+                    coin=coin,
+                    timeframe=tf,
+                    stage=stage,
+                    direction=direction,
+                    engine_health=engine_health,
+                    lang=config.lang,
+                    public_url=config.public_url,
+                    rvol_ratio=rvol_ratio,
+                )
+                self._cooldowns[cd_key] = now_s
+                selected_entries.append((sym, direction, stage, rank, entry_px, text, markup))
+                if len(selected_entries) >= self._max_per_scan:
+                    break
 
         queued = 0
-        for text, markup in selected:
-            try:
-                queue.put_nowait((config, text, markup))
-                queued += 1
-            except asyncio.QueueFull:
-                logger.warning("Telegram alert queue full; dropping excess alert")
-                break
+        confirmed_enqueued_syms = set()
+        queue: Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any]]]] = None
+        if selected_entries:
+            queue = self._ensure_queue_and_worker()
+            if queue is not None:
+                for sym, direction, stage, rank, entry_px, text, markup in selected_entries:
+                    try:
+                        queue.put_nowait((config, text, markup))
+                        queued += 1
+                    except asyncio.QueueFull:
+                        logger.warning("Telegram alert queue full; dropping excess alert")
+                        break
+                    if stage == "confirmed":
+                        self._tracked_positions[(sym, tf)] = {
+                            "direction": direction,
+                            "entry_price": entry_px,
+                            "entered_at": now_s,
+                            "setup_rank": rank,
+                        }
+                        confirmed_enqueued_syms.add(sym)
+
+        # Exit detection strictly for previously alerted confirmed positions present in this scan
+        if self._tracked_positions:
+            exit_candidates: List[Tuple[Tuple[str, str], str, Dict[str, Any]]] = []
+            for coin in coins:
+                if not isinstance(coin, Mapping):
+                    continue
+                sym = str(coin.get("symbol") or "").upper()
+                if not sym or sym in confirmed_enqueued_syms:
+                    continue
+                pos_key = (sym, tf)
+                tracked = self._tracked_positions.get(pos_key)
+                if tracked is None:
+                    continue
+
+                sig = coin.get("signal_state") or {}
+                transition = str(sig.get("transition") or "steady").lower()
+                is_actionable = bool(sig.get("is_actionable"))
+                cur_dir = str(sig.get("direction") or "").lower()
+                old_dir = str(tracked.get("direction") or "").lower()
+
+                exit_kind: Optional[str] = None
+                reason_en = "Signal Exited"
+                reason_ar = "انتهاء الإشارة"
+
+                # Case A: explicit exited transition
+                if transition == "exited":
+                    exit_kind = "exited"
+                # Case B: flipped away without a qualifying/enqueued opposite FLIP alert
+                elif transition == "flipped" and cur_dir != old_dir:
+                    exit_kind = "flipped"
+                    if cur_dir == "short":
+                        reason_en = "Flipped to Short"
+                        reason_ar = "انقلاب إلى بيع"
+                    elif cur_dir == "long":
+                        reason_en = "Flipped to Long"
+                        reason_ar = "انقلاب إلى شراء"
+                    else:
+                        reason_en = "Flipped"
+                        reason_ar = "انقلاب الاتجاه"
+                # Case C: safe fallback for symbols actually present in this scan
+                elif (not is_actionable) or (cur_dir == "neutral"):
+                    exit_kind = "exited"
+
+                if exit_kind is None:
+                    continue
+
+                if not config.alert_exits:
+                    # Keep tracked state clean without sending alerts when exits are disabled
+                    self._tracked_positions.pop(pos_key, None)
+                    continue
+
+                text, markup = format_exit_alert(
+                    coin=coin,
+                    timeframe=tf,
+                    tracked=tracked,
+                    exit_kind=exit_kind,
+                    reason_en=reason_en,
+                    reason_ar=reason_ar,
+                    lang=config.lang,
+                    public_url=config.public_url,
+                    now_epoch=now_s,
+                )
+                exit_candidates.append((pos_key, text, markup))
+
+            if exit_candidates:
+                if queue is None:
+                    queue = self._ensure_queue_and_worker()
+                if queue is not None:
+                    for pos_key, text, markup in exit_candidates:
+                        try:
+                            queue.put_nowait((config, text, markup))
+                            queued += 1
+                            self._tracked_positions.pop(pos_key, None)
+                        except asyncio.QueueFull:
+                            logger.warning("Telegram alert queue full; dropping excess exit alert")
+                            break
+
         return queued
 
     async def _send_to_chat(
@@ -750,6 +989,8 @@ class TelegramDispatcher:
             "directions": list(config.directions),
             "max_rank": config.max_rank,
             "include_igniting_building": config.include_igniting_building,
+            "alert_exits": config.alert_exits,
+            "tracked_positions_count": len(self._tracked_positions),
             "cooldown_sec": config.cooldown_sec,
             "sent_count": self.sent_count,
             "skipped_cooldown_count": self.skipped_cooldown_count,
