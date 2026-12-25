@@ -38,8 +38,10 @@
 | **Database Migrations** | **13** (`0001..0013`) | Managed by `apps/api/migrator.py` (CI + startup auto-apply) |
 | **Automated Tests** | **73 files / 630 tests** | Vitest (`apps/web/tests`) + Pytest (`apps/api/tests`) + Playwright E2E (`chart.spec.ts`) |
 
-### Phase A–E Feature Matrix
+### Phase A–F Feature Matrix
 
+- **MersadX AI Chat Copilot (Phase F):** Persistent cross-route voice & text assistant (`Ctrl+Shift+K` / `Alt+M`) with a **2-tier architecture** (0-token deterministic local actions + `$0` Groq/Gemini/OpenRouter reasoning), **all 15 canonical AI schools** (single & multi-school combos + zero-bluff auto-draw), **hands-free Groq Whisper voice control** (`whisper-large-v3-turbo`, Arabic phonetic acronym recognition, `"أوكي أرسل"` / `"OK send"` trigger, smart silence auto-send, instant delete & undo), **Ghost Cursor Guided Mode**, **MersadScript v2 / Pro JS WASM code generation + self-healing auto-repair + live injection**, `/screener` filter bridge, `/journal` Edge Coach, and date-cited live news/macro Q&A.
+- **TradingView `CRYPTOCAP`-Aligned Top-125 Dominance & Indices:** `TOTAL`, `TOTAL2`, `TOTAL3`, `OTHERS`, `BTC.D`, `ETH.D`, `SOL.D`, `USDT.D`, `USDC.D`, `BNB.D`, `XRP.D`, `STABLE.D`, and `OTHERS.D` sum the exact **Top 125 native coins** after filtering wrapped, liquid-staked, restaked, yield-bearing stablecoin wrappers, and private-credit RWA tokens (`stETH`, `wstETH`, `WBTC`, `WETH`, `weETH`, `cbBTC`, `rETH`, `sUSDe`, `sUSDS`, `sDAI`, `USYC`, `BUIDL`, `figr_heloc`, etc.) with exact relative 24h `%` parity across top ribbon, footer, and `/markets` sidebar.
 - **Real-Time & Historical Crypto Orderflow:** Live Footprint with `Avg Size` mode, `$0` paginated historical `aggTrades` lookback cache, Volume Bubbles, Cumulative Volume Delta (CVD), 30-min letter TPO Market Profile, and Bar Stats directly on the candle pane.
 - **Multi-Pane Grid, Replay & Document PiP:** Up to `4x2` (8 synchronized panes) powered by a singleton `MarketFeedBus`, `1x–100x` multi-pane Replay with Indicator Tester equity curve, gapless wake-up candle recovery, live tab price ticker, and floating Document Picture-in-Picture mini-chart.
 - **Dual Scripting Engine & Importers:**
@@ -78,9 +80,9 @@
 | `/challenges` | Blind Candle ELO puzzle, 1v1 Duels (`?duel=`), Funded `$100K` Prop Challenge & Crowd Trade |
 | `/library` | Open-source MersadScript studies with 1-click `Try on Chart` launcher |
 | `/docs` | Interactive MersadScript DSL, Pro JS WASM & Platform/Tools Quick Reference |
-| `/features` | Categorized Phase A–E platform capabilities overview |
+| `/features` | Categorized Phase A–F platform capabilities overview (incl. MersadX AI Chat Copilot) |
 | `/plans` | Free / Pro / Premium feature matrix & upgrade ticket flow |
-| `/changelog` | Product release history (`v2.6`, `v2.5`, `v2.4`) |
+| `/changelog` | Product release history (`v2.7.0`, `v2.6`, `v2.5`, `v2.4`) |
 | `/offline` | PWA offline fallback route |
 | `/support` | Support, bug report & feature request tickets |
 | `/privacy` | Privacy Policy |
@@ -133,7 +135,8 @@ Mersadx-Platform/
 │   └── tests/                        # 66 Vitest suites + 1 Playwright E2E spec (13 tests)
 ├── apps/api/                         # FastAPI backend (Render Docker)
 │   ├── main.py                       # App entrypoint, AI routes, private script runner, webhook relay
-│   ├── market.py                     # OHLCV, quotes, dominance, news, fundamentals, calendar
+│   ├── ai_chat.py                    # Phase F AI Chat Copilot & Groq Whisper /transcribe router
+│   ├── market.py                     # OHLCV, quotes, CRYPTOCAP Top-125 dominance, news, fundamentals, calendar
 │   ├── crypto_providers.py           # Keyless Binance/MEXC/Bybit/OKX/Gate/CoinGecko/GeckoTerminal waterfall
 │   ├── news_feeds.py                 # Multi-source EN + native AR RSS aggregator & deduper
 │   ├── news_translate.py             # Financial-glossary-enhanced cached EN→AR translator
@@ -168,6 +171,16 @@ Migrations are linted for destructive SQL and applied automatically on pushes to
 | 11 | `20261214000011_v17_hardening.sql` | Expanded `ai_analyses.school` constraint, dead-letter telemetry columns & index tuning |
 | 12 | `20261218000012_paper_trading_server_fields.sql` | Server-side paper execution fields (`spread_bps`, `slippage_bps`, `commission_pct`, `leverage`) |
 | 13 | `20261223000013_templates_journal_sync.sql` | Cross-device Trade Journal sync (`user_preferences.journal_data_json`) |
+
+---
+
+## Keyboard Shortcuts
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl+Shift+K` / `Cmd+Shift+K` / `Alt+M` | Toggle persistent **MersadX AI Chat Copilot** from any route |
+| `Ctrl+K` / `Cmd+K` | Open Symbol Search modal (inside charting workspace) |
+| `Esc` | Close active modal or AI Chat drawer |
 
 ---
 
@@ -214,7 +227,8 @@ uvicorn main:app --reload --port 8000
 Optional backend environment variables (`apps/api/.env`):
 
 - `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_DB_URL` — Auth, RLS admin RPCs & `migrator.py`
-- `GROQ_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` — Free LLM router for AI summaries & EN→AR news translation
+- `GROQ_API_KEY` — Free LLM router for **MersadX AI Chat Copilot**, EN→AR news translation, and **Groq Whisper** (`whisper-large-v3-turbo`) hands-free voice transcription
+- `GEMINI_API_KEY`, `OPENROUTER_API_KEY` — Optional additional `$0` LLM providers for AI Chat fallback & consensus summaries
 - `CRON_SECRET` — Authenticates `alerts-cron` calls to `POST /api/v1/alerts/evaluate-due`
 - `TELEGRAM_BOT_TOKEN`, `RESEND_API_KEY` — Optional 24/7 Telegram & email alert delivery
 - `TWELVE_DATA_API_KEY`, `FINNHUB_API_KEY`, `ALPACA_API_KEY`, `ALPACA_API_SECRET` — Optional real-time equity/FX feeds (clean fallback to delayed Yahoo Finance when omitted)

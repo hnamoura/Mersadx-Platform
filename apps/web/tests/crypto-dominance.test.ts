@@ -6,6 +6,7 @@ import {
   computeTop125Dominance,
   formatDominanceDelta,
   formatDominancePct,
+  isExcludedConstituent,
   isStablecoinRow,
   normalizeCoinPaprikaTickers,
   type MarketCapCoinRow,
@@ -107,7 +108,8 @@ describe("TradingView-aligned Top-125 crypto dominance engine", () => {
     ].reduce((acc, k) => acc + (s.dominance[k as keyof typeof s.dominance]?.value ?? 0), 0);
     expect(sumTop10AndOthers).toBeCloseTo(100, 0);
 
-    // Real 24h deltas are populated
+    // Real 24h deltas are populated (both TradingView relative % and pp)
+    expect(s.dominance["BTC.D"]?.change24hRelPct).not.toBeNull();
     expect(s.dominance["BTC.D"]?.change24hPp).not.toBeNull();
     expect(s.totalChange24hPct).not.toBeNull();
     expect(s.total2Change24hPct).not.toBeNull();
@@ -115,13 +117,61 @@ describe("TradingView-aligned Top-125 crypto dominance engine", () => {
     expect(s.othersChange24hPct).not.toBeNull();
   });
 
-  it("excludes gold-backed tokens from STABLE.D and handles ticker collisions cleanly", () => {
+  it("excludes wrapped, liquid-staked, staked-stable & private-credit RWA tokens before selecting Top 125", () => {
+    expect(isExcludedConstituent({ id: "staked-ether", symbol: "steth", market_cap: 1 })).toBe(true);
+    expect(isExcludedConstituent({ id: "wrapped-steth", symbol: "wsteth", market_cap: 1 })).toBe(true);
+    expect(isExcludedConstituent({ id: "wrapped-bitcoin", symbol: "wbtc", market_cap: 1 })).toBe(true);
+    expect(isExcludedConstituent({ id: "figure-heloc", symbol: "figr_heloc", market_cap: 1 })).toBe(true);
+    expect(isExcludedConstituent({ id: "ethena-staked-usde", symbol: "susde", market_cap: 1 })).toBe(true);
+    expect(isExcludedConstituent({ id: "blackrock-usd-institutional-digital-liquidity-fund", symbol: "buidl", market_cap: 1 })).toBe(true);
+    expect(isExcludedConstituent({ id: "bitcoin", symbol: "btc", market_cap: 1 })).toBe(false);
+    // Dynamic CoinGecko category exclusion support
+    expect(
+      isExcludedConstituent({ id: "custom-lsd", symbol: "clsd", market_cap: 1 }, new Set(["custom-lsd"]))
+    ).toBe(true);
+
+    const rows: MarketCapCoinRow[] = [
+      ...buildMockTop130(),
+      { id: "staked-ether", symbol: "steth", market_cap: 30_000_000_000, market_cap_change_percentage_24h: 1.0 },
+      { id: "wrapped-bitcoin", symbol: "wbtc", market_cap: 14_000_000_000, market_cap_change_percentage_24h: 2.5 },
+      { id: "figure-heloc", symbol: "figr_heloc", market_cap: 12_000_000_000, market_cap_change_percentage_24h: 0.0 },
+      { id: "ethena-staked-usde", symbol: "susde", market_cap: 5_000_000_000, market_cap_change_percentage_24h: 0.1 },
+    ];
+    const snap = computeTop125Dominance(rows, { source: "coingecko_top125" });
+    expect(snap).not.toBeNull();
+    expect(snap!.coinCount).toBe(125);
+    expect(snap!.excludedCount).toBe(4);
+    // Total matches the clean native Top-125 sum without double-counting derivatives
+    const cleanSnap = computeTop125Dominance(buildMockTop130(), { source: "coingecko_top125" });
+    expect(snap!.totalUsd).toBe(cleanSnap!.totalUsd);
+    expect(snap!.dominance["BTC.D"]?.value).toBe(cleanSnap!.dominance["BTC.D"]?.value);
+  });
+
+  it("computes TradingView exact relative 24h % change for dominance metrics", () => {
+    const snap = computeTop125Dominance([
+      { id: "bitcoin", symbol: "btc", market_cap: 600, market_cap_change_percentage_24h: 20 }, // prev 500
+      { id: "ethereum", symbol: "eth", market_cap: 400, market_cap_change_percentage_24h: 0 }, // prev 400
+    ]);
+    expect(snap).not.toBeNull();
+    // curr BTC.D = 60%, prev BTC.D = 500/900 = 55.5556%, rel = +8.00%, pp = +4.4444
+    expect(snap!.dominance["BTC.D"]?.value).toBe(60);
+    expect(snap!.dominance["BTC.D"]?.change24hRelPct).toBeCloseTo(8.0, 2);
+    expect(snap!.dominance["BTC.D"]?.change24hPp).toBeCloseTo(4.4444, 3);
+  });
+
+  it("excludes gold-backed & staked-stable wrappers from STABLE.D and handles ticker collisions cleanly", () => {
     expect(isStablecoinRow({ id: "tether-gold", symbol: "xaut", market_cap: 1 })).toBe(false);
     expect(isStablecoinRow({ id: "pax-gold", symbol: "paxg", market_cap: 1 })).toBe(false);
+    expect(isStablecoinRow({ id: "ethena-staked-usde", symbol: "susde", market_cap: 1 })).toBe(false);
+    expect(isStablecoinRow({ id: "susds", symbol: "susds", market_cap: 1 })).toBe(false);
+    expect(isStablecoinRow({ id: "savings-dai", symbol: "sdai", market_cap: 1 })).toBe(false);
+    expect(isStablecoinRow({ id: "blackrock-usd-institutional-digital-liquidity-fund", symbol: "buidl", market_cap: 1 })).toBe(false);
     expect(isStablecoinRow({ id: "tether", symbol: "usdt", market_cap: 1 })).toBe(true);
     expect(isStablecoinRow({ id: "usdt-tether", symbol: "USDT", market_cap: 1 })).toBe(true);
     expect(isStablecoinRow({ id: "ripple-usd", symbol: "rlusd", market_cap: 1 })).toBe(true);
     expect(isStablecoinRow({ id: "ethena-usde", symbol: "usde", market_cap: 1 })).toBe(true);
+    expect(isStablecoinRow({ id: "gho", symbol: "gho", market_cap: 1 })).toBe(true);
+    expect(isStablecoinRow({ id: "global-dollar", symbol: "usdg", market_cap: 1 })).toBe(true);
   });
 
   it("returns null gracefully on empty or invalid inputs (never fake 0.00%)", () => {
@@ -220,6 +270,31 @@ describe("TradingView-aligned Top-125 crypto dominance engine", () => {
     expect(screen.getByTestId("dom-row-SOL.D").tagName.toLowerCase()).toBe("div");
     fireEvent.click(screen.getByTestId("dom-cap-TOTAL3"));
     expect(onOpenChart).toHaveBeenCalledWith("TOTAL3");
+  });
+
+  it("renders full untruncated TOTAL, TOTAL2, TOTAL3, OTHERS labels with dir='ltr' in Arabic RTL", () => {
+    window.localStorage.setItem("mersadx:locale", "ar");
+    const snap = computeTop125Dominance(buildMockTop130(), { source: "coingecko_top125" });
+
+    render(
+      React.createElement(
+        LocaleProvider,
+        null,
+        React.createElement(CryptoDominanceCard, { snapshot: snap })
+      )
+    );
+
+    for (const capTicker of ["TOTAL", "TOTAL2", "TOTAL3", "OTHERS"] as const) {
+      const card = screen.getByTestId(`dom-cap-${capTicker}`);
+      expect(card.textContent).toContain(capTicker);
+      const labelEl = Array.from(card.querySelectorAll("span[dir='ltr']")).find(
+        (el) => el.textContent?.trim() === capTicker
+      );
+      expect(labelEl).toBeTruthy();
+      expect(labelEl?.getAttribute("dir")).toBe("ltr");
+      expect(labelEl?.className).toContain("whitespace-nowrap");
+      expect(labelEl?.className).not.toContain("truncate");
+    }
   });
 
   it("renders unavailable state (—) rather than fake 0.00% when snapshot is null", () => {

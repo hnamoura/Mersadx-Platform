@@ -157,7 +157,7 @@ export const JournalFullView: React.FC<JournalFullViewProps> = ({
   };
 
   return (
-    <main dir={dir} className="max-w-7xl mx-auto px-4 py-6 pb-24 lg:pb-12 space-y-5">
+    <main dir={dir} className="max-w-7xl mx-auto px-4 py-6 pb-24 space-y-5">
       {/* Page Header & Actions */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="space-y-1">

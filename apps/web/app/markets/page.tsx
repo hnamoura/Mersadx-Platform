@@ -286,7 +286,7 @@ export default function MarketsPage() {
       </div>
 
       <div className="flex-1 flex overflow-hidden">
-        <aside className="hidden md:flex w-60 border-e border-border glass-panel shrink-0 flex-col p-3 overflow-y-auto">
+        <aside className="hidden md:flex w-64 border-e border-border glass-panel shrink-0 flex-col p-3 pb-20 overflow-y-auto">
           <h3 className="text-xs font-semibold text-muted mb-3">
             {tx("الفئات", "Categories")}
           </h3>
@@ -373,7 +373,7 @@ export default function MarketsPage() {
         </aside>
 
         <main className="flex-1 min-w-0 overflow-hidden flex flex-col">
-          <div className="overflow-y-auto p-3 flex-1 space-y-3">
+          <div className="overflow-y-auto p-3 pb-20 flex-1 space-y-3">
             {viewMode === "derivatives" ? (
               <div className="space-y-3">
                 <div className="text-xs text-muted">

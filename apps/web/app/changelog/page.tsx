@@ -14,6 +14,28 @@ const RELEASES: Array<{
   highlightsEn: string[];
 }> = [
   {
+    version: "v2.7.0",
+    date: "2026-12-25",
+    titleAr: "المرحلة F: مساعد مرصاد AI التفاعلي، التحكم الصوتي Groq Whisper، وتوافق هيمنة TradingView CRYPTOCAP",
+    titleEn: "Phase F: MersadX AI Chat Copilot, Groq Whisper Hands-Free Voice & TradingView CRYPTOCAP Dominance Parity",
+    highlightsAr: [
+      "إطلاق مساعد مرصاد الذكي العابر للصفحات (Ctrl+Shift+K / Alt+M) بمعمارية من طبقتين: أوامر محلية فورية بـ 0 توكن + استدلال $0 عبر Groq/Gemini/OpenRouter مع وضع «موجّه» بالمؤشر الذكي وتراجع فوري Undo.",
+      "دعم جميع مدارس التحليل الـ 15 بشكل فردي أو مركّب (إليوت، الهارمونيك، وايكوف، النماذج، حركة السعر، السيولة، الدايفرجنس، بروفايل الحجم، MTF، النظام، جان، SMC، ICT، فيبوناتشي، الدعم والمقاومة) مع رسم تلقائي موثق.",
+      "تحكم صوتي حر عبر Groq Whisper (whisper-large-v3-turbo) مع تمييز الاختصارات العربية/الإنجليزية، عبارة الإرسال «أوكي أرسل»، إرسال ذكي عند الصمت، وحذف وتراجع فوري دون استهلاك حصة المحادثة.",
+      "توليد وإصلاح ذاتي وحقن مباشر لسكربتات MersadScript v2 وPro JS (WASM)، جسر فلاتر /screener، مدرب أداء /journal، وإجابات أخبار وماكرو بمصادر مؤرخة.",
+      "توحيد حسابات TOTAL وTOTAL2 وTOTAL3 وOTHERS وهيمنة BTC.D/ETH.D/SOL.D/USDT.D/USDC.D/BNB.D/XRP.D/STABLE.D/OTHERS.D وفق منهجية TradingView CRYPTOCAP لأفضل 125 عملة أصلية بعد استبعاد المشتقات المغلفة والرهن السائل (stETH، wstETH، WBTC، WETH، sUSDe، BUIDL، figr_heloc) مع تغيير 24س النسبي.",
+      "إصلاح اقتطاع أسماء TOTAL/TOTAL2/TOTAL3/OTHERS في واجهة /markets العربية (RTL) وإضافة حشوة سفلية تمنع تداخل زر المساعد العائم مع الصفوف السفلية.",
+    ],
+    highlightsEn: [
+      "Launched persistent cross-route MersadX AI Chat Copilot (Ctrl+Shift+K / Alt+M) with 2-tier architecture: 0-token local deterministic commands + $0 Groq/Gemini/OpenRouter reasoning, Guided Ghost Cursor mode, and full Undo.",
+      "Wired all 15 canonical AI analysis schools (single & multi-school combos) with zero-bluff Auto-Draw directly onto the active chart.",
+      "Added hands-free Groq Whisper (whisper-large-v3-turbo) voice control with Arabic phonetic acronym recognition, \"OK send\" voice trigger, smart silence auto-submit, and instant delete/undo without deducting chat quota.",
+      "Enabled MersadScript v2 / Pro JS (WASM) code generation with self-healing auto-repair and live chart injection, /screener filter bridge, /journal Edge Coach, and date-cited live news/macro Q&A.",
+      "Aligned TOTAL, TOTAL2, TOTAL3, OTHERS, and BTC.D/ETH.D/SOL.D/USDT.D/USDC.D/BNB.D/XRP.D/STABLE.D/OTHERS.D with TradingView CRYPTOCAP Top-125 native coins (excluding wrapped, liquid-staked, staked-stable & private-credit RWA tokens like stETH, wstETH, WBTC, WETH, sUSDe, BUIDL, figr_heloc) using exact relative 24h % changes.",
+      "Fixed RTL truncation of TOTAL/TOTAL2/TOTAL3/OTHERS cards in /markets and added bottom scroll padding across scrollable routes so the AI Chat FAB never overlaps bottom rows.",
+    ],
+  },
+  {
     version: "v2.6",
     date: "2026-12-24",
     titleAr: "أخبار متعددة المصادر بالعربية الأصلية، شعارات أصول موحدة، وأدوات Phases D & E",
@@ -76,7 +98,7 @@ export default function ChangelogPage() {
     <div className="min-h-screen bg-bg text-text selection:bg-accent/30 flex flex-col">
       <MarketingNav activePath="/changelog" />
 
-      <main className="max-w-4xl mx-auto px-6 py-12 flex-1 w-full">
+      <main className="max-w-4xl mx-auto px-6 py-12 pb-20 flex-1 w-full">
         <div className="flex items-center gap-3 mb-10">
           <h1 className="text-3xl font-bold tracking-tight">
             {tx("سجل التحديثات", "Changelog")}

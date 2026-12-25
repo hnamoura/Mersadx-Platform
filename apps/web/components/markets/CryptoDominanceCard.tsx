@@ -68,8 +68,8 @@ export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
           onClick={() => setShowBasisInfo((v) => !v)}
           className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border border-border/80 bg-surface-2 text-[10px] font-medium text-muted hover:text-text hover:border-accent/50 transition-colors shrink-0"
           title={tx(
-            "أساس أفضل 125 عملة (متوافق مع TradingView CRYPTOCAP)",
-            "TradingView CRYPTOCAP Top-125 Market Cap Basis"
+            "منهجية أفضل 125 عملة أصلية بدون المشتقات المغلفة (TradingView CRYPTOCAP)",
+            "TradingView CRYPTOCAP Top-125 native coins (excl. wrapped/staked derivatives)"
           )}
         >
           <Info className="w-2.5 h-2.5 shrink-0" />
@@ -83,17 +83,18 @@ export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
           className="rounded border border-border/70 bg-surface-2/70 px-2 py-1.5 text-[10px] text-muted leading-relaxed space-y-0.5"
         >
           <p className="text-text font-medium">
-            {tx("أساس أفضل 125 عملة", "TV Top-125 Basis")}
+            {tx("أساس أفضل 125 عملة أصلية (CRYPTOCAP)", "TV Top-125 Basis (Ex-Wrapped)")}
           </p>
           <p>
             {tx(
-              "تُحسب النسب من مجموع القيمة السوقية لأكبر 125 عملة رقمية (CRYPTOCAP).",
-              "Computed from real market caps of the top 125 coins (CRYPTOCAP basis)."
+              "تُحسب TOTAL من أكبر 125 عملة أصلية بعد استبعاد المشتقات المغلفة والمربوطة والرهن السائل (مثل stETH وWBTC وWETH وsUSDe وBUIDL). يعرض التغيير 24س النسبة المئوية النسبية تماماً مثل TradingView.",
+              "TOTAL sums the Top 125 native coins excluding wrapped, liquid-staked, restaked & private-credit RWA tokens (e.g. stETH, WBTC, WETH, sUSDe, BUIDL). 24h % uses TradingView's relative dominance change."
             )}
           </p>
           {snapshot && (
             <p className="font-mono tabular-nums" dir="ltr">
               {sourceLabel} · n={snapshot.coinCount}
+              {snapshot.excludedCount ? ` · excl=${snapshot.excludedCount}` : ""}
               {snapshot.stale ? " · stale" : ""}
             </p>
           )}
@@ -116,7 +117,9 @@ export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
             {SIDEBAR_DOMINANCE_ORDER.map((ticker) => {
               const metric = snapshot.dominance[ticker];
               const pct = metric?.value ?? null;
-              const deltaText = formatDominanceDelta(metric?.change24hPp ?? null);
+              const relDelta = metric?.change24hRelPct ?? null;
+              const deltaText = formatDominanceDelta(relDelta);
+              const ppDeltaText = formatDominanceDelta(metric?.change24hPp ?? null);
               const barWidth =
                 pct != null && Number.isFinite(pct)
                   ? Math.max(0, Math.min(100, pct))
@@ -124,16 +127,17 @@ export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
               const chartable =
                 Boolean(onOpenChart) && CHARTABLE_DOMINANCE_SYMBOLS.has(ticker);
               const titleText = metric
-                ? `${locale === "ar" ? metric.labelAr : metric.labelEn} (${ticker}): ${formatDominancePct(metric.value)} · ${formatCompactUsd(metric.marketCapUsd)}${chartable ? (locale === "ar" ? " — اضغط لفتح الرسم" : " — Click to open chart") : ""}`
+                ? `${locale === "ar" ? metric.labelAr : metric.labelEn} (${ticker}): ${formatDominancePct(metric.value)}${deltaText ? ` (${deltaText} rel${ppDeltaText ? ` · ${ppDeltaText.replace("%", "")} pp` : ""})` : ""} · ${formatCompactUsd(metric.marketCapUsd)}${chartable ? (locale === "ar" ? " — اضغط لفتح الرسم" : " — Click to open chart") : ""}`
                 : `${ticker}: —`;
 
               const rowContent = (
                 <>
                   <div className="flex items-center justify-between gap-1 text-[11px] font-mono tabular-nums">
-                    <span className="flex items-center gap-1.5 min-w-0">
+                    <span className="flex items-center gap-1.5 min-w-0 shrink-0">
                       <AssetIcon symbol={ticker} size={15} />
                       <span
-                        className={`truncate font-medium ${
+                        dir="ltr"
+                        className={`whitespace-nowrap shrink-0 font-medium ${
                           chartable
                             ? "text-muted group-hover:text-accent transition-colors"
                             : "text-muted"
@@ -146,10 +150,10 @@ export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
                       {deltaText && (
                         <span
                           dir="ltr"
-                          className={`text-[10px] ${
-                            (metric?.change24hPp ?? 0) > 0
+                          className={`text-[10px] whitespace-nowrap ${
+                            (relDelta ?? 0) > 0
                               ? "text-up"
-                              : (metric?.change24hPp ?? 0) < 0
+                              : (relDelta ?? 0) < 0
                                 ? "text-down"
                                 : "text-muted"
                           }`}
@@ -209,17 +213,19 @@ export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
                 Boolean(onOpenChart) && CHARTABLE_DOMINANCE_SYMBOLS.has(capTicker);
               const chg = cap.change24hPct;
               const inner = (
-                <>
+                <div dir="ltr" className="space-y-0.5">
                   <div className="flex items-center justify-between gap-1 text-[10px]">
-                    <span className="inline-flex items-center gap-1 font-mono text-muted group-hover:text-accent transition-colors min-w-0">
-                      <AssetIcon symbol={capTicker} size={13} />
-                      <span className="truncate">{capTicker}</span>
+                    <span className="inline-flex items-center gap-1 font-mono font-semibold text-muted group-hover:text-accent transition-colors shrink-0 whitespace-nowrap">
+                      <AssetIcon symbol={capTicker} size={12} />
+                      <span dir="ltr" className="whitespace-nowrap shrink-0">
+                        {capTicker}
+                      </span>
                     </span>
                     {chg != null && (
                       <span
                         dir="ltr"
-                        className={`font-mono tabular-nums ${
-                          chg >= 0 ? "text-up" : "text-down"
+                        className={`font-mono tabular-nums text-[9px] font-medium px-1 py-px rounded shrink-0 whitespace-nowrap ${
+                          chg >= 0 ? "bg-up/12 text-up" : "bg-down/12 text-down"
                         }`}
                       >
                         {chg >= 0 ? "+" : ""}
@@ -229,11 +235,11 @@ export const CryptoDominanceCard: React.FC<CryptoDominanceCardProps> = ({
                   </div>
                   <div
                     dir="ltr"
-                    className="font-mono tabular-nums text-[11px] font-semibold text-text text-start mt-0.5"
+                    className="font-mono tabular-nums text-[11px] font-semibold text-text text-start"
                   >
                     {formatCompactUsd(cap.valueUsd)}
                   </div>
-                </>
+                </div>
               );
 
               if (chartable) {

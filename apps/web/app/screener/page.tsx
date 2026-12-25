@@ -870,7 +870,7 @@ export default function ScreenerPage() {
       )}
 
       <div className="flex-1 flex overflow-hidden">
-        <aside className="hidden md:flex w-64 border-e border-border glass-panel shrink-0 flex-col p-3 overflow-y-auto">
+        <aside className="hidden md:flex w-64 border-e border-border glass-panel shrink-0 flex-col p-3 pb-20 overflow-y-auto">
           <div className="space-y-4">
             {isCrypto && (
               <div>
@@ -1050,7 +1050,7 @@ export default function ScreenerPage() {
         </aside>
 
         <main className="flex-1 min-w-0 overflow-hidden flex flex-col">
-          <div className="overflow-y-auto p-3 flex-1">
+          <div className="overflow-y-auto p-3 pb-20 flex-1">
             <div className="rounded-lg glass-surface overflow-x-auto">
             <table className="w-full text-start border-collapse tabular-nums">
               <thead className="border-b border-border/70 text-xs text-muted bg-surface/90 sticky top-0 z-10">

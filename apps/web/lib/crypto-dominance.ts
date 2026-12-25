@@ -66,7 +66,9 @@ export interface DominanceMetric {
   labelAr: string;
   /** Percentage of Top-125 TOTAL market cap (0..100). */
   value: number;
-  /** Implied 24h dominance change in percentage points (pp), or null if unavailable. */
+  /** TradingView-aligned 24h relative % change: ((currDom - prevDom) / prevDom) * 100, or null if unavailable. */
+  change24hRelPct: number | null;
+  /** Implied 24h dominance change in percentage points (pp): currDom - prevDom, or null if unavailable. */
   change24hPp: number | null;
   /** Underlying market cap in USD. */
   marketCapUsd: number;
@@ -94,6 +96,8 @@ export interface CryptoDominanceSnapshot {
   basis: "tv-top-125";
   source: "coingecko_top125" | "coinpaprika_top125" | "custom";
   coinCount: number;
+  /** Number of wrapped / liquid-staked / private-credit RWA constituents excluded before selecting Top 125. */
+  excludedCount?: number;
   updatedAt: number;
   stale?: boolean;
   /** Aggregate market-cap indices (USD). */
@@ -116,6 +120,114 @@ export interface CryptoDominanceSnapshot {
   caps: Record<MarketCapTicker, MarketCapMetric>;
   /** Optional sentiment indicator attached by API route. */
   fearGreed?: FearGreedSnapshot;
+}
+
+/**
+ * Explicit maintainable exclusion set matching TradingView `CRYPTOCAP` methodology:
+ * excludes wrapped, liquid-staked, restaked, yield-bearing stablecoin wrappers, and
+ * non-tradable private-credit RWA tokens so market caps are never double-counted.
+ */
+export const EXCLUDED_DERIVATIVE_IDS = new Set<string>([
+  "staked-ether",
+  "lido-staked-ether",
+  "wrapped-steth",
+  "wrapped-lido-staked-ether",
+  "wrapped-bitcoin",
+  "weth",
+  "wrapped-eeth",
+  "ether-fi-staked-eth",
+  "coinbase-wrapped-btc",
+  "coinbase-wrapped-staked-eth",
+  "rocket-pool-eth",
+  "mantle-staked-ether",
+  "cmeth",
+  "kelp-dao-restaked-eth",
+  "renzo-restaked-eth",
+  "lido-staked-sol",
+  "jito-staked-sol",
+  "marinade-staked-sol",
+  "binance-staked-sol",
+  "wrapped-beacon-eth",
+  "staked-frax-ether",
+  "stakewise-v3-oseth",
+  "sweth",
+  "pufeth",
+  "ankreth",
+  "tbtc",
+  "ignition-fbtc",
+  "solv-btc",
+  "lombard-staked-btc",
+  "susds",
+  "staked-usds",
+  "ethena-staked-usde",
+  "staked-usde",
+  "savings-dai",
+  "hashnote-usyc",
+  "circle-usyc",
+  "blackrock-usd-institutional-digital-liquidity-fund",
+  "figure-heloc",
+  "figr_heloc",
+  "figr-heloc",
+]);
+
+/** Fallback derivative symbol exclusions when provider IDs use non-CoinGecko slugs. */
+export const EXCLUDED_DERIVATIVE_SYMBOLS = new Set<string>([
+  "steth",
+  "wsteth",
+  "wbtc",
+  "weth",
+  "weeth",
+  "eeth",
+  "cbbtc",
+  "cbeth",
+  "reth",
+  "meth",
+  "cmeth",
+  "rseth",
+  "ezeth",
+  "stsol",
+  "jitosol",
+  "msol",
+  "bnsol",
+  "wbeth",
+  "sfrxeth",
+  "oseth",
+  "sweth",
+  "pufeth",
+  "ankreth",
+  "tbtc",
+  "fbtc",
+  "solvbtc",
+  "lbtc",
+  "susds",
+  "susde",
+  "sdai",
+  "usyc",
+  "buidl",
+  "figr_heloc",
+]);
+
+/**
+ * Returns true if a coin row represents a wrapped/liquid-staked/staked-stable
+ * derivative or excluded non-tradable RWA token that TradingView CRYPTOCAP skips.
+ */
+export function isExcludedConstituent(
+  row: MarketCapCoinRow,
+  extraExcludedIds?: ReadonlySet<string>
+): boolean {
+  const id = (row.id ?? "").trim().toLowerCase();
+  const sym = (row.symbol ?? "").trim().toLowerCase();
+  if (!id && !sym) return false;
+  if (id && (EXCLUDED_DERIVATIVE_IDS.has(id) || extraExcludedIds?.has(id))) return true;
+  // CoinPaprika slugs follow "<sym>-<slug>" e.g. "steth-lido-staked-ether"
+  const strippedCpId = id.replace(/^[a-z0-9_]+-/, "");
+  if (
+    strippedCpId &&
+    (EXCLUDED_DERIVATIVE_IDS.has(strippedCpId) || extraExcludedIds?.has(strippedCpId))
+  ) {
+    return true;
+  }
+  return Boolean(sym && EXCLUDED_DERIVATIVE_SYMBOLS.has(sym));
 }
 
 /** Well-known USD-pegged stablecoins (explicit IDs prevent colliding with gold tokens like XAUT). */
@@ -141,11 +253,11 @@ const STABLECOIN_IDS = new Set<string>([
   "pax-dollar",
   "frax",
   "crvusd",
+  "gho",
   "liquity-usd",
   "gemini-dollar",
   "nusd",
   "susd",
-  "blackrock-usd-institutional-digital-liquidity-fund",
   "usdtb",
   "apxusd",
   "usdk",
@@ -178,11 +290,11 @@ const STABLECOIN_SYMBOLS = new Set<string>([
   "usdp",
   "frax",
   "crvusd",
+  "gho",
   "lusd",
   "gusd",
   "susd",
   "usdtb",
-  "buidl",
   "usdy",
   "apxusd",
 ]);
@@ -214,6 +326,8 @@ export function isStablecoinRow(row: MarketCapCoinRow): boolean {
   const id = (row.id ?? "").trim().toLowerCase();
   const sym = (row.symbol ?? "").trim().toLowerCase();
   if (!id && !sym) return false;
+  // Never count excluded staked/yield-bearing wrappers (e.g. sUSDe, sUSDS, sDAI, USYC, BUIDL)
+  if (isExcludedConstituent(row)) return false;
   // Explicitly guard gold-backed tokens whose names/tickers resemble USD stables
   if (sym === "xaut" || sym === "paxg" || id.includes("tether-gold") || id.includes("pax-gold")) {
     return false;
@@ -238,7 +352,7 @@ function matchesTrackedAsset(row: MarketCapCoinRow, def: TrackedAssetDef): boole
  */
 function inferPriorCap(cap: number, chgPct: number | null | undefined): number | null {
   if (!Number.isFinite(cap) || cap <= 0) return null;
-  if (chgPct == null || !Number.isFinite(chgPct) || chgPct <= -99.9) return null;
+  if (chgPct == null || !Number.isFinite(chgPct) || chgPct <= -99) return null;
   const denom = 1 + chgPct / 100;
   if (!Number.isFinite(denom) || denom <= 0) return null;
   return cap / denom;
@@ -293,12 +407,17 @@ export function computeTop125Dominance(
     updatedAt?: number;
     topN?: number;
     fearGreed?: FearGreedSnapshot;
+    /** Optional dynamically fetched CoinGecko category exclusions (liquid-staking, wrapped, bridged). */
+    extraExcludedIds?: ReadonlySet<string>;
   }
 ): CryptoDominanceSnapshot | null {
   if (!Array.isArray(rawRows) || rawRows.length === 0) return null;
 
   const topN = options?.topN ?? TV_TOP_N;
-  const validRows = rawRows
+  const seenIds = new Set<string>();
+  let excludedCount = 0;
+
+  const dedupedValid = rawRows
     .filter((r) => {
       const cap = Number(r?.market_cap);
       return Number.isFinite(cap) && cap > 0;
@@ -313,7 +432,20 @@ export function computeTop125Dominance(
           : null,
     }))
     .sort((a, b) => (b.market_cap as number) - (a.market_cap as number))
-    .slice(0, topN);
+    .filter((r) => {
+      const normId = (r.id ?? "").trim().toLowerCase();
+      if (normId) {
+        if (seenIds.has(normId)) return false;
+        seenIds.add(normId);
+      }
+      if (isExcludedConstituent(r, options?.extraExcludedIds)) {
+        excludedCount += 1;
+        return false;
+      }
+      return true;
+    });
+
+  const validRows = dedupedValid.slice(0, topN);
 
   if (validRows.length === 0) return null;
 
@@ -347,23 +479,35 @@ export function computeTop125Dominance(
   const { priorTotal: rawTotalPrior, coverage: totalCov } = computeGroupPriorCap(validRows);
   const scaledTotalPrior = totalCov >= 0.85 && rawTotalPrior > 0 ? rawTotalPrior / totalCov : null;
 
-  const buildSingleDeltaPp = (cap: number, rowChg: number | null | undefined): number | null => {
-    if (!scaledTotalPrior || scaledTotalPrior <= 0) return null;
+  const buildSingleDeltas = (
+    cap: number,
+    rowChg: number | null | undefined
+  ): { pp: number | null; relPct: number | null } => {
+    if (!scaledTotalPrior || scaledTotalPrior <= 0) return { pp: null, relPct: null };
     const prevCap = inferPriorCap(cap, rowChg);
-    if (prevCap === null) return null;
+    if (prevCap === null) return { pp: null, relPct: null };
     const currPct = (cap / totalUsd) * 100;
     const prevPct = (prevCap / scaledTotalPrior) * 100;
-    return round4(currPct - prevPct);
+    return {
+      pp: round4(currPct - prevPct),
+      relPct: prevPct > 0 ? round2(((currPct - prevPct) / prevPct) * 100) : null,
+    };
   };
 
-  const buildGroupDeltaPp = (cap: number, rows: readonly MarketCapCoinRow[]): number | null => {
-    if (!scaledTotalPrior || scaledTotalPrior <= 0) return null;
+  const buildGroupDeltas = (
+    cap: number,
+    rows: readonly MarketCapCoinRow[]
+  ): { pp: number | null; relPct: number | null } => {
+    if (!scaledTotalPrior || scaledTotalPrior <= 0) return { pp: null, relPct: null };
     const { priorTotal, coverage } = computeGroupPriorCap(rows);
-    if (coverage < 0.85 || priorTotal <= 0) return null;
+    if (coverage < 0.85 || priorTotal <= 0) return { pp: null, relPct: null };
     const scaledPrev = priorTotal / coverage;
     const currPct = (cap / totalUsd) * 100;
     const prevPct = (scaledPrev / scaledTotalPrior) * 100;
-    return round4(currPct - prevPct);
+    return {
+      pp: round4(currPct - prevPct),
+      relPct: prevPct > 0 ? round2(((currPct - prevPct) / prevPct) * 100) : null,
+    };
   };
 
   const dominance: Record<DominanceTicker, DominanceMetric | null> = {
@@ -387,12 +531,14 @@ export function computeTop125Dominance(
     const cap = Number(matched.market_cap);
     if (!Number.isFinite(cap) || cap <= 0) continue;
     const chg24 = matched.market_cap_change_percentage_24h ?? null;
+    const deltas = buildSingleDeltas(cap, chg24);
     dominance[def.ticker] = {
       ticker: def.ticker,
       labelEn: def.labelEn,
       labelAr: def.labelAr,
       value: round2((cap / totalUsd) * 100),
-      change24hPp: buildSingleDeltaPp(cap, chg24),
+      change24hRelPct: deltas.relPct,
+      change24hPp: deltas.pp,
       marketCapUsd: cap,
       marketCapChange24hPct: chg24 != null ? round2(chg24) : null,
       color: def.color,
@@ -400,6 +546,7 @@ export function computeTop125Dominance(
   }
 
   const stableChange24hPct = computeGroupChange24hPct(stableCapUsd, stableRows);
+  const stableDeltas = buildGroupDeltas(stableCapUsd, stableRows);
   dominance["STABLE.D"] =
     stableCapUsd > 0
       ? {
@@ -407,7 +554,8 @@ export function computeTop125Dominance(
           labelEn: "Stablecoins",
           labelAr: "العملات المستقرة",
           value: round2((stableCapUsd / totalUsd) * 100),
-          change24hPp: buildGroupDeltaPp(stableCapUsd, stableRows),
+          change24hRelPct: stableDeltas.relPct,
+          change24hPp: stableDeltas.pp,
           marketCapUsd: stableCapUsd,
           marketCapChange24hPct: stableChange24hPct,
           color: "#10b981",
@@ -415,6 +563,7 @@ export function computeTop125Dominance(
       : null;
 
   const othersChange24hPct = computeGroupChange24hPct(othersUsd, othersRows);
+  const othersDeltas = buildGroupDeltas(othersUsd, othersRows);
   dominance["OTHERS.D"] =
     othersUsd > 0
       ? {
@@ -422,7 +571,8 @@ export function computeTop125Dominance(
           labelEn: "Others (Ex. Top 10)",
           labelAr: "باقي العملات (عدا أول 10)",
           value: round2((othersUsd / totalUsd) * 100),
-          change24hPp: buildGroupDeltaPp(othersUsd, othersRows),
+          change24hRelPct: othersDeltas.relPct,
+          change24hPp: othersDeltas.pp,
           marketCapUsd: othersUsd,
           marketCapChange24hPct: othersChange24hPct,
           color: "#8b5cf6",
@@ -481,6 +631,7 @@ export function computeTop125Dominance(
     basis: "tv-top-125",
     source: options?.source ?? "coingecko_top125",
     coinCount: validRows.length,
+    excludedCount,
     updatedAt: options?.updatedAt ?? Date.now(),
     totalUsd,
     total2Usd,

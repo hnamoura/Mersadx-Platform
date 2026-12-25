@@ -286,7 +286,7 @@ export default function ToolsHubPage() {
     <div dir={dir} className="min-h-screen glass-app-bg text-text flex flex-col selection:bg-accent/30">
       <MarketingNav activePath="/tools" />
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6 flex-1 w-full">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 pb-20 space-y-6 flex-1 w-full">
         {/* Hero header */}
         <header className="rounded-2xl glass-panel p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1.5">

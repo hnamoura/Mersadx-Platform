@@ -777,20 +777,44 @@ async def _fetch_quote(client: httpx.AsyncClient, symbol: str, name_en: str, nam
         return None
 
     price = meta.get("regularMarketPrice")
-    prev = meta.get("chartPreviousClose") or meta.get("previousClose") or price
+    prev = (
+        meta.get("previousClose")
+        or meta.get("regularMarketPreviousClose")
+        or meta.get("chartPreviousClose")
+    )
     if price is None:
         return None
-    change = float(price) - float(prev) if prev else 0.0
-    change_percent = (change / float(prev) * 100.0) if prev else 0.0
+    price_f = float(price)
+    prev_f: Optional[float] = float(prev) if prev is not None and float(prev) > 0 else None
+    # If Yahoo returned chartPreviousClose == price on an open trading day, inspect bar closes
+    if prev_f is None or abs(prev_f - price_f) < 1e-12:
+        try:
+            closes = (
+                data["chart"]["result"][0]
+                .get("indicators", {})
+                .get("quote", [{}])[0]
+                .get("close", [])
+            )
+            valid_closes = [float(c) for c in closes if c is not None and float(c) > 0]
+            if len(valid_closes) >= 2:
+                prev_f = valid_closes[-2]
+        except Exception:
+            pass
+    if prev_f is not None and prev_f > 0:
+        change = price_f - prev_f
+        change_percent = change / prev_f * 100.0
+    else:
+        change = 0.0
+        change_percent = 0.0
     return {
         "symbol": symbol,
         "nameEn": name_en,
         "nameAr": name_ar,
-        "price": float(price),
+        "price": price_f,
         "change": change,
         "changePercent": change_percent,
-        "high": float(meta.get("regularMarketDayHigh") or price),
-        "low": float(meta.get("regularMarketDayLow") or price),
+        "high": float(meta.get("regularMarketDayHigh") or price_f),
+        "low": float(meta.get("regularMarketDayLow") or price_f),
         "volume": float(meta.get("regularMarketVolume") or 0.0),
         "delayed": True,
     }
@@ -1158,6 +1182,450 @@ async def _fetch_json_url(client: httpx.AsyncClient, url: str) -> Any:
     return resp.json()
 
 
+# ── TradingView CRYPTOCAP Top-125 Ex-Wrapped Parity Helpers ─────────────────
+TV_TOP_N = 125
+TV_OTHERS_EXCLUDE_COUNT = 10
+
+EXCLUDED_DERIVATIVE_IDS = frozenset({
+    "staked-ether",
+    "lido-staked-ether",
+    "wrapped-steth",
+    "wrapped-lido-staked-ether",
+    "wrapped-bitcoin",
+    "weth",
+    "wrapped-eeth",
+    "ether-fi-staked-eth",
+    "coinbase-wrapped-btc",
+    "coinbase-wrapped-staked-eth",
+    "rocket-pool-eth",
+    "mantle-staked-ether",
+    "cmeth",
+    "kelp-dao-restaked-eth",
+    "renzo-restaked-eth",
+    "lido-staked-sol",
+    "jito-staked-sol",
+    "marinade-staked-sol",
+    "binance-staked-sol",
+    "wrapped-beacon-eth",
+    "staked-frax-ether",
+    "stakewise-v3-oseth",
+    "sweth",
+    "pufeth",
+    "ankreth",
+    "tbtc",
+    "ignition-fbtc",
+    "solv-btc",
+    "lombard-staked-btc",
+    "susds",
+    "staked-usds",
+    "ethena-staked-usde",
+    "staked-usde",
+    "savings-dai",
+    "hashnote-usyc",
+    "circle-usyc",
+    "blackrock-usd-institutional-digital-liquidity-fund",
+    "figure-heloc",
+    "figr_heloc",
+    "figr-heloc",
+})
+
+EXCLUDED_DERIVATIVE_SYMBOLS = frozenset({
+    "steth",
+    "wsteth",
+    "wbtc",
+    "weth",
+    "weeth",
+    "eeth",
+    "cbbtc",
+    "cbeth",
+    "reth",
+    "meth",
+    "cmeth",
+    "rseth",
+    "ezeth",
+    "stsol",
+    "jitosol",
+    "msol",
+    "bnsol",
+    "wbeth",
+    "sfrxeth",
+    "oseth",
+    "sweth",
+    "pufeth",
+    "ankreth",
+    "tbtc",
+    "fbtc",
+    "solvbtc",
+    "lbtc",
+    "susds",
+    "susde",
+    "sdai",
+    "usyc",
+    "buidl",
+    "figr_heloc",
+})
+
+STABLECOIN_IDS = frozenset({
+    "tether",
+    "usd-coin",
+    "usds",
+    "dai",
+    "first-digital-usd",
+    "ethena-usde",
+    "true-usd",
+    "paypal-usd",
+    "usdd",
+    "ripple-usd",
+    "global-dollar",
+    "usd1-wlfi",
+    "falcon-finance",
+    "open-usd",
+    "bfusd",
+    "usdgo",
+    "sofiusd",
+    "usual-usd",
+    "pax-dollar",
+    "frax",
+    "crvusd",
+    "gho",
+    "liquity-usd",
+    "gemini-dollar",
+    "nusd",
+    "susd",
+    "usdtb",
+    "apxusd",
+    "usdk",
+    "mkusd",
+    "dola-borrowing-right",
+    "ondo-us-dollar-yield",
+    "mountain-protocol-usdm",
+})
+
+STABLECOIN_SYMBOLS = frozenset({
+    "usdt",
+    "usdc",
+    "usds",
+    "dai",
+    "fdusd",
+    "usde",
+    "tusd",
+    "pyusd",
+    "usdd",
+    "rlusd",
+    "usdg",
+    "usd1",
+    "usdf",
+    "ousd",
+    "bfusd",
+    "usdgo",
+    "sofid",
+    "usd0",
+    "usdp",
+    "frax",
+    "crvusd",
+    "gho",
+    "lusd",
+    "gusd",
+    "susd",
+    "usdtb",
+    "usdy",
+    "apxusd",
+})
+
+_TRACKED_DOM_ASSETS: Tuple[Tuple[str, str, Tuple[str, ...]], ...] = (
+    ("BTC.D", "btc", ("bitcoin", "btc-bitcoin")),
+    ("ETH.D", "eth", ("ethereum", "eth-ethereum")),
+    ("SOL.D", "sol", ("solana", "sol-solana")),
+    ("USDT.D", "usdt", ("tether", "usdt-tether")),
+    ("USDC.D", "usdc", ("usd-coin", "usdc-usd-coin")),
+    ("BNB.D", "bnb", ("binancecoin", "bnb-binance-coin")),
+    ("XRP.D", "xrp", ("ripple", "xrp-xrp")),
+    ("DOGE.D", "doge", ("dogecoin", "doge-dogecoin")),
+    ("ADA.D", "ada", ("cardano", "ada-cardano")),
+    ("TRX.D", "trx", ("tron", "trx-tron")),
+)
+
+
+def is_excluded_crypto_constituent(
+    row: Dict[str, Any], extra_excluded_ids: Optional[set] = None
+) -> bool:
+    cid = str(row.get("id") or "").strip().lower()
+    sym = str(row.get("symbol") or "").strip().lower()
+    if not cid and not sym:
+        return False
+    if cid and (cid in EXCLUDED_DERIVATIVE_IDS or (extra_excluded_ids and cid in extra_excluded_ids)):
+        return True
+    stripped_cp = re.sub(r"^[a-z0-9_]+-", "", cid)
+    if stripped_cp and (
+        stripped_cp in EXCLUDED_DERIVATIVE_IDS
+        or (extra_excluded_ids and stripped_cp in extra_excluded_ids)
+    ):
+        return True
+    return bool(sym and sym in EXCLUDED_DERIVATIVE_SYMBOLS)
+
+
+def is_stablecoin_constituent(row: Dict[str, Any]) -> bool:
+    if is_excluded_crypto_constituent(row):
+        return False
+    cid = str(row.get("id") or "").strip().lower()
+    sym = str(row.get("symbol") or "").strip().lower()
+    if sym in ("xaut", "paxg") or "tether-gold" in cid or "pax-gold" in cid:
+        return False
+    if cid and cid in STABLECOIN_IDS:
+        return True
+    stripped_cp = re.sub(r"^[a-z0-9_]+-", "", cid)
+    if stripped_cp and stripped_cp in STABLECOIN_IDS:
+        return True
+    return bool(sym and sym in STABLECOIN_SYMBOLS)
+
+
+def _infer_prior_mcap(cap: float, pct_24h: Optional[float]) -> Optional[float]:
+    if not math.isfinite(cap) or cap <= 0:
+        return None
+    if pct_24h is None or not math.isfinite(pct_24h) or pct_24h <= -99.0:
+        return None
+    denom = 1.0 + pct_24h / 100.0
+    if not math.isfinite(denom) or denom <= 0:
+        return None
+    return cap / denom
+
+
+def _group_prior_mcap(rows: List[Dict[str, Any]]) -> Tuple[float, float]:
+    prior_total = 0.0
+    covered_now = 0.0
+    total_now = 0.0
+    for r in rows:
+        cap = float(r.get("market_cap") or 0.0)
+        if not math.isfinite(cap) or cap <= 0:
+            continue
+        total_now += cap
+        prev = _infer_prior_mcap(cap, r.get("market_cap_change_percentage_24h"))
+        if prev is not None:
+            prior_total += prev
+            covered_now += cap
+    coverage = (covered_now / total_now) if total_now > 0 else 0.0
+    return prior_total, coverage
+
+
+def _group_change_24h_pct(current_total: float, rows: List[Dict[str, Any]]) -> Optional[float]:
+    if not math.isfinite(current_total) or current_total <= 0:
+        return None
+    prior_total, coverage = _group_prior_mcap(rows)
+    if coverage < 0.85 or prior_total <= 0:
+        return None
+    scaled_prior = prior_total / coverage
+    return round(((current_total - scaled_prior) / scaled_prior) * 100.0, 2)
+
+
+def _normalize_coinpaprika_rows(raw_rows: List[Any]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for item in raw_rows:
+        if not isinstance(item, dict):
+            continue
+        quotes = (item.get("quotes") or {}).get("USD") or {}
+        try:
+            mcap = float(quotes.get("market_cap") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(mcap) or mcap <= 0:
+            continue
+        raw_chg = quotes.get("market_cap_change_24h")
+        if raw_chg is None:
+            raw_chg = quotes.get("percent_change_24h")
+        try:
+            chg = float(raw_chg) if raw_chg is not None else None
+            if chg is not None and not math.isfinite(chg):
+                chg = None
+        except (TypeError, ValueError):
+            chg = None
+        out.append({
+            "id": str(item.get("id") or ""),
+            "symbol": str(item.get("symbol") or ""),
+            "name": str(item.get("name") or ""),
+            "market_cap": mcap,
+            "market_cap_change_percentage_24h": chg,
+        })
+    return out
+
+
+def compute_top125_dominance(
+    raw_rows: List[Dict[str, Any]],
+    source: str = "coingecko_top125",
+    top_n: int = TV_TOP_N,
+    extra_excluded_ids: Optional[set] = None,
+) -> Optional[Dict[str, Any]]:
+    """Compute exact TradingView CRYPTOCAP Top-125 ex-wrapped dominance & market caps."""
+    if not isinstance(raw_rows, list) or not raw_rows:
+        return None
+
+    parsed: List[Dict[str, Any]] = []
+    for r in raw_rows:
+        if not isinstance(r, dict):
+            continue
+        try:
+            cap = float(r.get("market_cap") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(cap) or cap <= 0:
+            continue
+        raw_chg = r.get("market_cap_change_percentage_24h")
+        try:
+            chg = float(raw_chg) if raw_chg is not None else None
+            if chg is not None and not math.isfinite(chg):
+                chg = None
+        except (TypeError, ValueError):
+            chg = None
+        parsed.append({
+            "id": str(r.get("id") or "").strip(),
+            "symbol": str(r.get("symbol") or "").strip(),
+            "name": str(r.get("name") or "").strip(),
+            "market_cap": cap,
+            "market_cap_change_percentage_24h": chg,
+        })
+
+    parsed.sort(key=lambda x: x["market_cap"], reverse=True)
+    seen_ids = set()
+    excluded_count = 0
+    filtered: List[Dict[str, Any]] = []
+    for row in parsed:
+        cid = row["id"].lower()
+        if cid:
+            if cid in seen_ids:
+                continue
+            seen_ids.add(cid)
+        if is_excluded_crypto_constituent(row, extra_excluded_ids):
+            excluded_count += 1
+            continue
+        filtered.append(row)
+
+    top_rows = filtered[:top_n]
+    if not top_rows:
+        return None
+
+    total_usd = sum(r["market_cap"] for r in top_rows)
+    if total_usd <= 0:
+        return None
+
+    def _find_asset(sym_lower: str, ids: Tuple[str, ...]) -> Optional[Dict[str, Any]]:
+        for r in top_rows:
+            if r["id"].lower() in ids:
+                return r
+        for r in top_rows:
+            if r["symbol"].lower() == sym_lower:
+                return r
+        return None
+
+    btc_row = _find_asset("btc", ("bitcoin", "btc-bitcoin"))
+    eth_row = _find_asset("eth", ("ethereum", "eth-ethereum"))
+    btc_cap = float(btc_row["market_cap"]) if btc_row else 0.0
+    eth_cap = float(eth_row["market_cap"]) if eth_row else 0.0
+
+    total2_usd = max(0.0, total_usd - btc_cap)
+    total3_usd = max(0.0, total_usd - btc_cap - eth_cap)
+    others_rows = top_rows[TV_OTHERS_EXCLUDE_COUNT:]
+    others_usd = sum(r["market_cap"] for r in others_rows)
+    stable_rows = [r for r in top_rows if is_stablecoin_constituent(r)]
+    stable_cap_usd = sum(r["market_cap"] for r in stable_rows)
+
+    raw_total_prior, total_cov = _group_prior_mcap(top_rows)
+    scaled_total_prior = (raw_total_prior / total_cov) if (total_cov >= 0.85 and raw_total_prior > 0) else None
+
+    def _single_deltas(cap: float, chg: Optional[float]) -> Tuple[Optional[float], Optional[float]]:
+        if not scaled_total_prior or scaled_total_prior <= 0:
+            return None, None
+        prev_cap = _infer_prior_mcap(cap, chg)
+        if prev_cap is None:
+            return None, None
+        curr_pct = (cap / total_usd) * 100.0
+        prev_pct = (prev_cap / scaled_total_prior) * 100.0
+        rel_pct = round(((curr_pct - prev_pct) / prev_pct) * 100.0, 2) if prev_pct > 0 else None
+        return rel_pct, round(curr_pct - prev_pct, 4)
+
+    def _group_deltas(cap: float, rows: List[Dict[str, Any]]) -> Tuple[Optional[float], Optional[float]]:
+        if not scaled_total_prior or scaled_total_prior <= 0:
+            return None, None
+        prior_t, cov = _group_prior_mcap(rows)
+        if cov < 0.85 or prior_t <= 0:
+            return None, None
+        curr_pct = (cap / total_usd) * 100.0
+        prev_pct = ((prior_t / cov) / scaled_total_prior) * 100.0
+        rel_pct = round(((curr_pct - prev_pct) / prev_pct) * 100.0, 2) if prev_pct > 0 else None
+        return rel_pct, round(curr_pct - prev_pct, 4)
+
+    dominance_map: Dict[str, Dict[str, Any]] = {}
+    for ticker, sym_lower, ids in _TRACKED_DOM_ASSETS:
+        matched = _find_asset(sym_lower, ids)
+        if not matched:
+            continue
+        cap = float(matched["market_cap"])
+        rel_pct, pp = _single_deltas(cap, matched["market_cap_change_percentage_24h"])
+        dominance_map[ticker] = {
+            "value": round((cap / total_usd) * 100.0, 2),
+            "change24hRelPct": rel_pct,
+            "change24hPp": pp,
+            "marketCapUsd": cap,
+            "marketCapChange24hPct": (
+                round(matched["market_cap_change_percentage_24h"], 2)
+                if matched["market_cap_change_percentage_24h"] is not None
+                else None
+            ),
+        }
+
+    stable_rel, stable_pp = _group_deltas(stable_cap_usd, stable_rows)
+    stable_chg = _group_change_24h_pct(stable_cap_usd, stable_rows)
+    if stable_cap_usd > 0:
+        dominance_map["STABLE.D"] = {
+            "value": round((stable_cap_usd / total_usd) * 100.0, 2),
+            "change24hRelPct": stable_rel,
+            "change24hPp": stable_pp,
+            "marketCapUsd": stable_cap_usd,
+            "marketCapChange24hPct": stable_chg,
+        }
+
+    others_rel, others_pp = _group_deltas(others_usd, others_rows)
+    others_chg = _group_change_24h_pct(others_usd, others_rows)
+    if others_usd > 0:
+        dominance_map["OTHERS.D"] = {
+            "value": round((others_usd / total_usd) * 100.0, 2),
+            "change24hRelPct": others_rel,
+            "change24hPp": others_pp,
+            "marketCapUsd": others_usd,
+            "marketCapChange24hPct": others_chg,
+        }
+
+    total2_rows = [r for r in top_rows if r is not btc_row]
+    total3_rows = [r for r in top_rows if r is not btc_row and r is not eth_row]
+
+    return {
+        "basis": "tv-top-125",
+        "source": source,
+        "coinCount": len(top_rows),
+        "excludedCount": excluded_count,
+        "btcDominance": (dominance_map.get("BTC.D") or {}).get("value"),
+        "ethDominance": (dominance_map.get("ETH.D") or {}).get("value"),
+        "usdtDominance": (dominance_map.get("USDT.D") or {}).get("value"),
+        "solDominance": (dominance_map.get("SOL.D") or {}).get("value"),
+        "usdcDominance": (dominance_map.get("USDC.D") or {}).get("value"),
+        "bnbDominance": (dominance_map.get("BNB.D") or {}).get("value"),
+        "xrpDominance": (dominance_map.get("XRP.D") or {}).get("value"),
+        "stableDominance": (dominance_map.get("STABLE.D") or {}).get("value"),
+        "othersDominance": (dominance_map.get("OTHERS.D") or {}).get("value"),
+        "btcDominanceChange24hPct": (dominance_map.get("BTC.D") or {}).get("change24hRelPct"),
+        "totalMarketCapUsd": total_usd,
+        "total2Usd": total2_usd,
+        "total3Usd": total3_usd,
+        "othersUsd": others_usd,
+        "stableCapUsd": stable_cap_usd,
+        "marketCapChange24h": _group_change_24h_pct(total_usd, top_rows),
+        "total2Change24hPct": _group_change_24h_pct(total2_usd, total2_rows),
+        "total3Change24hPct": _group_change_24h_pct(total3_usd, total3_rows),
+        "othersChange24hPct": others_chg,
+        "stableCapChange24hPct": stable_chg,
+        "dominanceMap": dominance_map,
+        "activeCryptos": len(top_rows),
+    }
+
+
 async def fetch_global_crypto() -> Dict[str, Any]:
     global _stale_global_payload
     cache_key = "global_crypto"
@@ -1166,27 +1634,52 @@ async def fetch_global_crypto() -> Dict[str, Any]:
         return cached
     payload: Optional[Dict[str, Any]] = None
     async with _http_client(timeout=10.0) as client:
-        # 1) Primary: CoinGecko global stats
+        # 1) Primary: CoinGecko Top-250 filtered down to exact TradingView Top-125 native universe
         try:
-            data = await _fetch_json_url(client, "https://api.coingecko.com/api/v3/global")
-            raw = data.get("data") or {}
-            pct_map = raw.get("market_cap_percentage") or {}
-            cap_map = raw.get("total_market_cap") or {}
-            btc_dom = float(pct_map.get("btc") or 0.0)
-            eth_dom = float(pct_map.get("eth") or 0.0)
-            usdt_dom = float(pct_map.get("usdt") or 0.0)
-            payload = {
-                "btcDominance": round(btc_dom, 2) if btc_dom > 0 else None,
-                "ethDominance": round(eth_dom, 2) if eth_dom > 0 else None,
-                "usdtDominance": round(usdt_dom, 2) if usdt_dom > 0 else None,
-                "totalMarketCapUsd": float(cap_map.get("usd") or 0.0),
-                "marketCapChange24h": round(float(raw.get("market_cap_change_percentage_24h_usd") or 0.0), 2),
-                "activeCryptos": int(raw.get("active_cryptocurrencies") or 0),
-            }
+            rows = await _fetch_json_url(
+                client,
+                "https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=250&page=1&sparkline=false&price_change_percentage=24h",
+            )
+            if isinstance(rows, list) and rows:
+                payload = compute_top125_dominance(rows, source="coingecko_top125")
         except Exception:
             payload = None
 
-        # 2) Fallback: CoinPaprika public global stats (avoids CoinGecko 429 outages)
+        # 2) Secondary: CoinPaprika Top-250 filtered down to exact Top-125 native universe
+        if payload is None:
+            try:
+                cp_rows = await _fetch_json_url(
+                    client, "https://api.coinpaprika.com/v1/tickers?limit=250"
+                )
+                if isinstance(cp_rows, list) and cp_rows:
+                    normalized = _normalize_coinpaprika_rows(cp_rows)
+                    payload = compute_top125_dominance(normalized, source="coinpaprika_top125")
+            except Exception:
+                payload = None
+
+        # 3) Legacy fallback: CoinGecko global stats (if markets list endpoints fail or rate-limit)
+        if payload is None:
+            try:
+                data = await _fetch_json_url(client, "https://api.coingecko.com/api/v3/global")
+                raw = (data or {}).get("data") or {}
+                pct_map = raw.get("market_cap_percentage") or {}
+                cap_map = raw.get("total_market_cap") or {}
+                btc_dom = float(pct_map.get("btc") or 0.0)
+                eth_dom = float(pct_map.get("eth") or 0.0)
+                usdt_dom = float(pct_map.get("usdt") or 0.0)
+                if btc_dom > 0 or cap_map.get("usd"):
+                    payload = {
+                        "btcDominance": round(btc_dom, 2) if btc_dom > 0 else None,
+                        "ethDominance": round(eth_dom, 2) if eth_dom > 0 else None,
+                        "usdtDominance": round(usdt_dom, 2) if usdt_dom > 0 else None,
+                        "totalMarketCapUsd": float(cap_map.get("usd") or 0.0),
+                        "marketCapChange24h": round(float(raw.get("market_cap_change_percentage_24h_usd") or 0.0), 2),
+                        "activeCryptos": int(raw.get("active_cryptocurrencies") or 0),
+                    }
+            except Exception:
+                payload = None
+
+        # 4) Fallback: CoinPaprika public global stats (avoids CoinGecko 429 outages)
         if payload is None:
             try:
                 cp = await _fetch_json_url(client, "https://api.coinpaprika.com/v1/global")
@@ -1196,7 +1689,6 @@ async def fetch_global_crypto() -> Dict[str, Any]:
                     eth_dom_raw = float(cp.get("ethereum_dominance_percentage") or 0.0)
                     eth_dom_val: Optional[float] = round(eth_dom_raw, 2) if eth_dom_raw > 0 else None
                     usdt_dom_val: Optional[float] = None
-                    # CoinPaprika /v1/global omits ETH.D and USDT.D; query tickers directly instead of returning 0.00% or fake 4.8%
                     if eth_dom_val is None and total_usd > 0:
                         try:
                             eth_row = await _fetch_json_url(client, "https://api.coinpaprika.com/v1/tickers/eth-ethereum")
@@ -1830,7 +2322,10 @@ def build_macro_gauges(dxy: Optional[Dict[str, Any]], glob: Optional[Dict[str, A
     if dxy and dxy.get("price") is not None:
         gauges["DXY"] = {"value": dxy.get("price"), "changePct": dxy.get("changePercent", dxy.get("changePct"))}
     if glob.get("btcDominance"):
-        gauges["BTC.D"] = {"value": glob["btcDominance"], "changePct": None}
+        gauges["BTC.D"] = {
+            "value": glob["btcDominance"],
+            "changePct": glob.get("btcDominanceChange24hPct"),
+        }
     if glob.get("totalMarketCapUsd"):
         gauges["TOTAL"] = {"value": glob["totalMarketCapUsd"], "changePct": glob.get("marketCapChange24h")}
     return {"gauges": gauges, "updatedAt": int(time.time() * 1000)}

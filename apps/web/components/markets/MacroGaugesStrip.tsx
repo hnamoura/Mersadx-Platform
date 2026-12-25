@@ -93,21 +93,29 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
     const metric = dom?.dominance?.[ticker];
     const value = metric?.value ?? fallbackVal ?? null;
     if (value == null || !Number.isFinite(value)) return null;
-    const delta = metric?.change24hPp ?? null;
-    const titleText = tx(`${labelAr} (أساس أعلى 125)`, `${labelEn} (TV Top-125 Basis)`);
+    const relDelta = metric?.change24hRelPct ?? null;
+    const ppDelta = metric?.change24hPp ?? null;
+    const deltaSuffix =
+      relDelta != null && Math.abs(relDelta) >= 0.01
+        ? ` (${relDelta >= 0 ? "+" : ""}${relDelta.toFixed(2)}% rel${ppDelta != null ? ` · ${ppDelta >= 0 ? "+" : ""}${ppDelta.toFixed(2)} pp` : ""})`
+        : "";
+    const titleText = tx(
+      `${labelAr} — أعلى 125 عملة أصلية بدون المغلفة${deltaSuffix}`,
+      `${labelEn} — TV Top-125 Native (Ex-Wrapped)${deltaSuffix}`
+    );
     const content = (
       <>
         <span className="text-muted">{ticker}</span>
         <strong dir="ltr" className="text-text">
           {formatDominancePct(value, 1)}
         </strong>
-        {!compact && delta != null && Math.abs(delta) >= 0.01 && (
+        {!compact && relDelta != null && Math.abs(relDelta) >= 0.01 && (
           <span
             dir="ltr"
-            className={delta >= 0 ? "text-up" : "text-down"}
+            className={relDelta >= 0 ? "text-up" : "text-down"}
           >
-            {delta >= 0 ? "+" : ""}
-            {delta.toFixed(2)}%
+            {relDelta >= 0 ? "+" : ""}
+            {relDelta.toFixed(2)}%
           </span>
         )}
       </>
@@ -175,7 +183,10 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
         <Link
           href="/chart?symbol=TOTAL"
           className={interactiveCls}
-          title={tx("إجمالي القيمة السوقية للكريبتو — أعلى 125 (TOTAL)", "Total Crypto Market Cap — Top 125 (TOTAL)")}
+          title={tx(
+            "إجمالي القيمة السوقية للكريبتو — أعلى 125 عملة أصلية بدون المغلفة (TOTAL)",
+            "Total Crypto Market Cap — TV Top-125 Native Ex-Wrapped (TOTAL)"
+          )}
         >
           <span className="text-muted">TOTAL</span>
           <strong dir="ltr" className="text-text">
@@ -196,7 +207,10 @@ export const MacroGaugesStrip: React.FC<MacroGaugesStripProps> = ({
         <Link
           href="/chart?symbol=TOTAL3"
           className={interactiveCls}
-          title={tx("القيمة السوقية باستثناء BTC وETH — أعلى 125 (TOTAL3)", "Total Market Cap Excl. BTC & ETH — Top 125 (TOTAL3)")}
+          title={tx(
+            "القيمة السوقية باستثناء BTC وETH — أعلى 125 عملة أصلية بدون المغلفة (TOTAL3)",
+            "Total Market Cap Excl. BTC & ETH — TV Top-125 Native Ex-Wrapped (TOTAL3)"
+          )}
         >
           <span className="text-muted">TOTAL3</span>
           <strong dir="ltr" className="text-text">

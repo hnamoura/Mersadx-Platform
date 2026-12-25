@@ -18,6 +18,7 @@ import {
   ArrowRight,
   Bell,
   BookOpen,
+  Bot,
   CandlestickChart,
   CheckCircle2,
   Code2,
@@ -26,6 +27,7 @@ import {
   KeyRound,
   Layers,
   LogIn,
+  Mic,
   Play,
   ShieldCheck,
   Sparkles,
@@ -1006,17 +1008,90 @@ export function IntroShowcase({ activePath = "/intro" }: { activePath?: "/" | "/
             </Link>
           </div>
 
+          {/* Phase F Feature Spotlight: MersadX AI Chat Copilot */}
+          <div
+            data-testid="intro-ai-copilot-spotlight"
+            onMouseMove={handleCardMouseMove}
+            className="rounded-2xl liquid-card p-6 border border-accent/35 grid lg:grid-cols-12 gap-6 items-center"
+          >
+            <div className="lg:col-span-7 space-y-3">
+              <div className="inline-flex items-center gap-2 px-2.5 py-0.5 rounded-full border border-accent/35 bg-accent/10 text-accent text-xs font-semibold">
+                <Bot className="w-3.5 h-3.5" />
+                <span>{tx("جديد · المرحلة F — مساعد مرصاد الذكي", "New · Phase F — MersadX AI Chat Copilot")}</span>
+              </div>
+              <h3 className="text-xl sm:text-2xl font-bold tracking-tight text-text">
+                {tx(
+                  "تحكّم كامل بالمنصة صوتاً وكتابةً — مرصاد AI في كل صفحة",
+                  "Persistent voice & text copilot orchestrating every route — MersadX AI"
+                )}
+              </h3>
+              <p className="text-xs sm:text-sm text-muted leading-relaxed">
+                {tx(
+                  "افتحه من أي مكان باختصار Ctrl+Shift+K أو Alt+M: يشغّل جميع مدارس التحليل الـ 15 (فردياً ومجتمعة) مع رسم تلقائي موثق، يفهم أوامرك الصوتية بالعربية والإنجليزية باستخدام Groq Whisper مع عبارة الإرسال الحر \"أوكي أرسل\" والإرسال الذكي عند الصمت والتراجع الفوري، يكتب ويصلح سكربتات MersadScript وPro JS WASM، ويجيب عن أخبار السوق والماكرو بمصادر مؤرخة.",
+                  "Summon from any route with Ctrl+Shift+K or Alt+M: runs all 15 canonical AI analysis schools (single & multi-school combos with zero-bluff auto-draw), hands-free Groq Whisper voice control with smart silence auto-send & instant undo, generates and self-heals MersadScript / Pro JS WASM studies, and answers live news & macro Q&A with date-cited sources."
+                )}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-bg/75 border border-border font-mono text-accent">
+                  Ctrl+Shift+K · Alt+M
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-bg/75 border border-border text-text">
+                  <Mic className="w-3 h-3 text-up" />
+                  {tx("Groq Whisper صوت حر + \"أوكي أرسل\"", "Hands-Free Groq Whisper Voice")}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-bg/75 border border-border text-text">
+                  <Sparkles className="w-3 h-3 text-accent" />
+                  {tx("15 مدرسة + رسم تلقائي + تراجع", "15 Schools + Auto-Draw + Undo")}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-bg/75 border border-border text-text">
+                  <Code2 className="w-3 h-3 text-sky-400" />
+                  {tx("توليد وإصلاح ذاتي للسكربتات", "Script Generation & Auto-Repair")}
+                </span>
+              </div>
+            </div>
+            <div className="lg:col-span-5 rounded-xl border border-border/70 bg-bg/80 p-4 space-y-2 text-xs">
+              <div className="flex items-center justify-between text-[11px] font-mono text-muted pb-1 border-b border-border/60">
+                <span>{tx("أوامر فورية · محلي 0 توكن + AI", "Instant 0-Token Local + AI")}</span>
+                <span className="text-up">{tx("نشط", "LIVE")}</span>
+              </div>
+              <div className="space-y-1.5">
+                {[
+                  { ar: "«افتح الذهب 4 ساعات وأضف RSI»", en: "\"Open gold 4h and add RSI\"" },
+                  { ar: "«حلّل BTCUSDT بإليوت والهارمونيك وSMC»", en: "\"Analyze BTCUSDT using Elliott, Harmonic & SMC\"" },
+                  { ar: "«اكتب مؤشر تقاطع EMA 9/21 وأضفه للشارت»", en: "\"Build an EMA 9/21 crossover script & inject it\"" },
+                  { ar: "«ما أبرز أخبار الدولار والفيدرالي اليوم؟»", en: "\"What are today's cited Fed & DXY headlines?\"" },
+                ].map((ex) => (
+                  <div
+                    key={ex.en}
+                    className="rounded-lg border border-border/60 bg-surface px-2.5 py-1.5 text-text font-medium"
+                  >
+                    {tx(ex.ar, ex.en)}
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-end pt-1">
+                <Link
+                  href="/features"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-accent hover:underline"
+                >
+                  <span>{tx("استكشف قدرات مرصاد AI", "Explore Copilot Capabilities")}</span>
+                  <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+                </Link>
+              </div>
+            </div>
+          </div>
+
           <div className="rounded-2xl border border-border/60 bg-surface/40 p-4 flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-accent me-1">
               {tx("أحدث الإضافات:", "What's New:")}
             </span>
             {[
+              { href: "/ai", ar: "مرصاد AI (Ctrl+Shift+K) + صوت Whisper", en: "MersadX AI Chat + Whisper Voice" },
+              { href: "/markets", ar: "هيمنة CRYPTOCAP (أفضل 125 بدون المغلفة)", en: "CRYPTOCAP Top-125 Ex-Wrapped Dominance" },
               { href: "/chart", ar: "Orderflow + تاريخ aggTrades مجاني", en: "Orderflow + $0 aggTrades History" },
-              { href: "/ai", ar: "15 مدرسة AI + رسم تلقائي بضغطة", en: "15 AI Schools + 1-Click Auto-Draw" },
               { href: "/tools", ar: "حزمة 10/10 أدوات وساعات الجلسات", en: "10/10 Tools Hub & Sessions" },
               { href: "/journal", ar: "دفتر الصفقات وEdge Stats وWhat-If", en: "Journal, Edge Stats & What-If" },
-              { href: "/markets", ar: "أخبار عربية أصلية + شعارات موحدة", en: "Native AR News + Universal Logos" },
-              { href: "/changelog", ar: "سجل v2.6 الكامل →", en: "Full v2.6 Changelog →" },
+              { href: "/changelog", ar: "سجل v2.7.0 الكامل →", en: "Full v2.7.0 Changelog →" },
             ].map((pill) => (
               <Link
                 key={pill.href + pill.en}

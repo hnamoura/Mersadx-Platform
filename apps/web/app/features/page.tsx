@@ -7,10 +7,12 @@ import { MobileNav } from "@/components/layout/MobileNav";
 import { useLocale } from "@/lib/locale";
 import {
   ArrowRight,
+  Bot,
   CandlestickChart,
   Briefcase,
   PenTool,
   Code2,
+  Mic,
   Radar,
   Sparkles,
   Trophy,
@@ -18,7 +20,66 @@ import {
   Calculator,
   Webhook,
   Newspaper,
+  PieChart,
+  Wand2,
 } from "lucide-react";
+
+const AI_COPILOT_FEATURES = [
+  {
+    icon: Bot,
+    titleAr: "معمارية من طبقتين (0 توكن + $0 AI)",
+    titleEn: "2-Tier Copilot Architecture",
+    descAr:
+      "تنفيذ فوري محلي بـ 0 توكن للأوامر الحتمية (تبديل الرمز، الإطار، المؤشرات، الصفحات، السمات، القوائم)، مع تحويل سلس لنماذج Groq وGemini وOpenRouter المجانية للتحليل والاستدلال العميق.",
+    descEn:
+      "0-token deterministic local execution for instant chart, theme, route & indicator actions, seamlessly paired with $0 Groq, Gemini, and OpenRouter reasoning models for complex workflows.",
+  },
+  {
+    icon: Sparkles,
+    titleAr: "جميع مدارس التحليل الـ 15",
+    titleEn: "All 15 Canonical AI Schools",
+    descAr:
+      "دعم كامل لتشغيل كل مدرسة بشكل منفرد أو مركب (إليوت، الهارمونيك، وايكوف، النماذج، حركة السعر، السيولة، الدايفرجنس، بروفايل الحجم، MTF، النظام، جان/الدورات، SMC، ICT، فيبوناتشي، الدعم والمقاومة) مع رسم تلقائي موثق.",
+    descEn:
+      "Single or multi-school combo orchestration across Elliott, Harmonics, Wyckoff, Patterns, Price Action, Liquidity, Divergence, Volume Profile, MTF, Regime, Gann/Cycles, SMC, ICT, Fib & S/R with zero-bluff auto-draw.",
+  },
+  {
+    icon: Mic,
+    titleAr: "تحكم صوتي حر بـ Groq Whisper",
+    titleEn: "Hands-Free Groq Whisper Voice",
+    descAr:
+      "تفريغ صوتي فائق الدقة عبر whisper-large-v3-turbo مع تمييز صوتي للاختصارات العربية/الإنجليزية، عبارة الإرسال «أوكي أرسل»، إرسال ذكي عند الصمت، وحذف وتراجع فوري.",
+    descEn:
+      "High-accuracy whisper-large-v3-turbo transcription tuned for Arabic phonetic trading acronyms, \"OK send\" voice trigger, smart silence auto-submit, and instant delete/undo.",
+  },
+  {
+    icon: Wand2,
+    titleAr: "تحكم كامل بدون نقر + المؤشر الموجّه",
+    titleEn: "Zero-Press Control & Ghost Cursor",
+    descAr:
+      "التحكم بالشارت، الرسومات، المؤشرات، التخطيطات متعددة الألواح، قوائم المراقبة، مع زر تراجع Undo، ووضع «موجّه» يُظهر مؤشراً ذكياً ينزلق إلى الهدف قبل التنفيذ.",
+    descEn:
+      "Hands-free control of symbols, drawings, indicators, multi-pane layouts & watchlists with full Undo plus an optional Guided Ghost Cursor mode.",
+  },
+  {
+    icon: Code2,
+    titleAr: "توليد السكربتات والإصلاح الذاتي",
+    titleEn: "Script Generation & Auto-Repair",
+    descAr:
+      "كتابة مؤشرات واستراتيجيات MersadScript v2 وPro JS (QuickJS-WASM) مع إصلاح ذاتي للأخطاء وحقن فوري مباشر على الشارت من داخل الدردشة.",
+    descEn:
+      "Generates bilingual MersadScript v2 and sandboxed Pro JS (QuickJS-WASM) studies with self-healing Auto-Repair and direct live injection onto the active chart.",
+  },
+  {
+    icon: PieChart,
+    titleAr: "جسر السكرينر واليوميات والهيمنة CRYPTOCAP",
+    titleEn: "Screener, Journal Coach & CRYPTOCAP",
+    descAr:
+      "بناء فلاتر /screener صوتاً وكتابةً، مدرب أداء /journal، إجابات أخبار وماكرو مؤرخة، ومقاييس هيمنة متوافقة مع TradingView CRYPTOCAP لأفضل 125 عملة أصلية بدون المشتقات المغلفة.",
+    descEn:
+      "Bridges chat prompts to /screener filters, /journal Edge Coach insights, date-cited live news/macro Q&A, and TradingView-aligned Top-125 ex-wrapped CRYPTOCAP dominance metrics.",
+  },
+];
 
 const FEATURES = [
   {
@@ -129,7 +190,7 @@ export default function FeaturesPage() {
     <div className="min-h-screen bg-bg text-text selection:bg-accent/30 flex flex-col">
       <MarketingNav activePath="/features" />
 
-      <main className="max-w-6xl mx-auto px-6 py-12 flex-1 w-full space-y-10">
+      <main className="max-w-6xl mx-auto px-6 py-12 pb-20 flex-1 w-full space-y-12">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-border/60 pb-6">
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-accent/30 bg-accent/10 text-accent text-xs font-medium">
@@ -162,7 +223,66 @@ export default function FeaturesPage() {
             </Link>
           </div>
         </div>
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+        {/* Dedicated Phase F Showcase: MersadX AI Chat Copilot */}
+        <section
+          data-testid="features-ai-copilot-section"
+          className="space-y-6 pt-2"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-border/60 pb-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-accent/35 bg-accent/10 text-accent text-xs font-semibold">
+                <Bot className="w-3.5 h-3.5" />
+                <span>{tx("المرحلة F · مساعد مرصاد AI", "Phase F · MersadX AI Chat Copilot")}</span>
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-text">
+                {tx(
+                  "مساعد تداول صوتي وكتابي عابر للصفحات (Ctrl+Shift+K / Alt+M)",
+                  "Persistent Cross-Route AI Trading Copilot (Ctrl+Shift+K / Alt+M)"
+                )}
+              </h2>
+              <p className="text-sm text-muted">
+                {tx(
+                  "يدير الشارت، المدارس الـ 15، السكربتات، الفرز، اليوميات، وأخبار الماكرو بمعمارية هجينة مجانية.",
+                  "Orchestrates charting, all 15 analysis schools, scripts, screener filters, journal coaching, and cited news in a zero-bluff hybrid engine."
+                )}
+              </p>
+            </div>
+            <Link
+              href="/ai"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-accent/40 bg-accent/10 text-accent text-xs font-semibold hover:bg-accent/20 transition-colors shrink-0"
+            >
+              <span>{tx("افتح مساحة AI", "Open AI Workspace")}</span>
+              <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+            </Link>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {AI_COPILOT_FEATURES.map((f, i) => {
+              const Icon = f.icon;
+              return (
+                <div
+                  key={i}
+                  className="p-6 rounded-2xl liquid-card border border-accent/20"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-accent/15 border border-accent/30 text-accent flex items-center justify-center mb-4">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <h3 className="text-lg font-bold text-text mb-2.5">
+                    {locale === "ar" ? f.titleAr : f.titleEn}
+                  </h3>
+                  <p className="text-muted leading-relaxed text-sm">
+                    {locale === "ar" ? f.descAr : f.descEn}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <div className="space-y-6">
+          <h2 className="text-2xl font-bold tracking-tight text-text border-b border-border/60 pb-3">
+            {tx("قدرات المنصة الأساسية", "Core Terminal Capabilities")}
+          </h2>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
           {FEATURES.map((f, i) => {
             const Icon = f.icon;
             return (
@@ -182,6 +302,7 @@ export default function FeaturesPage() {
               </div>
             );
           })}
+          </div>
         </div>
       </main>
       <MarketingFooter />
