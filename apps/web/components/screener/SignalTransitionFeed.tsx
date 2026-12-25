@@ -63,6 +63,7 @@ export interface SignalTransitionEntry {
   fundingRate: number | null;
   positioningTier: PositioningTier | null;
   enteredAt: string | null;
+  buildingEnteredAt?: string | null;
   entryPrice: number | null;
   returnSinceEntryPct: number | null;
   activeAgeSeconds: number | null;
@@ -116,9 +117,20 @@ function buildTransitionEntryFromCoin(
   const domReg = sig.dominant_regime ?? "chop";
   const domProb = coin.regime_probs?.[domReg];
   const drv = coin.top_drivers?.[0] ?? null;
+  const stickyBldEnteredAt = isBuilding
+    ? sig.building_entered_at ?? sig.entered_at ?? null
+    : null;
+  const effEnteredAt = isBuilding && !sig.is_actionable
+    ? stickyBldEnteredAt
+    : sig.entered_at ?? null;
+  const parsedEnteredMs = effEnteredAt ? Date.parse(effEnteredAt) : Number.NaN;
+  const effTimestampMs =
+    isBuilding && !sig.is_actionable && Number.isFinite(parsedEnteredMs)
+      ? parsedEnteredMs
+      : nowMs;
 
   return {
-    key: buildTransitionDedupeKey(coin.symbol, timeframe, tr, dir, nowMs),
+    key: buildTransitionDedupeKey(coin.symbol, timeframe, tr, dir, effTimestampMs),
     symbol: coin.symbol.toUpperCase(),
     timeframe,
     transition: tr,
@@ -137,7 +149,8 @@ function buildTransitionEntryFromCoin(
       ? coin.derivatives!.funding_rate
       : null,
     positioningTier: coin.derivatives?.positioning_tier ?? null,
-    enteredAt: sig.entered_at ?? null,
+    enteredAt: effEnteredAt,
+    buildingEnteredAt: stickyBldEnteredAt,
     entryPrice: isFiniteNumber(sig.entry_price) ? sig.entry_price : null,
     returnSinceEntryPct: isFiniteNumber(sig.return_since_entry_pct)
       ? sig.return_since_entry_pct
@@ -148,7 +161,7 @@ function buildTransitionEntryFromCoin(
     topDriverLabelEn: drv?.label_en ?? null,
     topDriverLabelAr: drv?.label_ar ?? null,
     topDriverFeature: drv?.feature ?? null,
-    timestampMs: nowMs,
+    timestampMs: effTimestampMs,
     coin,
   };
 }
@@ -171,12 +184,70 @@ export function mergeSignalTransitions(
     coinMap.set(c.symbol.toUpperCase(), c);
   }
 
+  const activeBuildingKeys = new Set<string>();
   let updatedExisting = cleanedExisting.length !== existing.length;
   const refreshedExisting = cleanedExisting.map((item) => {
     const live = coinMap.get(item.symbol.toUpperCase());
     if (!live || live.timeframe !== item.timeframe) return item;
     if (item.transition === "exited") return item;
     const liveSig = live.signal_state;
+    const isBldItem = item.transition === "building";
+    if (isBldItem && liveSig.pre_move_stage === "building" && !liveSig.is_actionable) {
+      activeBuildingKeys.add(`${item.symbol.toUpperCase()}:${item.timeframe}`);
+      // Preserve sticky enteredAt / buildingEnteredAt / entryPrice / timestampMs in place
+      const stickyBldAt =
+        item.buildingEnteredAt ??
+        item.enteredAt ??
+        liveSig.building_entered_at ??
+        liveSig.entered_at ??
+        null;
+      const nextEv = isFiniteNumber(live.quant?.expected_value_atr)
+        ? live.quant.expected_value_atr
+        : item.expectedValueAtr;
+      const nextLcb = isFiniteNumber(live.quant?.ev_lcb) ? live.quant.ev_lcb : item.evLcb;
+      const nextAge = isFiniteNumber(liveSig.active_age_seconds)
+        ? liveSig.active_age_seconds
+        : item.activeAgeSeconds;
+      const nextRet = isFiniteNumber(liveSig.return_since_entry_pct)
+        ? liveSig.return_since_entry_pct
+        : item.returnSinceEntryPct;
+      const nextDom = liveSig.dominant_regime ?? item.dominantRegime;
+      const nextDomProb = isFiniteNumber(live.regime_probs?.[nextDom])
+        ? live.regime_probs[nextDom]
+        : item.dominantRegimeProb;
+      const nextEntryPx = isFiniteNumber(item.entryPrice)
+        ? item.entryPrice
+        : isFiniteNumber(liveSig.entry_price)
+          ? liveSig.entry_price
+          : null;
+      if (
+        nextEv !== item.expectedValueAtr ||
+        nextLcb !== item.evLcb ||
+        nextAge !== item.activeAgeSeconds ||
+        nextRet !== item.returnSinceEntryPct ||
+        nextDom !== item.dominantRegime ||
+        nextDomProb !== item.dominantRegimeProb ||
+        stickyBldAt !== item.buildingEnteredAt ||
+        nextEntryPx !== item.entryPrice
+      ) {
+        updatedExisting = true;
+        return {
+          ...item,
+          enteredAt: item.enteredAt ?? stickyBldAt,
+          buildingEnteredAt: stickyBldAt,
+          entryPrice: nextEntryPx,
+          expectedValueAtr: nextEv,
+          evLcb: nextLcb,
+          dominantRegime: nextDom,
+          dominantRegimeProb: nextDomProb,
+          returnSinceEntryPct: nextRet,
+          activeAgeSeconds: nextAge,
+          coin: live,
+        };
+      }
+      return item;
+    }
+
     const nextRet = isFiniteNumber(liveSig.return_since_entry_pct)
       ? liveSig.return_since_entry_pct
       : item.returnSinceEntryPct;
@@ -211,15 +282,15 @@ export function mergeSignalTransitions(
     const tr = coin.signal_state?.transition;
     if (tr !== "entered" && tr !== "flipped" && tr !== "exited" && tr !== "building") continue;
 
-    const dir =
-      tr === "building" || (!coin.signal_state.is_actionable && coin.signal_state.pre_move_stage === "building")
-        ? coin.signal_state.building_direction ?? coin.signal_state.candidate_direction ?? "neutral"
-        : coin.signal_state.direction ?? "neutral";
-    const key = buildTransitionDedupeKey(coin.symbol, timeframe, tr, dir, nowMs);
-    if (seen.has(key)) continue;
-    seen.add(key);
+    // Never duplicate an already-displayed active building card with a fresh timestamp
+    if (tr === "building" && activeBuildingKeys.has(`${coin.symbol.toUpperCase()}:${timeframe}`)) {
+      continue;
+    }
 
     const entry = buildTransitionEntryFromCoin(coin, timeframe, tr, nowMs);
+    if (seen.has(entry.key)) continue;
+    seen.add(entry.key);
+
     added.push(entry);
     if (entry.isActionable && (tr === "entered" || tr === "flipped")) {
       newlyActionable.push(entry);
@@ -423,6 +494,12 @@ export function SignalTransitionFeed({
 
   const activeBuildingEntries = React.useMemo<SignalTransitionEntry[]>(() => {
     const nowMs = Date.now();
+    const existingBldMap = new Map<string, SignalTransitionEntry>();
+    for (const item of entries) {
+      if (item.transition === "building" || item.coin?.signal_state?.pre_move_stage === "building") {
+        existingBldMap.set(`${item.symbol.toUpperCase()}:${item.timeframe}`, item);
+      }
+    }
     return (coins ?? [])
       .filter(
         (c) =>
@@ -430,9 +507,22 @@ export function SignalTransitionFeed({
           !c.signal_state?.is_actionable &&
           !isExcludedNonCryptoPerp(c.symbol)
       )
-      .map((c) => buildTransitionEntryFromCoin(c, timeframe, "building", nowMs))
+      .map((c) => {
+        const fresh = buildTransitionEntryFromCoin(c, timeframe, "building", nowMs);
+        const prev = existingBldMap.get(`${fresh.symbol.toUpperCase()}:${timeframe}`);
+        if (!prev) return fresh;
+        const stickyAt = prev.buildingEnteredAt ?? prev.enteredAt ?? fresh.buildingEnteredAt ?? fresh.enteredAt;
+        return {
+          ...fresh,
+          key: prev.key,
+          enteredAt: stickyAt,
+          buildingEnteredAt: stickyAt,
+          entryPrice: prev.entryPrice ?? fresh.entryPrice,
+          timestampMs: prev.timestampMs,
+        };
+      })
       .sort((a, b) => (b.evLcb ?? -Infinity) - (a.evLcb ?? -Infinity));
-  }, [coins, timeframe]);
+  }, [coins, entries, timeframe]);
 
   const filteredEntries = React.useMemo(() => {
     const buildingSelected = quantFilters.has("building");
@@ -784,7 +874,18 @@ export function SignalTransitionFeed({
                 const regPctText = isFiniteNumber(entry.dominantRegimeProb)
                   ? formatNullablePercent(entry.dominantRegimeProb * 100, 0, false)
                   : "—";
-                const timeStr = new Date(entry.timestampMs).toLocaleTimeString(
+                const displayTimestampMs = (() => {
+                  const stickyIso =
+                    entry.transition === "building"
+                      ? entry.buildingEnteredAt ?? entry.enteredAt
+                      : entry.enteredAt;
+                  if (stickyIso) {
+                    const parsed = Date.parse(stickyIso);
+                    if (Number.isFinite(parsed)) return parsed;
+                  }
+                  return entry.timestampMs;
+                })();
+                const timeStr = new Date(displayTimestampMs).toLocaleTimeString(
                   locale === "ar" ? "ar-EG" : "en-US",
                   { hour: "2-digit", minute: "2-digit", hour12: false }
                 );

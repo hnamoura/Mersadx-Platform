@@ -34,12 +34,16 @@ OKX_API = "https://www.okx.com"
 BULK_TTL_SEC = 45.0
 SPOT_TTL_SEC = 90.0
 MCAP_TTL_SEC = 600.0
-TIER2_TTL_SEC = 240.0  # 4 minutes
+TIER2_TTL_SEC = 300.0  # 5 minutes (Priority A default)
+TIER2_TTL_PRIORITY_A_SEC = 300.0  # 5 minutes
+TIER2_TTL_PRIORITY_B_SEC = 1200.0  # 20 minutes
 GEO_BLOCK_COOLDOWN_SEC = 900.0  # 15 minutes on HTTP 451 / 403
 RATE_LIMIT_COOLDOWN_SEC = 120.0
+TIER2_BACKOFF_BASE_SEC = 30.0
+TIER2_BACKOFF_MAX_SEC = 600.0
 ERROR_COOLDOWN_SEC = 60.0
 MAX_RING_POINTS = 1600  # ~20h at 45s polls, capped safely for Render 512MB
-MAX_TIER2_CACHE = 400
+MAX_TIER2_CACHE = 600
 
 EXCLUDED_STABLE_BASES = frozenset({
     "USDT",
@@ -392,6 +396,8 @@ class DerivativesCollector:
         self._mcap_cache: Tuple[float, Dict[str, float]] = (0.0, {})
         self._funding_interval_cache: Tuple[float, Dict[str, float]] = (0.0, {})
         self._tier2_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._tier2_backoff_until: float = 0.0
+        self._tier2_backoff_streak: int = 0
         # symbol -> deque of (epoch_sec, oi_usd, mark_price)
         self._ring: Dict[str, Deque[Tuple[float, float, float]]] = {}
         # symbol -> deque of (epoch_sec, funding_rate, basis_pct, perp_vol_24h, spot_vol_24h)
@@ -422,6 +428,90 @@ class DerivativesCollector:
 
     def get_exchange_health(self) -> Dict[str, Dict[str, Any]]:
         return {name: h.to_dict() for name, h in self._health.items()}
+
+    def is_tier2_backed_off(self, now_mono: Optional[float] = None) -> bool:
+        now = time.monotonic() if now_mono is None else now_mono
+        return now < self._tier2_backoff_until
+
+    def _record_tier2_429(self, source: str, error: str = "HTTP 429 rate limited") -> None:
+        now = time.monotonic()
+        delay = min(TIER2_BACKOFF_MAX_SEC, TIER2_BACKOFF_BASE_SEC * (2 ** min(self._tier2_backoff_streak, 5)))
+        self._tier2_backoff_streak = min(self._tier2_backoff_streak + 1, 8)
+        self._tier2_backoff_until = max(self._tier2_backoff_until, now + delay)
+        if source in self._health:
+            self._health[source].mark_failure(429, error)
+        logger.warning("Tier-2 L/S sweeper hit 429 on %s; backing off for %.0fs", source, delay)
+
+    def _record_tier2_ok(self, source: str) -> None:
+        if source in self._health:
+            self._health[source].mark_ok(200)
+        if not self.is_tier2_backed_off():
+            self._tier2_backoff_streak = 0
+
+    def has_recent_oi_history(self, symbol: str, base_row: Optional[Dict[str, Any]] = None) -> bool:
+        """Return True if >= 1h of bulk OI ring-buffer history or cached oi_change_1h_pct exists."""
+        if base_row and _safe_float(base_row.get("oi_change_1h_pct")) is not None:
+            return True
+        buf = self._ring.get((symbol or "").strip().upper())
+        if buf and len(buf) >= 2 and (buf[-1][0] - buf[0][0]) >= 3600.0:
+            return True
+        return False
+
+    def get_cached_tier2_fresh(
+        self, symbol: str, now_mono: Optional[float] = None
+    ) -> Optional[Dict[str, Any]]:
+        sym = (symbol or "").strip().upper()
+        entry = self._tier2_cache.get(sym)
+        if entry is None:
+            return None
+        now = time.monotonic() if now_mono is None else now_mono
+        if now >= entry[0]:
+            return None
+        return entry[1]
+
+    def has_fresh_full_ls(self, symbol: str, now_mono: Optional[float] = None) -> bool:
+        data = self.get_cached_tier2_fresh(symbol, now_mono=now_mono)
+        return bool(data and data.get("positioning_tier") == "full")
+
+    def count_fresh_full_ls(
+        self,
+        symbols: Optional[List[str]] = None,
+        now_mono: Optional[float] = None,
+    ) -> int:
+        now = time.monotonic() if now_mono is None else now_mono
+        if symbols is not None:
+            return sum(1 for s in symbols if self.has_fresh_full_ls(s, now_mono=now))
+        return sum(
+            1
+            for expires_at, data in self._tier2_cache.values()
+            if now < expires_at and isinstance(data, dict) and data.get("positioning_tier") == "full"
+        )
+
+    def merge_cached_tier2(
+        self,
+        symbol: str,
+        base_row: Dict[str, Any],
+        now_mono: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        cached = self.get_cached_tier2_fresh(symbol, now_mono=now_mono)
+        if cached is None:
+            return base_row
+        merged = dict(base_row)
+        for k, v in cached.items():
+            if v is not None or k not in merged:
+                merged[k] = v
+        div = compute_whale_retail_divergence(
+            merged.get("top_positions_ls_ratio"),
+            merged.get("global_ls_ratio"),
+        )
+        if div is not None:
+            merged["whale_retail_divergence"] = div
+        if merged.get("open_interest_usd") is not None and merged.get("market_cap_usd"):
+            merged["oi_to_mcap_pct"] = compute_oi_to_mcap_pct(
+                merged["open_interest_usd"], merged["market_cap_usd"]
+            )
+        merged["positioning_tier"] = cached.get("positioning_tier", merged.get("positioning_tier", "bulk_only"))
+        return merged
 
     def _record_ring_snapshot(self, symbol: str, ts: float, oi_usd: Optional[float], mark: Optional[float]) -> None:
         if oi_usd is None or oi_usd <= 0 or mark is None or mark <= 0:
@@ -993,12 +1083,14 @@ class DerivativesCollector:
             # Keep stale cache if upstream blipped
             return self._bulk_cache[1], self._bulk_cache[2]
 
-    async def _fetch_tier2_binance(self, client: httpx.AsyncClient, symbol: str) -> Dict[str, Any]:
+    async def _fetch_tier2_binance(
+        self, client: httpx.AsyncClient, symbol: str, skip_oi_hist: bool = False
+    ) -> Dict[str, Any]:
         if self._health["binance"].in_cooldown():
             return {}
         data: Dict[str, Any] = {}
         try:
-            g_r, ta_r, tp_r, oi_r, tk1_r, tk4_r = await asyncio.gather(
+            coros: List[Any] = [
                 client.get(
                     f"{BINANCE_FAPI}/futures/data/globalLongShortAccountRatio",
                     params={"symbol": symbol, "period": "1h", "limit": "1"},
@@ -1012,10 +1104,6 @@ class DerivativesCollector:
                     params={"symbol": symbol, "period": "1h", "limit": "1"},
                 ),
                 client.get(
-                    f"{BINANCE_FAPI}/futures/data/openInterestHist",
-                    params={"symbol": symbol, "period": "1h", "limit": "25"},
-                ),
-                client.get(
                     f"{BINANCE_FAPI}/futures/data/takerlongshortRatio",
                     params={"symbol": symbol, "period": "1h", "limit": "1"},
                 ),
@@ -1023,17 +1111,26 @@ class DerivativesCollector:
                     f"{BINANCE_FAPI}/futures/data/takerlongshortRatio",
                     params={"symbol": symbol, "period": "4h", "limit": "1"},
                 ),
-                return_exceptions=True,
-            )
+            ]
+            if not skip_oi_hist:
+                coros.append(
+                    client.get(
+                        f"{BINANCE_FAPI}/futures/data/openInterestHist",
+                        params={"symbol": symbol, "period": "1h", "limit": "25"},
+                    )
+                )
 
-            any_geo = False
-            for r in (g_r, ta_r, tp_r, oi_r, tk1_r, tk4_r):
+            responses = await asyncio.gather(*coros, return_exceptions=True)
+            g_r, ta_r, tp_r, tk1_r, tk4_r = responses[:5]
+            oi_r = responses[5] if not skip_oi_hist else None
+
+            for r in responses:
                 if isinstance(r, httpx.Response) and r.status_code in (451, 403):
                     self._health["binance"].mark_failure(r.status_code, r.text)
-                    any_geo = True
-                    break
-            if any_geo:
-                return {}
+                    return {}
+                if isinstance(r, httpx.Response) and r.status_code == 429:
+                    self._record_tier2_429("binance", r.text)
+                    return {}
 
             if isinstance(g_r, httpx.Response) and g_r.status_code == 200 and isinstance(g_r.json(), list) and g_r.json():
                 data["global_ls_ratio"] = _safe_pos_float(g_r.json()[-1].get("longShortRatio"))
@@ -1066,27 +1163,40 @@ class DerivativesCollector:
 
             if any(v is not None for v in data.values()):
                 data["exchange_source"] = "binance"
-                self._health["binance"].mark_ok(200)
+                self._record_tier2_ok("binance")
         except Exception as exc:
             logger.debug("Binance Tier2 failed for %s: %s", symbol, exc)
         return data
 
-    async def _fetch_tier2_bybit(self, client: httpx.AsyncClient, symbol: str) -> Dict[str, Any]:
+    async def _fetch_tier2_bybit(
+        self, client: httpx.AsyncClient, symbol: str, skip_oi_hist: bool = False
+    ) -> Dict[str, Any]:
         if self._health["bybit"].in_cooldown():
             return {}
         data: Dict[str, Any] = {}
         try:
-            ls_r, oi_r = await asyncio.gather(
+            coros: List[Any] = [
                 client.get(
                     f"{BYBIT_API}/v5/market/account-ratio",
                     params={"category": "linear", "symbol": symbol, "period": "1h", "limit": "1"},
-                ),
-                client.get(
-                    f"{BYBIT_API}/v5/market/open-interest",
-                    params={"category": "linear", "symbol": symbol, "intervalTime": "1h", "limit": "25"},
-                ),
-                return_exceptions=True,
-            )
+                )
+            ]
+            if not skip_oi_hist:
+                coros.append(
+                    client.get(
+                        f"{BYBIT_API}/v5/market/open-interest",
+                        params={"category": "linear", "symbol": symbol, "intervalTime": "1h", "limit": "25"},
+                    )
+                )
+            responses = await asyncio.gather(*coros, return_exceptions=True)
+            ls_r = responses[0]
+            oi_r = responses[1] if not skip_oi_hist else None
+
+            for r in responses:
+                if isinstance(r, httpx.Response) and r.status_code == 429:
+                    self._record_tier2_429("bybit", r.text)
+                    return {}
+
             if isinstance(ls_r, httpx.Response) and ls_r.status_code == 200:
                 rows = ((ls_r.json() or {}).get("result") or {}).get("list") or []
                 if rows:
@@ -1107,7 +1217,7 @@ class DerivativesCollector:
                     data["oi_change_24h_pct"] = _pct_change(pts_clean[0], pts_clean[-1])
             if any(v is not None for v in data.values()):
                 data["exchange_source"] = "bybit"
-                self._health["bybit"].mark_ok(200)
+                self._record_tier2_ok("bybit")
         except Exception as exc:
             logger.debug("Bybit Tier2 failed for %s: %s", symbol, exc)
         return data
@@ -1134,6 +1244,10 @@ class DerivativesCollector:
                 ),
                 return_exceptions=True,
             )
+            for r in (ls_r, tk_r, fr_r):
+                if isinstance(r, httpx.Response) and r.status_code == 429:
+                    self._record_tier2_429("okx", r.text)
+                    return {}
             if isinstance(ls_r, httpx.Response) and ls_r.status_code == 200:
                 rows = (ls_r.json() or {}).get("data") or []
                 if rows and isinstance(rows[0], list) and len(rows[0]) >= 2:
@@ -1164,7 +1278,7 @@ class DerivativesCollector:
                         data["funding_annualized_pct"] = compute_funding_annualized_pct(fr, interval_h)
             if any(v is not None for v in data.values()):
                 data["exchange_source"] = "okx"
-                self._health["okx"].mark_ok(200)
+                self._record_tier2_ok("okx")
         except Exception as exc:
             logger.debug("OKX Tier2 failed for %s: %s", symbol, exc)
         return data
@@ -1174,8 +1288,10 @@ class DerivativesCollector:
         symbol: str,
         base_row: Optional[Dict[str, Any]] = None,
         force_refresh: bool = False,
+        skip_oi_hist: bool = False,
+        ttl_sec: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """Fetch deep Tier-2 positioning for a single symbol with 4-minute TTL cache."""
+        """Fetch deep Tier-2 positioning for a single symbol with TTL cache & 429 backoff safety."""
         sym = (symbol or "").strip().upper()
         now_mono = time.monotonic()
         cached = self._tier2_cache.get(sym)
@@ -1185,26 +1301,35 @@ class DerivativesCollector:
             merged["positioning_tier"] = cached[1].get("positioning_tier", merged.get("positioning_tier", "bulk_only"))
             return merged
 
+        if self.is_tier2_backed_off(now_mono):
+            return dict(base_row or {"symbol": sym, "positioning_tier": "bulk_only"})
+
+        effective_ttl = TIER2_TTL_SEC if ttl_sec is None else max(30.0, float(ttl_sec))
         async with self._sem:
+            if self.is_tier2_backed_off():
+                return dict(base_row or {"symbol": sym, "positioning_tier": "bulk_only"})
             client = await self._get_client()
             t2: Dict[str, Any] = {}
             sources_used: List[str] = []
             if base_row and base_row.get("exchange_source"):
                 sources_used.append(str(base_row["exchange_source"]))
 
-            bin_data = await self._fetch_tier2_binance(client, sym)
+            bin_data = await self._fetch_tier2_binance(client, sym, skip_oi_hist=skip_oi_hist)
             if bin_data:
                 sources_used.append("binance")
                 t2.update(bin_data)
 
-            # Fallback/complement via Bybit if missing global L/S or OI velocity
-            need_bybit = (
-                t2.get("global_ls_ratio") is None
-                or t2.get("oi_change_1h_pct") is None
-                or t2.get("oi_change_4h_pct") is None
+            # Stop early without fabricating values if 429 backoff just engaged
+            if self.is_tier2_backed_off():
+                return dict(base_row or {"symbol": sym, "positioning_tier": "bulk_only"})
+
+            # Fallback/complement via Bybit if missing global L/S or (when not skipping) OI velocity
+            need_bybit = t2.get("global_ls_ratio") is None or (
+                not skip_oi_hist
+                and (t2.get("oi_change_1h_pct") is None or t2.get("oi_change_4h_pct") is None)
             )
             if need_bybit:
-                byb_data = await self._fetch_tier2_bybit(client, sym)
+                byb_data = await self._fetch_tier2_bybit(client, sym, skip_oi_hist=skip_oi_hist)
                 if byb_data:
                     sources_used.append("bybit")
                     for k, v in byb_data.items():
@@ -1212,6 +1337,9 @@ class DerivativesCollector:
                             continue
                         if t2.get(k) is None and v is not None:
                             t2[k] = v
+
+            if self.is_tier2_backed_off():
+                return dict(base_row or {"symbol": sym, "positioning_tier": "bulk_only"})
 
             # Fallback/complement via OKX for L/S, taker ratio, funding
             need_okx = (
@@ -1228,6 +1356,9 @@ class DerivativesCollector:
                             continue
                         if t2.get(k) is None and v is not None:
                             t2[k] = v
+
+            if self.is_tier2_backed_off():
+                return dict(base_row or {"symbol": sym, "positioning_tier": "bulk_only"})
 
             merged = dict(base_row or {"symbol": sym})
             for k, v in t2.items():
@@ -1271,7 +1402,7 @@ class DerivativesCollector:
             merged["derivatives_updated_at"] = datetime.now(timezone.utc).isoformat()
 
             # Cache Tier-2 payload (bounded)
-            if len(self._tier2_cache) >= MAX_TIER2_CACHE:
+            if sym not in self._tier2_cache and len(self._tier2_cache) >= MAX_TIER2_CACHE:
                 oldest_key = min(self._tier2_cache, key=lambda k: self._tier2_cache[k][0])
                 self._tier2_cache.pop(oldest_key, None)
             cache_fields = {
@@ -1292,7 +1423,7 @@ class DerivativesCollector:
                     "derivatives_updated_at",
                 )
             }
-            self._tier2_cache[sym] = (time.monotonic() + TIER2_TTL_SEC, cache_fields)
+            self._tier2_cache[sym] = (time.monotonic() + effective_ttl, cache_fields)
             return merged
 
     async def enrich_batch_tier2(
@@ -1300,12 +1431,28 @@ class DerivativesCollector:
         symbols: List[str],
         bulk_map: Dict[str, Dict[str, Any]],
         max_symbols: int = 80,
+        concurrency: int = 4,
+        skip_oi_hist: bool = False,
+        ttl_sec: Optional[float] = None,
     ) -> Dict[str, Dict[str, Any]]:
+        if self.is_tier2_backed_off():
+            return dict(bulk_map)
         targets = [s.upper() for s in symbols[:max_symbols] if s]
-        results = await asyncio.gather(
-            *(self.enrich_symbol_tier2(s, bulk_map.get(s)) for s in targets),
-            return_exceptions=True,
-        )
+        batch_sem = asyncio.Semaphore(max(1, concurrency))
+
+        async def _one(sym: str) -> Dict[str, Any]:
+            if self.is_tier2_backed_off():
+                return bulk_map.get(sym) or {"symbol": sym}
+            skip_oi = skip_oi_hist and self.has_recent_oi_history(sym, bulk_map.get(sym))
+            async with batch_sem:
+                return await self.enrich_symbol_tier2(
+                    sym,
+                    bulk_map.get(sym),
+                    skip_oi_hist=skip_oi,
+                    ttl_sec=ttl_sec,
+                )
+
+        results = await asyncio.gather(*(_one(s) for s in targets), return_exceptions=True)
         out = dict(bulk_map)
         for sym, res in zip(targets, results):
             if isinstance(res, dict):

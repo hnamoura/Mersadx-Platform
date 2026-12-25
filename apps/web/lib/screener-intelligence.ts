@@ -137,6 +137,7 @@ export interface SignalState {
   smoothed_ev?: number | null;
   smoothed_ev_lcb?: number | null;
   entered_at?: string | null;
+  building_entered_at?: string | null;
   entry_price?: number | null;
   return_since_entry_pct?: number | null;
   active_age_seconds?: number | null;
@@ -308,6 +309,7 @@ export interface MarketSummary {
   building_count?: number;
   universe_total?: number;
   universe_studied?: number;
+  full_ls_studied?: number;
   fast_tracked_count?: number;
   regime_distribution: Record<RegimeKey, number>;
   mean_ev_atr: number;
@@ -355,6 +357,7 @@ export interface EngineHealthResponse {
   bootstrap_done: boolean;
   universe_total?: number;
   universe_studied?: number;
+  full_ls_studied?: number;
   fast_tracked_count?: number;
   updated_at: string | null;
 }

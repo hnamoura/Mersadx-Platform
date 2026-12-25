@@ -724,4 +724,88 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(screen.getByTestId("transition-entry-AVAXUSDT-building")).toBeTruthy();
     expect(screen.getByTestId("transition-feed-count").textContent).toBe("1 / 1");
   });
+
+  it("preserves sticky building_entered_at timestamp in place across live updates without duplicating", () => {
+    const initialEnteredIso = "2026-12-25T17:32:00Z";
+    const t0 = Date.parse(initialEnteredIso);
+    const superBuild1 = makeCoin("SUPERUSDT", {
+      quant: {
+        ...makeCoin("SUPERUSDT").quant,
+        expected_value_atr: 0.19,
+        ev_lcb: -0.04,
+      },
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        building_direction: "long",
+        is_actionable: false,
+        pre_move_stage: "building",
+        dominant_regime: "coil",
+        transition: "building",
+        entered_at: initialEnteredIso,
+        building_entered_at: initialEnteredIso,
+        entry_price: 1.25,
+        return_since_entry_pct: 0.0,
+        active_age_seconds: 0,
+      },
+    });
+
+    const first = mergeSignalTransitions([], [superBuild1], "1h", t0);
+    expect(first.entries).toHaveLength(1);
+    expect(first.entries[0].buildingEnteredAt).toBe(initialEnteredIso);
+    expect(first.entries[0].enteredAt).toBe(initialEnteredIso);
+
+    // 7 minutes later: backend holds SUPERUSDT in building with updated EV/LCB/age and same sticky timestamp
+    const superBuild2 = makeCoin("SUPERUSDT", {
+      quant: {
+        ...makeCoin("SUPERUSDT").quant,
+        expected_value_atr: 0.24,
+        ev_lcb: -0.02,
+      },
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        building_direction: "long",
+        is_actionable: false,
+        pre_move_stage: "building",
+        dominant_regime: "coil",
+        transition: "building", // even if a re-emitted building transition arrives, MUST NOT duplicate!
+        entered_at: "2026-12-25T17:39:00Z",
+        building_entered_at: "2026-12-25T17:39:00Z",
+        entry_price: 1.30,
+        return_since_entry_pct: 2.4,
+        active_age_seconds: 420,
+      },
+    });
+
+    const second = mergeSignalTransitions(first.entries, [superBuild2], "1h", t0 + 420_000);
+    expect(second.entries).toHaveLength(1);
+    expect(second.entries[0].buildingEnteredAt).toBe(initialEnteredIso);
+    expect(second.entries[0].enteredAt).toBe(initialEnteredIso);
+    expect(second.entries[0].entryPrice).toBe(1.25);
+    expect(second.entries[0].expectedValueAtr).toBe(0.24);
+    expect(second.entries[0].evLcb).toBe(-0.02);
+    expect(second.entries[0].activeAgeSeconds).toBe(420);
+    expect(second.entries[0].returnSinceEntryPct).toBe(2.4);
+
+    // UI render check: switching to Pre-Move Building displays the updated card with sticky timestamp
+    window.localStorage.setItem("mersadx:locale", "en");
+    wrap(
+      <SignalTransitionFeed
+        coins={[superBuild1]}
+        timeframe="1h"
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByTestId("transition-qfilter-building"));
+    const card = screen.getByTestId("transition-entry-SUPERUSDT-building");
+    expect(card.textContent).toContain("EV +0.19 ATR");
+    const expectedTimeStr = new Date(initialEnteredIso).toLocaleTimeString("en-US", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    expect(card.textContent).toContain(expectedTimeStr);
+  });
 });

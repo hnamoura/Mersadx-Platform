@@ -341,6 +341,7 @@ const MOCK_HEALTH: EngineHealthResponse = {
   bootstrap_done: true,
   universe_total: 410,
   universe_studied: 382,
+  full_ls_studied: 145,
   fast_tracked_count: 12,
   updated_at: "2026-12-25T02:00:00Z",
 };
@@ -353,6 +354,7 @@ const MOCK_INTEL_RESPONSE: ScreenerIntelligenceResponse = {
     building_count: 1,
     universe_total: 410,
     universe_studied: 382,
+    full_ls_studied: 145,
     fast_tracked_count: 12,
     regime_distribution: { coil: 0.33, trend: 0.33, chop: 0.34, squeeze_stress: 0 },
     mean_ev_atr: 0.32,
@@ -573,6 +575,88 @@ describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
     const covEl = screen.getByTestId("engine-health-coverage");
     expect(covEl.getAttribute("dir")).toBe("ltr");
     expect(covEl.textContent).toContain("382 / 410");
+
+    // Full L/S coverage rendered right beside Studied inside dir="ltr"
+    const fullLsEl = screen.getByTestId("engine-health-full-ls");
+    expect(fullLsEl.getAttribute("dir")).toBe("ltr");
+    expect(fullLsEl.textContent).toContain("145 / 410");
+  });
+
+  it("auto-upgrades bulk_only coin (CHIPUSDT) to Full L/S when search narrows to <= 5 crypto rows", async () => {
+    const chipBulk: ScreenerCoinIntelligence = {
+      ...MOCK_ETH_NULLS,
+      symbol: "CHIPUSDT",
+      derivatives: {
+        ...MOCK_ETH_NULLS.derivatives!,
+        global_ls_ratio: null,
+        top_accounts_ls_ratio: null,
+        top_positions_ls_ratio: null,
+        whale_retail_divergence: null,
+        taker_buy_sell_ratio: null,
+        positioning_tier: "bulk_only",
+      },
+    };
+    const chipFull: ScreenerCoinIntelligence = {
+      ...chipBulk,
+      derivatives: {
+        ...chipBulk.derivatives!,
+        global_ls_ratio: 0.78,
+        top_accounts_ls_ratio: 1.22,
+        top_positions_ls_ratio: 1.48,
+        whale_retail_divergence: 0.641,
+        taker_buy_sell_ratio: 1.31,
+        positioning_tier: "full",
+      },
+    };
+
+    CURRENT_TICKERS = [
+      ...MOCK_TICKERS,
+      {
+        symbol: "CHIPUSDT",
+        lastPrice: 0.42,
+        priceChange: 0.02,
+        priceChangePercent: 5.0,
+        highPrice: 0.45,
+        lowPrice: 0.39,
+        volume: 1_000_000,
+        quoteVolume: 420_000,
+      },
+    ];
+    mockFetchIntelligence.mockResolvedValueOnce({
+      ...MOCK_INTEL_RESPONSE,
+      coins: [MOCK_BTC, MOCK_SOL, MOCK_ETH_NULLS, chipBulk],
+    });
+    mockFetchSymbolIntelligence.mockResolvedValueOnce({
+      coin: chipFull,
+      market_coverage: "perp_full",
+      updated_at: "2026-12-25T02:00:00Z",
+    });
+
+    renderScreener();
+    await screen.findByTestId("screener-row-CHIPUSDT");
+
+    // Switch to Derivatives & L/S preset first to verify values upgrade in place without opening drawer
+    fireEvent.click(screen.getByTestId("preset-tab-derivatives"));
+    await screen.findByTestId("screener-table-derivatives");
+
+    const searchInput = screen.getByLabelText(/Filter symbol|بحث عن رمز/i);
+    fireEvent.change(searchInput, { target: { value: "CHIP" } });
+
+    await waitFor(
+      () => {
+        expect(mockFetchSymbolIntelligence).toHaveBeenCalledWith("CHIPUSDT", "1h", "crypto");
+      },
+      { timeout: 1500 }
+    );
+
+    const chipRow = await screen.findByTestId("screener-row-CHIPUSDT");
+    await waitFor(() => {
+      expect(within(chipRow).getByText("0.78")).toBeTruthy();
+      expect(within(chipRow).getByText("1.22")).toBeTruthy();
+      expect(within(chipRow).getByText("1.48")).toBeTruthy();
+      expect(within(chipRow).getByText("+0.641")).toBeTruthy();
+      expect(within(chipRow).getByText("1.31")).toBeTruthy();
+    });
   });
 
   it("supports Pre-Move Building filter pill, 1-click watchlist add/remove toggle, RTL dir=ltr headers/ratios, and auto-study search", async () => {

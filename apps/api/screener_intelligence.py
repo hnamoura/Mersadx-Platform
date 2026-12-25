@@ -109,6 +109,11 @@ HARVESTER_CONCURRENCY = 6
 TIER1_CORE_SIZE = 60
 TIER2_LIQUID_SIZE = 50
 TIER2_PROMOTE_SIZE = 30
+TIER2_PRIORITY_A_TTL_SEC = 300.0  # 5 minutes
+TIER2_PRIORITY_B_TTL_SEC = 1200.0  # 20 minutes
+TIER2_SWEEP_BATCH_SIZE = 4
+TIER2_SWEEP_CONCURRENCY = 4
+TIER2_SWEEP_TICK_SEC = 11.0  # gentle ~1.3-1.6 req/s public rate-limit safe cadence
 MAX_EXTRA_SYMBOLS = 30
 KLINE_STALE_SEC = 1800.0  # re-refresh cached 1h bars softly every 30m during sweeps
 _BarTuple = Tuple[float, float, float, float, float, float]
@@ -934,7 +939,13 @@ class AdaptiveScreenerEngine:
         self._fast_track_set: set[str] = set()
         self._last_fast_track_epoch: float = 0.0
         self._last_midcap_ev_top: List[str] = []
+        self._last_actionable_symbols: List[str] = []
+        self._last_building_symbols: List[str] = []
         self._sweep_cursor: int = 0
+        self._tier2_sweep_cursor_a: int = 0
+        self._tier2_sweep_cursor_b: int = 0
+        self._tier2_prefer_b: bool = False
+        self._tier2_sweeper_task: Optional[asyncio.Task] = None
         self._harvester_running: bool = False
         self._harvester_stop_event: Optional[asyncio.Event] = None
 
@@ -1047,12 +1058,23 @@ class AdaptiveScreenerEngine:
             universe_set = set(self._universe_symbols)
             studied = sum(1 for s in universe_set if len(self._kline_cache.get(s) or ()) >= 30)
             total = len(self._universe_symbols)
+            full_ls = (
+                self.collector.count_fresh_full_ls(self._universe_symbols)
+                if hasattr(self.collector, "count_fresh_full_ls")
+                else 0
+            )
         else:
             studied = sum(1 for dq in self._kline_cache.values() if len(dq) >= 30)
             total = studied
+            full_ls = (
+                self.collector.count_fresh_full_ls()
+                if hasattr(self.collector, "count_fresh_full_ls")
+                else 0
+            )
         return {
             "universe_total": total,
             "universe_studied": min(studied, total),
+            "full_ls_studied": min(full_ls, total) if total > 0 else full_ls,
             "fast_tracked_count": len(self._fast_track_queue),
         }
 
@@ -1312,22 +1334,171 @@ class AdaptiveScreenerEngine:
         except RuntimeError:
             pass
 
+    def _tier2_priority_pools(self, bulk_map: Dict[str, Dict[str, Any]]) -> Tuple[List[str], List[str]]:
+        """Split active USDT perps into Priority A (5m TTL) and Priority B (20m TTL full sweep)."""
+        ordered = [s for s in self._universe_symbols if s in bulk_map]
+        if not ordered:
+            ordered = sorted(
+                (s for s in bulk_map.keys() if is_valid_usdt_perp_symbol(s)),
+                key=lambda s: float((bulk_map[s].get("perp_volume_24h_usd") or 0.0)),
+                reverse=True,
+            )[:ACTIVE_UNIVERSE_MAX]
+
+        priority_a_raw = [
+            *ordered[:TIER2_LIQUID_SIZE],
+            *self._extra_symbols.keys(),
+            *self._fast_track_queue,
+            *self._last_actionable_symbols,
+            *self._last_building_symbols,
+        ]
+        priority_a = [s for s in dict.fromkeys(priority_a_raw) if s in bulk_map and is_valid_usdt_perp_symbol(s)]
+        a_set = set(priority_a)
+        priority_b = [s for s in ordered if s not in a_set]
+        return priority_a, priority_b
+
+    def pick_next_tier2_batch(
+        self,
+        bulk_map: Dict[str, Dict[str, Any]],
+        batch_size: int = TIER2_SWEEP_BATCH_SIZE,
+        now_mono: Optional[float] = None,
+    ) -> Tuple[List[str], List[str]]:
+        """Pick next gentle Tier-2 L/S batch balancing Priority A (5m) and Priority B (20m) without starvation."""
+        now_m = time.monotonic() if now_mono is None else now_mono
+        pool_a, pool_b = self._tier2_priority_pools(bulk_map)
+
+        def _is_stale(sym: str, max_ttl: float) -> bool:
+            cache = getattr(self.collector, "_tier2_cache", None)
+            if not isinstance(cache, dict):
+                return True
+            entry = cache.get(sym)
+            if entry is None:
+                return True
+            expires_at, data = entry
+            if now_m >= expires_at:
+                return True
+            # If cached with a longer TTL than Priority A requires, refresh gently once age >= max_ttl
+            if max_ttl < TIER2_PRIORITY_B_TTL_SEC and (expires_at - now_m) > max_ttl:
+                return False
+            return not (isinstance(data, dict) and data.get("positioning_tier") == "full")
+
+        def _drain(pool: List[str], cursor_attr: str, max_take: int, max_ttl: float, seen: set[str]) -> List[str]:
+            if not pool or max_take <= 0:
+                return []
+            picked: List[str] = []
+            n_p = len(pool)
+            cur = getattr(self, cursor_attr)
+            scanned = 0
+            while len(picked) < max_take and scanned < n_p:
+                sym = pool[cur % n_p]
+                cur = (cur + 1) % n_p
+                scanned += 1
+                if sym in seen:
+                    continue
+                if _is_stale(sym, max_ttl):
+                    picked.append(sym)
+                    seen.add(sym)
+            setattr(self, cursor_attr, cur)
+            return picked
+
+        seen: set[str] = set()
+        if self._tier2_prefer_b:
+            picked_b = _drain(pool_b, "_tier2_sweep_cursor_b", batch_size, TIER2_PRIORITY_B_TTL_SEC, seen)
+            picked_a = _drain(pool_a, "_tier2_sweep_cursor_a", batch_size - len(picked_b), TIER2_PRIORITY_A_TTL_SEC, seen)
+        else:
+            picked_a = _drain(pool_a, "_tier2_sweep_cursor_a", batch_size, TIER2_PRIORITY_A_TTL_SEC, seen)
+            picked_b = _drain(pool_b, "_tier2_sweep_cursor_b", batch_size - len(picked_a), TIER2_PRIORITY_B_TTL_SEC, seen)
+
+        self._tier2_prefer_b = not self._tier2_prefer_b
+        return picked_a, picked_b
+
+    async def tier2_sweep_step(self, batch_size: int = TIER2_SWEEP_BATCH_SIZE) -> int:
+        """Execute one gentle rate-limit-safe Tier-2 L/S background sweep (Priority A + B)."""
+        if hasattr(self.collector, "is_tier2_backed_off") and self.collector.is_tier2_backed_off():
+            return 0
+        bulk_map, _ = await self.collector.fetch_tier1_bulk()
+        if not bulk_map:
+            return 0
+        self._update_active_universe(bulk_map)
+        picked_a, picked_b = self.pick_next_tier2_batch(bulk_map, batch_size=batch_size)
+        if not picked_a and not picked_b:
+            return 0
+
+        enriched_count = 0
+        if picked_a:
+            res_a = await self.collector.enrich_batch_tier2(
+                picked_a,
+                bulk_map,
+                max_symbols=len(picked_a),
+                concurrency=TIER2_SWEEP_CONCURRENCY,
+                skip_oi_hist=False,
+                ttl_sec=TIER2_PRIORITY_A_TTL_SEC,
+            )
+            enriched_count += sum(
+                1 for s in picked_a if isinstance(res_a.get(s), dict) and res_a[s].get("positioning_tier") == "full"
+            )
+        if picked_b and not (
+            hasattr(self.collector, "is_tier2_backed_off") and self.collector.is_tier2_backed_off()
+        ):
+            res_b = await self.collector.enrich_batch_tier2(
+                picked_b,
+                bulk_map,
+                max_symbols=len(picked_b),
+                concurrency=TIER2_SWEEP_CONCURRENCY,
+                skip_oi_hist=True,  # save openInterestHist calls when >=1h ring-buffer history exists
+                ttl_sec=TIER2_PRIORITY_B_TTL_SEC,
+            )
+            enriched_count += sum(
+                1 for s in picked_b if isinstance(res_b.get(s), dict) and res_b[s].get("positioning_tier") == "full"
+            )
+        return enriched_count
+
+    async def _tier2_sweeper_loop(self) -> None:
+        stop_ev = self._harvester_stop_event
+        # Let bulk tickers populate first before starting gentle Tier-2 L/S sweep
+        try:
+            if stop_ev is not None:
+                await asyncio.wait_for(stop_ev.wait(), timeout=5.0)
+                return
+            await asyncio.sleep(5.0)
+        except asyncio.TimeoutError:
+            pass
+
+        while not (stop_ev and stop_ev.is_set()):
+            try:
+                await self.tier2_sweep_step(batch_size=TIER2_SWEEP_BATCH_SIZE)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("Tier-2 L/S sweeper tick failed: %s", exc)
+            try:
+                if stop_ev is not None:
+                    await asyncio.wait_for(stop_ev.wait(), timeout=TIER2_SWEEP_TICK_SEC)
+                else:
+                    await asyncio.sleep(TIER2_SWEEP_TICK_SEC)
+            except asyncio.TimeoutError:
+                continue
+
     def start_background_harvester(self) -> None:
         self.start_background_bootstrap()
-        if self._harvester_task is not None and not self._harvester_task.done():
-            return
-        try:
+        if self._harvester_stop_event is None or self._harvester_stop_event.is_set():
             self._harvester_stop_event = asyncio.Event()
-            self._harvester_running = True
-            self._harvester_task = asyncio.create_task(self._harvester_loop())
-        except RuntimeError:
-            self._harvester_running = False
+        if self._harvester_task is None or self._harvester_task.done():
+            try:
+                self._harvester_running = True
+                self._harvester_task = asyncio.create_task(self._harvester_loop())
+            except RuntimeError:
+                self._harvester_running = False
+        if self._tier2_sweeper_task is None or self._tier2_sweeper_task.done():
+            try:
+                self._tier2_sweeper_task = asyncio.create_task(self._tier2_sweeper_loop())
+            except RuntimeError:
+                pass
 
     async def stop_background_harvester(self) -> None:
         self._harvester_running = False
         if self._harvester_stop_event is not None:
             self._harvester_stop_event.set()
-        for task in (self._harvester_task, self._bootstrap_task):
+        for task in (self._harvester_task, self._tier2_sweeper_task, self._bootstrap_task):
             if task is not None and not task.done():
                 task.cancel()
                 try:
@@ -1337,6 +1508,7 @@ class AdaptiveScreenerEngine:
                 except Exception:
                     pass
         self._harvester_task = None
+        self._tier2_sweeper_task = None
         self._bootstrap_task = None
 
     async def bootstrap_if_sparse(
@@ -1729,6 +1901,7 @@ class AdaptiveScreenerEngine:
                         "smoothed_ev": round(ev_best, 4),
                         "smoothed_ev_lcb": round(ev_lcb, 4),
                         "entered_at": None,
+                        "building_entered_at": None,
                         "entry_price": None,
                         "return_since_entry_pct": None,
                         "active_age_seconds": None,
@@ -1761,57 +1934,90 @@ class AdaptiveScreenerEngine:
             exp_mfe_i = _safe_float(q_obj.get("expected_mfe_atr"))
             exp_mae_i = _safe_float(q_obj.get("expected_mae_atr"))
             reg_p = item["regime_probs"]
-            non_chop_mass = (
-                float(reg_p.get("coil", 0.0))
-                + float(reg_p.get("squeeze_stress", 0.0))
-                + float(reg_p.get("trend", 0.0))
-            )
-            chop_mass = float(reg_p.get("chop", 0.0))
             z_vec_i = item.get("z_vector") or {}
             z_oi_abs = _safe_float(z_vec_i.get("oi_absorption"))
             z_oi_acc = _safe_float(z_vec_i.get("oi_accel_15m"))
 
+            raw_exc_margin: Optional[float] = None
+            if exp_mfe_i is not None and exp_mae_i is not None:
+                raw_exc_margin = max(0.0, exp_mfe_i) - abs(min(0.0, exp_mae_i))
+
             ev_r = float(ev_ranks[i]) if math.isfinite(ev_ranks[i]) else 0.5
             q_obj["ev_market_rank"] = round(ev_r, 4)
             dom_r = item["signal_state"]["dominant_regime"]
-            regime_counts[dom_r] += 1
 
             cur_px = _safe_float(item.get("price"))
             state_key = (market, timeframe, item["symbol"])
             prev = self._prev_state.get(state_key)
 
-            def _has_favorable_asymmetry(cand_side: str) -> bool:
-                """Directional favorable excursion must exceed adverse excursion (never MAE > MFE)."""
-                if exp_mfe_i is None or exp_mae_i is None:
-                    return False
-                up_exc = max(0.0, exp_mfe_i)
-                dn_exc = abs(min(0.0, exp_mae_i))
-                if cand_side == "short":
-                    return dn_exc > up_exc
-                return up_exc > dn_exc
+            def _normalize_regime_probs(rp: Dict[str, float]) -> Dict[str, float]:
+                vals = np.asarray(
+                    [max(1e-6, float(rp.get(m, 0.25))) for m in REGIME_NAMES],
+                    dtype=np.float64,
+                )
+                vals = np.clip(vals / float(np.sum(vals)), 1e-6, 1.0 - 1e-6)
+                vals = vals / float(np.sum(vals))
+                return {m: float(vals[idx_m]) for idx_m, m in enumerate(REGIME_NAMES)}
 
-            def _compute_pre_move_stage(
+            def _dir_margin(exc_margin_val: Optional[float], cand_side: str) -> Optional[float]:
+                if exc_margin_val is None or not math.isfinite(exc_margin_val):
+                    return None
+                return -exc_margin_val if cand_side == "short" else exc_margin_val
+
+            def _qualifies_building_entry(
                 is_act_flag: bool,
                 sm_ev_v: float,
                 sm_lcb_v: float,
                 cand_side: str,
-            ) -> str:
+                rp_eval: Dict[str, float],
+                exc_margin_val: Optional[float],
+            ) -> bool:
                 if is_act_flag:
-                    return "actionable"
-                if (
+                    return False
+                dm = _dir_margin(exc_margin_val, cand_side)
+                if dm is None or dm <= 0.0:
+                    return False
+                dom_eval = max(REGIME_NAMES, key=lambda m: rp_eval[m])
+                non_chop_m = (
+                    float(rp_eval.get("coil", 0.0))
+                    + float(rp_eval.get("squeeze_stress", 0.0))
+                    + float(rp_eval.get("trend", 0.0))
+                )
+                chop_m = float(rp_eval.get("chop", 0.0))
+                return bool(
                     n_eff_i >= 1.0
                     and sm_ev_v > 0.0
                     and sm_lcb_v > -0.5 * ev_se
-                    and _has_favorable_asymmetry(cand_side)
-                    and dom_r != "chop"
+                    and dom_eval != "chop"
                     and (
-                        non_chop_mass > chop_mass
+                        non_chop_m > chop_m
                         or (z_oi_abs is not None and z_oi_abs > 0.0)
                         or (z_oi_acc is not None and z_oi_acc > 0.0)
                     )
-                ):
-                    return "building"
-                return "neutral"
+                )
+
+            def _should_drop_building(
+                hold_ev_v: float,
+                hold_lcb_v: float,
+                hold_side: str,
+                rp_eval: Dict[str, float],
+                exc_margin_val: Optional[float],
+            ) -> bool:
+                if hold_ev_v <= 0.0:
+                    return True
+                if hold_lcb_v < -1.0 * ev_se:
+                    return True
+                max_non_chop = max(
+                    float(rp_eval.get("coil", 0.0)),
+                    float(rp_eval.get("squeeze_stress", 0.0)),
+                    float(rp_eval.get("trend", 0.0)),
+                )
+                if float(rp_eval.get("chop", 0.0)) > max_non_chop + 0.05:
+                    return True
+                dm = _dir_margin(exc_margin_val, hold_side)
+                if dm is not None and dm < -0.10 * ev_se:
+                    return True
+                return False
 
             if not update_state:
                 # Read-only enrichment (e.g. /intelligence/{symbol} or small-limit queries):
@@ -1822,17 +2028,28 @@ class AdaptiveScreenerEngine:
                     entered_epoch = _safe_float(prev.get("entered_epoch"))
                     entry_px = _safe_float(prev.get("entry_price"))
                     is_act = active_dir in ("long", "short")
+                    stage_ro = "actionable" if is_act else str(prev.get("pre_move_stage") or "neutral")
+                    bld_dir_ro = prev.get("building_direction") if stage_ro == "building" else None
+                    bld_entered_at_ro = prev.get("building_entered_at") if stage_ro == "building" else None
+                    bld_entered_ep_ro = _safe_float(prev.get("building_entered_epoch")) if stage_ro == "building" else None
+                    bld_entry_px_ro = _safe_float(prev.get("building_entry_price")) if stage_ro == "building" else None
+
+                    eff_entered_at = entered_at if is_act else bld_entered_at_ro
+                    eff_entered_ep = entered_epoch if is_act else bld_entered_ep_ro
+                    eff_entry_px = entry_px if is_act else bld_entry_px_ro
                     ret_pct: Optional[float] = None
                     age_sec: Optional[int] = None
-                    if is_act and cur_px is not None and cur_px > 0 and entry_px is not None and entry_px > 0:
-                        ret_pct = round(((cur_px - entry_px) / entry_px) * 100.0, 4)
-                    if is_act and entered_epoch is not None:
-                        age_sec = int(max(0.0, now_s - entered_epoch))
+                    if (is_act or stage_ro == "building") and cur_px is not None and cur_px > 0 and eff_entry_px is not None and eff_entry_px > 0:
+                        ret_pct = round(((cur_px - eff_entry_px) / eff_entry_px) * 100.0, 4)
+                    if (is_act or stage_ro == "building") and eff_entered_ep is not None:
+                        age_sec = int(max(0.0, now_s - eff_entered_ep))
+
                     item["signal_state"]["direction"] = active_dir
                     item["signal_state"]["is_actionable"] = is_act
                     item["signal_state"]["transition"] = "steady"
-                    item["signal_state"]["entered_at"] = entered_at if is_act else None
-                    item["signal_state"]["entry_price"] = entry_px if is_act else None
+                    item["signal_state"]["entered_at"] = eff_entered_at if (is_act or stage_ro == "building") else None
+                    item["signal_state"]["building_entered_at"] = bld_entered_at_ro if stage_ro == "building" else None
+                    item["signal_state"]["entry_price"] = eff_entry_px if (is_act or stage_ro == "building") else None
                     item["signal_state"]["return_since_entry_pct"] = ret_pct
                     item["signal_state"]["active_age_seconds"] = age_sec
                     sm_ev_out = (
@@ -1848,11 +2065,15 @@ class AdaptiveScreenerEngine:
                     prev_lcb_val = _safe_float(prev.get("smoothed_ev_lcb"))
                     d_lcb_ro = (q_obj["ev_lcb"] - prev_lcb_val) if prev_lcb_val is not None else None
                     cand_ro = item["signal_state"]["candidate_direction"]
-                    stage_ro = _compute_pre_move_stage(is_act, sm_ev_out, sm_lcb_out, cand_ro)
+                    if not is_act and stage_ro == "building" and not bld_dir_ro:
+                        bld_dir_ro = cand_ro
+                    prev_dom_r = str(prev.get("dominant_regime") or dom_r)
+                    regime_counts[prev_dom_r] = regime_counts.get(prev_dom_r, 0) + 1
+                    item["signal_state"]["dominant_regime"] = prev_dom_r
                     item["signal_state"]["smoothed_ev"] = round(sm_ev_out, 4)
                     item["signal_state"]["smoothed_ev_lcb"] = round(sm_lcb_out, 4)
                     item["signal_state"]["pre_move_stage"] = stage_ro
-                    item["signal_state"]["building_direction"] = cand_ro if stage_ro == "building" else None
+                    item["signal_state"]["building_direction"] = bld_dir_ro if stage_ro == "building" else None
                     item["signal_state"]["delta_lcb"] = round(d_lcb_ro, 4) if d_lcb_ro is not None else None
                     if is_act:
                         actionable_count += 1
@@ -1861,12 +2082,22 @@ class AdaptiveScreenerEngine:
                 else:
                     is_act = bool(q_obj["ev_lcb"] > 0.0 and ev_r >= upper_tail_threshold)
                     cand_ro = item["signal_state"]["candidate_direction"]
-                    stage_ro = _compute_pre_move_stage(is_act, q_obj["expected_value_atr"], q_obj["ev_lcb"], cand_ro)
+                    stage_ro = (
+                        "actionable"
+                        if is_act
+                        else "building"
+                        if _qualifies_building_entry(
+                            is_act, q_obj["expected_value_atr"], q_obj["ev_lcb"], cand_ro, reg_p, raw_exc_margin
+                        )
+                        else "neutral"
+                    )
+                    regime_counts[dom_r] = regime_counts.get(dom_r, 0) + 1
                     item["signal_state"]["is_actionable"] = is_act
                     item["signal_state"]["direction"] = cand_ro if is_act else "neutral"
                     item["signal_state"]["transition"] = "steady"
                     item["signal_state"]["pre_move_stage"] = stage_ro
                     item["signal_state"]["building_direction"] = cand_ro if stage_ro == "building" else None
+                    item["signal_state"]["building_entered_at"] = None
                     item["signal_state"]["delta_lcb"] = None
                     if is_act:
                         actionable_count += 1
@@ -1880,6 +2111,8 @@ class AdaptiveScreenerEngine:
                 sm_ev_short = raw_bl_short
                 sm_lcb_long = raw_lcb_long
                 sm_lcb_short = raw_lcb_short
+                sm_reg_probs = _normalize_regime_probs(reg_p)
+                sm_exc_margin = raw_exc_margin
                 cand_dir = "long" if sm_ev_long >= sm_ev_short else "short"
                 cand_sm_ev = sm_ev_long if cand_dir == "long" else sm_ev_short
                 cand_sm_lcb = sm_lcb_long if cand_dir == "long" else sm_lcb_short
@@ -1904,12 +2137,33 @@ class AdaptiveScreenerEngine:
                 cd_dir = None
                 cd_rem = 0
                 last_exit_ep = None
+                in_cooldown = False
+                shock_bypass = False
             else:
                 alpha = _EWMA_ALPHA
                 sm_ev_long = (1.0 - alpha) * float(prev.get("smoothed_ev_long", raw_bl_long)) + alpha * raw_bl_long
                 sm_ev_short = (1.0 - alpha) * float(prev.get("smoothed_ev_short", raw_bl_short)) + alpha * raw_bl_short
                 sm_lcb_long = (1.0 - alpha) * float(prev.get("smoothed_lcb_long", raw_lcb_long)) + alpha * raw_lcb_long
                 sm_lcb_short = (1.0 - alpha) * float(prev.get("smoothed_lcb_short", raw_lcb_short)) + alpha * raw_lcb_short
+
+                prev_reg_p = prev.get("smoothed_regime_probs")
+                if isinstance(prev_reg_p, dict) and prev_reg_p:
+                    blended_rp = {
+                        m: (1.0 - alpha) * float(prev_reg_p.get(m, reg_p.get(m, 0.25)))
+                        + alpha * float(reg_p.get(m, 0.25))
+                        for m in REGIME_NAMES
+                    }
+                    sm_reg_probs = _normalize_regime_probs(blended_rp)
+                else:
+                    sm_reg_probs = _normalize_regime_probs(reg_p)
+
+                prev_exc_m = _safe_float(prev.get("smoothed_excursion_margin"))
+                if raw_exc_margin is not None and prev_exc_m is not None:
+                    sm_exc_margin = (1.0 - alpha) * prev_exc_m + alpha * raw_exc_margin
+                elif raw_exc_margin is not None:
+                    sm_exc_margin = raw_exc_margin
+                else:
+                    sm_exc_margin = prev_exc_m
 
                 cand_dir = "long" if sm_ev_long >= sm_ev_short else "short"
                 cand_sm_ev = sm_ev_long if cand_dir == "long" else sm_ev_short
@@ -1997,6 +2251,9 @@ class AdaptiveScreenerEngine:
                         streak_dir = "neutral"
                         streak_count = 0
 
+            sm_dom_r = max(REGIME_NAMES, key=lambda m: sm_reg_probs[m])
+            regime_counts[sm_dom_r] = regime_counts.get(sm_dom_r, 0) + 1
+
             is_act = cur_dir in ("long", "short")
             if is_act:
                 actionable_count += 1
@@ -2007,53 +2264,169 @@ class AdaptiveScreenerEngine:
                 if entry_px is None and cur_px is not None:
                     entry_px = cur_px
 
-            ret_pct = None
-            age_sec = None
-            if is_act and cur_px is not None and cur_px > 0 and entry_px is not None and entry_px > 0:
-                ret_pct = round(((cur_px - entry_px) / entry_px) * 100.0, 4)
-            if is_act and entered_epoch is not None:
-                age_sec = int(max(0.0, now_s - entered_epoch))
-
             out_sm_ev = sm_ev_long if cur_dir == "long" else sm_ev_short if cur_dir == "short" else cand_sm_ev
             out_sm_lcb = sm_lcb_long if cur_dir == "long" else sm_lcb_short if cur_dir == "short" else cand_sm_lcb
             prev_sm_lcb = _safe_float(prev.get("smoothed_ev_lcb")) if prev is not None else None
             delta_lcb = (out_sm_lcb - prev_sm_lcb) if prev_sm_lcb is not None else None
-            stage = _compute_pre_move_stage(is_act, out_sm_ev, out_sm_lcb, cand_dir)
-            building_dir = cand_dir if stage == "building" else None
-            prev_stage = str(prev.get("pre_move_stage") or "neutral") if prev is not None else "neutral"
-            prev_bld_cd = int(prev.get("building_cooldown_scans") or 0) if prev is not None else 0
-            bld_cd_rem = max(0, prev_bld_cd - 1) if prev_bld_cd > 0 else 0
+
+            # ── Asymmetric Statistical Schmitt Trigger for `Pre-Move Building` ──
+            if is_act:
+                stage = "actionable"
+                building_dir: Optional[str] = None
+                bld_entered_at: Optional[str] = None
+                bld_entered_ep: Optional[float] = None
+                bld_entry_px: Optional[float] = None
+                bld_streak_dir = "neutral"
+                bld_streak_cnt = 0
+                bld_cd_rem = 0
+                bld_last_exit_ep: Optional[float] = None
+            elif prev is None:
+                qual_bld = _qualifies_building_entry(
+                    False, out_sm_ev, out_sm_lcb, cand_dir, sm_reg_probs, sm_exc_margin
+                )
+                if qual_bld:
+                    stage = "building"
+                    building_dir = cand_dir
+                    bld_entered_at = now_iso
+                    bld_entered_ep = now_s
+                    bld_entry_px = cur_px
+                    bld_streak_dir = cand_dir
+                    bld_streak_cnt = 1
+                else:
+                    stage = "neutral"
+                    building_dir = None
+                    bld_entered_at = None
+                    bld_entered_ep = None
+                    bld_entry_px = None
+                    bld_streak_dir = "neutral"
+                    bld_streak_cnt = 0
+                bld_cd_rem = 0
+                bld_last_exit_ep = None
+            else:
+                prev_stage = str(prev.get("pre_move_stage") or "neutral")
+                prev_bld_dir = prev.get("building_direction")
+                prev_bld_streak_dir = str(prev.get("building_streak_dir") or "neutral")
+                prev_bld_streak_cnt = int(prev.get("building_streak_count") or 0)
+                prev_bld_cd = int(prev.get("building_cooldown_scans") or 0)
+                prev_bld_exit_ep = _safe_float(prev.get("building_last_exit_epoch"))
+                prev_bld_entered_at = prev.get("building_entered_at")
+                prev_bld_entered_ep = _safe_float(prev.get("building_entered_epoch"))
+                prev_bld_entry_px = _safe_float(prev.get("building_entry_price"))
+
+                if prev_stage == "building":
+                    hold_side = str(prev_bld_dir or cand_dir)
+                    hold_ev = sm_ev_long if hold_side == "long" else sm_ev_short
+                    hold_lcb = sm_lcb_long if hold_side == "long" else sm_lcb_short
+                    drop_bld = _should_drop_building(
+                        hold_ev, hold_lcb, hold_side, sm_reg_probs, sm_exc_margin
+                    )
+                    if not drop_bld:
+                        # HOLD in building across minor tick noise with sticky timestamp
+                        stage = "building"
+                        building_dir = hold_side
+                        bld_entered_at = prev_bld_entered_at or now_iso
+                        bld_entered_ep = prev_bld_entered_ep if prev_bld_entered_ep is not None else now_s
+                        bld_entry_px = prev_bld_entry_px if prev_bld_entry_px is not None else cur_px
+                        bld_streak_dir = hold_side
+                        bld_streak_cnt = max(2, prev_bld_streak_cnt)
+                        bld_cd_rem = 0
+                        bld_last_exit_ep = None
+                    else:
+                        # Genuine invalidation -> drop to neutral and enforce re-entry cooldown
+                        stage = "neutral"
+                        building_dir = None
+                        bld_entered_at = None
+                        bld_entered_ep = None
+                        bld_entry_px = None
+                        bld_streak_dir = "neutral"
+                        bld_streak_cnt = 0
+                        bld_cd_rem = _COOLDOWN_SCANS
+                        bld_last_exit_ep = now_s
+                else:
+                    qual_bld = _qualifies_building_entry(
+                        False, out_sm_ev, out_sm_lcb, cand_dir, sm_reg_probs, sm_exc_margin
+                    )
+                    if qual_bld:
+                        bld_streak_dir = cand_dir
+                        bld_streak_cnt = prev_bld_streak_cnt + 1 if prev_bld_streak_dir == cand_dir else 1
+                    else:
+                        bld_streak_dir = "neutral"
+                        bld_streak_cnt = 0
+
+                    bld_in_cd = (
+                        prev_bld_cd > 0
+                        and (prev_bld_exit_ep is None or (now_s - prev_bld_exit_ep) < cooldown_max_sec)
+                    )
+                    bld_shock_bypass = out_sm_lcb > 0.5 * ev_se
+                    enter_bld = (
+                        qual_bld
+                        and (bld_streak_cnt >= 2 or out_sm_lcb > 0.0)
+                        and (not bld_in_cd or bld_shock_bypass)
+                        and (not in_cooldown or shock_bypass)
+                    )
+                    if enter_bld:
+                        stage = "building"
+                        building_dir = cand_dir
+                        bld_entered_at = now_iso
+                        bld_entered_ep = now_s
+                        bld_entry_px = cur_px
+                        bld_cd_rem = 0
+                        bld_last_exit_ep = None
+                        if transition == "steady":
+                            transition = "building"
+                    else:
+                        stage = "neutral"
+                        building_dir = None
+                        bld_entered_at = None
+                        bld_entered_ep = None
+                        bld_entry_px = None
+                        bld_cd_rem = max(0, prev_bld_cd - 1)
+                        bld_last_exit_ep = prev_bld_exit_ep if bld_cd_rem > 0 else None
+
             if not is_act and stage == "building":
                 building_count += 1
-                if (
-                    prev is not None
-                    and transition == "steady"
-                    and prev_stage != "building"
-                    and not in_cooldown
-                    and prev_bld_cd == 0
-                ):
-                    transition = "building"
-                    bld_cd_rem = _COOLDOWN_SCANS
+
+            eff_entered_at = entered_at if is_act else bld_entered_at if stage == "building" else None
+            eff_entered_ep = entered_epoch if is_act else bld_entered_ep if stage == "building" else None
+            eff_entry_px = entry_px if is_act else bld_entry_px if stage == "building" else None
+
+            ret_pct = None
+            age_sec = None
+            if (is_act or stage == "building") and cur_px is not None and cur_px > 0 and eff_entry_px is not None and eff_entry_px > 0:
+                ret_pct = round(((cur_px - eff_entry_px) / eff_entry_px) * 100.0, 4)
+            if (is_act or stage == "building") and eff_entered_ep is not None:
+                age_sec = int(max(0.0, now_s - eff_entered_ep))
 
             item["signal_state"]["direction"] = cur_dir
             item["signal_state"]["candidate_direction"] = cand_dir
             item["signal_state"]["building_direction"] = building_dir
             item["signal_state"]["is_actionable"] = is_act
             item["signal_state"]["pre_move_stage"] = stage
+            item["signal_state"]["dominant_regime"] = sm_dom_r
             item["signal_state"]["delta_lcb"] = round(delta_lcb, 4) if delta_lcb is not None else None
             item["signal_state"]["transition"] = transition
             item["signal_state"]["smoothed_ev"] = round(out_sm_ev, 4)
             item["signal_state"]["smoothed_ev_lcb"] = round(out_sm_lcb, 4)
-            item["signal_state"]["entered_at"] = entered_at if is_act else None
-            item["signal_state"]["entry_price"] = round(entry_px, 8) if (is_act and entry_px is not None) else None
+            item["signal_state"]["entered_at"] = eff_entered_at
+            item["signal_state"]["building_entered_at"] = bld_entered_at if stage == "building" else None
+            item["signal_state"]["entry_price"] = round(eff_entry_px, 8) if eff_entry_px is not None else None
             item["signal_state"]["return_since_entry_pct"] = ret_pct
             item["signal_state"]["active_age_seconds"] = age_sec
 
             self._prev_state[state_key] = {
                 "direction": cur_dir,
                 "pre_move_stage": stage,
+                "building_direction": building_dir,
+                "building_entered_at": bld_entered_at if stage == "building" else None,
+                "building_entered_epoch": bld_entered_ep if stage == "building" else None,
+                "building_entry_price": bld_entry_px if stage == "building" else None,
+                "building_streak_dir": bld_streak_dir,
+                "building_streak_count": bld_streak_cnt,
                 "building_cooldown_scans": bld_cd_rem,
-                "dominant_regime": dom_r,
+                "building_last_exit_epoch": bld_last_exit_ep,
+                "dominant_regime": sm_dom_r,
+                "smoothed_regime_probs": sm_reg_probs,
+                "smoothed_excursion_margin": sm_exc_margin,
                 "smoothed_ev": out_sm_ev,
                 "smoothed_ev_lcb": out_sm_lcb,
                 "smoothed_ev_long": sm_ev_long,
@@ -2209,6 +2582,7 @@ class AdaptiveScreenerEngine:
             "bootstrap_done": self._bootstrap_done,
             "universe_total": coverage["universe_total"],
             "universe_studied": coverage["universe_studied"],
+            "full_ls_studied": coverage["full_ls_studied"],
             "fast_tracked_count": coverage["fast_tracked_count"],
             "updated_at": ic_state.get("updated_at"),
         }
@@ -2261,19 +2635,24 @@ class AdaptiveScreenerEngine:
                 enrich_targets = list(dict.fromkeys([*top_liquid, *promoted_midcaps]))[: (TIER2_LIQUID_SIZE + TIER2_PROMOTE_SIZE)]
 
                 # When rolling cache is warm (normal prod), avoid blocking HTTP requests on un-cached Tier-2 calls:
-                # only enrich targets if cache is cold or small limit; harvester handles background enrichment!
+                # only enrich targets if cache is cold or small limit; harvester & Tier-2 sweeper handle background enrichment!
                 if len(self._kline_cache) < 25 and lim <= 40:
                     bulk_map = await self.collector.enrich_batch_tier2(
                         enrich_targets[: min(24, lim)], bulk_map, max_symbols=min(24, lim)
                     )
                 else:
-                    # Attach any already-cached Tier-2 positioning without extra latency
-                    for sym in enrich_targets:
-                        cached_t2 = self.collector._tier2_cache.get(sym)
-                        if cached_t2 is not None and sym in bulk_map:
-                            merged_t2 = dict(bulk_map[sym])
-                            merged_t2.update({k: v for k, v in cached_t2[1].items() if v is not None or k not in merged_t2})
-                            bulk_map[sym] = merged_t2
+                    # Merge ALL cached Priority A + Priority B Tier-2 L/S data across the entire active universe
+                    bulk_map = dict(bulk_map)
+                    if hasattr(self.collector, "merge_cached_tier2"):
+                        for sym in list(bulk_map.keys()):
+                            bulk_map[sym] = self.collector.merge_cached_tier2(sym, bulk_map[sym])
+                    else:
+                        tier2_cache = getattr(self.collector, "_tier2_cache", {})
+                        for sym, cached_t2 in tier2_cache.items():
+                            if sym in bulk_map and cached_t2 is not None:
+                                merged_t2 = dict(bulk_map[sym])
+                                merged_t2.update({k: v for k, v in cached_t2[1].items() if v is not None or k not in merged_t2})
+                                bulk_map[sym] = merged_t2
 
                 if tf == "1h" and len(self._kline_cache) >= 1:
                     # Instant full-universe scoring straight from rolling kline cache (< 50ms)
@@ -2388,15 +2767,26 @@ class AdaptiveScreenerEngine:
             update_state=(lim >= 15),
         )
 
-        # Track highest-EV mid-caps so the background harvester promotes them to Tier-2 L/S automatically
-        if mkt == "crypto" and self._universe_symbols:
-            core_set = set(self._universe_symbols[:TIER1_CORE_SIZE])
-            midcap_ranked = [
+        # Track highest-EV mid-caps & live actionable/building coins for Priority A Tier-2 L/S freshness
+        if mkt == "crypto":
+            self._last_actionable_symbols = [
                 r["symbol"]
                 for r in scored
-                if r["symbol"] not in core_set and is_valid_usdt_perp_symbol(r["symbol"])
-            ]
-            self._last_midcap_ev_top = midcap_ranked[:TIER2_PROMOTE_SIZE]
+                if (r.get("signal_state") or {}).get("is_actionable") is True
+            ][:40]
+            self._last_building_symbols = [
+                r["symbol"]
+                for r in scored
+                if (r.get("signal_state") or {}).get("pre_move_stage") == "building"
+            ][:40]
+            if self._universe_symbols:
+                core_set = set(self._universe_symbols[:TIER1_CORE_SIZE])
+                midcap_ranked = [
+                    r["symbol"]
+                    for r in scored
+                    if r["symbol"] not in core_set and is_valid_usdt_perp_symbol(r["symbol"])
+                ]
+                self._last_midcap_ev_top = midcap_ranked[:TIER2_PROMOTE_SIZE]
 
         # Shadow snapshot logging & outcome resolution (best-effort)
         try:
@@ -2415,6 +2805,7 @@ class AdaptiveScreenerEngine:
                 "exchange_source": exchange_source,
                 "universe_total": health["universe_total"],
                 "universe_studied": health["universe_studied"],
+                "full_ls_studied": health["full_ls_studied"],
                 "fast_tracked_count": health["fast_tracked_count"],
             },
             "model_transparency": {

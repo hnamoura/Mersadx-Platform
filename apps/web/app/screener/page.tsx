@@ -971,16 +971,29 @@ export default function ScreenerPage() {
     return pool.map((r) => r.symbol).join(",");
   }, [data, page]);
 
-  // Auto-study uncached symbols when searching/filtering to <= 10 visible rows (debounced 350ms, max 5 concurrent)
+  // Auto-study uncached symbols (<= 10 narrowed rows) AND instant auto-Tier-2 for bulk_only crypto rows (<= 5 visible rows)
+  // Debounced 350ms, deduplicated per symbol:timeframe, max 3 concurrent.
   const autoStudyCandidateKey = React.useMemo(() => {
     const isNarrowed = queryText.trim().length > 0 || filter !== "all" || sector !== "all";
-    if (!isNarrowed || data.length === 0 || data.length > 10 || screenerMode !== "ta") return "";
-    return data
-      .filter((r) => !intelBySymbol.has(r.symbol.toUpperCase()))
-      .slice(0, 5)
-      .map((r) => r.symbol.toUpperCase())
-      .join(",");
-  }, [data, queryText, filter, sector, screenerMode, intelBySymbol]);
+    if (!isNarrowed || data.length === 0 || screenerMode !== "ta") return "";
+    const candidates: string[] = [];
+    if (data.length <= 10) {
+      for (const r of data) {
+        const sym = r.symbol.toUpperCase();
+        if (!intelBySymbol.has(sym)) candidates.push(sym);
+      }
+    }
+    if (isCrypto && data.length <= 5) {
+      for (const r of data) {
+        const sym = r.symbol.toUpperCase();
+        const existing = intelBySymbol.get(sym);
+        if (existing && existing.derivatives?.positioning_tier === "bulk_only") {
+          candidates.push(sym);
+        }
+      }
+    }
+    return Array.from(new Set(candidates)).slice(0, 5).join(",");
+  }, [data, queryText, filter, sector, screenerMode, intelBySymbol, isCrypto]);
 
   React.useEffect(() => {
     if (!autoStudyCandidateKey) return;
@@ -996,20 +1009,27 @@ export default function ScreenerPage() {
         studiedAttemptedRef.current.add(`${marketParam}:${taTimeframe}:${sym}`);
       }
       setAnalyzingCount((c) => c + targets.length);
-      void Promise.allSettled(
-        targets.map(async (sym) => {
+      const MAX_CONCURRENT = 3;
+      let nextIdx = 0;
+      const runWorker = async () => {
+        while (!cancelled && nextIdx < targets.length) {
+          const sym = targets[nextIdx++];
           try {
             const res = await fetchSymbolIntelligence(sym, taTimeframe, marketParam);
             if (!cancelled && res.coin) {
               handleDetailLoaded(res.coin);
             }
+          } catch {
+            // keep existing bulk row cleanly without fabricating values
           } finally {
             if (!cancelled) {
               setAnalyzingCount((c) => Math.max(0, c - 1));
             }
           }
-        })
-      );
+        }
+      };
+      const workerCount = Math.min(MAX_CONCURRENT, targets.length);
+      void Promise.allSettled(Array.from({ length: workerCount }, () => runWorker()));
     }, 350);
 
     return () => {
@@ -1330,6 +1350,9 @@ export default function ScreenerPage() {
         }
         universeStudied={
           intelQuery.data?.market_summary?.universe_studied ?? activeHealth?.universe_studied
+        }
+        fullLsStudied={
+          intelQuery.data?.market_summary?.full_ls_studied ?? activeHealth?.full_ls_studied
         }
         fastTrackedCount={
           intelQuery.data?.market_summary?.fast_tracked_count ?? activeHealth?.fast_tracked_count

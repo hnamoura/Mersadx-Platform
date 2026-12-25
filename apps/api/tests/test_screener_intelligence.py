@@ -1246,3 +1246,269 @@ def test_building_stage_rejects_chop_and_mae_gt_mfe_and_sets_building_direction(
     assert by_sym["CHOPUSDT"]["signal_state"]["building_direction"] is None
 
 
+# ── Part 7: Phase G Upgrade — Anti-Flap Building, Priority B Tier-2 Sweeper, 429 Backoff ──
+
+
+def test_building_anti_flap_hysteresis_sticky_timestamp_and_cooldown():
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    def _cluster(z_base: Dict[str, float], reg: Dict[str, float], y_mean: float, y_spread: float, mfe: float, mae: float, n: int = 80):
+        return [
+            {
+                "symbol": "SUPERUSDT",
+                "timeframe": "1h",
+                "market": "crypto",
+                "z_vector": dict(z_base),
+                "regime_probs": reg,
+                "y_4h": y_mean + (y_spread if i % 2 == 0 else -y_spread),
+                "mfe_4h": mfe,
+                "mae_4h": mae,
+                "created_at": now_iso,
+            }
+            for i in range(n)
+        ]
+
+    z_super = {"atr_pct": -0.7, "atr_percentile": -0.7, "oi_change_1h_pct": 0.9, "rvol_log": 0.8}
+    z_chop = {"atr_pct": 0.0, "kaufman_efficiency": -0.95, "return_autocorr": -0.95, "mtf_alignment": 0.0}
+    z_act = {"atr_pct": 0.9, "kaufman_efficiency": 0.9, "return_autocorr": 0.9, "mtf_alignment": 0.9}
+    zero_ic = {
+        "ic_weights": {m: {f: 0.0 for f in FEATURE_NAMES} for m in REGIME_NAMES},
+        "effective_n": {m: 0.0 for m in (*REGIME_NAMES, "global")},
+        "sample_count": 0,
+        "target_std_atr": 1.0,
+    }
+
+    snaps_enter = (
+        _cluster(z_super, {"coil": 0.72, "trend": 0.1, "chop": 0.1, "squeeze_stress": 0.08}, 0.24, 0.45, 1.3, -0.45)
+        + _cluster(z_act, {"coil": 0.1, "trend": 0.7, "chop": 0.1, "squeeze_stress": 0.1}, 1.8, 0.1, 2.3, -0.1)
+    )
+    cands_super = [
+        {
+            "symbol": "SUPERUSDT",
+            "price": 1.25,
+            "atr": 0.05,
+            "price_change_pct": 1.5,
+            "raw_features": {"atr_pct": 1.3, "atr_percentile": 0.12, "oi_change_1h_pct": 6.0, "rvol_log": 0.8},
+            "z_self": z_super,
+            "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+        },
+        {
+            "symbol": "ANCHORUSDT",
+            "price": 100.0,
+            "atr": 1.5,
+            "price_change_pct": 4.0,
+            "raw_features": {"atr_pct": 2.5, "kaufman_efficiency": 0.9, "return_autocorr": 0.8, "mtf_alignment": 0.9},
+            "z_self": z_act,
+            "derivatives": {"exchange_source": "bybit", "positioning_tier": "full"},
+        },
+    ]
+
+    t0 = 1_766_628_000.0
+    # Scan 1 (cold boot): SUPERUSDT enters building with sticky building_entered_at
+    s1, _ = engine.score_cross_section(cands_super, snaps_enter, timeframe="1h", market="crypto", ic_state=zero_ic, now_epoch=t0)
+    sup1 = next(r for r in s1 if r["symbol"] == "SUPERUSDT")
+    assert sup1["signal_state"]["pre_move_stage"] == "building"
+    assert sup1["signal_state"]["building_direction"] == "long"
+    sticky_ts = sup1["signal_state"]["building_entered_at"]
+    assert sticky_ts is not None
+    assert sup1["signal_state"]["entry_price"] == pytest.approx(1.25)
+
+    # Scan 2 (minor tick jitter: raw LCB dips slightly to ~ -0.60*se, raw regime wobbles slightly toward chop)
+    # MUST STAY HELD in building with EXACT same sticky building_entered_at (NO blink-out!)
+    snaps_jitter = (
+        _cluster(z_super, {"coil": 0.45, "trend": 0.1, "chop": 0.38, "squeeze_stress": 0.07}, 0.08, 0.50, 0.95, -0.55)
+        + _cluster(z_act, {"coil": 0.1, "trend": 0.7, "chop": 0.1, "squeeze_stress": 0.1}, 1.8, 0.1, 2.3, -0.1)
+    )
+    cands_jitter = [
+        {**cands_super[0], "price": 1.28, "z_self": z_super},
+        cands_super[1],
+    ]
+    # Simulate a minor smoothed LCB tick around -0.55 * ev_std_err inside the hold band [-1.0*se, -0.5*se]
+    st = engine._prev_state[("crypto", "1h", "SUPERUSDT")]
+    st["smoothed_ev_long"] = 0.08
+    st["smoothed_lcb_long"] = -0.045
+    s2, _ = engine.score_cross_section(cands_jitter, snaps_jitter, timeframe="1h", market="crypto", ic_state=zero_ic, now_epoch=t0 + 420.0)
+    sup2 = next(r for r in s2 if r["symbol"] == "SUPERUSDT")
+    assert sup2["signal_state"]["pre_move_stage"] == "building"
+    assert sup2["signal_state"]["building_entered_at"] == sticky_ts
+    assert sup2["signal_state"]["transition"] == "steady"
+    assert sup2["signal_state"]["active_age_seconds"] == 420
+    # Verify smoothed_ev_lcb really sat inside the anti-flap hold band (-1.0*se < sm_lcb <= -0.5*se)
+    assert sup2["signal_state"]["smoothed_ev_lcb"] > -1.0 * sup2["quant"]["ev_std_err"]
+    assert sup2["signal_state"]["smoothed_ev_lcb"] < 0.0
+
+    # Read-only call (update_state=False) must NOT mutate or overwrite building state
+    snap_before = dict(engine._prev_state[("crypto", "1h", "SUPERUSDT")])
+    ro, _ = engine.score_cross_section([cands_super[0]], [], timeframe="1h", market="crypto", ic_state=zero_ic, update_state=False, now_epoch=t0 + 450.0)
+    assert ro[0]["signal_state"]["pre_move_stage"] == "building"
+    assert ro[0]["signal_state"]["building_entered_at"] == sticky_ts
+    assert engine._prev_state[("crypto", "1h", "SUPERUSDT")] == snap_before
+
+    # Genuine invalidation (strong chop dominance + negative smoothed EV/LCB) -> drops cleanly & sets cooldown=3
+    st["smoothed_ev_long"] = -0.4
+    st["smoothed_lcb_long"] = -1.2
+    st["smoothed_ev_short"] = -0.4
+    st["smoothed_lcb_short"] = -1.2
+    st["smoothed_regime_probs"] = {"coil": 0.1, "trend": 0.1, "chop": 0.72, "squeeze_stress": 0.08}
+    cands_chop = [
+        {
+            "symbol": "SUPERUSDT",
+            "price": 1.18,
+            "atr": 0.05,
+            "price_change_pct": -3.0,
+            "raw_features": {"atr_pct": 2.0, "kaufman_efficiency": 0.05, "return_autocorr": -0.5, "mtf_alignment": 0.0},
+            "z_self": z_chop,
+            "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+        },
+        cands_super[1],
+    ]
+    s3, _ = engine.score_cross_section(cands_chop, [], timeframe="1h", market="crypto", ic_state=zero_ic, now_epoch=t0 + 480.0)
+    sup3 = next(r for r in s3 if r["symbol"] == "SUPERUSDT")
+    assert sup3["signal_state"]["pre_move_stage"] == "neutral"
+    assert sup3["signal_state"]["building_entered_at"] is None
+    assert engine._prev_state[("crypto", "1h", "SUPERUSDT")]["building_cooldown_scans"] == 3
+
+    # Cooldown prevents immediate re-entry chatter when mild qualifying scan occurs right after drop
+    st_cd = engine._prev_state[("crypto", "1h", "SUPERUSDT")]
+    st_cd["smoothed_ev_long"] = 0.08
+    st_cd["smoothed_lcb_long"] = -0.05
+    st_cd["smoothed_ev_short"] = -0.2
+    st_cd["smoothed_lcb_short"] = -0.5
+    st_cd["smoothed_regime_probs"] = {"coil": 0.7, "trend": 0.1, "chop": 0.1, "squeeze_stress": 0.1}
+    st_cd["smoothed_excursion_margin"] = 0.6
+    s4, _ = engine.score_cross_section(cands_super, snaps_jitter, timeframe="1h", market="crypto", ic_state=zero_ic, now_epoch=t0 + 510.0)
+    sup4 = next(r for r in s4 if r["symbol"] == "SUPERUSDT")
+    assert sup4["signal_state"]["pre_move_stage"] == "neutral"
+    assert engine._prev_state[("crypto", "1h", "SUPERUSDT")]["building_cooldown_scans"] == 2
+
+
+@pytest.mark.asyncio
+async def test_priority_b_tier2_ls_sweeper_enriches_midcap_and_feeds_scan_market(monkeypatch):
+    bars = _make_synthetic_bars(n=100, drift=0.001, seed=404)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        sym = request.url.params.get("symbol", "")
+        if "/futures/data/globalLongShortAccountRatio" in url:
+            ratio = "0.78" if sym == "CHIPUSDT" else "1.10"
+            return httpx.Response(200, json=[{"longShortRatio": ratio}])
+        if "/futures/data/topLongShortAccountRatio" in url:
+            ratio = "1.22" if sym == "CHIPUSDT" else "1.15"
+            return httpx.Response(200, json=[{"longShortRatio": ratio}])
+        if "/futures/data/topLongShortPositionRatio" in url:
+            ratio = "1.48" if sym == "CHIPUSDT" else "1.18"
+            return httpx.Response(200, json=[{"longShortRatio": ratio}])
+        if "/futures/data/takerlongshortRatio" in url:
+            return httpx.Response(200, json=[{"buySellRatio": "1.32"}])
+        if "/futures/data/openInterestHist" in url:
+            pytest.fail("Priority B sweeper must skip openInterestHist when >=1h OI history exists")
+        return httpx.Response(404, json={})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        collector = DerivativesCollector(http_client=client)
+        # Build 260 active perps with CHIPUSDT at rank #250
+        bulk: Dict[str, Dict[str, Any]] = {}
+        now_ep = time.time()
+        for i in range(260):
+            sym = "CHIPUSDT" if i == 250 else f"M{i:03d}USDT"
+            bulk[sym] = {
+                "symbol": sym,
+                "mark_price": 0.42 if sym == "CHIPUSDT" else 1.0,
+                "index_price": 0.419 if sym == "CHIPUSDT" else 1.0,
+                "funding_rate": -0.0001,
+                "funding_interval_hours": 8.0,
+                "funding_annualized_pct": -10.95,
+                "basis_pct": 0.24,
+                "open_interest_usd": 12_000_000.0,
+                "oi_change_1h_pct": 4.2,
+                "perp_volume_24h_usd": float(1_000_000_000 - i * 1_000_000),
+                "exchange_source": "binance",
+                "positioning_tier": "bulk_only",
+            }
+            # Simulate >=1h of ring history so Priority B skips openInterestHist
+            collector._record_ring_snapshot(sym, now_ep - 3900.0, 11_500_000.0, 0.40)
+            collector._record_ring_snapshot(sym, now_ep, 12_000_000.0, 0.42)
+        collector._bulk_cache = (time.monotonic() + 300.0, bulk, "binance")
+
+        engine = AdaptiveScreenerEngine(
+            collector=collector,
+            storage=ScreenerStorage(supabase_url="", service_role_key=""),
+        )
+        ordered = engine._update_active_universe(bulk)
+        assert len(ordered) == 260
+        assert ordered.index("CHIPUSDT") == 250
+
+        # Pre-populate warm kline cache for CHIPUSDT and top symbols (NO manual analyze_symbol!)
+        for s in (*ordered[:30], "CHIPUSDT"):
+            engine.store_bars_in_cache(s, bars)
+
+        # Force Priority B turn and position cursor directly at CHIPUSDT
+        pool_a, pool_b = engine._tier2_priority_pools(bulk)
+        assert "CHIPUSDT" in pool_b
+        engine._tier2_prefer_b = True
+        engine._tier2_sweep_cursor_b = pool_b.index("CHIPUSDT")
+
+        enriched = await engine.tier2_sweep_step(batch_size=4)
+        assert enriched == 4
+        assert collector.has_fresh_full_ls("CHIPUSDT") is True
+
+        # scan_market MUST merge Priority B cached Tier-2 L/S data and expose full_ls_studied
+        payload = await engine.scan_market(timeframe="1h", limit=500, market="crypto")
+        chip_row = next(c for c in payload["coins"] if c["symbol"] == "CHIPUSDT")
+        assert chip_row["derivatives"]["positioning_tier"] == "full"
+        assert chip_row["derivatives"]["global_ls_ratio"] == pytest.approx(0.78, rel=1e-6)
+        assert chip_row["derivatives"]["top_positions_ls_ratio"] == pytest.approx(1.48, rel=1e-6)
+        assert chip_row["derivatives"]["whale_retail_divergence"] == pytest.approx(math.log(1.48 / 0.78), rel=1e-5)
+        assert payload["market_summary"]["full_ls_studied"] == 4
+        assert payload["engine_health"]["full_ls_studied"] == 4
+
+
+@pytest.mark.asyncio
+async def test_tier2_sweeper_429_backoff_pauses_cleanly_without_fabricating():
+    call_count = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal call_count
+        call_count += 1
+        return httpx.Response(429, text="Too many requests")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        collector = DerivativesCollector(http_client=client)
+        bulk = {
+            "CHIPUSDT": {
+                "symbol": "CHIPUSDT",
+                "perp_volume_24h_usd": 5_000_000.0,
+                "open_interest_usd": 1_000_000.0,
+                "exchange_source": "binance",
+                "positioning_tier": "bulk_only",
+            }
+        }
+        collector._bulk_cache = (time.monotonic() + 300.0, bulk, "binance")
+
+        engine = AdaptiveScreenerEngine(
+            collector=collector,
+            storage=ScreenerStorage(supabase_url="", service_role_key=""),
+        )
+        engine._update_active_universe(bulk)
+
+        # First sweep hits 429 -> engages backoff without fabricating 0 or 1.0 L/S values
+        res1 = await engine.tier2_sweep_step(batch_size=4)
+        assert res1 == 0
+        assert collector.is_tier2_backed_off() is True
+        assert collector.get_exchange_health()["binance"]["status"] == "rate_limited"
+        assert collector.has_fresh_full_ls("CHIPUSDT") is False
+        assert collector.count_fresh_full_ls(["CHIPUSDT"]) == 0
+        calls_after_first = call_count
+        assert calls_after_first > 0
+
+        # Second sweep immediately skips cleanly without sending any HTTP requests
+        res2 = await engine.tier2_sweep_step(batch_size=4)
+        assert res2 == 0
+        assert call_count == calls_after_first
+
+
+

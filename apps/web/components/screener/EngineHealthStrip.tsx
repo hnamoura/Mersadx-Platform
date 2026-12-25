@@ -29,6 +29,7 @@ export interface EngineHealthStripProps {
   summaryExchangeSource?: ExchangeSource | null;
   universeTotal?: number | null;
   universeStudied?: number | null;
+  fullLsStudied?: number | null;
   fastTrackedCount?: number | null;
   isLoading?: boolean;
   isFallback?: boolean;
@@ -39,6 +40,7 @@ export function EngineHealthStrip({
   summaryExchangeSource,
   universeTotal,
   universeStudied,
+  fullLsStudied,
   fastTrackedCount,
   isLoading = false,
   isFallback = false,
@@ -74,6 +76,11 @@ export function EngineHealthStrip({
     ? universeStudied
     : isFiniteNumber(health?.universe_studied)
       ? health!.universe_studied!
+      : null;
+  const resolvedFullLs = isFiniteNumber(fullLsStudied)
+    ? fullLsStudied
+    : isFiniteNumber(health?.full_ls_studied)
+      ? health!.full_ls_studied!
       : null;
   const resolvedFastTracked = isFiniteNumber(fastTrackedCount)
     ? fastTrackedCount
@@ -179,6 +186,19 @@ export function EngineHealthStrip({
             >
               {resolvedStudied !== null && resolvedTotal !== null
                 ? `${resolvedStudied} / ${resolvedTotal}`
+                : "—"}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 whitespace-nowrap">
+            <span className="text-muted">{tx("بيانات L/S:", "Full L/S:")}</span>
+            <span
+              dir="ltr"
+              data-testid="engine-health-full-ls"
+              className="font-mono tabular-nums text-text font-medium"
+            >
+              {resolvedFullLs !== null && resolvedTotal !== null
+                ? `${resolvedFullLs} / ${resolvedTotal}`
                 : "—"}
             </span>
           </div>
