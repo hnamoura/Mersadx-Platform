@@ -9,7 +9,7 @@ import { formatAssetPrice, formatSignedPercent, stripSymbolWorkspaceTag } from "
 import { useChartStore, type PortfolioEntry } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useBinanceTickers } from "@/lib/use-binance-tickers";
-import { fetchUnifiedKlines, fetchUnifiedQuote } from "@/lib/market-data";
+import { fetchMarketQuotesBatch, fetchUnifiedKlines, isDocumentHidden } from "@/lib/market-data";
 import {
   computePortfolioSummary,
   formatPortfolioCsv,
@@ -155,13 +155,14 @@ export default function PortfolioPage() {
     refetchInterval: 60_000,
     staleTime: 30_000,
     queryFn: async () => {
+      if (isDocumentHidden()) return {};
       const out: Record<string, SimpleQuote> = {};
-      await Promise.all(
-        missingSymbols.slice(0, 24).map(async (sym) => {
-          const q = await fetchUnifiedQuote(sym).catch(() => null);
-          if (q) out[sym] = q;
-        })
-      );
+      const batch = await fetchMarketQuotesBatch(missingSymbols.slice(0, 60)).catch(() => ({}));
+      for (const [sym, q] of Object.entries(batch)) {
+        if (q && Number.isFinite(q.price)) {
+          out[sym] = { price: q.price, pct: q.changePercent };
+        }
+      }
       return out;
     },
   });

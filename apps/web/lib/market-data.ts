@@ -563,10 +563,26 @@ export async function fetchMarketFundamentals(symbol: string): Promise<MarketFun
   }
 }
 
+const QUOTE_429_BACKOFF_MS = 15_000;
+let quoteBackoffUntilMs = 0;
+
+export function isDocumentHidden(): boolean {
+  return typeof document !== "undefined" && document.hidden === true;
+}
+
+function isQuoteBackedOff(): boolean {
+  return Date.now() < quoteBackoffUntilMs;
+}
+
+function noteQuote429(): void {
+  quoteBackoffUntilMs = Date.now() + QUOTE_429_BACKOFF_MS;
+}
+
 export async function fetchMarketQuoteSingle(
   symbol: string,
   assetClass?: AssetClass
 ): Promise<MarketQuote | null> {
+  if (isQuoteBackedOff()) return null;
   try {
     const clean = symbol.split("#")[0].trim();
     const params: Record<string, string> = { symbol: clean };
@@ -575,11 +591,59 @@ export async function fetchMarketQuoteSingle(
     const res = await fetch(`${marketApiBase()}/api/v1/market/quote-one?${qs}`, {
       headers: await getAuthFetchHeaders(),
     });
+    if (res.status === 429) {
+      noteQuote429();
+      return null;
+    }
     if (!res.ok) return null;
     return (await res.json()) as MarketQuote;
   } catch {
     return null;
   }
+}
+
+export async function fetchMarketQuotesBatch(
+  symbols: string[],
+  assetClass?: AssetClass
+): Promise<Record<string, MarketQuote>> {
+  if (isQuoteBackedOff()) return {};
+  const unique = Array.from(
+    new Set(symbols.map((s) => s.split("#")[0].trim()).filter(Boolean))
+  ).slice(0, 60);
+  if (unique.length === 0) return {};
+
+  try {
+    const params: Record<string, string> = { symbols: unique.join(",") };
+    if (assetClass) params.asset_class = assetClass;
+    const qs = new URLSearchParams(params);
+    const res = await fetch(`${marketApiBase()}/api/v1/market/quotes-batch?${qs}`, {
+      headers: await getAuthFetchHeaders(),
+    });
+    if (res.status === 429) {
+      noteQuote429();
+      return {};
+    }
+    if (res.ok) {
+      const data = (await res.json()) as { quotes?: Record<string, MarketQuote> };
+      return data?.quotes && typeof data.quotes === "object" ? data.quotes : {};
+    }
+    if (res.status !== 404) {
+      return {};
+    }
+  } catch {
+    // Graceful fallback below only when batch endpoint is unreachable/404
+  }
+
+  // Graceful fallback to quote-one for small batches only
+  const out: Record<string, MarketQuote> = {};
+  const fallbackTargets = unique.slice(0, 6);
+  await Promise.all(
+    fallbackTargets.map(async (sym) => {
+      const q = await fetchMarketQuoteSingle(sym, assetClass);
+      if (q) out[sym] = q;
+    })
+  );
+  return out;
 }
 
 export async function fetchMarketCalendar(): Promise<LiveMacroEvent[]> {

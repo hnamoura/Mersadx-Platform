@@ -41,7 +41,62 @@ ERROR_COOLDOWN_SEC = 60.0
 MAX_RING_POINTS = 1600  # ~20h at 45s polls, capped safely for Render 512MB
 MAX_TIER2_CACHE = 400
 
-_STABLE_BASES = {"USDT", "USDC", "FDUSD", "DAI", "BUSD", "TUSD", "USDE", "USDD", "PYUSD"}
+EXCLUDED_STABLE_BASES = frozenset({
+    "USDT",
+    "USDC",
+    "FDUSD",
+    "TUSD",
+    "USDE",
+    "USDP",
+    "DAI",
+    "BUSD",
+    "PYUSD",
+    "RLUSD",
+    "USD1",
+    "U",
+    "BFUSD",
+    "USDD",
+    "EUR",
+    "AEUR",
+    "EURI",
+})
+
+EXCLUDED_STABLECOIN_PAIRS = frozenset({
+    "USDCUSDT",
+    "FDUSDUSDT",
+    "TUSDUSDT",
+    "USDEUSDT",
+    "USDPUSDT",
+    "DAIUSDT",
+    "BUSDUSDT",
+    "PYUSDUSDT",
+    "RLUSDUSDT",
+    "USD1USDT",
+    "UUSDT",
+    "BFUSDUSDT",
+    "EURUSDT",
+    "AEURUSDT",
+    "EURIUSDT",
+})
+
+_STABLE_BASES = EXCLUDED_STABLE_BASES
+
+
+def is_stablecoin_peg_pair(symbol: str) -> bool:
+    """Return True if symbol is a fiat/USD stablecoin-vs-stablecoin peg pair."""
+    raw = (symbol or "").split("#", 1)[0].strip().upper()
+    if ":" in raw:
+        raw = raw.split(":", 1)[1]
+    clean = raw.replace("-", "").replace("_", "").replace("/", "")
+    if clean in EXCLUDED_STABLECOIN_PAIRS:
+        return True
+    if clean.endswith("USDT"):
+        base = clean[:-4]
+        return bool(base and base in EXCLUDED_STABLE_BASES)
+    if clean.endswith("USDC"):
+        base = clean[:-4]
+        return bool(base and base in EXCLUDED_STABLE_BASES)
+    return False
 
 
 def _safe_float(val: Any) -> Optional[float]:
@@ -281,7 +336,7 @@ class DerivativesCollector:
                 if isinstance(rows, list):
                     for r in rows:
                         sym = str(r.get("symbol") or "").upper()
-                        if not sym.endswith("USDT"):
+                        if not sym.endswith("USDT") or is_stablecoin_peg_pair(sym):
                             continue
                         qv = _safe_float(r.get("quoteVolume"))
                         if qv is not None and qv >= 0:
@@ -297,7 +352,7 @@ class DerivativesCollector:
                     blist = ((resp.json() or {}).get("result") or {}).get("list") or []
                     for r in blist:
                         sym = str(r.get("symbol") or "").upper()
-                        if not sym.endswith("USDT"):
+                        if not sym.endswith("USDT") or is_stablecoin_peg_pair(sym):
                             continue
                         qv = _safe_float(r.get("turnover24h"))
                         if qv is not None and qv >= 0:
@@ -415,7 +470,7 @@ class DerivativesCollector:
             now_iso = datetime.now(timezone.utc).isoformat()
             for item in prem_data:
                 sym = str(item.get("symbol") or "").upper()
-                if not sym.endswith("USDT"):
+                if not sym.endswith("USDT") or is_stablecoin_peg_pair(sym):
                     continue
                 base = _base_from_usdt_symbol(sym)
                 if not base or base in _STABLE_BASES:
@@ -467,7 +522,7 @@ class DerivativesCollector:
             now_iso = datetime.now(timezone.utc).isoformat()
             for item in blist:
                 sym = str(item.get("symbol") or "").upper()
-                if not sym.endswith("USDT"):
+                if not sym.endswith("USDT") or is_stablecoin_peg_pair(sym):
                     continue
                 base = _base_from_usdt_symbol(sym)
                 if not base or base in _STABLE_BASES:

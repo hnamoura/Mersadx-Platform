@@ -1321,6 +1321,7 @@ async def test_health_metrics_alerts_worker_and_script_tool_parity(monkeypatch):
 async def test_keyless_multi_exchange_crypto_search_and_ohlcv(monkeypatch):
     import crypto_providers
 
+    crypto_providers.clear_mexc_bulk_caches()
     market._cache.clear()
 
     class _Resp:
@@ -1349,7 +1350,7 @@ async def test_keyless_multi_exchange_crypto_search_and_ohlcv(monkeypatch):
             if url == "https://api.mexc.com/api/v3/ticker/24hr" and sym == "KASUSDT":
                 return _Resp(200, {"symbol": "KASUSDT", "lastPrice": "0.149", "priceChange": "0.009", "priceChangePercent": "6.43", "highPrice": "0.151", "lowPrice": "0.139", "volume": "260000"})
             if url == "https://api.mexc.com/api/v3/ticker/24hr":
-                return _Resp(200, [{"symbol": "KASUSDT", "lastPrice": "0.145", "priceChangePercent": "4.8", "quoteVolume": "82000000"}])
+                return _Resp(200, [{"symbol": "KASUSDT", "lastPrice": "0.149", "priceChange": "0.009", "priceChangePercent": "6.43", "highPrice": "0.151", "lowPrice": "0.139", "volume": "260000", "quoteVolume": "82000000"}])
             if url == "https://api.bybit.com/v5/market/tickers":
                 return _Resp(200, {"retCode": 0, "result": {"list": [{"symbol": "HYPEUSDT", "lastPrice": "24.5", "price24hPcnt": "0.08", "turnover24h": "120000000"}]}})
             if url == "https://www.okx.com/api/v5/market/tickers":
@@ -4088,6 +4089,106 @@ async def test_server_side_paper_trading_spread_slippage_margin_liquidation_and_
     assert order_patches[1][1]["close_reason"] == "tp"
     assert len(acct_patches) == 1
     assert abs(acct_patches[0][1]["balance"] - 10008.0) < 1e-6
+
+
+@pytest.mark.asyncio
+async def test_mexc_bulk_cached_quotes_batch_and_quote_one(monkeypatch):
+    import httpx
+    import crypto_providers
+
+    crypto_providers.clear_mexc_bulk_caches()
+    market._cache.clear()
+
+    call_counts = {"mexc_spot_bulk": 0, "mexc_fut_bulk": 0, "mexc_single": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.startswith("https://api.mexc.com/api/v3/ticker/24hr"):
+            if "symbol=" in url:
+                call_counts["mexc_single"] += 1
+                return httpx.Response(404, json={})
+            call_counts["mexc_spot_bulk"] += 1
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "symbol": "ZROUSDT",
+                        "lastPrice": "3.45",
+                        "priceChange": "0.15",
+                        "priceChangePercent": "4.55",
+                        "highPrice": "3.60",
+                        "lowPrice": "3.20",
+                        "volume": "100000",
+                        "quoteVolume": "345000",
+                    },
+                    {
+                        "symbol": "EULUSDT",
+                        "lastPrice": "5.12",
+                        "priceChange": "-0.08",
+                        "priceChangePercent": "-1.54",
+                        "highPrice": "5.30",
+                        "lowPrice": "5.00",
+                        "volume": "50000",
+                        "quoteVolume": "256000",
+                    },
+                ],
+            )
+        if url.startswith("https://contract.mexc.com/api/v1/contract/ticker"):
+            call_counts["mexc_fut_bulk"] += 1
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "symbol": "PERPONLY_USDT",
+                            "lastPrice": "1.25",
+                            "riseFallRate": "0.02",
+                            "high24Price": "1.30",
+                            "lower24Price": "1.20",
+                            "volume24": "80000",
+                            "amount24": "100000",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404, json={})
+
+    real_async_client = httpx.AsyncClient
+
+    def _mock_client_factory(*args, **kwargs):
+        kwargs["transport"] = httpx.MockTransport(handler)
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(crypto_providers.httpx, "AsyncClient", _mock_client_factory)
+    monkeypatch.setattr(market.httpx, "AsyncClient", _mock_client_factory)
+
+    async with real_async_client(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r_batch = await client.get("/api/v1/market/quotes-batch?symbols=MEXC:ZROUSDT,MEXC:EULUSDT,MEXC:PERPONLYUSDT")
+        assert r_batch.status_code == 200
+        body = r_batch.json()
+        assert body["count"] == 3
+        assert body["quotes"]["MEXC:ZROUSDT"]["price"] == pytest.approx(3.45)
+        assert body["quotes"]["MEXC:ZROUSDT"]["source"] == "mexc_spot"
+        assert body["quotes"]["MEXC:EULUSDT"]["price"] == pytest.approx(5.12)
+        assert body["quotes"]["MEXC:PERPONLYUSDT"]["price"] == pytest.approx(1.25)
+        assert body["quotes"]["MEXC:PERPONLYUSDT"]["source"] == "mexc_futures"
+        # All 3 MEXC symbols cost ONLY 1 spot bulk call + 1 futures fallback bulk call total!
+        assert call_counts["mexc_spot_bulk"] == 1
+        assert call_counts["mexc_fut_bulk"] == 1
+        assert call_counts["mexc_single"] == 0
+
+        # quote-one remains 100% intact and hits cache directly (0 extra upstream calls)
+        r_one = await client.get("/api/v1/market/quote-one?symbol=MEXC:EULUSDT")
+        assert r_one.status_code == 200
+        assert r_one.json()["price"] == pytest.approx(5.12)
+        assert call_counts["mexc_spot_bulk"] == 1
+
+        # Second batch call returns cached=True
+        r_batch2 = await client.get("/api/v1/market/quotes-batch?symbols=MEXC:ZROUSDT,MEXC:EULUSDT")
+        assert r_batch2.status_code == 200
+        assert r_batch2.json()["cached"] is True
+        assert call_counts["mexc_spot_bulk"] == 1
+
 
 
 

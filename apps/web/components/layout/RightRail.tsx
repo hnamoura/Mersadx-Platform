@@ -31,8 +31,9 @@ import { PortfolioRailTab } from "@/components/layout/PortfolioRailTab";
 import { useLocale } from "@/lib/locale";
 import {
   fetchMarketQuotes,
+  fetchMarketQuotesBatch,
   fetchCryptoIndicesQuotes,
-  fetchUnifiedQuote,
+  isDocumentHidden,
 } from "@/lib/market-data";
 import { useIsMobileViewport } from "@/lib/mobile-chart-ux";
 import { resolvePortfolioQuote } from "@/lib/portfolio-utils";
@@ -299,6 +300,7 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
     if (delayedClasses.length === 0 && !hasCryptoIndices && missingForSingleQuote.length === 0) return;
     let active = true;
     const loadExtraQuotes = async () => {
+      if (isDocumentHidden()) return;
       const next: Record<string, { lastPrice: number; priceChangePercent: number }> = {};
       for (const cls of delayedClasses) {
         try {
@@ -324,21 +326,21 @@ export const Watchlist: React.FC<WatchlistProps> = ({ mobileOpen = false, onClos
         const clean = stripSymbolWorkspaceTag(sym).toUpperCase();
         return !next[clean] && !next[sym];
       });
-      await Promise.all(
-        uncurated.map(async (sym) => {
-          try {
-            const q = await fetchUnifiedQuote(sym);
-            if (q) {
-              const clean = stripSymbolWorkspaceTag(sym);
-              next[sym] = { lastPrice: q.price, priceChangePercent: q.pct };
-              next[clean] = { lastPrice: q.price, priceChangePercent: q.pct };
-              next[clean.toUpperCase()] = { lastPrice: q.price, priceChangePercent: q.pct };
-            }
-          } catch {
-            // ignore
+      if (uncurated.length > 0) {
+        try {
+          const batchQuotes = await fetchMarketQuotesBatch(uncurated);
+          for (const [sym, q] of Object.entries(batchQuotes)) {
+            if (!q || !Number.isFinite(q.price)) continue;
+            const clean = stripSymbolWorkspaceTag(sym);
+            const row = { lastPrice: q.price, priceChangePercent: q.changePercent };
+            next[sym] = row;
+            next[clean] = row;
+            next[clean.toUpperCase()] = row;
           }
-        })
-      );
+        } catch {
+          // ignore
+        }
+      }
       if (active && Object.keys(next).length > 0) {
         setDelayedQuotesMap((prev) => ({ ...prev, ...next }));
       }

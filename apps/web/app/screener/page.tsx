@@ -2320,7 +2320,11 @@ export default function ScreenerPage() {
                                     dir="ltr"
                                     className="p-2 font-mono tabular-nums text-end text-xs whitespace-nowrap"
                                   >
-                                    {q ? (
+                                    {q &&
+                                    isFiniteNumber(q.effective_neighbors) &&
+                                    q.effective_neighbors > 0 &&
+                                    isFiniteNumber(q.expected_mfe_atr) &&
+                                    isFiniteNumber(q.expected_mae_atr) ? (
                                       <span>
                                         <span className="text-up">
                                           {formatSignedAtr(q.expected_mfe_atr, 2).replace(" ATR", "")}

@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from screener_derivatives import DerivativesCollector, get_derivatives_collector
+from screener_derivatives import DerivativesCollector, get_derivatives_collector, is_stablecoin_peg_pair
 from screener_storage import ScreenerStorage, get_screener_storage
 
 logger = logging.getLogger("mersadx.screener.intelligence")
@@ -86,6 +86,10 @@ _BETA_PRIOR_STRENGTH = 12.0
 _PRIOR_RETURN_VAR_ATR2 = 2.25  # conservative unit-scale ATR return variance when N_eff -> 0
 _CI_Z = 1.645  # 95% one-sided lower confidence bound
 _MIN_BOOTSTRAP_SAMPLES = 120
+_MIN_KNN_OVERLAP = 3
+_EWMA_ALPHA = 0.45
+_COOLDOWN_SCANS = 3
+_COOLDOWN_MAX_SEC = 600.0  # 10 minutes cap, scaled down by timeframe
 
 
 def _safe_float(v: Any) -> Optional[float]:
@@ -514,8 +518,8 @@ def evaluate_knn_analogue(
             "effective_neighbors": 0.0,
             "win_prob_long": 0.5,
             "win_prob_short": 0.5,
-            "expected_mfe_atr": 0.0,
-            "expected_mae_atr": 0.0,
+            "expected_mfe_atr": None,
+            "expected_mae_atr": None,
             "ev_long_atr": -carry_atr_long,
             "ev_short_atr": carry_atr_long,
             "ev_var_long": _PRIOR_RETURN_VAR_ATR2,
@@ -528,13 +532,13 @@ def evaluate_knn_analogue(
 
     valid_y = np.isfinite(hist_y)
     q_mask = np.isfinite(query_z)
-    if int(valid_y.sum()) == 0 or int(q_mask.sum()) == 0:
+    if int(valid_y.sum()) == 0 or int(q_mask.sum()) < _MIN_KNN_OVERLAP:
         return {
             "effective_neighbors": 0.0,
             "win_prob_long": 0.5,
             "win_prob_short": 0.5,
-            "expected_mfe_atr": 0.0,
-            "expected_mae_atr": 0.0,
+            "expected_mfe_atr": None,
+            "expected_mae_atr": None,
             "ev_long_atr": -carry_atr_long,
             "ev_short_atr": carry_atr_long,
             "ev_var_long": _PRIOR_RETURN_VAR_ATR2,
@@ -563,32 +567,22 @@ def evaluate_knn_analogue(
     norm_q_sq = h_mask.astype(np.float64) @ q_sq
     denom = np.sqrt(np.maximum(norm_h_sq * norm_q_sq, 0.0))
 
-    has_overlap = (h_mask @ q_mask.astype(np.float64)) > 0
-    sims = np.zeros(hy.size, dtype=np.float64)
+    overlap_counts = h_mask.astype(np.float64) @ q_mask.astype(np.float64)
+    has_overlap = overlap_counts >= float(_MIN_KNN_OVERLAP)
+    # Initialize invalid / insufficient-overlap rows to -2.0 so they never displace
+    # valid overlapping rows whose cosine similarity happens to be negative.
+    sims = np.full(hy.size, -2.0, dtype=np.float64)
     ok = has_overlap & (denom > _EPS)
     sims[ok] = np.clip(dot[ok] / denom[ok], -1.0, 1.0)
 
-    # Keep top_k nearest analogues
-    k = min(top_k, hy.size)
-    if k < hy.size:
-        idx = np.argpartition(sims, -k)[-k:]
-    else:
-        idx = np.arange(hy.size)
-
-    s_top = sims[idx]
-    y_top = hy[idx]
-    mfe_top = np.where(np.isfinite(hmfe[idx]), hmfe[idx], np.maximum(y_top, 0.0))
-    mae_top = np.where(np.isfinite(hmae[idx]), hmae[idx], np.minimum(y_top, 0.0))
-    age_top = np.maximum(hages[idx], 0.0)
-    ok_top = ok[idx]
-
-    if not np.any(ok_top):
+    valid_idx = np.where(ok)[0]
+    if valid_idx.size == 0:
         return {
             "effective_neighbors": 0.0,
             "win_prob_long": 0.5,
             "win_prob_short": 0.5,
-            "expected_mfe_atr": 0.0,
-            "expected_mae_atr": 0.0,
+            "expected_mfe_atr": None,
+            "expected_mae_atr": None,
             "ev_long_atr": -carry_atr_long,
             "ev_short_atr": carry_atr_long,
             "ev_var_long": _PRIOR_RETURN_VAR_ATR2,
@@ -599,10 +593,25 @@ def evaluate_knn_analogue(
             "top_similarity": 0.0,
         }
 
+    # Keep top_k nearest VALID overlapping analogues
+    k = min(top_k, valid_idx.size)
+    if k < valid_idx.size:
+        valid_sims = sims[valid_idx]
+        part = np.argpartition(valid_sims, -k)[-k:]
+        idx = valid_idx[part]
+    else:
+        idx = valid_idx
+
+    s_top = sims[idx]
+    y_top = hy[idx]
+    mfe_top = np.where(np.isfinite(hmfe[idx]), hmfe[idx], np.maximum(y_top, 0.0))
+    mae_top = np.where(np.isfinite(hmae[idx]), hmae[idx], np.minimum(y_top, 0.0))
+    age_top = np.maximum(hages[idx], 0.0)
+
     # Similarity kernel * recency decay
     rec_w = np.exp(-math.log(2.0) * age_top / max(half_life_hours, 1.0))
-    max_s = float(np.max(s_top[ok_top]))
-    kernel_w = np.where(ok_top, np.exp(sim_temp * (s_top - max_s)) * rec_w, 0.0)
+    max_s = float(np.max(s_top))
+    kernel_w = np.exp(sim_temp * (s_top - max_s)) * rec_w
     w_sum = float(np.sum(kernel_w))
     w_sq = float(np.sum(kernel_w ** 2))
     if w_sum <= _EPS or w_sq <= _EPS:
@@ -610,19 +619,36 @@ def evaluate_knn_analogue(
             "effective_neighbors": 0.0,
             "win_prob_long": 0.5,
             "win_prob_short": 0.5,
-            "expected_mfe_atr": 0.0,
-            "expected_mae_atr": 0.0,
+            "expected_mfe_atr": None,
+            "expected_mae_atr": None,
             "ev_long_atr": -carry_atr_long,
             "ev_short_atr": carry_atr_long,
             "ev_var_long": _PRIOR_RETURN_VAR_ATR2,
             "ev_var_short": _PRIOR_RETURN_VAR_ATR2,
             "ev_std_err": math.sqrt(_PRIOR_RETURN_VAR_ATR2),
             "confidence": 0.0,
-            "matched_count": int(np.sum(ok_top)),
+            "matched_count": int(valid_idx.size),
             "top_similarity": round(max_s, 4),
         }
 
     n_eff = (w_sum ** 2) / w_sq
+    if n_eff < 1.0:
+        return {
+            "effective_neighbors": round(float(n_eff), 2),
+            "win_prob_long": 0.5,
+            "win_prob_short": 0.5,
+            "expected_mfe_atr": None,
+            "expected_mae_atr": None,
+            "ev_long_atr": -carry_atr_long,
+            "ev_short_atr": carry_atr_long,
+            "ev_var_long": _PRIOR_RETURN_VAR_ATR2,
+            "ev_var_short": _PRIOR_RETURN_VAR_ATR2,
+            "ev_std_err": math.sqrt(_PRIOR_RETURN_VAR_ATR2),
+            "confidence": 0.0,
+            "matched_count": int(valid_idx.size),
+            "top_similarity": round(max_s, 4),
+        }
+
     norm_w = kernel_w / w_sum
 
     # Beta-shrunk win probabilities toward 0.50 when N_eff is small
@@ -664,7 +690,7 @@ def evaluate_knn_analogue(
         "ev_var_short": float(se ** 2),
         "ev_std_err": round(float(se), 4),
         "confidence": round(float(confidence), 4),
-        "matched_count": int(np.sum(ok_top)),
+        "matched_count": int(valid_idx.size),
         "top_similarity": round(max_s, 4),
     }
 
@@ -827,7 +853,7 @@ class AdaptiveScreenerEngine:
         self.collector = collector or get_derivatives_collector()
         self.storage = storage or get_screener_storage()
         self._last_snapshot_ts: Dict[str, float] = {}
-        self._prev_state: Dict[str, Dict[str, str]] = {}  # key -> {"direction": ..., "dominant_regime": ...}
+        self._prev_state: Dict[Tuple[str, str, str], Dict[str, Any]] = {}  # (market, timeframe, symbol) -> state machine dict
         self._ic_cache: Dict[str, Dict[str, Any]] = {}
         self._scan_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
         self._bootstrap_task: Optional[asyncio.Task] = None
@@ -976,6 +1002,8 @@ class AdaptiveScreenerEngine:
         timeframe: str = "1h",
         market: str = "crypto",
         ic_state: Optional[Dict[str, Any]] = None,
+        update_state: bool = True,
+        now_epoch: Optional[float] = None,
     ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         """Vectorized (<25ms for 200+ coins) dual standardization, IC + KNN EV scoring & attribution."""
         n = len(candidates)
@@ -1091,25 +1119,38 @@ class AdaptiveScreenerEngine:
             blended_long, se_long = precision_blend_ev(ev_ic_long, ic_var, knn["ev_long_atr"], knn["ev_var_long"])
             blended_short, se_short = precision_blend_ev(ev_ic_short, ic_var, knn["ev_short_atr"], knn["ev_var_short"])
 
+            # If truly zero analogues AND zero IC history, shrink EV cleanly toward 0
+            if knn["effective_neighbors"] < 1.0 and global_n_eff < 1.0:
+                blended_long = -carry_atr_long
+                blended_short = carry_atr_long
+
+            lcb_long = blended_long - _CI_Z * se_long
+            lcb_short = blended_short - _CI_Z * se_short
+
             if blended_long >= blended_short:
                 best_dir = "long"
                 ev_best = blended_long
                 se_best = se_long
+                ev_lcb = lcb_long
                 win_prob_best = knn["win_prob_long"]
             else:
                 best_dir = "short"
                 ev_best = blended_short
                 se_best = se_short
+                ev_lcb = lcb_short
                 win_prob_best = knn["win_prob_short"]
 
-            ev_lcb = ev_best - _CI_Z * se_best
             ev_values.append(ev_best)
 
-            # Top 3 statistical drivers sorted by absolute ATR contribution
+            # Top 3 statistical drivers sorted by absolute ATR contribution.
+            # When IC weights are still warming up (near-zero), fill remaining slots
+            # with the strongest active finite standardized drivers by |z_score|.
             driver_items = []
+            seen_features = set()
             for j, name in enumerate(FEATURE_NAMES):
                 if not math.isfinite(z_row[j]) or abs(w_active[j]) <= _EPS:
                     continue
+                seen_features.add(name)
                 driver_items.append(
                     {
                         "feature": name,
@@ -1122,6 +1163,24 @@ class AdaptiveScreenerEngine:
                     }
                 )
             driver_items.sort(key=lambda d: abs(d["contribution_atr"]), reverse=True)
+            if len(driver_items) < 3:
+                fallback_items = []
+                for j, name in enumerate(FEATURE_NAMES):
+                    if name in seen_features or not math.isfinite(z_row[j]):
+                        continue
+                    fallback_items.append(
+                        {
+                            "feature": name,
+                            "raw_value": round(float(raw_mat[i, j]), 6) if math.isfinite(raw_mat[i, j]) else None,
+                            "z_score": round(float(z_row[j]), 4),
+                            "market_rank": round(float(r_row[j]), 4) if math.isfinite(r_row[j]) else None,
+                            "learned_ic_weight": round(float(w_active[j]), 5),
+                            "contribution_atr": round(float(contribs[j]), 5),
+                            **FEATURE_LABELS[name],
+                        }
+                    )
+                fallback_items.sort(key=lambda d: abs(d["z_score"]), reverse=True)
+                driver_items.extend(fallback_items[: 3 - len(driver_items)])
             top_drivers = driver_items[:3]
 
             dominant_regime = max(REGIME_NAMES, key=lambda m: reg_probs[m])
@@ -1184,6 +1243,10 @@ class AdaptiveScreenerEngine:
                         "top_similarity": knn["top_similarity"],
                         "confidence": knn["confidence"],
                         "ev_market_rank": 0.5,
+                        "_blended_long": blended_long,
+                        "_blended_short": blended_short,
+                        "_lcb_long": lcb_long,
+                        "_lcb_short": lcb_short,
                     },
                     "top_drivers": top_drivers,
                     "signal_state": {
@@ -1192,6 +1255,12 @@ class AdaptiveScreenerEngine:
                         "is_actionable": False,
                         "dominant_regime": dominant_regime,
                         "transition": "steady",
+                        "smoothed_ev": round(ev_best, 4),
+                        "smoothed_ev_lcb": round(ev_lcb, 4),
+                        "entered_at": None,
+                        "entry_price": None,
+                        "return_since_entry_pct": None,
+                        "active_age_seconds": None,
                     },
                 }
             )
@@ -1202,41 +1271,248 @@ class AdaptiveScreenerEngine:
         upper_tail_threshold = 1.0 - (1.0 / math.sqrt(max(n, 4)))
         mean_ev = float(np.mean(ev_arr))
         ev_std = float(np.std(ev_arr))
+        now_s = float(time.time() if now_epoch is None else now_epoch)
+        now_iso = datetime.fromtimestamp(now_s, tz=timezone.utc).isoformat()
+        tf_sec = float(TIMEFRAME_SECONDS.get(timeframe, 3600))
+        cooldown_max_sec = min(_COOLDOWN_MAX_SEC, max(60.0, tf_sec * 0.25))
 
         actionable_count = 0
         regime_counts = {m: 0 for m in REGIME_NAMES}
         for i, item in enumerate(results):
-            ev_r = float(ev_ranks[i]) if math.isfinite(ev_ranks[i]) else 0.5
-            item["quant"]["ev_market_rank"] = round(ev_r, 4)
-            is_act = bool(item["quant"]["ev_lcb"] > 0.0 and ev_r >= upper_tail_threshold)
-            item["signal_state"]["is_actionable"] = is_act
-            if is_act:
-                actionable_count += 1
-                item["signal_state"]["direction"] = item["signal_state"]["candidate_direction"]
-            else:
-                item["signal_state"]["direction"] = "neutral"
+            q_obj = item["quant"]
+            raw_bl_long = float(q_obj.pop("_blended_long"))
+            raw_bl_short = float(q_obj.pop("_blended_short"))
+            raw_lcb_long = float(q_obj.pop("_lcb_long"))
+            raw_lcb_short = float(q_obj.pop("_lcb_short"))
+            ev_se = max(float(q_obj["ev_std_err"]), 1e-4)
 
+            ev_r = float(ev_ranks[i]) if math.isfinite(ev_ranks[i]) else 0.5
+            q_obj["ev_market_rank"] = round(ev_r, 4)
             dom_r = item["signal_state"]["dominant_regime"]
             regime_counts[dom_r] += 1
 
-            # Track regime/signal transitions relative to previous scan
-            state_key = f"{market}:{timeframe}:{item['symbol']}"
+            cur_px = _safe_float(item.get("price"))
+            state_key = (market, timeframe, item["symbol"])
             prev = self._prev_state.get(state_key)
-            cur_dir = item["signal_state"]["direction"]
-            if prev is None:
-                transition = "steady"
-            else:
-                prev_dir = prev.get("direction", "neutral")
-                if prev_dir == "neutral" and cur_dir != "neutral":
-                    transition = "entered"
-                elif prev_dir != "neutral" and cur_dir == "neutral":
-                    transition = "exited"
-                elif prev_dir != "neutral" and cur_dir != "neutral" and prev_dir != cur_dir:
-                    transition = "flipped"
+
+            if not update_state:
+                # Read-only enrichment (e.g. /intelligence/{symbol} or small-limit queries):
+                # NEVER mutate or reset the main scan's cross-sectional state machine.
+                if prev is not None:
+                    active_dir = str(prev.get("direction") or "neutral")
+                    entered_at = prev.get("entered_at")
+                    entered_epoch = _safe_float(prev.get("entered_epoch"))
+                    entry_px = _safe_float(prev.get("entry_price"))
+                    is_act = active_dir in ("long", "short")
+                    ret_pct: Optional[float] = None
+                    age_sec: Optional[int] = None
+                    if is_act and cur_px is not None and cur_px > 0 and entry_px is not None and entry_px > 0:
+                        ret_pct = round(((cur_px - entry_px) / entry_px) * 100.0, 4)
+                    if is_act and entered_epoch is not None:
+                        age_sec = int(max(0.0, now_s - entered_epoch))
+                    item["signal_state"]["direction"] = active_dir
+                    item["signal_state"]["is_actionable"] = is_act
+                    item["signal_state"]["transition"] = "steady"
+                    item["signal_state"]["entered_at"] = entered_at if is_act else None
+                    item["signal_state"]["entry_price"] = entry_px if is_act else None
+                    item["signal_state"]["return_since_entry_pct"] = ret_pct
+                    item["signal_state"]["active_age_seconds"] = age_sec
+                    sm_ev_out = (
+                        float(prev["smoothed_ev_long"]) if active_dir == "long"
+                        else float(prev["smoothed_ev_short"]) if active_dir == "short"
+                        else float(prev.get("smoothed_ev", q_obj["expected_value_atr"]))
+                    )
+                    sm_lcb_out = (
+                        float(prev["smoothed_lcb_long"]) if active_dir == "long"
+                        else float(prev["smoothed_lcb_short"]) if active_dir == "short"
+                        else float(prev.get("smoothed_ev_lcb", q_obj["ev_lcb"]))
+                    )
+                    item["signal_state"]["smoothed_ev"] = round(sm_ev_out, 4)
+                    item["signal_state"]["smoothed_ev_lcb"] = round(sm_lcb_out, 4)
+                    if is_act:
+                        actionable_count += 1
                 else:
-                    transition = "steady"
+                    is_act = bool(q_obj["ev_lcb"] > 0.0 and ev_r >= upper_tail_threshold)
+                    item["signal_state"]["is_actionable"] = is_act
+                    item["signal_state"]["direction"] = item["signal_state"]["candidate_direction"] if is_act else "neutral"
+                    item["signal_state"]["transition"] = "steady"
+                    if is_act:
+                        actionable_count += 1
+                continue
+
+            # ── Full Anti-Flap State Machine (EWMA + Schmitt Trigger + Cooldown + Entry Tracking) ──
+            if prev is None:
+                sm_ev_long = raw_bl_long
+                sm_ev_short = raw_bl_short
+                sm_lcb_long = raw_lcb_long
+                sm_lcb_short = raw_lcb_short
+                cand_dir = "long" if sm_ev_long >= sm_ev_short else "short"
+                cand_sm_ev = sm_ev_long if cand_dir == "long" else sm_ev_short
+                cand_sm_lcb = sm_lcb_long if cand_dir == "long" else sm_lcb_short
+                cand_qualifies = bool(cand_sm_lcb > 0.0 and ev_r >= upper_tail_threshold)
+
+                if cand_qualifies:
+                    cur_dir = cand_dir
+                    entered_at = now_iso
+                    entered_epoch = now_s
+                    entry_px = cur_px
+                    streak_dir = cand_dir
+                    streak_count = 1
+                else:
+                    cur_dir = "neutral"
+                    entered_at = None
+                    entered_epoch = None
+                    entry_px = None
+                    streak_dir = "neutral"
+                    streak_count = 0
+
+                transition = "steady"
+                cd_dir = None
+                cd_rem = 0
+                last_exit_ep = None
+            else:
+                alpha = _EWMA_ALPHA
+                sm_ev_long = (1.0 - alpha) * float(prev.get("smoothed_ev_long", raw_bl_long)) + alpha * raw_bl_long
+                sm_ev_short = (1.0 - alpha) * float(prev.get("smoothed_ev_short", raw_bl_short)) + alpha * raw_bl_short
+                sm_lcb_long = (1.0 - alpha) * float(prev.get("smoothed_lcb_long", raw_lcb_long)) + alpha * raw_lcb_long
+                sm_lcb_short = (1.0 - alpha) * float(prev.get("smoothed_lcb_short", raw_lcb_short)) + alpha * raw_lcb_short
+
+                cand_dir = "long" if sm_ev_long >= sm_ev_short else "short"
+                cand_sm_ev = sm_ev_long if cand_dir == "long" else sm_ev_short
+                cand_sm_lcb = sm_lcb_long if cand_dir == "long" else sm_lcb_short
+                cand_qualifies = bool(cand_sm_lcb > 0.0 and ev_r >= upper_tail_threshold)
+
+                prev_streak_dir = str(prev.get("qualify_streak_dir") or "neutral")
+                prev_streak_cnt = int(prev.get("qualify_streak_count") or 0)
+                if cand_qualifies:
+                    streak_dir = cand_dir
+                    streak_count = prev_streak_cnt + 1 if prev_streak_dir == cand_dir else 1
+                else:
+                    streak_dir = "neutral"
+                    streak_count = 0
+
+                cd_dir = prev.get("cooldown_dir")
+                cd_rem = int(prev.get("cooldown_scans_remaining") or 0)
+                last_exit_ep = _safe_float(prev.get("last_exit_epoch"))
+                in_cooldown = (
+                    cd_dir == cand_dir
+                    and cd_rem > 0
+                    and (last_exit_ep is None or (now_s - last_exit_ep) < cooldown_max_sec)
+                )
+                shock_bypass = cand_sm_lcb > 1.5 * ev_se
+                strong_entry = bool(cand_sm_lcb > ev_se and ev_r >= upper_tail_threshold)
+                enter_ok = cand_qualifies and (streak_count >= 2 or strong_entry) and (not in_cooldown or shock_bypass)
+
+                prev_dir = str(prev.get("direction") or "neutral")
+                entered_at = prev.get("entered_at")
+                entered_epoch = _safe_float(prev.get("entered_epoch"))
+                entry_px = _safe_float(prev.get("entry_price"))
+
+                if prev_dir == "neutral":
+                    if enter_ok:
+                        cur_dir = cand_dir
+                        transition = "entered"
+                        entered_at = now_iso
+                        entered_epoch = now_s
+                        entry_px = cur_px
+                        cd_dir = None
+                        cd_rem = 0
+                        last_exit_ep = None
+                    else:
+                        cur_dir = "neutral"
+                        transition = "steady"
+                        entered_at = None
+                        entered_epoch = None
+                        entry_px = None
+                        if cd_rem > 0:
+                            cd_rem -= 1
+                            if cd_rem == 0:
+                                cd_dir = None
+                else:
+                    active_sm_ev = sm_ev_long if prev_dir == "long" else sm_ev_short
+                    active_sm_lcb = sm_lcb_long if prev_dir == "long" else sm_lcb_short
+                    opp_dir = "short" if prev_dir == "long" else "long"
+
+                    if cand_dir == opp_dir and enter_ok:
+                        cur_dir = opp_dir
+                        transition = "flipped"
+                        entered_at = now_iso
+                        entered_epoch = now_s
+                        entry_px = cur_px
+                        cd_dir = None
+                        cd_rem = 0
+                        last_exit_ep = None
+                    elif active_sm_lcb > 0.0 and active_sm_ev > 0.0:
+                        # Strictly HOLD while smoothed LCB > 0 and polarity agrees (ignore peer rank jitter!)
+                        cur_dir = prev_dir
+                        transition = "steady"
+                    elif active_sm_lcb >= -0.5 * ev_se and active_sm_ev > 0.0:
+                        # Statistical hysteresis band — suppress spurious micro-flaps
+                        cur_dir = prev_dir
+                        transition = "steady"
+                    else:
+                        # Degraded below hysteresis band or smoothed EV <= 0
+                        cur_dir = "neutral"
+                        transition = "exited"
+                        entered_at = None
+                        entered_epoch = None
+                        entry_px = None
+                        cd_dir = prev_dir
+                        cd_rem = _COOLDOWN_SCANS
+                        last_exit_ep = now_s
+                        streak_dir = "neutral"
+                        streak_count = 0
+
+            is_act = cur_dir in ("long", "short")
+            if is_act:
+                actionable_count += 1
+                if entered_at is None:
+                    entered_at = now_iso
+                if entered_epoch is None:
+                    entered_epoch = now_s
+                if entry_px is None and cur_px is not None:
+                    entry_px = cur_px
+
+            ret_pct = None
+            age_sec = None
+            if is_act and cur_px is not None and cur_px > 0 and entry_px is not None and entry_px > 0:
+                ret_pct = round(((cur_px - entry_px) / entry_px) * 100.0, 4)
+            if is_act and entered_epoch is not None:
+                age_sec = int(max(0.0, now_s - entered_epoch))
+
+            out_sm_ev = sm_ev_long if cur_dir == "long" else sm_ev_short if cur_dir == "short" else cand_sm_ev
+            out_sm_lcb = sm_lcb_long if cur_dir == "long" else sm_lcb_short if cur_dir == "short" else cand_sm_lcb
+
+            item["signal_state"]["direction"] = cur_dir
+            item["signal_state"]["candidate_direction"] = cand_dir
+            item["signal_state"]["is_actionable"] = is_act
             item["signal_state"]["transition"] = transition
-            self._prev_state[state_key] = {"direction": cur_dir, "dominant_regime": dom_r}
+            item["signal_state"]["smoothed_ev"] = round(out_sm_ev, 4)
+            item["signal_state"]["smoothed_ev_lcb"] = round(out_sm_lcb, 4)
+            item["signal_state"]["entered_at"] = entered_at if is_act else None
+            item["signal_state"]["entry_price"] = round(entry_px, 8) if (is_act and entry_px is not None) else None
+            item["signal_state"]["return_since_entry_pct"] = ret_pct
+            item["signal_state"]["active_age_seconds"] = age_sec
+
+            self._prev_state[state_key] = {
+                "direction": cur_dir,
+                "dominant_regime": dom_r,
+                "smoothed_ev": out_sm_ev,
+                "smoothed_ev_lcb": out_sm_lcb,
+                "smoothed_ev_long": sm_ev_long,
+                "smoothed_ev_short": sm_ev_short,
+                "smoothed_lcb_long": sm_lcb_long,
+                "smoothed_lcb_short": sm_lcb_short,
+                "qualify_streak_dir": streak_dir,
+                "qualify_streak_count": streak_count,
+                "entered_at": entered_at if is_act else None,
+                "entered_epoch": entered_epoch if is_act else None,
+                "entry_price": entry_px if is_act else None,
+                "cooldown_dir": cd_dir,
+                "cooldown_scans_remaining": cd_rem,
+                "last_exit_epoch": last_exit_ep,
+                "last_update_epoch": now_s,
+            }
 
         results.sort(key=lambda r: r["quant"]["ev_lcb"], reverse=True)
         summary = {
@@ -1396,7 +1672,7 @@ class AdaptiveScreenerEngine:
             bulk_map, exchange_source = await self.collector.fetch_tier1_bulk()
             if bulk_map:
                 sorted_syms = sorted(
-                    bulk_map.keys(),
+                    (s for s in bulk_map.keys() if not is_stablecoin_peg_pair(s)),
                     key=lambda s: float((bulk_map[s].get("perp_volume_24h_usd") or 0.0)),
                     reverse=True,
                 )
@@ -1461,6 +1737,7 @@ class AdaptiveScreenerEngine:
             timeframe=tf,
             market=mkt,
             ic_state=ic_state if resolved_rows else None,
+            update_state=(lim >= 15),
         )
 
         # Shadow snapshot logging & outcome resolution (best-effort)
@@ -1548,6 +1825,7 @@ class AdaptiveScreenerEngine:
             timeframe=tf,
             market=mkt,
             ic_state=ic_state if resolved_rows else None,
+            update_state=False,
         )
         coin = scored[0] if scored else {}
 
@@ -1564,8 +1842,9 @@ class AdaptiveScreenerEngine:
             h_mask = np.isfinite(hz_mat)
             h_safe = np.where(h_mask, hz_mat, 0.0)
             dot = h_safe @ q_safe
+            overlap_counts = h_mask.astype(np.float64) @ q_mask.astype(np.float64)
             denom = np.sqrt(np.maximum((h_safe ** 2 @ q_mask.astype(np.float64)) * (h_mask.astype(np.float64) @ q_sq), 0.0))
-            valid_a = np.isfinite(hy_arr) & (denom > _EPS)
+            valid_a = np.isfinite(hy_arr) & (overlap_counts >= float(_MIN_KNN_OVERLAP)) & (denom > _EPS)
             if np.any(valid_a):
                 sims = np.full(len(resolved_rows), -2.0, dtype=np.float64)
                 sims[valid_a] = dot[valid_a] / denom[valid_a]

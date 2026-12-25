@@ -7,6 +7,7 @@ import { useChartStore } from "@/lib/store";
 import { fetchUnifiedKlines } from "@/lib/market-data";
 import type { ScreenerTimeframe } from "@/lib/screener-ta";
 import {
+  isExcludedStablecoinPair,
   isQuantFilterValue,
   matchesQuantFilter,
   type ScreenerCoinIntelligence,
@@ -134,7 +135,7 @@ export function ScriptScreenerPanel({
     }
     setCompileError(null);
 
-    const pool = candidates.slice(0, maxSymbols);
+    const pool = candidates.filter((c) => !isExcludedStablecoinPair(c.symbol)).slice(0, maxSymbols);
     if (pool.length === 0) return;
 
     cancelRef.current = false;
@@ -446,7 +447,7 @@ export function ScriptScreenerPanel({
         )}
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
+      <div className="flex-1 overflow-y-auto p-3 pb-16 md:ltr:pr-16 md:rtl:pl-16">
         {results.length === 0 && !scanning ? (
           <div className="h-full flex flex-col items-center justify-center text-center p-8 text-muted">
             <Code2 className="w-10 h-10 mb-3 opacity-40" />

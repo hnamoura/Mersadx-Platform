@@ -4,19 +4,27 @@ import * as React from "react";
 import {
   Bell,
   BellOff,
+  Check,
   ChevronDown,
   ChevronUp,
+  Clock,
+  Plus,
   Radio,
+  RotateCcw,
+  Search,
   Sparkles,
   Trash2,
 } from "lucide-react";
 import { useLocale } from "@/lib/locale";
+import { useChartStore } from "@/lib/store";
+import { useToast } from "@/lib/toast";
 import {
   formatNullablePercent,
   formatSignedAtr,
   getFeatureLabel,
   getRegimeMeta,
   isFiniteNumber,
+  type PositioningTier,
   type RegimeKey,
   type ScreenerCoinIntelligence,
   type SignalDirection,
@@ -25,7 +33,18 @@ import {
 
 export const TRANSITION_FEED_STORAGE_KEY = "mersadx:screener-transitions:v1";
 export const TRANSITION_CHIME_STORAGE_KEY = "mersadx:screener-transition-chime";
-export const MAX_TRANSITION_ENTRIES = 40;
+export const MAX_TRANSITION_ENTRIES = 60;
+
+export type TransitionTypeFilter = "new_flip" | "all" | "entered" | "flipped" | "exited";
+export type TransitionDirectionFilter = "all" | "long" | "short";
+export type TransitionQuantFilter =
+  | "actionable"
+  | "coil"
+  | "trend"
+  | "squeeze_stress"
+  | "chop"
+  | "whale_gt_retail"
+  | "negative_funding";
 
 export interface SignalTransitionEntry {
   key: string;
@@ -38,6 +57,13 @@ export interface SignalTransitionEntry {
   evLcb: number | null;
   dominantRegime: RegimeKey;
   dominantRegimeProb: number | null;
+  whaleRetailDivergence: number | null;
+  fundingRate: number | null;
+  positioningTier: PositioningTier | null;
+  enteredAt: string | null;
+  entryPrice: number | null;
+  returnSinceEntryPct: number | null;
+  activeAgeSeconds: number | null;
   topDriverLabelEn: string | null;
   topDriverLabelAr: string | null;
   topDriverFeature: string | null;
@@ -56,6 +82,23 @@ export function buildTransitionDedupeKey(
   return `${symbol.toUpperCase()}:${timeframe}:${transition}:${direction}:${minuteBucket}`;
 }
 
+export function formatActiveDuration(
+  seconds: number | null | undefined,
+  locale: "ar" | "en"
+): string {
+  if (!isFiniteNumber(seconds) || seconds < 60) {
+    return locale === "ar" ? "الآن" : "now";
+  }
+  const mins = Math.floor(seconds / 60);
+  if (mins < 60) return `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  if (hrs < 24) return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+  const days = Math.floor(hrs / 24);
+  const remHrs = hrs % 24;
+  return remHrs > 0 ? `${days}d ${remHrs}h` : `${days}d`;
+}
+
 export function mergeSignalTransitions(
   existing: SignalTransitionEntry[],
   coins: ScreenerCoinIntelligence[],
@@ -65,6 +108,47 @@ export function mergeSignalTransitions(
   const seen = new Set(existing.map((e) => e.key));
   const added: SignalTransitionEntry[] = [];
   const newlyActionable: SignalTransitionEntry[] = [];
+
+  // Refresh live entry metrics on existing active cards matching latest coin snapshots
+  const coinMap = new Map<string, ScreenerCoinIntelligence>();
+  for (const c of coins) {
+    coinMap.set(c.symbol.toUpperCase(), c);
+  }
+
+  let updatedExisting = false;
+  const refreshedExisting = existing.map((item) => {
+    const live = coinMap.get(item.symbol.toUpperCase());
+    if (!live || live.timeframe !== item.timeframe) return item;
+    if (item.transition === "exited") return item;
+    const liveSig = live.signal_state;
+    const nextRet = isFiniteNumber(liveSig.return_since_entry_pct)
+      ? liveSig.return_since_entry_pct
+      : item.returnSinceEntryPct;
+    const nextAge = isFiniteNumber(liveSig.active_age_seconds)
+      ? liveSig.active_age_seconds
+      : item.activeAgeSeconds;
+    const nextEnteredAt = liveSig.entered_at ?? item.enteredAt;
+    const nextEntryPx = isFiniteNumber(liveSig.entry_price)
+      ? liveSig.entry_price
+      : item.entryPrice;
+    if (
+      nextRet !== item.returnSinceEntryPct ||
+      nextAge !== item.activeAgeSeconds ||
+      nextEnteredAt !== item.enteredAt ||
+      nextEntryPx !== item.entryPrice
+    ) {
+      updatedExisting = true;
+      return {
+        ...item,
+        enteredAt: nextEnteredAt,
+        entryPrice: nextEntryPx,
+        returnSinceEntryPct: nextRet,
+        activeAgeSeconds: nextAge,
+        coin: live,
+      };
+    }
+    return item;
+  });
 
   for (const coin of coins) {
     const tr = coin.signal_state?.transition;
@@ -92,6 +176,23 @@ export function mergeSignalTransitions(
       evLcb: isFiniteNumber(coin.quant?.ev_lcb) ? coin.quant.ev_lcb : null,
       dominantRegime: domReg,
       dominantRegimeProb: isFiniteNumber(domProb) ? domProb : null,
+      whaleRetailDivergence: isFiniteNumber(coin.derivatives?.whale_retail_divergence)
+        ? coin.derivatives!.whale_retail_divergence
+        : null,
+      fundingRate: isFiniteNumber(coin.derivatives?.funding_rate)
+        ? coin.derivatives!.funding_rate
+        : null,
+      positioningTier: coin.derivatives?.positioning_tier ?? null,
+      enteredAt: coin.signal_state.entered_at ?? null,
+      entryPrice: isFiniteNumber(coin.signal_state.entry_price)
+        ? coin.signal_state.entry_price
+        : null,
+      returnSinceEntryPct: isFiniteNumber(coin.signal_state.return_since_entry_pct)
+        ? coin.signal_state.return_since_entry_pct
+        : null,
+      activeAgeSeconds: isFiniteNumber(coin.signal_state.active_age_seconds)
+        ? coin.signal_state.active_age_seconds
+        : null,
       topDriverLabelEn: drv?.label_en ?? null,
       topDriverLabelAr: drv?.label_ar ?? null,
       topDriverFeature: drv?.feature ?? null,
@@ -105,11 +206,11 @@ export function mergeSignalTransitions(
     }
   }
 
-  if (added.length === 0) {
+  if (added.length === 0 && !updatedExisting) {
     return { entries: existing, newlyActionable: [] };
   }
 
-  const merged = [...added, ...existing].slice(0, MAX_TRANSITION_ENTRIES);
+  const merged = [...added, ...refreshedExisting].slice(0, MAX_TRANSITION_ENTRIES);
   return { entries: merged, newlyActionable };
 }
 
@@ -123,7 +224,10 @@ function readStoredTransitions(): SignalTransitionEntry[] {
     return parsed
       .filter(
         (e): e is SignalTransitionEntry =>
-          Boolean(e) && typeof e === "object" && typeof e.key === "string" && typeof e.symbol === "string"
+          Boolean(e) &&
+          typeof e === "object" &&
+          typeof e.key === "string" &&
+          typeof e.symbol === "string"
       )
       .slice(0, MAX_TRANSITION_ENTRIES);
   } catch {
@@ -171,6 +275,20 @@ function playSoftTransitionChime(): void {
   }
 }
 
+const QUANT_FILTER_PILLS: Array<{
+  id: TransitionQuantFilter;
+  labelAr: string;
+  labelEn: string;
+}> = [
+  { id: "actionable", labelAr: "قابلة للتنفيذ (LCB > 0)", labelEn: "Actionable (EV LCB > 0)" },
+  { id: "coil", labelAr: "ضغط تقلب", labelEn: "Coil" },
+  { id: "trend", labelAr: "اتجاه", labelEn: "Trend" },
+  { id: "squeeze_stress", labelAr: "ضغط تصفية", labelEn: "Squeeze Stress" },
+  { id: "chop", labelAr: "تذبذب", labelEn: "Chop" },
+  { id: "whale_gt_retail", labelAr: "الحيتان > التجزئة", labelEn: "Whales > Retail" },
+  { id: "negative_funding", labelAr: "تمويل سالب", labelEn: "Negative Funding" },
+];
+
 export interface SignalTransitionFeedProps {
   coins: ScreenerCoinIntelligence[];
   timeframe: string;
@@ -185,12 +303,29 @@ export function SignalTransitionFeed({
   onAnalyzeWithAI,
 }: SignalTransitionFeedProps) {
   const { locale, tx } = useLocale();
+  const { watchlist, addToWatchlist } = useChartStore();
+  const toast = useToast();
+
   const [entries, setEntries] = React.useState<SignalTransitionEntry[]>(() =>
     readStoredTransitions()
   );
   const [expanded, setExpanded] = React.useState(true);
   const [chimeEnabled, setChimeEnabled] = React.useState(false);
   const chimeRef = React.useRef(false);
+
+  // Full quant-style filter state (defaults: NEW/FLIP + Latest per Symbol)
+  const [typeFilter, setTypeFilter] = React.useState<TransitionTypeFilter>("new_flip");
+  const [dirFilter, setDirFilter] = React.useState<TransitionDirectionFilter>("all");
+  const [quantFilters, setQuantFilters] = React.useState<Set<TransitionQuantFilter>>(
+    () => new Set()
+  );
+  const [dedupeLatest, setDedupeLatest] = React.useState(true);
+  const [searchText, setSearchText] = React.useState("");
+
+  const watchlistSymbols = React.useMemo(
+    () => new Set(watchlist.map((w) => w.symbol.toUpperCase())),
+    [watchlist]
+  );
 
   React.useEffect(() => {
     try {
@@ -235,9 +370,109 @@ export function SignalTransitionFeed({
     });
   };
 
+  const toggleQuantFilter = (id: TransitionQuantFilter) => {
+    setQuantFilters((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const isFiltered =
+    typeFilter !== "new_flip" ||
+    dirFilter !== "all" ||
+    quantFilters.size > 0 ||
+    !dedupeLatest ||
+    searchText.trim().length > 0;
+
+  const resetFilters = () => {
+    setTypeFilter("new_flip");
+    setDirFilter("all");
+    setQuantFilters(new Set());
+    setDedupeLatest(true);
+    setSearchText("");
+  };
+
   const clearEntries = () => {
     setEntries([]);
     writeStoredTransitions([]);
+  };
+
+  const filteredEntries = React.useMemo(() => {
+    let list = entries;
+
+    // 1) Deduplicate latest per symbol (default ON)
+    if (dedupeLatest) {
+      const seenSyms = new Set<string>();
+      const deduped: SignalTransitionEntry[] = [];
+      for (const item of list) {
+        const key = `${item.symbol.toUpperCase()}:${item.timeframe}`;
+        if (seenSyms.has(key)) continue;
+        seenSyms.add(key);
+        deduped.push(item);
+      }
+      list = deduped;
+    }
+
+    // 2) Transition type filter
+    if (typeFilter === "new_flip") {
+      list = list.filter((e) => e.transition === "entered" || e.transition === "flipped");
+    } else if (typeFilter !== "all") {
+      list = list.filter((e) => e.transition === typeFilter);
+    }
+
+    // 3) Direction filter
+    if (dirFilter !== "all") {
+      list = list.filter((e) => e.direction === dirFilter);
+    }
+
+    // 4) Quant filters (AND across selected active filters; regime pills OR with each other)
+    if (quantFilters.size > 0) {
+      const regimeTargets: RegimeKey[] = [];
+      for (const r of ["coil", "trend", "squeeze_stress", "chop"] as RegimeKey[]) {
+        if (quantFilters.has(r)) regimeTargets.push(r);
+      }
+      list = list.filter((e) => {
+        if (quantFilters.has("actionable")) {
+          const ok = e.isActionable || (e.evLcb !== null && e.evLcb > 0);
+          if (!ok) return false;
+        }
+        if (regimeTargets.length > 0 && !regimeTargets.includes(e.dominantRegime)) {
+          return false;
+        }
+        if (quantFilters.has("whale_gt_retail")) {
+          const w = e.whaleRetailDivergence ?? e.coin?.derivatives?.whale_retail_divergence;
+          if (!isFiniteNumber(w) || w <= 0) return false;
+        }
+        if (quantFilters.has("negative_funding")) {
+          const f = e.fundingRate ?? e.coin?.derivatives?.funding_rate;
+          if (!isFiniteNumber(f) || f >= 0) return false;
+        }
+        return true;
+      });
+    }
+
+    // 5) Compact symbol search
+    const q = searchText.trim().toUpperCase();
+    if (q) {
+      list = list.filter((e) => e.symbol.toUpperCase().includes(q));
+    }
+
+    return list;
+  }, [entries, dedupeLatest, typeFilter, dirFilter, quantFilters, searchText]);
+
+  const computeElapsedSeconds = (entry: SignalTransitionEntry): number | null => {
+    if (isFiniteNumber(entry.activeAgeSeconds)) {
+      return entry.activeAgeSeconds;
+    }
+    if (entry.enteredAt) {
+      const parsed = Date.parse(entry.enteredAt);
+      if (Number.isFinite(parsed)) {
+        return Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+      }
+    }
+    return null;
   };
 
   return (
@@ -256,7 +491,7 @@ export function SignalTransitionFeed({
         >
           <Radio
             className={`w-3.5 h-3.5 ${
-              entries.length > 0 ? "text-emerald-500 animate-pulse" : "text-muted"
+              filteredEntries.length > 0 ? "text-emerald-500 animate-pulse" : "text-muted"
             }`}
           />
           <span>{tx("إشارات حية الآن", "Live Signal Transitions")}</span>
@@ -264,12 +499,12 @@ export function SignalTransitionFeed({
             dir="ltr"
             data-testid="transition-feed-count"
             className={`px-1.5 py-0.5 rounded-full font-mono text-[10px] font-bold ${
-              entries.length > 0
+              filteredEntries.length > 0
                 ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border border-emerald-500/35"
                 : "bg-surface-2 text-muted border border-border"
             }`}
           >
-            {entries.length}
+            {isFiltered ? `${filteredEntries.length} / ${entries.length}` : `${filteredEntries.length}`}
           </span>
           {expanded ? (
             <ChevronUp className="w-3.5 h-3.5 text-muted" />
@@ -279,6 +514,17 @@ export function SignalTransitionFeed({
         </button>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {isFiltered && (
+            <button
+              type="button"
+              data-testid="transition-filter-reset"
+              onClick={resetFilters}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-border bg-surface-2 text-[11px] font-medium text-accent hover:border-accent transition-colors whitespace-nowrap"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>{tx("إعادة ضبط", "Reset")}</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid="transition-feed-chime-toggle"
@@ -294,11 +540,7 @@ export function SignalTransitionFeed({
                 : "border-border bg-surface-2 text-muted hover:text-text"
             }`}
           >
-            {chimeEnabled ? (
-              <Bell className="w-3 h-3" />
-            ) : (
-              <BellOff className="w-3 h-3" />
-            )}
+            {chimeEnabled ? <Bell className="w-3 h-3" /> : <BellOff className="w-3 h-3" />}
             <span className="hidden sm:inline">
               {chimeEnabled ? tx("الصوت مفعّل", "Chime ON") : tx("تنبيه صوتي", "Chime OFF")}
             </span>
@@ -320,7 +562,138 @@ export function SignalTransitionFeed({
       </div>
 
       {expanded && (
-        <div className="mt-1.5">
+        <div className="mt-1.5 space-y-1.5">
+          {/* Full Quant-Style Filter Bar */}
+          <div
+            data-testid="transition-filter-bar"
+            className="flex flex-wrap items-center gap-1.5 text-[10px]"
+          >
+            {/* Transition Type */}
+            <div className="inline-flex items-center rounded-md border border-border bg-surface-2 p-0.5">
+              {(
+                [
+                  { id: "new_flip", ar: "جديد/انقلاب", en: "NEW / FLIP" },
+                  { id: "all", ar: "الكل", en: "All" },
+                  { id: "entered", ar: "جديد", en: "NEW" },
+                  { id: "flipped", ar: "انقلاب", en: "FLIP" },
+                  { id: "exited", ar: "خروج", en: "EXIT" },
+                ] as const
+              ).map((t) => {
+                const active = typeFilter === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    data-testid={`transition-type-${t.id}`}
+                    aria-pressed={active}
+                    onClick={() => setTypeFilter(t.id)}
+                    className={`px-1.5 py-0.5 rounded font-semibold transition-colors whitespace-nowrap ${
+                      active ? "bg-accent text-white" : "text-muted hover:text-text"
+                    }`}
+                  >
+                    {locale === "ar" ? t.ar : t.en}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Direction */}
+            <div className="inline-flex items-center rounded-md border border-border bg-surface-2 p-0.5">
+              {(
+                [
+                  { id: "all", ar: "الكل", en: "All" },
+                  { id: "long", ar: "▲ شراء", en: "▲ Long" },
+                  { id: "short", ar: "▼ بيع", en: "▼ Short" },
+                ] as const
+              ).map((d) => {
+                const active = dirFilter === d.id;
+                const activeClass =
+                  d.id === "long"
+                    ? "bg-emerald-500/20 text-emerald-700 dark:text-emerald-400"
+                    : d.id === "short"
+                      ? "bg-rose-500/20 text-rose-700 dark:text-rose-400"
+                      : "bg-accent text-white";
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    data-testid={`transition-dir-${d.id}`}
+                    aria-pressed={active}
+                    onClick={() => setDirFilter(d.id)}
+                    className={`px-1.5 py-0.5 rounded font-semibold transition-colors whitespace-nowrap ${
+                      active ? activeClass : "text-muted hover:text-text"
+                    }`}
+                  >
+                    {locale === "ar" ? d.ar : d.en}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Deduplication Mode Toggle */}
+            <div className="inline-flex items-center rounded-md border border-border bg-surface-2 p-0.5">
+              <button
+                type="button"
+                data-testid="transition-dedupe-latest"
+                aria-pressed={dedupeLatest}
+                onClick={() => setDedupeLatest(true)}
+                className={`px-1.5 py-0.5 rounded font-semibold transition-colors whitespace-nowrap ${
+                  dedupeLatest ? "bg-accent text-white" : "text-muted hover:text-text"
+                }`}
+              >
+                {tx("أحدث إشارة لكل عملة", "Latest / Symbol")}
+              </button>
+              <button
+                type="button"
+                data-testid="transition-dedupe-timeline"
+                aria-pressed={!dedupeLatest}
+                onClick={() => setDedupeLatest(false)}
+                className={`px-1.5 py-0.5 rounded font-semibold transition-colors whitespace-nowrap ${
+                  !dedupeLatest ? "bg-accent text-white" : "text-muted hover:text-text"
+                }`}
+              >
+                {tx("السجل الكامل", "Full Timeline")}
+              </button>
+            </div>
+
+            {/* Compact Symbol Search */}
+            <div className="relative">
+              <Search className="w-2.5 h-2.5 text-muted absolute start-1.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                data-testid="transition-search-input"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                placeholder={tx("رمز…", "Symbol…")}
+                aria-label={tx("بحث في التحولات", "Filter transitions by symbol")}
+                className="ps-5 pe-2 py-0.5 w-24 sm:w-28 rounded-md border border-border bg-surface-2 text-[10px] font-mono text-text placeholder:text-muted outline-none focus:border-accent"
+              />
+            </div>
+
+            {/* Quant Filter Pills */}
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
+              {QUANT_FILTER_PILLS.map((pill) => {
+                const active = quantFilters.has(pill.id);
+                return (
+                  <button
+                    key={pill.id}
+                    type="button"
+                    data-testid={`transition-qfilter-${pill.id}`}
+                    aria-pressed={active}
+                    onClick={() => toggleQuantFilter(pill.id)}
+                    className={`px-2 py-0.5 rounded-full border font-medium whitespace-nowrap transition-colors ${
+                      active
+                        ? "border-accent bg-accent/15 text-accent font-semibold"
+                        : "border-border bg-surface-2 text-muted hover:text-text"
+                    }`}
+                  >
+                    {locale === "ar" ? pill.labelAr : pill.labelEn}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {entries.length === 0 ? (
             <p className="text-[11px] text-muted py-1">
               {tx(
@@ -328,9 +701,16 @@ export function SignalTransitionFeed({
                 "No signal state transitions detected in this session yet — monitoring live refreshes automatically."
               )}
             </p>
+          ) : filteredEntries.length === 0 ? (
+            <p className="text-[11px] text-muted py-1">
+              {tx(
+                "لا توجد إشارات مطابقة للفلاتر المحددة حالياً.",
+                "No transitions match the active filters."
+              )}
+            </p>
           ) : (
             <div className="flex items-stretch gap-2 overflow-x-auto no-scrollbar pb-0.5">
-              {entries.map((entry) => {
+              {filteredEntries.map((entry) => {
                 const regMeta = getRegimeMeta(entry.dominantRegime);
                 const regPctText = isFiniteNumber(entry.dominantRegimeProb)
                   ? formatNullablePercent(entry.dominantRegimeProb * 100, 0, false)
@@ -345,6 +725,12 @@ export function SignalTransitionFeed({
                       label_en: entry.topDriverLabelEn ?? undefined,
                     })
                   : null;
+                const elapsedSec = computeElapsedSeconds(entry);
+                const hasEntryPrice = isFiniteNumber(entry.entryPrice) && entry.entryPrice > 0;
+                const retPct = isFiniteNumber(entry.returnSinceEntryPct)
+                  ? entry.returnSinceEntryPct
+                  : null;
+                const inWl = watchlistSymbols.has(entry.symbol.toUpperCase());
 
                 const dirBadgeClass =
                   entry.direction === "long"
@@ -373,20 +759,19 @@ export function SignalTransitionFeed({
                         onSelectSymbol(entry.symbol);
                       }
                     }}
-                    className="shrink-0 min-w-[235px] max-w-[270px] rounded-lg border border-border bg-surface-2 hover:border-accent/60 p-2 text-[11px] space-y-1 cursor-pointer transition-colors"
+                    className="shrink-0 min-w-[245px] max-w-[285px] rounded-lg border border-border bg-surface-2 hover:border-accent/60 p-2 text-[11px] space-y-1 cursor-pointer transition-colors"
                   >
                     <div className="flex items-center justify-between gap-1.5">
                       <div className="flex items-center gap-1 min-w-0">
                         <span dir="ltr" className="font-mono font-bold text-text truncate">
                           {entry.symbol}
                         </span>
-                        <span
-                          dir="ltr"
-                          className="text-[10px] font-mono text-muted"
-                        >
+                        <span dir="ltr" className="text-[10px] font-mono text-muted">
                           {entry.timeframe}
                         </span>
-                        <span className={`px-1 py-0.2 rounded border text-[9px] font-bold ${trBadgeClass}`}>
+                        <span
+                          className={`px-1 py-0.2 rounded border text-[9px] font-bold ${trBadgeClass}`}
+                        >
                           {entry.transition === "entered"
                             ? tx("جديد", "NEW")
                             : entry.transition === "flipped"
@@ -394,50 +779,140 @@ export function SignalTransitionFeed({
                               : tx("خروج", "EXIT")}
                         </span>
                       </div>
-                      <span dir="ltr" className="text-[10px] font-mono tabular-nums text-muted shrink-0">
+                      <span
+                        dir="ltr"
+                        className="text-[10px] font-mono tabular-nums text-muted shrink-0"
+                      >
                         {timeStr}
                       </span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1">
-                      <span className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${dirBadgeClass}`}>
+                      <span
+                        className={`px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap ${dirBadgeClass}`}
+                      >
                         {entry.direction === "long"
                           ? tx("▲ شراء", "▲ Long")
                           : entry.direction === "short"
                             ? tx("▼ بيع", "▼ Short")
                             : tx("● محايد", "● Neutral")}
                       </span>
-                      <span className={`px-1.5 py-0.5 rounded-full border text-[10px] font-medium whitespace-nowrap ${regMeta.pillClass}`}>
+                      <span
+                        className={`px-1.5 py-0.5 rounded-full border text-[10px] font-medium whitespace-nowrap ${regMeta.pillClass}`}
+                      >
                         {locale === "ar" ? regMeta.labelAr : regMeta.labelEn}{" "}
-                        <span dir="ltr" className="font-mono">{regPctText}</span>
+                        <span dir="ltr" className="font-mono">
+                          {regPctText}
+                        </span>
                       </span>
                     </div>
 
                     <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums">
-                      <span className={entry.direction === "short" ? "text-down" : entry.direction === "long" ? "text-up" : "text-muted"}>
+                      <span
+                        className={
+                          entry.direction === "short"
+                            ? "text-down"
+                            : entry.direction === "long"
+                              ? "text-up"
+                              : "text-muted"
+                        }
+                      >
                         EV {formatSignedAtr(entry.expectedValueAtr, 2)}
                       </span>
-                      <span className={entry.evLcb !== null && entry.evLcb > 0 ? "text-up" : "text-muted"}>
+                      <span
+                        className={
+                          entry.evLcb !== null && entry.evLcb > 0 ? "text-up" : "text-muted"
+                        }
+                      >
                         LCB {formatSignedAtr(entry.evLcb, 2)}
                       </span>
                     </div>
+
+                    {hasEntryPrice && (
+                      <div
+                        data-testid={`transition-entry-tracking-${entry.symbol}`}
+                        className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-muted"
+                      >
+                        <span className="inline-flex items-center gap-0.5">
+                          <Clock className="w-2.5 h-2.5" />
+                          <span>{formatActiveDuration(elapsedSec, locale)}</span>
+                        </span>
+                        <span
+                          dir="ltr"
+                          className={
+                            retPct === null
+                              ? "text-muted"
+                              : retPct > 0
+                                ? "text-up font-semibold"
+                                : retPct < 0
+                                  ? "text-down font-semibold"
+                                  : "text-muted"
+                          }
+                        >
+                          {retPct !== null
+                            ? `${retPct > 0 ? "+" : ""}${retPct.toFixed(2)}%`
+                            : "—"}
+                        </span>
+                      </div>
+                    )}
 
                     <div className="flex items-center justify-between gap-1.5 pt-0.5 border-t border-border/60">
                       <span className="text-[10px] text-muted truncate flex-1">
                         {driverLabel ?? tx("محرك إحصائي", "Statistical driver")}
                       </span>
-                      <button
-                        type="button"
-                        data-testid={`transition-ai-btn-${entry.symbol}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onAnalyzeWithAI(entry.symbol, entry.coin);
-                        }}
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-accent hover:bg-accent-hover text-white text-[10px] font-semibold transition-colors shrink-0"
-                      >
-                        <Sparkles className="w-2.5 h-2.5" />
-                        <span>AI</span>
-                      </button>
+                      <div className="inline-flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          data-testid={`transition-watchlist-btn-${entry.symbol}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (!inWl) {
+                              addToWatchlist(entry.symbol);
+                              toast.add({
+                                title: tx(
+                                  `تمت إضافة ${entry.symbol} للمراقبة`,
+                                  `Added ${entry.symbol} to Watchlist`
+                                ),
+                                type: "success",
+                              });
+                            }
+                          }}
+                          title={
+                            inWl
+                              ? tx("في المراقبة", "In Watchlist")
+                              : tx("+ Watchlist", "+ Watchlist")
+                          }
+                          aria-label={
+                            inWl
+                              ? tx("في المراقبة", "In Watchlist")
+                              : tx("إضافة للمراقبة", "+ Watchlist")
+                          }
+                          className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded border text-[10px] font-semibold transition-colors ${
+                            inWl
+                              ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
+                              : "border-border bg-surface text-muted hover:text-text hover:border-accent"
+                          }`}
+                        >
+                          {inWl ? (
+                            <Check className="w-2.5 h-2.5" />
+                          ) : (
+                            <Plus className="w-2.5 h-2.5" />
+                          )}
+                          <span>{inWl ? tx("مضاف", "Added") : tx("مراقبة", "Watchlist")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`transition-ai-btn-${entry.symbol}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onAnalyzeWithAI(entry.symbol, entry.coin);
+                          }}
+                          className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-accent hover:bg-accent-hover text-white text-[10px] font-semibold transition-colors"
+                        >
+                          <Sparkles className="w-2.5 h-2.5" />
+                          <span>AI</span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );

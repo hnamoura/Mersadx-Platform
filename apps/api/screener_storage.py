@@ -65,7 +65,7 @@ class ScreenerStorage:
         self._persistence_mode: str = "memory_fallback"
         self._last_error: Optional[str] = None
         self._retry_after_mono: float = 0.0
-        self._last_prune_mono: float = 0.0
+        self._last_prune_mono: float = -PRUNE_INTERVAL_SEC
 
         # Bounded in-memory stores: key = f"{market}:{timeframe}"
         self._mem_snapshots: Dict[str, Deque[Dict[str, Any]]] = {}

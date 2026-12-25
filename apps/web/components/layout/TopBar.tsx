@@ -32,7 +32,7 @@ import { AssetIcon } from "@/components/ui/AssetIcon";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { MobileBottomSheet } from "@/components/ui/MobileBottomSheet";
 import { useIsMobileLandscape } from "@/lib/mobile-chart-ux";
-import { fetchUnifiedQuote } from "@/lib/market-data";
+import { fetchUnifiedQuote, isDocumentHidden } from "@/lib/market-data";
 import { useToast } from "@/lib/toast";
 import { LiveRoomPanel, type LiveChatMessage } from "@/components/chart/LiveRoomPanel";
 import { useLiveRoomVoice, type VoiceSignalPayload } from "@/lib/live-voice";
@@ -545,6 +545,7 @@ export const TopBar: React.FC<TopBarProps> = ({
     let active = true;
     const delayed = isDelayedSymbol(symbol);
     const load = async () => {
+      if (isDocumentHidden()) return;
       try {
         const q = await fetchUnifiedQuote(symbol);
         if (active && q) setDelayedQuote(q);

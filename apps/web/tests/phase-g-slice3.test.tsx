@@ -21,11 +21,15 @@ import {
   buildScreenerFilterUrl,
   sanitizeScreenerFilter,
 } from "@/lib/ai-chat/screener-bridge";
+import { ScreenerRowDrawer } from "@/components/screener/ScreenerRowDrawer";
 import { useAIChatStore } from "@/lib/stores/ai-chat-store";
 import type { ScreenerCoinIntelligence } from "@/lib/screener-intelligence";
 import type { CompactChartSnapshot } from "@/lib/ai-chat/types";
 
 const mockFetchSymbolIntel = vi.fn();
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+}));
 vi.mock("@/lib/screener-intelligence", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/screener-intelligence")>();
   return {
@@ -452,5 +456,132 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(buildScreenerFilterUrl(sanitized)).toBe(
       "/screener?preset=derivatives&filter=whale-gt-retail&sort=ev_lcb&order=desc"
     );
+  });
+
+  it("supports SignalTransitionFeed defaults (NEW/FLIP + Latest/Symbol), quant filters, since-entry tracking, and +Watchlist", () => {
+    const onSelectSymbol = vi.fn();
+    const onAnalyzeWithAI = vi.fn();
+
+    const longSqueeze = makeCoin("BTCUSDT", {
+      signal_state: {
+        direction: "long",
+        candidate_direction: "long",
+        is_actionable: true,
+        dominant_regime: "squeeze_stress",
+        transition: "entered",
+        entered_at: "2026-12-25T14:40:00Z",
+        entry_price: 90000,
+        return_since_entry_pct: 1.65,
+        active_age_seconds: 1080, // 18m
+      },
+      derivatives: {
+        ...makeCoin("BTCUSDT").derivatives!,
+        whale_retail_divergence: 0.42,
+        funding_rate: -0.0002,
+      },
+    });
+    const exitedEth = makeCoin("ETHUSDT", {
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        is_actionable: false,
+        dominant_regime: "chop",
+        transition: "exited",
+      },
+    });
+    const shortSol = makeCoin("SOLUSDT", {
+      signal_state: {
+        direction: "short",
+        candidate_direction: "short",
+        is_actionable: false,
+        dominant_regime: "trend",
+        transition: "flipped",
+        entry_price: 200,
+        return_since_entry_pct: -0.35,
+        active_age_seconds: 30,
+      },
+      quant: {
+        ...makeCoin("SOLUSDT").quant,
+        ev_lcb: -0.05,
+      },
+      derivatives: {
+        ...makeCoin("SOLUSDT").derivatives!,
+        whale_retail_divergence: -0.2,
+        funding_rate: 0.0001,
+      },
+    });
+
+    wrap(
+      <SignalTransitionFeed
+        coins={[longSqueeze, exitedEth, shortSol]}
+        timeframe="1h"
+        onSelectSymbol={onSelectSymbol}
+        onAnalyzeWithAI={onAnalyzeWithAI}
+      />
+    );
+
+    // Defaults: NEW / FLIP hides EXIT noise; Latest / Symbol ON
+    expect(screen.getByTestId("transition-type-new_flip").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("transition-dedupe-latest").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("transition-entry-BTCUSDT-entered")).toBeTruthy();
+    expect(screen.getByTestId("transition-entry-SOLUSDT-flipped")).toBeTruthy();
+    expect(screen.queryByTestId("transition-entry-ETHUSDT-exited")).toBeNull();
+
+    // Since-Entry Δ% & active duration render cleanly
+    const tracking = screen.getByTestId("transition-entry-tracking-BTCUSDT");
+    expect(tracking.textContent).toContain("18m");
+    expect(tracking.textContent).toContain("+1.65%");
+
+    // 1-click + Watchlist button adds symbol
+    fireEvent.click(screen.getByTestId("transition-watchlist-btn-BTCUSDT"));
+    expect(screen.getByTestId("transition-watchlist-btn-BTCUSDT").textContent).toMatch(/Added|مضاف/);
+
+    // Filter pills: Long + Squeeze Stress + Actionable + Whales > Retail + Negative Funding
+    fireEvent.click(screen.getByTestId("transition-dir-long"));
+    fireEvent.click(screen.getByTestId("transition-qfilter-squeeze_stress"));
+    fireEvent.click(screen.getByTestId("transition-qfilter-actionable"));
+    fireEvent.click(screen.getByTestId("transition-qfilter-whale_gt_retail"));
+    fireEvent.click(screen.getByTestId("transition-qfilter-negative_funding"));
+    expect(screen.getByTestId("transition-entry-BTCUSDT-entered")).toBeTruthy();
+    expect(screen.queryByTestId("transition-entry-SOLUSDT-flipped")).toBeNull();
+
+    // Search filters by symbol
+    fireEvent.change(screen.getByTestId("transition-search-input"), { target: { value: "DOGE" } });
+    expect(screen.queryByTestId("transition-entry-BTCUSDT-entered")).toBeNull();
+
+    // Reset restores defaults
+    fireEvent.click(screen.getByTestId("transition-filter-reset"));
+    expect(screen.getByTestId("transition-entry-BTCUSDT-entered")).toBeTruthy();
+    expect(screen.getByTestId("transition-entry-SOLUSDT-flipped")).toBeTruthy();
+  });
+
+  it("renders em-dash instead of fake 0.00 ATR when N_eff is 0 or MFE/MAE is null", async () => {
+    const zeroAnalogueCoin = makeCoin("POWRUSDT", {
+      quant: {
+        ...makeCoin("POWRUSDT").quant,
+        effective_neighbors: 0,
+        expected_mfe_atr: null,
+        expected_mae_atr: null,
+      },
+    });
+    mockFetchSymbolIntel.mockResolvedValueOnce({ coin: zeroAnalogueCoin, matched_analogues: [] });
+
+    wrap(
+      <table>
+        <tbody>
+          <ScreenerRowDrawer
+            symbol="POWRUSDT"
+            timeframe="1h"
+            market="crypto"
+            initialCoin={zeroAnalogueCoin}
+            colSpan={10}
+          />
+        </tbody>
+      </table>
+    );
+
+    const envCard = screen.getByTestId("drawer-card-envelope");
+    expect(envCard.textContent).not.toContain("0.00 ATR");
+    expect(envCard.textContent).toContain("—");
   });
 });

@@ -20,6 +20,198 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 _COINGECKO_ID_RE = re.compile(r"^[a-z0-9-]{1,64}$")
 _MEXC_CONTRACT_RE = re.compile(r"^[A-Z0-9_]{2,32}$")
+MEXC_BULK_TTL_SEC = 12.0
+_mexc_spot_bulk_cache: Tuple[float, Dict[str, Dict[str, Any]]] = (0.0, {})
+_mexc_fut_bulk_cache: Tuple[float, Dict[str, Dict[str, Any]]] = (0.0, {})
+_mexc_spot_locks: Dict[int, asyncio.Lock] = {}
+_mexc_fut_locks: Dict[int, asyncio.Lock] = {}
+
+
+def _get_mexc_lock(store: Dict[int, asyncio.Lock]) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lid = id(loop)
+    lock = store.get(lid)
+    if lock is None:
+        if len(store) > 8:
+            store.clear()
+        lock = asyncio.Lock()
+        store[lid] = lock
+    return lock
+
+
+def clear_mexc_bulk_caches() -> None:
+    global _mexc_spot_bulk_cache, _mexc_fut_bulk_cache
+    _mexc_spot_bulk_cache = (0.0, {})
+    _mexc_fut_bulk_cache = (0.0, {})
+    _mexc_spot_locks.clear()
+    _mexc_fut_locks.clear()
+
+
+async def fetch_mexc_spot_bulk_tickers(
+    client: Optional[httpx.AsyncClient] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Single-flight 12s cached bulk fetcher for MEXC Spot 24hr tickers."""
+    global _mexc_spot_bulk_cache
+    now = time.monotonic()
+    if _mexc_spot_bulk_cache[1] and now < _mexc_spot_bulk_cache[0]:
+        return _mexc_spot_bulk_cache[1]
+
+    lock = _get_mexc_lock(_mexc_spot_locks)
+    async with lock:
+        now = time.monotonic()
+        if _mexc_spot_bulk_cache[1] and now < _mexc_spot_bulk_cache[0]:
+            return _mexc_spot_bulk_cache[1]
+
+        async def _do_fetch(cli: httpx.AsyncClient) -> Dict[str, Dict[str, Any]]:
+            r = await cli.get("https://api.mexc.com/api/v3/ticker/24hr")
+            if r.status_code != 200:
+                return {}
+            rows = r.json()
+            if not isinstance(rows, list):
+                return {}
+            out: Dict[str, Dict[str, Any]] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                sym = str(row.get("symbol") or "").upper()
+                if not sym:
+                    continue
+                price = _safe_float(row.get("lastPrice"))
+                if price <= 0:
+                    continue
+                out[sym] = row
+            return out
+
+        try:
+            if client is not None:
+                data = await _do_fetch(client)
+            else:
+                async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as own_client:
+                    data = await _do_fetch(own_client)
+            if data:
+                _mexc_spot_bulk_cache = (time.monotonic() + MEXC_BULK_TTL_SEC, data)
+                return data
+        except Exception:
+            pass
+        return _mexc_spot_bulk_cache[1]
+
+
+async def fetch_mexc_futures_bulk_tickers(
+    client: Optional[httpx.AsyncClient] = None,
+) -> Dict[str, Dict[str, Any]]:
+    """Single-flight 12s cached bulk fetcher for MEXC Futures contract tickers."""
+    global _mexc_fut_bulk_cache
+    now = time.monotonic()
+    if _mexc_fut_bulk_cache[1] and now < _mexc_fut_bulk_cache[0]:
+        return _mexc_fut_bulk_cache[1]
+
+    lock = _get_mexc_lock(_mexc_fut_locks)
+    async with lock:
+        now = time.monotonic()
+        if _mexc_fut_bulk_cache[1] and now < _mexc_fut_bulk_cache[0]:
+            return _mexc_fut_bulk_cache[1]
+
+        async def _do_fetch(cli: httpx.AsyncClient) -> Dict[str, Dict[str, Any]]:
+            r = await cli.get("https://contract.mexc.com/api/v1/contract/ticker")
+            if r.status_code != 200:
+                return {}
+            rows = (r.json() or {}).get("data") or []
+            if not isinstance(rows, list):
+                return {}
+            out: Dict[str, Dict[str, Any]] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                sym = str(row.get("symbol") or "").upper()
+                if not sym:
+                    continue
+                price = _safe_float(row.get("lastPrice"))
+                if price <= 0:
+                    continue
+                out[sym] = row
+            return out
+
+        try:
+            if client is not None:
+                data = await _do_fetch(client)
+            else:
+                async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as own_client:
+                    data = await _do_fetch(own_client)
+            if data:
+                _mexc_fut_bulk_cache = (time.monotonic() + MEXC_BULK_TTL_SEC, data)
+                return data
+        except Exception:
+            pass
+        return _mexc_fut_bulk_cache[1]
+
+
+def _format_mexc_spot_quote(clean: str, base: str, quote: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    price = _safe_float(row.get("lastPrice"))
+    if price <= 0:
+        return None
+    raw_pct = _safe_float(row.get("priceChangePercent"))
+    # MEXC v3 /ticker/24hr returns fractional ratio (e.g. "0.025") on some endpoints
+    # or percent on others; keep existing convention matching single-symbol endpoint.
+    return {
+        "symbol": clean,
+        "nameEn": f"{base}/{quote} (MEXC)",
+        "nameAr": f"{base}/{quote} (MEXC)",
+        "price": price,
+        "change": _safe_float(row.get("priceChange")),
+        "changePercent": raw_pct,
+        "high": _safe_float(row.get("highPrice"), price),
+        "low": _safe_float(row.get("lowPrice"), price),
+        "volume": _safe_float(row.get("volume")),
+        "quoteVolume": _safe_float(row.get("quoteVolume")),
+        "delayed": False,
+        "source": "mexc_spot",
+    }
+
+
+def _format_mexc_fut_quote(clean: str, base: str, quote: str, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    price = _safe_float(row.get("lastPrice"))
+    if price <= 0:
+        return None
+    chg_pct = _safe_float(row.get("riseFallRate")) * 100.0
+    return {
+        "symbol": clean,
+        "nameEn": f"{base}/{quote} (MEXC Perp)",
+        "nameAr": f"{base}/{quote} (MEXC عقود)",
+        "price": price,
+        "change": price * (chg_pct / 100.0),
+        "changePercent": chg_pct,
+        "high": _safe_float(row.get("high24Price"), price),
+        "low": _safe_float(row.get("lower24Price"), price),
+        "volume": _safe_float(row.get("volume24")),
+        "quoteVolume": _safe_float(row.get("amount24") or row.get("volume24")),
+        "delayed": False,
+        "source": "mexc_futures",
+    }
+
+
+async def lookup_mexc_bulk_quote(
+    symbol: str,
+    prefer_futures: bool = False,
+    client: Optional[httpx.AsyncClient] = None,
+) -> Optional[Dict[str, Any]]:
+    """Lookup any MEXC symbol from the shared 12s bulk cache (spot primary, futures fallback)."""
+    clean = symbol.split("#", 1)[0].strip()
+    _, body = strip_tag_and_prefix(clean)
+    base, quote = _pair_variants(body)
+    pair = f"{base}{quote}".upper()
+    contract = f"{base}_{quote}".upper()
+
+    if not prefer_futures:
+        spot_map = await fetch_mexc_spot_bulk_tickers(client=client)
+        row = spot_map.get(pair)
+        if row:
+            return _format_mexc_spot_quote(clean, base, quote, row)
+
+    fut_map = await fetch_mexc_futures_bulk_tickers(client=client)
+    frow = fut_map.get(contract) or fut_map.get(pair)
+    if frow:
+        return _format_mexc_fut_quote(clean, base, quote, frow)
+    return None
 _GT_NETWORK_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _GT_ADDR_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 _PAIR_CHARS_RE = re.compile(r"^[A-Za-z0-9]{1,24}$")
@@ -1414,54 +1606,31 @@ async def fetch_keyless_crypto_quote(
             }
 
         async def _try_mexc_spot() -> Optional[Dict[str, Any]]:
+            # 1) Serve from shared 12s single-flight bulk cache first (1 upstream call total)
+            bulk_q = await lookup_mexc_bulk_quote(clean, prefer_futures=False, client=client)
+            if bulk_q:
+                return bulk_q
+            # 2) Fallback to single-symbol MEXC only on cache miss/error
             r = await client.get("https://api.mexc.com/api/v3/ticker/24hr", params={"symbol": pair})
             if r.status_code != 200:
                 return None
             row = r.json() or {}
             if isinstance(row, list):
                 row = row[0] if row else {}
-            price = _safe_float(row.get("lastPrice"))
-            if price <= 0:
-                return None
-            return {
-                "symbol": clean,
-                "nameEn": f"{base}/{quote} (MEXC)",
-                "nameAr": f"{base}/{quote} (MEXC)",
-                "price": price,
-                "change": _safe_float(row.get("priceChange")),
-                "changePercent": _safe_float(row.get("priceChangePercent")),
-                "high": _safe_float(row.get("highPrice"), price),
-                "low": _safe_float(row.get("lowPrice"), price),
-                "volume": _safe_float(row.get("volume")),
-                "quoteVolume": _safe_float(row.get("quoteVolume")),
-                "delayed": False,
-                "source": "mexc_spot",
-            }
+            return _format_mexc_spot_quote(clean, base, quote, row)
 
         async def _try_mexc_fut() -> Optional[Dict[str, Any]]:
+            # 1) Serve from shared 12s single-flight bulk futures cache first
+            bulk_q = await lookup_mexc_bulk_quote(clean, prefer_futures=True, client=client)
+            if bulk_q:
+                return bulk_q
+            # 2) Fallback to single-symbol MEXC futures only on cache miss/error
             contract = f"{base}_{quote}"
             r = await client.get("https://contract.mexc.com/api/v1/contract/ticker", params={"symbol": contract})
             if r.status_code != 200:
                 return None
             row = (r.json() or {}).get("data") or {}
-            price = _safe_float(row.get("lastPrice"))
-            if price <= 0:
-                return None
-            chg_pct = _safe_float(row.get("riseFallRate")) * 100.0
-            return {
-                "symbol": clean,
-                "nameEn": f"{base}/{quote} (MEXC Perp)",
-                "nameAr": f"{base}/{quote} (MEXC عقود)",
-                "price": price,
-                "change": price * (chg_pct / 100.0),
-                "changePercent": chg_pct,
-                "high": _safe_float(row.get("high24Price"), price),
-                "low": _safe_float(row.get("lower24Price"), price),
-                "volume": _safe_float(row.get("volume24")),
-                "quoteVolume": _safe_float(row.get("amount24") or row.get("volume24")),
-                "delayed": False,
-                "source": "mexc_futures",
-            }
+            return _format_mexc_fut_quote(clean, base, quote, row)
 
         async def _try_bybit() -> Optional[Dict[str, Any]]:
             for cat in ("spot", "linear"):

@@ -521,3 +521,267 @@ def test_screener_endpoints_schemas_and_non_crypto(monkeypatch):
 
     r5 = client.get("/api/v1/screener/intelligence/BAD..SYM?timeframe=1h")
     assert r5.status_code == 400
+
+
+# ── Part 5: Phase G Polish — Anti-Flap State Machine, Stablecoins, KNN Fix ───
+
+
+def test_anti_flap_state_machine_hold_cooldown_isolation_and_entry_tracking():
+    from screener_intelligence import TIMEFRAME_SECONDS
+
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    # Build positive resolved analogues so ev_lcb > 0 cleanly
+    rng = np.random.default_rng(123)
+    snaps = []
+    now_iso = datetime.now(timezone.utc).isoformat()
+    for i in range(60):
+        z = {
+            "atr_pct": 0.6 + float(rng.normal(0, 0.05)),
+            "kaufman_efficiency": 0.7 + float(rng.normal(0, 0.05)),
+            "ema20_stretch_atr": 0.5 + float(rng.normal(0, 0.05)),
+            "return_autocorr": 0.4 + float(rng.normal(0, 0.05)),
+        }
+        snaps.append(
+            {
+                "symbol": "BTCUSDT",
+                "timeframe": "1h",
+                "market": "crypto",
+                "z_vector": z,
+                "regime_probs": {"coil": 0.1, "trend": 0.7, "chop": 0.1, "squeeze_stress": 0.1},
+                "y_4h": 1.4 + float(rng.normal(0, 0.15)),
+                "mfe_4h": 1.9,
+                "mae_4h": -0.2,
+                "created_at": now_iso,
+            }
+        )
+    # Realistic neutral/flat historical cluster for peer coins
+    for i in range(60):
+        z_flat = {
+            "atr_pct": 0.5 + float(rng.normal(0, 0.05)),
+            "kaufman_efficiency": -0.6 + float(rng.normal(0, 0.05)),
+            "ema20_stretch_atr": 0.4 + float(rng.normal(0, 0.05)),
+            "return_autocorr": -0.5 + float(rng.normal(0, 0.05)),
+        }
+        snaps.append(
+            {
+                "symbol": "ETHUSDT",
+                "timeframe": "1h",
+                "market": "crypto",
+                "z_vector": z_flat,
+                "regime_probs": {"coil": 0.2, "trend": 0.1, "chop": 0.6, "squeeze_stress": 0.1},
+                "y_4h": float(rng.normal(0.0, 0.15)),
+                "mfe_4h": 0.4,
+                "mae_4h": -0.4,
+                "created_at": now_iso,
+            }
+        )
+
+    def _make_cands(bull_price: float, peer_offset: float = 0.0):
+        cands = [
+            {
+                "symbol": "HOMEUSDT",
+                "price": bull_price,
+                "atr": 1.0,
+                "price_change_pct": 3.0,
+                "raw_features": {"atr_pct": 2.0, "kaufman_efficiency": 0.8, "ema20_stretch_atr": 1.0, "return_autocorr": 0.5},
+                "z_self": {"atr_pct": 0.6, "kaufman_efficiency": 0.7, "ema20_stretch_atr": 0.5, "return_autocorr": 0.4},
+                "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+            }
+        ]
+        # Add 8 peer coins; peer_offset pushes peers above HOMEUSDT to simulate rank jitter
+        for k in range(8):
+            cands.append(
+                {
+                    "symbol": f"PEER{k}USDT",
+                    "price": 10.0,
+                    "atr": 0.5,
+                    "price_change_pct": 0.0,
+                    "raw_features": {"atr_pct": 1.0, "kaufman_efficiency": 0.1, "ema20_stretch_atr": 0.0, "return_autocorr": -0.2},
+                    "z_self": (
+                        {"atr_pct": 0.6, "kaufman_efficiency": 0.7, "ema20_stretch_atr": 0.5, "return_autocorr": 0.4}
+                        if peer_offset > 0
+                        else {"atr_pct": 0.5, "kaufman_efficiency": -0.6, "ema20_stretch_atr": 0.4, "return_autocorr": -0.5}
+                    ),
+                    "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+                }
+            )
+        return cands
+
+    t0 = 1_766_628_000.0
+    # Scan 1 (cold boot): HOMEUSDT is top tail with LCB > 0 => active long, transition=steady
+    s1, _ = engine.score_cross_section(_make_cands(100.0, peer_offset=0.0), snaps, timeframe="1h", market="crypto", now_epoch=t0)
+    home1 = next(c for c in s1 if c["symbol"] == "HOMEUSDT")
+    assert home1["signal_state"]["direction"] == "long"
+    assert home1["signal_state"]["is_actionable"] is True
+    assert home1["signal_state"]["transition"] == "steady"
+    assert home1["signal_state"]["entry_price"] == pytest.approx(100.0)
+    assert home1["signal_state"]["entered_at"] is not None
+
+    # Scan 2 (rank jitter: peers temporarily rank higher while HOMEUSDT price rises to 102 and LCB > 0)
+    # Must HOLD steady (NEVER emit EXIT · Neutral while smoothed_ev_lcb > 0!)
+    s2, _ = engine.score_cross_section(_make_cands(102.0, peer_offset=1.0), snaps, timeframe="1h", market="crypto", now_epoch=t0 + 180.0)
+    home2 = next(c for c in s2 if c["symbol"] == "HOMEUSDT")
+    assert home2["signal_state"]["direction"] == "long"
+    assert home2["signal_state"]["transition"] == "steady"
+    assert home2["signal_state"]["entry_price"] == pytest.approx(100.0)
+    assert home2["signal_state"]["return_since_entry_pct"] == pytest.approx(2.0, rel=1e-4)
+    assert home2["signal_state"]["active_age_seconds"] == 180
+
+    # Isolated state check: 4h call and read-only /intelligence/{symbol} (update_state=False)
+    # MUST NOT overwrite 1h state!
+    snap_before = dict(engine._prev_state[("crypto", "1h", "HOMEUSDT")])
+    engine.score_cross_section(
+        [_make_cands(50.0)[0]],
+        [],
+        timeframe="1h",
+        market="crypto",
+        update_state=False,
+        now_epoch=t0 + 240.0,
+    )
+    engine.score_cross_section(
+        [_make_cands(200.0)[0]],
+        [],
+        timeframe="4h",
+        market="crypto",
+        update_state=True,
+        now_epoch=t0 + 240.0,
+    )
+    assert engine._prev_state[("crypto", "1h", "HOMEUSDT")] == snap_before
+
+    # Cooldown test: force HOMEUSDT into neutral via negative smoothed EV, then verify
+    # immediate re-entry chatter is suppressed while inside cooldown window.
+    state_entry = engine._prev_state[("crypto", "1h", "HOMEUSDT")]
+    state_entry["direction"] = "long"
+    state_entry["smoothed_ev_long"] = -0.3
+    state_entry["smoothed_lcb_long"] = -0.8
+    s_exit, _ = engine.score_cross_section(
+        [
+            {
+                "symbol": "HOMEUSDT",
+                "price": 99.0,
+                "atr": 1.0,
+                "price_change_pct": -1.0,
+                "raw_features": {"atr_pct": 1.0, "kaufman_efficiency": 0.1, "ema20_stretch_atr": -1.0, "return_autocorr": -0.5},
+                "z_self": {"atr_pct": -0.8, "kaufman_efficiency": -0.8, "ema20_stretch_atr": -0.8, "return_autocorr": -0.8},
+                "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+            }
+        ],
+        [],
+        timeframe="1h",
+        market="crypto",
+        now_epoch=t0 + 300.0,
+    )
+    assert s_exit[0]["signal_state"]["transition"] == "exited"
+    assert s_exit[0]["signal_state"]["direction"] == "neutral"
+    assert engine._prev_state[("crypto", "1h", "HOMEUSDT")]["cooldown_scans_remaining"] == 3
+    # Immediately next scan with mild positive LCB (<= 1.5 * ev_std_err) must stay neutral (cooldown active)
+    mild_snaps = [
+        {**s, "y_4h": (0.28 if s["symbol"] == "BTCUSDT" else s["y_4h"])}
+        for s in snaps
+    ]
+    state_after_exit = engine._prev_state[("crypto", "1h", "HOMEUSDT")]
+    state_after_exit["smoothed_ev_long"] = 0.05
+    state_after_exit["smoothed_lcb_long"] = 0.02
+    s_cd, _ = engine.score_cross_section(_make_cands(100.0, peer_offset=0.0), mild_snaps, timeframe="1h", market="crypto", now_epoch=t0 + 330.0)
+    home_cd = next(c for c in s_cd if c["symbol"] == "HOMEUSDT")
+    assert home_cd["signal_state"]["direction"] == "neutral"
+    assert home_cd["signal_state"]["transition"] == "steady"
+    assert engine._prev_state[("crypto", "1h", "HOMEUSDT")]["cooldown_scans_remaining"] == 2
+
+    # Genuine structural shock (smoothed_ev_lcb > 1.5 * ev_std_err) bypasses cooldown cleanly
+    s_shock, _ = engine.score_cross_section(_make_cands(101.0, peer_offset=0.0), snaps, timeframe="1h", market="crypto", now_epoch=t0 + 360.0)
+    home_shock = next(c for c in s_shock if c["symbol"] == "HOMEUSDT")
+    assert home_shock["signal_state"]["direction"] == "long"
+    assert home_shock["signal_state"]["transition"] == "entered"
+    assert home_shock["signal_state"]["entry_price"] == pytest.approx(101.0)
+    assert TIMEFRAME_SECONDS["1h"] == 3600
+
+
+def test_stablecoin_peg_exclusion():
+    from screener_derivatives import is_stablecoin_peg_pair
+
+    for peg in (
+        "USDCUSDT",
+        "FDUSDUSDT",
+        "TUSDUSDT",
+        "USDEUSDT",
+        "USDPUSDT",
+        "DAIUSDT",
+        "BUSDUSDT",
+        "PYUSDUSDT",
+        "RLUSDUSDT",
+        "USD1USDT",
+        "UUSDT",
+        "BFUSDUSDT",
+        "EURUSDT",
+        "AEURUSDT",
+        "EURIUSDT",
+        "MEXC:USDCUSDT",
+    ):
+        assert is_stablecoin_peg_pair(peg) is True, f"Expected peg excluded: {peg}"
+
+    for real in ("BTCUSDT", "ETHUSDT", "SOLUSDT", "UNIUSDT", "EULUSDT", "SUIUSDT"):
+        assert is_stablecoin_peg_pair(real) is False, f"Expected real coin kept: {real}"
+
+
+def test_masked_knn_bulk_only_negative_similarity_and_zero_neff_null_mfe():
+    # History has 4 technical features only (all derivatives NaN)
+    n_hist = 40
+    rng = np.random.default_rng(77)
+    hz = np.full((n_hist, N_FEATURES), np.nan, dtype=np.float64)
+    hz[:, :4] = 0.6 + rng.normal(0.0, 0.08, size=(n_hist, 4))
+    hy = rng.normal(0.3, 0.5, size=n_hist)
+    hmfe = np.maximum(hy, 0.8)
+    hmae = np.minimum(hy, -0.3)
+
+    # Query has L/S = None (NaN on derivatives) AND opposite sign on technical features
+    # (negative cosine similarity). Must STILL match on >= 3 shared finite dims!
+    q = np.full(N_FEATURES, np.nan, dtype=np.float64)
+    q[:4] = -0.6
+    # Inject 2 non-overlapping junk rows with NaN in all columns to ensure -2.0 sentinel works
+    hz_with_junk = np.vstack([hz, np.full((25, N_FEATURES), np.nan, dtype=np.float64)])
+    hy_with_junk = np.concatenate([hy, np.ones(25)])
+    hmfe_with_junk = np.concatenate([hmfe, np.ones(25)])
+    hmae_with_junk = np.concatenate([hmae, -np.ones(25)])
+
+    res = evaluate_knn_analogue(q, hz_with_junk, hy_with_junk, hmfe_with_junk, hmae_with_junk, np.zeros(n_hist + 25))
+    assert res["effective_neighbors"] > 1.0
+    assert res["expected_mfe_atr"] is not None and res["expected_mfe_atr"] != 0.0
+    assert res["expected_mae_atr"] is not None and res["expected_mae_atr"] != 0.0
+
+    # Zero overlap => N_eff == 0 => expected_mfe_atr / expected_mae_atr MUST be None (never 0.0!)
+    q_disjoint = np.full(N_FEATURES, np.nan, dtype=np.float64)
+    q_disjoint[10:15] = 0.9
+    res_none = evaluate_knn_analogue(q_disjoint, hz, hy, hmfe, hmae, np.zeros(n_hist))
+    assert res_none["effective_neighbors"] == 0.0
+    assert res_none["expected_mfe_atr"] is None
+    assert res_none["expected_mae_atr"] is None
+
+    # Fallback top_drivers: even with zero IC weights, scored coin populates up to 3 drivers by |z_score|
+    engine = AdaptiveScreenerEngine(
+        collector=DerivativesCollector(),
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    scored, _ = engine.score_cross_section(
+        candidates=[
+            {
+                "symbol": "POWRUSDT",
+                "price": 0.25,
+                "atr": 0.01,
+                "price_change_pct": 1.2,
+                "raw_features": {"atr_pct": 4.0, "kaufman_efficiency": 0.65, "ema20_stretch_atr": 1.5, "return_autocorr": 0.3},
+                "z_self": {"atr_pct": 0.9, "kaufman_efficiency": 0.7, "ema20_stretch_atr": -0.8, "return_autocorr": 0.2},
+                "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+            }
+        ],
+        resolved_snapshots=[],
+        timeframe="1h",
+        market="crypto",
+    )
+    assert len(scored[0]["top_drivers"]) == 3
+    assert scored[0]["quant"]["expected_mfe_atr"] is None
+    assert scored[0]["quant"]["expected_mae_atr"] is None
+

@@ -5,7 +5,12 @@ import { useBinanceTickers } from "@/lib/use-binance-tickers";
 import { useChartStore, type AlertCondition } from "@/lib/store";
 import { useLocale } from "@/lib/locale";
 import { useToast } from "@/lib/toast";
-import { fetchMarketQuotes, fetchCryptoIndicesQuotes, fetchMarketQuoteSingle } from "@/lib/market-data";
+import {
+  fetchMarketQuotes,
+  fetchCryptoIndicesQuotes,
+  fetchMarketQuotesBatch,
+  isDocumentHidden,
+} from "@/lib/market-data";
 import { getSupabaseClient } from "@/lib/supabase";
 import { getApiBaseUrl } from "@/lib/api";
 import {
@@ -112,6 +117,7 @@ export function AlertsChecker() {
     if (delayedClasses.length === 0 && !hasIndices && extraCrypto.length === 0) return;
     let active = true;
     const load = async () => {
+      if (isDocumentHidden()) return;
       const next: Record<string, TickerView> = {};
       for (const cls of delayedClasses) {
         try {
@@ -151,29 +157,28 @@ export function AlertsChecker() {
           // ignore
         }
       }
-      await Promise.all(
-        Array.from(new Set(extraCrypto))
-          .slice(0, 12)
-          .map(async (sym) => {
-            try {
-              const q = await fetchMarketQuoteSingle(sym);
-              if (q && Number.isFinite(q.price)) {
-                next[sym] = {
-                  symbol: sym,
-                  lastPrice: q.price,
-                  priceChange: q.change,
-                  priceChangePercent: q.changePercent,
-                  highPrice: q.high,
-                  lowPrice: q.low,
-                  volume: q.volume,
-                  quoteVolume: q.volume,
-                };
-              }
-            } catch {
-              // ignore
+      const uniqueExtra = Array.from(new Set(extraCrypto)).slice(0, 60);
+      if (uniqueExtra.length > 0) {
+        try {
+          const batch = await fetchMarketQuotesBatch(uniqueExtra);
+          for (const [sym, q] of Object.entries(batch)) {
+            if (q && Number.isFinite(q.price)) {
+              next[sym] = {
+                symbol: sym,
+                lastPrice: q.price,
+                priceChange: q.change,
+                priceChangePercent: q.changePercent,
+                highPrice: q.high,
+                lowPrice: q.low,
+                volume: q.volume,
+                quoteVolume: q.volume,
+              };
             }
-          })
-      );
+          }
+        } catch {
+          // ignore
+        }
+      }
       if (active) setDelayedMap(next);
     };
     void load();

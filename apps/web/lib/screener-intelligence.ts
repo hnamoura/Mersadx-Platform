@@ -96,8 +96,8 @@ export interface QuantMetrics {
   ev_ic_atr: number;
   ev_knn_atr: number;
   funding_carry_atr: number;
-  expected_mfe_atr: number;
-  expected_mae_atr: number;
+  expected_mfe_atr: number | null;
+  expected_mae_atr: number | null;
   win_prob_long: number;
   win_prob_short: number;
   win_prob_active: number;
@@ -125,6 +125,64 @@ export interface SignalState {
   is_actionable: boolean;
   dominant_regime: RegimeKey;
   transition: SignalTransition;
+  smoothed_ev?: number | null;
+  smoothed_ev_lcb?: number | null;
+  entered_at?: string | null;
+  entry_price?: number | null;
+  return_since_entry_pct?: number | null;
+  active_age_seconds?: number | null;
+}
+
+export const EXCLUDED_STABLECOIN_PAIRS = new Set<string>([
+  "USDCUSDT",
+  "FDUSDUSDT",
+  "TUSDUSDT",
+  "USDEUSDT",
+  "USDPUSDT",
+  "DAIUSDT",
+  "BUSDUSDT",
+  "PYUSDUSDT",
+  "RLUSDUSDT",
+  "USD1USDT",
+  "UUSDT",
+  "BFUSDUSDT",
+  "EURUSDT",
+  "AEURUSDT",
+  "EURIUSDT",
+]);
+
+const EXCLUDED_STABLE_BASES = new Set<string>([
+  "USDT",
+  "USDC",
+  "FDUSD",
+  "TUSD",
+  "USDE",
+  "USDP",
+  "DAI",
+  "BUSD",
+  "PYUSD",
+  "RLUSD",
+  "USD1",
+  "U",
+  "BFUSD",
+  "USDD",
+  "EUR",
+  "AEUR",
+  "EURI",
+]);
+
+export function isExcludedStablecoinPair(symbol: string): boolean {
+  let clean = (symbol || "").split("#", 1)[0].trim().toUpperCase();
+  if (clean.includes(":")) {
+    clean = clean.slice(clean.indexOf(":") + 1);
+  }
+  clean = clean.replace(/[-_/]/g, "");
+  if (EXCLUDED_STABLECOIN_PAIRS.has(clean)) return true;
+  if (clean.endsWith("USDT") || clean.endsWith("USDC")) {
+    const base = clean.slice(0, -4);
+    return base.length > 0 && EXCLUDED_STABLE_BASES.has(base);
+  }
+  return false;
 }
 
 export interface ScreenerCoinIntelligence {

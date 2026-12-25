@@ -498,13 +498,21 @@ export function ScreenerRowDrawer({
                     <div>
                       <div className="text-muted">{tx("أقصى صعود متوقع MFE", "Expected MFE")}</div>
                       <div dir="ltr" className="font-mono tabular-nums text-up">
-                        {formatSignedAtr(quant.expected_mfe_atr)}
+                        {isFiniteNumber(quant.effective_neighbors) &&
+                        quant.effective_neighbors > 0 &&
+                        isFiniteNumber(quant.expected_mfe_atr)
+                          ? formatSignedAtr(quant.expected_mfe_atr)
+                          : "—"}
                       </div>
                     </div>
                     <div>
                       <div className="text-muted">{tx("أقصى تراجع متوقع MAE", "Expected MAE")}</div>
                       <div dir="ltr" className="font-mono tabular-nums text-down">
-                        {formatSignedAtr(quant.expected_mae_atr)}
+                        {isFiniteNumber(quant.effective_neighbors) &&
+                        quant.effective_neighbors > 0 &&
+                        isFiniteNumber(quant.expected_mae_atr)
+                          ? formatSignedAtr(quant.expected_mae_atr)
+                          : "—"}
                       </div>
                     </div>
                     <div>

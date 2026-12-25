@@ -33,8 +33,12 @@ from auth_core import (
 )
 from crypto_providers import (
     SUB_MINUTE_INTERVALS,
+    clear_mexc_bulk_caches,
     fetch_keyless_crypto_ohlcv,
     fetch_keyless_crypto_quote,
+    fetch_mexc_futures_bulk_tickers,
+    fetch_mexc_spot_bulk_tickers,
+    lookup_mexc_bulk_quote,
     search_keyless_crypto,
     split_base_quote,
     strip_tag_and_prefix,
@@ -54,9 +58,12 @@ def _validate_yahoo_symbol(sym: str) -> str:
     return clean
 
 
-async def _require_market_access(
+async def _require_market_access_impl(
     request: Request,
-    authorization: Optional[str] = Header(None),
+    authorization: Optional[str],
+    user_limit: int = 120,
+    ip_limit: int = 90,
+    bucket_prefix: str = "mkt",
 ) -> Optional[Dict[str, Any]]:
     main_mod = sys.modules.get("main")
     supa_url = getattr(main_mod, "SUPABASE_URL", "") if main_mod else ""
@@ -88,11 +95,27 @@ async def _require_market_access(
             else:
                 raise HTTPException(status_code=401, detail="Authentication required")
             uid = str((tok or {}).get("sub") or client_ip)
-            check_sliding_window(MARKET_RATE_BUCKETS, f"mkt_u:{uid}", 120, 60.0, "Market rate limit exceeded")
+            check_sliding_window(MARKET_RATE_BUCKETS, f"{bucket_prefix}_u:{uid}", user_limit, 60.0, "Market rate limit exceeded")
             return tok
 
-    check_sliding_window(MARKET_RATE_BUCKETS, f"mkt_ip:{client_ip}", 90, 60.0, "Market rate limit exceeded")
+    check_sliding_window(MARKET_RATE_BUCKETS, f"{bucket_prefix}_ip:{client_ip}", ip_limit, 60.0, "Market rate limit exceeded")
     return None
+
+
+async def _require_market_access(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+) -> Optional[Dict[str, Any]]:
+    return await _require_market_access_impl(request, authorization, user_limit=120, ip_limit=90, bucket_prefix="mkt")
+
+
+async def _require_quote_access(
+    request: Request,
+    authorization: Optional[str] = Header(None),
+) -> Optional[Dict[str, Any]]:
+    # Separate generous bucket for cached quote-one / quotes-batch reads so normal
+    # Watchlist & Chart polling never self-429 while still blocking external abuse.
+    return await _require_market_access_impl(request, authorization, user_limit=360, ip_limit=240, bucket_prefix="mkt_q")
 
 YAHOO_HOSTS = ("https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com")
 USER_AGENT = (
@@ -1986,7 +2009,42 @@ async def market_fundamentals(
             return {"symbol": clean, "name": clean, "marketCap": None}
 
 
-@router.get("/quote-one", dependencies=[Depends(_require_market_access)])
+async def _resolve_single_quote(
+    raw_symbol: str,
+    asset_class: Optional[str] = None,
+) -> Tuple[Optional[Dict[str, Any]], bool]:
+    """Resolve one quote, returning (quote_or_none, was_cached)."""
+    raw_clean = raw_symbol.split("#", 1)[0].strip()
+    if not raw_clean or len(raw_clean) > 96:
+        return None, False
+    norm_idx = normalize_crypto_index(raw_clean)
+    cache_key = f"quote_one:{asset_class or 'auto'}:{norm_idx or raw_clean}"
+    cached = _cache_get(cache_key)
+    if cached is not None:
+        return cached, True
+
+    q: Optional[Dict[str, Any]] = None
+    if norm_idx:
+        meta = CRYPTO_INDEX_META[norm_idx]
+        async with _http_client(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+            q = await _fetch_quote(client, norm_idx, meta[0], meta[1])
+    elif asset_class == "crypto" or _looks_like_crypto_symbol(raw_clean):
+        q = await fetch_keyless_crypto_quote(raw_clean, _cache_get, _cache_set)
+
+    if not q:
+        async with _http_client(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
+            q = await _fetch_quote(client, raw_clean.upper(), raw_clean.upper(), raw_clean.upper())
+
+    if not q and not (raw_clean.upper() in _CURATED_NON_CRYPTO_SET):
+        # Fallback to keyless crypto quote for bare emerging coin tickers (e.g. KAS, HYPE, PI)
+        q = await fetch_keyless_crypto_quote(raw_clean, _cache_get, _cache_set)
+
+    if q:
+        _cache_set(cache_key, q, INTRADAY_TTL)
+    return q, False
+
+
+@router.get("/quote-one", dependencies=[Depends(_require_quote_access)])
 async def market_quote_single(
     symbol: str = Query(..., description="Any ticker, e.g. AAPL, BTC.D, MEXC:KASUSDT, BYBIT:HYPEUSDT, EURUSD=X"),
     asset_class: Optional[str] = Query(None),
@@ -1994,32 +2052,66 @@ async def market_quote_single(
     raw_clean = symbol.split("#", 1)[0].strip()
     if not raw_clean or len(raw_clean) > 96:
         raise HTTPException(status_code=400, detail="Invalid symbol")
-    norm_idx = normalize_crypto_index(raw_clean)
-    cache_key = f"quote_one:{asset_class or 'auto'}:{norm_idx or raw_clean}"
-    cached = _cache_get(cache_key)
-    if cached is not None:
-        return cached
-
-    q: Optional[Dict[str, Any]] = None
-    if norm_idx:
-        meta = CRYPTO_INDEX_META[norm_idx]
-        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
-            q = await _fetch_quote(client, norm_idx, meta[0], meta[1])
-    elif asset_class == "crypto" or _looks_like_crypto_symbol(raw_clean):
-        q = await fetch_keyless_crypto_quote(raw_clean, _cache_get, _cache_set)
-
-    if not q:
-        async with httpx.AsyncClient(timeout=10.0, headers={"User-Agent": USER_AGENT}) as client:
-            q = await _fetch_quote(client, raw_clean.upper(), raw_clean.upper(), raw_clean.upper())
-
-    if not q and not (raw_clean.upper() in _CURATED_NON_CRYPTO_SET):
-        # Fallback to keyless crypto quote for bare emerging coin tickers (e.g. KAS, HYPE, PI)
-        q = await fetch_keyless_crypto_quote(raw_clean, _cache_get, _cache_set)
-
+    q, _ = await _resolve_single_quote(raw_clean, asset_class=asset_class)
     if not q:
         raise HTTPException(status_code=404, detail=f"Quote not found for {raw_clean}")
-    _cache_set(cache_key, q, INTRADAY_TTL)
     return q
+
+
+@router.get("/quotes-batch", dependencies=[Depends(_require_quote_access)])
+async def market_quotes_batch(
+    symbols: str = Query(..., description="Comma-separated symbols (capped at 60)"),
+    asset_class: Optional[str] = Query(None),
+):
+    raw_parts = [s.split("#", 1)[0].strip() for s in (symbols or "").split(",")]
+    unique_symbols: List[str] = []
+    seen = set()
+    for part in raw_parts:
+        if not part or len(part) > 96:
+            continue
+        if part not in seen:
+            seen.add(part)
+            unique_symbols.append(part)
+        if len(unique_symbols) >= 60:
+            break
+    if not unique_symbols:
+        raise HTTPException(status_code=400, detail="No valid symbols provided")
+
+    # Single-flight MEXC bulk cache in crypto_providers guarantees <= 1 upstream
+    # call per 12s even under concurrent resolution. Only pre-warm spot when at
+    # least one uncached MEXC: symbol is present.
+    uncached_mexc_spot = any(
+        s.upper().startswith("MEXC:") and _cache_get(f"quote_one:{asset_class or 'auto'}:{s}") is None
+        for s in unique_symbols
+    )
+    if uncached_mexc_spot:
+        await fetch_mexc_spot_bulk_tickers()
+
+    sem = asyncio.Semaphore(8)
+
+    async def _load(sym: str) -> Tuple[str, Optional[Dict[str, Any]], bool]:
+        async with sem:
+            q, was_cached = await _resolve_single_quote(sym, asset_class=asset_class)
+            return sym, q, was_cached
+
+    results = await asyncio.gather(*(_load(s) for s in unique_symbols), return_exceptions=True)
+    quotes_out: Dict[str, Dict[str, Any]] = {}
+    all_cached = True
+    for item in results:
+        if not isinstance(item, tuple):
+            all_cached = False
+            continue
+        sym, q, was_cached = item
+        if not was_cached:
+            all_cached = False
+        if q is not None:
+            quotes_out[sym] = q
+
+    return {
+        "quotes": quotes_out,
+        "count": len(quotes_out),
+        "cached": bool(unique_symbols) and all_cached,
+    }
 
 
 _MACRO_TITLE_AR_EXACT: Dict[str, str] = {
