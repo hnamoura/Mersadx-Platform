@@ -1270,3 +1270,200 @@ def test_arabic_trading_phrasing_sanitizer_and_prompt_rules():
     assert "عند اختراق المقاومة" in sys_prompt
     assert "عند كسر الدعم" in sys_prompt
     assert "يعتبر المؤشر" in sys_prompt
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_quant_context_grounding_and_single_language(auth_override):
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.return_value = json.dumps({
+        "reply": (
+            "بيانات المشتقات لـ BTCUSDT تظهر تمويلاً سالباً عند -0.012%، ومراكز الحيتان عند 1.85 "
+            "بينما الفارق الأساسي غير متاح حالياً. "
+            "السيناريو الصاعد: اختراق أعلى 96000. السيناريو الهابط: كسر أسفل 93500."
+        ),
+        "actions": [],
+    })
+
+    quant_ctx = {
+        "symbol": "BTCUSDT",
+        "timeframe": "1h",
+        "direction": "long",
+        "is_actionable": True,
+        "expected_value_atr": 0.42,
+        "ev_lcb": 0.11,
+        "win_prob_long": 0.63,
+        "win_prob_short": 0.37,
+        "dominant_regime": "coil",
+        "regime_probs": {"coil": 0.58, "trend": 0.22, "chop": 0.12, "squeeze_stress": 0.08},
+        "top_drivers": [
+            {"feature": "whale_retail_divergence", "z_score": 1.65, "contribution_atr": 0.18}
+        ],
+        "derivatives": {
+            "open_interest_usd": 14200000000,
+            "funding_rate": -0.00012,
+            "basis_pct": None,  # MUST be omitted, never zero-filled!
+            "top_positions_ls_ratio": 1.85,
+            "global_ls_ratio": None,
+            "exchange_source": "bybit",
+        },
+    }
+
+    with patch("main.get_llm_provider", return_value=mock_provider):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "حلل BTCUSDT مع المشتقات",
+                    "locale": "ar",
+                    "route": "/chart",
+                    "symbol": "BTCUSDT",
+                    "timeframe": "1h",
+                    "mode": "chart_followup",
+                    "quant_context": quant_ctx,
+                },
+            )
+
+    assert resp.status_code == 200
+    sys_prompt, usr_prompt = mock_provider.generate.call_args.args[:2]
+    assert "QUANT & DERIVATIVES GROUNDING" in sys_prompt
+    assert "غير متاح" in sys_prompt
+    assert "QUANT_CONTEXT:" in usr_prompt
+    assert '"top_positions_ls_ratio":1.85' in usr_prompt
+    # Null fields must be strictly omitted (never zero-filled)
+    assert "basis_pct" not in usr_prompt
+    assert "global_ls_ratio" not in usr_prompt
+
+    data = resp.json()
+    assert data["disclaimer"] == ai_chat.DEFAULT_DISCLAIMER_AR
+    assert "QUANT_CONTEXT" not in data["reply"]
+    assert "1.85" in data["reply"]
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_direct_in_chat_derivatives_lookup_ar_and_en(auth_override):
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.side_effect = [
+        json.dumps({
+            "reply": "على SOLUSDT: نسبة كبار المراكز 1.72 مقابل 1.10 للحسابات العامة، والتمويل -0.008%، والفارق غير متاح.",
+            "actions": [],
+        }),
+        json.dumps({
+            "reply": "On BTCUSDT: Global L/S is 1.15, Top Positions L/S is 1.85, EV is +0.42 ATR, and basis is unavailable.",
+            "actions": [],
+        }),
+    ]
+
+    fake_engine = AsyncMock()
+    fake_engine.analyze_symbol.return_value = {
+        "coin": {
+            "symbol": "SOLUSDT",
+            "timeframe": "1h",
+            "signal_state": {
+                "direction": "long",
+                "is_actionable": True,
+                "dominant_regime": "coil",
+            },
+            "regime_probs": {"coil": 0.55, "trend": 0.25, "chop": 0.12, "squeeze_stress": 0.08},
+            "quant": {
+                "expected_value_atr": 0.42,
+                "ev_lcb": 0.12,
+                "win_prob_long": 0.62,
+                "win_prob_short": 0.38,
+                "expected_mfe_atr": 1.4,
+                "expected_mae_atr": -0.5,
+                "effective_neighbors": 38.5,
+            },
+            "top_drivers": [
+                {
+                    "feature": "whale_retail_divergence",
+                    "label_ar": "تباعد الحيتان عن الأفراد",
+                    "label_en": "Whale-Retail Divergence",
+                    "z_score": 1.5,
+                    "market_rank": 0.9,
+                    "contribution_atr": 0.2,
+                }
+            ],
+            "derivatives": {
+                "open_interest_usd": 4500000000,
+                "funding_rate": -0.00008,
+                "basis_pct": None,
+                "global_ls_ratio": 1.10,
+                "top_accounts_ls_ratio": 1.40,
+                "top_positions_ls_ratio": 1.72,
+                "whale_retail_divergence": 0.447,
+                "exchange_source": "bybit",
+            },
+        }
+    }
+
+    with (
+        patch("screener_intelligence.get_screener_engine", return_value=fake_engine),
+        patch("main.get_llm_provider", return_value=mock_provider),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_ar = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "ما وضع الحيتان والتمويل والـ OI على SOLUSDT؟",
+                    "locale": "ar",
+                    "route": "/screener",
+                },
+            )
+            r_en = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "what is the L/S ratio, basis, and EV on BTC?",
+                    "locale": "en",
+                    "route": "/chart",
+                },
+            )
+
+    assert r_ar.status_code == 200
+    assert fake_engine.analyze_symbol.await_count == 2
+    assert fake_engine.analyze_symbol.call_args_list[0].kwargs["symbol"] == "SOLUSDT"
+    assert fake_engine.analyze_symbol.call_args_list[1].kwargs["symbol"] == "BTCUSDT"
+
+    # Must NOT force chart navigation handoff on pure in-chat derivatives queries
+    assert r_ar.json()["actions"] == []
+    assert r_ar.json()["disclaimer"] == ai_chat.DEFAULT_DISCLAIMER_AR
+    ar_usr_prompt = mock_provider.generate.call_args_list[0].args[1]
+    assert "SOLUSDT" in ar_usr_prompt
+    assert '"top_positions_ls_ratio":1.72' in ar_usr_prompt
+    assert "basis_pct" not in ar_usr_prompt
+
+    assert r_en.status_code == 200
+    assert r_en.json()["disclaimer"] == ai_chat.DEFAULT_DISCLAIMER_EN
+    en_sys_prompt = mock_provider.generate.call_args_list[1].args[0]
+    assert "unavailable" in en_sys_prompt
+
+
+@pytest.mark.asyncio
+async def test_ai_chat_direct_derivatives_lookup_timeout_graceful(auth_override):
+    mock_provider = AsyncMock()
+    mock_provider.name = "groq"
+    mock_provider.generate.return_value = json.dumps({
+        "reply": "تعذر جلب بيانات المشتقات حالياً، يرجى المحاولة بعد قليل.",
+        "actions": [],
+    })
+
+    fake_engine = AsyncMock()
+    fake_engine.analyze_symbol.side_effect = RuntimeError("upstream timeout")
+
+    with (
+        patch("screener_intelligence.get_screener_engine", return_value=fake_engine),
+        patch("main.get_llm_provider", return_value=mock_provider),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            resp = await client.post(
+                "/api/v1/ai/chat",
+                json={
+                    "message": "ما وضع الحيتان والتمويل على SOLUSDT؟",
+                    "locale": "ar",
+                    "route": "/chart",
+                },
+            )
+
+    assert resp.status_code == 200
+    assert "QUANT_CONTEXT:" not in mock_provider.generate.call_args.args[1]

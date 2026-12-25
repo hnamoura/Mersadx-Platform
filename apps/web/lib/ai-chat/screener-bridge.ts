@@ -12,6 +12,7 @@ import type {
 export const SCREENER_APPLY_FILTER_EVENT = "mersadx:screener-apply-filter";
 
 export interface ScreenerFilterDetail {
+  preset?: "overview" | "derivatives" | "quant" | "flow";
   filter?: string;
   sort?: string;
   order?: "asc" | "desc";
@@ -20,8 +21,24 @@ export interface ScreenerFilterDetail {
   mode?: "ta" | "script";
 }
 
+export const VALID_SCREENER_PRESETS = new Set([
+  "overview",
+  "derivatives",
+  "quant",
+  "flow",
+]);
+
 export const VALID_SCREENER_FILTERS = new Set([
   "all",
+  "actionable",
+  "new-or-flipped",
+  "regime-coil",
+  "regime-trend",
+  "regime-squeeze_stress",
+  "regime-chop",
+  "whale-gt-retail",
+  "negative-funding",
+  "full-ls",
   "strong-buy",
   "strong-sell",
   "high-rvol",
@@ -51,6 +68,27 @@ export const VALID_SCREENER_SORTS = new Set([
   "rating",
   "score",
   "rvol",
+  "expected_value_atr",
+  "ev_lcb",
+  "win_prob_active",
+  "expected_mfe_atr",
+  "effective_neighbors",
+  "funding_rate",
+  "funding_annualized_pct",
+  "basis_pct",
+  "open_interest_usd",
+  "oi_to_mcap_pct",
+  "oi_change_1h_pct",
+  "oi_change_4h_pct",
+  "oi_change_24h_pct",
+  "global_ls_ratio",
+  "top_accounts_ls_ratio",
+  "top_positions_ls_ratio",
+  "whale_retail_divergence",
+  "taker_buy_sell_ratio",
+  "spot_volume_24h_usd",
+  "perp_volume_24h_usd",
+  "spot_perp_vol_ratio",
 ]);
 
 export const VALID_SCREENER_SECTORS = new Set(
@@ -67,6 +105,13 @@ export function sanitizeScreenerFilter(
 ): ScreenerFilterDetail {
   const detail: ScreenerFilterDetail = {};
 
+  if (typeof params.preset === "string") {
+    const cleanPreset = params.preset.trim().toLowerCase();
+    if (VALID_SCREENER_PRESETS.has(cleanPreset)) {
+      detail.preset = cleanPreset as ScreenerFilterDetail["preset"];
+    }
+  }
+
   if (typeof params.filter === "string") {
     const clean = params.filter.trim().toLowerCase();
     if (VALID_SCREENER_FILTERS.has(clean)) detail.filter = clean;
@@ -74,12 +119,14 @@ export function sanitizeScreenerFilter(
 
   if (typeof params.sort === "string") {
     const raw = params.sort.trim().toLowerCase();
-    if (raw.includes("_")) {
-      const [k, ord] = raw.split("_");
+    if (VALID_SCREENER_SORTS.has(raw)) {
+      detail.sort = raw;
+    } else if (raw.includes("_")) {
+      const parts = raw.split("_");
+      const ord = parts[parts.length - 1];
+      const k = parts.slice(0, -1).join("_");
       if (VALID_SCREENER_SORTS.has(k)) detail.sort = k;
       if (ord === "asc" || ord === "desc") detail.order = ord;
-    } else if (VALID_SCREENER_SORTS.has(raw)) {
-      detail.sort = raw;
     }
   }
 
@@ -115,6 +162,7 @@ export function sanitizeScreenerFilter(
 
 export function buildScreenerFilterUrl(detail: ScreenerFilterDetail): string {
   const sp = new URLSearchParams();
+  if (detail.preset) sp.set("preset", detail.preset);
   if (detail.filter) sp.set("filter", detail.filter);
   if (detail.sort) sp.set("sort", detail.sort);
   if (detail.order) sp.set("order", detail.order);

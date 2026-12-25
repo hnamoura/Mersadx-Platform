@@ -41,6 +41,7 @@ import type {
   AIChatResponse,
   ChatAction,
   CompactChartSnapshot,
+  QuantContextPayload,
   SchoolFinding,
   SchoolFindingStructure,
 } from "@/lib/ai-chat/types";
@@ -820,13 +821,77 @@ function formatPrice(val: number): string {
   return val.toPrecision(5);
 }
 
+function formatQuantSummaryLines(
+  qc: QuantContextPayload | null | undefined,
+  locale: "ar" | "en"
+): string[] {
+  if (!qc) return [];
+  const lines: string[] = [];
+  const metaParts: string[] = [];
+  if (typeof qc.expected_value_atr === "number" && Number.isFinite(qc.expected_value_atr)) {
+    metaParts.push(`EV ${qc.expected_value_atr >= 0 ? "+" : ""}${qc.expected_value_atr.toFixed(2)} ATR`);
+  }
+  if (typeof qc.ev_lcb === "number" && Number.isFinite(qc.ev_lcb)) {
+    metaParts.push(`LCB ${qc.ev_lcb >= 0 ? "+" : ""}${qc.ev_lcb.toFixed(2)} ATR`);
+  }
+  if (qc.dominant_regime) {
+    const prob = qc.regime_probs?.[qc.dominant_regime];
+    const pctStr = typeof prob === "number" && Number.isFinite(prob) ? ` (${Math.round(prob * 100)}%)` : "";
+    metaParts.push(`${locale === "ar" ? "النظام" : "Regime"}: ${qc.dominant_regime}${pctStr}`);
+  }
+  if (metaParts.length > 0) {
+    lines.push(
+      locale === "ar"
+        ? `التقييم الكمي: ${metaParts.join(" · ")}`
+        : `Quant Context: ${metaParts.join(" · ")}`
+    );
+  }
+  const d = qc.derivatives;
+  if (d) {
+    const dParts: string[] = [];
+    if (typeof d.open_interest_usd === "number" && Number.isFinite(d.open_interest_usd)) {
+      dParts.push(`OI $${Math.round(d.open_interest_usd).toLocaleString("en-US")}`);
+    }
+    if (typeof d.oi_change_4h_pct === "number" && Number.isFinite(d.oi_change_4h_pct)) {
+      dParts.push(`OIΔ4h ${d.oi_change_4h_pct >= 0 ? "+" : ""}${d.oi_change_4h_pct.toFixed(2)}%`);
+    }
+    if (typeof d.funding_rate === "number" && Number.isFinite(d.funding_rate)) {
+      dParts.push(`Funding ${(d.funding_rate * 100).toFixed(4)}%`);
+    }
+    if (typeof d.basis_pct === "number" && Number.isFinite(d.basis_pct)) {
+      dParts.push(`Basis ${d.basis_pct >= 0 ? "+" : ""}${d.basis_pct.toFixed(3)}%`);
+    }
+    if (typeof d.global_ls_ratio === "number" && Number.isFinite(d.global_ls_ratio)) {
+      dParts.push(`Global L/S ${d.global_ls_ratio.toFixed(2)}`);
+    }
+    if (typeof d.top_positions_ls_ratio === "number" && Number.isFinite(d.top_positions_ls_ratio)) {
+      dParts.push(`TopPos L/S ${d.top_positions_ls_ratio.toFixed(2)}`);
+    }
+    if (typeof d.whale_retail_divergence === "number" && Number.isFinite(d.whale_retail_divergence)) {
+      dParts.push(`Whale-Retail ${d.whale_retail_divergence >= 0 ? "+" : ""}${d.whale_retail_divergence.toFixed(3)}`);
+    }
+    if (typeof d.spot_perp_vol_ratio === "number" && Number.isFinite(d.spot_perp_vol_ratio)) {
+      dParts.push(`Spot/Perp ${d.spot_perp_vol_ratio.toFixed(2)}`);
+    }
+    if (dParts.length > 0) {
+      lines.push(
+        locale === "ar"
+          ? `المشتقات والتمركز: ${dParts.join(" · ")}`
+          : `Derivatives & Positioning: ${dParts.join(" · ")}`
+      );
+    }
+  }
+  return lines;
+}
+
 /**
  * Deterministic bilingual 2-scenario educational summary built strictly from
- * `CompactChartSnapshot` with distinct breakout/breakdown triggers.
+ * `CompactChartSnapshot` (and optional `QuantContextPayload`) with distinct breakout/breakdown triggers.
  */
 export function buildDeterministicSnapshotSummary(
   snapshot: CompactChartSnapshot,
-  locale: "ar" | "en"
+  locale: "ar" | "en",
+  quantContext?: QuantContextPayload | null
 ): { reply: string; disclaimer: string } {
   const levelsText = snapshot.topLevels
     .slice(0, 4)
@@ -835,6 +900,7 @@ export function buildDeterministicSnapshotSummary(
 
   const bull = snapshot.bullCase;
   const bear = snapshot.bearCase;
+  const quantLines = formatQuantSummaryLines(quantContext, locale);
 
   if (locale === "ar") {
     const biasAr =
@@ -848,6 +914,7 @@ export function buildDeterministicSnapshotSummary(
     const lines = [
       `تحليل الشارت المباشر لـ ${snapshot.symbol} (${snapshot.timeframe}) — آخر سعر: ${formatPrice(snapshot.lastPrice)} · الاتجاه العام: ${biasAr} (الثقة ${snapshot.confidence}%).`,
     ];
+    if (quantLines.length > 0) lines.push(...quantLines);
     if (levelsText) lines.push(`أبرز المستويات: ${levelsText}`);
     if (bull) {
       lines.push(
@@ -865,6 +932,7 @@ export function buildDeterministicSnapshotSummary(
   const lines = [
     `Live chart analysis for ${snapshot.symbol} (${snapshot.timeframe}) — Last price: ${formatPrice(snapshot.lastPrice)} · Bias: ${snapshot.bias} (${snapshot.confidence}% confidence).`,
   ];
+  if (quantLines.length > 0) lines.push(...quantLines);
   if (levelsText) lines.push(`Key levels: ${levelsText}`);
   if (bull) {
     lines.push(
@@ -1059,6 +1127,7 @@ export async function runPendingChartAnalysis(
           content: m.content.slice(0, 400),
         })),
       chart_snapshot: snapshot,
+      ...(pending.quantContext ? { quant_context: pending.quantContext } : {}),
       mode: "chart_followup",
       repair_attempt: 0,
     };
@@ -1084,7 +1153,11 @@ export async function runPendingChartAnalysis(
       });
       return { ok: true, snapshot, drawingsAdded, usedFallback: timedOutToLoadedBars };
     } catch {
-      const fallback = buildDeterministicSnapshotSummary(snapshot, pending.locale);
+      const fallback = buildDeterministicSnapshotSummary(
+        snapshot,
+        pending.locale,
+        pending.quantContext
+      );
       store.updateMessage(statusMsg.id, {
         tier: "system",
         content: `${fallback.reply}${timeoutNote}`,

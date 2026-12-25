@@ -14,6 +14,26 @@ const RELEASES: Array<{
   highlightsEn: string[];
 }> = [
   {
+    version: "v2.8.0",
+    date: "2026-12-25",
+    titleAr: "المرحلة G: الماسح الكمي التكيفي، محرك المشتقات متعدد المنصات، شريط التحولات الحية، والتكامل مع مساعد مرصاد AI",
+    titleEn: "Phase G: Adaptive Quant Screener, Multi-Exchange Derivatives Engine, Live Signal Transition Feed & AI Chat Bridge",
+    highlightsAr: [
+      "الشريحة G1 — محرك الذكاء الكمي الخادمي (/api/v1/screener/intelligence* و /engine-health): تجميع مشتقات متعدد المنصات (Binance → Bybit → OKX) لـ OI وتسارعه (1س/4س/24س)، التمويل الحالي والسنوي، Basis%، تدفق Spot/Perp، ونسب L/S ثلاثية المستويات مع تباين الحيتان عن التجزئة (ln) وتخزين Supabase مع بديل الذاكرة الآمن.",
+      "نموذج رياضي ذاتي المعايرة بدون أي عتبات تداول ثابتة: Median/MAD Z-Scores ورتب سوقية حية، توزيع ناعم لـ 4 أنظمة سوق (Coil / Trend / Squeeze Stress / Chop)، أوزان Spearman IC متعلمة بالانكماش البايزي، ونظائر Cosine KNN مقنّعة لحساب EV وEV LCB وMFE وMAE.",
+      "الشريحة G2 — واجهة السكرينر الاحترافية: 4 أوضاع عرض (نظرة عامة، المشتقات ونسب L/S، إشارات ما قبل الحركة، تدفق السبوت والمشتقات)، شريط شفافية المحرك وأوزان IC، لوحة تحليل تفصيلية للزوج مع نسب الحيتان/التجزئة وأبرز المحركات الإحصائية.",
+      "الشريحة G3 — شريط التحولات الحية الآن (NEW/FLIP/EXIT) مع تنبيه صوتي اختياري عبر Web Audio API، تقاطع فلاتر Quant مع نتائج فاحص MersadScript الهجين، وتحويل بضغطة واحدة «تحليل بمرصاد AI» مع تمرير سياق المشتقات والـ EV المضغوط.",
+      "جسر أوامر صوتية وكتابية من مساعد مرصاد AI إلى السكرينر (مثل «افتح السكرينر على المشتقات»، «اعرض عملات ضغط التقلب»، «اعرض الإشارات القابلة للتنفيذ») بالإضافة إلى استعلام مباشر داخل الدردشة عن وضع الحيتان والتمويل والـ OI لأي عملة.",
+    ],
+    highlightsEn: [
+      "Slice G1 — Adaptive Quant Screener Backend (/api/v1/screener/intelligence* & /engine-health): multi-exchange derivatives waterfall (Binance → Bybit → OKX) for OI velocity (1h/4h/24h), current & annualized funding, Basis%, Spot/Perp flow ratio, 3-tier L/S ratios, and whale–retail log divergence with Supabase persistence + graceful memory fallback.",
+      "Self-calibrating zero-hardcoded-threshold math: robust Median/MAD Z-scores + live cross-sectional ranks, soft 4-regime simplex (Coil / Trend / Squeeze Stress / Chop), online recency-weighted Spearman IC with Empirical Bayes shrinkage, and masked Cosine KNN analogues for EV, EV LCB, MFE, and MAE bounds.",
+      "Slice G2 — Pro Screener UI: 4 view presets (Overview, Derivatives & L/S, Quant Signals, Spot vs. Perp Flow), EngineHealthStrip with expandable learned IC weights, QuantScoreCell attribution tooltips/popovers, and deep ScreenerRowDrawer positioning breakdown.",
+      "Slice G3 — Live SignalTransitionFeed (NEW/FLIP/EXIT) with sessionStorage deduplication and optional Web Audio chime, Hybrid MersadScript × Quant dynamic filter intersection with QuantScoreCell alongside script hits, and 1-click Quant-to-AI-Chat handoff with compact non-null quant_context.",
+      "AI Chat ↔ Quant Screener voice/text bridge (e.g., \"open screener derivatives\", \"show coil regime coins\", \"show actionable quant signals\") plus direct in-chat live derivatives & positioning lookups grounded strictly in non-null upstream telemetry.",
+    ],
+  },
+  {
     version: "v2.7.0",
     date: "2026-12-25",
     titleAr: "المرحلة F: مساعد مرصاد AI التفاعلي، التحكم الصوتي Groq Whisper، وتوافق هيمنة TradingView CRYPTOCAP",

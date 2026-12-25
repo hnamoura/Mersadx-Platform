@@ -81,6 +81,36 @@ const AI_COPILOT_FEATURES = [
   },
 ];
 
+const QUANT_SCREENER_FEATURES = [
+  {
+    icon: Radar,
+    titleAr: "مشتقات متعددة المنصات بدون عتبات ثابتة",
+    titleEn: "Multi-Exchange Derivatives (Zero Hardcoded Cutoffs)",
+    descAr:
+      "تجميع لحظي من Binance وBybit وOKX لـ OI وتسارعه (1س/4س/24س)، التمويل الحالي والسنوي، Basis%، تدفق Spot/Perp، ونسب L/S ثلاثية المستويات مع تباين الحيتان عن التجزئة.",
+    descEn:
+      "Live Binance/Bybit/OKX waterfall for OI velocity (1h/4h/24h), current & annualized funding, Basis%, Spot/Perp flow ratio, 3-tier L/S ratios, and whale-retail log divergence.",
+  },
+  {
+    icon: Activity,
+    titleAr: "توزيع 4 أنظمة + Spearman IC + KNN",
+    titleEn: "Soft 4-Regime Simplex, Online IC & KNN",
+    descAr:
+      "معايرة ذاتية (Robust Median/MAD Z-Score) ورتب سوقية حية مع 4 أنظمة احتمالية (Coil/Trend/Squeeze Stress/Chop)، وأوزان Spearman IC متعلمة، ومحرك نظائر Cosine KNN لتقدير EV وMFE وMAE.",
+    descEn:
+      "Self-relative Median/MAD Z-scores and live peer ranks driving a soft 4-regime simplex (Coil/Trend/Squeeze Stress/Chop), online Spearman IC weights, and masked Cosine KNN EV/MFE/MAE bounds.",
+  },
+  {
+    icon: Sparkles,
+    titleAr: "شريط التحولات الحية ودمج MersadScript وAI",
+    titleEn: "Live Transitions, Hybrid Scanner & AI Handoff",
+    descAr:
+      "شريط تنبيهات حية لحظية للتحولات (جديد/انقلب/خروج) مع تنبيه صوتي اختياري، تقاطع فلاتر Quant مع نتائج MersadScript، وتحويل بضغطة واحدة إلى مساعد مرصاد AI مع سياق المشتقات الكامل.",
+    descEn:
+      "Real-time collapsible signal transition feed (NEW/FLIP/EXIT) with optional Web Audio chime, hybrid MersadScript × Quant filtering, and 1-click Quant-to-AI-Chat handoff with live derivatives lookup.",
+  },
+];
+
 const FEATURES = [
   {
     icon: CandlestickChart,
@@ -264,6 +294,61 @@ export default function FeaturesPage() {
                   className="p-6 rounded-2xl liquid-card border border-accent/20"
                 >
                   <div className="w-11 h-11 rounded-xl bg-accent/15 border border-accent/30 text-accent flex items-center justify-center mb-4">
+                    <Icon className="w-5 h-5" />
+                  </div>
+                  <h3 className="text-lg font-bold text-text mb-2.5">
+                    {locale === "ar" ? f.titleAr : f.titleEn}
+                  </h3>
+                  <p className="text-muted leading-relaxed text-sm">
+                    {locale === "ar" ? f.descAr : f.descEn}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Dedicated Phase G Showcase: Adaptive Quant Screener & Derivatives Engine */}
+        <section
+          data-testid="features-quant-screener-section"
+          className="space-y-6 pt-2"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-border/60 pb-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-semibold">
+                <Activity className="w-3.5 h-3.5" />
+                <span>{tx("المرحلة G · الماسح الكمي التكيفي", "Phase G · Adaptive Quant Screener")}</span>
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-text">
+                {tx(
+                  "محرك المشتقات والذكاء الكمي بدون عتبات ثابتة (v2.8.0)",
+                  "Adaptive Quant Screener & Multi-Exchange Derivatives Engine (v2.8.0)"
+                )}
+              </h2>
+              <p className="text-sm text-muted">
+                {tx(
+                  "يدمج OI، التمويل، Basis%، نسب L/S للحيتان والتجزئة، أنظمة السوق الاحتمالية، وتنبيهات التحول الحية مع MersadScript ومساعد AI.",
+                  "Fuses multi-exchange OI, funding, basis, 3-tier L/S ratios, soft regime probabilities, and live state transitions with MersadScript and AI Chat."
+                )}
+              </p>
+            </div>
+            <Link
+              href="/screener"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-500/20 transition-colors shrink-0"
+            >
+              <span>{tx("افتح السكرينر الكمي", "Open Quant Screener")}</span>
+              <ArrowRight className="w-3.5 h-3.5 rtl:rotate-180" />
+            </Link>
+          </div>
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {QUANT_SCREENER_FEATURES.map((f, i) => {
+              const Icon = f.icon;
+              return (
+                <div
+                  key={i}
+                  className="p-6 rounded-2xl liquid-card border border-emerald-500/20"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 flex items-center justify-center mb-4">
                     <Icon className="w-5 h-5" />
                   </div>
                   <h3 className="text-lg font-bold text-text mb-2.5">

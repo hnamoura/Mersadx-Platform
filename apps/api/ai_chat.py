@@ -387,8 +387,27 @@ def normalize_timeframe_value(raw: Any) -> Optional[str]:
             return tf
     return None
 
+_DERIVATIVES_QUERY_RE = re.compile(
+    r"\b("
+    r"whale|whales|funding(?:\s+rate)?|open\s+interest|oi\b|l/s|long\s*/?\s*short(?:\s+ratio)?|"
+    r"basis(?:\s+pct)?|spot\s*/?\s*perp|taker\s+(?:buy|sell|ratio)|positioning|"
+    r"derivatives?|quant(?:\s+score|\s+context)?|ev_lcb|ev\b|mfe|mae|expected\s+value|"
+    r"top\s+positions|top\s+accounts|global\s+l/s|squeeze\s+stress|coil\s+regime"
+    r")\b"
+    r"|("
+    r"الحيتان|حيتان|التمويل|تمويل|الفائدة\s+المفتوحة|الفائده\s+المفتوحه|"
+    r"المشتقات|مشتقات|التمركز|تمركز|تباين\s+الحيتان|مراكز\s+الحيتان|"
+    r"كبار\s+الحسابات|الحسابات\s+العامة|الحسابات\s+العامه|نسبة\s+الشراء|"
+    r"القيمة\s+المتوقعة|القيمه\s+المتوقعه|فارق\s+العقود|الأساس|نسب\s+l/s"
+    r")",
+    re.IGNORECASE,
+)
+
+_ALLOWED_QUANT_TF = frozenset({"15m", "1h", "4h", "1d"})
+_USDT_PAIR_FALLBACK_RE = re.compile(r"\b([A-Z0-9]{2,10}USDT)\b", re.IGNORECASE)
+
 _INTERNAL_TOKEN_RE = re.compile(
-    r"\b(?:CHART_SNAPSHOT|GROUNDED_ITEMS|script_payload|confirmation_required|JOURNAL_SUMMARY|RECENT_HISTORY)\b",
+    r"\b(?:CHART_SNAPSHOT|QUANT_CONTEXT|GROUNDED_ITEMS|script_payload|confirmation_required|JOURNAL_SUMMARY|RECENT_HISTORY)\b",
     re.IGNORECASE,
 )
 
@@ -427,6 +446,9 @@ def _extract_requested_symbol(message: str) -> Optional[str]:
     for pat, sym in _REQUESTED_SYMBOL_PATTERNS:
         if pat.search(message or ""):
             return sym
+    m_usdt = _USDT_PAIR_FALLBACK_RE.search(message or "")
+    if m_usdt:
+        return m_usdt.group(1).upper()
     return None
 
 
@@ -714,6 +736,7 @@ class AIChatRequest(BaseModel):
     timeframe: Optional[str] = Field(None, max_length=8)
     history: List[ChatHistoryTurn] = Field(default_factory=list, max_length=6)
     chart_snapshot: Optional[Dict[str, Any]] = None
+    quant_context: Optional[Dict[str, Any]] = None
     journal_summary: Optional[Dict[str, Any]] = None
     active_script: Optional[ActiveScriptContext] = None
     mode: Literal["chat", "script_repair", "chart_followup"] = "chat"
@@ -809,10 +832,125 @@ def needs_news_grounding(message: str) -> bool:
     return bool(_NEWS_INTENT_RE.search(message or ""))
 
 
+def needs_derivatives_lookup(message: str) -> bool:
+    return bool(_DERIVATIVES_QUERY_RE.search(message or ""))
+
+
+def _strip_nulls(obj: Any) -> Any:
+    """Recursively omit None values (never fabricate zeros for missing metrics)."""
+    if isinstance(obj, dict):
+        cleaned: Dict[str, Any] = {}
+        for k, v in obj.items():
+            sv = _strip_nulls(v)
+            if sv is None:
+                continue
+            if isinstance(sv, dict) and not sv:
+                continue
+            cleaned[k] = sv
+        return cleaned
+    if isinstance(obj, list):
+        return [sv for item in obj if (sv := _strip_nulls(item)) is not None]
+    if isinstance(obj, float):
+        import math as _math
+        return obj if _math.isfinite(obj) else None
+    return obj
+
+
+_ALLOWED_DERIV_KEYS = (
+    "open_interest_usd",
+    "oi_change_1h_pct",
+    "oi_change_4h_pct",
+    "oi_change_24h_pct",
+    "oi_to_mcap_pct",
+    "funding_rate",
+    "funding_annualized_pct",
+    "basis_pct",
+    "spot_perp_vol_ratio",
+    "global_ls_ratio",
+    "top_accounts_ls_ratio",
+    "top_positions_ls_ratio",
+    "whale_retail_divergence",
+    "taker_buy_sell_ratio",
+    "exchange_source",
+)
+
+
+def _sanitize_quant_context(raw: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict) or not raw:
+        return None
+    cleaned = _strip_nulls(raw)
+    if not isinstance(cleaned, dict) or not cleaned:
+        return None
+    if isinstance(cleaned.get("top_drivers"), list):
+        cleaned["top_drivers"] = cleaned["top_drivers"][:3]
+    if isinstance(cleaned.get("derivatives"), dict):
+        d_filt = {
+            k: v
+            for k, v in cleaned["derivatives"].items()
+            if k in _ALLOWED_DERIV_KEYS and v is not None
+        }
+        if d_filt:
+            cleaned["derivatives"] = d_filt
+        else:
+            cleaned.pop("derivatives", None)
+    return cleaned
+
+
+def _compact_quant_context_from_coin(coin: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not isinstance(coin, dict) or not coin.get("symbol"):
+        return None
+    q = coin.get("quant") if isinstance(coin.get("quant"), dict) else {}
+    s = coin.get("signal_state") if isinstance(coin.get("signal_state"), dict) else {}
+    d = coin.get("derivatives") if isinstance(coin.get("derivatives"), dict) else {}
+
+    deriv_out: Dict[str, Any] = {}
+    for k in _ALLOWED_DERIV_KEYS:
+        val = d.get(k)
+        if val is not None and val != "none":
+            deriv_out[k] = round(val, 6) if isinstance(val, float) else val
+
+    raw_drivers = coin.get("top_drivers") if isinstance(coin.get("top_drivers"), list) else []
+    drivers_out = []
+    for drv in raw_drivers[:3]:
+        if not isinstance(drv, dict):
+            continue
+        drivers_out.append(
+            _strip_nulls(
+                {
+                    "feature": drv.get("feature"),
+                    "label_ar": drv.get("label_ar"),
+                    "label_en": drv.get("label_en"),
+                    "z_score": round(drv["z_score"], 2) if isinstance(drv.get("z_score"), (int, float)) else None,
+                    "market_rank": round(drv["market_rank"], 2) if isinstance(drv.get("market_rank"), (int, float)) else None,
+                    "contribution_atr": round(drv["contribution_atr"], 3) if isinstance(drv.get("contribution_atr"), (int, float)) else None,
+                }
+            )
+        )
+
+    payload: Dict[str, Any] = {
+        "symbol": str(coin["symbol"]).upper(),
+        "timeframe": str(coin.get("timeframe") or "1h"),
+        "direction": s.get("direction") or "neutral",
+        "is_actionable": bool(s.get("is_actionable")),
+        "expected_value_atr": q.get("expected_value_atr"),
+        "ev_lcb": q.get("ev_lcb"),
+        "win_prob_long": q.get("win_prob_long"),
+        "win_prob_short": q.get("win_prob_short"),
+        "expected_mfe_atr": q.get("expected_mfe_atr"),
+        "expected_mae_atr": q.get("expected_mae_atr"),
+        "effective_neighbors": q.get("effective_neighbors"),
+        "dominant_regime": s.get("dominant_regime"),
+        "regime_probs": coin.get("regime_probs"),
+        "top_drivers": drivers_out or None,
+        "derivatives": deriv_out or None,
+    }
+    return _sanitize_quant_context(payload)
+
+
 def needs_analysis_guardrails(req: AIChatRequest) -> bool:
     if req.mode == "script_repair":
         return False
-    if req.chart_snapshot is not None:
+    if req.chart_snapshot is not None or req.quant_context is not None:
         return True
     return bool(_ANALYSIS_INTENT_RE.search(req.message or ""))
 
@@ -1402,6 +1540,8 @@ def _build_system_prompt(
     *,
     is_analysis: bool,
     include_script_rules: bool,
+    quant_context: Optional[Dict[str, Any]] = None,
+    is_pure_derivatives_lookup: bool = False,
 ) -> str:
     lang = "Arabic" if req.locale == "ar" else "English"
     max_tokens_hint = 600 if req.mode == "script_repair" else (1400 if include_script_rules else 900)
@@ -1460,7 +1600,25 @@ def _build_system_prompt(
             "Return the full updated code inside `script_payload`."
         )
 
-    if is_analysis:
+    if quant_context:
+        disc = DEFAULT_DISCLAIMER_AR if req.locale == "ar" else DEFAULT_DISCLAIMER_EN
+        unavail = "غير متاح" if req.locale == "ar" else "unavailable"
+        parts.append(
+            "QUANT & DERIVATIVES GROUNDING: Fuse the real non-null telemetry inside `QUANT_CONTEXT` into your reply. "
+            "Report ONLY exact values present in `QUANT_CONTEXT` (Global L/S, Top Accounts L/S, Top Positions L/S, "
+            "Whale–Retail Divergence, OI & OI changes, Funding rate & annualized %, Basis %, Spot/Perp ratio, "
+            "soft regime probabilities %, EV/EV LCB/MFE/MAE, effective neighbors, and top statistical drivers). "
+            f"For any omitted/null metric, explicitly state `{unavail}` — NEVER invent or zero-fill missing data! "
+            + (
+                "Combine this derivatives & positioning reality with technical chart levels and 2 balanced educational scenarios "
+                "(Bullish breakout above resistance + Bearish breakdown below support with invalidations). "
+                if req.chart_snapshot is not None
+                else "Answer concisely with exact derivatives/quant positioning reality and regime interpretation. "
+            )
+            + f"Set `disclaimer` to: \"{disc}\"."
+        )
+
+    if is_analysis and not is_pure_derivatives_lookup:
         school_req = detect_school_request(req.message)
         req_schools = school_req.get("schools")
         req_lookback = school_req.get("lookback")
@@ -1515,6 +1673,7 @@ def _build_system_prompt(
 def _build_user_prompt(
     req: AIChatRequest,
     grounded_items: List[Dict[str, Any]],
+    quant_context: Optional[Dict[str, Any]] = None,
 ) -> str:
     sections = [
         f"ROUTE: {req.route} | SYMBOL: {req.symbol or 'N/A'} | TIMEFRAME: {req.timeframe or 'N/A'}",
@@ -1527,6 +1686,10 @@ def _build_user_prompt(
     snap_json = _compact_json(req.chart_snapshot, max_chars=2600)
     if snap_json:
         sections.append(f"CHART_SNAPSHOT: {snap_json}")
+
+    quant_json = _compact_json(quant_context, max_chars=1400)
+    if quant_json:
+        sections.append(f"QUANT_CONTEXT: {quant_json}")
 
     if req.active_script and req.active_script.code.strip():
         script_meta = {
@@ -1615,15 +1778,47 @@ async def ai_chat(
     if req.mode != "script_repair" and needs_news_grounding(req.message):
         grounded_items = await _gather_grounded_items(req)
 
-    is_analysis = needs_analysis_guardrails(req)
+    # Resolve Quant & Derivatives Context (explicit handoff OR direct in-chat query lookup with 3s timeout)
+    effective_quant_context = _sanitize_quant_context(req.quant_context)
+    is_deriv_query = req.mode != "script_repair" and needs_derivatives_lookup(req.message)
+    is_pure_derivatives_lookup = bool(
+        is_deriv_query
+        and req.chart_snapshot is None
+        and not _ANALYSIS_INTENT_RE.search(req.message or "")
+    )
+    if effective_quant_context is None and is_deriv_query:
+        lookup_sym = _extract_requested_symbol(req.message) or normalize_crypto_symbol(req.symbol)
+        raw_tf = _extract_requested_timeframe(req.message) or normalize_timeframe_value(req.timeframe) or "1h"
+        lookup_tf = raw_tf if raw_tf in _ALLOWED_QUANT_TF else "1h"
+        if lookup_sym:
+            try:
+                from screener_intelligence import get_screener_engine
+
+                engine = get_screener_engine()
+                detail = await asyncio.wait_for(
+                    engine.analyze_symbol(symbol=lookup_sym, timeframe=lookup_tf, market="crypto"),
+                    timeout=3.0,
+                )
+                if isinstance(detail, dict) and isinstance(detail.get("coin"), dict):
+                    effective_quant_context = _compact_quant_context_from_coin(detail["coin"])
+            except Exception as exc:
+                logger.debug("in-chat derivatives lookup skipped: %s", type(exc).__name__)
+
+    is_analysis = needs_analysis_guardrails(req) or effective_quant_context is not None
     include_script_rules = needs_script_rules(req)
     sys_prompt = _build_system_prompt(
         req,
         grounded_items,
         is_analysis=is_analysis,
         include_script_rules=include_script_rules,
+        quant_context=effective_quant_context,
+        is_pure_derivatives_lookup=is_pure_derivatives_lookup,
     )
-    usr_prompt = _build_user_prompt(req, grounded_items)
+    usr_prompt = _build_user_prompt(
+        req,
+        grounded_items,
+        quant_context=effective_quant_context,
+    )
 
     try:
         if byok_provider_name and byok_key:
@@ -1654,7 +1849,12 @@ async def ai_chat(
         reply = _sanitize_reply_leaks(reply, req.locale, is_analysis=is_analysis)
 
         # Ensure two-step chart handoff actions exist if LLM leaked/omitted them without snapshot
-        is_handoff = is_analysis and req.mode == "chat" and _is_snapshot_mismatched(req)
+        is_handoff = (
+            is_analysis
+            and not is_pure_derivatives_lookup
+            and req.mode == "chat"
+            and _is_snapshot_mismatched(req)
+        )
         target_sym_hint = _extract_requested_symbol(req.message) or normalize_crypto_symbol(req.symbol)
         target_tf_hint = _extract_requested_timeframe(req.message) or normalize_timeframe_value(req.timeframe)
 

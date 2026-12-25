@@ -1,11 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { Play, Square, AlertCircle, Code2, Check, Plus, TrendingUp, TrendingDown, Minus } from "lucide-react";
+import { Play, Square, AlertCircle, Code2, Check, Plus, TrendingUp, TrendingDown, Minus, Sparkles } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import { useChartStore } from "@/lib/store";
 import { fetchUnifiedKlines } from "@/lib/market-data";
 import type { ScreenerTimeframe } from "@/lib/screener-ta";
+import {
+  isQuantFilterValue,
+  matchesQuantFilter,
+  type ScreenerCoinIntelligence,
+} from "@/lib/screener-intelligence";
+import { QuantScoreCell, RegimePill } from "@/components/screener/QuantScoreCell";
 import {
   SCRIPT_SCREENER_PRESETS,
   compileMersadScriptForScreener,
@@ -23,11 +29,26 @@ interface CandidateRow {
   quoteVolume: number;
 }
 
+interface DynamicQuantPill {
+  value: string;
+  labelAr: string;
+  labelEn: string;
+}
+
 interface ScriptScreenerPanelProps {
   candidates: CandidateRow[];
   timeframe: ScreenerTimeframe;
   onTimeframeChange: (tf: ScreenerTimeframe) => void;
   onOpenSymbol: (symbol: string) => void;
+  intelBySymbol?: Map<string, ScreenerCoinIntelligence>;
+  activeFilter?: string;
+  onFilterChange?: (filter: string) => void;
+  availableFilters?: DynamicQuantPill[];
+  onInspectDrivers?: (
+    e: React.MouseEvent<HTMLButtonElement>,
+    intel: ScreenerCoinIntelligence
+  ) => void;
+  onAnalyzeWithAI?: (symbol: string, coin: ScreenerCoinIntelligence | null) => void;
 }
 
 const MATCH_MODES: Array<{ value: ScriptScreenerMatchMode; ar: string; en: string }> = [
@@ -44,6 +65,12 @@ export function ScriptScreenerPanel({
   timeframe,
   onTimeframeChange,
   onOpenSymbol,
+  intelBySymbol,
+  activeFilter = "all",
+  onFilterChange,
+  availableFilters = [],
+  onInspectDrivers,
+  onAnalyzeWithAI,
 }: ScriptScreenerPanelProps) {
   const { locale, tx } = useLocale();
   const { customScripts, watchlist, addToWatchlist } = useChartStore();
@@ -171,17 +198,33 @@ export function ScriptScreenerPanel({
     };
   }, []);
 
+  const effectiveQuantFilter = isQuantFilterValue(activeFilter) ? activeFilter : "all";
+
   const displayedResults = React.useMemo(() => {
     const base = onlyMatched ? results.filter((r) => r.matched) : results;
-    return [...base].sort((a, b) => {
+    const hybrid =
+      effectiveQuantFilter === "all"
+        ? base
+        : base.filter((r) => {
+            const intel = intelBySymbol?.get(r.symbol.toUpperCase()) ?? null;
+            return matchesQuantFilter(intel, effectiveQuantFilter);
+          });
+    return [...hybrid].sort((a, b) => {
       if (a.matched !== b.matched) return a.matched ? -1 : 1;
       const ba = a.barsAgo ?? 999;
       const bb = b.barsAgo ?? 999;
       return ba - bb;
     });
-  }, [results, onlyMatched]);
+  }, [results, onlyMatched, effectiveQuantFilter, intelBySymbol]);
 
   const matchedCount = React.useMemo(() => results.filter((r) => r.matched).length, [results]);
+  const hybridMatchedCount = React.useMemo(() => {
+    const matched = results.filter((r) => r.matched);
+    if (effectiveQuantFilter === "all") return matched.length;
+    return matched.filter((r) =>
+      matchesQuantFilter(intelBySymbol?.get(r.symbol.toUpperCase()) ?? null, effectiveQuantFilter)
+    ).length;
+  }, [results, effectiveQuantFilter, intelBySymbol]);
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
@@ -327,12 +370,67 @@ export function ScriptScreenerPanel({
           </div>
         )}
 
+        {availableFilters.length > 0 && onFilterChange && (
+          <div
+            data-testid="script-quant-filter-pills"
+            className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"
+          >
+            <span className="text-[11px] font-medium text-muted whitespace-nowrap shrink-0">
+              {tx("تقاطع كمي:", "Quant Intersect:")}
+            </span>
+            <button
+              type="button"
+              data-testid="script-filter-pill-all"
+              onClick={() => onFilterChange("all")}
+              className={`whitespace-nowrap px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-colors ${
+                effectiveQuantFilter === "all"
+                  ? "bg-accent/15 text-accent border-accent font-semibold"
+                  : "bg-surface text-muted border-border hover:text-text"
+              }`}
+            >
+              {tx("الكل", "All")}
+            </button>
+            {availableFilters.map((pill) => {
+              const active = effectiveQuantFilter === pill.value;
+              return (
+                <button
+                  key={pill.value}
+                  type="button"
+                  data-testid={`script-filter-pill-${pill.value}`}
+                  aria-pressed={active}
+                  onClick={() => onFilterChange(active ? "all" : pill.value)}
+                  className={`whitespace-nowrap px-2.5 py-0.5 rounded-full border text-[11px] font-medium transition-colors ${
+                    active
+                      ? "bg-accent/15 text-accent border-accent font-semibold"
+                      : "bg-surface text-muted border-border hover:text-text"
+                  }`}
+                >
+                  {locale === "ar" ? pill.labelAr : pill.labelEn}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {results.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="text-muted">
-              {tx(
-                `تم فحص ${results.length} سوق · ${matchedCount} مطابقة`,
-                `Scanned ${results.length} markets · ${matchedCount} matched`
+            <div className="flex flex-wrap items-center gap-2 text-muted">
+              <span>
+                {tx(
+                  `تم فحص ${results.length} سوق · ${matchedCount} مطابقة`,
+                  `Scanned ${results.length} markets · ${matchedCount} matched`
+                )}
+              </span>
+              {effectiveQuantFilter !== "all" && (
+                <span
+                  data-testid="script-hybrid-count"
+                  className="px-1.5 py-0.5 rounded border border-accent/40 bg-accent/10 text-accent font-mono text-[10px] font-semibold"
+                >
+                  {tx(
+                    `تقاطع كمي: ${hybridMatchedCount}/${matchedCount}`,
+                    `Hybrid: ${hybridMatchedCount}/${matchedCount}`
+                  )}
+                </span>
               )}
             </div>
             <label className="inline-flex items-center gap-1.5 cursor-pointer text-muted hover:text-text">
@@ -369,27 +467,34 @@ export function ScriptScreenerPanel({
               : tx("لم تطابق أي أسواق هذا الشرط حالياً. جرّب زيادة عدد الشموع أو تغيير الإطار.", "No markets matched this condition. Try increasing lookback bars or switching timeframe.")}
           </div>
         ) : (
-          <table className="w-full text-start border-collapse text-xs">
+          <table
+            data-testid="script-screener-table"
+            className="w-full text-start border-collapse text-xs"
+          >
             <thead className="border-b border-border/60 text-muted bg-surface-2 sticky top-0 z-10">
               <tr>
-                <th className="p-2 text-start font-normal">{tx("الرمز", "Symbol")}</th>
-                <th className="p-2 text-end font-normal">{tx("السعر", "Price")}</th>
-                <th className="p-2 text-end font-normal">{tx("التغيير 24س", "24h %")}</th>
-                <th className="p-2 text-start font-normal">{tx("الإشارة / السبب", "Signal / Reason")}</th>
-                <th className="p-2 text-end font-normal">{tx("آخر قيمة", "Latest Series")}</th>
-                <th className="p-2 text-center font-normal">{tx("العمر", "Age")}</th>
-                <th className="p-2 text-end font-normal">{tx("إجراء", "Action")}</th>
+                <th className="p-2 text-start font-normal whitespace-nowrap">{tx("الرمز", "Symbol")}</th>
+                <th className="p-2 text-end font-normal whitespace-nowrap">{tx("السعر", "Price")}</th>
+                <th className="p-2 text-end font-normal whitespace-nowrap">{tx("التغيير 24س", "24h %")}</th>
+                <th className="p-2 text-start font-normal whitespace-nowrap">{tx("الإشارة / السبب", "Signal / Reason")}</th>
+                <th className="p-2 text-center font-normal whitespace-nowrap">{tx("تقييم EV والاحتمال", "Quant EV & Prob")}</th>
+                <th className="p-2 text-center font-normal whitespace-nowrap">{tx("نظام السوق", "Regime")}</th>
+                <th className="p-2 text-end font-normal whitespace-nowrap">{tx("آخر قيمة", "Latest Series")}</th>
+                <th className="p-2 text-center font-normal whitespace-nowrap">{tx("العمر", "Age")}</th>
+                <th className="p-2 text-end font-normal whitespace-nowrap">{tx("إجراء", "Action")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/40">
               {displayedResults.map((row) => {
                 const info = candidateMap[row.symbol];
+                const intel = intelBySymbol?.get(row.symbol.toUpperCase()) ?? null;
                 const inWatchlist = watchlistSymbols.has(row.symbol);
                 const price = info?.lastPrice ?? row.lastClose ?? 0;
                 const chg = info?.priceChangePercent ?? 0;
                 return (
                   <tr
                     key={row.symbol}
+                    data-testid={`script-result-row-${row.symbol}`}
                     onClick={() => onOpenSymbol(row.symbol)}
                     className="hover:bg-surface-2/70 cursor-pointer transition-colors"
                   >
@@ -428,6 +533,18 @@ export function ScriptScreenerPanel({
                         <span className="text-muted">—</span>
                       )}
                     </td>
+                    <td
+                      className="p-2 text-center whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <QuantScoreCell
+                        intel={intel}
+                        onInspectDrivers={onInspectDrivers}
+                      />
+                    </td>
+                    <td className="p-2 text-center whitespace-nowrap">
+                      <RegimePill intel={intel} />
+                    </td>
                     <td className="p-2 text-end font-mono text-muted">
                       {row.primarySeriesName && row.primarySeriesValue !== null
                         ? `${row.primarySeriesName}: ${row.primarySeriesValue.toFixed(2)}`
@@ -438,6 +555,18 @@ export function ScriptScreenerPanel({
                     </td>
                     <td className="p-2 text-end" onClick={(e) => e.stopPropagation()}>
                       <div className="inline-flex items-center gap-1.5">
+                        {onAnalyzeWithAI && (
+                          <button
+                            type="button"
+                            data-testid={`script-ai-btn-${row.symbol}`}
+                            onClick={() => onAnalyzeWithAI(row.symbol, intel)}
+                            title={tx("تحليل بمرصاد AI", "Analyze with AI")}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded bg-accent hover:bg-accent-hover text-white text-[10px] font-semibold transition-colors"
+                          >
+                            <Sparkles className="w-2.5 h-2.5" />
+                            <span>AI</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {

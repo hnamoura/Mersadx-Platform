@@ -38,8 +38,9 @@
 | **Database Migrations** | **13** (`0001..0013`) | Managed by `apps/api/migrator.py` (CI + startup auto-apply) |
 | **Automated Tests** | **73 files / 630 tests** | Vitest (`apps/web/tests`) + Pytest (`apps/api/tests`) + Playwright E2E (`chart.spec.ts`) |
 
-### Phase A–F Feature Matrix
+### Phase A–G Feature Matrix
 
+- **Adaptive Quant Screener & Multi-Exchange Derivatives Engine (Phase G · `v2.8.0`):** Self-calibrating quant backend (`/api/v1/screener/intelligence`, `/api/v1/screener/intelligence/{symbol}`, `/api/v1/screener/engine-health`) with keyless **Binance → Bybit → OKX** derivatives waterfall (OI velocity `1h/4h/24h`, current & annualized funding, Basis `%`, Spot/Perp volume ratio, 3-tier L/S ratios & whale–retail log divergence), zero hardcoded trading thresholds (Median/MAD Z-scores, soft 4-regime simplex `Coil`/`Trend`/`Squeeze Stress`/`Chop`, online Spearman IC + masked Cosine KNN EV/MFE/MAE), 4 view presets, `EngineHealthStrip` & `ScreenerRowDrawer`, **Live Signal Transition Feed** (`NEW`/`FLIP`/`EXIT` + optional Web Audio chime), **Hybrid MersadScript × Quant Scanner**, **1-Click Quant-to-AI-Chat Handoff**, and voice/text screener command bridge + direct in-chat derivatives lookup.
 - **MersadX AI Chat Copilot (Phase F):** Persistent cross-route voice & text assistant (`Ctrl+Shift+K` / `Alt+M`) with a **2-tier architecture** (0-token deterministic local actions + `$0` Groq/Gemini/OpenRouter reasoning), **all 15 canonical AI schools** (single & multi-school combos + zero-bluff auto-draw), **hands-free Groq Whisper voice control** (`whisper-large-v3-turbo`, Arabic phonetic acronym recognition, `"أوكي أرسل"` / `"OK send"` trigger, smart silence auto-send, instant delete & undo), **Ghost Cursor Guided Mode**, **MersadScript v2 / Pro JS WASM code generation + self-healing auto-repair + live injection**, `/screener` filter bridge, `/journal` Edge Coach, and date-cited live news/macro Q&A.
 - **TradingView `CRYPTOCAP`-Aligned Top-125 Dominance & Indices:** `TOTAL`, `TOTAL2`, `TOTAL3`, `OTHERS`, `BTC.D`, `ETH.D`, `SOL.D`, `USDT.D`, `USDC.D`, `BNB.D`, `XRP.D`, `STABLE.D`, and `OTHERS.D` sum the exact **Top 125 native coins** after filtering wrapped, liquid-staked, restaked, yield-bearing stablecoin wrappers, and private-credit RWA tokens (`stETH`, `wstETH`, `WBTC`, `WETH`, `weETH`, `cbBTC`, `rETH`, `sUSDe`, `sUSDS`, `sDAI`, `USYC`, `BUIDL`, `figr_heloc`, etc.) with exact relative 24h `%` parity across top ribbon, footer, and `/markets` sidebar.
 - **Real-Time & Historical Crypto Orderflow:** Live Footprint with `Avg Size` mode, `$0` paginated historical `aggTrades` lookback cache, Volume Bubbles, Cumulative Volume Delta (CVD), 30-min letter TPO Market Profile, and Bar Stats directly on the candle pane.
@@ -80,9 +81,9 @@
 | `/challenges` | Blind Candle ELO puzzle, 1v1 Duels (`?duel=`), Funded `$100K` Prop Challenge & Crowd Trade |
 | `/library` | Open-source MersadScript studies with 1-click `Try on Chart` launcher |
 | `/docs` | Interactive MersadScript DSL, Pro JS WASM & Platform/Tools Quick Reference |
-| `/features` | Categorized Phase A–F platform capabilities overview (incl. MersadX AI Chat Copilot) |
+| `/features` | Categorized Phase A–G platform capabilities overview (incl. MersadX AI Chat Copilot & Quant Screener) |
 | `/plans` | Free / Pro / Premium feature matrix & upgrade ticket flow |
-| `/changelog` | Product release history (`v2.7.0`, `v2.6`, `v2.5`, `v2.4`) |
+| `/changelog` | Product release history (`v2.8.0`, `v2.7.0`, `v2.6`, `v2.5`, `v2.4`) |
 | `/offline` | PWA offline fallback route |
 | `/support` | Support, bug report & feature request tickets |
 | `/privacy` | Privacy Policy |
@@ -135,7 +136,11 @@ Mersadx-Platform/
 │   └── tests/                        # 66 Vitest suites + 1 Playwright E2E spec (13 tests)
 ├── apps/api/                         # FastAPI backend (Render Docker)
 │   ├── main.py                       # App entrypoint, AI routes, private script runner, webhook relay
-│   ├── ai_chat.py                    # Phase F AI Chat Copilot & Groq Whisper /transcribe router
+│   ├── ai_chat.py                    # Phase F/G AI Chat Copilot, quant context bridge & Groq Whisper /transcribe router
+│   ├── screener_router.py            # Phase G /api/v1/screener/intelligence* & /engine-health endpoints
+│   ├── screener_intelligence.py      # Adaptive Spearman IC, soft 4-regime simplex & masked Cosine KNN engine
+│   ├── screener_derivatives.py       # Keyless Binance -> Bybit -> OKX derivatives & 3-tier L/S collector
+│   ├── screener_storage.py           # Supabase persistence with graceful memory fallback
 │   ├── market.py                     # OHLCV, quotes, CRYPTOCAP Top-125 dominance, news, fundamentals, calendar
 │   ├── crypto_providers.py           # Keyless Binance/MEXC/Bybit/OKX/Gate/CoinGecko/GeckoTerminal waterfall
 │   ├── news_feeds.py                 # Multi-source EN + native AR RSS aggregator & deduper

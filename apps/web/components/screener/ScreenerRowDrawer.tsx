@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { useLocale } from "@/lib/locale";
 import { useChartStore } from "@/lib/store";
-import { useAIChatStore } from "@/lib/stores/ai-chat-store";
+import { launchQuantAIChatHandoff } from "@/lib/ai-chat/quant-handoff";
 import {
   REGIME_ORDER,
   fetchSymbolIntelligence,
@@ -174,15 +174,24 @@ export function ScreenerRowDrawer({
     router.push(`/chart?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(timeframe)}`);
   };
 
-  const handleAnalyzeWithAI = () => {
-    setPrefillSymbol(symbol);
-    const aiStore = useAIChatStore.getState();
-    aiStore.openWithPrompt(
-      locale === "ar"
-        ? `حلل ${symbol} على إطار ${timeframe} مع مراجعة المشتقات والهيكل الفني`
-        : `Analyze ${symbol} on ${timeframe} including derivatives positioning and market structure`
-    );
-    router.push(`/chart?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(timeframe)}`);
+  const [launchingAI, setLaunchingAI] = React.useState(false);
+
+  const handleAnalyzeWithAI = async () => {
+    if (launchingAI) return;
+    setLaunchingAI(true);
+    try {
+      await launchQuantAIChatHandoff({
+        symbol,
+        timeframe,
+        market,
+        initialCoin: detailCoin ?? initialCoin ?? null,
+        locale,
+        navigate: (url) => router.push(url),
+        setPrefillSymbol,
+      });
+    } finally {
+      setLaunchingAI(false);
+    }
   };
 
   const whaleDiv = deriv?.whale_retail_divergence ?? null;
@@ -244,10 +253,15 @@ export function ScreenerRowDrawer({
                 <button
                   type="button"
                   data-testid="drawer-analyze-ai-btn"
-                  onClick={handleAnalyzeWithAI}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-accent hover:bg-accent-hover text-white text-xs font-medium transition-colors"
+                  disabled={launchingAI}
+                  onClick={() => void handleAnalyzeWithAI()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-accent hover:bg-accent-hover disabled:opacity-60 text-white text-xs font-medium transition-colors"
                 >
-                  <Sparkles className="w-3 h-3" />
+                  {launchingAI ? (
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="w-3 h-3" />
+                  )}
                   <span>{tx("تحليل بمرصاد AI", "Analyze with AI")}</span>
                 </button>
               </div>

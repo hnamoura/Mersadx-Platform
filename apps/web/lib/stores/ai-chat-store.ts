@@ -7,6 +7,7 @@ import type {
   ConfirmationStatus,
   ExecutionMode,
   GhostCursorState,
+  QuantContextPayload,
 } from "@/lib/ai-chat/types";
 import type { Drawing } from "@/lib/stores/drawing-store";
 import type {
@@ -43,6 +44,7 @@ export interface PendingScriptInjection {
 }
 
 export interface PendingScreenerFilter {
+  preset?: "overview" | "derivatives" | "quant" | "flow";
   filter?: string;
   sort?: string;
   order?: "asc" | "desc";
@@ -59,6 +61,7 @@ export interface PendingChartAnalysis {
   prompt: string;
   drawLevels: boolean;
   locale: "ar" | "en";
+  quantContext?: QuantContextPayload | null;
 }
 
 export const AI_CHAT_STORAGE_KEY = "mersadx:ai-chat:v1";

@@ -123,6 +123,51 @@ export interface ChatHistoryTurn {
   content: string;
 }
 
+export interface QuantContextDerivatives {
+  open_interest_usd?: number;
+  oi_change_1h_pct?: number;
+  oi_change_4h_pct?: number;
+  oi_change_24h_pct?: number;
+  oi_to_mcap_pct?: number;
+  funding_rate?: number;
+  funding_annualized_pct?: number;
+  basis_pct?: number;
+  spot_perp_vol_ratio?: number;
+  global_ls_ratio?: number;
+  top_accounts_ls_ratio?: number;
+  top_positions_ls_ratio?: number;
+  whale_retail_divergence?: number;
+  taker_buy_sell_ratio?: number;
+  exchange_source?: string;
+}
+
+export interface QuantContextDriver {
+  feature: string;
+  label_ar?: string;
+  label_en?: string;
+  z_score?: number;
+  market_rank?: number;
+  contribution_atr?: number;
+}
+
+export interface QuantContextPayload {
+  symbol: string;
+  timeframe: string;
+  direction: "long" | "short" | "neutral";
+  is_actionable: boolean;
+  expected_value_atr?: number;
+  ev_lcb?: number;
+  win_prob_long?: number;
+  win_prob_short?: number;
+  expected_mfe_atr?: number;
+  expected_mae_atr?: number;
+  effective_neighbors?: number;
+  dominant_regime?: string;
+  regime_probs?: Record<string, number>;
+  top_drivers?: QuantContextDriver[];
+  derivatives?: QuantContextDerivatives;
+}
+
 export interface AIChatRequest {
   message: string;
   locale: "ar" | "en";
@@ -131,6 +176,7 @@ export interface AIChatRequest {
   timeframe?: Timeframe | string | null;
   history: ChatHistoryTurn[];
   chart_snapshot?: CompactChartSnapshot | null;
+  quant_context?: QuantContextPayload | null;
   journal_summary?: Record<string, unknown> | null;
   active_script?: ActiveScriptContext | null;
   mode?: "chat" | "script_repair" | "chart_followup";
@@ -257,7 +303,8 @@ export interface Tier1ParseResult {
     | "clear_drawings"
     | "clear_ai_drawings"
     | "undo_drawings"
-    | "open_panel";
+    | "open_panel"
+    | "screener_filter";
   actions: ChatAction[];
   replyAr: string;
   replyEn: string;

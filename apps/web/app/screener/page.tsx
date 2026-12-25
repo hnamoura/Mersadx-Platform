@@ -28,11 +28,14 @@ import {
   formatZScore,
   getFeatureLabel,
   isFiniteNumber,
+  isQuantFilterValue,
   mapAssetClassToMarket,
-  type RegimeKey,
+  matchesQuantFilter,
   type ScreenerCoinIntelligence,
 } from "@/lib/screener-intelligence";
+import { launchQuantAIChatHandoff } from "@/lib/ai-chat/quant-handoff";
 import { EngineHealthStrip } from "@/components/screener/EngineHealthStrip";
+import { SignalTransitionFeed } from "@/components/screener/SignalTransitionFeed";
 import { ScreenerRowDrawer } from "@/components/screener/ScreenerRowDrawer";
 import {
   QuantScoreCell,
@@ -73,6 +76,7 @@ import {
   ChevronUp,
   ExternalLink,
   AlertTriangle,
+  Sparkles,
 } from "lucide-react";
 
 const SCREENER_TIMEFRAMES: ScreenerTimeframe[] = ["15m", "1h", "4h", "1d"];
@@ -286,6 +290,13 @@ function readSearchParam(key: string, def: string): string {
   return new URLSearchParams(window.location.search).get(key) || def;
 }
 
+const VALID_VIEW_PRESETS: ViewPreset[] = ["overview", "derivatives", "quant", "flow"];
+
+function parseInitialPreset(): ViewPreset {
+  const raw = readSearchParam("preset", "overview").toLowerCase();
+  return VALID_VIEW_PRESETS.includes(raw as ViewPreset) ? (raw as ViewPreset) : "overview";
+}
+
 interface UnifiedRow {
   symbol: string;
   lastPrice: number;
@@ -407,7 +418,7 @@ export default function ScreenerPage() {
 
   const initialSort = React.useMemo(() => parseInitialSort(), []);
   const [activeClass, setActiveClass] = React.useState<AssetClass>("crypto");
-  const [viewPreset, setViewPreset] = React.useState<ViewPreset>("overview");
+  const [viewPreset, setViewPreset] = React.useState<ViewPreset>(() => parseInitialPreset());
   const [screenerMode, setScreenerMode] = React.useState<"ta" | "script">(() =>
     readSearchParam("mode", "ta") === "script" ? "script" : "ta"
   );
@@ -548,6 +559,7 @@ export default function ScreenerPage() {
   const syncUrl = React.useCallback(
     (
       updates: Partial<{
+        preset: ViewPreset;
         minVol: string;
         sort: SortKey;
         order: "asc" | "desc";
@@ -556,6 +568,7 @@ export default function ScreenerPage() {
       }>
     ) => {
       const params = new URLSearchParams(window.location.search);
+      if (updates.preset !== undefined) params.set("preset", updates.preset);
       if (updates.minVol !== undefined) params.set("minVol", updates.minVol);
       if (updates.sort !== undefined) params.set("sort", updates.sort);
       if (updates.order !== undefined) params.set("order", updates.order);
@@ -569,6 +582,7 @@ export default function ScreenerPage() {
 
   const applyScreenerFilterDetail = React.useCallback(
     (detail: {
+      preset?: string;
       filter?: string;
       sort?: string;
       order?: "asc" | "desc";
@@ -578,12 +592,21 @@ export default function ScreenerPage() {
     }) => {
       if (!detail || typeof detail !== "object") return;
       const urlUpdates: Partial<{
+        preset: ViewPreset;
         minVol: string;
         sort: SortKey;
         order: "asc" | "desc";
         filter: string;
         sector: SectorKey;
       }> = {};
+      if (
+        typeof detail.preset === "string" &&
+        VALID_VIEW_PRESETS.includes(detail.preset as ViewPreset)
+      ) {
+        const nextPreset = detail.preset as ViewPreset;
+        setViewPreset(nextPreset);
+        urlUpdates.preset = nextPreset;
+      }
       if (
         typeof detail.filter === "string" &&
         (FILTER_OPTIONS.some((o) => o.value === detail.filter) ||
@@ -640,6 +663,7 @@ export default function ScreenerPage() {
     const onApplyFilter = (ev: Event) => {
       const detail = (
         ev as CustomEvent<{
+          preset?: string;
           filter?: string;
           sort?: string;
           order?: "asc" | "desc";
@@ -749,28 +773,8 @@ export default function ScreenerPage() {
     }
 
     // Dynamic Phase G quant & positioning filters (zero arbitrary cutoffs)
-    if (filter === "actionable") {
-      list = list.filter((t) => t.intel?.signal_state.is_actionable === true);
-    } else if (filter === "new-or-flipped") {
-      list = list.filter((t) => {
-        const tr = t.intel?.signal_state.transition;
-        return tr === "entered" || tr === "flipped";
-      });
-    } else if (filter.startsWith("regime-")) {
-      const targetRegime = filter.slice("regime-".length) as RegimeKey;
-      list = list.filter((t) => t.intel?.signal_state.dominant_regime === targetRegime);
-    } else if (filter === "whale-gt-retail") {
-      list = list.filter((t) => {
-        const v = t.intel?.derivatives?.whale_retail_divergence;
-        return isFiniteNumber(v) && v > 0;
-      });
-    } else if (filter === "negative-funding") {
-      list = list.filter((t) => {
-        const v = t.intel?.derivatives?.funding_rate;
-        return isFiniteNumber(v) && v < 0;
-      });
-    } else if (filter === "full-ls") {
-      list = list.filter((t) => t.intel?.derivatives?.positioning_tier === "full");
+    if (isQuantFilterValue(filter)) {
+      list = list.filter((t) => matchesQuantFilter(t.intel, filter));
     } else if (filter === "gainers") {
       list = list.filter((t) => t.priceChangePercent > 0);
     } else if (filter === "losers") {
@@ -1047,6 +1051,26 @@ export default function ScreenerPage() {
     router.push(`/chart?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(taTimeframe)}`);
   };
 
+  const handleAnalyzeWithAI = React.useCallback(
+    (symbol: string, coin: ScreenerCoinIntelligence | null) => {
+      void launchQuantAIChatHandoff({
+        symbol,
+        timeframe: taTimeframe,
+        market: marketParam,
+        initialCoin: coin,
+        locale,
+        navigate: (url) => router.push(url),
+        setPrefillSymbol,
+      });
+    },
+    [taTimeframe, marketParam, locale, router, setPrefillSymbol]
+  );
+
+  const handleSelectTransitionSymbol = React.useCallback((symbol: string) => {
+    setScreenerMode("ta");
+    setExpandedSymbol(symbol.toUpperCase());
+  }, []);
+
   return (
     <div className="flex h-dvh flex-col overflow-x-clip bg-bg text-text">
       <AlertsModal />
@@ -1163,6 +1187,14 @@ export default function ScreenerPage() {
         isFallback={isIntelFallback}
       />
 
+      {/* Live Signal State-Transition Feed */}
+      <SignalTransitionFeed
+        coins={intelQuery.data?.coins ?? []}
+        timeframe={taTimeframe}
+        onSelectSymbol={handleSelectTransitionSymbol}
+        onAnalyzeWithAI={(sym, coin) => handleAnalyzeWithAI(sym, coin)}
+      />
+
       {/* Market class tabs */}
       <div className="flex gap-1 px-3 py-2 overflow-x-auto no-scrollbar border-b border-border bg-surface shrink-0">
         {ASSET_CLASSES.map((c) => {
@@ -1208,6 +1240,15 @@ export default function ScreenerPage() {
             setPrefillSymbol(sym);
             router.push(`/chart?symbol=${encodeURIComponent(sym)}`);
           }}
+          intelBySymbol={intelBySymbol}
+          activeFilter={filter}
+          onFilterChange={(nextFilter) => {
+            setFilter(nextFilter);
+            syncUrl({ filter: nextFilter });
+          }}
+          availableFilters={availableDynamicPills}
+          onInspectDrivers={handleInspectDrivers}
+          onAnalyzeWithAI={handleAnalyzeWithAI}
         />
       ) : (
         <>
@@ -1536,7 +1577,10 @@ export default function ScreenerPage() {
                           role="tab"
                           aria-selected={active}
                           data-testid={`preset-tab-${p.id}`}
-                          onClick={() => setViewPreset(p.id)}
+                          onClick={() => {
+                            setViewPreset(p.id);
+                            syncUrl({ preset: p.id });
+                          }}
                           className={`px-3 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap ${
                             active
                               ? "bg-accent text-white border-accent font-semibold"
@@ -2044,6 +2088,16 @@ export default function ScreenerPage() {
                                       </button>
                                       <button
                                         type="button"
+                                        data-testid={`overview-ai-btn-${t.symbol}`}
+                                        className="inline-flex items-center gap-0.5 py-1 px-2 rounded-md bg-accent hover:bg-accent-hover text-white text-xs font-semibold transition-colors"
+                                        onClick={() => handleAnalyzeWithAI(t.symbol, intel)}
+                                        title={tx("تحليل بمرصاد AI", "Analyze with AI")}
+                                      >
+                                        <Sparkles className="w-3 h-3" />
+                                        <span>AI</span>
+                                      </button>
+                                      <button
+                                        type="button"
                                         className={`w-7 py-1 rounded-md border text-xs flex items-center justify-center transition-colors ${
                                           inWl
                                             ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
@@ -2323,14 +2377,26 @@ export default function ScreenerPage() {
                                     className="p-2 text-center whitespace-nowrap"
                                     onClick={(e) => e.stopPropagation()}
                                   >
-                                    <button
-                                      type="button"
-                                      onClick={() => openChart(t.symbol)}
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-border bg-surface-2 text-xs text-text hover:border-accent transition-colors"
-                                    >
-                                      <ExternalLink className="w-3 h-3" />
-                                      <span>{tx("فتح", "Open")}</span>
-                                    </button>
+                                    <div className="inline-flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        data-testid={`quant-ai-btn-${t.symbol}`}
+                                        onClick={() => handleAnalyzeWithAI(t.symbol, intel)}
+                                        title={tx("تحليل بمرصاد AI", "Analyze with AI")}
+                                        className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md bg-accent hover:bg-accent-hover text-white text-xs font-semibold transition-colors"
+                                      >
+                                        <Sparkles className="w-3 h-3" />
+                                        <span>AI</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => openChart(t.symbol)}
+                                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-border bg-surface-2 text-xs text-text hover:border-accent transition-colors"
+                                      >
+                                        <ExternalLink className="w-3 h-3" />
+                                        <span>{tx("فتح", "Open")}</span>
+                                      </button>
+                                    </div>
                                   </td>
                                 </>
                               )}

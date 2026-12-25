@@ -448,3 +448,55 @@ export function getFeatureLabel(
   if (!meta) return featureKey;
   return locale === "ar" ? meta.label_ar : meta.label_en;
 }
+
+/**
+ * Single source of truth for dynamic Phase G quant & positioning filters.
+ * Shared across the main Quant Screener table and the Hybrid MersadScript scanner tab.
+ */
+export function matchesQuantFilter(
+  intel: ScreenerCoinIntelligence | null | undefined,
+  filter: string
+): boolean {
+  if (!filter || filter === "all") return true;
+  if (!intel) return false;
+
+  if (filter === "actionable") {
+    return intel.signal_state.is_actionable === true;
+  }
+  if (filter === "new-or-flipped") {
+    const tr = intel.signal_state.transition;
+    return tr === "entered" || tr === "flipped";
+  }
+  if (filter.startsWith("regime-")) {
+    const targetRegime = filter.slice("regime-".length) as RegimeKey;
+    return intel.signal_state.dominant_regime === targetRegime;
+  }
+  if (filter === "whale-gt-retail") {
+    const v = intel.derivatives?.whale_retail_divergence;
+    return isFiniteNumber(v) && v > 0;
+  }
+  if (filter === "negative-funding") {
+    const v = intel.derivatives?.funding_rate;
+    return isFiniteNumber(v) && v < 0;
+  }
+  if (filter === "full-ls") {
+    return intel.derivatives?.positioning_tier === "full";
+  }
+  return true;
+}
+
+export const QUANT_FILTER_VALUES = new Set<string>([
+  "actionable",
+  "new-or-flipped",
+  "regime-coil",
+  "regime-trend",
+  "regime-squeeze_stress",
+  "regime-chop",
+  "whale-gt-retail",
+  "negative-funding",
+  "full-ls",
+]);
+
+export function isQuantFilterValue(filter: string): boolean {
+  return QUANT_FILTER_VALUES.has(filter);
+}

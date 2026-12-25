@@ -245,6 +245,239 @@ function isComplexPrompt(raw: string, normalized: string): boolean {
   return false;
 }
 
+function matchScreenerQuantCommand(norm: string): Tier1ParseResult | null {
+  if (!norm) return null;
+
+  const isScreenerContext = hasAnyPhrase(norm, [
+    "سكرينر", "السكرينر", "للسكرينر", "ماسح السوق", "الماسح", "الفرز",
+    "screener", "scanner",
+  ]);
+
+  // 1) Actionable signals (EV LCB > 0)
+  if (
+    hasAnyPhrase(norm, [
+      "الاشارات القابله للتنفيذ",
+      "اشارات قابله للتنفيذ",
+      "عملات قابله للتنفيذ",
+      "فرص قابله للتنفيذ",
+      "actionable quant signals",
+      "actionable signals",
+      "actionable coins",
+      "ev lcb",
+    ])
+  ) {
+    return {
+      intent: "screener_filter",
+      actions: [
+        {
+          type: "apply_screener_filter",
+          target_anchor: null,
+          label_ar: "الإشارات القابلة للتنفيذ",
+          label_en: "Actionable Quant Signals",
+          params: { preset: "quant", filter: "actionable", mode: "ta" },
+        },
+      ],
+      replyAr: "تم فتح الماسح الكمي على وضع «إشارات ما قبل الحركة» مع تصفية الإشارات القابلة للتنفيذ (EV LCB > 0).",
+      replyEn: "Opened Quant Screener on Quant Signals with Actionable (EV LCB > 0) filter active.",
+    };
+  }
+
+  // 2) New / Flipped transitions
+  if (
+    hasAnyPhrase(norm, [
+      "الاشارات الجديده",
+      "اشارات جديده",
+      "دخول جديد",
+      "اشارات منقلبه",
+      "new or flipped",
+      "new flipped signals",
+      "flipped signals",
+    ])
+  ) {
+    return {
+      intent: "screener_filter",
+      actions: [
+        {
+          type: "apply_screener_filter",
+          target_anchor: null,
+          label_ar: "دخول جديد / انقلاب",
+          label_en: "New / Flipped Signals",
+          params: { preset: "quant", filter: "new-or-flipped", mode: "ta" },
+        },
+      ],
+      replyAr: "تم فتح الماسح الكمي على الإشارات الجديدة والمنقلبة.",
+      replyEn: "Opened Quant Screener filtered to New / Flipped signals.",
+    };
+  }
+
+  // 3) Regime filters
+  if (hasAnyPhrase(norm, ["ضغط التقلب", "ضغط تقلب", "coil regime", "coil coins", "regime coil"])) {
+    return {
+      intent: "screener_filter",
+      actions: [
+        {
+          type: "apply_screener_filter",
+          target_anchor: null,
+          label_ar: "عملات ضغط التقلب (Coil)",
+          label_en: "Coil Regime Coins",
+          params: { preset: "quant", filter: "regime-coil", mode: "ta" },
+        },
+      ],
+      replyAr: "تم فتح الماسح الكمي وتصفية عملات نظام ضغط التقلب (Coil).",
+      replyEn: "Opened Quant Screener filtered to Coil regime coins.",
+    };
+  }
+  if (hasAnyPhrase(norm, ["ضغط التصفيه", "ضغط تصفيه", "squeeze stress", "squeeze coins"])) {
+    return {
+      intent: "screener_filter",
+      actions: [
+        {
+          type: "apply_screener_filter",
+          target_anchor: null,
+          label_ar: "عملات ضغط التصفية (Squeeze Stress)",
+          label_en: "Squeeze Stress Coins",
+          params: { preset: "quant", filter: "regime-squeeze_stress", mode: "ta" },
+        },
+      ],
+      replyAr: "تم فتح الماسح الكمي وتصفية عملات ضغط التصفية (Squeeze Stress).",
+      replyEn: "Opened Quant Screener filtered to Squeeze Stress regime coins.",
+    };
+  }
+  if (hasAnyPhrase(norm, ["عملات الاتجاه", "نظام الاتجاه", "trend regime", "trend coins"])) {
+    return {
+      intent: "screener_filter",
+      actions: [
+        {
+          type: "apply_screener_filter",
+          target_anchor: null,
+          label_ar: "عملات الاتجاه (Trend)",
+          label_en: "Trend Regime Coins",
+          params: { preset: "quant", filter: "regime-trend", mode: "ta" },
+        },
+      ],
+      replyAr: "تم فتح الماسح الكمي وتصفية عملات نظام الاتجاه (Trend).",
+      replyEn: "Opened Quant Screener filtered to Trend regime coins.",
+    };
+  }
+  if (hasAnyPhrase(norm, ["عملات التذبذب", "نظام التذبذب", "chop regime", "chop coins"])) {
+    return {
+      intent: "screener_filter",
+      actions: [
+        {
+          type: "apply_screener_filter",
+          target_anchor: null,
+          label_ar: "عملات التذبذب (Chop)",
+          label_en: "Chop Regime Coins",
+          params: { preset: "quant", filter: "regime-chop", mode: "ta" },
+        },
+      ],
+      replyAr: "تم فتح الماسح الكمي وتصفية عملات نظام التذبذب (Chop).",
+      replyEn: "Opened Quant Screener filtered to Chop regime coins.",
+    };
+  }
+
+  // 4) Whale > Retail Divergence
+  if (
+    hasAnyPhrase(norm, [
+      "الحيتان فيها اكثر من التجزئه",
+      "الحيتان اكثر من التجزئه",
+      "الحيتان اكبر من التجزئه",
+      "تباين الحيتان",
+      "whale greater than retail",
+      "whales greater than retail",
+      "whales > retail",
+      "whale retail divergence",
+    ])
+  ) {
+    return {
+      intent: "screener_filter",
+      actions: [
+        {
+          type: "apply_screener_filter",
+          target_anchor: null,
+          label_ar: "تباين الحيتان > التجزئة",
+          label_en: "Whales > Retail",
+          params: { preset: "derivatives", filter: "whale-gt-retail", mode: "ta" },
+        },
+      ],
+      replyAr: "تم فتح السكرينر على «المشتقات ونسب L/S» مع تصفية العملات التي تتفوق فيها مراكز الحيتان على التجزئة.",
+      replyEn: "Opened Screener on Derivatives & L/S filtered to Whales > Retail.",
+    };
+  }
+
+  // 5) Negative Funding
+  if (hasAnyPhrase(norm, ["تمويل سالب", "التمويل السالب", "negative funding"])) {
+    return {
+      intent: "screener_filter",
+      actions: [
+        {
+          type: "apply_screener_filter",
+          target_anchor: null,
+          label_ar: "تمويل سالب",
+          label_en: "Negative Funding",
+          params: { preset: "derivatives", filter: "negative-funding", mode: "ta" },
+        },
+      ],
+      replyAr: "تم فتح السكرينر على «المشتقات ونسب L/S» مع تصفية العملات ذات التمويل السالب.",
+      replyEn: "Opened Screener on Derivatives & L/S filtered to Negative Funding.",
+    };
+  }
+
+  // 6) Screener presets (Derivatives & L/S, Spot vs Perp Flow, Quant Signals)
+  if (isScreenerContext) {
+    if (hasAnyPhrase(norm, ["مشتقات", "المشتقات", "نسب l/s", "derivatives", "l/s", "open interest"])) {
+      return {
+        intent: "screener_filter",
+        actions: [
+          {
+            type: "apply_screener_filter",
+            target_anchor: null,
+            label_ar: "المشتقات ونسب L/S",
+            label_en: "Derivatives & L/S",
+            params: { preset: "derivatives", mode: "ta" },
+          },
+        ],
+        replyAr: "تم فتح السكرينر على عرض «المشتقات ونسب L/S».",
+        replyEn: "Opened Screener on the Derivatives & L/S view.",
+      };
+    }
+    if (hasAnyPhrase(norm, ["تدفق السبوت", "سبوت ومشتقات", "spot perp", "spot vs perp", "flow"])) {
+      return {
+        intent: "screener_filter",
+        actions: [
+          {
+            type: "apply_screener_filter",
+            target_anchor: null,
+            label_ar: "تدفق السبوت والمشتقات",
+            label_en: "Spot vs. Perp Flow",
+            params: { preset: "flow", mode: "ta" },
+          },
+        ],
+        replyAr: "تم فتح السكرينر على عرض «تدفق السبوت والمشتقات».",
+        replyEn: "Opened Screener on the Spot vs. Perp Flow view.",
+      };
+    }
+    if (hasAnyPhrase(norm, ["اشارات ما قبل الحركه", "كمي", "الكمي", "quant", "quant signals"])) {
+      return {
+        intent: "screener_filter",
+        actions: [
+          {
+            type: "apply_screener_filter",
+            target_anchor: null,
+            label_ar: "إشارات ما قبل الحركة",
+            label_en: "Quant Signals",
+            params: { preset: "quant", mode: "ta" },
+          },
+        ],
+        replyAr: "تم فتح السكرينر على عرض «إشارات ما قبل الحركة».",
+        replyEn: "Opened Screener on the Quant Signals view.",
+      };
+    }
+  }
+
+  return null;
+}
+
 export function normalizeSymbol(input: string): string | null {
   const norm = normalizeText(input);
   for (const entry of SYMBOL_ENTRIES) {
@@ -659,6 +892,12 @@ export function parseTier1Command(
       replyAr: `تم تغيير نوع الشارت إلى ${chartTypeEntry.labelAr}.`,
       replyEn: `Switched chart type to ${chartTypeEntry.labelEn}.`,
     };
+  }
+
+  // 0j. Phase G Screener Preset & Quant Filter Voice/Text Commands (0-token local control)
+  const screenerQuantCmd = matchScreenerQuantCommand(norm);
+  if (screenerQuantCmd) {
+    return screenerQuantCmd;
   }
 
   if (isComplexPrompt(raw, norm)) return null;

@@ -1,0 +1,456 @@
+import * as React from "react";
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { LocaleProvider } from "@/lib/locale";
+import { ChartProvider } from "@/lib/store";
+import { ToastProvider } from "@/lib/toast";
+import {
+  SignalTransitionFeed,
+  mergeSignalTransitions,
+  TRANSITION_FEED_STORAGE_KEY,
+  TRANSITION_CHIME_STORAGE_KEY,
+} from "@/components/screener/SignalTransitionFeed";
+import { ScriptScreenerPanel } from "@/components/screener/ScriptScreenerPanel";
+import {
+  buildCompactQuantContext,
+  launchQuantAIChatHandoff,
+} from "@/lib/ai-chat/quant-handoff";
+import { buildDeterministicSnapshotSummary } from "@/lib/ai-chat/chart-snapshot";
+import { parseTier1Command } from "@/lib/ai-chat/tier1-parser";
+import {
+  buildScreenerFilterUrl,
+  sanitizeScreenerFilter,
+} from "@/lib/ai-chat/screener-bridge";
+import { useAIChatStore } from "@/lib/stores/ai-chat-store";
+import type { ScreenerCoinIntelligence } from "@/lib/screener-intelligence";
+import type { CompactChartSnapshot } from "@/lib/ai-chat/types";
+
+const mockFetchSymbolIntel = vi.fn();
+vi.mock("@/lib/screener-intelligence", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/screener-intelligence")>();
+  return {
+    ...actual,
+    fetchSymbolIntelligence: (...args: unknown[]) => mockFetchSymbolIntel(...args),
+  };
+});
+
+const mockFetchUnifiedKlines = vi.fn();
+vi.mock("@/lib/market-data", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/market-data")>();
+  return {
+    ...actual,
+    fetchUnifiedKlines: (...args: unknown[]) => mockFetchUnifiedKlines(...args),
+  };
+});
+
+function makeCoin(
+  symbol: string,
+  overrides: Partial<ScreenerCoinIntelligence> = {}
+): ScreenerCoinIntelligence {
+  return {
+    symbol,
+    market: "crypto",
+    timeframe: "1h",
+    price: 100,
+    atr: 2,
+    price_change_pct: 2.5,
+    z_vector: { whale_retail_divergence: 1.2 },
+    market_ranks: { whale_retail_divergence: 0.9 },
+    regime_probs: { coil: 0.62, trend: 0.18, chop: 0.12, squeeze_stress: 0.08 },
+    derivatives: {
+      mark_price: 100.1,
+      index_price: 100,
+      funding_rate: -0.00012,
+      funding_interval_hours: 8,
+      funding_annualized_pct: -13.14,
+      basis_pct: null,
+      open_interest_usd: 5_000_000_000,
+      oi_to_mcap_pct: 0.5,
+      oi_change_1h_pct: 1.2,
+      oi_change_4h_pct: 4.5,
+      oi_change_24h_pct: 8.1,
+      perp_volume_24h_usd: 2_000_000_000,
+      spot_volume_24h_usd: 800_000_000,
+      spot_perp_vol_ratio: 0.4,
+      global_ls_ratio: 1.15,
+      top_accounts_ls_ratio: 1.4,
+      top_positions_ls_ratio: 1.85,
+      whale_retail_divergence: 0.475,
+      taker_buy_sell_ratio: 1.18,
+      taker_buy_sell_ratio_1h: null,
+      taker_buy_sell_ratio_4h: null,
+      exchange_source: "bybit",
+      derivatives_updated_at: "2026-12-25T02:00:00Z",
+      positioning_tier: "full",
+    },
+    quant: {
+      expected_value_atr: 0.45,
+      ev_lcb: 0.14,
+      ev_std_err: 0.18,
+      ev_ic_atr: 0.35,
+      ev_knn_atr: 0.55,
+      funding_carry_atr: 0.01,
+      expected_mfe_atr: 1.6,
+      expected_mae_atr: -0.5,
+      win_prob_long: 0.64,
+      win_prob_short: 0.36,
+      win_prob_active: 0.64,
+      effective_neighbors: 42.5,
+      matched_count: 80,
+      top_similarity: 0.89,
+      confidence: 0.52,
+      ev_market_rank: 0.94,
+    },
+    top_drivers: [
+      {
+        feature: "whale_retail_divergence",
+        raw_value: 0.475,
+        z_score: 1.6,
+        market_rank: 0.92,
+        learned_ic_weight: 0.18,
+        contribution_atr: 0.21,
+        label_en: "Whale-Retail Divergence",
+        label_ar: "تباعد الحيتان عن الأفراد",
+      },
+    ],
+    signal_state: {
+      direction: "long",
+      candidate_direction: "long",
+      is_actionable: true,
+      dominant_regime: "coil",
+      transition: "entered",
+    },
+    ...overrides,
+  };
+}
+
+function wrap(ui: React.ReactElement) {
+  return render(
+    <LocaleProvider>
+      <ChartProvider>
+        <ToastProvider>{ui}</ToastProvider>
+      </ChartProvider>
+    </LocaleProvider>
+  );
+}
+
+function makeBullKlines(count = 60) {
+  const now = Date.now();
+  return Array.from({ length: count }, (_, i) => {
+    const close = i === count - 1 ? 120 : 100 + Math.sin(i * 0.5) * 2;
+    return {
+      openTime: now - (count - i) * 3_600_000,
+      open: close - 0.5,
+      high: close + 1,
+      low: close - 1,
+      close,
+      volume: 1000 + i * 10,
+    };
+  });
+}
+
+describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Bridge", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    useAIChatStore.getState().resetStore();
+  });
+
+  it("deduplicates entered/flipped transitions and respects sessionStorage cap", () => {
+    const btcEntered = makeCoin("BTCUSDT");
+    const ethFlipped = makeCoin("ETHUSDT", {
+      signal_state: {
+        direction: "short",
+        candidate_direction: "short",
+        is_actionable: true,
+        dominant_regime: "squeeze_stress",
+        transition: "flipped",
+      },
+    });
+    const solSteady = makeCoin("SOLUSDT", {
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        is_actionable: false,
+        dominant_regime: "chop",
+        transition: "steady",
+      },
+    });
+
+    const t0 = 1_766_628_000_000;
+    const first = mergeSignalTransitions([], [btcEntered, ethFlipped, solSteady], "1h", t0);
+    expect(first.entries).toHaveLength(2);
+    expect(first.newlyActionable).toHaveLength(2);
+
+    // Repeating same snapshot in the same minute bucket must deduplicate
+    const second = mergeSignalTransitions(first.entries, [btcEntered, ethFlipped], "1h", t0 + 10_000);
+    expect(second.entries).toHaveLength(2);
+    expect(second.newlyActionable).toHaveLength(0);
+  });
+
+  it("renders SignalTransitionFeed with chime OFF by default and triggers 1-click AI handoff", () => {
+    const onSelectSymbol = vi.fn();
+    const onAnalyzeWithAI = vi.fn();
+    const btc = makeCoin("BTCUSDT");
+    const eth = makeCoin("ETHUSDT", {
+      signal_state: {
+        direction: "short",
+        candidate_direction: "short",
+        is_actionable: true,
+        dominant_regime: "trend",
+        transition: "flipped",
+      },
+    });
+
+    wrap(
+      <SignalTransitionFeed
+        coins={[btc, eth]}
+        timeframe="1h"
+        onSelectSymbol={onSelectSymbol}
+        onAnalyzeWithAI={onAnalyzeWithAI}
+      />
+    );
+
+    expect(screen.getByTestId("signal-transition-feed")).toBeTruthy();
+    expect(screen.getByTestId("transition-feed-count").textContent).toBe("2");
+    expect(screen.getByTestId("transition-entry-BTCUSDT-entered")).toBeTruthy();
+    expect(screen.getByTestId("transition-entry-ETHUSDT-flipped")).toBeTruthy();
+
+    // Audio chime defaults to OFF and persists to localStorage when toggled
+    const chimeBtn = screen.getByTestId("transition-feed-chime-toggle");
+    expect(chimeBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(chimeBtn);
+    expect(chimeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(window.localStorage.getItem(TRANSITION_CHIME_STORAGE_KEY)).toBe("1");
+
+    // Clicking card opens drawer; clicking AI button triggers 1-click handoff
+    fireEvent.click(screen.getByTestId("transition-entry-BTCUSDT-entered"));
+    expect(onSelectSymbol).toHaveBeenCalledWith("BTCUSDT");
+
+    fireEvent.click(screen.getByTestId("transition-ai-btn-ETHUSDT"));
+    expect(onAnalyzeWithAI).toHaveBeenCalledWith("ETHUSDT", expect.objectContaining({ symbol: "ETHUSDT" }));
+
+    expect(window.sessionStorage.getItem(TRANSITION_FEED_STORAGE_KEY)).toContain("BTCUSDT");
+  });
+
+  it("intersects MersadScript scan hits with dynamic Quant filters and shows QuantScoreCell", async () => {
+    mockFetchUnifiedKlines.mockResolvedValue({ klines: makeBullKlines(), source: "mock" });
+
+    const btc = makeCoin("BTCUSDT");
+    const doge = makeCoin("DOGEUSDT", {
+      derivatives: {
+        ...makeCoin("DOGEUSDT").derivatives!,
+        whale_retail_divergence: -0.25,
+        funding_rate: 0.0002,
+      },
+      signal_state: {
+        direction: "neutral",
+        candidate_direction: "long",
+        is_actionable: false,
+        dominant_regime: "chop",
+        transition: "steady",
+      },
+      quant: {
+        ...makeCoin("DOGEUSDT").quant,
+        expected_value_atr: -0.1,
+        ev_lcb: -0.4,
+      },
+    });
+
+    const intelMap = new Map<string, ScreenerCoinIntelligence>([
+      ["BTCUSDT", btc],
+      ["DOGEUSDT", doge],
+    ]);
+
+    const onFilterChange = vi.fn();
+    const onAnalyzeWithAI = vi.fn();
+
+    const { rerender } = wrap(
+      <ScriptScreenerPanel
+        candidates={[
+          { symbol: "BTCUSDT", lastPrice: 95000, priceChangePercent: 2.7, quoteVolume: 1e9 },
+          { symbol: "DOGEUSDT", lastPrice: 0.35, priceChangePercent: 1.1, quoteVolume: 5e8 },
+        ]}
+        timeframe="1h"
+        onTimeframeChange={vi.fn()}
+        onOpenSymbol={vi.fn()}
+        intelBySymbol={intelMap}
+        activeFilter="all"
+        onFilterChange={onFilterChange}
+        availableFilters={[
+          { value: "actionable", labelAr: "إشارات قابلة للتنفيذ", labelEn: "Actionable (EV LCB > 0)" },
+          { value: "whale-gt-retail", labelAr: "تباين الحيتان > التجزئة", labelEn: "Whales > Retail" },
+        ]}
+        onAnalyzeWithAI={onAnalyzeWithAI}
+      />
+    );
+
+    // Edit script to a guaranteed match (close > 0)
+    const textarea = screen.getByRole("textbox");
+    fireEvent.change(textarea, {
+      target: {
+        value: 'indicator "Always Match" overlay\nlet c = close\ndraw c name "C" color sky\nif c > 0 then\n  alert "hit at {close}"\nend',
+      },
+    });
+
+    const scanBtn = screen.getByRole("button", { name: /Scan with Script|مسح بالسكربت/i });
+    fireEvent.click(scanBtn);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("script-result-row-BTCUSDT")).toBeTruthy();
+      expect(screen.getByTestId("script-result-row-DOGEUSDT")).toBeTruthy();
+    });
+
+    // QuantScoreCell renders right alongside MersadScript output
+    expect(screen.getByTestId("quant-score-btn-BTCUSDT")).toBeTruthy();
+    expect(screen.getByTestId("quant-score-btn-DOGEUSDT")).toBeTruthy();
+
+    // Click dynamic filter pill -> calls onFilterChange("actionable")
+    fireEvent.click(screen.getByTestId("script-filter-pill-actionable"));
+    expect(onFilterChange).toHaveBeenCalledWith("actionable");
+
+    // Re-render with activeFilter="whale-gt-retail" -> intersects to BTCUSDT only
+    rerender(
+      <LocaleProvider>
+        <ChartProvider>
+          <ToastProvider>
+            <ScriptScreenerPanel
+              candidates={[
+                { symbol: "BTCUSDT", lastPrice: 95000, priceChangePercent: 2.7, quoteVolume: 1e9 },
+                { symbol: "DOGEUSDT", lastPrice: 0.35, priceChangePercent: 1.1, quoteVolume: 5e8 },
+              ]}
+              timeframe="1h"
+              onTimeframeChange={vi.fn()}
+              onOpenSymbol={vi.fn()}
+              intelBySymbol={intelMap}
+              activeFilter="whale-gt-retail"
+              onFilterChange={onFilterChange}
+              availableFilters={[
+                { value: "actionable", labelAr: "إشارات قابلة للتنفيذ", labelEn: "Actionable (EV LCB > 0)" },
+                { value: "whale-gt-retail", labelAr: "تباين الحيتان > التجزئة", labelEn: "Whales > Retail" },
+              ]}
+              onAnalyzeWithAI={onAnalyzeWithAI}
+            />
+          </ToastProvider>
+        </ChartProvider>
+      </LocaleProvider>
+    );
+
+    expect(screen.getByTestId("script-result-row-BTCUSDT")).toBeTruthy();
+    expect(screen.queryByTestId("script-result-row-DOGEUSDT")).toBeNull();
+    expect(screen.getByTestId("script-hybrid-count").textContent).toContain("1/2");
+
+    fireEvent.click(screen.getByTestId("script-ai-btn-BTCUSDT"));
+    expect(onAnalyzeWithAI).toHaveBeenCalledWith("BTCUSDT", btc);
+  });
+
+  it("launches 1-click Quant-to-AI-Chat handoff omitting null derivatives fields", async () => {
+    const bulkOnlyCoin = makeCoin("SOLUSDT", {
+      derivatives: {
+        ...makeCoin("SOLUSDT").derivatives!,
+        basis_pct: null,
+        positioning_tier: "bulk_only",
+        global_ls_ratio: null,
+      },
+    });
+    const fullCoin = makeCoin("SOLUSDT", {
+      derivatives: {
+        ...makeCoin("SOLUSDT").derivatives!,
+        basis_pct: null,
+        positioning_tier: "full",
+        global_ls_ratio: 1.22,
+        top_positions_ls_ratio: 1.91,
+      },
+    });
+    mockFetchSymbolIntel.mockResolvedValueOnce({ coin: fullCoin });
+
+    const navigate = vi.fn();
+    const setPrefillSymbol = vi.fn();
+
+    const qc = await launchQuantAIChatHandoff({
+      symbol: "SOLUSDT",
+      timeframe: "4h",
+      market: "crypto",
+      initialCoin: bulkOnlyCoin,
+      locale: "ar",
+      navigate,
+      setPrefillSymbol,
+    });
+
+    expect(mockFetchSymbolIntel).toHaveBeenCalledWith("SOLUSDT", "4h", "crypto", expect.anything());
+    expect(qc).not.toBeNull();
+    expect(qc?.derivatives?.top_positions_ls_ratio).toBe(1.91);
+    expect("basis_pct" in (qc?.derivatives ?? {})).toBe(false);
+
+    const store = useAIChatStore.getState();
+    expect(store.open).toBe(true);
+    expect(store.pendingChartAnalysis?.symbol).toBe("SOLUSDT");
+    expect(store.pendingChartAnalysis?.timeframe).toBe("4h");
+    expect(store.pendingChartAnalysis?.quantContext?.derivatives?.global_ls_ratio).toBe(1.22);
+    expect(setPrefillSymbol).toHaveBeenCalledWith("SOLUSDT");
+    expect(navigate).toHaveBeenCalledWith("/chart?symbol=SOLUSDT&interval=4h");
+
+    // Deterministic fallback summary also fuses non-null quantContext
+    const snap: CompactChartSnapshot = {
+      symbol: "SOLUSDT",
+      timeframe: "4h",
+      lastPrice: 210,
+      bias: "bullish",
+      confidence: 70,
+      trend: "bullish",
+      requestedSchools: ["smc"],
+      schoolFindings: [],
+      topLevels: [{ kind: "SR", price: 215, label: "Res" }],
+      liquidity: [],
+      consensusSummary: { bullVotes: 1, bearVotes: 0, neutralVotes: 0 },
+      bullCase: { trigger: 215, target: 225, invalidation: 205 },
+      bearCase: { trigger: 205, target: 195, invalidation: 216 },
+      activeIndicators: [],
+    };
+    const fallback = buildDeterministicSnapshotSummary(snap, "en", buildCompactQuantContext(fullCoin));
+    expect(fallback.reply).toContain("EV +0.45 ATR");
+    expect(fallback.reply).toContain("Global L/S 1.22");
+    expect(fallback.reply).toContain("TopPos L/S 1.91");
+    expect(fallback.reply).not.toContain("Basis ");
+  });
+
+  it("parses bilingual Tier-1 voice/text screener preset & quant filter commands", () => {
+    const c1 = parseTier1Command("افتح السكرينر على المشتقات ونسب L/S");
+    expect(c1?.actions[0].type).toBe("apply_screener_filter");
+    expect(c1?.actions[0].params).toMatchObject({ preset: "derivatives" });
+
+    const c2 = parseTier1Command("اعرض عملات ضغط التقلب");
+    expect(c2?.actions[0].type).toBe("apply_screener_filter");
+    expect(c2?.actions[0].params).toMatchObject({ preset: "quant", filter: "regime-coil" });
+
+    const c3 = parseTier1Command("اعرض الإشارات القابلة للتنفيذ في السكرينر");
+    expect(c3?.actions[0].type).toBe("apply_screener_filter");
+    expect(c3?.actions[0].params).toMatchObject({ preset: "quant", filter: "actionable" });
+
+    const c4 = parseTier1Command("اعرض العملات اللي الحيتان فيها أكثر من التجزئة");
+    expect(c4?.actions[0].type).toBe("apply_screener_filter");
+    expect(c4?.actions[0].params).toMatchObject({ preset: "derivatives", filter: "whale-gt-retail" });
+
+    const c5 = parseTier1Command("show squeeze stress coins");
+    expect(c5?.actions[0].params).toMatchObject({ preset: "quant", filter: "regime-squeeze_stress" });
+
+    const c6 = parseTier1Command("open screener derivatives");
+    expect(c6?.actions[0].params).toMatchObject({ preset: "derivatives" });
+
+    const sanitized = sanitizeScreenerFilter({
+      preset: "derivatives",
+      filter: "whale-gt-retail",
+      sort: "ev_lcb_desc",
+    });
+    expect(sanitized).toEqual({
+      preset: "derivatives",
+      filter: "whale-gt-retail",
+      sort: "ev_lcb",
+      order: "desc",
+    });
+    expect(buildScreenerFilterUrl(sanitized)).toBe(
+      "/screener?preset=derivatives&filter=whale-gt-retail&sort=ev_lcb&order=desc"
+    );
+  });
+});
