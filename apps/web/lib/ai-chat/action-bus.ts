@@ -1,6 +1,6 @@
 "use client";
 
-import { useAIChatStore } from "@/lib/stores/ai-chat-store";
+import { useAIChatStore, type ClearedDrawingsSnapshot } from "@/lib/stores/ai-chat-store";
 import { useAIStore } from "@/lib/stores/ai-store";
 import { useMarketStore, type ChartType, type SplitLayout, type Timeframe } from "@/lib/stores/market-store";
 import { useIndicatorStore } from "@/lib/stores/indicator-store";
@@ -212,6 +212,7 @@ export interface AppStoreBridge {
     opts?: { enableOverlay?: boolean }
   ) => void;
   setAIAnalysis?: (payload: AIAnalysisPayload | null) => void;
+  clearAIOverlay?: () => void;
   clearAIAnalysis?: () => void;
   addAlert?: (alert: {
     symbol: string;
@@ -458,6 +459,77 @@ export async function animateGhostCursorToAnchor(
   useAIChatStore.getState().setGhostCursor({ clicking: false });
 
   return true;
+}
+
+function captureAIOverlaySnapshot(): Omit<
+  ClearedDrawingsSnapshot,
+  "symbol" | "drawings" | "timestamp"
+> {
+  const ai = useAIStore.getState();
+  const hasOverlay = Boolean(ai.aiAnalysis || ai.aiZones.length > 0);
+  if (!hasOverlay) {
+    return { aiOverlayWasVisible: false, previousAIAnalysis: null };
+  }
+  return {
+    aiOverlayWasVisible: ai.aiBannerVisible || hasOverlay,
+    previousAIAnalysis: ai.aiAnalysis,
+    previousAIZones: ai.aiZones.map((z) => ({ ...z })),
+    previousAIBias: ai.aiBias,
+    previousAISummaryAr: ai.aiSummaryAr,
+    previousAISummaryEn: ai.aiSummaryEn,
+    previousAILayerVisibility: { ...ai.aiLayerVisibility },
+    previousAIShowAlternateWave: ai.aiShowAlternateWave,
+    previousAIShowAlternateHarmonic: ai.aiShowAlternateHarmonic,
+  };
+}
+
+function clearActiveAIOverlay(): void {
+  if (appStoreBridge?.clearAIOverlay) {
+    appStoreBridge.clearAIOverlay();
+  } else if (appStoreBridge?.setAIAnalysis) {
+    appStoreBridge.setAIAnalysis(null);
+  } else {
+    useAIStore.getState().applyAIAnalysisPayload(null);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.removeItem("mersadx:lastAI");
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }
+  // Guarantee overlay visibility flag is also turned off even if a custom bridge only cleared data
+  if (useAIStore.getState().aiBannerVisible) {
+    useAIStore.getState().setAIBannerVisible(false);
+  }
+}
+
+function restoreAIOverlaySnapshot(snap: ClearedDrawingsSnapshot): void {
+  const ai = useAIStore.getState();
+  if (snap.previousAIAnalysis) {
+    if (appStoreBridge?.setAIAnalysis) {
+      appStoreBridge.setAIAnalysis(snap.previousAIAnalysis);
+    } else {
+      ai.applyAIAnalysisPayload(snap.previousAIAnalysis);
+    }
+  } else if (snap.previousAIZones && snap.previousAIZones.length > 0) {
+    ai.applyAIAnalysis(
+      snap.previousAIZones,
+      snap.previousAIBias ?? "neutral",
+      snap.previousAISummaryAr ?? "",
+      snap.previousAISummaryEn ?? ""
+    );
+  }
+  if (snap.previousAILayerVisibility) {
+    ai.setAILayerVisibilityState(snap.previousAILayerVisibility);
+  }
+  if (snap.previousAIShowAlternateWave !== undefined) {
+    ai.setAIShowAlternateWave(snap.previousAIShowAlternateWave);
+  }
+  if (snap.previousAIShowAlternateHarmonic !== undefined) {
+    ai.setAIShowAlternateHarmonic(snap.previousAIShowAlternateHarmonic);
+  }
+  ai.setAIBannerVisible(snap.aiOverlayWasVisible ?? true);
 }
 
 function buildSafetyConfirmation(action: ChatAction): ConfirmationPayload {
@@ -802,16 +874,18 @@ function executeCoreAction(
     }
     case "clear_drawings":
     case "request_clear_drawings": {
-      // Hands-free immediate execution with Undo snapshot (ZERO ConfirmationCard!)
+      // Hands-free immediate execution: clear BOTH drawings AND live AI overlay, with full Undo snapshot
       const activeSymbol = useMarketStore.getState().symbol;
       const toClear = useDrawingStore
         .getState()
         .drawings.filter((d) => !d.locked && (!d.symbol || d.symbol === activeSymbol));
-      if (toClear.length > 0) {
+      const aiSnap = captureAIOverlaySnapshot();
+      if (toClear.length > 0 || aiSnap.aiOverlayWasVisible) {
         useAIChatStore.getState().pushClearedDrawingsSnapshot({
           symbol: activeSymbol,
           drawings: toClear,
           timestamp: Date.now(),
+          ...aiSnap,
         });
       }
       if (appStoreBridge?.clearDrawings) {
@@ -819,20 +893,15 @@ function executeCoreAction(
       } else {
         useDrawingStore.getState().clearDrawings(activeSymbol);
       }
-      if (action.params.clearAI) {
-        if (appStoreBridge?.clearAIAnalysis) {
-          appStoreBridge.clearAIAnalysis();
-        } else {
-          useAIStore.getState().clearAIAnalysis();
-        }
-      }
+      clearActiveAIOverlay();
       return {
         ok: true,
-        messageAr: `تم مسح جميع الرسومات على ${activeSymbol}. قل «تراجع» لاستعادتها.`,
-        messageEn: `Cleared all drawings on ${activeSymbol}. Say 'undo' to restore.`,
+        messageAr: `تم مسح جميع الرسومات والتحليل الذكي على ${activeSymbol}. قل «تراجع» لاستعادتها.`,
+        messageEn: `Cleared all drawings and AI overlay on ${activeSymbol}. Say 'undo' to restore.`,
       };
     }
     case "clear_ai_drawings": {
+      // Clear AI-promoted drawings AND live AI overlay while preserving user manual drawings
       const activeSymbol = useMarketStore.getState().symbol;
       const aiDrawings = useDrawingStore
         .getState()
@@ -842,11 +911,13 @@ function executeCoreAction(
             !d.locked &&
             (!d.symbol || d.symbol === activeSymbol)
         );
-      if (aiDrawings.length > 0) {
+      const aiSnap = captureAIOverlaySnapshot();
+      if (aiDrawings.length > 0 || aiSnap.aiOverlayWasVisible) {
         useAIChatStore.getState().pushClearedDrawingsSnapshot({
           symbol: activeSymbol,
           drawings: aiDrawings,
           timestamp: Date.now(),
+          ...aiSnap,
         });
       }
       if (appStoreBridge?.deleteAiPromotedDrawings) {
@@ -858,22 +929,16 @@ function executeCoreAction(
             activeSymbol,
           });
       }
-      if (action.params.clearOverlay) {
-        if (appStoreBridge?.clearAIAnalysis) {
-          appStoreBridge.clearAIAnalysis();
-        } else {
-          useAIStore.getState().clearAIAnalysis();
-        }
-      }
+      clearActiveAIOverlay();
       return {
         ok: true,
-        messageAr: `تم مسح رسومات الذكاء الاصطناعي (${aiDrawings.length}) على ${activeSymbol}.`,
-        messageEn: `Cleared ${aiDrawings.length} AI drawings on ${activeSymbol}.`,
+        messageAr: `تم مسح رسومات الذكاء الاصطناعي (${aiDrawings.length}) والتحليل الذكي على ${activeSymbol}.`,
+        messageEn: `Cleared ${aiDrawings.length} AI drawings and AI overlay on ${activeSymbol}.`,
       };
     }
     case "undo_drawings": {
       const snap = useAIChatStore.getState().popClearedDrawingsSnapshot();
-      if (!snap || snap.drawings.length === 0) {
+      if (!snap || (snap.drawings.length === 0 && !snap.aiOverlayWasVisible)) {
         return {
           ok: true,
           messageAr: "لا توجد رسومات محذوفة لاستعادتها.",
@@ -887,10 +952,17 @@ function executeCoreAction(
           useDrawingStore.getState().addDrawing(d, snap.symbol);
         }
       }
+      if (snap.aiOverlayWasVisible) {
+        restoreAIOverlaySnapshot(snap);
+      }
       return {
         ok: true,
-        messageAr: `تمت استعادة ${snap.drawings.length} رسم على ${snap.symbol}.`,
-        messageEn: `Restored ${snap.drawings.length} drawings on ${snap.symbol}.`,
+        messageAr: snap.aiOverlayWasVisible
+          ? `تمت استعادة ${snap.drawings.length} رسم والتحليل الذكي على ${snap.symbol}.`
+          : `تمت استعادة ${snap.drawings.length} رسم على ${snap.symbol}.`,
+        messageEn: snap.aiOverlayWasVisible
+          ? `Restored ${snap.drawings.length} drawings and AI overlay on ${snap.symbol}.`
+          : `Restored ${snap.drawings.length} drawings on ${snap.symbol}.`,
       };
     }
     case "create_alert":

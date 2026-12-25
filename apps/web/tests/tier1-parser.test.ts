@@ -171,13 +171,37 @@ describe("tier1-parser (0-token AR/EN local command parser)", () => {
     });
   });
 
-  it("routes clear drawings to instant clear_drawings action type", () => {
-    expect(parseTier1Command("امسح الرسومات")?.actions[0]?.type).toBe(
-      "clear_drawings"
-    );
-    expect(parseTier1Command("clear drawings")?.actions[0]?.type).toBe(
-      "clear_drawings"
-    );
+  it("routes clear drawings (including trailing 'على الشارت') to instant clear_drawings and never hijacks to navigate('/chart')", () => {
+    const clearPhrases = [
+      "امسح الرسومات",
+      "clear drawings",
+      "احذف جميع الرسومات من على الشارت",
+      "احذف كل الرسومات",
+      "امسح الرسومات من الشارت",
+      "امسح جميع الرسوم",
+      "شيل الرسومات",
+      "أزل كل الرسومات على الشارت",
+      "نظف الشارت",
+      "delete all drawings from the chart",
+      "remove all drawings",
+      "clear chart drawings",
+    ];
+    for (const phrase of clearPhrases) {
+      const parsed = parseTier1Command(phrase, { currentRoute: "/chart" });
+      expect(parsed?.intent, `expected clear_drawings for: ${phrase}`).toBe("clear_drawings");
+      expect(parsed?.actions[0]?.type, `expected clear_drawings action for: ${phrase}`).toBe(
+        "clear_drawings"
+      );
+      expect(parsed?.actions[0]?.params.clearAI).toBe(true);
+    }
+
+    // Explicit chart navigation still works, while mutation/analysis sentences never hijack to /chart
+    expect(parseTier1Command("خذني للشارت")?.actions[0]?.params.path).toBe("/chart");
+    expect(parseTier1Command("روح للشارت")?.actions[0]?.params.path).toBe("/chart");
+    expect(parseTier1Command("go to chart")?.actions[0]?.params.path).toBe("/chart");
+    expect(parseTier1Command("افتح صفحة الشارت")?.actions[0]?.params.path).toBe("/chart");
+    expect(parseTier1Command("اكتب ملاحظة على الشارت")).toBeNull();
+    expect(parseTier1Command("غير شيء في الشارت")).toBeNull();
   });
 
   it("parses panel opens (news, script editor, alerts, calendar)", () => {

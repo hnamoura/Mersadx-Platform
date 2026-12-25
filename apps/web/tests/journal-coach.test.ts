@@ -742,12 +742,14 @@ describe("VoiceInputButton", () => {
     class FakeMR {
       state = "inactive";
       mimeType = "audio/webm";
+      onstart: any = null;
       ondataavailable: any = null;
       onstop: any = null;
       static isTypeSupported = () => true;
       start(timeslice?: number) {
         mrStartArg = timeslice;
         this.state = "recording";
+        this.onstart?.();
       }
       stop() {
         this.state = "inactive";
@@ -848,6 +850,7 @@ describe("VoiceInputButton", () => {
     class FakeMR {
       state = "inactive";
       mimeType = "audio/webm";
+      onstart: any = null;
       ondataavailable: any = null;
       onstop: any = null;
       static isTypeSupported = () => true;
@@ -856,6 +859,7 @@ describe("VoiceInputButton", () => {
       }
       start() {
         this.state = "recording";
+        this.onstart?.();
       }
       stop() {
         this.state = "inactive";
@@ -1035,6 +1039,128 @@ describe("VoiceInputButton", () => {
       }
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("shows 'initializing' before 'recording' and keeps live preview when Whisper returns rejected_garble", async () => {
+    const origMR = (window as any).MediaRecorder;
+    const origMD = navigator.mediaDevices;
+    const srInstances: any[] = [];
+    let mrInstance: any = null;
+    let resolveMic!: (stream: any) => void;
+
+    class FakeSR {
+      lang = "";
+      continuous = false;
+      interimResults = false;
+      onresult: any = null;
+      onerror: any = null;
+      onend: any = null;
+      start = vi.fn();
+      stop = vi.fn();
+      abort = vi.fn();
+      constructor() {
+        srInstances.push(this);
+      }
+    }
+    class FakeMR {
+      state = "inactive";
+      mimeType = "audio/webm";
+      onstart: any = null;
+      ondataavailable: any = null;
+      onstop: any = null;
+      static isTypeSupported = () => true;
+      constructor() {
+        mrInstance = this;
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["opus-bytes"], { type: "audio/webm" }) });
+        this.onstop?.();
+      }
+    }
+
+    (window as any).SpeechRecognition = FakeSR;
+    (window as any).MediaRecorder = FakeMR;
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockImplementation(
+          () =>
+            new Promise((resolve) => {
+              resolveMic = resolve;
+            })
+        ),
+      },
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify({ text: "", provider: "groq-whisper", rejected_garble: true }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const onTranscript = vi.fn();
+    try {
+      render(
+        React.createElement(VoiceInputButton, {
+          locale: "ar",
+          value: "",
+          onTranscript,
+        })
+      );
+
+      // Click mic -> shows initializing while getUserMedia is pending
+      fireEvent.click(screen.getByTestId("ai-chat-voice-btn"));
+      expect(screen.getByTestId("voice-initializing-pill").textContent).toContain(
+        "جاري فتح الميكروفون..."
+      );
+      expect(screen.queryByTestId("voice-recording-pill")).toBeNull();
+
+      // Resolve getUserMedia -> still initializing until MediaRecorder.onstart fires
+      await act(async () => {
+        resolveMic({ getTracks: () => [{ stop: vi.fn() }] });
+      });
+      expect(screen.getByTestId("voice-initializing-pill")).toBeTruthy();
+      expect(screen.queryByTestId("voice-recording-pill")).toBeNull();
+
+      // Fire onstart -> transitions to recording ("تحدث الآن...") and starts SpeechRecognition
+      act(() => {
+        mrInstance.onstart?.();
+      });
+      expect(screen.getByTestId("voice-recording-pill").textContent).toContain("تحدث الآن...");
+      expect(srInstances).toHaveLength(1);
+
+      // Live browser speech preview captured clean Arabic phrase
+      act(() => {
+        srInstances[0].onresult({
+          resultIndex: 0,
+          results: [{ isFinal: true, 0: { transcript: "احذف جميع الرسومات من على الشارت" } }],
+        });
+      });
+
+      // Stop -> Whisper returns rejected_garble: true -> keeps clean live preview text!
+      await act(async () => {
+        fireEvent.click(screen.getByTestId("ai-chat-voice-btn"));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const sentForm = fetchSpy.mock.calls[0][1]?.body as FormData;
+      expect(sentForm.get("locale")).toBe("ar");
+      expect(onTranscript).toHaveBeenLastCalledWith("احذف جميع الرسومات من على الشارت");
+    } finally {
+      (window as any).MediaRecorder = origMR;
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: origMD,
+      });
     }
   });
 });

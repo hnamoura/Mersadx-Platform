@@ -469,6 +469,7 @@ test("primary Groq Whisper MediaRecorder mode fills composer and requires strict
     class FakeMediaRecorder {
       state = "inactive";
       mimeType = "audio/webm";
+      onstart: (() => void) | null = null;
       ondataavailable: ((ev: { data: Blob }) => void) | null = null;
       onstop: (() => void) | null = null;
       static isTypeSupported() {
@@ -476,6 +477,7 @@ test("primary Groq Whisper MediaRecorder mode fills composer and requires strict
       }
       start() {
         this.state = "recording";
+        this.onstart?.();
       }
       stop() {
         this.state = "inactive";
@@ -564,6 +566,7 @@ test("dual-track voice shows live words and auto-submits cleanly on 'أوكي أ
     class FakeMR {
       state = "inactive";
       mimeType = "audio/webm";
+      onstart: (() => void) | null = null;
       ondataavailable: ((ev: { data: Blob }) => void) | null = null;
       onstop: (() => void) | null = null;
       static isTypeSupported() {
@@ -571,6 +574,7 @@ test("dual-track voice shows live words and auto-submits cleanly on 'أوكي أ
       }
       start() {
         this.state = "recording";
+        this.onstart?.();
       }
       stop() {
         this.state = "inactive";

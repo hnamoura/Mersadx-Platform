@@ -91,6 +91,7 @@ export const GlobalAIChatMount: React.FC = () => {
         }
       },
       setAIAnalysis: (payload) => setAIAnalysisPayload(payload),
+      clearAIOverlay: () => setAIAnalysisPayload(null),
       clearAIAnalysis: () => setAIAnalysisPayload(null),
       addAlert: (alert) => addAlert(alert as Parameters<typeof addAlert>[0]),
       placePaperOrder: (order) =>

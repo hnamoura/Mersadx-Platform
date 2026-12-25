@@ -159,7 +159,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
   const [hasMediaRecorder, setHasMediaRecorder] = React.useState(false);
   const [hasSpeechRec, setHasSpeechRec] = React.useState(false);
   const [mode, setMode] = React.useState<
-    "idle" | "recording" | "countdown" | "transcribing" | "fallback"
+    "idle" | "initializing" | "recording" | "countdown" | "transcribing" | "fallback"
   >("idle");
   const [elapsedSec, setElapsedSec] = React.useState(0);
   const [countdownSec, setCountdownSec] = React.useState(COUNTDOWN_SECONDS);
@@ -197,7 +197,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
   const unmountedRef = React.useRef(false);
   const modeRef = React.useRef<
-    "idle" | "recording" | "countdown" | "transcribing" | "fallback"
+    "idle" | "initializing" | "recording" | "countdown" | "transcribing" | "fallback"
   >("idle");
   const onTranscriptRef = React.useRef(onTranscript);
   const onAutoSubmitRef = React.useRef(onAutoSubmit);
@@ -260,7 +260,15 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
   }, [clearCountdownTimer]);
 
   const setActiveMode = React.useCallback(
-    (next: "idle" | "recording" | "countdown" | "transcribing" | "fallback") => {
+    (
+      next:
+        | "idle"
+        | "initializing"
+        | "recording"
+        | "countdown"
+        | "transcribing"
+        | "fallback"
+    ) => {
       modeRef.current = next;
       if (!unmountedRef.current) setMode(next);
       onListeningChangeRef.current?.(
@@ -408,6 +416,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     if (
       modeRef.current === "countdown" ||
       modeRef.current === "transcribing" ||
+      modeRef.current === "initializing" ||
       modeRef.current === "idle" ||
       !autoSendRef.current ||
       !hasSpokenRef.current ||
@@ -630,11 +639,15 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     manualStopRef.current = false;
     audioChunksRef.current = [];
     setInterimText("");
+    setElapsedSec(0);
+    setActiveMode("initializing");
 
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
+      manualStopRef.current = true;
+      setActiveMode("idle");
       showTempError(
         localeRef.current === "ar"
           ? "تعذر الوصول إلى الميكروفون. تحقق من الأذونات."
@@ -645,6 +658,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
     if (unmountedRef.current || manualStopRef.current) {
       stream.getTracks().forEach((t) => t.stop());
+      setActiveMode("idle");
       return;
     }
 
@@ -663,6 +677,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
       if (getSpeechRecognitionCtor()) {
         startLiveSpeechTrack(true);
       } else {
+        setActiveMode("idle");
         showTempError(
           localeRef.current === "ar"
             ? "المتصفح لا يدعم تسجيل الصوت."
@@ -673,23 +688,46 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
     }
 
     mediaRecorderRef.current = recorder;
-    setElapsedSec(0);
-    setActiveMode("recording");
 
-    const startedAt = Date.now();
-    recordTimerRef.current = setInterval(() => {
-      if (!unmountedRef.current) {
-        setElapsedSec(
-          Math.min(MAX_RECORDING_SECONDS, Math.floor((Date.now() - startedAt) / 1000))
-        );
+    let didEnterRecording = false;
+    const enterRecordingState = () => {
+      if (
+        didEnterRecording ||
+        unmountedRef.current ||
+        manualStopRef.current ||
+        pendingActionRef.current === "discard"
+      ) {
+        return;
       }
-    }, 500);
+      didEnterRecording = true;
+      lastSpeechAtRef.current = Date.now();
+      setElapsedSec(0);
+      setActiveMode("recording");
 
-    maxDurationTimerRef.current = setTimeout(() => {
-      if (modeRef.current === "recording" || modeRef.current === "countdown") {
-        finishCapture(autoSendRef.current ? "auto" : "manual", true);
+      const startedAt = Date.now();
+      recordTimerRef.current = setInterval(() => {
+        if (!unmountedRef.current) {
+          setElapsedSec(
+            Math.min(MAX_RECORDING_SECONDS, Math.floor((Date.now() - startedAt) / 1000))
+          );
+        }
+      }, 500);
+
+      maxDurationTimerRef.current = setTimeout(() => {
+        if (modeRef.current === "recording" || modeRef.current === "countdown") {
+          finishCapture(autoSendRef.current ? "auto" : "manual", true);
+        }
+      }, MAX_RECORDING_SECONDS * 1000);
+
+      // Start SpeechRecognition cleanly in parallel once mic capture is actually live
+      if (getSpeechRecognitionCtor()) {
+        startLiveSpeechTrack(false);
       }
-    }, MAX_RECORDING_SECONDS * 1000);
+      // Track B: RMS silence detector (VAD) for smart 2.5s silence -> 2s countdown auto-send
+      startSilenceWatcher();
+    };
+
+    recorder.onstart = enterRecordingState;
 
     recorder.ondataavailable = (ev: BlobEvent) => {
       if (ev.data && ev.data.size > 0) {
@@ -740,12 +778,19 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
       })
         .then((res) => {
           if (unmountedRef.current || pendingActionRef.current === "discard") return;
-          const polished = res.text
+          const useWhisper = !res.rejected_garble && Boolean(res.text);
+          const polished = useWhisper
             ? joinVoiceChunks(prefixTextRef.current, res.text)
             : liveFallbackText;
           setActiveMode("idle");
           if (polished) {
             deliverFinalText(polished, intent, stripCmd);
+          } else if (res.rejected_garble) {
+            showTempError(
+              localeRef.current === "ar"
+                ? "لم يتضح الصوت — حاول التحدث مجدداً."
+                : "Audio was unclear — please try again."
+            );
           }
         })
         .catch((err) => {
@@ -784,12 +829,6 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
     try {
       recorder.start(RECORDER_TIMESLICE_MS);
-      // Track A: run SpeechRecognition in parallel strictly for live streaming preview
-      if (getSpeechRecognitionCtor()) {
-        startLiveSpeechTrack(false);
-      }
-      // Track B: RMS silence detector (VAD) for smart 2.5s silence -> 2s countdown auto-send
-      startSilenceWatcher();
     } catch {
       clearAllTimers();
       mediaRecorderRef.current = null;
@@ -849,6 +888,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
   if (!hasMediaRecorder && !hasSpeechRec) return null;
 
+  const isInitializing = mode === "initializing";
   const isListening =
     mode === "recording" || mode === "countdown" || mode === "fallback";
   const isTranscribing = mode === "transcribing";
@@ -871,6 +911,12 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
 
   const handleToggle = () => {
     if (disabled || isTranscribing) return;
+
+    if (modeRef.current === "initializing") {
+      manualStopRef.current = true;
+      setActiveMode("idle");
+      return;
+    }
 
     if (modeRef.current !== "idle") {
       // Clicking Stop always polishes with Whisper and leaves text editable (never auto-sends)
@@ -900,28 +946,44 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
   };
 
   const label =
-    mode === "countdown"
+    mode === "initializing"
       ? locale === "ar"
-        ? `إرسال تلقائي خلال ${countdownSec}ث... اضغط للتعديل`
-        : `Auto-sending in ${countdownSec}s... click to edit`
-      : mode === "recording"
+        ? "جاري فتح الميكروفون..."
+        : "Opening mic..."
+      : mode === "countdown"
         ? locale === "ar"
-          ? "جاري التسجيل... اضغط لإيقاف والتعديل أو قل أوكي أرسل"
-          : "Recording... click to stop & edit or say ok send"
-        : mode === "transcribing"
+          ? `إرسال تلقائي خلال ${countdownSec}ث... اضغط للتعديل`
+          : `Auto-sending in ${countdownSec}s... click to edit`
+        : mode === "recording"
           ? locale === "ar"
-            ? "جارٍ تحسين النص عبر Whisper…"
-            : "Polishing transcript with Whisper…"
-          : mode === "fallback"
+            ? "تحدث الآن... اضغط للإيقاف والتعديل أو قل أوكي أرسل"
+            : "Speak now... click to stop & edit or say ok send"
+          : mode === "transcribing"
             ? locale === "ar"
-              ? "إيقاف التسجيل — راجع النص أو قل أوكي أرسل"
-              : "Stop recording — review text or say ok send"
-            : locale === "ar"
-              ? "إدخال صوتي مباشر (مع Whisper و«أوكي أرسل»)"
-              : "Live voice input (Whisper + 'ok send')";
+              ? "جارٍ تحسين النص عبر Whisper…"
+              : "Polishing transcript with Whisper…"
+            : mode === "fallback"
+              ? locale === "ar"
+                ? "إيقاف التسجيل — راجع النص أو قل أوكي أرسل"
+                : "Stop recording — review text or say ok send"
+              : locale === "ar"
+                ? "إدخال صوتي مباشر (مع Whisper و«أوكي أرسل»)"
+                : "Live voice input (Whisper + 'ok send')";
 
   return (
     <div className="relative flex items-center shrink-0">
+      {mode === "initializing" && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="voice-initializing-pill"
+          className="absolute bottom-full mb-2 start-0 flex items-center gap-2 whitespace-nowrap rounded-lg bg-surface border border-accent/60 px-2.5 py-1 text-[11px] text-text shadow-lg z-20"
+        >
+          <Loader2 className="w-3 h-3 text-accent animate-spin shrink-0" />
+          <span>{locale === "ar" ? "جاري فتح الميكروفون..." : "Opening mic..."}</span>
+        </div>
+      )}
+
       {mode === "recording" && (
         <div
           role="status"
@@ -934,7 +996,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
             {formatTimer(elapsedSec)}
           </span>
           <span className="truncate max-w-[160px]">
-            {locale === "ar" ? "جاري التسجيل..." : "Recording..."}
+            {locale === "ar" ? "تحدث الآن..." : "Speak now..."}
           </span>
           <button
             type="button"
@@ -1047,7 +1109,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
         onClick={handleToggle}
         disabled={disabled || isTranscribing}
         aria-pressed={isListening}
-        aria-busy={isTranscribing}
+        aria-busy={isInitializing || isTranscribing}
         aria-label={label}
         title={label}
         className={`relative w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 transition-colors disabled:opacity-60 ${
@@ -1055,7 +1117,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
             ? "bg-accent/15 border-accent text-accent"
             : isListening
               ? "bg-down/15 border-down text-down"
-              : isTranscribing
+              : isInitializing || isTranscribing
                 ? "bg-accent/15 border-accent text-accent"
                 : "bg-surface border-border text-muted hover:text-text hover:border-accent"
         }`}
@@ -1068,7 +1130,7 @@ export const VoiceInputButton: React.FC<ChatSlotProps["voice_input"]> = ({
             }`}
           />
         )}
-        {isTranscribing ? (
+        {isInitializing || isTranscribing ? (
           <Loader2 className="w-3.5 h-3.5 animate-spin" />
         ) : isListening ? (
           <Square className="w-3 h-3 fill-current" />

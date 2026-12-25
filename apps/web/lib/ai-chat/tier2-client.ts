@@ -324,7 +324,7 @@ export async function transcribeAudioEndpoint(
   locale: "ar" | "en",
   filename = "recording.webm",
   options?: { stripSendCommand?: boolean }
-): Promise<{ text: string; provider: string }> {
+): Promise<{ text: string; provider: string; rejected_garble?: boolean }> {
   const url = `${getApiBaseUrl()}/api/v1/ai/transcribe`;
   const headers = await getAuthFetchHeaders();
   const form = new FormData();
@@ -379,9 +379,14 @@ export async function transcribeAudioEndpoint(
     );
   }
 
-  const data = (await resp.json()) as { text?: unknown; provider?: unknown };
+  const data = (await resp.json()) as {
+    text?: unknown;
+    provider?: unknown;
+    rejected_garble?: unknown;
+  };
   return {
     text: typeof data?.text === "string" ? data.text.trim() : "",
     provider: typeof data?.provider === "string" ? data.provider : "groq-whisper",
+    rejected_garble: data?.rejected_garble === true,
   };
 }

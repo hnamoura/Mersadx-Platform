@@ -221,6 +221,68 @@ describe("Phase F ALL 15 AI schools, hands-free execution & chart controls", () 
     expect(useDrawingStore.getState().drawings).toHaveLength(2);
   });
 
+  it("clears BOTH drawings AND live AI overlay on 'احذف جميع الرسومات من على الشارت' (keeping indicators) and restores BOTH on undo", async () => {
+    const ctx = makeCtx("ar");
+    const clearDrawingsSpy = vi.fn(() => {
+      useDrawingStore.getState().clearDrawings("BTCUSDT");
+    });
+    const clearAIOverlaySpy = vi.fn(() => {
+      useAIStore.getState().applyAIAnalysisPayload(null);
+    });
+    const setAIAnalysisSpy = vi.fn((payload) => {
+      useAIStore.getState().applyAIAnalysisPayload(payload);
+    });
+    registerAppStoreBridge({
+      clearDrawings: clearDrawingsSpy,
+      clearAIOverlay: clearAIOverlaySpy,
+      setAIAnalysis: setAIAnalysisSpy,
+    });
+
+    // Seed manual drawing + technical indicator (EMA) + live AI overlay (patterns/zones/invalidation)
+    useDrawingStore.getState().addDrawing(
+      {
+        id: "manual-1",
+        tool: "trendline",
+        color: "#22c55e",
+        visible: true,
+        source: "user",
+        points: [],
+      },
+      "BTCUSDT"
+    );
+    useIndicatorStore.getState().addIndicatorInstance({
+      id: "ema-20",
+      defId: "ema",
+      visible: true,
+      panel: "price",
+      params: { period: 20 },
+    });
+    const aiPayload = analyzeChartLocally(makeBars(60), ["patterns"] as AISchool[], "BTCUSDT", "1h");
+    useAIStore.getState().applyAIAnalysisPayload(aiPayload);
+    expect(useAIStore.getState().aiAnalysis).not.toBeNull();
+    expect(useAIStore.getState().aiBannerVisible).toBe(true);
+
+    // Exact live QA phrase must hit Tier 1 clear_drawings (NEVER navigate('/chart'))
+    const res = await dispatchUserPrompt("احذف جميع الرسومات من على الشارت", ctx);
+    expect(res.tier).toBe("tier1");
+    expect(ctx.navigate).not.toHaveBeenCalled();
+    expect(clearDrawingsSpy).toHaveBeenCalledTimes(1);
+    expect(clearAIOverlaySpy).toHaveBeenCalledTimes(1);
+    expect(useDrawingStore.getState().drawings).toHaveLength(0);
+    expect(useAIStore.getState().aiAnalysis).toBeNull();
+    expect(useAIStore.getState().aiZones).toHaveLength(0);
+    expect(useAIStore.getState().aiBannerVisible).toBe(false);
+    // Standard technical indicators (EMA) stay untouched
+    expect(useIndicatorStore.getState().activeIndicators.map((i) => i.defId)).toEqual(["ema"]);
+
+    // Undo restores BOTH drawings AND live AI overlay
+    await dispatchUserPrompt("تراجع", ctx);
+    expect(useDrawingStore.getState().drawings.map((d) => d.id)).toEqual(["manual-1"]);
+    expect(useAIStore.getState().aiAnalysis).not.toBeNull();
+    expect(useAIStore.getState().aiBannerVisible).toBe(true);
+    expect(setAIAnalysisSpy).toHaveBeenCalledTimes(1);
+  });
+
   it("executes chart types, indicator removal, layout split, watchlist add/remove, and view actions", async () => {
     const ctx = makeCtx("ar");
     const viewSpy = vi.fn();

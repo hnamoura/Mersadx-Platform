@@ -199,6 +199,42 @@ const COMPOUND_EN_RE =
 const COMPOUND_AR_RE =
   /(?:^|\s)(?:ثم\s+|و)(?:حلل|ارسم|اكتب|اضف|افتح|اعرض|اظهر|اخف|شغل|عطل|فعل|نبهني|اشتر|بع|قارن|راجع|اشرح|لخص|اخبرني|ابحث|فلتر|حول|بدل|امسح|احذف)/;
 
+const CHART_LOCATION_TAIL_AR = "(?:\\s+(?:من\\s+علي\\s+الشارت|من\\s+الشارت|علي\\s+الشارت|في\\s+الشارت|بالكامل|كلها|الكل))?";
+const CHART_LOCATION_TAIL_EN = "(?:\\s+(?:from|on|off)\\s+(?:the\\s+)?chart|\\s+completely)?";
+
+const CLEAR_AI_DRAWINGS_AR_RE = new RegExp(
+  `^(?:من\\s+فضلك\\s+|لو\\s+سمحت\\s+)?(?:امسح|احذف|مسح|حذف|شيل|ازل|ازاله)\\s+(?:جميع\\s+|كل\\s+)?(?:رسومات\\s+(?:الذكاء(?:\\s+الاصطناعي)?|ai|التحليل\\s+الذكي)|التحليل(?:\\s+الذكي)?)${CHART_LOCATION_TAIL_AR}$`
+);
+const CLEAR_AI_DRAWINGS_EN_RE = new RegExp(
+  `^(?:please\\s+)?(?:clear|delete|remove|wipe)\\s+(?:all\\s+)?(?:the\\s+)?ai\\s+(?:drawings?|overlays?|analysis)${CHART_LOCATION_TAIL_EN}$`
+);
+
+const CLEAR_ALL_DRAWINGS_AR_RE = new RegExp(
+  `^(?:من\\s+فضلك\\s+|لو\\s+سمحت\\s+)?(?:(?:احذف|امسح|حذف|مسح|شيل|ازل|ازاله)\\s+(?:جميع\\s+|كل\\s+|كافه\\s+|كامل\\s+)?(?:الرسومات|رسومات|الرسوم|رسوم)|(?:نظف|تنظيف)\\s+(?:الشارت|الرسم\\s+البياني))${CHART_LOCATION_TAIL_AR}$`
+);
+const CLEAR_ALL_DRAWINGS_EN_RE = new RegExp(
+  `^(?:please\\s+)?(?:(?:clear|delete|remove|wipe)\\s+(?:all\\s+)?(?:the\\s+|chart\\s+|my\\s+)?drawings?|clean\\s+(?:the\\s+)?chart)${CHART_LOCATION_TAIL_EN}$`
+);
+
+const HIDE_DRAWINGS_AR_RE = new RegExp(
+  `^(?:اخف|اخفي|اخفاء)\\s+(?:جميع\\s+|كل\\s+)?(?:الرسومات|الرسوم)${CHART_LOCATION_TAIL_AR}$`
+);
+const SHOW_DRAWINGS_AR_RE = new RegExp(
+  `^(?:اظهر|اظهار|اعرض|عرض)\\s+(?:جميع\\s+|كل\\s+)?(?:الرسومات|الرسوم)${CHART_LOCATION_TAIL_AR}$`
+);
+const HIDE_DRAWINGS_EN_RE = new RegExp(
+  `^hide\\s+(?:all\\s+)?(?:the\\s+)?drawings?${CHART_LOCATION_TAIL_EN}$`
+);
+const SHOW_DRAWINGS_EN_RE = new RegExp(
+  `^show\\s+(?:all\\s+)?(?:the\\s+)?drawings?${CHART_LOCATION_TAIL_EN}$`
+);
+
+const MUTATION_OR_ANALYSIS_VERB_RE =
+  /(?:^|\s)(?:احذف|امسح|شيل|ازل|ارسم|حلل|اكتب|اضف|غير|حذف|مسح|رسم|تحليل|اخف|اخفي|اظهر|عطل|فعل|شغل|نظف|تراجع|delete|clear|remove|draw|analyze|analyse|write|add|change|hide|show|clean|wipe|undo)(?:$|\s)/;
+
+const EXPLICIT_CHART_NAV_RE =
+  /^(?:(?:خذني|ودني|روح|اذهب|انتقل|توجه|رجعني)\s+(?:للشارت|الي\s+الشارت|علي\s+الشارت|لصفحه\s+الشارت)|افتح\s+صفحه\s+الشارت|الشارت|شارت|الرسم\s+البياني|(?:go\s+to|take\s+me\s+to|navigate\s+to|switch\s+to|open)\s+(?:the\s+)?chart(?:\s+page)?|chart)$/;
+
 function isComplexPrompt(raw: string, normalized: string): boolean {
   if (normalized.split(" ").length > 10) return true;
   if (/[؟?]/.test(raw) && normalized.split(" ").length >= 3) return true;
@@ -287,8 +323,10 @@ export function parseTier1Command(
     };
   }
 
-  // 0b. Clear AI-only drawings — instant Tier 1 (preserves manual drawings!)
+  // 0b. Clear AI-only drawings + live AI overlay — instant Tier 1 (preserves manual drawings!)
   if (
+    CLEAR_AI_DRAWINGS_AR_RE.test(norm) ||
+    CLEAR_AI_DRAWINGS_EN_RE.test(norm) ||
     hasAnyPhrase(norm, [
       "امسح رسومات الذكاء الاصطناعي",
       "امسح رسومات ai",
@@ -301,7 +339,6 @@ export function parseTier1Command(
       "clear ai analysis",
     ])
   ) {
-    const clearOverlay = hasAnyPhrase(norm, ["امسح التحليل", "احذف التحليل", "clear ai analysis"]);
     return {
       intent: "clear_ai_drawings",
       actions: [
@@ -310,16 +347,18 @@ export function parseTier1Command(
           target_anchor: "drawing-rail-visibility-btn",
           label_ar: "مسح رسومات الذكاء الاصطناعي",
           label_en: "Clear AI drawings",
-          params: { clearOverlay },
+          params: { clearOverlay: true },
         },
       ],
-      replyAr: "تم مسح رسومات الذكاء الاصطناعي مع الإبقاء على رسوماتك اليدوية. قل «تراجع» لاستعادتها.",
-      replyEn: "Cleared AI drawings while keeping your manual drawings. Say 'undo' to restore.",
+      replyAr: "تم مسح رسومات الذكاء الاصطناعي والتحليل الذكي مع الإبقاء على رسوماتك اليدوية. قل «تراجع» لاستعادتها.",
+      replyEn: "Cleared AI drawings and AI overlay while keeping your manual drawings. Say 'undo' to restore.",
     };
   }
 
-  // 0c. Instant clear ALL drawings + Undo stack (ZERO ConfirmationCard!)
+  // 0c. Instant clear ALL drawings + live AI overlay + Undo stack (ZERO ConfirmationCard!)
   if (
+    CLEAR_ALL_DRAWINGS_AR_RE.test(norm) ||
+    CLEAR_ALL_DRAWINGS_EN_RE.test(norm) ||
     hasAnyPhrase(norm, [
       "clear drawings",
       "clear all drawings",
@@ -328,17 +367,21 @@ export function parseTier1Command(
       "wipe drawings",
       "wipe all drawings",
       "remove all drawings",
+      "clear chart drawings",
       "clean chart",
       "امسح الرسومات",
       "احذف الرسومات",
       "مسح الرسومات",
       "حذف جميع الرسومات",
       "امسح كل الرسومات",
+      "احذف كل الرسومات",
+      "احذف جميع الرسومات",
+      "شيل الرسومات",
+      "ازل كل الرسومات",
       "نظف الشارت",
       "نظف الشارت بالكامل",
     ])
   ) {
-    const clearAI = hasAnyPhrase(norm, ["نظف الشارت بالكامل", "clean chart completely"]);
     return {
       intent: "clear_drawings",
       actions: [
@@ -347,15 +390,53 @@ export function parseTier1Command(
           target_anchor: "drawing-rail-visibility-btn",
           label_ar: "مسح جميع الرسومات",
           label_en: "Clear all drawings",
-          params: { clearAI },
+          params: { clearAI: true },
         },
       ],
-      replyAr: clearAI
-        ? "تم تنظيف الشارت ومسح الرسومات والتحليل الذكي. قل «تراجع» لاستعادة الرسومات."
-        : "تم مسح جميع الرسومات. قل «تراجع» لاستعادتها.",
-      replyEn: clearAI
-        ? "Cleaned chart drawings and AI overlays. Say 'undo' to restore drawings."
-        : "Cleared all drawings. Say 'undo' to restore.",
+      replyAr: "تم مسح جميع الرسومات والتحليل الذكي. قل «تراجع» لاستعادتها.",
+      replyEn: "Cleared all drawings and AI overlay. Say 'undo' to restore.",
+    };
+  }
+
+  // 0c-bis. Drawings visibility (STRICTLY before route navigation so "على الشارت" never hijacks)
+  if (
+    HIDE_DRAWINGS_AR_RE.test(norm) ||
+    HIDE_DRAWINGS_EN_RE.test(norm) ||
+    hasAnyPhrase(norm, ["hide drawings", "اخف الرسومات", "اخفي الرسومات", "اخفاء الرسومات"])
+  ) {
+    return {
+      intent: "drawings_visibility",
+      actions: [
+        {
+          type: "toggle_drawings_visibility",
+          target_anchor: "drawing-rail-visibility-btn",
+          label_ar: "إخفاء الرسومات",
+          label_en: "Hide drawings",
+          params: { visible: false },
+        },
+      ],
+      replyAr: "تم إخفاء الرسومات على الشارت.",
+      replyEn: "Drawings hidden.",
+    };
+  }
+  if (
+    SHOW_DRAWINGS_AR_RE.test(norm) ||
+    SHOW_DRAWINGS_EN_RE.test(norm) ||
+    hasAnyPhrase(norm, ["show drawings", "اظهر الرسومات", "اظهار الرسومات", "عرض الرسومات"])
+  ) {
+    return {
+      intent: "drawings_visibility",
+      actions: [
+        {
+          type: "toggle_drawings_visibility",
+          target_anchor: "drawing-rail-visibility-btn",
+          label_ar: "إظهار الرسومات",
+          label_en: "Show drawings",
+          params: { visible: true },
+        },
+      ],
+      replyAr: "تم إظهار الرسومات على الشارت.",
+      replyEn: "Drawings visible.",
     };
   }
 
@@ -652,39 +733,7 @@ export function parseTier1Command(
     };
   }
 
-  // 4. Drawings visibility
-  if (hasAnyPhrase(norm, ["hide drawings", "اخف الرسومات", "اخفي الرسومات", "اخفاء الرسومات"])) {
-    return {
-      intent: "drawings_visibility",
-      actions: [
-        {
-          type: "toggle_drawings_visibility",
-          target_anchor: "drawing-rail-visibility-btn",
-          label_ar: "إخفاء الرسومات",
-          label_en: "Hide drawings",
-          params: { visible: false },
-        },
-      ],
-      replyAr: "تم إخفاء الرسومات على الشارت.",
-      replyEn: "Drawings hidden.",
-    };
-  }
-  if (hasAnyPhrase(norm, ["show drawings", "اظهر الرسومات", "اظهار الرسومات", "عرض الرسومات"])) {
-    return {
-      intent: "drawings_visibility",
-      actions: [
-        {
-          type: "toggle_drawings_visibility",
-          target_anchor: "drawing-rail-visibility-btn",
-          label_ar: "إظهار الرسومات",
-          label_en: "Show drawings",
-          params: { visible: true },
-        },
-      ],
-      replyAr: "تم إظهار الرسومات على الشارت.",
-      replyEn: "Drawings visible.",
-    };
-  }
+  // 4. Drawings visibility is evaluated above (0c-bis) strictly before route navigation
 
   // 5. Orderflow modes
   const wantsDisable = hasAnyPhrase(norm, [
@@ -793,12 +842,19 @@ export function parseTier1Command(
     }
   }
 
-  // 8. Route navigation
+  // 8. Route navigation (STRICTLY after all chart-mutation commands)
   const routeEntry = ROUTE_ENTRIES.find((e) => hasAnyPhrase(norm, e.aliases));
   if (routeEntry) {
     const symCheck = findSymbolEntry(norm);
     const tfCheck = findTimeframeEntry(raw, norm);
-    if (!(routeEntry.path === "/chart" && (symCheck || tfCheck))) {
+    const isChartRoute = routeEntry.path === "/chart";
+    const blockedChartNav =
+      isChartRoute &&
+      (symCheck ||
+        tfCheck ||
+        MUTATION_OR_ANALYSIS_VERB_RE.test(norm) ||
+        !EXPLICIT_CHART_NAV_RE.test(norm));
+    if (!blockedChartNav) {
       return {
         intent: "navigate",
         actions: [

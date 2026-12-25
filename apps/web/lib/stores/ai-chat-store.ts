@@ -9,12 +9,26 @@ import type {
   GhostCursorState,
 } from "@/lib/ai-chat/types";
 import type { Drawing } from "@/lib/stores/drawing-store";
-import type { AISchool } from "@/lib/ai/types";
+import type {
+  AIAnalysisPayload,
+  AILayerVisibility,
+  AISchool,
+  AIZone,
+} from "@/lib/ai/types";
 
 export interface ClearedDrawingsSnapshot {
   symbol: string;
   drawings: Drawing[];
   timestamp: number;
+  aiOverlayWasVisible?: boolean;
+  previousAIAnalysis?: AIAnalysisPayload | null;
+  previousAIZones?: AIZone[];
+  previousAIBias?: string;
+  previousAISummaryAr?: string;
+  previousAISummaryEn?: string;
+  previousAILayerVisibility?: AILayerVisibility;
+  previousAIShowAlternateWave?: boolean;
+  previousAIShowAlternateHarmonic?: boolean;
 }
 
 const MAX_CLEARED_UNDO_LEVELS = 5;
@@ -271,6 +285,19 @@ export const useAIChatStore = create<AIChatStoreState>((set, get) => ({
           symbol: snapshot.symbol,
           drawings: snapshot.drawings.map((d) => ({ ...d })),
           timestamp: snapshot.timestamp,
+          aiOverlayWasVisible: snapshot.aiOverlayWasVisible,
+          previousAIAnalysis: snapshot.previousAIAnalysis ?? null,
+          previousAIZones: snapshot.previousAIZones
+            ? snapshot.previousAIZones.map((z) => ({ ...z }))
+            : undefined,
+          previousAIBias: snapshot.previousAIBias,
+          previousAISummaryAr: snapshot.previousAISummaryAr,
+          previousAISummaryEn: snapshot.previousAISummaryEn,
+          previousAILayerVisibility: snapshot.previousAILayerVisibility
+            ? { ...snapshot.previousAILayerVisibility }
+            : undefined,
+          previousAIShowAlternateWave: snapshot.previousAIShowAlternateWave,
+          previousAIShowAlternateHarmonic: snapshot.previousAIShowAlternateHarmonic,
         },
       ],
     })),

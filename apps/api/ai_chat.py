@@ -244,11 +244,20 @@ GROQ_TRANSCRIPTION_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"
 MAX_AUDIO_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 ALLOWED_AUDIO_EXTS = (".webm", ".mp4", ".m4a", ".ogg", ".opus", ".wav", ".mp3", ".mpeg")
-TRADING_WHISPER_PROMPT = (
-    "MersadX, مرصاد, BTCUSDT, XAUUSD, ETHUSDT, SOLUSDT, بيتكوين, ذهب, إيثريوم, "
-    "شارت, سكرينر, يوميات, أخبار, الفيدرالي, فوتبرنت, فقاعات الحجم, ساعة, 4 ساعات, "
-    "يومي, RSI, EMA, MACD, VWAP, MersadScript, JS WASM, ارسم المستويات, حلل الشارت"
+# 100% pure Arabic-script prompt (ZERO Latin letters) so Whisper never drifts into Icelandic/Latin garble
+TRADING_WHISPER_PROMPT_AR = (
+    "مرصاد إكس، بيتكوين، إيثريوم، سولانا، ذهب، فضة، نفط، شارت، سكرينر، يوميات، أخبار، "
+    "الفيدرالي، فوتبرنت، فقاعات الحجم، ساعة، أربع ساعات، يومي، "
+    "احذف جميع الرسومات من على الشارت، امسح الرسومات، تراجع، ارسم المستويات، حلل الشارت، "
+    "الهارمونيك، موجات إليوت، وايكوف، النماذج السعرية، فيبوناتشي، العرض والطلب، الدعوم والمقاومات"
 )
+TRADING_WHISPER_PROMPT_EN = (
+    "MersadX, BTCUSDT, XAUUSD, ETHUSDT, SOLUSDT, chart, screener, journal, news, Fed, "
+    "footprint, volume bubbles, 1h, 4h, daily, RSI, EMA, MACD, VWAP, MersadScript, JS WASM, "
+    "delete all drawings from the chart, clear drawings, undo, draw levels, analyze chart, "
+    "harmonic, Elliott waves, Wyckoff, classical patterns, Fibonacci, supply and demand, support and resistance"
+)
+TRADING_WHISPER_PROMPT = TRADING_WHISPER_PROMPT_EN
 
 _TIMEFRAME_ALIAS_MAP = {
     "1s": "1s",
@@ -772,6 +781,7 @@ class ConfirmationPayload(BaseModel):
 class TranscribeResponse(BaseModel):
     text: str
     provider: str = "groq-whisper"
+    rejected_garble: bool = False
 
 
 class AIChatResponse(BaseModel):
@@ -1082,13 +1092,80 @@ _WHISPER_TRAILING_MUSIC_RE = re.compile(
 )
 
 
+_WHISPER_STUTTER_LOOP_RE = re.compile(
+    r"\b([^\s،,.;:!?؟]+)(?:[\s،,.;:!?؟]+\1){2,}\b",
+    re.IGNORECASE | re.UNICODE,
+)
+_LATIN_DIACRITIC_RE = re.compile(r"[\u00C0-\u024F]")
+_LATIN_WORD_WITH_DIACRITIC_RE = re.compile(r"[A-Za-z\u00C0-\u024F]{2,}")
+_ARABIC_ALLOWED_LATIN_TOKENS = frozenset({
+    "BTC", "BTCUSDT", "BTCUSD", "ETH", "ETHUSDT", "ETHUSD",
+    "SOL", "SOLUSDT", "SOLUSD", "BNB", "BNBUSDT", "XRP", "XRPUSDT",
+    "XAU", "XAUUSD", "XAG", "XAGUSD", "USOIL", "WTI",
+    "EURUSD", "GBPUSD", "DXY", "SPX", "NDX", "SR",
+    "EMA", "SMA", "RSI", "MACD", "SMC", "ICT", "VWAP", "ATR", "CVD", "OBV", "ADX",
+    "POC", "VAH", "VAL", "OB", "FVG", "OTE", "PRZ", "BOS", "CHOCH", "MTF",
+    "AI", "USD", "USDT", "USDC", "CPI", "NFP", "FOMC", "PPI", "GDP", "PCE",
+    "SL", "TP", "RR", "OK", "MERSADX", "WASM", "JS", "PINE", "API", "BYOK",
+    "1S", "5S", "10S", "15S", "30S", "1M", "3M", "5M", "15M", "30M",
+    "1H", "2H", "4H", "6H", "8H", "12H", "1D", "3D", "1W", "1MO", "1Y",
+})
+_TIMEFRAME_TOKEN_RE = re.compile(r"^(?:\d+[smhdwMY]|1mo)$", re.IGNORECASE)
+
+
+def _collapse_whisper_stutter_loops(text: str) -> str:
+    """Collapse any token/word repeated 3+ consecutive times (e.g. 'ihlif, ihlif, ihlif' -> 'ihlif')."""
+    prev = None
+    cur = text
+    for _ in range(4):
+        if cur == prev:
+            break
+        prev = cur
+        cur = _WHISPER_STUTTER_LOOP_RE.sub(r"\1", cur)
+    return cur
+
+
+def _is_arabic_whisper_garble(text: str) -> bool:
+    """Detect Icelandic/European/Latin Whisper garble returned when locale='ar'."""
+    sample = (text or "").strip()
+    if not sample:
+        return False
+
+    arabic_chars = len(_ARABIC_CHAR_RE.findall(sample))
+    latin_diacritics = len(_LATIN_DIACRITIC_RE.findall(sample))
+
+    latin_tokens = _LATIN_WORD_WITH_DIACRITIC_RE.findall(sample)
+    unknown_latin = [
+        tok
+        for tok in latin_tokens
+        if tok.upper() not in _ARABIC_ALLOWED_LATIN_TOKENS and not _TIMEFRAME_TOKEN_RE.match(tok)
+    ]
+    unknown_latin_chars = sum(len(tok) for tok in unknown_latin)
+
+    if arabic_chars == 0:
+        # Pure valid tickers/abbreviations like "BTCUSDT 1h" remain allowed
+        if latin_diacritics > 0 or len(unknown_latin) > 0:
+            return True
+        return False
+
+    if latin_diacritics >= 2 and arabic_chars < latin_diacritics * 2:
+        return True
+
+    if unknown_latin_chars > arabic_chars * 2 and len(unknown_latin) >= 3:
+        return True
+
+    return False
+
+
 def _clean_whisper_hallucinations(text: str) -> str:
-    """Deterministically strip known Whisper silence/subtitle hallucination artifacts."""
+    """Deterministically strip known Whisper silence/subtitle hallucination artifacts and stutter loops."""
     cleaned = re.sub(r"\s+", " ", str(text or "")).strip()
     if not cleaned:
         return ""
     if _WHISPER_STANDALONE_HALLUCINATION_RE.match(cleaned):
         return ""
+
+    cleaned = _collapse_whisper_stutter_loops(cleaned)
 
     for _ in range(4):
         prev = cleaned
@@ -1101,6 +1178,8 @@ def _clean_whisper_hallucinations(text: str) -> str:
             cleaned = cleaned.rstrip(" \t،,.;:!?؟-—–")
         if cleaned == prev:
             break
+    cleaned = _collapse_whisper_stutter_loops(cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t،,")
     if _WHISPER_STANDALONE_HALLUCINATION_RE.match(cleaned):
         return ""
     return cleaned
@@ -1737,11 +1816,14 @@ async def ai_transcribe(
         raise HTTPException(status_code=413, detail="Audio file exceeds 5 MB limit")
 
     norm_locale = "en" if str(locale or "").strip().lower().startswith("en") else "ar"
+    whisper_prompt = (
+        TRADING_WHISPER_PROMPT_AR if norm_locale == "ar" else TRADING_WHISPER_PROMPT_EN
+    )
     form_data: Dict[str, str] = {
         "model": GROQ_WHISPER_MODEL,
         "temperature": "0",
         "language": norm_locale,
-        "prompt": TRADING_WHISPER_PROMPT,
+        "prompt": whisper_prompt,
         "response_format": "verbose_json",
     }
     upload_ct = content_type if content_type.startswith("audio/") else "audio/webm"
@@ -1773,6 +1855,8 @@ async def ai_transcribe(
 
     raw_text = _extract_whisper_text(payload)
     cleaned = _clean_whisper_hallucinations(raw_text)
+    if norm_locale == "ar" and _is_arabic_whisper_garble(cleaned):
+        return TranscribeResponse(text="", provider="groq-whisper", rejected_garble=True)
     if strip_send_command:
         cleaned = _strip_trailing_send_command(cleaned)
-    return TranscribeResponse(text=cleaned, provider="groq-whisper")
+    return TranscribeResponse(text=cleaned, provider="groq-whisper", rejected_garble=False)

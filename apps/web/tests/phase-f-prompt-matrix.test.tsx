@@ -667,6 +667,7 @@ describe("Phase F — 30+ Bilingual Prompt & Mic Automated Test Matrix", () => {
     class FakeMediaRecorder {
       state = "inactive";
       mimeType = "audio/webm";
+      onstart: (() => void) | null = null;
       ondataavailable: ((ev: any) => void) | null = null;
       onstop: (() => void) | null = null;
       static isTypeSupported = () => true;
@@ -675,6 +676,7 @@ describe("Phase F — 30+ Bilingual Prompt & Mic Automated Test Matrix", () => {
       }
       start() {
         this.state = "recording";
+        this.onstart?.();
       }
       stop() {
         this.state = "inactive";

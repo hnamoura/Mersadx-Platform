@@ -782,15 +782,23 @@ async def test_ai_transcribe_calls_groq_whisper_without_deducting_quota(auth_ove
 
     assert resp.status_code == 200
     body = resp.json()
-    assert body == {"text": "افتح البيتكوين ساعة وحلل الشارت", "provider": "groq-whisper"}
+    assert body == {
+        "text": "افتح البيتكوين ساعة وحلل الشارت",
+        "provider": "groq-whisper",
+        "rejected_garble": False,
+    }
     assert captured["url"] == "https://api.groq.com/openai/v1/audio/transcriptions"
     assert captured["headers"]["Authorization"] == "Bearer gsk-test-whisper-key"
     assert captured["data"]["model"] == "whisper-large-v3-turbo"
     assert captured["data"]["temperature"] == "0"
     assert captured["data"]["language"] == "ar"
     assert captured["data"]["response_format"] == "verbose_json"
-    assert "BTCUSDT" in captured["data"]["prompt"]
+    # Arabic glossary prompt MUST be 100% pure Arabic script (ZERO Latin letters)
+    import re as _re
+    assert not _re.search(r"[A-Za-z]", captured["data"]["prompt"])
+    assert "مرصاد إكس" in captured["data"]["prompt"]
     assert "فوتبرنت" in captured["data"]["prompt"]
+    assert "احذف جميع الرسومات من على الشارت" in captured["data"]["prompt"]
     assert "ارسم المستويات" in captured["data"]["prompt"]
     # Zero daily chat LLM quota deduction
     assert main._FALLBACK_QUOTA_USED.get((main._today_quota_key(), auth_override["sub"]), 0) == 0
@@ -1002,6 +1010,80 @@ def test_broadened_send_phrase_and_hallucination_pipeline():
     assert ai_chat._strip_trailing_send_command("open btc 1h, okay send.") == "open btc 1h"
     assert ai_chat._strip_trailing_send_command("analyze gold send it!") == "analyze gold"
     assert ai_chat._strip_trailing_send_command("explain book send") == "explain book send"
+
+
+def test_whisper_stutter_collapse_and_arabic_garble_guard():
+    # Stutter/repetition loop collapse (3+ consecutive repeats)
+    assert ai_chat._clean_whisper_hallucinations("ihlif, ihlif, ihlif, ihlif, ihlif") == "ihlif"
+    assert (
+        ai_chat._clean_whisper_hallucinations(
+            "Mér erum sumat minn alessja hard, ihlif, ihlif, ihlif, ihlif, ihlif, ihlif, ihlif"
+        )
+        == "Mér erum sumat minn alessja hard, ihlif"
+    )
+    assert ai_chat._clean_whisper_hallucinations("نعم نعم نعم نعم") == "نعم"
+
+    # Arabic script sanity guard rejects Icelandic/Latin garble
+    assert ai_chat._is_arabic_whisper_garble("Mér erum sumat minn alessja hard, ihlif") is True
+    assert ai_chat._is_arabic_whisper_garble("ihlif") is True
+    # Valid Arabic + ticker / timeframe passes untouched
+    assert ai_chat._is_arabic_whisper_garble("افتح BTCUSDT ساعة") is False
+    assert ai_chat._is_arabic_whisper_garble("حلل ETH و RSI على 4h") is False
+    assert ai_chat._is_arabic_whisper_garble("احذف جميع الرسومات من على الشارت") is False
+    assert ai_chat._is_arabic_whisper_garble("BTCUSDT 1h") is False
+
+
+@pytest.mark.asyncio
+async def test_ai_transcribe_rejects_icelandic_garble_in_arabic_mode(auth_override, monkeypatch):
+    monkeypatch.setattr(main, "GROQ_API_KEY", "gsk-test-whisper-key")
+    responses = iter([
+        {"text": "Mér erum sumat minn alessja hard, ihlif, ihlif, ihlif, ihlif, ihlif, ihlif, ihlif"},
+        {"text": "افتح BTCUSDT ساعة"},
+    ])
+
+    class FakeResp:
+        status_code = 200
+
+        def __init__(self, body):
+            self._body = body
+
+        def json(self):
+            return self._body
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers=None, data=None, files=None):
+            return FakeResp(next(responses))
+
+    with patch("ai_chat.httpx.AsyncClient", FakeAsyncClient):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r_garble = await client.post(
+                "/api/v1/ai/transcribe",
+                files={"file": ("voice.webm", b"webm-bytes", "audio/webm")},
+                data={"locale": "ar"},
+            )
+            r_valid = await client.post(
+                "/api/v1/ai/transcribe",
+                files={"file": ("voice.webm", b"webm-bytes", "audio/webm")},
+                data={"locale": "ar"},
+            )
+
+    assert r_garble.status_code == 200
+    assert r_garble.json() == {"text": "", "provider": "groq-whisper", "rejected_garble": True}
+    assert r_valid.status_code == 200
+    assert r_valid.json() == {
+        "text": "افتح BTCUSDT ساعة",
+        "provider": "groq-whisper",
+        "rejected_garble": False,
+    }
 
 
 # ── Phase F Upgrade: All 15 Canonical Schools + Hands-Free Actions + Zero-Bluff ──
