@@ -29,6 +29,7 @@ vi.mock("next/navigation", () => ({
 const mockFetchIntelligence = vi.fn();
 const mockFetchSymbolIntelligence = vi.fn();
 const mockFetchEngineHealth = vi.fn();
+const mockFetchTelegramHistory = vi.fn();
 
 vi.mock("@/lib/screener-intelligence", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/screener-intelligence")>();
@@ -37,6 +38,7 @@ vi.mock("@/lib/screener-intelligence", async (importOriginal) => {
     fetchScreenerIntelligence: (...args: unknown[]) => mockFetchIntelligence(...args),
     fetchSymbolIntelligence: (...args: unknown[]) => mockFetchSymbolIntelligence(...args),
     fetchScreenerEngineHealth: (...args: unknown[]) => mockFetchEngineHealth(...args),
+    fetchTelegramHistory: (...args: unknown[]) => mockFetchTelegramHistory(...args),
   };
 });
 
@@ -395,6 +397,12 @@ function renderScreener() {
 describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockFetchTelegramHistory.mockResolvedValue({
+      items: [],
+      active_positions: [],
+      reset_epoch: null,
+      bg_scanner: null,
+    });
     CURRENT_TICKERS = [...MOCK_TICKERS];
     window.localStorage.setItem("mersadx:locale", "en");
     window.history.replaceState({}, "", "/screener");
@@ -1152,5 +1160,46 @@ describe("Phase G Slice G2 — Adaptive Quant Screener UI", () => {
     const negFundingPill = screen.getByTestId("filter-pill-negative-funding");
     expect(negFundingPill.parentElement?.className).toContain("flex-wrap");
     expect(negFundingPill.parentElement?.className).not.toContain("overflow-x-auto");
+  });
+
+  it("renders 24/7 Auto emerald pill when bg_scanner.is_running is true and hides it when false/absent", async () => {
+    mockFetchIntelligence.mockResolvedValue(MOCK_INTEL_RESPONSE);
+    mockFetchEngineHealth.mockResolvedValue(MOCK_HEALTH);
+    mockFetchTelegramHistory.mockResolvedValue({
+      items: [],
+      active_positions: [],
+      reset_epoch: null,
+      bg_scanner: {
+        is_running: true,
+        last_success_at: "2026-12-26T02:30:00.000Z",
+        interval_sec: 60,
+        targets: ["crypto:1h", "crypto:4h"],
+      },
+    });
+
+    const { unmount } = renderScreener();
+    const pill = await screen.findByTestId("bg-scanner-auto-pill");
+    expect(pill.textContent).toContain("24/7 Auto");
+    expect(pill.className).toContain("emerald");
+    expect(pill.getAttribute("title")).toContain("crypto:1h, crypto:4h every 60s");
+    unmount();
+
+    mockFetchTelegramHistory.mockResolvedValue({
+      items: [],
+      active_positions: [],
+      reset_epoch: null,
+      bg_scanner: {
+        is_running: false,
+        last_success_at: null,
+        interval_sec: 60,
+        targets: ["crypto:1h"],
+      },
+    });
+    renderScreener();
+    await screen.findByTestId("engine-health-strip");
+    await waitFor(() => {
+      expect(mockFetchTelegramHistory).toHaveBeenCalled();
+    });
+    expect(screen.queryByTestId("bg-scanner-auto-pill")).toBeNull();
   });
 });

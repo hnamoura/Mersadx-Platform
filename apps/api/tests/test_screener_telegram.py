@@ -380,6 +380,19 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
         assert "drop_reasons" in body
         assert "last_enqueued_symbols" in body
         assert "reset_epoch" in body
+        assert "bg_scanner" in body
+        assert set(body["bg_scanner"].keys()) >= {
+            "enabled",
+            "is_running",
+            "targets",
+            "interval_sec",
+            "cycles_completed",
+            "consecutive_errors",
+            "last_cycle_started_at",
+            "last_success_at",
+            "last_duration_ms",
+            "last_error",
+        }
         for reason_key in (
             "cold_boot",
             "timeframe",

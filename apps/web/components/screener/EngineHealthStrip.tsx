@@ -22,6 +22,7 @@ import {
   type EngineHealthResponse,
   type ExchangeSource,
   type RegimeKey,
+  type TelegramBgScannerStatus,
 } from "@/lib/screener-intelligence";
 
 export interface EngineHealthStripProps {
@@ -34,6 +35,7 @@ export interface EngineHealthStripProps {
   fastTrackedCount?: number | null;
   isLoading?: boolean;
   isFallback?: boolean;
+  bgScanner?: TelegramBgScannerStatus | null;
   adminSlot?: React.ReactNode;
 }
 
@@ -47,6 +49,7 @@ export function EngineHealthStrip({
   fastTrackedCount,
   isLoading = false,
   isFallback = false,
+  bgScanner = null,
   adminSlot = null,
 }: EngineHealthStripProps) {
   const { locale, tx } = useLocale();
@@ -268,6 +271,36 @@ export function EngineHealthStrip({
                   : tx("الذاكرة", "Memory")}
             </span>
           </span>
+
+          {bgScanner?.is_running === true && (() => {
+            const targetText =
+              bgScanner.targets.length > 0 ? bgScanner.targets.join(", ") : "crypto:1h";
+            const lastText = bgScanner.last_success_at
+              ? new Date(bgScanner.last_success_at).toLocaleTimeString(
+                  locale === "ar" ? "ar-EG" : "en-US",
+                  { hour: "2-digit", minute: "2-digit", second: "2-digit" }
+                )
+              : null;
+            const tooltip = lastText
+              ? tx(
+                  `المسح الخلفي نشط (${targetText} كل ${bgScanner.interval_sec} ث · آخر مسح ${lastText})`,
+                  `Background scanner active (${targetText} every ${bgScanner.interval_sec}s · last ${lastText})`
+                )
+              : tx(
+                  `المسح الخلفي نشط (${targetText} كل ${bgScanner.interval_sec} ث)`,
+                  `Background scanner active (${targetText} every ${bgScanner.interval_sec}s)`
+                );
+            return (
+              <span
+                data-testid="bg-scanner-auto-pill"
+                title={tooltip}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-500/35 bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 text-[10px] font-semibold whitespace-nowrap"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                <span dir="ltr">24/7 Auto</span>
+              </span>
+            );
+          })()}
 
           {isFallback && (
             <span

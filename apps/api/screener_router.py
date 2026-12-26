@@ -10,7 +10,13 @@ from pydantic import BaseModel
 
 from admin import require_admin
 from auth_core import MARKET_RATE_BUCKETS, check_sliding_window, extract_client_ip
-from screener_intelligence import MAX_EXTRA_SYMBOLS, TIMEFRAME_SECONDS, get_screener_engine
+from screener_bg_scanner import get_bg_scanner
+from screener_intelligence import (
+    MAX_EXTRA_SYMBOLS,
+    TIMEFRAME_SECONDS,
+    get_screener_engine,
+    run_screener_scan,
+)
 from screener_telegram import get_telegram_dispatcher
 
 router = APIRouter(prefix="/api/v1/screener", tags=["screener"])
@@ -55,11 +61,12 @@ async def screener_intelligence(
             if len(parsed_extras) >= MAX_EXTRA_SYMBOLS:
                 break
     engine = get_screener_engine()
-    return await engine.scan_market(
+    return await run_screener_scan(
+        asset_class=market,
         timeframe=timeframe,
         limit=limit,
-        market=market,
         extra_symbols=parsed_extras or None,
+        engine=engine,
     )
 
 
@@ -100,7 +107,9 @@ async def screener_telegram_history(
 ) -> Dict[str, Any]:
     """Return delivered Telegram signal history and active positions (no secrets)."""
     _rate_limit(request)
-    return get_telegram_dispatcher().get_history(limit=limit)
+    payload = get_telegram_dispatcher().get_history(limit=limit)
+    payload["bg_scanner"] = get_bg_scanner().get_public_status()
+    return payload
 
 
 @telegram_router.get("/status")
@@ -108,7 +117,9 @@ async def screener_telegram_status(
     _admin: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     """Admin-only Telegram dispatcher status (never exposes bot token or chat IDs)."""
-    return get_telegram_dispatcher().get_status()
+    payload = get_telegram_dispatcher().get_status()
+    payload["bg_scanner"] = get_bg_scanner().get_status()
+    return payload
 
 
 @telegram_router.post("/test")

@@ -15,7 +15,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import threading
 import time
+import weakref
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
@@ -921,6 +923,11 @@ class AdaptiveScreenerEngine:
     ) -> None:
         self.collector = collector or get_derivatives_collector()
         self.storage = storage or get_screener_storage()
+        self._state_lock = threading.RLock()
+        self._reset_generation: int = 0
+        self._scan_locks_by_loop: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, Dict[Tuple[str, str], asyncio.Lock]
+        ] = weakref.WeakKeyDictionary()
         self._last_snapshot_bucket: Dict[str, int] = {}
         self._prev_state: Dict[Tuple[str, str, str], Dict[str, Any]] = {}  # (market, timeframe, symbol) -> state machine dict
         self._last_rank_cache: Dict[Tuple[str, str], Dict[str, Optional[int]]] = {}  # (market, timeframe) -> {symbol: setup_rank}
@@ -1585,6 +1592,54 @@ class AdaptiveScreenerEngine:
             logger.warning("Screener bootstrap skipped: %s", exc)
             return 0
 
+    def _get_scan_lock(self, market: str, timeframe: str) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        loop_locks = self._scan_locks_by_loop.get(loop)
+        if loop_locks is None:
+            loop_locks = {}
+            self._scan_locks_by_loop[loop] = loop_locks
+        key = (market, timeframe)
+        lock = loop_locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            loop_locks[key] = lock
+        return lock
+
+    @staticmethod
+    def _build_cached_candidates_sync(
+        bars_snapshot: Sequence[Tuple[str, List[Dict[str, float]], Optional[Dict[str, Any]]]]
+    ) -> List[Dict[str, Any]]:
+        built: List[Dict[str, Any]] = []
+        for sym, bars, deriv in bars_snapshot:
+            feats = compute_technical_features_from_bars(bars)
+            if feats is None:
+                continue
+            raw = dict(feats["raw"])
+            if deriv:
+                raw.update(
+                    extract_derivatives_raw(
+                        deriv,
+                        price_change_1h_pct=feats.get("price_change_1h_pct"),
+                        atr_pct=feats.get("atr_pct"),
+                    )
+                )
+            built.append(
+                {
+                    "symbol": sym,
+                    "price": feats["close"],
+                    "atr": feats["atr"],
+                    "price_change_pct": (
+                        float(deriv["price_change_24h_pct"])
+                        if deriv and deriv.get("price_change_24h_pct") is not None
+                        else feats["price_change_pct"]
+                    ),
+                    "raw_features": raw,
+                    "z_self": feats["z_self"],
+                    "derivatives": deriv,
+                }
+            )
+        return built
+
     async def _refresh_ic_state(
         self,
         market: str,
@@ -1592,41 +1647,48 @@ class AdaptiveScreenerEngine:
         resolved_rows: Sequence[Dict[str, Any]],
     ) -> Dict[str, Any]:
         key = f"{market}:{timeframe}"
-        z_mat, reg_mat, y_arr, _, _, ages = _snapshot_rows_to_arrays(
-            resolved_rows, target_key=self._horizon_key(timeframe)
-        )
-        fitted = fit_regime_ic_weights(z_mat, reg_mat, y_arr, ages)
-        # Compute simple rolling out-of-sample hit rate & mean realized EV from latest resolved half
-        valid_idx = np.where(np.isfinite(y_arr))[0]
-        oos_hit: Optional[float] = None
-        mean_ev: Optional[float] = None
-        if valid_idx.size >= 12:
-            # Evaluate on newest 25% against IC fit from older 75% (strict time separation)
-            order = np.argsort(ages[valid_idx])  # newest first
-            newest_cnt = max(4, valid_idx.size // 4)
-            test_i = valid_idx[order[:newest_cnt]]
-            train_i = valid_idx[order[newest_cnt:]]
-            if train_i.size >= 8:
-                train_fit = fit_regime_ic_weights(z_mat[train_i], reg_mat[train_i], y_arr[train_i], ages[train_i])
-                w_mat = np.asarray(
-                    [[train_fit["ic_weights"][m][f] for f in FEATURE_NAMES] for m in REGIME_NAMES],
-                    dtype=np.float64,
-                )
-                hits = 0
-                signed_evs: List[float] = []
-                for idx_t in test_i:
-                    w_blend = reg_mat[idx_t] @ w_mat
-                    z_row = np.where(np.isfinite(z_mat[idx_t]), z_mat[idx_t], 0.0)
-                    pred = float(np.dot(w_blend, z_row))
-                    if abs(pred) <= _EPS:
-                        continue
-                    realized = float(y_arr[idx_t]) * (1.0 if pred > 0 else -1.0)
-                    signed_evs.append(realized)
-                    if realized > 0:
-                        hits += 1
-                if signed_evs:
-                    oos_hit = round(hits / len(signed_evs), 4)
-                    mean_ev = round(float(np.mean(signed_evs)), 4)
+        with self._state_lock:
+            gen_at_start = self._reset_generation
+
+        def _compute_ic_sync() -> Tuple[Dict[str, Any], Optional[float], Optional[float]]:
+            z_mat, reg_mat, y_arr, _, _, ages = _snapshot_rows_to_arrays(
+                resolved_rows, target_key=self._horizon_key(timeframe)
+            )
+            fitted = fit_regime_ic_weights(z_mat, reg_mat, y_arr, ages)
+            # Compute simple rolling out-of-sample hit rate & mean realized EV from latest resolved half
+            valid_idx = np.where(np.isfinite(y_arr))[0]
+            oos_hit: Optional[float] = None
+            mean_ev: Optional[float] = None
+            if valid_idx.size >= 12:
+                # Evaluate on newest 25% against IC fit from older 75% (strict time separation)
+                order = np.argsort(ages[valid_idx])  # newest first
+                newest_cnt = max(4, valid_idx.size // 4)
+                test_i = valid_idx[order[:newest_cnt]]
+                train_i = valid_idx[order[newest_cnt:]]
+                if train_i.size >= 8:
+                    train_fit = fit_regime_ic_weights(z_mat[train_i], reg_mat[train_i], y_arr[train_i], ages[train_i])
+                    w_mat = np.asarray(
+                        [[train_fit["ic_weights"][m][f] for f in FEATURE_NAMES] for m in REGIME_NAMES],
+                        dtype=np.float64,
+                    )
+                    hits = 0
+                    signed_evs: List[float] = []
+                    for idx_t in test_i:
+                        w_blend = reg_mat[idx_t] @ w_mat
+                        z_row = np.where(np.isfinite(z_mat[idx_t]), z_mat[idx_t], 0.0)
+                        pred = float(np.dot(w_blend, z_row))
+                        if abs(pred) <= _EPS:
+                            continue
+                        realized = float(y_arr[idx_t]) * (1.0 if pred > 0 else -1.0)
+                        signed_evs.append(realized)
+                        if realized > 0:
+                            hits += 1
+                    if signed_evs:
+                        oos_hit = round(hits / len(signed_evs), 4)
+                        mean_ev = round(float(np.mean(signed_evs)), 4)
+            return fitted, oos_hit, mean_ev
+
+        fitted, oos_hit, mean_ev = await asyncio.to_thread(_compute_ic_sync)
 
         state = {
             "ic_weights": fitted["ic_weights"],
@@ -1638,7 +1700,10 @@ class AdaptiveScreenerEngine:
             "feature_names": list(FEATURE_NAMES),
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        self._ic_cache[key] = state
+        with self._state_lock:
+            if self._reset_generation != gen_at_start:
+                return state
+            self._ic_cache[key] = state
         await self.storage.upsert_ic_state(market, timeframe, state)
         return state
 
@@ -1674,29 +1739,39 @@ class AdaptiveScreenerEngine:
         ic_weights_reset = False
 
         if reset_ic_weights:
+            with self._state_lock:
+                self._reset_generation += 1
+                self._ic_cache.clear()
+                self._last_snapshot_bucket.clear()
+                self._scan_cache.clear()
             oos_rows_deleted = await self.storage.clear_all()
-            self._ic_cache.clear()
-            self._last_snapshot_bucket.clear()
-            self._scan_cache.clear()
-            for tf in TIMEFRAME_SECONDS:
-                self._ic_cache[f"crypto:{tf}"] = {
-                    "ic_weights": {m: {f: 0.0 for f in FEATURE_NAMES} for m in REGIME_NAMES},
-                    "effective_n": {m: 0.0 for m in (*REGIME_NAMES, "global")},
-                    "sample_count": 0,
-                    "target_std_atr": math.sqrt(_PRIOR_RETURN_VAR_ATR2),
-                    "oos_hit_rate": None,
-                    "mean_realized_ev_atr": None,
-                    "feature_names": list(FEATURE_NAMES),
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }
+            with self._state_lock:
+                self._reset_generation += 1
+                self._ic_cache.clear()
+                self._last_snapshot_bucket.clear()
+                self._scan_cache.clear()
+                for tf in TIMEFRAME_SECONDS:
+                    self._ic_cache[f"crypto:{tf}"] = {
+                        "ic_weights": {m: {f: 0.0 for f in FEATURE_NAMES} for m in REGIME_NAMES},
+                        "effective_n": {m: 0.0 for m in (*REGIME_NAMES, "global")},
+                        "sample_count": 0,
+                        "target_std_atr": math.sqrt(_PRIOR_RETURN_VAR_ATR2),
+                        "oos_hit_rate": None,
+                        "mean_realized_ev_atr": None,
+                        "feature_names": list(FEATURE_NAMES),
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    }
             ic_weights_reset = True
 
         if reset_transitions:
-            self._prev_state.clear()
-            self._last_actionable_symbols.clear()
-            self._last_building_symbols.clear()
-            self._last_midcap_ev_top.clear()
-            self._scan_cache.clear()
+            with self._state_lock:
+                self._reset_generation += 1
+                self._prev_state.clear()
+                self._last_rank_cache.clear()
+                self._last_actionable_symbols.clear()
+                self._last_building_symbols.clear()
+                self._last_midcap_ev_top.clear()
+                self._scan_cache.clear()
 
         return {
             "oos_rows_deleted": int(oos_rows_deleted),
@@ -1999,6 +2074,15 @@ class AdaptiveScreenerEngine:
         actionable_count = 0
         building_count = 0
         regime_counts = {m: 0 for m in REGIME_NAMES}
+        with self._state_lock:
+            gen_at_start = self._reset_generation
+            prev_state_snapshot = {
+                (market, timeframe, item["symbol"]): dict(self._prev_state[(market, timeframe, item["symbol"])])
+                for item in results
+                if (market, timeframe, item["symbol"]) in self._prev_state
+            }
+            cached_ranks_snapshot = dict(self._last_rank_cache.get((market, timeframe)) or {})
+        pending_prev_state: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
         for i, item in enumerate(results):
             q_obj = item["quant"]
             raw_bl_long = float(q_obj.pop("_blended_long"))
@@ -2024,7 +2108,7 @@ class AdaptiveScreenerEngine:
 
             cur_px = _safe_float(item.get("price"))
             state_key = (market, timeframe, item["symbol"])
-            prev = self._prev_state.get(state_key)
+            prev = prev_state_snapshot.get(state_key)
 
             def _normalize_regime_probs(rp: Dict[str, float]) -> Dict[str, float]:
                 vals = np.asarray(
@@ -2489,7 +2573,7 @@ class AdaptiveScreenerEngine:
             item["signal_state"]["return_since_entry_pct"] = ret_pct
             item["signal_state"]["active_age_seconds"] = age_sec
 
-            self._prev_state[state_key] = {
+            pending_prev_state[state_key] = {
                 "direction": cur_dir,
                 "pre_move_stage": stage,
                 "building_direction": building_dir,
@@ -2649,7 +2733,7 @@ class AdaptiveScreenerEngine:
             d_sign = 1.0 if r_dir == "long" else -1.0
 
             state_key = (market, timeframe, sym)
-            prev_st = self._prev_state.get(state_key)
+            prev_st = pending_prev_state.get(state_key) if update_state else prev_state_snapshot.get(state_key)
 
             # Pillar 1 — Statistical Edge
             edge_parts: List[Optional[float]] = [
@@ -2834,12 +2918,12 @@ class AdaptiveScreenerEngine:
             sm_setup_score = _clamp(sm_setup_score, 0.0, 100.0)
 
             # Persist ranking EWMA & Schmitt state ONLY when update_state=True
-            if update_state and state_key in self._prev_state:
-                self._prev_state[state_key]["ignition_status"] = ignition_status
-                self._prev_state[state_key]["smoothed_s"] = sm_s
-                self._prev_state[state_key]["smoothed_smart_money"] = sm_smart
-                self._prev_state[state_key]["smoothed_ignition"] = sm_ign
-                self._prev_state[state_key]["smoothed_setup_score"] = sm_setup_score
+            if update_state and state_key in pending_prev_state:
+                pending_prev_state[state_key]["ignition_status"] = ignition_status
+                pending_prev_state[state_key]["smoothed_s"] = sm_s
+                pending_prev_state[state_key]["smoothed_smart_money"] = sm_smart
+                pending_prev_state[state_key]["smoothed_ignition"] = sm_ign
+                pending_prev_state[state_key]["smoothed_setup_score"] = sm_setup_score
 
             item["setup_ranking"] = {
                 "direction": r_dir,
@@ -2886,11 +2970,15 @@ class AdaptiveScreenerEngine:
                     it["setup_ranking"]["setup_rank"] = rank_idx
                     it["signal_state"]["setup_rank"] = rank_idx
 
-            self._last_rank_cache[(market, timeframe)] = {
+            rank_map_out = {
                 it["symbol"]: it["setup_ranking"]["setup_rank"] for it in results
             }
+            with self._state_lock:
+                if self._reset_generation == gen_at_start:
+                    self._prev_state.update(pending_prev_state)
+                    self._last_rank_cache[(market, timeframe)] = rank_map_out
         else:
-            cached_ranks = self._last_rank_cache.get((market, timeframe)) or {}
+            cached_ranks = cached_ranks_snapshot
             for it in results:
                 cached_r = cached_ranks.get(it["symbol"])
                 it["setup_ranking"]["setup_rank"] = cached_r
@@ -3046,6 +3134,7 @@ class AdaptiveScreenerEngine:
         market: str = "crypto",
         enrich_top_n: int = TIER2_LIQUID_SIZE,
         extra_symbols: Optional[Sequence[str]] = None,
+        force_refresh: bool = False,
     ) -> Dict[str, Any]:
         tf = timeframe if timeframe in TIMEFRAME_SECONDS else "1h"
         mkt = (market or "crypto").strip().lower()
@@ -3062,10 +3151,39 @@ class AdaptiveScreenerEngine:
             self.register_extra_symbols(cleaned_extras)
 
         cache_key = f"{mkt}:{tf}:{lim}"
-        if not cleaned_extras:
-            cached = self._scan_cache.get(cache_key)
-            if cached is not None and time.monotonic() < cached[0]:
-                return cached[1]
+        if not cleaned_extras and not force_refresh:
+            with self._state_lock:
+                cached = self._scan_cache.get(cache_key)
+                if cached is not None and time.monotonic() < cached[0]:
+                    return cached[1]
+
+        async with self._get_scan_lock(mkt, tf):
+            if not cleaned_extras and not force_refresh:
+                with self._state_lock:
+                    cached = self._scan_cache.get(cache_key)
+                    if cached is not None and time.monotonic() < cached[0]:
+                        return cached[1]
+            return await self._execute_scan_unlocked(
+                tf=tf,
+                mkt=mkt,
+                lim=lim,
+                enrich_top_n=enrich_top_n,
+                cleaned_extras=cleaned_extras,
+                cache_key=cache_key,
+            )
+
+    async def _execute_scan_unlocked(
+        self,
+        *,
+        tf: str,
+        mkt: str,
+        lim: int,
+        enrich_top_n: int,
+        cleaned_extras: List[str],
+        cache_key: str,
+    ) -> Dict[str, Any]:
+        with self._state_lock:
+            gen_before = self._reset_generation
 
         bulk_map: Dict[str, Dict[str, Any]] = {}
         symbols: List[str] = []
@@ -3131,40 +3249,18 @@ class AdaptiveScreenerEngine:
         # Build candidates: read instantly from rolling cache when warm; cold-start fallback capped cleanly
         candidates: List[Dict[str, Any]] = []
         to_fetch: List[str] = []
+        cached_bars_snapshot: List[Tuple[str, List[Dict[str, float]], Optional[Dict[str, Any]]]] = []
 
         for sym in symbols:
             if mkt == "crypto" and tf == "1h" and sym in self._kline_cache and len(self._kline_cache[sym]) >= 30:
-                bars = self._ring_to_bars(self._kline_cache[sym])
-                feats = compute_technical_features_from_bars(bars)
-                if feats is None:
-                    continue
-                deriv = bulk_map.get(sym)
-                raw = dict(feats["raw"])
-                if deriv:
-                    raw.update(
-                        extract_derivatives_raw(
-                            deriv,
-                            price_change_1h_pct=feats.get("price_change_1h_pct"),
-                            atr_pct=feats.get("atr_pct"),
-                        )
-                    )
-                candidates.append(
-                    {
-                        "symbol": sym,
-                        "price": feats["close"],
-                        "atr": feats["atr"],
-                        "price_change_pct": (
-                            float(deriv["price_change_24h_pct"])
-                            if deriv and deriv.get("price_change_24h_pct") is not None
-                            else feats["price_change_pct"]
-                        ),
-                        "raw_features": raw,
-                        "z_self": feats["z_self"],
-                        "derivatives": deriv,
-                    }
-                )
+                cached_bars_snapshot.append((sym, self._ring_to_bars(self._kline_cache[sym]), bulk_map.get(sym)))
             else:
                 to_fetch.append(sym)
+
+        if cached_bars_snapshot:
+            candidates.extend(
+                await asyncio.to_thread(self._build_cached_candidates_sync, cached_bars_snapshot)
+            )
 
         # Bound cold-start / non-1h inline fetches so HTTP requests never stall or spam exchanges
         inline_fetch_cap = min(len(to_fetch), 40 if (mkt != "crypto" or tf != "1h" or len(candidates) == 0) else 0)
@@ -3210,17 +3306,23 @@ class AdaptiveScreenerEngine:
             market=mkt, timeframe=tf, limit=2500, resolved_only=True
         )
         ic_state = await self.get_ic_state(mkt, tf)
-        scored, summary = self.score_cross_section(
+        with self._state_lock:
+            reset_before_score = self._reset_generation != gen_before
+        scored, summary = await asyncio.to_thread(
+            self.score_cross_section,
             candidates=candidates,
             resolved_snapshots=resolved_rows,
             timeframe=tf,
             market=mkt,
             ic_state=ic_state if resolved_rows else None,
-            update_state=(lim >= 15),
+            update_state=(lim >= 15 and not reset_before_score),
         )
 
+        with self._state_lock:
+            reset_occurred = self._reset_generation != gen_before
+
         # Track highest-EV mid-caps & live actionable/building coins for Priority A Tier-2 L/S freshness
-        if mkt == "crypto":
+        if mkt == "crypto" and not reset_occurred:
             self._last_actionable_symbols = [
                 r["symbol"]
                 for r in scored
@@ -3240,17 +3342,18 @@ class AdaptiveScreenerEngine:
                 ]
                 self._last_midcap_ev_top = midcap_ranked[:TIER2_PROMOTE_SIZE]
 
-        # Shadow snapshot logging & outcome resolution (best-effort)
-        try:
-            await self._maybe_record_and_resolve_snapshots(mkt, tf, scored)
-        except Exception as exc:
-            logger.debug("Shadow snapshot update skipped: %s", exc)
+        # Shadow snapshot logging & outcome resolution (best-effort; skipped if reset ran mid-scan)
+        if not reset_occurred:
+            try:
+                await self._maybe_record_and_resolve_snapshots(mkt, tf, scored)
+            except Exception as exc:
+                logger.debug("Shadow snapshot update skipped: %s", exc)
 
         health = await self.get_engine_health(mkt, tf)
         health["exchange_source"] = exchange_source
 
         # Non-blocking $0 Telegram signal dispatch (crypto full scans; includes watchlist extra_symbols)
-        if mkt == "crypto" and lim >= 15:
+        if mkt == "crypto" and lim >= 15 and not reset_occurred:
             try:
                 from screener_telegram import get_telegram_dispatcher
 
@@ -3294,8 +3397,10 @@ class AdaptiveScreenerEngine:
             "engine_health": health,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        if not cleaned_extras:
-            self._scan_cache[cache_key] = (time.monotonic() + 30.0, payload)
+        if not cleaned_extras and not reset_occurred:
+            with self._state_lock:
+                if self._reset_generation == gen_before:
+                    self._scan_cache[cache_key] = (time.monotonic() + 30.0, payload)
         return payload
 
     async def analyze_symbol(
@@ -3452,3 +3557,22 @@ def get_screener_engine() -> AdaptiveScreenerEngine:
     if _default_engine is None:
         _default_engine = AdaptiveScreenerEngine()
     return _default_engine
+
+
+async def run_screener_scan(
+    asset_class: str = "crypto",
+    timeframe: str = "1h",
+    limit: int = 500,
+    extra_symbols: Optional[Sequence[str]] = None,
+    force_refresh: bool = False,
+    engine: Optional[AdaptiveScreenerEngine] = None,
+) -> Dict[str, Any]:
+    """Shared single-flight screener scan entry point for HTTP routes and the 24/7 background loop."""
+    active_engine = engine if engine is not None else get_screener_engine()
+    return await active_engine.scan_market(
+        timeframe=timeframe,
+        limit=limit,
+        market=asset_class,
+        extra_symbols=extra_symbols,
+        force_refresh=force_refresh,
+    )

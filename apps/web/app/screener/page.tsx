@@ -1521,6 +1521,7 @@ export default function ScreenerPage() {
         }
         isLoading={healthQuery.isLoading || intelQuery.isLoading}
         isFallback={isIntelFallback}
+        bgScanner={telegramHistoryQuery.data?.bg_scanner ?? null}
         adminSlot={
           isAdmin ? (
             <button

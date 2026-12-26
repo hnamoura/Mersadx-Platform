@@ -118,6 +118,12 @@ async def lifespan(_app: FastAPI):
             get_screener_engine().start_background_harvester()
         except Exception as exc:
             logger.warning("Screener harvester launch skipped: %s", exc)
+        try:
+            from screener_bg_scanner import get_bg_scanner
+
+            get_bg_scanner().start()
+        except Exception as exc:
+            logger.warning("Background screener scanner launch skipped: %s", exc)
     try:
         yield
     finally:
@@ -127,6 +133,12 @@ async def lifespan(_app: FastAPI):
                 await alerts_task
             except asyncio.CancelledError:
                 pass
+        try:
+            from screener_bg_scanner import get_bg_scanner
+
+            await get_bg_scanner().stop()
+        except Exception:
+            pass
         try:
             from screener_intelligence import get_screener_engine
 

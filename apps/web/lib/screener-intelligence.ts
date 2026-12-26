@@ -539,10 +539,18 @@ export interface TelegramActivePosition {
   lcb_atr?: number | null;
 }
 
+export interface TelegramBgScannerStatus {
+  is_running: boolean;
+  last_success_at: string | null;
+  interval_sec: number;
+  targets: string[];
+}
+
 export interface TelegramHistoryResponse {
   items: TelegramHistoryItem[];
   active_positions: TelegramActivePosition[];
   reset_epoch?: string | null;
+  bg_scanner?: TelegramBgScannerStatus | null;
 }
 
 export interface AdminScreenerResetPayload {
@@ -601,16 +609,29 @@ export async function fetchTelegramHistory(
       signal,
     });
     if (!res.ok) {
-      return { items: [], active_positions: [], reset_epoch: null };
+      return { items: [], active_positions: [], reset_epoch: null, bg_scanner: null };
     }
     const data = (await res.json()) as Partial<TelegramHistoryResponse>;
+    const rawBg = data?.bg_scanner;
+    const bg_scanner: TelegramBgScannerStatus | null =
+      rawBg && typeof rawBg === "object" && typeof rawBg.is_running === "boolean"
+        ? {
+            is_running: rawBg.is_running,
+            last_success_at: typeof rawBg.last_success_at === "string" ? rawBg.last_success_at : null,
+            interval_sec: isFiniteNumber(rawBg.interval_sec) ? rawBg.interval_sec : 60,
+            targets: Array.isArray(rawBg.targets)
+              ? rawBg.targets.filter((t): t is string => typeof t === "string")
+              : [],
+          }
+        : null;
     return {
       items: Array.isArray(data?.items) ? data.items : [],
       active_positions: Array.isArray(data?.active_positions) ? data.active_positions : [],
       reset_epoch: typeof data?.reset_epoch === "string" ? data.reset_epoch : null,
+      bg_scanner,
     };
   } catch {
-    return { items: [], active_positions: [], reset_epoch: null };
+    return { items: [], active_positions: [], reset_epoch: null, bg_scanner: null };
   }
 }
 
