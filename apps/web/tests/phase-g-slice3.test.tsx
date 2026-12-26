@@ -1262,6 +1262,12 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
           current_price: 92700,
           delta_pct: 3.0,
           peak_pct: 4.5,
+          phase: "runner" as const,
+          exhaustion_score: 0.58,
+          active_stop_price: 91200,
+          breakeven_price: 90270,
+          trail_atr_mult: 1.075,
+          entry_mfe_atr: 2.1,
           trailing_armed: true,
           entered_at: "2026-12-25T23:00:00Z",
           sent_at: "2026-12-25T23:00:00Z",
@@ -1305,7 +1311,9 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(screen.getByTestId("telegram-rank-BTCUSDT").textContent).toBe("#1");
     expect(screen.getByTestId("telegram-delta-BTCUSDT").textContent).toBe("+3.00%");
     expect(screen.getByTestId("telegram-peak-BTCUSDT").textContent).toContain("+4.50%");
-    expect(screen.getByTestId("telegram-trail-armed-BTCUSDT").textContent).toContain("Trail Armed");
+    expect(screen.getByTestId("telegram-phase-BTCUSDT").textContent).toContain("Runner");
+    expect(screen.getByTestId("telegram-stop-BTCUSDT").textContent).toContain("$91,200.00");
+    expect(screen.getByTestId("telegram-exhaustion-BTCUSDT").textContent).toContain("Top Exh 58%");
     expect(screen.getByTestId("telegram-hold-BTCUSDT").textContent).toContain("1h 30m");
     expect(cards[0].textContent).toContain("Full");
     expect(cards[0].textContent).toContain("$90,000.00");
@@ -1408,5 +1416,106 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(screen.queryByTestId("transition-entry-OLDUSDT-entered")).toBeNull();
     expect(window.sessionStorage.getItem(RESET_EPOCH_STORAGE_KEY)).toBe("2026-12-26T05:00:00Z");
     expect(window.sessionStorage.getItem(TRANSITION_FEED_STORAGE_KEY)).toBe("[]");
+  });
+
+  it("renders all 4 adaptive lifecycle phases, SL/Trail prices, and Top/Bot Exhaustion for Long & Short", () => {
+    window.localStorage.setItem("mersadx:locale", "en");
+
+    const telegramHistory = {
+      items: [],
+      active_positions: [
+        {
+          symbol: "DEVUSDT",
+          timeframe: "1h",
+          direction: "long" as const,
+          entry_price: 10,
+          current_price: 10.08,
+          delta_pct: 0.8,
+          peak_pct: 0.9,
+          phase: "developing" as const,
+          exhaustion_score: 0,
+          active_stop_price: 9.4,
+          breakeven_price: 10.03,
+          trail_atr_mult: null,
+          entry_mfe_atr: 2.0,
+          entered_at: "2026-12-25T23:00:00Z",
+          sent_at: "2026-12-25T23:00:00Z",
+          held_sec: 1200,
+          setup_rank: 1,
+          confluence_tier: "fuel_aligned",
+          setup_archetype: "dip_accumulation",
+          dominant_regime: "coil",
+        },
+        {
+          symbol: "BEUSDT",
+          timeframe: "1h",
+          direction: "short" as const,
+          entry_price: 20,
+          current_price: 19.1,
+          delta_pct: 4.5,
+          peak_pct: 5.0,
+          phase: "free_roll" as const,
+          exhaustion_score: 0.28,
+          active_stop_price: 19.94,
+          breakeven_price: 19.94,
+          trail_atr_mult: null,
+          entry_mfe_atr: 2.4,
+          entered_at: "2026-12-25T22:00:00Z",
+          sent_at: "2026-12-25T22:00:00Z",
+          held_sec: 3600,
+          setup_rank: 2,
+          confluence_tier: "full_confluence",
+          setup_archetype: "rip_distribution",
+          dominant_regime: "trend",
+        },
+        {
+          symbol: "CLMXUSDT",
+          timeframe: "1h",
+          direction: "short" as const,
+          entry_price: 50,
+          current_price: 44,
+          delta_pct: 12.0,
+          peak_pct: 13.0,
+          phase: "climax" as const,
+          exhaustion_score: 0.76,
+          active_stop_price: 45.2,
+          breakeven_price: 49.85,
+          trail_atr_mult: 0.85,
+          entry_mfe_atr: 2.6,
+          entered_at: "2026-12-25T21:00:00Z",
+          sent_at: "2026-12-25T21:00:00Z",
+          held_sec: 7200,
+          setup_rank: 3,
+          confluence_tier: "full_confluence",
+          setup_archetype: "rip_distribution",
+          dominant_regime: "squeeze_stress",
+        },
+      ],
+    };
+
+    wrap(
+      <SignalTransitionFeed
+        coins={[]}
+        timeframe="1h"
+        telegramHistory={telegramHistory}
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId("transition-type-telegram"));
+    expect(screen.getByTestId("telegram-phase-DEVUSDT").textContent).toContain("Developing");
+    expect(screen.getByTestId("telegram-stop-DEVUSDT").textContent).toContain("SL");
+    expect(screen.getByTestId("telegram-stop-DEVUSDT").textContent).toContain("$9.400");
+    expect(screen.queryByTestId("telegram-exhaustion-DEVUSDT")).toBeNull();
+
+    expect(screen.getByTestId("telegram-phase-BEUSDT").textContent).toContain("Free-Roll");
+    expect(screen.getByTestId("telegram-stop-BEUSDT").textContent).toContain("SL");
+    expect(screen.getByTestId("telegram-exhaustion-BEUSDT").textContent).toContain("Bot Exh 28%");
+
+    expect(screen.getByTestId("telegram-phase-CLMXUSDT").textContent).toContain("Climax");
+    expect(screen.getByTestId("telegram-stop-CLMXUSDT").textContent).toContain("Trail");
+    expect(screen.getByTestId("telegram-stop-CLMXUSDT").textContent).toContain("$45.200");
+    expect(screen.getByTestId("telegram-exhaustion-CLMXUSDT").textContent).toContain("Bot Exh 76%");
   });
 });

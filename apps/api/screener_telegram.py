@@ -42,15 +42,29 @@ _DEFAULT_TIMEOUT_SEC = 8.0
 _MAX_RETRY_AFTER_SEC = 30.0
 _DEFAULT_MIN_LCB = 0.02
 _DEFAULT_MIN_STUDIED_RATIO = 0.80
-_DEFAULT_MIN_HOLD_CANDLES = 1.0
-_DEFAULT_MAX_HOLD_CANDLES = 6.0
+_DEFAULT_MIN_HOLD_CANDLES = 2.0
+_DEFAULT_MAX_STALE_CANDLES = 12.0
 _DEFAULT_MAX_OPEN_POSITIONS = 5
 _DEFAULT_MAX_ABS_FUNDING_PCT = 0.50
 _DEFAULT_MAX_ABS_BASIS_PCT = 2.0
 _DEFAULT_EXIT_CONFIRM_SCANS = 3
-_FALLBACK_STOP_PCT = 0.025
-_FALLBACK_TRAIL_ARM_PCT = 0.02
-_FALLBACK_TRAIL_GIVEBACK_PCT = 0.01
+_DEFAULT_FRICTION_PCT = 0.30
+_DEFAULT_MAX_CHASE_ATR = 1.5
+_DEFAULT_MIN_FRICTION_MULT = 5.0
+_DEFAULT_MIN_MFE_MAE_RATIO = 1.50
+_DEFAULT_FREE_ROLL_ATR = 1.5
+_DEFAULT_FREE_ROLL_FRICTION_MULT = 3.0
+_DEFAULT_RUNNER_MIN_ATR = 2.2
+_DEFAULT_RUNNER_EXH_SCORE = 0.45
+_DEFAULT_CLIMAX_EXH_SCORE = 0.65
+_DEFAULT_TRAIL_BASE_MULT = 1.80
+_DEFAULT_TRAIL_EXH_SLOPE = 1.25
+_DEFAULT_TRAIL_MIN_MULT = 0.55
+_DEFAULT_ROTATE_MAX_RANK = 3
+_DEFAULT_ROTATE_MIN_INCOMING_LCB = 0.08
+_DEFAULT_ROTATE_MAX_SLOT_EV = 0.05
+_DEFAULT_ROTATE_MIN_LCB_DELTA = 0.18
+_DEFAULT_CROWDED_FUNDING_PCT = 0.15
 
 _TIMEFRAME_SECONDS: Dict[str, float] = {
     "1m": 60.0,
@@ -94,9 +108,12 @@ _REGIME_LABELS: Dict[str, Tuple[str, str]] = {
 
 _EXIT_REASON_LABELS: Dict[str, Tuple[str, str]] = {
     "flipped": ("🔄 Reversed (Flipped)", "انعكاس الإشارة"),
-    "invalidated": ("⛔ Stop / Invalidated", "كسر وقف الخسارة"),
-    "profit_lock": ("🎯 Trailing Profit Lock", "جني أرباح متحرك"),
+    "invalidated": ("⛔ STRUCTURAL STOP", "كسر الوقف الهيكلي"),
+    "breakeven_shield": ("🛡️ BREAKEVEN SHIELD", "إغلاق عند التعادل"),
+    "top_exhaustion": ("🎯 TOP EXHAUSTION", "جني أرباح عند القمة"),
+    "bottom_exhaustion": ("🎯 BOTTOM EXHAUSTION", "جني أرباح عند القاع"),
     "thesis_decay": ("⏳ Thesis Expired", "انتهاء زخم الإشارة"),
+    "rotated": ("♻️ SLOT ROTATED", "تبديل لفرصة أقوى"),
     "exited": ("Signal Exited", "انتهاء الإشارة"),
 }
 
@@ -112,6 +129,11 @@ _DROP_REASON_KEYS: Tuple[str, ...] = (
     "direction",
     "chop",
     "extended",
+    "chasing",
+    "low_move_potential",
+    "low_rr_skew",
+    "no_flow_confirm",
+    "crowded_trap",
     "rank",
     "confluence",
     "low_lcb",
@@ -269,13 +291,42 @@ def _parse_csv(raw: Optional[str], default: Sequence[str], *, lower: bool = Fals
     return tuple(items) if items else tuple(default)
 
 
+def _clamp(value: float, lo: float, hi: float) -> float:
+    return lo if value < lo else hi if value > hi else value
+
+
+def _dir_sign(direction: str) -> float:
+    return -1.0 if str(direction or "").strip().lower() == "short" else 1.0
+
+
+def _directional_excursions(fields: Mapping[str, Any], direction: str) -> Tuple[Optional[float], Optional[float]]:
+    """Convert market-up/down KNN excursions to trade-relative (favorable_mfe_atr, adverse_mae_atr).
+
+    In ``screener_intelligence.py``, ``expected_mfe_atr`` is upward excursion (>= 0)
+    and ``expected_mae_atr`` is downward excursion (<= 0).
+    - Long: favorable = max(0, mfe_raw), adverse = abs(mae_raw)
+    - Short: favorable = max(0, -mae_raw), adverse = max(0, mfe_raw)
+    """
+    mfe_raw = _finite(fields.get("mfe_atr"))
+    mae_raw = _finite(fields.get("mae_atr"))
+    if _dir_sign(direction) > 0.0:
+        fav = max(0.0, mfe_raw) if mfe_raw is not None else None
+        adv = abs(mae_raw) if mae_raw is not None else None
+    else:
+        fav = max(0.0, -mae_raw) if mae_raw is not None else None
+        adv = max(0.0, mfe_raw) if mfe_raw is not None else None
+    return fav, adv
+
+
 def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
-    """Normalize key paths across signal_state, setup_ranking, quant, and top-level fields."""
+    """Normalize key paths across signal_state, setup_ranking, quant, derivatives, raw_features, and top-level."""
     sig = coin.get("signal_state") if isinstance(coin.get("signal_state"), Mapping) else {}
     sr = coin.get("setup_ranking") if isinstance(coin.get("setup_ranking"), Mapping) else {}
     q = coin.get("quant") if isinstance(coin.get("quant"), Mapping) else {}
     deriv = coin.get("derivatives") if isinstance(coin.get("derivatives"), Mapping) else {}
     raw_feat = coin.get("raw_features") if isinstance(coin.get("raw_features"), Mapping) else {}
+    z_vec = coin.get("z_vector") if isinstance(coin.get("z_vector"), Mapping) else {}
+    reg_probs = coin.get("regime_probs") if isinstance(coin.get("regime_probs"), Mapping) else {}
 
     raw_transition = sig.get("transition") if sig.get("transition") is not None else coin.get("transition")
     transition = normalize_transition(raw_transition)
@@ -286,6 +337,7 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
     dom_regime = str(
         sig.get("dominant_regime") or sr.get("dominant_regime") or coin.get("dominant_regime") or ""
     ).strip().lower()
+    dom_regime_prob = _finite(reg_probs.get(dom_regime)) if dom_regime else None
 
     raw_chop = sr.get("chop_tier")
     if raw_chop is None:
@@ -345,6 +397,8 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
 
     basis_pct = _finite(deriv.get("basis_pct"))
     if basis_pct is None:
+        basis_pct = _finite(raw_feat.get("basis_pct"))
+    if basis_pct is None:
         basis_pct = _finite(coin.get("basis_pct"))
 
     entry_px = _finite(sig.get("entry_price"))
@@ -377,6 +431,15 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
         atr_pct = None
     if atr_val is None and atr_pct is not None and entry_px is not None and entry_px > 0.0:
         atr_val = entry_px * (atr_pct / 100.0)
+    if atr_pct is None and atr_val is not None and entry_px is not None and entry_px > 0.0:
+        atr_pct = (atr_val / entry_px) * 100.0
+
+    swing_low = _finite(coin.get("swing_low"))
+    if swing_low is not None and swing_low <= 0.0:
+        swing_low = None
+    swing_high = _finite(coin.get("swing_high"))
+    if swing_high is not None and swing_high <= 0.0:
+        swing_high = None
 
     mae_atr = _finite(q.get("expected_mae_atr"))
     if mae_atr is None:
@@ -385,10 +448,66 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
     if mfe_atr is None:
         mfe_atr = _finite(coin.get("mfe_atr"))
 
+    ema20_stretch_atr = _finite(raw_feat.get("ema20_stretch_atr"))
+    if ema20_stretch_atr is None:
+        ema20_stretch_atr = _finite(coin.get("ema20_stretch_atr"))
+    if ema20_stretch_atr is None:
+        ema20_stretch_atr = _finite(coin.get("ema20_stretch"))
+
+    vwap_stretch_atr = _finite(raw_feat.get("vwap_stretch_atr"))
+    if vwap_stretch_atr is None:
+        vwap_stretch_atr = _finite(coin.get("vwap_stretch_atr"))
+    if vwap_stretch_atr is None:
+        vwap_stretch_atr = _finite(coin.get("vwap_stretch"))
+
+    atr_self_percentile = _finite(raw_feat.get("atr_percentile"))
+    if atr_self_percentile is None:
+        atr_self_percentile = _finite(coin.get("atr_self_percentile"))
+    if atr_self_percentile is None:
+        atr_self_percentile = _finite(coin.get("atr_percentile"))
+
+    whale_retail_div = _finite(deriv.get("whale_retail_divergence"))
+    if whale_retail_div is None:
+        whale_retail_div = _finite(raw_feat.get("whale_retail_divergence"))
+    if whale_retail_div is None:
+        whale_retail_div = _finite(coin.get("whale_retail_div"))
+
+    taker_buy_sell = _finite(raw_feat.get("taker_bs_log"))
+    if taker_buy_sell is None:
+        raw_taker_ratio = _finite(deriv.get("taker_buy_sell_ratio"))
+        if raw_taker_ratio is not None and raw_taker_ratio > 0.0:
+            taker_buy_sell = math.log(raw_taker_ratio)
+    if taker_buy_sell is None:
+        taker_buy_sell = _finite(coin.get("taker_buy_sell"))
+
+    # Use signed cross-sectional z-score for spot/perp flow (raw ratio is strictly >= 0)
+    spot_perp_flow = _finite(coin.get("spot_perp_flow"))
+    if spot_perp_flow is None:
+        spot_perp_flow = _finite(z_vec.get("spot_perp_vol_ratio"))
+
+    silent_oi_absorption = _finite(deriv.get("oi_absorption"))
+    if silent_oi_absorption is None:
+        silent_oi_absorption = _finite(raw_feat.get("oi_absorption"))
+    if silent_oi_absorption is None:
+        silent_oi_absorption = _finite(coin.get("silent_oi_absorption"))
+
+    rvol = _finite(coin.get("rvol"))
+    if rvol is not None and rvol <= 0.0:
+        rvol = None
+    if rvol is None:
+        rvol_log = _finite(raw_feat.get("rvol_log"))
+        if rvol_log is not None and -10.0 <= rvol_log <= 10.0:
+            rvol_cand = math.exp(rvol_log)
+            if math.isfinite(rvol_cand) and rvol_cand > 0.0:
+                rvol = rvol_cand
+    if rvol is None:
+        rvol = _extract_rvol_ratio(coin)
+
     return {
         "transition": transition,
         "is_actionable": is_actionable,
         "dominant_regime": dom_regime,
+        "dominant_regime_prob": dom_regime_prob,
         "chop_tier": chop_tier,
         "ignition_status": ignition_status,
         "confluence_tier": confluence_tier,
@@ -404,10 +523,20 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
         "basis_pct": basis_pct,
         "atr": atr_val,
         "atr_pct": atr_pct,
+        "swing_low": swing_low,
+        "swing_high": swing_high,
         "mae_atr": mae_atr,
         "mfe_atr": mfe_atr,
         "ev_atr": ev_atr,
         "lcb_atr": lcb_atr,
+        "ema20_stretch_atr": ema20_stretch_atr,
+        "vwap_stretch_atr": vwap_stretch_atr,
+        "atr_self_percentile": atr_self_percentile,
+        "whale_retail_div": whale_retail_div,
+        "taker_buy_sell": taker_buy_sell,
+        "spot_perp_flow": spot_perp_flow,
+        "silent_oi_absorption": silent_oi_absorption,
+        "rvol": rvol,
     }
 
 
@@ -514,7 +643,7 @@ class TelegramConfig:
     min_studied_ratio: float
     stop_atr_mult: Optional[float]
     min_hold_candles: float
-    max_hold_candles: float
+    max_stale_candles: float
     exit_confirm_scans: int
     post_exit_cooldown_sec: Optional[int]
     include_igniting_building: bool
@@ -522,6 +651,10 @@ class TelegramConfig:
     cooldown_sec: int
     lang: str
     public_url: str
+    friction_pct: float = _DEFAULT_FRICTION_PCT
+    max_chase_atr: float = _DEFAULT_MAX_CHASE_ATR
+    min_friction_mult: float = _DEFAULT_MIN_FRICTION_MULT
+    min_mfe_mae_ratio: float = _DEFAULT_MIN_MFE_MAE_RATIO
 
     @property
     def configured(self) -> bool:
@@ -568,9 +701,9 @@ def load_telegram_config() -> TelegramConfig:
         _DEFAULT_MIN_HOLD_CANDLES,
         minimum=0.0,
     )
-    max_hold_candles = _parse_float(
-        os.getenv("TELEGRAM_MAX_HOLD_CANDLES"),
-        _DEFAULT_MAX_HOLD_CANDLES,
+    max_stale_candles = _parse_float(
+        os.getenv("TELEGRAM_MAX_STALE_CANDLES") or os.getenv("TELEGRAM_MAX_HOLD_CANDLES"),
+        _DEFAULT_MAX_STALE_CANDLES,
         minimum=0.0,
     )
     exit_confirm_scans = _parse_int(
@@ -582,6 +715,27 @@ def load_telegram_config() -> TelegramConfig:
     include_igniting_building = _parse_bool(os.getenv("TELEGRAM_INCLUDE_IGNITING_BUILDING"), False)
     alert_exits = _parse_bool(os.getenv("TELEGRAM_ALERT_EXITS"), True)
     cooldown_sec = _parse_int(os.getenv("TELEGRAM_COOLDOWN_SEC"), 2700, minimum=0)
+    friction_pct = _parse_float(
+        os.getenv("TELEGRAM_FRICTION_PCT"),
+        _DEFAULT_FRICTION_PCT,
+        minimum=0.0,
+        maximum=5.0,
+    )
+    max_chase_atr = _parse_float(
+        os.getenv("TELEGRAM_MAX_CHASE_ATR"),
+        _DEFAULT_MAX_CHASE_ATR,
+        minimum=0.0,
+    )
+    min_friction_mult = _parse_float(
+        os.getenv("TELEGRAM_MIN_FRICTION_MULT"),
+        _DEFAULT_MIN_FRICTION_MULT,
+        minimum=0.0,
+    )
+    min_mfe_mae_ratio = _parse_float(
+        os.getenv("TELEGRAM_MIN_MFE_MAE_RATIO"),
+        _DEFAULT_MIN_MFE_MAE_RATIO,
+        minimum=0.0,
+    )
     raw_lang = (os.getenv("TELEGRAM_ALERT_LANG") or "both").strip().lower()
     lang = raw_lang if raw_lang in ("ar", "en", "both") else "both"
     public_url = (
@@ -605,7 +759,7 @@ def load_telegram_config() -> TelegramConfig:
         min_studied_ratio=min_studied_ratio,
         stop_atr_mult=stop_atr_mult,
         min_hold_candles=min_hold_candles,
-        max_hold_candles=max_hold_candles,
+        max_stale_candles=max_stale_candles,
         exit_confirm_scans=exit_confirm_scans,
         post_exit_cooldown_sec=post_exit_cooldown_sec,
         include_igniting_building=include_igniting_building,
@@ -613,7 +767,57 @@ def load_telegram_config() -> TelegramConfig:
         cooldown_sec=cooldown_sec,
         lang=lang,
         public_url=public_url,
+        friction_pct=friction_pct,
+        max_chase_atr=max_chase_atr,
+        min_friction_mult=min_friction_mult,
+        min_mfe_mae_ratio=min_mfe_mae_ratio,
     )
+
+
+def _compute_structural_stop_price(
+    *,
+    direction: str,
+    entry_px: Optional[float],
+    entry_atr: Optional[float],
+    adv_mae_atr: Optional[float],
+    swing_low: Optional[float],
+    swing_high: Optional[float],
+    stop_atr_mult_override: Optional[float] = None,
+) -> Optional[float]:
+    """Structural swing + MAE ATR-bounded stop loss (zero hardcoded fixed % levels)."""
+    if entry_px is None or entry_px <= 0.0:
+        return None
+    d_sign = _dir_sign(direction)
+    if entry_atr is None or entry_atr <= 0.0:
+        # Clean fallback when ATR is missing: use valid structural swing level if available
+        if d_sign > 0.0 and swing_low is not None and 0.0 < swing_low < entry_px:
+            return swing_low
+        if d_sign < 0.0 and swing_high is not None and swing_high > entry_px:
+            return swing_high
+        return None
+
+    if stop_atr_mult_override is not None:
+        stop_dist = stop_atr_mult_override * entry_atr
+        return max(0.0, entry_px - d_sign * stop_dist)
+
+    mae_base = max(abs(adv_mae_atr if adv_mae_atr is not None else 1.2), 1.0)
+    min_stop_dist = 1.4 * entry_atr
+    max_stop_dist = max(2.2, min(3.2, 1.8 * mae_base)) * entry_atr
+
+    if d_sign > 0.0:
+        if swing_low is not None and 0.0 < swing_low < entry_px:
+            raw_dist = (entry_px - swing_low) + 0.35 * entry_atr
+        else:
+            raw_dist = max(1.6, 1.5 * mae_base) * entry_atr
+        stop_dist = _clamp(raw_dist, min_stop_dist, max_stop_dist)
+        return max(0.0, entry_px - stop_dist)
+    else:
+        if swing_high is not None and swing_high > entry_px:
+            raw_dist = (swing_high - entry_px) + 0.35 * entry_atr
+        else:
+            raw_dist = max(1.6, 1.5 * mae_base) * entry_atr
+        stop_dist = _clamp(raw_dist, min_stop_dist, max_stop_dist)
+        return entry_px + stop_dist
 
 
 @dataclass
@@ -628,11 +832,18 @@ class _TrackedPosition:
     delta_pct: Optional[float]
     peak_pct: Optional[float]
     entry_atr: Optional[float]
+    live_atr: Optional[float]
     entry_mae_atr: Optional[float]
     entry_mfe_atr: Optional[float]
     entered_at: float
     sent_message_ids: Dict[str, int] = field(default_factory=dict)
     decay_scans: int = 0
+    phase: str = "developing"
+    exhaustion_score: float = 0.0
+    exhaustion_drivers: List[str] = field(default_factory=list)
+    trail_atr_mult: Optional[float] = None
+    breakeven_price: Optional[float] = None
+    active_stop_price: Optional[float] = None
     trailing_armed: bool = False
     stop_price: Optional[float] = None
     trail_stop_price: Optional[float] = None
@@ -640,6 +851,7 @@ class _TrackedPosition:
     confluence_tier: Optional[str] = None
     setup_archetype: Optional[str] = None
     dominant_regime: Optional[str] = None
+    last_regime_prob: Optional[float] = None
     ev_atr: Optional[float] = None
     lcb_atr: Optional[float] = None
     sent_at: Optional[str] = None
@@ -664,22 +876,23 @@ class _TrackedPosition:
         entry_atr = _finite(fields.get("atr"))
         if entry_atr is not None and entry_atr <= 0.0:
             entry_atr = None
-        entry_mae = _finite(fields.get("mae_atr"))
-        entry_mfe = _finite(fields.get("mfe_atr"))
+        fav_mfe, adv_mae = _directional_excursions(fields, direction)
+        d_sign = _dir_sign(direction)
 
-        stop_price: Optional[float] = None
-        if entry_px is not None:
-            mae_abs = abs(entry_mae) if (entry_mae is not None and entry_mae != 0.0) else 1.2
-            stop_mult = (
-                config.stop_atr_mult
-                if config.stop_atr_mult is not None
-                else max(1.0, min(1.8, mae_abs))
-            )
-            if entry_atr is not None and entry_atr > 0.0:
-                stop_dist = stop_mult * entry_atr
-            else:
-                stop_dist = entry_px * _FALLBACK_STOP_PCT
-            stop_price = entry_px + stop_dist if direction == "short" else max(0.0, entry_px - stop_dist)
+        breakeven_price = (
+            entry_px * (1.0 + d_sign * (config.friction_pct / 100.0))
+            if entry_px is not None
+            else None
+        )
+        stop_price = _compute_structural_stop_price(
+            direction=direction,
+            entry_px=entry_px,
+            entry_atr=entry_atr,
+            adv_mae_atr=adv_mae,
+            swing_low=_finite(fields.get("swing_low")),
+            swing_high=_finite(fields.get("swing_high")),
+            stop_atr_mult_override=config.stop_atr_mult,
+        )
 
         sent_at_iso = datetime.fromtimestamp(entered_at, tz=timezone.utc).isoformat()
         return cls(
@@ -693,14 +906,24 @@ class _TrackedPosition:
             delta_pct=0.0 if entry_px is not None else None,
             peak_pct=0.0 if entry_px is not None else None,
             entry_atr=entry_atr,
-            entry_mae_atr=entry_mae,
-            entry_mfe_atr=entry_mfe,
+            live_atr=entry_atr,
+            entry_mae_atr=adv_mae,
+            entry_mfe_atr=fav_mfe,
             entered_at=entered_at,
+            phase="developing",
+            exhaustion_score=0.0,
+            exhaustion_drivers=[],
+            trail_atr_mult=None,
+            breakeven_price=breakeven_price,
+            active_stop_price=stop_price,
+            trailing_armed=False,
             stop_price=stop_price,
+            trail_stop_price=None,
             setup_rank=rank,
             confluence_tier=fields.get("confluence_tier") or None,
             setup_archetype=fields.get("setup_archetype") or None,
             dominant_regime=fields.get("dominant_regime") or None,
+            last_regime_prob=_finite(fields.get("dominant_regime_prob")),
             ev_atr=_finite(fields.get("ev_atr")),
             lcb_atr=_finite(fields.get("lcb_atr")),
             sent_at=sent_at_iso,
@@ -713,7 +936,199 @@ class _TrackedPosition:
             return False
         return str(cur_src).strip().lower() != self.entry_price_source
 
-    def update_live(self, fields: Mapping[str, Any]) -> None:
+    def _effective_atr(self) -> Optional[float]:
+        if self.live_atr is not None and self.live_atr > 0.0:
+            return self.live_atr
+        if self.entry_atr is not None and self.entry_atr > 0.0:
+            return self.entry_atr
+        return None
+
+    def _peak_fav_atr(self) -> Optional[float]:
+        eff_atr = self._effective_atr()
+        if self.entry_price is None or self.entry_price <= 0.0 or self.peak_price is None or self.peak_price <= 0.0:
+            return None
+        if eff_atr is None or eff_atr <= 0.0:
+            return None
+        return _dir_sign(self.direction) * (self.peak_price - self.entry_price) / eff_atr
+
+    def _ratchet_stop(self, candidate: Optional[float]) -> None:
+        if candidate is None or not math.isfinite(candidate):
+            return
+        if self.active_stop_price is None:
+            self.active_stop_price = candidate
+        elif _dir_sign(self.direction) > 0.0:
+            self.active_stop_price = max(self.active_stop_price, candidate)
+        else:
+            self.active_stop_price = min(self.active_stop_price, candidate)
+
+    def compute_exhaustion(self, fields: Mapping[str, Any]) -> Tuple[float, List[str]]:
+        """Continuous exhaustion score (0.0 -> 1.0) from 5 signed coin features."""
+        d_sign = _dir_sign(self.direction)
+        eff_atr = self._effective_atr()
+        fav_atr = 0.0
+        peak_fav_atr = 0.0
+        if (
+            self.entry_price is not None
+            and self.entry_price > 0.0
+            and eff_atr is not None
+            and eff_atr > 0.0
+        ):
+            cur_px = self.current_price if self.current_price is not None else self.entry_price
+            pk_px = self.peak_price if self.peak_price is not None else self.entry_price
+            fav_atr = d_sign * (cur_px - self.entry_price) / eff_atr
+            peak_fav_atr = d_sign * (pk_px - self.entry_price) / eff_atr
+
+        drivers: List[str] = []
+
+        # 1. Signed Stretch (weight 0.25)
+        ema_s = _finite(fields.get("ema20_stretch_atr"))
+        vwap_s = _finite(fields.get("vwap_stretch_atr"))
+        if ema_s is not None and vwap_s is not None:
+            stretch_val: Optional[float] = 0.5 * (ema_s + vwap_s)
+        else:
+            stretch_val = ema_s if ema_s is not None else vwap_s
+        if stretch_val is not None:
+            s_stretch = _clamp((d_sign * stretch_val - 1.2) / 2.3, 0.0, 1.0)
+        else:
+            s_stretch = 0.0
+        if s_stretch >= 0.4:
+            drivers.append("Stretch")
+
+        # 2. Volatility Climax (weight 0.15) — only counted when in profit (fav_atr > 0)
+        atr_p = _finite(fields.get("atr_self_percentile"))
+        if atr_p is not None and fav_atr > 0.0:
+            s_vol = _clamp((atr_p - 0.70) / 0.28, 0.0, 1.0)
+        else:
+            s_vol = 0.0
+        if s_vol >= 0.4:
+            drivers.append("VolClimax")
+
+        # 3. KNN MFE Delivered & Edge Decay (weight 0.25)
+        mfe_target = max(self.entry_mfe_atr if (self.entry_mfe_atr is not None and self.entry_mfe_atr > 0.0) else 1.5, 1.2)
+        mfe_progress = _clamp(peak_fav_atr / mfe_target, 0.0, 1.5) / 1.5
+        live_ev = _finite(fields.get("ev_atr"))
+        if live_ev is None:
+            ev_fade = 0.0
+        elif live_ev <= 0.0:
+            ev_fade = 1.0
+        else:
+            ev_fade = _clamp((0.20 - live_ev) / 0.20, 0.0, 1.0)
+        s_mfe = 0.6 * mfe_progress + 0.4 * ev_fade
+        if s_mfe >= 0.5:
+            drivers.append("MFE/EV")
+
+        # 4. Archetype / Direction Turn (weight 0.20)
+        cur_dir = str(fields.get("direction") or "").strip().lower()
+        arch = str(fields.get("setup_archetype") or "").strip().lower()
+        opp_dir = cur_dir in ("long", "short") and cur_dir != self.direction
+        opp_arch = (
+            (self.direction == "long" and arch == "rip_distribution")
+            or (self.direction == "short" and arch == "dip_accumulation")
+        )
+        if opp_dir or opp_arch:
+            s_turn = 1.0
+            drivers.append("Turn")
+        elif arch == "extended_late" and (cur_dir == self.direction or not cur_dir):
+            s_turn = 0.5
+            drivers.append("Extended")
+        else:
+            s_turn = 0.0
+
+        # 5. Orderflow Reversal (weight 0.15)
+        flow_vals: List[float] = []
+        for fk in ("whale_retail_div", "taker_buy_sell", "spot_perp_flow"):
+            fv = _finite(fields.get(fk))
+            if fv is not None:
+                flow_vals.append(fv)
+        if flow_vals:
+            opposing = sum(1 for fv in flow_vals if d_sign * fv < 0.0)
+            s_flow = opposing / len(flow_vals)
+        else:
+            s_flow = 0.0
+        if s_flow >= 0.5:
+            drivers.append("FlowRev")
+
+        score = _clamp(
+            0.25 * s_stretch + 0.15 * s_vol + 0.25 * s_mfe + 0.20 * s_turn + 0.15 * s_flow,
+            0.0,
+            1.0,
+        )
+        self.exhaustion_score = round(score, 4)
+        self.exhaustion_drivers = drivers
+        return self.exhaustion_score, drivers
+
+    def advance_phase_and_ratchet(self, *, friction_pct: float = _DEFAULT_FRICTION_PCT) -> None:
+        """4-state adaptive stop ratchet (runs on BOTH 180s full scans and 45s price ticks)."""
+        if self.entry_price is None or self.entry_price <= 0.0:
+            return
+        if self.peak_price is None or self.peak_price <= 0.0:
+            return
+        d_sign = _dir_sign(self.direction)
+        eff_atr = self._effective_atr()
+        peak_fav_pct = d_sign * (self.peak_price - self.entry_price) / self.entry_price * 100.0
+        peak_fav_atr = self._peak_fav_atr()
+        min_fee_buffer_pct = _DEFAULT_FREE_ROLL_FRICTION_MULT * friction_pct
+
+        # Phase 1 -> Phase 2 (free_roll): arm BE shield only after meaningful ATR + fee-cleared move
+        if (
+            peak_fav_atr is not None
+            and peak_fav_atr >= _DEFAULT_FREE_ROLL_ATR
+            and peak_fav_pct >= min_fee_buffer_pct
+        ):
+            if self.phase == "developing":
+                self.phase = "free_roll"
+            if self.breakeven_price is not None:
+                self._ratchet_stop(self.breakeven_price)
+
+        # Phase 2 -> Phase 3/4 (runner / climax): adaptive exhaustion-tightened trail
+        runner_atr_gate = max(_DEFAULT_RUNNER_MIN_ATR, self.entry_mfe_atr or _DEFAULT_RUNNER_MIN_ATR)
+        arm_runner = (
+            peak_fav_pct >= min_fee_buffer_pct
+            and (
+                (peak_fav_atr is not None and peak_fav_atr >= runner_atr_gate)
+                or self.exhaustion_score >= _DEFAULT_RUNNER_EXH_SCORE
+            )
+        )
+        if arm_runner or self.phase in ("runner", "climax"):
+            self.phase = "climax" if self.exhaustion_score >= _DEFAULT_CLIMAX_EXH_SCORE else "runner"
+            self.trailing_armed = True
+            mult = max(_DEFAULT_TRAIL_MIN_MULT, _DEFAULT_TRAIL_BASE_MULT - _DEFAULT_TRAIL_EXH_SLOPE * self.exhaustion_score)
+            self.trail_atr_mult = round(mult, 4)
+            if eff_atr is not None and eff_atr > 0.0:
+                cand_trail = self.peak_price - d_sign * (mult * eff_atr)
+                if self.breakeven_price is not None:
+                    if d_sign > 0.0:
+                        cand_trail = max(cand_trail, self.breakeven_price)
+                    else:
+                        cand_trail = min(cand_trail, self.breakeven_price)
+                self._ratchet_stop(cand_trail)
+            self.trail_stop_price = self.active_stop_price
+
+    def evaluate_stop_trigger(self) -> Optional[str]:
+        """Return exit_reason when current_price breaches active_stop_price, else None."""
+        if (
+            self.current_price is None
+            or self.current_price <= 0.0
+            or self.active_stop_price is None
+            or self.active_stop_price <= 0.0
+        ):
+            return None
+        d_sign = _dir_sign(self.direction)
+        if d_sign * (self.current_price - self.active_stop_price) <= 0.0:
+            if self.phase == "developing":
+                return "invalidated"
+            if self.phase == "free_roll":
+                return "breakeven_shield"
+            return "top_exhaustion" if d_sign > 0.0 else "bottom_exhaustion"
+        return None
+
+    def update_live(
+        self,
+        fields: Mapping[str, Any],
+        *,
+        is_full_scan: bool = True,
+        friction_pct: float = _DEFAULT_FRICTION_PCT,
+    ) -> None:
         feed_mismatch = self.has_price_source_mismatch(fields)
         live_px = None if feed_mismatch else _finite(fields.get("price"))
         if live_px is not None and live_px > 0.0:
@@ -721,7 +1136,7 @@ class _TrackedPosition:
             if self.entry_price is not None and self.entry_price > 0.0:
                 if self.peak_price is None or self.peak_price <= 0.0:
                     self.peak_price = live_px
-                elif self.direction == "short":
+                elif _dir_sign(self.direction) < 0.0:
                     self.peak_price = min(self.peak_price, live_px)
                 else:
                     self.peak_price = max(self.peak_price, live_px)
@@ -729,34 +1144,10 @@ class _TrackedPosition:
                 self.delta_pct = _compute_directional_pct(self.entry_price, self.current_price, self.direction)
                 self.peak_pct = _compute_directional_pct(self.entry_price, self.peak_price, self.direction)
 
-                arm_dist = (
-                    1.0 * self.entry_atr
-                    if (self.entry_atr is not None and self.entry_atr > 0.0)
-                    else self.entry_price * _FALLBACK_TRAIL_ARM_PCT
-                )
-                giveback = (
-                    0.5 * self.entry_atr
-                    if (self.entry_atr is not None and self.entry_atr > 0.0)
-                    else self.entry_price * _FALLBACK_TRAIL_GIVEBACK_PCT
-                )
-                if self.direction == "short":
-                    if self.peak_price <= self.entry_price - arm_dist:
-                        self.trailing_armed = True
-                        cand_trail = min(self.entry_price * 0.999, self.peak_price + giveback)
-                        self.trail_stop_price = (
-                            cand_trail
-                            if self.trail_stop_price is None
-                            else min(self.trail_stop_price, cand_trail)
-                        )
-                else:
-                    if self.peak_price >= self.entry_price + arm_dist:
-                        self.trailing_armed = True
-                        cand_trail = max(self.entry_price * 1.001, self.peak_price - giveback)
-                        self.trail_stop_price = (
-                            cand_trail
-                            if self.trail_stop_price is None
-                            else max(self.trail_stop_price, cand_trail)
-                        )
+        if not feed_mismatch and is_full_scan:
+            new_atr = _finite(fields.get("atr"))
+            if new_atr is not None and new_atr > 0.0:
+                self.live_atr = new_atr
 
         if fields.get("ev_atr") is not None:
             self.ev_atr = _finite(fields.get("ev_atr"))
@@ -764,8 +1155,15 @@ class _TrackedPosition:
             self.lcb_atr = _finite(fields.get("lcb_atr"))
         if fields.get("dominant_regime"):
             self.dominant_regime = str(fields.get("dominant_regime"))
+        if fields.get("dominant_regime_prob") is not None:
+            self.last_regime_prob = _finite(fields.get("dominant_regime_prob"))
         if fields.get("setup_rank") is not None:
             self.setup_rank = _finite_int(fields.get("setup_rank"))
+
+        if not feed_mismatch:
+            if is_full_scan:
+                self.compute_exhaustion(fields)
+            self.advance_phase_and_ratchet(friction_pct=friction_pct)
 
     def to_active_dict(self, now_s: float) -> Dict[str, Any]:
         held_sec = max(0, int(round(now_s - self.entered_at)))
@@ -779,6 +1177,13 @@ class _TrackedPosition:
             "peak_price": self.peak_price,
             "delta_pct": self.delta_pct,
             "peak_pct": self.peak_pct,
+            "phase": self.phase,
+            "exhaustion_score": self.exhaustion_score,
+            "exhaustion_drivers": list(self.exhaustion_drivers),
+            "trail_atr_mult": self.trail_atr_mult,
+            "breakeven_price": self.breakeven_price,
+            "active_stop_price": self.active_stop_price,
+            "entry_mfe_atr": self.entry_mfe_atr,
             "trailing_armed": self.trailing_armed,
             "stop_price": self.stop_price,
             "trail_stop_price": self.trail_stop_price,
@@ -839,13 +1244,80 @@ def _evaluate_coin_qualification(
             return True
         return False
 
+    def _passes_adaptive_entry_gates(direction: str) -> Tuple[bool, Optional[str]]:
+        d_sign = _dir_sign(direction)
+
+        # 1. Anti-Chase Signed Stretch Gate (chasing)
+        ema_stretch = f.get("ema20_stretch_atr")
+        if ema_stretch is not None:
+            chasing_stretch = d_sign * ema_stretch
+            if chasing_stretch > config.max_chase_atr:
+                return False, "chasing"
+            if ignition_status == "extended" and chasing_stretch > 0.75:
+                return False, "chasing"
+        elif ignition_status == "extended":
+            return False, "extended"
+
+        # 2. Net-of-Cost Expected Move & Asymmetry Gate (low_move_potential / low_rr_skew)
+        fav_mfe, adv_mae = _directional_excursions(f, direction)
+        atr_pct = f.get("atr_pct")
+        if fav_mfe is not None and atr_pct is not None and atr_pct > 0.0:
+            expected_mfe_pct = fav_mfe * atr_pct
+            if expected_mfe_pct < (config.min_friction_mult * config.friction_pct):
+                return False, "low_move_potential"
+        if fav_mfe is not None and adv_mae is not None:
+            rr_skew = fav_mfe / max(adv_mae, 0.25)
+            if rr_skew < config.min_mfe_mae_ratio:
+                return False, "low_rr_skew"
+
+        # 3. Direction-Aware Flow Confirmation (no_flow_confirm)
+        wrd = f.get("whale_retail_div")
+        taker = f.get("taker_buy_sell")
+        spf = f.get("spot_perp_flow")
+        oi_abs = f.get("silent_oi_absorption")
+        rvol = f.get("rvol")
+        has_flow_data = (
+            wrd is not None
+            or taker is not None
+            or spf is not None
+            or oi_abs is not None
+            or (ignition_status == "igniting" and rvol is not None)
+        )
+        if has_flow_data:
+            aligned = (
+                (wrd is not None and d_sign * wrd > 0.0)
+                or (taker is not None and d_sign * taker > 0.0)
+                or (spf is not None and d_sign * spf > 0.0)
+                or (d_sign > 0.0 and oi_abs is not None and oi_abs > 0.0)
+                or (ignition_status == "igniting" and rvol is not None and rvol >= 1.0)
+            )
+            if not aligned:
+                return False, "no_flow_confirm"
+
+        # 4. Direction-Aware Squeeze / Crowded Trap Guard (crowded_trap)
+        fr_pct = f.get("funding_rate_pct")
+        dom_reg = f.get("dominant_regime") or ""
+        if fr_pct is not None:
+            if (
+                d_sign < 0.0
+                and fr_pct <= -_DEFAULT_CROWDED_FUNDING_PCT
+                and ((wrd is not None and wrd > 0.0) or dom_reg in ("squeeze_stress", "squeeze"))
+            ):
+                return False, "crowded_trap"
+            if (
+                d_sign > 0.0
+                and fr_pct >= _DEFAULT_CROWDED_FUNDING_PCT
+                and (wrd is not None and wrd < 0.0)
+            ):
+                return False, "crowded_trap"
+
+        return True, None
+
     if transition in ("entered", "flipped"):
         if not is_actionable:
             return None, "not_actionable"
         if chop_tier != 0:
             return None, "chop"
-        if ignition_status == "extended":
-            return None, "extended"
         if rank is None or rank < 1 or rank > config.max_rank:
             return None, "rank"
         direction = f["direction"]
@@ -857,6 +1329,9 @@ def _evaluate_coin_qualification(
             return None, "low_lcb"
         if _has_extreme_funding_or_basis():
             return None, "extreme_funding"
+        ok_adaptive, adaptive_reason = _passes_adaptive_entry_gates(direction)
+        if not ok_adaptive:
+            return None, adaptive_reason
         return (0, rank, direction, "confirmed"), None
 
     if transition == "building":
@@ -882,8 +1357,6 @@ def _evaluate_coin_qualification(
     if allow_rank_climb and transition == "steady" and is_actionable:
         if chop_tier != 0:
             return None, "chop"
-        if ignition_status == "extended":
-            return None, "extended"
         if rank is None or rank < 1 or rank > config.max_rank:
             return None, "rank"
         direction = f["direction"]
@@ -895,6 +1368,9 @@ def _evaluate_coin_qualification(
             return None, "low_lcb"
         if _has_extreme_funding_or_basis():
             return None, "extreme_funding"
+        ok_adaptive, adaptive_reason = _passes_adaptive_entry_gates(direction)
+        if not ok_adaptive:
+            return None, adaptive_reason
         return (0, rank, direction, "confirmed"), None
 
     return None, "transition"
@@ -1001,6 +1477,20 @@ def format_signal_message(
         lbl = "الدخول" if use_ar_only else "Entry"
         quant_parts.append(f"{lbl}: <code>{_format_price(entry_px)}</code>")
 
+    fav_mfe, adv_mae = _directional_excursions(fields, direction)
+    sl_px = _compute_structural_stop_price(
+        direction=direction,
+        entry_px=entry_px,
+        entry_atr=fields.get("atr"),
+        adv_mae_atr=adv_mae,
+        swing_low=fields.get("swing_low"),
+        swing_high=fields.get("swing_high"),
+    )
+    if sl_px is not None and sl_px > 0.0 and entry_px is not None and entry_px > 0.0:
+        sl_pct = abs((sl_px - entry_px) / entry_px) * 100.0
+        sl_lbl = "الوقف" if use_ar_only else "SL"
+        quant_parts.append(f"{sl_lbl}: <code>{_format_price(sl_px)} ({sl_pct:.2f}%)</code>")
+
     ev_val = fields["ev_atr"]
     lcb_val = fields["lcb_atr"]
     if ev_val is not None:
@@ -1012,14 +1502,18 @@ def format_signal_message(
         lines.append(" | ".join(quant_parts))
 
     extra_quant_parts: List[str] = []
-    mfe_val = _finite(q.get("expected_mfe_atr"))
-    mae_val = _finite(q.get("expected_mae_atr"))
-    if mfe_val is not None and mae_val is not None:
-        extra_quant_parts.append(f"MFE/MAE: <code>{mfe_val:+.2f} / {mae_val:+.2f} ATR</code>")
-    elif mfe_val is not None:
-        extra_quant_parts.append(f"MFE: <code>{mfe_val:+.2f} ATR</code>")
-    elif mae_val is not None:
-        extra_quant_parts.append(f"MAE: <code>{mae_val:+.2f} ATR</code>")
+    if fav_mfe is not None:
+        atr_pct_val = fields.get("atr_pct")
+        if atr_pct_val is not None and atr_pct_val > 0.0:
+            exp_mfe_pct = fav_mfe * atr_pct_val
+            extra_quant_parts.append(f"Expected MFE: <code>+{fav_mfe:.2f} ATR (+{exp_mfe_pct:.2f}%)</code>")
+        else:
+            extra_quant_parts.append(f"Expected MFE: <code>+{fav_mfe:.2f} ATR</code>")
+    if fav_mfe is not None and adv_mae is not None:
+        rr_skew = fav_mfe / max(adv_mae, 0.25)
+        extra_quant_parts.append(f"R:R Skew: <code>{rr_skew:.2f}x</code>")
+    elif adv_mae is not None:
+        extra_quant_parts.append(f"MAE: <code>-{adv_mae:.2f} ATR</code>")
 
     dom_reg = fields["dominant_regime"]
     if dom_reg in _REGIME_LABELS:
@@ -1107,11 +1601,20 @@ def format_exit_alert(
         hdr_en = f"🔴 <b>EXIT · FLIPPED | {sym} ({tf})</b>"
         hdr_ar = f"🔴 <b>خروج · انقلاب الاتجاه | {sym} ({tf})</b>"
     elif exit_kind == "invalidated":
-        hdr_en = f"⛔ <b>EXIT · INVALIDATED | {sym} ({tf})</b>"
-        hdr_ar = f"⛔ <b>خروج · كسر الوقف | {sym} ({tf})</b>"
-    elif exit_kind == "profit_lock":
-        hdr_en = f"🎯 <b>EXIT · PROFIT LOCK | {sym} ({tf})</b>"
-        hdr_ar = f"🎯 <b>خروج · جني أرباح متحرك | {sym} ({tf})</b>"
+        hdr_en = f"⛔ <b>EXIT · STRUCTURAL STOP | {sym} ({tf})</b>"
+        hdr_ar = f"⛔ <b>خروج · كسر الوقف الهيكلي | {sym} ({tf})</b>"
+    elif exit_kind == "breakeven_shield":
+        hdr_en = f"🛡️ <b>EXIT · BREAKEVEN SHIELD | {sym} ({tf})</b>"
+        hdr_ar = f"🛡️ <b>خروج · إغلاق عند التعادل | {sym} ({tf})</b>"
+    elif exit_kind == "top_exhaustion":
+        hdr_en = f"🎯 <b>EXIT · TOP EXHAUSTION | {sym} ({tf})</b>"
+        hdr_ar = f"🎯 <b>خروج · جني أرباح عند القمة | {sym} ({tf})</b>"
+    elif exit_kind == "bottom_exhaustion":
+        hdr_en = f"🎯 <b>EXIT · BOTTOM EXHAUSTION | {sym} ({tf})</b>"
+        hdr_ar = f"🎯 <b>خروج · جني أرباح عند القاع | {sym} ({tf})</b>"
+    elif exit_kind == "rotated":
+        hdr_en = f"♻️ <b>EXIT · SLOT ROTATED | {sym} ({tf})</b>"
+        hdr_ar = f"♻️ <b>خروج · تبديل لفرصة أقوى | {sym} ({tf})</b>"
     elif exit_kind == "thesis_decay":
         hdr_en = f"⏳ <b>EXIT · THESIS EXPIRED | {sym} ({tf})</b>"
         hdr_ar = f"⏳ <b>خروج · انتهاء الزخم | {sym} ({tf})</b>"
@@ -1191,11 +1694,13 @@ def format_exit_alert(
     if lcb_val is not None:
         ctx_parts.append(f"LCB: <code>{lcb_val:+.2f} ATR</code>")
 
-    dom_reg = str(sig.get("dominant_regime") or "").lower()
+    dom_reg = str(sig.get("dominant_regime") or tracked.get("dominant_regime") or "").lower()
     if dom_reg in _REGIME_LABELS:
         en_r, ar_r = _REGIME_LABELS[dom_reg]
         reg_lbl = ar_r if use_ar_only else en_r
         reg_p = _finite(reg_probs.get(dom_reg))
+        if reg_p is None:
+            reg_p = _finite(tracked.get("last_regime_prob"))
         if reg_p is not None:
             ctx_parts.append(f"{html.escape(reg_lbl)} <code>{reg_p * 100.0:.0f}%</code>")
         else:
@@ -1426,30 +1931,11 @@ class TelegramDispatcher:
                 if pos.has_price_source_mismatch(tick_fields):
                     continue
 
-                # Update peak, delta%, and trailing stop ratchet on matching source
-                pos.update_live(tick_fields)
+                # Update peak, delta%, and 4-state adaptive stop ratchet on matching source (no exhaustion recompute on price-only tick)
+                pos.update_live(tick_fields, is_full_scan=False, friction_pct=config.friction_pct)
                 cur_px = pos.current_price
                 old_dir = pos.direction
-                exit_reason: Optional[str] = None
-
-                # Structural ATR Stop / Invalidation
-                if cur_px is not None and pos.stop_price is not None and (
-                    (old_dir == "short" and cur_px >= pos.stop_price)
-                    or (old_dir != "short" and cur_px <= pos.stop_price)
-                ):
-                    exit_reason = "invalidated"
-
-                # Trailing Profit Lock
-                elif (
-                    pos.trailing_armed
-                    and cur_px is not None
-                    and pos.trail_stop_price is not None
-                    and (
-                        (old_dir == "short" and cur_px >= pos.trail_stop_price)
-                        or (old_dir != "short" and cur_px <= pos.trail_stop_price)
-                    )
-                ):
-                    exit_reason = "profit_lock"
+                exit_reason = pos.evaluate_stop_trigger()
 
                 if exit_reason is None:
                     continue
@@ -1471,6 +1957,7 @@ class TelegramDispatcher:
                     "confluence_tier": pos.confluence_tier,
                     "setup_archetype": pos.setup_archetype,
                     "dominant_regime": pos.dominant_regime,
+                    "last_regime_prob": pos.last_regime_prob,
                     "entry_price_source": pos.entry_price_source,
                     "ev_atr": pos.ev_atr,
                     "lcb_atr": pos.lcb_atr,
@@ -1627,13 +2114,13 @@ class TelegramDispatcher:
                     continue
                 coin_map[sym] = (coin, _extract_coin_fields(coin))
 
-            # Step A: Always update live price/peak/delta/trailing state for tracked positions present in scan
+            # Step A: Always update live price/peak/exhaustion/adaptive stop state for tracked positions present in scan
             for (pos_sym, pos_tf), pos in self._tracked_positions.items():
                 if pos_tf != tf:
                     continue
                 entry_pair = coin_map.get(pos_sym)
                 if entry_pair is not None:
-                    pos.update_live(entry_pair[1])
+                    pos.update_live(entry_pair[1], is_full_scan=True, friction_pct=config.friction_pct)
 
             # Step B: Entry candidates (blocked cleanly while universe is warming)
             candidates: List[Tuple[int, int, float, str, str, str, Mapping[str, Any], Dict[str, Any]]] = []
@@ -1691,6 +2178,10 @@ class TelegramDispatcher:
                     Dict[str, Any],
                 ]
             ] = []
+            rotation_exits: List[
+                Tuple[Tuple[str, str], str, Dict[str, Any], str, Dict[str, Any], Optional[Dict[str, int]]]
+            ] = []
+            rotated_syms: set[str] = set()
             if candidates:
                 candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
                 active_for_tf = sum(1 for (_, p_tf) in self._tracked_positions.keys() if p_tf == tf)
@@ -1706,8 +2197,113 @@ class TelegramDispatcher:
                             not is_flip_existing
                             and (active_for_tf + len(planned_new_slots)) >= config.max_open_positions
                         ):
-                            self._drop_reasons["max_open"] = self._drop_reasons.get("max_open", 0) + 1
-                            continue
+                            # Opportunity-cost slot rotation: only if incoming #1-#3 has ev_lcb >= 0.08
+                            inc_lcb = _finite(fields.get("lcb_atr"))
+                            rotated_key: Optional[Tuple[str, str]] = None
+                            if (
+                                len(selected_entries) < self._max_per_scan
+                                and rank <= _DEFAULT_ROTATE_MAX_RANK
+                                and inc_lcb is not None
+                                and inc_lcb >= _DEFAULT_ROTATE_MIN_INCOMING_LCB
+                            ):
+                                weakest_sort: Optional[Tuple[float, float]] = None
+                                for rk, rpos in self._tracked_positions.items():
+                                    if rk[1] != tf or rk[0] in rotated_syms or rk[0] == sym:
+                                        continue
+                                    if rpos.phase != "developing":
+                                        continue
+                                    if (now_s - rpos.entered_at) < (2.0 * candle_sec):
+                                        continue
+                                    r_peak_atr = rpos._peak_fav_atr()
+                                    if r_peak_atr is not None and r_peak_atr >= 1.0:
+                                        continue
+                                    r_ev = rpos.ev_atr
+                                    r_lcb = rpos.lcb_atr
+                                    ev_weak = r_ev is not None and r_ev <= _DEFAULT_ROTATE_MAX_SLOT_EV
+                                    lcb_gap = r_lcb is not None and (inc_lcb - r_lcb) >= _DEFAULT_ROTATE_MIN_LCB_DELTA
+                                    if not (ev_weak or lcb_gap):
+                                        continue
+                                    cand_sort = (
+                                        r_lcb if r_lcb is not None else float("inf"),
+                                        r_ev if r_ev is not None else float("inf"),
+                                    )
+                                    if weakest_sort is None or cand_sort < weakest_sort:
+                                        weakest_sort = cand_sort
+                                        rotated_key = rk
+
+                            if rotated_key is not None:
+                                rpos = self._tracked_positions.pop(rotated_key)
+                                self._post_exit_cooldowns[rotated_key] = now_s + post_exit_cd_sec
+                                active_for_tf -= 1
+                                rotated_syms.add(rotated_key[0])
+                                if config.alert_exits:
+                                    r_snap = {
+                                        "direction": rpos.direction,
+                                        "entry_price": rpos.entry_price,
+                                        "current_price": rpos.current_price,
+                                        "peak_price": rpos.peak_price,
+                                        "peak_pct": rpos.peak_pct,
+                                        "entered_at": rpos.entered_at,
+                                        "setup_rank": rpos.setup_rank,
+                                        "confluence_tier": rpos.confluence_tier,
+                                        "setup_archetype": rpos.setup_archetype,
+                                        "dominant_regime": rpos.dominant_regime,
+                                        "last_regime_prob": rpos.last_regime_prob,
+                                        "entry_price_source": rpos.entry_price_source,
+                                        "ev_atr": rpos.ev_atr,
+                                        "lcb_atr": rpos.lcb_atr,
+                                    }
+                                    r_reply_map = dict(rpos.sent_message_ids) if rpos.sent_message_ids else None
+                                    self._history_seq += 1
+                                    r_seq = self._history_seq
+                                    r_coin: Dict[str, Any] = {
+                                        "symbol": rotated_key[0],
+                                        "price": rpos.current_price,
+                                        "signal_state": {
+                                            "dominant_regime": rpos.dominant_regime,
+                                            "smoothed_ev": rpos.ev_atr,
+                                            "smoothed_ev_lcb": rpos.lcb_atr,
+                                        },
+                                        "quant": {},
+                                    }
+                                    r_text, r_markup = format_exit_alert(
+                                        coin=r_coin,
+                                        timeframe=tf,
+                                        tracked=r_snap,
+                                        exit_kind="rotated",
+                                        lang=config.lang,
+                                        public_url=config.public_url,
+                                        now_epoch=now_s,
+                                    )
+                                    r_entry_px = _finite(r_snap.get("entry_price"))
+                                    if r_entry_px is not None and r_entry_px <= 0.0:
+                                        r_entry_px = None
+                                    r_delta = _compute_directional_pct(r_entry_px, rpos.current_price, rpos.direction)
+                                    r_meta: Dict[str, Any] = {
+                                        "id": f"{rotated_key[0]}:{tf}:exit:{int(now_s * 1000)}:{r_seq}",
+                                        "event_type": "exit",
+                                        "exit_reason": "rotated",
+                                        "symbol": rotated_key[0],
+                                        "timeframe": tf,
+                                        "direction": rpos.direction or None,
+                                        "setup_rank": None,
+                                        "confluence_tier": r_snap.get("confluence_tier") or None,
+                                        "setup_archetype": r_snap.get("setup_archetype") or None,
+                                        "dominant_regime": r_snap.get("dominant_regime") or None,
+                                        "entry_price": r_entry_px,
+                                        "exit_price": rpos.current_price,
+                                        "delta_pct": r_delta,
+                                        "peak_pct": r_snap.get("peak_pct"),
+                                        "hold_duration": _format_duration(now_s - float(r_snap["entered_at"])),
+                                        "ev_atr": r_snap.get("ev_atr"),
+                                        "lcb_atr": r_snap.get("lcb_atr"),
+                                    }
+                                    rotation_exits.append(
+                                        (rotated_key, r_text, r_markup, f"{rotated_key[0]} rotated", r_meta, r_reply_map)
+                                    )
+                            else:
+                                self._drop_reasons["max_open"] = self._drop_reasons.get("max_open", 0) + 1
+                                continue
 
                     if len(selected_entries) >= self._max_per_scan:
                         continue
@@ -1771,6 +2367,21 @@ class TelegramDispatcher:
         confirmed_enqueued_syms = set()
         enqueued_tags: List[str] = []
         now_iso = datetime.fromtimestamp(now_s, tz=timezone.utc).isoformat()
+        for r_key, r_text, r_markup, r_tag, r_meta, r_reply_map in rotation_exits:
+            if not self._dispatch_enqueue(_QueueItem(config, r_text, r_markup, r_meta, r_reply_map)):
+                break
+            queued += 1
+            enqueued_tags.append(r_tag)
+            with self._lock:
+                self._last_enqueued_symbols.appendleft(
+                    {
+                        "symbol": r_key[0],
+                        "tf": tf,
+                        "stage": "exit",
+                        "rank": None,
+                        "at": now_iso,
+                    }
+                )
         if selected_entries:
             for sym, direction, stage, rank, _entry_px, text, markup, history_meta, fields in selected_entries:
                 # If a qualifying FLIP reverses an existing tracked position, reply to the old entry message!
@@ -1842,13 +2453,14 @@ class TelegramDispatcher:
                 transition = fields["transition"]
                 is_actionable = fields["is_actionable"]
                 feed_mismatch = pos.has_price_source_mismatch(fields)
-                cur_px = None if feed_mismatch else pos.current_price
                 ev_atr = fields["ev_atr"]
+                lcb_atr = fields["lcb_atr"]
                 dom_regime = fields["dominant_regime"] or pos.dominant_regime or ""
+                peak_fav_atr = pos._peak_fav_atr()
 
                 exit_reason: Optional[str] = None
 
-                # 1. Hard Flip: confirmed opposite-direction signal -> exit immediately
+                # 1. Confirmed Opposite Flip -> exit immediately
                 if (
                     cur_dir in ("long", "short")
                     and cur_dir != old_dir
@@ -1856,50 +2468,40 @@ class TelegramDispatcher:
                 ):
                     exit_reason = "flipped"
 
-                # 2. Structural ATR Stop / Invalidation -> skip on mismatched price_source tick
-                elif not feed_mismatch and cur_px is not None and pos.stop_price is not None and (
-                    (old_dir == "short" and cur_px >= pos.stop_price)
-                    or (old_dir != "short" and cur_px <= pos.stop_price)
-                ):
-                    exit_reason = "invalidated"
+                # 2. Price Stop / Breakeven Shield / Exhaustion Trigger (skip on mismatched price_source tick)
+                elif not feed_mismatch:
+                    exit_reason = pos.evaluate_stop_trigger()
 
-                # 3. Trailing Profit Lock -> skip on mismatched price_source tick
-                elif (
-                    not feed_mismatch
-                    and pos.trailing_armed
-                    and cur_px is not None
-                    and pos.trail_stop_price is not None
-                    and (
-                        (old_dir == "short" and cur_px >= pos.trail_stop_price)
-                        or (old_dir != "short" and cur_px <= pos.trail_stop_price)
-                    )
-                ):
-                    exit_reason = "profit_lock"
-
-                # 4. Stale Pre-Move Time-Stop: exit dead/sideways non-trailing positions after max_hold_candles
-                elif (
-                    config.max_hold_candles > 0.0
-                    and not pos.trailing_armed
-                    and (now_s - pos.entered_at) >= (config.max_hold_candles * candle_sec)
-                ):
-                    exit_reason = "thesis_decay"
-
-                # 5. Confirmed Thesis Decay: never inside entry candle; only on warm scan; N consecutive scans
-                else:
+                # 3. Smart Anti-Stuck (developing phase ONLY — NEVER fires on free_roll / runner / climax)
+                if exit_reason is None and pos.phase == "developing" and (peak_fav_atr is None or peak_fav_atr < 1.0):
                     elapsed_sec = now_s - pos.entered_at
-                    if elapsed_sec < min_hold_sec:
+                    # Safety Comatose Backstop (default 12 candles)
+                    if (
+                        config.max_stale_candles > 0.0
+                        and elapsed_sec >= (config.max_stale_candles * candle_sec)
+                        and ev_atr is not None
+                        and ev_atr < 0.15
+                    ):
+                        exit_reason = "thesis_decay"
+                    # Quant Thesis Dead: requires elapsed >= 2 candles, warm scan, 3 consecutive scans
+                    elif elapsed_sec < max(min_hold_sec, 2.0 * candle_sec):
                         pos.decay_scans = 0
                     else:
-                        is_decaying = (ev_atr is not None and ev_atr <= 0.0) or (dom_regime == "chop")
+                        is_thesis_dead = (
+                            (ev_atr is not None and ev_atr <= 0.0)
+                            or (dom_regime == "chop" and lcb_atr is not None and lcb_atr < -0.08)
+                        )
                         if not is_warm:
-                            if is_decaying:
+                            if is_thesis_dead:
                                 self._drop_reasons["warming"] = self._drop_reasons.get("warming", 0) + 1
-                        elif is_decaying:
+                        elif is_thesis_dead:
                             pos.decay_scans += 1
                             if pos.decay_scans >= config.exit_confirm_scans:
                                 exit_reason = "thesis_decay"
-                        elif ev_atr is not None and ev_atr > 0.0 and dom_regime != "chop":
+                        else:
                             pos.decay_scans = 0
+                elif exit_reason is None and pos.phase != "developing":
+                    pos.decay_scans = 0
 
                 if exit_reason is None:
                     continue
@@ -1915,6 +2517,7 @@ class TelegramDispatcher:
                     "confluence_tier": pos.confluence_tier,
                     "setup_archetype": pos.setup_archetype,
                     "dominant_regime": pos.dominant_regime,
+                    "last_regime_prob": pos.last_regime_prob,
                     "entry_price_source": pos.entry_price_source,
                 }
                 reply_to_map = dict(pos.sent_message_ids) if pos.sent_message_ids else None
@@ -2286,7 +2889,12 @@ class TelegramDispatcher:
             "max_abs_basis_pct": config.max_abs_basis_pct,
             "min_studied_ratio": config.min_studied_ratio,
             "min_hold_candles": config.min_hold_candles,
-            "max_hold_candles": config.max_hold_candles,
+            "max_hold_candles": config.max_stale_candles,
+            "max_stale_candles": config.max_stale_candles,
+            "friction_pct": config.friction_pct,
+            "max_chase_atr": config.max_chase_atr,
+            "min_friction_mult": config.min_friction_mult,
+            "min_mfe_mae_ratio": config.min_mfe_mae_ratio,
             "exit_confirm_scans": config.exit_confirm_scans,
             "include_igniting_building": config.include_igniting_building,
             "alert_exits": config.alert_exits,

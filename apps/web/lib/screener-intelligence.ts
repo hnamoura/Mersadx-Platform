@@ -516,6 +516,8 @@ export interface TelegramHistoryItem {
   sent_at: string;
 }
 
+export type TelegramPositionPhase = "developing" | "free_roll" | "runner" | "climax";
+
 export interface TelegramActivePosition {
   symbol: string;
   timeframe: string;
@@ -525,6 +527,13 @@ export interface TelegramActivePosition {
   peak_price?: number | null;
   delta_pct?: number | null;
   peak_pct?: number | null;
+  phase?: TelegramPositionPhase | null;
+  exhaustion_score?: number | null;
+  exhaustion_drivers?: string[];
+  trail_atr_mult?: number | null;
+  breakeven_price?: number | null;
+  active_stop_price?: number | null;
+  entry_mfe_atr?: number | null;
   trailing_armed?: boolean;
   stop_price?: number | null;
   trail_stop_price?: number | null;

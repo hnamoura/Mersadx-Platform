@@ -240,8 +240,24 @@ async def test_cooldown_dedup_upgrade_flip_and_per_scan_cap(monkeypatch: pytest.
         sol_conf = _make_coin("SOLUSDT", transition="entered", direction="long", is_actionable=True, rank=1)
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol_conf], now_epoch=1250.0) == 1
 
-        # Opposite-direction FLIP alerts immediately
-        sol_flip = _make_coin("SOLUSDT", transition="flipped", direction="short", is_actionable=True, rank=1)
+        # Opposite-direction FLIP alerts immediately (with bearish flow & downward skew for Short)
+        sol_flip = _make_coin(
+            "SOLUSDT",
+            transition="flipped",
+            direction="short",
+            is_actionable=True,
+            rank=1,
+            mfe=0.45,
+            mae=-1.8,
+            derivatives={
+                "funding_rate": 0.0002,
+                "oi_change_4h_pct": 6.4,
+                "oi_accel_15m": 1.2,
+                "whale_retail_divergence": -0.38,
+                "top_positions_ls_ratio": 0.85,
+                "global_ls_ratio": 1.25,
+            },
+        )
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol_flip], now_epoch=1300.0) == 1
 
         # Duplicate confirmed short while already open is hard-blocked under already_open
@@ -403,6 +419,11 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
             "direction",
             "chop",
             "extended",
+            "chasing",
+            "low_move_potential",
+            "low_rr_skew",
+            "no_flow_confirm",
+            "crowded_trap",
             "rank",
             "confluence",
             "low_lcb",
@@ -501,7 +522,7 @@ async def test_tracked_entry_to_exit_and_no_double_fire(monkeypatch: pytest.Monk
         # Warmup scan
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
 
-        # Entry scan: BERAUSDT LONG @ 5.0000 with ATR=0.25 (MAE=-1.2 -> stop=4.70, trail arms at 5.25)
+        # Entry scan: BERAUSDT LONG @ 5.0000 with ATR=0.25 (MAE=-1.2, MFE=1.8 -> stop clamped [4.35, 4.65], fallback 1.8*0.25=0.45 -> 4.55)
         entry_coin = _make_coin("BERAUSDT", transition="entered", direction="long", is_actionable=True, rank=1, mae=-1.2)
         entry_coin["price"] = 5.0
         entry_coin["atr"] = 0.25
@@ -509,6 +530,9 @@ async def test_tracked_entry_to_exit_and_no_double_fire(monkeypatch: pytest.Monk
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[entry_coin], now_epoch=2000.0) == 1
         await dispatcher.flush()
         assert dispatcher.get_status()["tracked_positions_count"] == 1
+        assert "SL:" in sent_payloads[0]["text"]
+        assert "Expected MFE:" in sent_payloads[0]["text"]
+        assert "R:R Skew:" in sent_payloads[0]["text"]
 
         # Mid-candle raw "exited" flicker with positive EV MUST NOT fire exit (ZORA whipsaw fix)
         flicker = _make_coin("BERAUSDT", transition="exited", direction="neutral", is_actionable=False, rank=None)
@@ -519,18 +543,21 @@ async def test_tracked_entry_to_exit_and_no_double_fire(monkeypatch: pytest.Monk
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[flicker], now_epoch=2780.0) == 0
         assert dispatcher.get_status()["tracked_positions_count"] == 1
 
-        # Push favorable peak to 5.50 (+10.00%, arms trailing at max(5.005, 5.375)=5.375)
+        # Push favorable peak to 5.60 (+12.00%, +2.4 ATR >= max(2.2, 1.8)) -> arms runner adaptive trail!
         peak_coin = _make_coin("BERAUSDT", transition="steady", direction="long", is_actionable=True, rank=1)
-        peak_coin["price"] = 5.50
+        peak_coin["price"] = 5.60
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[peak_coin], now_epoch=3200.0) == 0
         hist_live = dispatcher.get_history()
+        assert hist_live["active_positions"][0]["phase"] == "runner"
         assert hist_live["active_positions"][0]["trailing_armed"] is True
-        assert hist_live["active_positions"][0]["peak_pct"] == pytest.approx(10.0)
-        assert hist_live["active_positions"][0]["delta_pct"] == pytest.approx(10.0)
+        assert hist_live["active_positions"][0]["peak_pct"] == pytest.approx(12.0)
+        assert hist_live["active_positions"][0]["delta_pct"] == pytest.approx(12.0)
+        runner_stop = hist_live["active_positions"][0]["active_stop_price"]
+        assert runner_stop is not None and runner_stop > 5.015
 
-        # Pullback breaches trail stop 5.375 -> fires EXIT · PROFIT LOCK as reply to msg_id 101
+        # Pullback breaches adaptive trail stop -> fires EXIT · TOP EXHAUSTION as reply to msg_id 101
         lock_coin = _make_coin("BERAUSDT", transition="steady", direction="long", is_actionable=True, rank=1)
-        lock_coin["price"] = 5.35
+        lock_coin["price"] = runner_stop - 0.05
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[lock_coin], now_epoch=7040.0) == 1
         assert dispatcher.get_status()["tracked_positions_count"] == 0
 
@@ -541,8 +568,24 @@ async def test_tracked_entry_to_exit_and_no_double_fire(monkeypatch: pytest.Monk
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[reentry], now_epoch=7100.0) == 0
         assert dispatcher.get_status()["drop_reasons"]["cooldown"] >= 1
 
-        # Short entry -> structural ATR stop hit (short @ 10.0, ATR=0.25, MAE=-1.2 -> stop=10.30)
-        short_entry = _make_coin("SOLUSDT", transition="entered", direction="short", is_actionable=True, rank=1, mae=-1.2)
+        # Short entry -> structural ATR stop hit (short @ 10.0, ATR=0.25, adv_mae=1.2 -> fallback 1.8*0.25=0.45 -> stop=10.45)
+        short_entry = _make_coin(
+            "SOLUSDT",
+            transition="entered",
+            direction="short",
+            is_actionable=True,
+            rank=1,
+            mfe=1.2,
+            mae=-1.8,
+            derivatives={
+                "funding_rate": 0.00015,
+                "oi_change_4h_pct": 6.4,
+                "oi_accel_15m": 1.2,
+                "whale_retail_divergence": -0.38,
+                "top_positions_ls_ratio": 0.90,
+                "global_ls_ratio": 1.30,
+            },
+        )
         short_entry["price"] = 10.0
         short_entry["atr"] = 0.25
         short_entry["signal_state"]["entry_price"] = 10.0
@@ -550,7 +593,7 @@ async def test_tracked_entry_to_exit_and_no_double_fire(monkeypatch: pytest.Monk
         await dispatcher.flush()
 
         short_stop = _make_coin("SOLUSDT", transition="steady", direction="short", is_actionable=True, rank=1)
-        short_stop["price"] = 10.35
+        short_stop["price"] = 10.50
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[short_stop], now_epoch=7500.0) == 1
 
         await dispatcher.flush()
@@ -559,24 +602,22 @@ async def test_tracked_entry_to_exit_and_no_double_fire(monkeypatch: pytest.Monk
         long_exit_msg = sent_payloads[1]
         assert long_exit_msg["reply_to_message_id"] == 101
         assert long_exit_msg["allow_sending_without_reply"] is True
-        assert "🎯 <b>EXIT · PROFIT LOCK | BERAUSDT (1h)</b>" in long_exit_msg["text"]
-        assert "Trailing Profit Lock" in long_exit_msg["text"]
-        assert "جني أرباح متحرك" in long_exit_msg["text"]
+        assert "🎯 <b>EXIT · TOP EXHAUSTION | BERAUSDT (1h)</b>" in long_exit_msg["text"]
+        assert "TOP EXHAUSTION" in long_exit_msg["text"]
+        assert "جني أرباح عند القمة" in long_exit_msg["text"]
         assert "▲ LONG" in long_exit_msg["text"]
-        assert "$5.0000 → $5.3500" in long_exit_msg["text"]
-        assert "+7.00%" in long_exit_msg["text"]
-        assert "Peak: <code>+10.00%</code>" in long_exit_msg["text"]
+        assert "Peak: <code>+12.00%</code>" in long_exit_msg["text"]
         assert "1h 24m" in long_exit_msg["text"]
 
         short_exit_msg = sent_payloads[3]
         assert short_exit_msg["reply_to_message_id"] == 103
         assert short_exit_msg["allow_sending_without_reply"] is True
-        assert "⛔ <b>EXIT · INVALIDATED | SOLUSDT (1h)</b>" in short_exit_msg["text"]
-        assert "Stop / Invalidated" in short_exit_msg["text"]
-        assert "كسر وقف الخسارة" in short_exit_msg["text"]
+        assert "⛔ <b>EXIT · STRUCTURAL STOP | SOLUSDT (1h)</b>" in short_exit_msg["text"]
+        assert "STRUCTURAL STOP" in short_exit_msg["text"]
+        assert "كسر الوقف الهيكلي" in short_exit_msg["text"]
         assert "▼ SHORT" in short_exit_msg["text"]
-        assert "$10.000 → $10.350" in short_exit_msg["text"]
-        assert "-3.50%" in short_exit_msg["text"]
+        assert "$10.000 → $10.500" in short_exit_msg["text"]
+        assert "-5.00%" in short_exit_msg["text"]
         assert "5m" in short_exit_msg["text"]
         await dispatcher.close()
 
@@ -716,11 +757,11 @@ async def test_partial_scan_safety_and_post_candle_thesis_decay(monkeypatch: pyt
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], now_epoch=2800.0) == 0
         assert dispatcher.get_status()["tracked_positions_count"] == 1
 
-        # Past entry candle (>= 3600s): warming universe pauses thesis_decay
+        # Past 2 candles (>= 7200s): warming universe pauses thesis_decay
         cold_health = {"universe_total": 100, "universe_studied": 50}
         assert (
             dispatcher.enqueue_transitions(
-                market="crypto", timeframe="1h", coins=[decay_coin], engine_health=cold_health, now_epoch=5700.0
+                market="crypto", timeframe="1h", coins=[decay_coin], engine_health=cold_health, now_epoch=9300.0
             )
             == 0
         )
@@ -729,18 +770,18 @@ async def test_partial_scan_safety_and_post_candle_thesis_decay(monkeypatch: pyt
 
         # Warm universe: 3 consecutive decay scans fire thesis_decay on scan 3
         warm_health = {"universe_total": 100, "universe_studied": 95}
-        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=5800.0) == 0
-        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=5900.0) == 0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=9400.0) == 0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=9500.0) == 0
         # Healthy scan resets decay counter to 0
         healthy_coin = _make_coin("BTCUSDT", transition="steady", direction="long", is_actionable=True, rank=1, dominant_regime="trend")
         healthy_coin["price"] = 89500.0
         healthy_coin["signal_state"]["smoothed_ev"] = 0.25
-        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[healthy_coin], engine_health=warm_health, now_epoch=6000.0) == 0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[healthy_coin], engine_health=warm_health, now_epoch=9600.0) == 0
 
         # Now 3 consecutive warm decay scans -> exit!
-        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=6100.0) == 0
-        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=6200.0) == 0
-        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=6300.0) == 1
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=9700.0) == 0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=9800.0) == 0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[decay_coin], engine_health=warm_health, now_epoch=9900.0) == 1
         assert dispatcher.get_status()["tracked_positions_count"] == 0
 
         await dispatcher.flush()
@@ -1513,10 +1554,11 @@ async def test_max_open_positions_cap_default_5_blocks_6th_until_exit(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_stale_time_stop_exits_after_6_candles_and_keeps_trailing_winner(monkeypatch: pytest.MonkeyPatch):
+async def test_stale_time_stop_exits_after_12_candles_and_keeps_protected_winner(monkeypatch: pytest.MonkeyPatch):
     _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100802", TELEGRAM_ALERT_EXITS="true")
     monkeypatch.delenv("TELEGRAM_MAX_HOLD_CANDLES", raising=False)
-    assert load_telegram_config().max_hold_candles == 6.0
+    monkeypatch.delenv("TELEGRAM_MAX_STALE_CANDLES", raising=False)
+    assert load_telegram_config().max_stale_candles == 12.0
 
     sent_payloads: List[Dict[str, Any]] = []
 
@@ -1529,7 +1571,7 @@ async def test_stale_time_stop_exits_after_6_candles_and_keeps_trailing_winner(m
         dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
 
-        # STALEUSDT stays sideways (never arms trailing); WINUSDT rallies and arms trailing profit lock
+        # STALEUSDT stays sideways (developing, ev_atr < 0.15); WINUSDT enters free_roll (+1.6 ATR)
         stale = _make_coin("STALEUSDT", rank=1, is_actionable=True, transition="entered")
         stale["price"] = 10.0
         stale["atr"] = 0.5
@@ -1543,28 +1585,30 @@ async def test_stale_time_stop_exits_after_6_candles_and_keeps_trailing_winner(m
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[stale, win], now_epoch=2000.0) == 2
         await dispatcher.flush()
 
-        # Push WINUSDT above entry + 1 ATR (10.50 -> 10.80) so trailing_armed becomes True
+        # Push WINUSDT above entry + 1.5 ATR (10.80 = +1.6 ATR, +8%) so phase becomes free_roll
         win_rally = _make_coin("WINUSDT", rank=2, is_actionable=True, transition="steady")
         win_rally["price"] = 10.80
+        win_rally["signal_state"]["smoothed_ev"] = 0.05
         stale_flat = _make_coin("STALEUSDT", rank=1, is_actionable=True, transition="steady")
         stale_flat["price"] = 10.10
+        stale_flat["signal_state"]["smoothed_ev"] = 0.10  # < 0.15 comatose
 
-        # At 5h 59m (21540s) neither should time-stop
+        # At 11h 59m (43140s) neither should time-stop
         assert dispatcher.enqueue_transitions(
-            market="crypto", timeframe="1h", coins=[stale_flat, win_rally], now_epoch=2000.0 + 21540.0
+            market="crypto", timeframe="1h", coins=[stale_flat, win_rally], now_epoch=2000.0 + 43140.0
         ) == 0
         assert dispatcher.get_status()["tracked_positions_count"] == 2
 
-        # At 6h (21600s), STALEUSDT exits as thesis_decay while trailing-armed WINUSDT stays open!
+        # At 12h (43200s), STALEUSDT exits as thesis_decay while free_roll WINUSDT stays open!
         assert dispatcher.enqueue_transitions(
-            market="crypto", timeframe="1h", coins=[stale_flat, win_rally], now_epoch=2000.0 + 21600.0
+            market="crypto", timeframe="1h", coins=[stale_flat, win_rally], now_epoch=2000.0 + 43200.0
         ) == 1
         await dispatcher.flush()
 
         hist = dispatcher.get_history()
         assert len(hist["active_positions"]) == 1
         assert hist["active_positions"][0]["symbol"] == "WINUSDT"
-        assert hist["active_positions"][0]["trailing_armed"] is True
+        assert hist["active_positions"][0]["phase"] == "free_roll"
         assert hist["items"][0]["symbol"] == "STALEUSDT"
         assert hist["items"][0]["exit_reason"] == "thesis_decay"
         await dispatcher.close()
@@ -1739,19 +1783,22 @@ async def test_evaluate_active_position_prices_stop_profit_lock_and_source_lock(
         )
         assert dispatcher.get_status()["tracked_positions_count"] == 2
 
-        # Matching source: SOL arms trailing at 108 (trail stop = 106), AVAX stays open at 49.5
+        # Matching source: SOL arms runner trail at 110 (+2.5 ATR), AVAX stays open at 49.5
         assert (
             dispatcher.evaluate_active_position_prices(
-                {"SOLUSDT": (108.0, "bybit_perp"), "AVAXUSDT": (49.5, "bybit_perp")},
+                {"SOLUSDT": (110.0, "bybit_perp"), "AVAXUSDT": (49.5, "bybit_perp")},
                 now_epoch=1150.0,
             )
             == 0
         )
+        sol_hist = next(p for p in dispatcher.get_history()["active_positions"] if p["symbol"] == "SOLUSDT")
+        assert sol_hist["phase"] == "runner"
+        assert sol_hist["active_stop_price"] is not None
 
-        # Matching source: SOL pulls back to 105.5 -> triggers profit_lock reply-linked exit!
-        # AVAX drops to 47.0 -> triggers invalidated reply-linked exit!
+        # Matching source: SOL pulls back below trail stop -> triggers top_exhaustion reply-linked exit!
+        # AVAX drops to 46.5 (below structural stop ~46.8) -> triggers invalidated reply-linked exit!
         exits = dispatcher.evaluate_active_position_prices(
-            {"SOLUSDT": (105.5, "bybit_perp"), "AVAXUSDT": (47.0, "bybit_perp")},
+            {"SOLUSDT": (sol_hist["active_stop_price"] - 0.1, "bybit_perp"), "AVAXUSDT": (46.5, "bybit_perp")},
             now_epoch=1195.0,
         )
         await dispatcher.flush()
@@ -1762,9 +1809,468 @@ async def test_evaluate_active_position_prices_stop_profit_lock_and_source_lock(
         exit_texts = {p["text"]: p for p in sent_payloads[2:]}
         sol_exit = next(p for txt, p in exit_texts.items() if "SOLUSDT" in txt)
         avax_exit = next(p for txt, p in exit_texts.items() if "AVAXUSDT" in txt)
-        assert "PROFIT LOCK" in sol_exit["text"]
+        assert "TOP EXHAUSTION" in sol_exit["text"]
         assert sol_exit["reply_to_message_id"] == sol_entry_msg_id
-        assert "INVALIDATED" in avax_exit["text"]
+        assert "41%" in sol_exit["text"]  # preserved last_regime_prob from entry!
+        assert "STRUCTURAL STOP" in avax_exit["text"]
         assert avax_exit["reply_to_message_id"] == avax_entry_msg_id
         await dispatcher.close()
 
+
+
+def test_symmetric_anti_chase_crowded_trap_move_potential_and_flow_gates(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_ALERT_DIRECTIONS="both",
+        TELEGRAM_FRICTION_PCT="0.30",
+        TELEGRAM_MAX_CHASE_ATR="1.5",
+        TELEGRAM_MIN_FRICTION_MULT="5.0",
+        TELEGRAM_MIN_MFE_MAE_RATIO="1.50",
+    )
+    cfg = load_telegram_config()
+
+    # 1. Long blocks chasing high +EMA20 (> 1.5 ATR and extended + > 0.75 ATR)
+    long_chase = _make_coin("LCHASEUSDT", direction="long", mfe=2.0, mae=-0.6)
+    long_chase["price"] = 100.0
+    long_chase["atr"] = 2.0
+    long_chase["raw_features"] = {"ema20_stretch_atr": 1.65}
+    assert qualify_coin_for_alert(long_chase, cfg) is None
+
+    long_ext_chase = _make_coin(
+        "LEXTUSDT", direction="long", ignition_status="extended", mfe=2.0, mae=-0.6
+    )
+    long_ext_chase["price"] = 100.0
+    long_ext_chase["atr"] = 2.0
+    long_ext_chase["raw_features"] = {"ema20_stretch_atr": 0.90}
+    assert qualify_coin_for_alert(long_ext_chase, cfg) is None
+
+    # Short ALLOWS high +EMA20 (selling a stretched top — even when marked extended!)
+    short_top = _make_coin(
+        "STOPUSDT",
+        direction="short",
+        ignition_status="extended",
+        setup_archetype="rip_distribution",
+        mfe=0.5,
+        mae=-2.2,
+        derivatives={
+            "funding_rate": 0.0002,
+            "whale_retail_divergence": -0.35,
+        },
+    )
+    short_top["price"] = 100.0
+    short_top["atr"] = 2.0
+    short_top["raw_features"] = {"ema20_stretch_atr": 2.10}
+    assert qualify_coin_for_alert(short_top, cfg) == (0, 1, "short", "confirmed")
+
+    # Short BLOCKS deeply negative -EMA20 (< -1.5 ATR — chasing crashed bottom)
+    short_chase_bot = _make_coin(
+        "SCHASEUSDT",
+        direction="short",
+        mfe=0.5,
+        mae=-2.2,
+        derivatives={"funding_rate": 0.0002, "whale_retail_divergence": -0.35},
+    )
+    short_chase_bot["price"] = 100.0
+    short_chase_bot["atr"] = 2.0
+    short_chase_bot["raw_features"] = {"ema20_stretch_atr": -1.75}
+    assert qualify_coin_for_alert(short_chase_bot, cfg) is None
+
+    # 2. Low-move micro-coil (SXT-like: mfe_atr=1.8, atr_pct=0.5% -> 0.90% < 5 * 0.30% = 1.50%) blocked both sides
+    sxt_long = _make_coin("SXTLUSDT", direction="long", mfe=1.8, mae=-0.6)
+    sxt_long["price"] = 1.0
+    sxt_long["atr_pct"] = 0.5
+    assert qualify_coin_for_alert(sxt_long, cfg) is None
+
+    sxt_short = _make_coin(
+        "SXTSUSDT",
+        direction="short",
+        mfe=0.6,
+        mae=-1.8,
+        derivatives={"funding_rate": 0.0001, "whale_retail_divergence": -0.25},
+    )
+    sxt_short["price"] = 1.0
+    sxt_short["atr_pct"] = 0.5
+    assert qualify_coin_for_alert(sxt_short, cfg) is None
+
+    # Low MFE / |MAE| < 1.50 blocked both sides
+    bad_skew_long = _make_coin("SKWLUSDT", direction="long", mfe=1.2, mae=-1.0)
+    bad_skew_long["price"] = 10.0
+    bad_skew_long["atr_pct"] = 3.0
+    assert qualify_coin_for_alert(bad_skew_long, cfg) is None
+
+    bad_skew_short = _make_coin(
+        "SKWSUSDT",
+        direction="short",
+        mfe=1.0,
+        mae=-1.2,
+        derivatives={"funding_rate": 0.0001, "whale_retail_divergence": -0.25},
+    )
+    bad_skew_short["price"] = 10.0
+    bad_skew_short["atr_pct"] = 3.0
+    assert qualify_coin_for_alert(bad_skew_short, cfg) is None
+
+    # 3. Flow confirmation: opposing flow without ignition blocks; silent_oi_absorption helps Long only
+    no_flow_long = _make_coin(
+        "NFLUSDT",
+        direction="long",
+        ignition_status="coiling",
+        mfe=2.0,
+        mae=-0.6,
+        derivatives={"funding_rate": 0.0, "whale_retail_divergence": -0.2},
+    )
+    assert qualify_coin_for_alert(no_flow_long, cfg) is None
+
+    oi_abs_long = _make_coin(
+        "OILUSDT",
+        direction="long",
+        ignition_status="coiling",
+        mfe=2.0,
+        mae=-0.6,
+        derivatives={"funding_rate": 0.0, "whale_retail_divergence": -0.2, "oi_absorption": 1.2},
+    )
+    assert qualify_coin_for_alert(oi_abs_long, cfg) == (0, 1, "long", "confirmed")
+
+    oi_abs_short = _make_coin(
+        "OISUSDT",
+        direction="short",
+        ignition_status="coiling",
+        mfe=0.6,
+        mae=-2.0,
+        derivatives={"funding_rate": 0.0, "whale_retail_divergence": 0.2, "oi_absorption": 1.2},
+    )
+    assert qualify_coin_for_alert(oi_abs_short, cfg) is None
+
+    # Igniting + rvol >= 1.0 confirms even without whale divergence
+    ign_rvol_short = _make_coin(
+        "IGNRUSDT",
+        direction="short",
+        ignition_status="igniting",
+        mfe=0.6,
+        mae=-2.0,
+        derivatives={"funding_rate": 0.0, "whale_retail_divergence": 0.1},
+    )
+    ign_rvol_short["raw_features"] = {"rvol_log": math.log(1.4)}
+    assert qualify_coin_for_alert(ign_rvol_short, cfg) == (0, 1, "short", "confirmed")
+
+    # 4. Crowded trap guards
+    short_squeeze_trap = _make_coin(
+        "SQZUSDT",
+        direction="short",
+        dominant_regime="squeeze_stress",
+        ignition_status="igniting",
+        mfe=0.5,
+        mae=-2.2,
+        derivatives={"funding_rate": -0.0020, "whale_retail_divergence": 0.25},  # -0.20% <= -0.15%
+    )
+    short_squeeze_trap["raw_features"] = {"rvol_log": math.log(1.5)}
+    assert qualify_coin_for_alert(short_squeeze_trap, cfg) is None
+
+    long_crowded_trap = _make_coin(
+        "CTOPUSDT",
+        direction="long",
+        ignition_status="igniting",
+        mfe=2.2,
+        mae=-0.5,
+        derivatives={"funding_rate": 0.0020, "whale_retail_divergence": -0.25},  # +0.20% >= +0.15%
+    )
+    long_crowded_trap["raw_features"] = {"rvol_log": math.log(1.5)}
+    assert qualify_coin_for_alert(long_crowded_trap, cfg) is None
+
+
+@pytest.mark.asyncio
+async def test_structural_swing_stop_small_move_stays_developing_and_free_roll_be_shield(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100910",
+        TELEGRAM_ALERT_DIRECTIONS="both",
+        TELEGRAM_FRICTION_PCT="0.30",
+        TELEGRAM_ALERT_EXITS="true",
+    )
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1000 + len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # Long with tight swing_low=99.0 (raw_dist = 1.0 + 0.35*1.0 = 1.35 < min 1.4*1.0 -> clamped to 1.4 -> SL 98.60)
+        long_coin = _make_coin("SWLUSDT", direction="long", mfe=2.4, mae=-0.8)
+        long_coin["price"] = 100.0
+        long_coin["atr"] = 1.0
+        long_coin["swing_low"] = 99.0
+        long_coin["signal_state"]["entry_price"] = 100.0
+
+        # Short with wide swing_high=106.0 (adv_mae=0.8 -> max_stop_dist=max(2.2, 1.8*1.0)*1.0=2.2 -> SL 102.20)
+        short_coin = _make_coin(
+            "SWHUSDT",
+            direction="short",
+            mfe=0.8,
+            mae=-2.4,
+            derivatives={"funding_rate": 0.0001, "whale_retail_divergence": -0.4},
+        )
+        short_coin["price"] = 100.0
+        short_coin["atr"] = 1.0
+        short_coin["swing_high"] = 106.0
+        short_coin["signal_state"]["entry_price"] = 100.0
+
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[long_coin, short_coin], now_epoch=1060.0) == 2
+        await dispatcher.flush()
+
+        pos_map = {p["symbol"]: p for p in dispatcher.get_history()["active_positions"]}
+        assert pos_map["SWLUSDT"]["active_stop_price"] == pytest.approx(98.60)
+        assert pos_map["SWLUSDT"]["breakeven_price"] == pytest.approx(100.30)
+        assert pos_map["SWHUSDT"]["active_stop_price"] == pytest.approx(102.20)
+        assert pos_map["SWHUSDT"]["breakeven_price"] == pytest.approx(99.70)
+
+        # Small +0.89% move on Long (0.89 ATR < 1.5 ATR and < 0.90% fee buffer) MUST stay developing!
+        # Pullback to +0.39% MUST NOT exit at a micro-profit!
+        small_up = _make_coin("SWLUSDT", transition="steady", direction="long")
+        small_up["price"] = 100.89
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[small_up], now_epoch=1200.0) == 0
+        small_retrace = _make_coin("SWLUSDT", transition="steady", direction="long")
+        small_retrace["price"] = 100.39
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[small_retrace], now_epoch=1300.0) == 0
+        assert next(p for p in dispatcher.get_history()["active_positions"] if p["symbol"] == "SWLUSDT")["phase"] == "developing"
+
+        # Breakout >= 1.5 ATR & >= 0.90%: Long -> 101.60 (+1.6 ATR), Short -> 98.40 (+1.6 ATR) -> BOTH enter free_roll!
+        long_bo = _make_coin("SWLUSDT", transition="steady", direction="long")
+        long_bo["price"] = 101.60
+        short_bo = _make_coin("SWHUSDT", transition="steady", direction="short")
+        short_bo["price"] = 98.40
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[long_bo, short_bo], now_epoch=1500.0) == 0
+        pos_map = {p["symbol"]: p for p in dispatcher.get_history()["active_positions"]}
+        assert pos_map["SWLUSDT"]["phase"] == "free_roll"
+        assert pos_map["SWLUSDT"]["active_stop_price"] == pytest.approx(100.30)
+        assert pos_map["SWHUSDT"]["phase"] == "free_roll"
+        assert pos_map["SWHUSDT"]["active_stop_price"] == pytest.approx(99.70)
+
+        # Survive healthy retest above BE (100.60 Long, 99.40 Short)
+        long_rt = _make_coin("SWLUSDT", transition="steady", direction="long")
+        long_rt["price"] = 100.60
+        short_rt = _make_coin("SWHUSDT", transition="steady", direction="short")
+        short_rt["price"] = 99.40
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[long_rt, short_rt], now_epoch=1600.0) == 0
+
+        # Retrace to BE triggers breakeven_shield on BOTH Long & Short
+        long_be = _make_coin("SWLUSDT", transition="steady", direction="long")
+        long_be["price"] = 100.25
+        short_be = _make_coin("SWHUSDT", transition="steady", direction="short")
+        short_be["price"] = 99.75
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[long_be, short_be], now_epoch=1700.0) == 2
+        await dispatcher.flush()
+
+        exits = [p["text"] for p in sent_payloads[2:]]
+        assert any("BREAKEVEN SHIELD" in t and "SWLUSDT" in t for t in exits)
+        assert any("BREAKEVEN SHIELD" in t and "SWHUSDT" in t for t in exits)
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_exhaustion_climax_tightens_trail_monotonically_and_fires_bottom_exhaustion_short(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100911",
+        TELEGRAM_ALERT_DIRECTIONS="both",
+        TELEGRAM_FRICTION_PCT="0.30",
+        TELEGRAM_ALERT_EXITS="true",
+    )
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1100 + len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # Open Short @ 100, ATR=2.0, MFE/MAE favorable down -2.2 ATR
+        short_entry = _make_coin(
+            "BOTUSDT",
+            direction="short",
+            mfe=0.6,
+            mae=-2.2,
+            derivatives={"funding_rate": 0.0001, "whale_retail_divergence": -0.4},
+        )
+        short_entry["price"] = 100.0
+        short_entry["price_source"] = "bybit_perp"
+        short_entry["atr"] = 2.0
+        short_entry["signal_state"]["entry_price"] = 100.0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[short_entry], now_epoch=1060.0) == 1
+        await dispatcher.flush()
+
+        # Huge dump to 94.0 (+3.0 ATR) with extreme bottom exhaustion signals
+        climax_coin = _make_coin(
+            "BOTUSDT",
+            transition="steady",
+            direction="long",  # opposite direction turn -> +0.20
+            setup_archetype="dip_accumulation",
+            mfe=0.6,
+            mae=-2.2,
+            derivatives={"funding_rate": -0.0002, "whale_retail_divergence": 0.5},  # opposing flow -> +0.15
+        )
+        climax_coin["price"] = 94.0
+        climax_coin["price_source"] = "bybit_perp"
+        climax_coin["atr"] = 2.0
+        climax_coin["signal_state"]["smoothed_ev"] = -0.1  # ev_fade = 1.0
+        climax_coin["raw_features"] = {
+            "ema20_stretch_atr": -3.6,  # s_stretch = 1.0
+            "vwap_stretch_atr": -3.6,
+            "atr_percentile": 0.99,     # s_vol = 1.0
+            "taker_bs_log": 0.5,        # opposing flow
+        }
+        # Note: direction="long" is_actionable=True would trigger flip exit; keep is_actionable=False to test exhaustion trail!
+        climax_coin["signal_state"]["is_actionable"] = False
+        climax_coin["signal_state"]["direction"] = "neutral"
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[climax_coin], now_epoch=1200.0) == 0
+
+        pos = dispatcher.get_history()["active_positions"][0]
+        assert pos["phase"] == "climax"
+        assert pos["exhaustion_score"] >= 0.65
+        assert pos["trail_atr_mult"] <= 0.99
+        tight_stop = pos["active_stop_price"]
+        assert tight_stop is not None and tight_stop < 97.0
+
+        # Monotonic ratchet: even if exhaustion drops and ATR spikes on next scan, stop MUST NOT loosen!
+        cool_coin = _make_coin(
+            "BOTUSDT",
+            transition="steady",
+            direction="neutral",
+            is_actionable=False,
+            setup_archetype="rip_distribution",
+            derivatives={"funding_rate": 0.0001, "whale_retail_divergence": -0.5},
+        )
+        cool_coin["price"] = 94.2
+        cool_coin["price_source"] = "bybit_perp"
+        cool_coin["atr"] = 5.0
+        cool_coin["signal_state"]["smoothed_ev"] = 0.5
+        cool_coin["raw_features"] = {"ema20_stretch_atr": 0.0, "atr_percentile": 0.2}
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[cool_coin], now_epoch=1300.0) == 0
+        pos_after = dispatcher.get_history()["active_positions"][0]
+        assert pos_after["active_stop_price"] <= tight_stop
+
+        # 45s lightweight price-tick bounce above tight_stop triggers BOTTOM EXHAUSTION reply!
+        exits = dispatcher.evaluate_active_position_prices(
+            {"BOTUSDT": (tight_stop + 0.2, "bybit_perp")},
+            now_epoch=1345.0,
+        )
+        await dispatcher.flush()
+        assert exits == 1
+        assert "BOTTOM EXHAUSTION" in sent_payloads[1]["text"]
+        assert "جني أرباح عند القاع" in sent_payloads[1]["text"]
+        assert sent_payloads[1]["reply_to_message_id"] == 1101
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_smart_slot_rotation_replaces_dead_developing_and_protects_winners(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100912",
+        TELEGRAM_MAX_RANK="5",
+        TELEGRAM_MAX_OPEN_POSITIONS="5",
+        TELEGRAM_ALERT_EXITS="true",
+    )
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1200 + len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # Open 5 positions at t=2000
+        open_batch = []
+        for i in range(1, 6):
+            c = _make_coin(f"SLOT{i}USDT", rank=i, is_actionable=True, transition="entered")
+            c["price"] = 10.0
+            c["atr"] = 0.5
+            c["signal_state"]["entry_price"] = 10.0
+            open_batch.append(c)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=open_batch, now_epoch=2000.0) == 5
+        await dispatcher.flush()
+
+        # Make SLOT1USDT a free_roll winner (+2.0 ATR), SLOT2..5 weak EV <= 0.05 in developing
+        # At t=2000 + 7300 (>= 2h), SLOT2USDT is weakest (ev=-0.02, lcb=-0.10)
+        update_batch = []
+        for i in range(1, 6):
+            u = _make_coin(f"SLOT{i}USDT", rank=i, is_actionable=True, transition="steady")
+            if i == 1:
+                u["price"] = 11.0  # free_roll winner (ev also weak to prove protection!)
+                u["signal_state"]["smoothed_ev"] = -0.10
+                u["signal_state"]["smoothed_ev_lcb"] = -0.20
+            else:
+                u["price"] = 10.05
+                u["signal_state"]["smoothed_ev"] = -0.02 if i == 2 else 0.25
+                u["signal_state"]["smoothed_ev_lcb"] = -0.10 if i == 2 else 0.12
+            update_batch.append(u)
+
+        # Fresh #1 leader with ev_lcb=0.14 (>= 0.08) arrives -> MUST rotate SLOT2USDT (never SLOT1USDT!)
+        incoming = _make_coin("FRESHUSDT", rank=1, is_actionable=True, transition="entered")
+        incoming["price"] = 20.0
+        incoming["atr"] = 1.0
+        incoming["signal_state"]["entry_price"] = 20.0
+        incoming["signal_state"]["smoothed_ev_lcb"] = 0.14
+        incoming["quant"]["ev_lcb"] = 0.14
+
+        queued = dispatcher.enqueue_transitions(
+            market="crypto",
+            timeframe="1h",
+            coins=[*update_batch, incoming],
+            now_epoch=2000.0 + 7300.0,
+        )
+        await dispatcher.flush()
+        assert queued == 2  # 1 rotation exit + 1 fresh entry
+
+        active_syms = {p["symbol"] for p in dispatcher.get_history()["active_positions"]}
+        assert "FRESHUSDT" in active_syms
+        assert "SLOT1USDT" in active_syms  # winner NEVER rotated!
+        assert "SLOT2USDT" not in active_syms
+        assert len(active_syms) == 5
+
+        rot_msg = next(p for p in sent_payloads[5:] if "SLOT ROTATED" in p["text"])
+        assert "SLOT2USDT" in rot_msg["text"]
+        assert "تبديل لفرصة أقوى" in rot_msg["text"]
+        assert rot_msg["reply_to_message_id"] == 1202
+        await dispatcher.close()
+
+
+def test_compute_technical_features_attaches_swing_levels_from_cached_bars():
+    from screener_intelligence import compute_technical_features_from_bars
+
+    bars = []
+    for i in range(40):
+        base = 100.0 + math.sin(i * 0.3) * 2.0
+        bars.append(
+            {
+                "timestamp": float(1_700_000_000_000 + i * 3_600_000),
+                "open": base,
+                "high": base + (5.0 if i == 30 else 0.8),
+                "low": base - (6.0 if i == 35 else 0.8),
+                "close": base + 0.1,
+                "volume": 1000.0,
+            }
+        )
+    feats = compute_technical_features_from_bars(bars)
+    assert feats is not None
+    expected_low = min(b["low"] for b in bars[-16:])
+    expected_high = max(b["high"] for b in bars[-16:])
+    assert feats["swing_low"] == pytest.approx(expected_low)
+    assert feats["swing_high"] == pytest.approx(expected_high)
+    assert feats["atr_pct"] > 0.0

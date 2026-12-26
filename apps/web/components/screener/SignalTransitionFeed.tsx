@@ -1220,6 +1220,52 @@ export function SignalTransitionFeed({
                     return backendPeak ?? displayDeltaPct;
                   })();
 
+                  const effectivePhase =
+                    pos.phase ?? (pos.trailing_armed ? "runner" : "developing");
+                  const phaseBadgeMeta =
+                    effectivePhase === "climax"
+                      ? {
+                          label: tx("🔥 ذروة إنهاك", "🔥 Climax"),
+                          className:
+                            "border-rose-500/45 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                        }
+                      : effectivePhase === "runner"
+                        ? {
+                            label: tx("🚀 زخم ممتد", "🚀 Runner"),
+                            className:
+                              "border-amber-500/45 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+                          }
+                        : effectivePhase === "free_roll"
+                          ? {
+                              label: tx("🛡️ تعادل محمي", "🛡️ Free-Roll"),
+                              className:
+                                "border-sky-500/45 bg-sky-500/15 text-sky-700 dark:text-sky-300",
+                            }
+                          : {
+                              label: tx("⏳ قيد التطوّر", "⏳ Developing"),
+                              className:
+                                "border-border bg-surface text-muted",
+                            };
+                  const liveStopPrice =
+                    isFiniteNumber(pos.active_stop_price) && pos.active_stop_price > 0
+                      ? pos.active_stop_price
+                      : isFiniteNumber(pos.trail_stop_price) && pos.trail_stop_price > 0
+                        ? pos.trail_stop_price
+                        : isFiniteNumber(pos.stop_price) && pos.stop_price > 0
+                          ? pos.stop_price
+                          : null;
+                  const stopLabel =
+                    effectivePhase === "runner" || effectivePhase === "climax"
+                      ? tx("Trail", "Trail")
+                      : tx("SL", "SL");
+                  const exhScore = isFiniteNumber(pos.exhaustion_score)
+                    ? pos.exhaustion_score
+                    : null;
+                  const exhPct =
+                    exhScore !== null && exhScore > 0 ? Math.round(exhScore * 100) : null;
+                  const exhPrefix =
+                    pos.direction === "short" ? tx("إنهاك قاع", "Bot Exh") : tx("إنهاك قمة", "Top Exh");
+
                   return (
                     <div
                       key={`${pos.symbol}:${pos.timeframe}`}
@@ -1283,14 +1329,12 @@ export function SignalTransitionFeed({
                                 : tx("● محايد", "● Neutral")}
                           </span>
                         )}
-                        {pos.trailing_armed && (
-                          <span
-                            data-testid={`telegram-trail-armed-${pos.symbol}`}
-                            className="px-1.5 py-0.5 rounded border border-amber-500/45 bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[9px] font-bold whitespace-nowrap"
-                          >
-                            {tx("🎯 وقف متحرك مفعّل", "🎯 Trail Armed")}
-                          </span>
-                        )}
+                        <span
+                          data-testid={`telegram-phase-${pos.symbol}`}
+                          className={`px-1.5 py-0.5 rounded border text-[9px] font-bold whitespace-nowrap ${phaseBadgeMeta.className}`}
+                        >
+                          {phaseBadgeMeta.label}
+                        </span>
                       </div>
 
                       {(confBadge || pos.setup_archetype || regMeta) && (
@@ -1342,6 +1386,36 @@ export function SignalTransitionFeed({
                             : "—"}
                         </span>
                       </div>
+
+                      {(liveStopPrice !== null || exhPct !== null) && (
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-muted">
+                          {liveStopPrice !== null ? (
+                            <span dir="ltr" data-testid={`telegram-stop-${pos.symbol}`}>
+                              {stopLabel}{" "}
+                              <span className="text-text font-medium">
+                                {formatTelegramPrice(liveStopPrice)}
+                              </span>
+                            </span>
+                          ) : (
+                            <span />
+                          )}
+                          {exhPct !== null && (
+                            <span
+                              dir="ltr"
+                              data-testid={`telegram-exhaustion-${pos.symbol}`}
+                              className={
+                                exhPct >= 65
+                                  ? "text-rose-600 dark:text-rose-400 font-semibold"
+                                  : exhPct >= 45
+                                    ? "text-amber-600 dark:text-amber-300 font-semibold"
+                                    : "text-muted"
+                              }
+                            >
+                              {exhPrefix} {exhPct}%
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       <div className="flex items-center justify-between gap-2 text-[10px] font-mono tabular-nums text-muted">
                         <span className="inline-flex items-center gap-1.5">

@@ -460,12 +460,19 @@ def compute_technical_features_from_bars(
             elif 600 <= dt_sec <= 1200 and n >= 5:
                 price_change_1h_pct = float(((closes[-1] - closes[-5]) / max(closes[-5], _EPS)) * 100.0)
 
+    # Structural swing low / high over last 16 cached bars (zero extra API calls)
+    sw_win = min(16, n)
+    swing_low = float(np.min(lows[-sw_win:]))
+    swing_high = float(np.max(highs[-sw_win:]))
+
     return {
         "raw": raw,
         "z_self": z_self,
         "close": float(closes[-1]),
         "atr": atr_now,
         "atr_pct": atr_pct_now,
+        "swing_low": swing_low if math.isfinite(swing_low) and swing_low > 0.0 else None,
+        "swing_high": swing_high if math.isfinite(swing_high) and swing_high > 0.0 else None,
         "price_change_1h_pct": price_change_1h_pct,
         "price_change_pct": float(((closes[-1] - closes[max(0, n - 25)]) / max(closes[max(0, n - 25)], _EPS)) * 100.0),
         "timestamp": float(bars[-1].get("timestamp") or time.time() * 1000.0),
@@ -1676,6 +1683,9 @@ class AdaptiveScreenerEngine:
                     "price": price_val,
                     "price_source": price_src,
                     "atr": feats["atr"],
+                    "atr_pct": feats.get("atr_pct"),
+                    "swing_low": feats.get("swing_low"),
+                    "swing_high": feats.get("swing_high"),
                     "price_change_pct": (
                         float(deriv["price_change_24h_pct"])
                         if deriv and deriv.get("price_change_24h_pct") is not None
@@ -2027,6 +2037,35 @@ class AdaptiveScreenerEngine:
             top_drivers = driver_items[:3]
 
             dominant_regime = max(REGIME_NAMES, key=lambda m: reg_probs[m])
+            cand_raw_feats = cand.get("raw_features") or {}
+            atr_pct_val = _safe_float(cand.get("atr_pct"))
+            if atr_pct_val is None:
+                atr_pct_val = _safe_float(cand_raw_feats.get("atr_pct"))
+            if atr_pct_val is None and atr > 0.0 and price > 0.0:
+                atr_pct_val = (atr / price) * 100.0
+            sw_low_val = _safe_float(cand.get("swing_low"))
+            sw_high_val = _safe_float(cand.get("swing_high"))
+            compact_raw_keys = (
+                "ema20_stretch_atr",
+                "vwap_stretch_atr",
+                "atr_percentile",
+                "atr_pct",
+                "rvol_log",
+                "oi_absorption",
+                "basis_pct",
+                "funding_annualized_pct",
+                "spot_perp_vol_ratio",
+                "whale_retail_divergence",
+                "taker_bs_log",
+            )
+            compact_raw = {
+                k: (
+                    round(float(cand_raw_feats[k]), 6)
+                    if _safe_float(cand_raw_feats.get(k)) is not None
+                    else None
+                )
+                for k in compact_raw_keys
+            }
             results.append(
                 {
                     "symbol": sym,
@@ -2035,6 +2074,10 @@ class AdaptiveScreenerEngine:
                     "price": round(price, 8) if price > 0 else None,
                     "price_source": str(cand.get("price_source") or "spot"),
                     "atr": round(atr, 8) if atr > 0 else None,
+                    "atr_pct": round(atr_pct_val, 5) if (atr_pct_val is not None and atr_pct_val > 0) else None,
+                    "swing_low": round(sw_low_val, 8) if (sw_low_val is not None and sw_low_val > 0) else None,
+                    "swing_high": round(sw_high_val, 8) if (sw_high_val is not None and sw_high_val > 0) else None,
+                    "raw_features": compact_raw,
                     "price_change_pct": round(float(cand.get("price_change_pct") or 0.0), 3),
                     "z_vector": z_dict,
                     "market_ranks": {
@@ -3435,6 +3478,9 @@ class AdaptiveScreenerEngine:
                     "price": price_val,
                     "price_source": price_src,
                     "atr": feats["atr"],
+                    "atr_pct": feats.get("atr_pct"),
+                    "swing_low": feats.get("swing_low"),
+                    "swing_high": feats.get("swing_high"),
                     "price_change_pct": (
                         float(deriv["price_change_24h_pct"])
                         if deriv and deriv.get("price_change_24h_pct") is not None
@@ -3627,6 +3673,9 @@ class AdaptiveScreenerEngine:
             "price": price_val,
             "price_source": price_src,
             "atr": feats["atr"],
+            "atr_pct": feats.get("atr_pct"),
+            "swing_low": feats.get("swing_low"),
+            "swing_high": feats.get("swing_high"),
             "price_change_pct": (
                 float(deriv["price_change_24h_pct"])
                 if deriv and deriv.get("price_change_24h_pct") is not None
