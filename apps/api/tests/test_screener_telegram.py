@@ -205,6 +205,7 @@ async def test_cooldown_dedup_upgrade_flip_and_per_scan_cap(monkeypatch: pytest.
         TELEGRAM_INCLUDE_IGNITING_BUILDING="true",
         TELEGRAM_COOLDOWN_SEC="2700",
         TELEGRAM_MAX_RANK="10",
+        TELEGRAM_MAX_OPEN_POSITIONS="10",
     )
     sent_texts: List[str] = []
 
@@ -243,9 +244,10 @@ async def test_cooldown_dedup_upgrade_flip_and_per_scan_cap(monkeypatch: pytest.
         sol_flip = _make_coin("SOLUSDT", transition="flipped", direction="short", is_actionable=True, rank=1)
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol_flip], now_epoch=1300.0) == 1
 
-        # Duplicate confirmed short within cooldown is blocked
+        # Duplicate confirmed short while already open is hard-blocked under already_open
         assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol_flip], now_epoch=1400.0) == 0
-        assert dispatcher.skipped_cooldown_count == 2
+        assert dispatcher.get_status()["drop_reasons"]["already_open"] == 1
+        assert dispatcher.skipped_cooldown_count == 1
 
         # Per-scan cap of 5 sorted by (stage_tier, setup_rank)
         batch = [_make_coin(f"C{i}USDT", rank=i, is_actionable=True, transition="entered") for i in range(1, 9)]
@@ -363,6 +365,7 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
         assert body["timeframes"] == ["1h", "4h"]
         assert body["directions"] == ["long", "short"]
         assert body["max_rank"] == 5
+        assert body["max_open_positions"] == 5
         assert body["min_confluence"] == "fuel"
         assert body["min_lcb"] == pytest.approx(0.02)
         assert body["include_igniting_building"] is False
@@ -403,6 +406,9 @@ def test_admin_telegram_status_and_test_endpoints_never_leak_token(monkeypatch: 
             "rank",
             "confluence",
             "low_lcb",
+            "extreme_funding",
+            "already_open",
+            "max_open",
             "warming",
             "not_actionable",
             "cooldown",
@@ -1147,10 +1153,10 @@ async def test_end_to_end_real_scan_market_with_extra_symbols_dispatches_telegra
         # Also switch collector data for ENAUSDT/LAUSDT to bullish flow on scans 2 & 3
         state_holder["bullish"] = True
 
-        # Scan 2 (live poll with extra_symbols!) — MUST NOT be blocked by cleaned_extras!
-        await engine.scan_market(timeframe="1h", limit=500, market="crypto", extra_symbols=["BTCUSDT", "ETHUSDT"])
+        # Scan 2 (live poll with extra_symbols!) — force_refresh advances simulated bar state
+        await engine.scan_market(timeframe="1h", limit=500, market="crypto", extra_symbols=["BTCUSDT", "ETHUSDT"], force_refresh=True)
         # Scan 3 confirms 2-scan entry streak in score_cross_section() -> transition="entered"
-        res3 = await engine.scan_market(timeframe="1h", limit=500, market="crypto", extra_symbols=["BTCUSDT", "ETHUSDT"])
+        res3 = await engine.scan_market(timeframe="1h", limit=500, market="crypto", extra_symbols=["BTCUSDT", "ETHUSDT"], force_refresh=True)
         await dispatcher.flush()
 
         confirmed_longs = [
@@ -1447,4 +1453,234 @@ async def test_admin_reset_endpoint_auth_clears_state_and_posts_divider(monkeypa
         api_main.app.dependency_overrides.pop(admin_mod.require_admin, None)
         await dispatcher.close()
         await http_client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_max_open_positions_cap_default_5_blocks_6th_until_exit(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100801",
+        TELEGRAM_MAX_RANK="10",
+        TELEGRAM_ALERT_EXITS="true",
+    )
+    monkeypatch.delenv("TELEGRAM_MAX_OPEN_POSITIONS", raising=False)
+    assert load_telegram_config().max_open_positions == 5
+
+    sent_texts: List[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_texts.append(body["text"])
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": len(sent_texts)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # 6 qualifying coins in one scan -> only top 5 accepted, 6th dropped under max_open
+        batch = []
+        for i in range(1, 7):
+            c = _make_coin(f"CAP{i}USDT", rank=i, is_actionable=True, transition="entered")
+            c["price"] = 10.0
+            c["atr"] = 0.5
+            c["signal_state"]["entry_price"] = 10.0
+            batch.append(c)
+
+        q1 = dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=batch, now_epoch=1060.0)
+        assert q1 == 5
+        assert dispatcher.get_status()["tracked_positions_count"] == 5
+        assert dispatcher.get_status()["drop_reasons"]["max_open"] == 1
+        assert dispatcher.get_status()["max_open_positions"] == 5
+
+        # Next scan: 6th coin STILL blocked while all 5 slots remain open
+        q2 = dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=batch, now_epoch=1120.0)
+        assert q2 == 0
+        assert dispatcher.get_status()["drop_reasons"]["max_open"] == 2
+
+        # Stop out CAP1USDT -> frees 1 slot immediately
+        cap1_stop = _make_coin("CAP1USDT", rank=1, is_actionable=True, transition="steady")
+        cap1_stop["price"] = 9.0
+        q_exit = dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[cap1_stop], now_epoch=1200.0)
+        assert q_exit == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 4
+
+        # Now CAP6USDT can immediately take the freed 5th slot
+        q3 = dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[batch[5]], now_epoch=1260.0)
+        assert q3 == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 5
+        await dispatcher.flush()
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_stale_time_stop_exits_after_6_candles_and_keeps_trailing_winner(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100802", TELEGRAM_ALERT_EXITS="true")
+    monkeypatch.delenv("TELEGRAM_MAX_HOLD_CANDLES", raising=False)
+    assert load_telegram_config().max_hold_candles == 6.0
+
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 500 + len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # STALEUSDT stays sideways (never arms trailing); WINUSDT rallies and arms trailing profit lock
+        stale = _make_coin("STALEUSDT", rank=1, is_actionable=True, transition="entered")
+        stale["price"] = 10.0
+        stale["atr"] = 0.5
+        stale["signal_state"]["entry_price"] = 10.0
+
+        win = _make_coin("WINUSDT", rank=2, is_actionable=True, transition="entered")
+        win["price"] = 10.0
+        win["atr"] = 0.5
+        win["signal_state"]["entry_price"] = 10.0
+
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[stale, win], now_epoch=2000.0) == 2
+        await dispatcher.flush()
+
+        # Push WINUSDT above entry + 1 ATR (10.50 -> 10.80) so trailing_armed becomes True
+        win_rally = _make_coin("WINUSDT", rank=2, is_actionable=True, transition="steady")
+        win_rally["price"] = 10.80
+        stale_flat = _make_coin("STALEUSDT", rank=1, is_actionable=True, transition="steady")
+        stale_flat["price"] = 10.10
+
+        # At 5h 59m (21540s) neither should time-stop
+        assert dispatcher.enqueue_transitions(
+            market="crypto", timeframe="1h", coins=[stale_flat, win_rally], now_epoch=2000.0 + 21540.0
+        ) == 0
+        assert dispatcher.get_status()["tracked_positions_count"] == 2
+
+        # At 6h (21600s), STALEUSDT exits as thesis_decay while trailing-armed WINUSDT stays open!
+        assert dispatcher.enqueue_transitions(
+            market="crypto", timeframe="1h", coins=[stale_flat, win_rally], now_epoch=2000.0 + 21600.0
+        ) == 1
+        await dispatcher.flush()
+
+        hist = dispatcher.get_history()
+        assert len(hist["active_positions"]) == 1
+        assert hist["active_positions"][0]["symbol"] == "WINUSDT"
+        assert hist["active_positions"][0]["trailing_armed"] is True
+        assert hist["items"][0]["symbol"] == "STALEUSDT"
+        assert hist["items"][0]["exit_reason"] == "thesis_decay"
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_price_source_mismatch_skips_stop_and_extreme_funding_blocked(monkeypatch: pytest.MonkeyPatch):
+    _configure_env(monkeypatch, TELEGRAM_CHAT_ID="-100803", TELEGRAM_ALERT_EXITS="true")
+    monkeypatch.delenv("TELEGRAM_MAX_ABS_FUNDING_PCT", raising=False)
+    monkeypatch.delenv("TELEGRAM_MAX_ABS_BASIS_PCT", raising=False)
+
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 600 + len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # Extreme negative funding (-1.05% per interval) and extreme basis (+2.5%) MUST be dropped
+        moca = _make_coin("MOCAUSDT", rank=1, is_actionable=True, transition="entered")
+        moca["derivatives"]["funding_rate"] = -0.0105  # -1.05%
+        basis_bad = _make_coin("BASISUSDT", rank=2, is_actionable=True, transition="entered")
+        basis_bad["derivatives"]["basis_pct"] = 2.5
+
+        ok_coin = _make_coin("MEUSDT", rank=3, is_actionable=True, transition="entered")
+        ok_coin["price"] = 1.0
+        ok_coin["atr"] = 0.03
+        ok_coin["price_source"] = "bybit_perp"
+        ok_coin["signal_state"]["entry_price"] = 1.0
+        ok_coin["derivatives"]["funding_rate"] = -0.0010  # -0.10% ok
+
+        q1 = dispatcher.enqueue_transitions(
+            market="crypto", timeframe="1h", coins=[moca, basis_bad, ok_coin], now_epoch=2000.0
+        )
+        assert q1 == 1
+        assert dispatcher.get_status()["drop_reasons"]["extreme_funding"] == 2
+        await dispatcher.flush()
+
+        # Cross-feed tick reports -8% drop from "spot" instead of "bybit_perp" -> MUST SKIP stop & peak!
+        spot_flip = _make_coin("MEUSDT", rank=3, is_actionable=True, transition="steady")
+        spot_flip["price"] = 0.92
+        spot_flip["price_source"] = "spot"
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[spot_flip], now_epoch=2060.0) == 0
+        hist = dispatcher.get_history()
+        assert len(hist["active_positions"]) == 1
+        assert hist["active_positions"][0]["current_price"] == 1.0
+        assert hist["active_positions"][0]["peak_price"] == 1.0
+
+        # Real phantom +10% spike from mismatched "binance_perp" also MUST NOT arm trailing
+        bn_spike = _make_coin("MEUSDT", rank=3, is_actionable=True, transition="steady")
+        bn_spike["price"] = 1.10
+        bn_spike["price_source"] = "binance_perp"
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[bn_spike], now_epoch=2120.0) == 0
+        assert dispatcher.get_history()["active_positions"][0]["trailing_armed"] is False
+
+        # Genuine stop on matching "bybit_perp" feed DOES exit cleanly
+        real_stop = _make_coin("MEUSDT", rank=3, is_actionable=True, transition="steady")
+        real_stop["price"] = 0.95
+        real_stop["price_source"] = "bybit_perp"
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[real_stop], now_epoch=2180.0) == 1
+        assert dispatcher.get_status()["tracked_positions_count"] == 0
+        await dispatcher.flush()
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_already_open_same_direction_blocks_duplicate_confirmed_new_even_after_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100804",
+        TELEGRAM_COOLDOWN_SEC="60",
+        TELEGRAM_ALERT_EXITS="true",
+    )
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 700 + len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        eden = _make_coin("EDENUSDT", rank=1, is_actionable=True, transition="entered")
+        eden["price"] = 1.0
+        eden["atr"] = 0.05
+        eden["signal_state"]["entry_price"] = 1.0
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[eden], now_epoch=2000.0) == 1
+        await dispatcher.flush()
+        original_entered_at = dispatcher.get_history()["active_positions"][0]["entered_at"]
+
+        # Long past cooldown_sec (60s -> +3600s later), raw screener cycles back to transition="entered"
+        # with a new entry price -> MUST hard-block under already_open and NEVER overwrite tracked position!
+        eden_dup = _make_coin("EDENUSDT", rank=1, is_actionable=True, transition="entered")
+        eden_dup["price"] = 1.01
+        eden_dup["atr"] = 0.05
+        eden_dup["signal_state"]["entry_price"] = 1.01
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[eden_dup], now_epoch=5600.0) == 0
+        assert dispatcher.get_status()["drop_reasons"]["already_open"] == 1
+
+        # Also test "new" alias and "steady" rank climb
+        eden_new = _make_coin("EDENUSDT", rank=1, is_actionable=True, transition="new")
+        eden_new["price"] = 1.01
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[eden_new], now_epoch=5660.0) == 0
+        assert dispatcher.get_status()["drop_reasons"]["already_open"] == 2
+
+        active = dispatcher.get_history()["active_positions"][0]
+        assert active["entry_price"] == 1.0
+        assert active["entered_at"] == original_entered_at
+        assert len(sent_payloads) == 1
+        await dispatcher.close()
 

@@ -100,6 +100,8 @@ _MIN_KNN_OVERLAP = 3
 _EWMA_ALPHA = 0.45
 _COOLDOWN_SCANS = 3
 _COOLDOWN_MAX_SEC = 600.0  # 10 minutes cap, scaled down by timeframe
+SCAN_CACHE_TTL_SEC = 45.0  # fresh TTL for completed (market, timeframe) snapshots
+SCAN_STALE_MAX_SEC = 600.0  # serve stale snapshot immediately up to 10m while refresh runs
 
 # Rolling full-universe harvester constants ($0 infra, Render 512 MB safe)
 ACTIVE_UNIVERSE_MAX = 500  # Matched cleanly to GET /api/v1/screener/intelligence?limit=500
@@ -136,6 +138,30 @@ def _safe_log_pos(v: Any) -> Optional[float]:
     if x is None or x <= 0.0:
         return None
     return math.log(x)
+
+
+def _resolve_consistent_price(
+    deriv: Optional[Dict[str, Any]],
+    fallback_close: float,
+) -> Tuple[float, str]:
+    """Return a deterministic (price, price_source) pair.
+
+    Always prefers the perpetual feed's mark_price (falling back to last_price)
+    so consecutive 60s scans never flip between Spot and Perp or across exchanges.
+    """
+    if isinstance(deriv, dict):
+        perp_px = _safe_float(deriv.get("mark_price"))
+        if perp_px is None or perp_px <= 0.0:
+            perp_px = _safe_float(deriv.get("last_price"))
+        if perp_px is not None and perp_px > 0.0:
+            explicit_src = str(deriv.get("price_source") or "").strip().lower()
+            if explicit_src:
+                return perp_px, explicit_src
+            ex_src = str(deriv.get("exchange_source") or "").strip().lower()
+            if ex_src in ("binance", "bybit", "okx", "hybrid"):
+                return perp_px, f"{ex_src}_perp"
+            return perp_px, "perp"
+    return fallback_close, "spot"
 
 
 def robust_z_bounded(value: float, history: Sequence[float], scale: float = _TANH_SCALE) -> float:
@@ -933,6 +959,11 @@ class AdaptiveScreenerEngine:
         self._last_rank_cache: Dict[Tuple[str, str], Dict[str, Optional[int]]] = {}  # (market, timeframe) -> {symbol: setup_rank}
         self._ic_cache: Dict[str, Dict[str, Any]] = {}
         self._scan_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._stale_scan_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+        self._scan_cache_limit: Dict[str, int] = {}
+        self._refresh_tasks_by_loop: weakref.WeakKeyDictionary[
+            asyncio.AbstractEventLoop, Dict[Tuple[str, str], asyncio.Task[Any]]
+        ] = weakref.WeakKeyDictionary()
         self._bootstrap_task: Optional[asyncio.Task] = None
         self._harvester_task: Optional[asyncio.Task] = None
         self._bootstrap_done: bool = False
@@ -1623,10 +1654,12 @@ class AdaptiveScreenerEngine:
                         atr_pct=feats.get("atr_pct"),
                     )
                 )
+            price_val, price_src = _resolve_consistent_price(deriv, float(feats["close"]))
             built.append(
                 {
                     "symbol": sym,
-                    "price": feats["close"],
+                    "price": price_val,
+                    "price_source": price_src,
                     "atr": feats["atr"],
                     "price_change_pct": (
                         float(deriv["price_change_24h_pct"])
@@ -1744,12 +1777,16 @@ class AdaptiveScreenerEngine:
                 self._ic_cache.clear()
                 self._last_snapshot_bucket.clear()
                 self._scan_cache.clear()
+                self._stale_scan_cache.clear()
+                self._scan_cache_limit.clear()
             oos_rows_deleted = await self.storage.clear_all()
             with self._state_lock:
                 self._reset_generation += 1
                 self._ic_cache.clear()
                 self._last_snapshot_bucket.clear()
                 self._scan_cache.clear()
+                self._stale_scan_cache.clear()
+                self._scan_cache_limit.clear()
                 for tf in TIMEFRAME_SECONDS:
                     self._ic_cache[f"crypto:{tf}"] = {
                         "ic_weights": {m: {f: 0.0 for f in FEATURE_NAMES} for m in REGIME_NAMES},
@@ -1772,6 +1809,8 @@ class AdaptiveScreenerEngine:
                 self._last_building_symbols.clear()
                 self._last_midcap_ev_top.clear()
                 self._scan_cache.clear()
+                self._stale_scan_cache.clear()
+                self._scan_cache_limit.clear()
 
         return {
             "oos_rows_deleted": int(oos_rows_deleted),
@@ -1979,6 +2018,7 @@ class AdaptiveScreenerEngine:
                     "market": market,
                     "timeframe": timeframe,
                     "price": round(price, 8) if price > 0 else None,
+                    "price_source": str(cand.get("price_source") or "spot"),
                     "atr": round(atr, 8) if atr > 0 else None,
                     "price_change_pct": round(float(cand.get("price_change_pct") or 0.0), 3),
                     "z_vector": z_dict,
@@ -3127,6 +3167,74 @@ class AdaptiveScreenerEngine:
             "updated_at": ic_state.get("updated_at"),
         }
 
+    @staticmethod
+    def _slice_scan_payload(payload: Dict[str, Any], lim: int) -> Dict[str, Any]:
+        coins = payload.get("coins")
+        if not isinstance(coins, list) or len(coins) <= lim:
+            return payload
+        return {**payload, "coins": coins[:lim]}
+
+    def _get_cached_payload(self, cache_key: str, lim: int, *, allow_stale: bool = False) -> Optional[Dict[str, Any]]:
+        now_m = time.monotonic()
+        with self._state_lock:
+            stored_lim = self._scan_cache_limit.get(cache_key, 0)
+            if stored_lim < lim:
+                return None
+            fresh = self._scan_cache.get(cache_key)
+            if fresh is not None and now_m < fresh[0]:
+                return self._slice_scan_payload(fresh[1], lim)
+            if allow_stale:
+                stale = self._stale_scan_cache.get(cache_key)
+                if stale is not None and now_m < stale[0]:
+                    return self._slice_scan_payload(stale[1], lim)
+        return None
+
+    def _spawn_background_refresh(
+        self,
+        *,
+        mkt: str,
+        tf: str,
+        lim: int,
+        enrich_top_n: int,
+        cache_key: str,
+    ) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        loop_tasks = self._refresh_tasks_by_loop.get(loop)
+        if loop_tasks is None:
+            loop_tasks = {}
+            self._refresh_tasks_by_loop[loop] = loop_tasks
+        task_key = (mkt, tf)
+        existing = loop_tasks.get(task_key)
+        if existing is not None and not existing.done():
+            return
+
+        async def _refresh() -> None:
+            lock = self._get_scan_lock(mkt, tf)
+            if lock.locked():
+                return
+            async with lock:
+                # Re-check freshness after acquiring lock
+                if self._get_cached_payload(cache_key, lim, allow_stale=False) is not None:
+                    return
+                try:
+                    await self._execute_scan_unlocked(
+                        tf=tf,
+                        mkt=mkt,
+                        lim=lim,
+                        enrich_top_n=enrich_top_n,
+                        cleaned_extras=[],
+                        cache_key=cache_key,
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.debug("Background stale-while-revalidate refresh failed for %s: %s", cache_key, exc)
+
+        loop_tasks[task_key] = loop.create_task(_refresh())
+
     async def scan_market(
         self,
         timeframe: str = "1h",
@@ -3135,6 +3243,7 @@ class AdaptiveScreenerEngine:
         enrich_top_n: int = TIER2_LIQUID_SIZE,
         extra_symbols: Optional[Sequence[str]] = None,
         force_refresh: bool = False,
+        allow_stale: bool = True,
     ) -> Dict[str, Any]:
         tf = timeframe if timeframe in TIMEFRAME_SECONDS else "1h"
         mkt = (market or "crypto").strip().lower()
@@ -3150,19 +3259,35 @@ class AdaptiveScreenerEngine:
         if cleaned_extras and mkt == "crypto":
             self.register_extra_symbols(cleaned_extras)
 
-        cache_key = f"{mkt}:{tf}:{lim}"
-        if not cleaned_extras and not force_refresh:
-            with self._state_lock:
-                cached = self._scan_cache.get(cache_key)
-                if cached is not None and time.monotonic() < cached[0]:
-                    return cached[1]
+        # Align cache key across HTTP routes (any limit, optional watchlist extra_symbols)
+        # and the 24/7 background scanner loop; slice `coins` to `lim` after lookup.
+        cache_key = f"{mkt}:{tf}"
+        if not force_refresh:
+            fresh_hit = self._get_cached_payload(cache_key, lim, allow_stale=False)
+            if fresh_hit is not None:
+                return fresh_hit
+
+            if allow_stale:
+                stale_hit = self._get_cached_payload(cache_key, lim, allow_stale=True)
+                if stale_hit is not None:
+                    lock = self._get_scan_lock(mkt, tf)
+                    if not lock.locked():
+                        with self._state_lock:
+                            refresh_lim = max(lim, self._scan_cache_limit.get(cache_key, lim))
+                        self._spawn_background_refresh(
+                            mkt=mkt,
+                            tf=tf,
+                            lim=refresh_lim,
+                            enrich_top_n=enrich_top_n,
+                            cache_key=cache_key,
+                        )
+                    return stale_hit
 
         async with self._get_scan_lock(mkt, tf):
-            if not cleaned_extras and not force_refresh:
-                with self._state_lock:
-                    cached = self._scan_cache.get(cache_key)
-                    if cached is not None and time.monotonic() < cached[0]:
-                        return cached[1]
+            if not force_refresh:
+                fresh_hit = self._get_cached_payload(cache_key, lim, allow_stale=False)
+                if fresh_hit is not None:
+                    return fresh_hit
             return await self._execute_scan_unlocked(
                 tf=tf,
                 mkt=mkt,
@@ -3285,9 +3410,14 @@ class AdaptiveScreenerEngine:
                             atr_pct=feats.get("atr_pct"),
                         )
                     )
+                price_val, price_src = _resolve_consistent_price(
+                    deriv if mkt == "crypto" else None,
+                    float(feats["close"]),
+                )
                 return {
                     "symbol": sym,
-                    "price": feats["close"],
+                    "price": price_val,
+                    "price_source": price_src,
                     "atr": feats["atr"],
                     "price_change_pct": (
                         float(deriv["price_change_24h_pct"])
@@ -3397,10 +3527,16 @@ class AdaptiveScreenerEngine:
             "engine_health": health,
             "updated_at": datetime.now(timezone.utc).isoformat(),
         }
-        if not cleaned_extras and not reset_occurred:
+        if not reset_occurred:
+            now_m = time.monotonic()
             with self._state_lock:
                 if self._reset_generation == gen_before:
-                    self._scan_cache[cache_key] = (time.monotonic() + 30.0, payload)
+                    prev_lim = self._scan_cache_limit.get(cache_key, 0)
+                    # Do not let a small partial scan overwrite a full-universe cached snapshot
+                    if lim >= prev_lim or cache_key not in self._scan_cache:
+                        self._scan_cache[cache_key] = (now_m + SCAN_CACHE_TTL_SEC, payload)
+                        self._stale_scan_cache[cache_key] = (now_m + SCAN_STALE_MAX_SEC, payload)
+                        self._scan_cache_limit[cache_key] = lim
         return payload
 
     async def analyze_symbol(
@@ -3465,9 +3601,14 @@ class AdaptiveScreenerEngine:
                 )
             )
 
+        price_val, price_src = _resolve_consistent_price(
+            deriv if mkt == "crypto" else None,
+            float(feats["close"]),
+        )
         target_cand = {
             "symbol": sym,
-            "price": feats["close"],
+            "price": price_val,
+            "price_source": price_src,
             "atr": feats["atr"],
             "price_change_pct": (
                 float(deriv["price_change_24h_pct"])
@@ -3565,6 +3706,7 @@ async def run_screener_scan(
     limit: int = 500,
     extra_symbols: Optional[Sequence[str]] = None,
     force_refresh: bool = False,
+    allow_stale: bool = True,
     engine: Optional[AdaptiveScreenerEngine] = None,
 ) -> Dict[str, Any]:
     """Shared single-flight screener scan entry point for HTTP routes and the 24/7 background loop."""
@@ -3575,4 +3717,5 @@ async def run_screener_scan(
         market=asset_class,
         extra_symbols=extra_symbols,
         force_refresh=force_refresh,
+        allow_stale=allow_stale,
     )

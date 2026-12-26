@@ -193,11 +193,19 @@ class ScreenerBackgroundScanner:
         async def _execute_all_targets() -> None:
             for market, timeframe in targets:
                 try:
-                    await self._scan_fn(
-                        asset_class=market,
-                        timeframe=timeframe,
-                        limit=500,
-                    )
+                    if self._scan_fn is run_screener_scan:
+                        await self._scan_fn(
+                            asset_class=market,
+                            timeframe=timeframe,
+                            limit=500,
+                            allow_stale=False,
+                        )
+                    else:
+                        await self._scan_fn(
+                            asset_class=market,
+                            timeframe=timeframe,
+                            limit=500,
+                        )
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:

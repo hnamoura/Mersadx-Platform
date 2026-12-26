@@ -963,6 +963,7 @@ class DerivativesCollector:
                     "open_interest_usd": None,  # Binance bulk lacks OI; filled in Tier 2 or Bybit complement
                     "perp_volume_24h_usd": perp_vol,
                     "exchange_source": "binance",
+                    "price_source": "binance_perp",
                     "derivatives_updated_at": now_iso,
                     "positioning_tier": "bulk_only",
                 }
@@ -1020,6 +1021,7 @@ class DerivativesCollector:
                     "open_interest_usd": oi_usd,
                     "perp_volume_24h_usd": perp_vol,
                     "exchange_source": "bybit",
+                    "price_source": "bybit_perp",
                     "derivatives_updated_at": now_iso,
                     "positioning_tier": "bulk_only",
                 }
@@ -1100,6 +1102,7 @@ class DerivativesCollector:
                     "open_interest_usd": oi_map.get(sym),
                     "perp_volume_24h_usd": perp_vol,
                     "exchange_source": "okx",
+                    "price_source": "okx_perp",
                     "derivatives_updated_at": now_iso,
                     "positioning_tier": "bulk_only",
                 }

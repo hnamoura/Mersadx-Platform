@@ -650,7 +650,7 @@ export default function ScreenerPage() {
       } else {
         signal.addEventListener("abort", onParentAbort, { once: true });
       }
-      const timeoutId = window.setTimeout(() => controller.abort(), 45_000);
+      const timeoutId = window.setTimeout(() => controller.abort(), 60_000);
       try {
         return await fetchScreenerIntelligence({
           timeframe: taTimeframe,
@@ -664,9 +664,17 @@ export default function ScreenerPage() {
         signal.removeEventListener("abort", onParentAbort);
       }
     },
+    placeholderData: (prev, prevQuery) => {
+      const prevKey = prevQuery?.queryKey;
+      if (prevKey && prevKey[1] === marketParam && prevKey[2] === taTimeframe) {
+        return prev;
+      }
+      return undefined;
+    },
     refetchInterval: 45000,
+    refetchOnReconnect: true,
     staleTime: 25000,
-    retry: 1,
+    retry: 2,
   });
 
   const healthQuery = useQuery({

@@ -43,6 +43,10 @@ _MAX_RETRY_AFTER_SEC = 30.0
 _DEFAULT_MIN_LCB = 0.02
 _DEFAULT_MIN_STUDIED_RATIO = 0.80
 _DEFAULT_MIN_HOLD_CANDLES = 1.0
+_DEFAULT_MAX_HOLD_CANDLES = 6.0
+_DEFAULT_MAX_OPEN_POSITIONS = 5
+_DEFAULT_MAX_ABS_FUNDING_PCT = 0.50
+_DEFAULT_MAX_ABS_BASIS_PCT = 2.0
 _DEFAULT_EXIT_CONFIRM_SCANS = 3
 _FALLBACK_STOP_PCT = 0.025
 _FALLBACK_TRAIL_ARM_PCT = 0.02
@@ -111,6 +115,9 @@ _DROP_REASON_KEYS: Tuple[str, ...] = (
     "rank",
     "confluence",
     "low_lcb",
+    "extreme_funding",
+    "already_open",
+    "max_open",
     "warming",
     "not_actionable",
     "cooldown",
@@ -267,6 +274,7 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
     sig = coin.get("signal_state") if isinstance(coin.get("signal_state"), Mapping) else {}
     sr = coin.get("setup_ranking") if isinstance(coin.get("setup_ranking"), Mapping) else {}
     q = coin.get("quant") if isinstance(coin.get("quant"), Mapping) else {}
+    deriv = coin.get("derivatives") if isinstance(coin.get("derivatives"), Mapping) else {}
     raw_feat = coin.get("raw_features") if isinstance(coin.get("raw_features"), Mapping) else {}
 
     raw_transition = sig.get("transition") if sig.get("transition") is not None else coin.get("transition")
@@ -322,6 +330,23 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
     if live_px is not None and live_px <= 0.0:
         live_px = None
 
+    price_source_raw = coin.get("price_source")
+    if price_source_raw is None:
+        price_source_raw = deriv.get("price_source")
+    price_source = str(price_source_raw).strip().lower() if price_source_raw else None
+    if price_source == "":
+        price_source = None
+
+    fr_raw = _finite(deriv.get("funding_rate"))
+    if fr_raw is not None:
+        funding_rate_pct: Optional[float] = fr_raw * 100.0
+    else:
+        funding_rate_pct = _finite(coin.get("funding_rate_pct"))
+
+    basis_pct = _finite(deriv.get("basis_pct"))
+    if basis_pct is None:
+        basis_pct = _finite(coin.get("basis_pct"))
+
     entry_px = _finite(sig.get("entry_price"))
     if entry_px is None or entry_px <= 0.0:
         entry_px = _finite(coin.get("entry_price"))
@@ -374,6 +399,9 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
         "building_direction": building_direction,
         "entry_price": entry_px,
         "price": live_px,
+        "price_source": price_source,
+        "funding_rate_pct": funding_rate_pct,
+        "basis_pct": basis_pct,
         "atr": atr_val,
         "atr_pct": atr_pct,
         "mae_atr": mae_atr,
@@ -478,11 +506,15 @@ class TelegramConfig:
     timeframes: Tuple[str, ...]
     directions: Tuple[str, ...]
     max_rank: int
+    max_open_positions: int
     min_confluence: str
     min_lcb: float
+    max_abs_funding_pct: float
+    max_abs_basis_pct: float
     min_studied_ratio: float
     stop_atr_mult: Optional[float]
     min_hold_candles: float
+    max_hold_candles: float
     exit_confirm_scans: int
     post_exit_cooldown_sec: Optional[int]
     include_igniting_building: bool
@@ -507,8 +539,23 @@ def load_telegram_config() -> TelegramConfig:
     timeframes = _parse_csv(os.getenv("TELEGRAM_ALERT_TIMEFRAMES"), ("1h", "4h"), lower=True)
     directions = _parse_directions(os.getenv("TELEGRAM_ALERT_DIRECTIONS"))
     max_rank = _parse_int(os.getenv("TELEGRAM_MAX_RANK"), 5, minimum=1)
+    max_open_positions = _parse_int(
+        os.getenv("TELEGRAM_MAX_OPEN_POSITIONS"),
+        _DEFAULT_MAX_OPEN_POSITIONS,
+        minimum=1,
+    )
     min_confluence = _parse_min_confluence(os.getenv("TELEGRAM_MIN_CONFLUENCE"), "fuel")
     min_lcb = _parse_float(os.getenv("TELEGRAM_MIN_LCB"), _DEFAULT_MIN_LCB)
+    max_abs_funding_pct = _parse_float(
+        os.getenv("TELEGRAM_MAX_ABS_FUNDING_PCT"),
+        _DEFAULT_MAX_ABS_FUNDING_PCT,
+        minimum=0.0,
+    )
+    max_abs_basis_pct = _parse_float(
+        os.getenv("TELEGRAM_MAX_ABS_BASIS_PCT"),
+        _DEFAULT_MAX_ABS_BASIS_PCT,
+        minimum=0.0,
+    )
     min_studied_ratio = _parse_float(
         os.getenv("TELEGRAM_MIN_STUDIED_RATIO"),
         _DEFAULT_MIN_STUDIED_RATIO,
@@ -519,6 +566,11 @@ def load_telegram_config() -> TelegramConfig:
     min_hold_candles = _parse_float(
         os.getenv("TELEGRAM_MIN_HOLD_CANDLES"),
         _DEFAULT_MIN_HOLD_CANDLES,
+        minimum=0.0,
+    )
+    max_hold_candles = _parse_float(
+        os.getenv("TELEGRAM_MAX_HOLD_CANDLES"),
+        _DEFAULT_MAX_HOLD_CANDLES,
         minimum=0.0,
     )
     exit_confirm_scans = _parse_int(
@@ -545,11 +597,15 @@ def load_telegram_config() -> TelegramConfig:
         timeframes=timeframes,
         directions=directions,
         max_rank=max_rank,
+        max_open_positions=max_open_positions,
         min_confluence=min_confluence,
         min_lcb=min_lcb,
+        max_abs_funding_pct=max_abs_funding_pct,
+        max_abs_basis_pct=max_abs_basis_pct,
         min_studied_ratio=min_studied_ratio,
         stop_atr_mult=stop_atr_mult,
         min_hold_candles=min_hold_candles,
+        max_hold_candles=max_hold_candles,
         exit_confirm_scans=exit_confirm_scans,
         post_exit_cooldown_sec=post_exit_cooldown_sec,
         include_igniting_building=include_igniting_building,
@@ -587,6 +643,7 @@ class _TrackedPosition:
     ev_atr: Optional[float] = None
     lcb_atr: Optional[float] = None
     sent_at: Optional[str] = None
+    entry_price_source: Optional[str] = None
 
     @classmethod
     def from_entry(
@@ -647,10 +704,18 @@ class _TrackedPosition:
             ev_atr=_finite(fields.get("ev_atr")),
             lcb_atr=_finite(fields.get("lcb_atr")),
             sent_at=sent_at_iso,
+            entry_price_source=str(fields["price_source"]).strip().lower() if fields.get("price_source") else None,
         )
 
+    def has_price_source_mismatch(self, fields: Mapping[str, Any]) -> bool:
+        cur_src = fields.get("price_source")
+        if not self.entry_price_source or not cur_src:
+            return False
+        return str(cur_src).strip().lower() != self.entry_price_source
+
     def update_live(self, fields: Mapping[str, Any]) -> None:
-        live_px = _finite(fields.get("price"))
+        feed_mismatch = self.has_price_source_mismatch(fields)
+        live_px = None if feed_mismatch else _finite(fields.get("price"))
         if live_px is not None and live_px > 0.0:
             self.current_price = live_px
             if self.entry_price is not None and self.entry_price > 0.0:
@@ -726,6 +791,7 @@ class _TrackedPosition:
             "dominant_regime": self.dominant_regime,
             "ev_atr": self.ev_atr,
             "lcb_atr": self.lcb_atr,
+            "price_source": self.entry_price_source,
         }
 
 
@@ -756,6 +822,23 @@ def _evaluate_coin_qualification(
 
     min_conf_rank = confluence_tier_rank(config.min_confluence)
 
+    def _has_extreme_funding_or_basis() -> bool:
+        fr_pct = f.get("funding_rate_pct")
+        if (
+            fr_pct is not None
+            and config.max_abs_funding_pct > 0.0
+            and abs(fr_pct) >= config.max_abs_funding_pct
+        ):
+            return True
+        bs_pct = f.get("basis_pct")
+        if (
+            bs_pct is not None
+            and config.max_abs_basis_pct > 0.0
+            and abs(bs_pct) >= config.max_abs_basis_pct
+        ):
+            return True
+        return False
+
     if transition in ("entered", "flipped"):
         if not is_actionable:
             return None, "not_actionable"
@@ -772,6 +855,8 @@ def _evaluate_coin_qualification(
             return None, "confluence"
         if lcb_atr is None or lcb_atr < config.min_lcb:
             return None, "low_lcb"
+        if _has_extreme_funding_or_basis():
+            return None, "extreme_funding"
         return (0, rank, direction, "confirmed"), None
 
     if transition == "building":
@@ -790,6 +875,8 @@ def _evaluate_coin_qualification(
         direction = f["building_direction"]
         if direction not in ("long", "short") or direction not in config.directions:
             return None, "direction"
+        if _has_extreme_funding_or_basis():
+            return None, "extreme_funding"
         return (1, rank, direction, "building"), None
 
     if allow_rank_climb and transition == "steady" and is_actionable:
@@ -806,6 +893,8 @@ def _evaluate_coin_qualification(
             return None, "confluence"
         if lcb_atr is None or lcb_atr < config.min_lcb:
             return None, "low_lcb"
+        if _has_extreme_funding_or_basis():
+            return None, "extreme_funding"
         return (0, rank, direction, "confirmed"), None
 
     return None, "transition"
@@ -1381,12 +1470,14 @@ class TelegramDispatcher:
 
                     stage_tier, rank, direction, stage = qual
 
-                    if fields["transition"] == "steady" and stage == "confirmed":
+                    # Hard-block duplicate confirmed entries on already-open same-direction positions
+                    # regardless of transition cycling back to "entered", elapsed time, or rank climb.
+                    if stage == "confirmed":
                         tracked = self._tracked_positions.get((sym, tf))
                         if tracked is not None and tracked.direction == direction:
-                            self._drop_reasons["cooldown"] = self._drop_reasons.get("cooldown", 0) + 1
+                            self._drop_reasons["already_open"] = self._drop_reasons.get("already_open", 0) + 1
                             continue
-                        if (sym, tf, direction) in self._boot_active_top:
+                        if fields["transition"] == "steady" and (sym, tf, direction) in self._boot_active_top:
                             self._drop_reasons["cold_boot"] = self._drop_reasons.get("cold_boot", 0) + 1
                             continue
 
@@ -1408,7 +1499,25 @@ class TelegramDispatcher:
             ] = []
             if candidates:
                 candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+                active_for_tf = sum(1 for (_, p_tf) in self._tracked_positions.keys() if p_tf == tf)
+                planned_new_slots: set[str] = set()
                 for _, rank, _, sym, direction, stage, coin, fields in candidates:
+                    if stage == "confirmed":
+                        existing_pos = self._tracked_positions.get((sym, tf))
+                        if existing_pos is not None and existing_pos.direction == direction:
+                            self._drop_reasons["already_open"] = self._drop_reasons.get("already_open", 0) + 1
+                            continue
+                        is_flip_existing = existing_pos is not None and existing_pos.direction != direction
+                        if (
+                            not is_flip_existing
+                            and (active_for_tf + len(planned_new_slots)) >= config.max_open_positions
+                        ):
+                            self._drop_reasons["max_open"] = self._drop_reasons.get("max_open", 0) + 1
+                            continue
+
+                    if len(selected_entries) >= self._max_per_scan:
+                        continue
+
                     pe_expiry = self._post_exit_cooldowns.get((sym, tf))
                     if pe_expiry is not None and now_s < pe_expiry:
                         self.skipped_cooldown_count += 1
@@ -1421,6 +1530,11 @@ class TelegramDispatcher:
                         self.skipped_cooldown_count += 1
                         self._drop_reasons["cooldown"] = self._drop_reasons.get("cooldown", 0) + 1
                         continue
+
+                    if stage == "confirmed":
+                        existing_pos = self._tracked_positions.get((sym, tf))
+                        if not (existing_pos is not None and existing_pos.direction != direction):
+                            planned_new_slots.add(sym)
 
                     entry_px = fields["entry_price"]
                     rvol_ratio = rvol_map.get(sym) if rvol_map else None
@@ -1458,8 +1572,6 @@ class TelegramDispatcher:
                     selected_entries.append(
                         (sym, direction, stage, rank, entry_px, text, markup, history_meta, fields)
                     )
-                    if len(selected_entries) >= self._max_per_scan:
-                        break
 
         queued = 0
         confirmed_enqueued_syms = set()
@@ -1491,6 +1603,10 @@ class TelegramDispatcher:
                         }
                     )
                     if stage == "confirmed":
+                        existing_pos = self._tracked_positions.get((sym, tf))
+                        if existing_pos is not None and existing_pos.direction == direction:
+                            self._drop_reasons["already_open"] = self._drop_reasons.get("already_open", 0) + 1
+                            continue
                         self._tracked_positions[(sym, tf)] = _TrackedPosition.from_entry(
                             alert_id=history_meta["id"] if history_meta is not None else None,
                             symbol=sym,
@@ -1531,7 +1647,8 @@ class TelegramDispatcher:
                 cur_dir = fields["direction"]
                 transition = fields["transition"]
                 is_actionable = fields["is_actionable"]
-                cur_px = pos.current_price
+                feed_mismatch = pos.has_price_source_mismatch(fields)
+                cur_px = None if feed_mismatch else pos.current_price
                 ev_atr = fields["ev_atr"]
                 dom_regime = fields["dominant_regime"] or pos.dominant_regime or ""
 
@@ -1545,16 +1662,17 @@ class TelegramDispatcher:
                 ):
                     exit_reason = "flipped"
 
-                # 2. Structural ATR Stop / Invalidation -> exit immediately
-                elif cur_px is not None and pos.stop_price is not None and (
+                # 2. Structural ATR Stop / Invalidation -> skip on mismatched price_source tick
+                elif not feed_mismatch and cur_px is not None and pos.stop_price is not None and (
                     (old_dir == "short" and cur_px >= pos.stop_price)
                     or (old_dir != "short" and cur_px <= pos.stop_price)
                 ):
                     exit_reason = "invalidated"
 
-                # 3. Trailing Profit Lock -> exit immediately once armed and breached
+                # 3. Trailing Profit Lock -> skip on mismatched price_source tick
                 elif (
-                    pos.trailing_armed
+                    not feed_mismatch
+                    and pos.trailing_armed
                     and cur_px is not None
                     and pos.trail_stop_price is not None
                     and (
@@ -1564,7 +1682,15 @@ class TelegramDispatcher:
                 ):
                     exit_reason = "profit_lock"
 
-                # 4. Confirmed Thesis Decay: never inside entry candle; only on warm scan; N consecutive scans
+                # 4. Stale Pre-Move Time-Stop: exit dead/sideways non-trailing positions after max_hold_candles
+                elif (
+                    config.max_hold_candles > 0.0
+                    and not pos.trailing_armed
+                    and (now_s - pos.entered_at) >= (config.max_hold_candles * candle_sec)
+                ):
+                    exit_reason = "thesis_decay"
+
+                # 5. Confirmed Thesis Decay: never inside entry candle; only on warm scan; N consecutive scans
                 else:
                     elapsed_sec = now_s - pos.entered_at
                     if elapsed_sec < min_hold_sec:
@@ -1595,6 +1721,7 @@ class TelegramDispatcher:
                     "confluence_tier": pos.confluence_tier,
                     "setup_archetype": pos.setup_archetype,
                     "dominant_regime": pos.dominant_regime,
+                    "entry_price_source": pos.entry_price_source,
                 }
                 reply_to_map = dict(pos.sent_message_ids) if pos.sent_message_ids else None
 
@@ -1608,8 +1735,18 @@ class TelegramDispatcher:
                 self._history_seq += 1
                 seq = self._history_seq
 
+            exit_coin = (
+                {**coin, "price": _finite(tracked_snap.get("current_price"))}
+                if (
+                    tracked_snap.get("entry_price_source")
+                    and fields.get("price_source")
+                    and str(fields["price_source"]).strip().lower()
+                    != str(tracked_snap["entry_price_source"]).strip().lower()
+                )
+                else coin
+            )
             text, markup = format_exit_alert(
-                coin=coin,
+                coin=exit_coin,
                 timeframe=tf,
                 tracked=tracked_snap,
                 exit_kind=exit_reason,
@@ -1621,7 +1758,7 @@ class TelegramDispatcher:
             tracked_entry_px = _finite(tracked_snap.get("entry_price"))
             if tracked_entry_px is not None and tracked_entry_px <= 0.0:
                 tracked_entry_px = None
-            exit_px = fields["price"] if fields["price"] is not None else _finite(tracked_snap.get("current_price"))
+            exit_px = _finite(exit_coin.get("price")) if _finite(exit_coin.get("price")) is not None else _finite(tracked_snap.get("current_price"))
             delta_pct = _compute_directional_pct(tracked_entry_px, exit_px, old_dir)
             entered_at_s = _finite(tracked_snap.get("entered_at"))
             hold_duration = _format_duration(now_s - entered_at_s) if entered_at_s is not None else None
@@ -1948,10 +2085,14 @@ class TelegramDispatcher:
             "timeframes": list(config.timeframes),
             "directions": list(config.directions),
             "max_rank": config.max_rank,
+            "max_open_positions": config.max_open_positions,
             "min_confluence": config.min_confluence,
             "min_lcb": config.min_lcb,
+            "max_abs_funding_pct": config.max_abs_funding_pct,
+            "max_abs_basis_pct": config.max_abs_basis_pct,
             "min_studied_ratio": config.min_studied_ratio,
             "min_hold_candles": config.min_hold_candles,
+            "max_hold_candles": config.max_hold_candles,
             "exit_confirm_scans": config.exit_confirm_scans,
             "include_igniting_building": config.include_igniting_building,
             "alert_exits": config.alert_exits,

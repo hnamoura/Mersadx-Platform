@@ -298,6 +298,8 @@ async def test_reset_during_in_flight_scan_does_not_resurrect_pre_reset_state():
 
     # Stale pre-reset scan must NOT have written back to _scan_cache or _last_actionable_symbols
     assert "crypto:1h:500" not in engine._scan_cache
+    assert "crypto:1h" not in engine._scan_cache
+    assert "crypto:1h" not in engine._stale_scan_cache
     assert engine._prev_state == {}
 
 
@@ -365,3 +367,122 @@ def test_bg_scanner_telemetry_exposed_in_status_and_history_without_secrets(
         assert bg["last_duration_ms"] == 142.5
     finally:
         api_main.app.dependency_overrides.pop(admin_mod.require_admin, None)
+
+
+@pytest.mark.asyncio
+async def test_http_cache_hit_and_stale_while_revalidate_never_blocks_on_bg_lock():
+    entered_refresh = asyncio.Event()
+    allow_refresh_finish = asyncio.Event()
+    fetch_count = {"n": 0}
+
+    class _ControlledCollector:
+        async def fetch_tier1_bulk(self, force_refresh: bool = False):
+            fetch_count["n"] += 1
+            if fetch_count["n"] == 2:
+                entered_refresh.set()
+                await allow_refresh_finish.wait()
+            return (
+                {
+                    "BTCUSDT": {
+                        "symbol": "BTCUSDT",
+                        "mark_price": 90000.0 + fetch_count["n"] * 100.0,
+                        "index_price": 90000.0,
+                        "perp_volume_24h_usd": 1_000_000_000.0,
+                        "open_interest_usd": 500_000_000.0,
+                        "exchange_source": "bybit",
+                        "price_source": "bybit_perp",
+                        "positioning_tier": "bulk_only",
+                    },
+                    "ETHUSDT": {
+                        "symbol": "ETHUSDT",
+                        "mark_price": 3200.0,
+                        "index_price": 3200.0,
+                        "perp_volume_24h_usd": 800_000_000.0,
+                        "open_interest_usd": 300_000_000.0,
+                        "exchange_source": "bybit",
+                        "price_source": "bybit_perp",
+                        "positioning_tier": "bulk_only",
+                    },
+                    "SOLUSDT": {
+                        "symbol": "SOLUSDT",
+                        "mark_price": 180.0,
+                        "index_price": 180.0,
+                        "perp_volume_24h_usd": 500_000_000.0,
+                        "open_interest_usd": 200_000_000.0,
+                        "exchange_source": "bybit",
+                        "price_source": "bybit_perp",
+                        "positioning_tier": "bulk_only",
+                    },
+                },
+                "bybit",
+            )
+
+        def merge_cached_tier2(self, _sym: str, row: Dict[str, Any]) -> Dict[str, Any]:
+            return row
+
+        async def enrich_batch_tier2(self, _syms, bulk_map, **_kwargs):
+            return bulk_map
+
+        def get_exchange_health(self):
+            return {"bybit": {"status": "ok"}}
+
+    engine = AdaptiveScreenerEngine(
+        collector=_ControlledCollector(),  # type: ignore[arg-type]
+        storage=ScreenerStorage(supabase_url="", service_role_key=""),
+    )
+    for sym, px in (("BTCUSDT", 90000.0), ("ETHUSDT", 3200.0), ("SOLUSDT", 180.0)):
+        engine.store_bars_in_cache(sym, _make_bars(seed_val=px))
+
+    # 1. Background scanner builds full snapshot (limit=500)
+    bg_res = await run_screener_scan(
+        asset_class="crypto", timeframe="1h", limit=500, allow_stale=False, engine=engine
+    )
+    assert len(bg_res["coins"]) == 3
+    assert bg_res["coins"][0]["price_source"] == "bybit_perp"
+    assert fetch_count["n"] == 1
+
+    # 2. HTTP request with DIFFERENT limit (2) AND watchlist extra_symbols hits the exact cached snapshot
+    http_res = await run_screener_scan(
+        asset_class="crypto",
+        timeframe="1h",
+        limit=2,
+        extra_symbols=["BTCUSDT"],
+        force_refresh=False,
+        engine=engine,
+    )
+    assert fetch_count["n"] == 1
+    assert len(http_res["coins"]) == 2
+    assert http_res["updated_at"] == bg_res["updated_at"]
+
+    # 3. Expire fresh TTL while keeping stale snapshot valid, then start a slow background refresh holding the lock
+    fresh_ts, fresh_payload = engine._scan_cache["crypto:1h"]
+    engine._scan_cache["crypto:1h"] = (time.monotonic() - 1.0, fresh_payload)
+    assert fresh_ts > 0
+
+    bg_task = asyncio.create_task(
+        run_screener_scan(asset_class="crypto", timeframe="1h", limit=500, allow_stale=False, engine=engine)
+    )
+    await asyncio.wait_for(entered_refresh.wait(), timeout=2.0)
+
+    # HTTP request arrives WHILE background scan holds the lock -> MUST return stale snapshot immediately!
+    t0 = time.perf_counter()
+    stale_http = await asyncio.wait_for(
+        run_screener_scan(
+            asset_class="crypto",
+            timeframe="1h",
+            limit=2,
+            extra_symbols=["ETHUSDT"],
+            force_refresh=False,
+            engine=engine,
+        ),
+        timeout=0.5,
+    )
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert elapsed_ms < 250.0
+    assert len(stale_http["coins"]) == 2
+    assert stale_http["updated_at"] == bg_res["updated_at"]
+
+    allow_refresh_finish.set()
+    refreshed = await bg_task
+    assert refreshed["updated_at"] != bg_res["updated_at"]
+    assert fetch_count["n"] == 2
