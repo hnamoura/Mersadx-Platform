@@ -1360,6 +1360,200 @@ class TelegramDispatcher:
         for k in expired:
             self._tracked_positions.pop(k, None)
 
+    def has_active_positions(self, timeframe: Optional[str] = None) -> bool:
+        """Return True if at least one tracked Telegram position is currently open."""
+        with self._lock:
+            if not self._tracked_positions:
+                return False
+            if timeframe is None:
+                return True
+            tf = timeframe.strip().lower()
+            return any(pos_tf == tf for (_, pos_tf) in self._tracked_positions.keys())
+
+    def get_active_position_symbols(self) -> List[str]:
+        """Return deduplicated uppercase symbols for all currently open positions."""
+        with self._lock:
+            return sorted({sym for (sym, _) in self._tracked_positions.keys()})
+
+    def evaluate_active_position_prices(
+        self,
+        prices_by_symbol: Mapping[str, Tuple[Optional[float], Optional[str]]],
+        *,
+        now_epoch: Optional[float] = None,
+    ) -> int:
+        """Lightweight price-only exit check for active positions (ATR stop & trailing profit lock).
+
+        Strictly enforces ``entry_price_source`` consistency: ticks whose ``price_source``
+        differs from ``pos.entry_price_source`` are ignored for both trailing updates and exits.
+        """
+        if self._is_pytest_blocked():
+            return 0
+        config = load_telegram_config()
+        if not config.enabled:
+            return 0
+        if not prices_by_symbol:
+            return 0
+
+        now_s = time.time() if now_epoch is None else float(now_epoch)
+        now_iso = datetime.fromtimestamp(now_s, tz=timezone.utc).isoformat()
+        exit_candidates: List[
+            Tuple[Tuple[str, str], str, Dict[str, Any], str, Dict[str, Any], Optional[Dict[str, int]]]
+        ] = []
+
+        with self._lock:
+            if not self._tracked_positions:
+                return 0
+            self._prune_cooldowns(now_s, config.cooldown_sec)
+            self._prune_tracked_positions(now_s)
+
+            for pos_key in list(self._tracked_positions.keys()):
+                pos = self._tracked_positions.get(pos_key)
+                if pos is None:
+                    continue
+                sym, tf = pos_key
+                pair = prices_by_symbol.get(sym)
+                if pair is None:
+                    continue
+                raw_px, raw_src = pair
+                live_px = _finite(raw_px)
+                if live_px is None or live_px <= 0.0:
+                    continue
+                live_src = str(raw_src).strip().lower() if raw_src else None
+                if live_src == "":
+                    live_src = None
+
+                tick_fields: Dict[str, Any] = {"price": live_px, "price_source": live_src}
+                if pos.has_price_source_mismatch(tick_fields):
+                    continue
+
+                # Update peak, delta%, and trailing stop ratchet on matching source
+                pos.update_live(tick_fields)
+                cur_px = pos.current_price
+                old_dir = pos.direction
+                exit_reason: Optional[str] = None
+
+                # Structural ATR Stop / Invalidation
+                if cur_px is not None and pos.stop_price is not None and (
+                    (old_dir == "short" and cur_px >= pos.stop_price)
+                    or (old_dir != "short" and cur_px <= pos.stop_price)
+                ):
+                    exit_reason = "invalidated"
+
+                # Trailing Profit Lock
+                elif (
+                    pos.trailing_armed
+                    and cur_px is not None
+                    and pos.trail_stop_price is not None
+                    and (
+                        (old_dir == "short" and cur_px >= pos.trail_stop_price)
+                        or (old_dir != "short" and cur_px <= pos.trail_stop_price)
+                    )
+                ):
+                    exit_reason = "profit_lock"
+
+                if exit_reason is None:
+                    continue
+
+                candle_sec = _candle_seconds(tf)
+                post_exit_cd_sec = (
+                    float(config.post_exit_cooldown_sec)
+                    if config.post_exit_cooldown_sec is not None
+                    else 2.0 * candle_sec
+                )
+                tracked_snap = {
+                    "direction": pos.direction,
+                    "entry_price": pos.entry_price,
+                    "current_price": pos.current_price,
+                    "peak_price": pos.peak_price,
+                    "peak_pct": pos.peak_pct,
+                    "entered_at": pos.entered_at,
+                    "setup_rank": pos.setup_rank,
+                    "confluence_tier": pos.confluence_tier,
+                    "setup_archetype": pos.setup_archetype,
+                    "dominant_regime": pos.dominant_regime,
+                    "entry_price_source": pos.entry_price_source,
+                    "ev_atr": pos.ev_atr,
+                    "lcb_atr": pos.lcb_atr,
+                }
+                reply_to_map = dict(pos.sent_message_ids) if pos.sent_message_ids else None
+
+                self._tracked_positions.pop(pos_key, None)
+                self._post_exit_cooldowns[pos_key] = now_s + post_exit_cd_sec
+
+                if not config.alert_exits:
+                    continue
+
+                self._history_seq += 1
+                seq = self._history_seq
+                exit_coin: Dict[str, Any] = {
+                    "symbol": sym,
+                    "price": cur_px,
+                    "price_source": live_src,
+                    "signal_state": {
+                        "dominant_regime": tracked_snap["dominant_regime"],
+                        "smoothed_ev": tracked_snap["ev_atr"],
+                        "smoothed_ev_lcb": tracked_snap["lcb_atr"],
+                    },
+                    "quant": {},
+                }
+                text, markup = format_exit_alert(
+                    coin=exit_coin,
+                    timeframe=tf,
+                    tracked=tracked_snap,
+                    exit_kind=exit_reason,
+                    lang=config.lang,
+                    public_url=config.public_url,
+                    now_epoch=now_s,
+                )
+                tracked_entry_px = _finite(tracked_snap.get("entry_price"))
+                if tracked_entry_px is not None and tracked_entry_px <= 0.0:
+                    tracked_entry_px = None
+                delta_pct = _compute_directional_pct(tracked_entry_px, cur_px, old_dir)
+                hold_duration = _format_duration(now_s - float(tracked_snap["entered_at"]))
+                exit_meta: Dict[str, Any] = {
+                    "id": f"{sym}:{tf}:exit:{int(now_s * 1000)}:{seq}",
+                    "event_type": "exit",
+                    "exit_reason": exit_reason,
+                    "symbol": sym,
+                    "timeframe": tf,
+                    "direction": old_dir or None,
+                    "setup_rank": None,
+                    "confluence_tier": tracked_snap.get("confluence_tier") or None,
+                    "setup_archetype": tracked_snap.get("setup_archetype") or None,
+                    "dominant_regime": tracked_snap.get("dominant_regime") or None,
+                    "entry_price": tracked_entry_px,
+                    "exit_price": cur_px,
+                    "delta_pct": delta_pct,
+                    "peak_pct": tracked_snap.get("peak_pct"),
+                    "hold_duration": hold_duration,
+                    "ev_atr": tracked_snap.get("ev_atr"),
+                    "lcb_atr": tracked_snap.get("lcb_atr"),
+                }
+                exit_candidates.append(
+                    (pos_key, text, markup, f"{sym} {exit_reason} (price_tick)", exit_meta, reply_to_map)
+                )
+
+        queued = 0
+        tags: List[str] = []
+        for pos_key, text, markup, tag, exit_meta, reply_to_map in exit_candidates:
+            if not self._dispatch_enqueue(_QueueItem(config, text, markup, exit_meta, reply_to_map)):
+                break
+            queued += 1
+            tags.append(tag)
+            with self._lock:
+                self._last_enqueued_symbols.appendleft(
+                    {
+                        "symbol": pos_key[0],
+                        "tf": pos_key[1],
+                        "stage": "exit",
+                        "rank": None,
+                        "at": now_iso,
+                    }
+                )
+        if queued > 0:
+            logger.info("Telegram price-tick enqueued %d exit alert(s): %s", queued, ", ".join(tags))
+        return queued
+
     def enqueue_transitions(
         self,
         *,

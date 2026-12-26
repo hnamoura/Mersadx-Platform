@@ -33,7 +33,9 @@ from auth_core import (
 )
 from crypto_providers import (
     SUB_MINUTE_INTERVALS,
+    chart_kline_cache_ttl,
     clear_mexc_bulk_caches,
+    close_chart_http_client,
     fetch_keyless_crypto_ohlcv,
     fetch_keyless_crypto_quote,
     fetch_mexc_futures_bulk_tickers,
@@ -43,6 +45,7 @@ from crypto_providers import (
     split_base_quote,
     strip_tag_and_prefix,
 )
+from interactive_priority import interactive_chart_request
 
 router = APIRouter(prefix="/api/v1/market", tags=["market"])
 
@@ -127,6 +130,10 @@ _stale_global_payload: Optional[Dict[str, Any]] = None
 _stale_calendar_payload: Optional[Dict[str, Any]] = None
 _REAL_HTTPX_CLIENT_CLS = httpx.AsyncClient
 _shared_http_client: Optional[httpx.AsyncClient] = None
+_chart_yahoo_client: Optional[httpx.AsyncClient] = None
+_yahoo_stale_ohlcv_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_YAHOO_STALE_MAX_SEC = 600.0
+_YAHOO_STALE_MAX_ENTRIES = 128
 
 
 @asynccontextmanager
@@ -145,11 +152,33 @@ async def _http_client(timeout: float = 10.0, headers: Optional[Dict[str, str]] 
     yield _shared_http_client
 
 
+@asynccontextmanager
+async def _yahoo_chart_http_client():
+    """Dedicated pooled httpx.AsyncClient for Yahoo Finance chart fast lane."""
+    global _chart_yahoo_client
+    timeout = httpx.Timeout(connect=4.0, read=6.0, write=4.0, pool=3.0)
+    if httpx.AsyncClient is not _REAL_HTTPX_CLIENT_CLS:
+        async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as mock_client:
+            yield mock_client
+        return
+    if _chart_yahoo_client is None or _chart_yahoo_client.is_closed:
+        _chart_yahoo_client = httpx.AsyncClient(
+            timeout=timeout,
+            headers={"User-Agent": USER_AGENT},
+            limits=httpx.Limits(max_connections=12, max_keepalive_connections=6),
+        )
+    yield _chart_yahoo_client
+
+
 async def close_shared_http_client() -> None:
-    global _shared_http_client
+    global _shared_http_client, _chart_yahoo_client
     if _shared_http_client is not None and not _shared_http_client.is_closed:
         await _shared_http_client.aclose()
     _shared_http_client = None
+    if _chart_yahoo_client is not None and not _chart_yahoo_client.is_closed:
+        await _chart_yahoo_client.aclose()
+    _chart_yahoo_client = None
+    await close_chart_http_client()
 
 
 # ── Cache (in-memory, bounded; dedicated catalog store with cap 64) ─
@@ -707,8 +736,14 @@ async def fetch_ohlcv(
         params["period2"] = str(p2)
     else:
         params["range"] = y_range
-    async with httpx.AsyncClient(timeout=15.0, headers={"User-Agent": USER_AGENT}) as client:
-        data = await _yahoo_get(client, f"/v8/finance/chart/{clean_yahoo}", params)
+    try:
+        async with _yahoo_chart_http_client() as client:
+            data = await _yahoo_get(client, f"/v8/finance/chart/{clean_yahoo}", params)
+    except HTTPException:
+        stale_entry = _yahoo_stale_ohlcv_cache.get(cache_key)
+        if stale_entry is not None and time.monotonic() < stale_entry[0]:
+            return {**stale_entry[1], "stale": True}
+        raise
 
     try:
         result = data["chart"]["result"][0]
@@ -756,7 +791,11 @@ async def fetch_ohlcv(
         "source": "yahoo_delayed",
         "candles": candles,
     }
-    _cache_set(cache_key, payload, cache_ttl(interval))
+    _cache_set(cache_key, payload, chart_kline_cache_ttl(interval))
+    if cache_key not in _yahoo_stale_ohlcv_cache and len(_yahoo_stale_ohlcv_cache) >= _YAHOO_STALE_MAX_ENTRIES:
+        oldest_y = min(_yahoo_stale_ohlcv_cache, key=lambda k: _yahoo_stale_ohlcv_cache[k][0])
+        _yahoo_stale_ohlcv_cache.pop(oldest_y, None)
+    _yahoo_stale_ohlcv_cache[cache_key] = (time.monotonic() + _YAHOO_STALE_MAX_SEC, payload)
     return payload
 
 
@@ -974,7 +1013,8 @@ async def market_crypto_indices(
     limit: int = Query(300, ge=50, le=500),
     end_time: Optional[int] = Query(None, gt=0),
 ):
-    return await fetch_crypto_index_ohlcv(symbol, interval, limit=limit, end_time=end_time)
+    async with interactive_chart_request():
+        return await fetch_crypto_index_ohlcv(symbol, interval, limit=limit, end_time=end_time)
 
 
 @router.get("/crypto-indices/quotes", dependencies=[Depends(_require_market_access)])
@@ -1028,7 +1068,8 @@ async def market_ohlcv(
         asset_class == "crypto" and interval in ("5s", "10s", "15s", "30s")
     ):
         raise HTTPException(status_code=400, detail="Unsupported interval")
-    payload = await fetch_ohlcv(symbol.strip(), interval, asset_class=asset_class, end_time=end_time)
+    async with interactive_chart_request():
+        payload = await fetch_ohlcv(symbol.strip(), interval, asset_class=asset_class, end_time=end_time)
     if not payload.get("asset_class"):
         payload["asset_class"] = asset_class
     return payload

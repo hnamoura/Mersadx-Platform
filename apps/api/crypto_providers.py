@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from contextlib import asynccontextmanager
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 _COINGECKO_ID_RE = re.compile(r"^[a-z0-9-]{1,64}$")
@@ -25,6 +26,95 @@ _mexc_spot_bulk_cache: Tuple[float, Dict[str, Dict[str, Any]]] = (0.0, {})
 _mexc_fut_bulk_cache: Tuple[float, Dict[str, Dict[str, Any]]] = (0.0, {})
 _mexc_spot_locks: Dict[int, asyncio.Lock] = {}
 _mexc_fut_locks: Dict[int, asyncio.Lock] = {}
+
+# ── Dedicated Chart Fast-Lane Pool, Short-TTL Cache & Failover State ─────────
+# Completely isolated from DerivativesCollector bulk screener HTTP pools.
+_CHART_FAST_LANE_TTL_FAST = 10.0     # <= 5m (incl. sub-minute)
+_CHART_FAST_LANE_TTL_MED = 25.0      # 15m - 1h (and 2h)
+_CHART_FAST_LANE_TTL_SLOW = 60.0     # >= 4h
+_CHART_STALE_MAX_SEC = 600.0         # serve stale candles up to 10m on transient upstream failure
+_CHART_STALE_MAX_ENTRIES = 256
+_CHART_429_COOLDOWN_SEC = 20.0
+_CHART_TIMEOUT_COOLDOWN_SEC = 8.0
+_CHART_GEO_COOLDOWN_SEC = 900.0
+
+_chart_stale_kline_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_chart_provider_cooldown: Dict[str, float] = {}
+_chart_http_client: Optional[Any] = None
+_REAL_CHART_HTTPX_CLS: Optional[Any] = None
+
+
+def chart_kline_cache_ttl(interval: str) -> float:
+    """Short-TTL cache policy for interactive chart candles."""
+    iv = (interval or "1h").strip()
+    if iv in ("1s", "5s", "10s", "15s", "30s", "1m", "3m", "5m"):
+        return _CHART_FAST_LANE_TTL_FAST
+    if iv in ("15m", "30m", "1h", "2h"):
+        return _CHART_FAST_LANE_TTL_MED
+    return _CHART_FAST_LANE_TTL_SLOW
+
+
+def _chart_provider_in_cooldown(provider: str) -> bool:
+    return time.monotonic() < _chart_provider_cooldown.get(provider, 0.0)
+
+
+def _mark_chart_provider_cooldown(provider: str, duration_sec: float) -> None:
+    if duration_sec <= 0.0:
+        return
+    until = time.monotonic() + duration_sec
+    if until > _chart_provider_cooldown.get(provider, 0.0):
+        _chart_provider_cooldown[provider] = until
+
+
+def _chart_stale_get(key: str) -> Optional[Dict[str, Any]]:
+    entry = _chart_stale_kline_cache.get(key)
+    if entry is None:
+        return None
+    expires_at, val = entry
+    if time.monotonic() >= expires_at:
+        _chart_stale_kline_cache.pop(key, None)
+        return None
+    return val
+
+
+def _chart_stale_set(key: str, val: Dict[str, Any]) -> None:
+    if key not in _chart_stale_kline_cache and len(_chart_stale_kline_cache) >= _CHART_STALE_MAX_ENTRIES:
+        oldest = min(_chart_stale_kline_cache, key=lambda k: _chart_stale_kline_cache[k][0])
+        _chart_stale_kline_cache.pop(oldest, None)
+    _chart_stale_kline_cache[key] = (time.monotonic() + _CHART_STALE_MAX_SEC, val)
+
+
+def clear_chart_caches() -> None:
+    """Clear chart fast-lane stale cache and per-provider cooldowns (used by tests)."""
+    _chart_stale_kline_cache.clear()
+    _chart_provider_cooldown.clear()
+
+
+@asynccontextmanager
+async def _get_chart_fast_lane_client():
+    """Return dedicated pooled httpx.AsyncClient for interactive chart kline routes."""
+    global _chart_http_client, _REAL_CHART_HTTPX_CLS
+    if _REAL_CHART_HTTPX_CLS is None:
+        _REAL_CHART_HTTPX_CLS = httpx.AsyncClient
+    timeout = httpx.Timeout(connect=4.0, read=5.0, write=4.0, pool=3.0)
+    if httpx.AsyncClient is not _REAL_CHART_HTTPX_CLS:
+        async with httpx.AsyncClient(timeout=timeout, headers={"User-Agent": USER_AGENT}) as mock_cli:
+            yield mock_cli
+        return
+    if _chart_http_client is None or _chart_http_client.is_closed:
+        _chart_http_client = httpx.AsyncClient(
+            timeout=timeout,
+            headers={"User-Agent": USER_AGENT},
+            limits=httpx.Limits(max_connections=16, max_keepalive_connections=8),
+        )
+    yield _chart_http_client
+
+
+async def close_chart_http_client() -> None:
+    global _chart_http_client
+    if _chart_http_client is not None and not _chart_http_client.is_closed:
+        await _chart_http_client.aclose()
+    _chart_http_client = None
 
 
 def _get_mexc_lock(store: Dict[int, asyncio.Lock]) -> asyncio.Lock:
@@ -949,6 +1039,9 @@ async def _ohlcv_binance_spot(
         params["endTime"] = str(int(end_time))
     r = await client.get("https://data-api.binance.vision/api/v3/klines", params=params)
     _mark_binance_vision_cooldown(r.status_code, cache_set)
+    if r.status_code == 429:
+        _mark_chart_provider_cooldown("BINANCE", _CHART_429_COOLDOWN_SEC)
+        return None
     rows = _json_or_none(r)
     if not isinstance(rows, list) or not rows:
         return None
@@ -978,6 +1071,12 @@ async def _ohlcv_binance_futures(
     if end_time and end_time > 0:
         params["endTime"] = str(int(end_time))
     r = await client.get("https://fapi.binance.com/fapi/v1/klines", params=params)
+    if r.status_code == 429:
+        _mark_chart_provider_cooldown("BINANCEF", _CHART_429_COOLDOWN_SEC)
+        return None
+    if r.status_code in (451, 403):
+        _mark_chart_provider_cooldown("BINANCEF", _CHART_GEO_COOLDOWN_SEC)
+        return None
     rows = _json_or_none(r)
     if not isinstance(rows, list) or not rows:
         return None
@@ -1019,6 +1118,9 @@ async def _ohlcv_mexc_spot(
     if end_time and end_time > 0:
         params["endTime"] = str(int(end_time))
     r = await client.get("https://api.mexc.com/api/v3/klines", params=params)
+    if r.status_code == 429:
+        _mark_chart_provider_cooldown("MEXC", _CHART_429_COOLDOWN_SEC)
+        return None
     rows = _json_or_none(r)
     if not isinstance(rows, list) or not rows:
         return None
@@ -1061,6 +1163,9 @@ async def _ohlcv_mexc_futures(
         f"https://contract.mexc.com/api/v1/contract/kline/{contract}",
         params={"interval": mexc_tf},
     )
+    if r.status_code == 429:
+        _mark_chart_provider_cooldown("MEXCF", _CHART_429_COOLDOWN_SEC)
+        return None
     if r.status_code != 200:
         return None
     payload = r.json() or {}
@@ -1131,6 +1236,9 @@ async def _ohlcv_bybit(
             "https://api.bybit.com/v5/market/kline",
             params=bb_params,
         )
+        if r.status_code == 429:
+            _mark_chart_provider_cooldown("BYBIT", _CHART_429_COOLDOWN_SEC)
+            return None
         j = _json_or_none(r)
         if not isinstance(j, dict) or j.get("retCode") != 0:
             continue
@@ -1182,6 +1290,9 @@ async def _ohlcv_okx(
             "https://www.okx.com/api/v5/market/candles",
             params=okx_params,
         )
+        if r.status_code == 429:
+            _mark_chart_provider_cooldown("OKX", _CHART_429_COOLDOWN_SEC)
+            return None
         j = _json_or_none(r)
         if not isinstance(j, dict) or j.get("code") != "0":
             continue
@@ -1479,28 +1590,59 @@ async def fetch_keyless_crypto_ohlcv(
     if cached is not None:
         return cached
 
-    async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": USER_AGENT}) as client:
-        res: Optional[Dict[str, Any]] = None
-        if pref_ex and pref_ex in _EXCHANGE_OHLCV_MAP:
+    def _record_status_cooldown(pname: str, status_code: Optional[int]) -> None:
+        if status_code == 429:
+            _mark_chart_provider_cooldown(pname, _CHART_429_COOLDOWN_SEC)
+        elif status_code in (451, 403) and pname == "BINANCEF":
+            _mark_chart_provider_cooldown(pname, _CHART_GEO_COOLDOWN_SEC)
+
+    res: Optional[Dict[str, Any]] = None
+    async with _get_chart_fast_lane_client() as client:
+        async def _try_provider(pname: str, fn: Callable[..., Any]) -> Optional[Dict[str, Any]]:
+            if _chart_provider_in_cooldown(pname):
+                return None
             try:
-                if pref_ex == "BINANCE":
-                    res = await _ohlcv_binance_spot(
+                if pname == "BINANCE":
+                    return await _ohlcv_binance_spot(
                         client, body, interval, end_time, cache_get=cache_get, cache_set=cache_set
                     )
-                else:
-                    res = await _EXCHANGE_OHLCV_MAP[pref_ex](client, body, interval, end_time)
+                return await fn(client, body, interval, end_time)
+            except httpx.TimeoutException:
+                _mark_chart_provider_cooldown(pname, _CHART_TIMEOUT_COOLDOWN_SEC)
+                return None
+            except httpx.HTTPStatusError as exc:
+                _record_status_cooldown(pname, exc.response.status_code if exc.response is not None else None)
+                return None
             except Exception:
-                res = None
+                return None
+
+        if pref_ex and pref_ex in _EXCHANGE_OHLCV_MAP:
+            res = await _try_provider(pref_ex, _EXCHANGE_OHLCV_MAP[pref_ex])
+            # Fast multi-exchange failover if explicitly prefixed exchange is rate-limited/down
+            if not res or not res.get("candles"):
+                for alt_name, alt_fn in (
+                    ("BYBIT", _ohlcv_bybit),
+                    ("BINANCE", _ohlcv_binance_spot),
+                    ("OKX", _ohlcv_okx),
+                    ("MEXC", _ohlcv_mexc_spot),
+                ):
+                    if alt_name == pref_ex:
+                        continue
+                    candidate = await _try_provider(alt_name, alt_fn)
+                    if candidate and candidate.get("candles"):
+                        res = candidate
+                        break
         else:
             route_key = f"kroute:{body}"
             cached_provider = cache_get(route_key)
+            # Prioritize globally fast, non-geo-blocked exchanges ahead of BINANCEF
             waterfall = [
                 ("BINANCE", _ohlcv_binance_spot),
-                ("BINANCEF", _ohlcv_binance_futures),
-                ("MEXC", _ohlcv_mexc_spot),
-                ("MEXCF", _ohlcv_mexc_futures),
                 ("BYBIT", _ohlcv_bybit),
                 ("OKX", _ohlcv_okx),
+                ("MEXC", _ohlcv_mexc_spot),
+                ("MEXCF", _ohlcv_mexc_futures),
+                ("BINANCEF", _ohlcv_binance_futures),
                 ("GATE", _ohlcv_gate),
                 ("CG", _ohlcv_coingecko),
                 ("GT", _ohlcv_geckoterminal),
@@ -1508,21 +1650,17 @@ async def fetch_keyless_crypto_ohlcv(
             if cached_provider:
                 waterfall.sort(key=lambda item: 0 if item[0] == cached_provider else 1)
             for pname, fn in waterfall:
-                try:
-                    if pname == "BINANCE":
-                        candidate = await _ohlcv_binance_spot(
-                            client, body, interval, end_time, cache_get=cache_get, cache_set=cache_set
-                        )
-                    else:
-                        candidate = await fn(client, body, interval, end_time)
-                except Exception:
-                    candidate = None
+                candidate = await _try_provider(pname, fn)
                 if candidate and candidate.get("candles"):
                     res = candidate
                     cache_set(route_key, pname, 1800.0)
                     break
 
     if not res or not res.get("candles"):
+        # Stale-while-revalidate fallback on transient upstream errors / 429 storms
+        stale = _chart_stale_get(cache_key)
+        if stale is not None:
+            return {**stale, "stale": True}
         return None
 
     payload = {
@@ -1534,8 +1672,9 @@ async def fetch_keyless_crypto_ohlcv(
         "source": res["source"],
         "candles": res["candles"],
     }
-    ttl = 300.0 if interval in ("1d", "3d", "1w", "1M", "1Y") else 45.0
+    ttl = chart_kline_cache_ttl(interval)
     cache_set(cache_key, payload, ttl)
+    _chart_stale_set(cache_key, payload)
     return payload
 
 

@@ -19,12 +19,21 @@ export const BINANCE_API_KEY = typeof process !== "undefined" && process.env
 
 const HEADERS: Record<string, string> = BINANCE_API_KEY ? { "X-MBX-APIKEY": BINANCE_API_KEY } : {};
 
+const BINANCE_FETCH_TIMEOUT_MS = 6_000;
+
 const fetchJson = async (path: string): Promise<unknown> => {
-  const res = await fetch(`${BINANCE_REST_HOST}${path}`, {
-    headers: HEADERS,
-  });
-  if (!res.ok) throw new Error(`Binance Vision ${res.status} ${res.statusText}`);
-  return res.json();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), BINANCE_FETCH_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${BINANCE_REST_HOST}${path}`, {
+      headers: HEADERS,
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`Binance Vision ${res.status} ${res.statusText}`);
+    return res.json();
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 const SUB_MINUTE_MS: Record<string, number> = {

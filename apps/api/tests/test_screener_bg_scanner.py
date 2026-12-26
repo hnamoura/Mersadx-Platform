@@ -486,3 +486,237 @@ async def test_http_cache_hit_and_stale_while_revalidate_never_blocks_on_bg_lock
     refreshed = await bg_task
     assert refreshed["updated_at"] != bg_res["updated_at"]
     assert fetch_count["n"] == 2
+
+
+def test_default_bg_scanner_interval_180_and_price_tick_45(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.delenv("SCREENER_BG_SCAN_INTERVAL_SEC", raising=False)
+    monkeypatch.delenv("SCREENER_BG_PRICE_TICK_SEC", raising=False)
+    cfg = load_bg_scanner_config()
+    assert cfg["interval_sec"] == 180
+    assert cfg["price_tick_sec"] == 45
+
+    monkeypatch.setenv("SCREENER_BG_PRICE_TICK_SEC", "5")
+    assert load_bg_scanner_config()["price_tick_sec"] == 15  # clamped >= 15s
+
+
+@pytest.mark.asyncio
+async def test_interactive_priority_gate_yields_and_bounds_wait():
+    from interactive_priority import (
+        begin_chart_request,
+        end_chart_request,
+        interactive_chart_request,
+        is_chart_request_active,
+        reset_interactive_priority_for_tests,
+        yield_to_interactive_chart,
+    )
+
+    reset_interactive_priority_for_tests()
+    try:
+        # Idle -> immediate False (zero wait)
+        assert is_chart_request_active() is False
+        assert await yield_to_interactive_chart(max_wait_sec=1.0) is False
+
+        # Active -> yields until chart request finishes
+        resumed = asyncio.Event()
+        events: List[str] = []
+
+        async def bg_worker():
+            events.append("bg_wait")
+            waited = await yield_to_interactive_chart(max_wait_sec=2.0)
+            events.append(f"bg_resume:{waited}")
+            resumed.set()
+
+        async with interactive_chart_request():
+            assert is_chart_request_active() is True
+            task = asyncio.create_task(bg_worker())
+            await asyncio.sleep(0.05)
+            assert not resumed.is_set()
+            events.append("chart_done")
+
+        await asyncio.wait_for(resumed.wait(), timeout=1.0)
+        await task
+        assert events == ["bg_wait", "chart_done", "bg_resume:True"]
+        assert is_chart_request_active() is False
+
+        # Bounded max_wait_sec prevents deadlock if a request stalls
+        begin_chart_request()
+        t0 = time.perf_counter()
+        waited = await yield_to_interactive_chart(max_wait_sec=0.06)
+        elapsed = time.perf_counter() - t0
+        end_chart_request()
+        assert waited is True
+        assert 0.04 <= elapsed < 0.5
+    finally:
+        reset_interactive_priority_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_bg_scanner_price_tick_skips_when_empty_and_checks_single_bulk_call(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    bulk_calls = {"n": 0}
+    full_scan_calls = {"n": 0}
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:TEST_TICK_TOK")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "-100999")
+    monkeypatch.setenv("TELEGRAM_ALERTS_ENABLED", "true")
+    monkeypatch.setenv("TELEGRAM_ALERT_EXITS", "true")
+
+    def tg_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 55}})
+
+    class _MockBulkCollector:
+        async def fetch_tier1_bulk(self, force_refresh: bool = False):
+            bulk_calls["n"] += 1
+            return (
+                {
+                    "BTCUSDT": {
+                        "symbol": "BTCUSDT",
+                        "mark_price": 80000.0,  # hits ATR stop for 90000 entry
+                        "last_price": 80000.0,
+                        "price_source": "bybit_perp",
+                    }
+                },
+                "bybit",
+            )
+
+    async def fake_full_scan(**_kwargs: Any) -> Dict[str, Any]:
+        full_scan_calls["n"] += 1
+        return {"coins": []}
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(tg_handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        scanner = ScreenerBackgroundScanner(
+            scan_fn=fake_full_scan,
+            enabled=True,
+            interval_sec=180,
+            price_tick_sec=45,
+            collector=_MockBulkCollector(),
+            dispatcher=dispatcher,
+            allow_in_pytest=True,
+        )
+
+        # 1. No active positions -> ZERO outbound bulk calls
+        assert await scanner.run_price_tick() == 0
+        assert bulk_calls["n"] == 0
+        assert scanner.get_status()["price_ticks_skipped_empty"] == 1
+
+        # 2. Seed an active position (warmup scan + entry scan using current epoch so TTL prune keeps it)
+        base_now = time.time()
+        dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=base_now - 120.0)
+        btc = {
+            "symbol": "BTCUSDT",
+            "price": 90000.0,
+            "price_source": "bybit_perp",
+            "atr": 1000.0,
+            "signal_state": {
+                "transition": "entered",
+                "is_actionable": True,
+                "direction": "long",
+                "entry_price": 90000.0,
+                "dominant_regime": "trend",
+                "smoothed_ev": 0.45,
+                "smoothed_ev_lcb": 0.12,
+            },
+            "setup_ranking": {
+                "setup_rank": 1,
+                "setup_score": 88.0,
+                "chop_tier": 0,
+                "ignition_status": "igniting",
+                "confluence_tier": "full_confluence",
+            },
+        }
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[btc], now_epoch=base_now - 60.0) == 1
+        await dispatcher.flush()
+        assert dispatcher.has_active_positions() is True
+
+        # 3. Lightweight price tick fires ATR stop using 1 bulk call and ZERO full scans!
+        exits = await scanner.run_price_tick()
+        await dispatcher.flush()
+        assert exits == 1
+        assert bulk_calls["n"] == 1
+        assert full_scan_calls["n"] == 0
+        assert dispatcher.has_active_positions() is False
+        st = scanner.get_status()
+        assert st["price_ticks_completed"] == 1
+        assert st["last_price_tick_exits"] == 1
+        await dispatcher.close()
+
+
+@pytest.mark.asyncio
+async def test_chart_fast_lane_ttl_failover_and_stale_fallback(monkeypatch: pytest.MonkeyPatch):
+    import crypto_providers as cp
+
+    assert cp.chart_kline_cache_ttl("1m") == 10.0
+    assert cp.chart_kline_cache_ttl("5m") == 10.0
+    assert cp.chart_kline_cache_ttl("15m") == 25.0
+    assert cp.chart_kline_cache_ttl("1h") == 25.0
+    assert cp.chart_kline_cache_ttl("4h") == 60.0
+    assert cp.chart_kline_cache_ttl("1d") == 60.0
+
+    cp.clear_chart_caches()
+    cp._BINANCE_VISION_BLOCKED_UNTIL = 0.0
+    mem_cache: Dict[str, Any] = {}
+    ttls_seen: Dict[str, float] = {}
+
+    def cget(k: str):
+        return mem_cache.get(k)
+
+    def cset(k: str, v: Any, ttl: float):
+        mem_cache[k] = v
+        ttls_seen[k] = ttl
+
+    # Phase 1: Binance returns 429 -> fast failover to Bybit!
+    mode = {"fail_all": False}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if mode["fail_all"]:
+            return httpx.Response(429, text="rate limited")
+        host = request.url.host
+        if "data-api.binance.vision" in host:
+            return httpx.Response(429, text="rate limited")
+        if "api.bybit.com" in host:
+            return httpx.Response(
+                200,
+                json={
+                    "retCode": 0,
+                    "result": {
+                        "list": [
+                            ["1700003600000", "101", "103", "100", "102", "50"],
+                            ["1700000000000", "100", "102", "99", "101", "40"],
+                        ]
+                    },
+                },
+            )
+        return httpx.Response(500, text="unexpected")
+
+    real_async_client = httpx.AsyncClient
+
+    class _MockAsyncClient(real_async_client):
+        def __init__(self, *args, **kwargs):
+            kwargs["transport"] = httpx.MockTransport(handler)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(cp.httpx, "AsyncClient", _MockAsyncClient)
+    try:
+        res = await cp.fetch_keyless_crypto_ohlcv("BTCUSDT", "1h", cget, cset)
+        assert res is not None
+        assert res["source"] == "bybit_spot"
+        assert len(res["candles"]) == 2
+        assert ttls_seen["kcrypto_ohlcv:AUTO:BTCUSDT:1h:0"] == 25.0
+
+        # Phase 2: Fresh cache expires and ALL exchanges return 429 -> serves stale candles cleanly!
+        mem_cache.clear()
+        mode["fail_all"] = True
+        stale_res = await cp.fetch_keyless_crypto_ohlcv("BTCUSDT", "1h", cget, cset)
+        assert stale_res is not None
+        assert stale_res.get("stale") is True
+        assert len(stale_res["candles"]) == 2
+    finally:
+        cp.clear_chart_caches()
+        cp._BINANCE_VISION_BLOCKED_UNTIL = 0.0
+
+    # /health stays fast and 200
+    tc = TestClient(api_main.app)
+    hr = tc.get("/health")
+    assert hr.status_code == 200
+    assert hr.json()["status"] == "ok"

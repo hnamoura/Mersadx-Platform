@@ -15,13 +15,18 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Sequence, Tuple
 
+from interactive_priority import yield_to_interactive_chart
+from screener_derivatives import get_derivatives_collector
 from screener_intelligence import TIMEFRAME_SECONDS, run_screener_scan
+from screener_telegram import get_telegram_dispatcher
 
 logger = logging.getLogger("mersadx.screener.bg_scanner")
 
 _ALLOWED_MARKETS = frozenset({"crypto", "forex", "us", "metals", "indices", "egx", "tadawul"})
-_DEFAULT_INTERVAL_SEC = 60
+_DEFAULT_INTERVAL_SEC = 180
 _MIN_INTERVAL_SEC = 30
+_DEFAULT_PRICE_TICK_SEC = 45
+_MIN_PRICE_TICK_SEC = 15
 _DEFAULT_STARTUP_DELAY_SEC = 10
 _DEFAULT_CYCLE_TIMEOUT_SEC = 120.0
 _DEFAULT_TARGETS_RAW = "crypto:1h"
@@ -96,6 +101,11 @@ def load_bg_scanner_config() -> Dict[str, Any]:
         _DEFAULT_INTERVAL_SEC,
         minimum=_MIN_INTERVAL_SEC,
     )
+    price_tick_sec = _parse_int(
+        os.getenv("SCREENER_BG_PRICE_TICK_SEC"),
+        _DEFAULT_PRICE_TICK_SEC,
+        minimum=_MIN_PRICE_TICK_SEC,
+    )
     startup_delay_sec = _parse_int(
         os.getenv("SCREENER_BG_SCAN_STARTUP_DELAY_SEC"),
         _DEFAULT_STARTUP_DELAY_SEC,
@@ -110,6 +120,7 @@ def load_bg_scanner_config() -> Dict[str, Any]:
     return {
         "enabled": enabled,
         "interval_sec": interval_sec,
+        "price_tick_sec": price_tick_sec,
         "startup_delay_sec": startup_delay_sec,
         "targets": targets,
         "cycle_timeout_sec": cycle_timeout_sec,
@@ -134,17 +145,23 @@ class ScreenerBackgroundScanner:
         scan_fn: Optional[ScanFn] = None,
         enabled: Optional[bool] = None,
         interval_sec: Optional[float] = None,
+        price_tick_sec: Optional[float] = None,
         startup_delay_sec: Optional[float] = None,
         targets: Optional[Sequence[Tuple[str, str]]] = None,
         cycle_timeout_sec: Optional[float] = None,
+        collector: Optional[Any] = None,
+        dispatcher: Optional[Any] = None,
         allow_in_pytest: bool = False,
     ) -> None:
         self._scan_fn: ScanFn = scan_fn if scan_fn is not None else run_screener_scan
         self._override_enabled = enabled
         self._override_interval_sec = interval_sec
+        self._override_price_tick_sec = price_tick_sec
         self._override_startup_delay_sec = startup_delay_sec
         self._override_targets = list(targets) if targets is not None else None
         self._override_cycle_timeout_sec = cycle_timeout_sec
+        self._injected_collector = collector
+        self._injected_dispatcher = dispatcher
         self._allow_in_pytest = allow_in_pytest
 
         self._task: Optional[asyncio.Task[None]] = None
@@ -157,12 +174,19 @@ class ScreenerBackgroundScanner:
         self._last_duration_ms: Optional[float] = None
         self._last_error: Optional[str] = None
 
+        self._price_ticks_completed: int = 0
+        self._price_ticks_skipped_empty: int = 0
+        self._last_price_tick_at: Optional[str] = None
+        self._last_price_tick_exits: int = 0
+
     def _effective_config(self) -> Dict[str, Any]:
         cfg = load_bg_scanner_config()
         if self._override_enabled is not None:
             cfg["enabled"] = bool(self._override_enabled)
         if self._override_interval_sec is not None:
             cfg["interval_sec"] = max(0.0, float(self._override_interval_sec))
+        if self._override_price_tick_sec is not None:
+            cfg["price_tick_sec"] = max(0.0, float(self._override_price_tick_sec))
         if self._override_startup_delay_sec is not None:
             cfg["startup_delay_sec"] = max(0.0, float(self._override_startup_delay_sec))
         if self._override_targets is not None:
@@ -238,6 +262,60 @@ class ScreenerBackgroundScanner:
         self._last_error = None
         return True
 
+    async def run_price_tick(self) -> int:
+        """Lightweight 1-call bulk ticker check for active Telegram positions (0 calls when empty)."""
+        dispatcher = self._injected_dispatcher if self._injected_dispatcher is not None else get_telegram_dispatcher()
+        if not dispatcher.has_active_positions():
+            self._price_ticks_skipped_empty += 1
+            return 0
+
+        await yield_to_interactive_chart(max_wait_sec=2.0)
+        collector = self._injected_collector if self._injected_collector is not None else get_derivatives_collector()
+        active_syms = set(dispatcher.get_active_position_symbols())
+        if not active_syms:
+            self._price_ticks_skipped_empty += 1
+            return 0
+
+        try:
+            bulk_map, _ = await asyncio.wait_for(collector.fetch_tier1_bulk(), timeout=15.0)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("Lightweight price tick bulk fetch failed: %s", _format_error(exc))
+            return 0
+
+        if not isinstance(bulk_map, dict) or not bulk_map:
+            return 0
+
+        price_map: Dict[str, Tuple[Optional[float], Optional[str]]] = {}
+        for sym in active_syms:
+            row = bulk_map.get(sym)
+            if not isinstance(row, dict):
+                continue
+            px = row.get("mark_price")
+            if px is None or (isinstance(px, (int, float)) and px <= 0):
+                px = row.get("last_price")
+            if px is None:
+                continue
+            try:
+                px_f = float(px)
+            except (TypeError, ValueError):
+                continue
+            if px_f <= 0.0:
+                continue
+            src_raw = row.get("price_source")
+            src = str(src_raw).strip().lower() if src_raw else None
+            price_map[sym] = (px_f, src)
+
+        if not price_map:
+            return 0
+
+        exits = int(dispatcher.evaluate_active_position_prices(price_map))
+        self._price_ticks_completed += 1
+        self._last_price_tick_at = _utc_now_iso()
+        self._last_price_tick_exits = exits
+        return exits
+
     async def _loop(self) -> None:
         stop_ev = self._stop_event
         cfg = self._effective_config()
@@ -261,14 +339,31 @@ class ScreenerBackgroundScanner:
                 self._last_error = _format_error(exc)
                 logger.warning("Background screener loop unexpected error: %s", self._last_error)
 
-            interval = float(self._effective_config()["interval_sec"])
-            try:
-                if stop_ev is not None:
-                    await asyncio.wait_for(stop_ev.wait(), timeout=interval)
-                else:
-                    await asyncio.sleep(interval)
-            except asyncio.TimeoutError:
-                continue
+            eff_cfg = self._effective_config()
+            interval = float(eff_cfg["interval_sec"])
+            tick_sec = float(eff_cfg["price_tick_sec"])
+            next_full_mono = time.monotonic() + interval
+
+            while not (stop_ev is not None and stop_ev.is_set()):
+                remaining = next_full_mono - time.monotonic()
+                if remaining <= 0.0:
+                    break
+                wait_for = min(remaining, tick_sec) if tick_sec > 0.0 else remaining
+                try:
+                    if stop_ev is not None:
+                        await asyncio.wait_for(stop_ev.wait(), timeout=wait_for)
+                        return
+                    await asyncio.sleep(wait_for)
+                except asyncio.TimeoutError:
+                    pass
+                # Run lightweight active-position exit tick between full scans
+                if (next_full_mono - time.monotonic()) > 0.05 and tick_sec > 0.0:
+                    try:
+                        await self.run_price_tick()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        logger.debug("Price-tick loop error: %s", _format_error(exc))
 
     def start(self, *, force: bool = False) -> bool:
         """Start the background loop on the running event loop if enabled."""
@@ -314,17 +409,23 @@ class ScreenerBackgroundScanner:
         cfg = self._effective_config()
         targets_str = [f"{m}:{t}" for m, t in cfg["targets"]]
         interval_val = cfg["interval_sec"]
+        tick_val = cfg["price_tick_sec"]
         return {
             "enabled": self._is_enabled(),
             "is_running": self.is_running,
             "targets": targets_str,
             "interval_sec": int(interval_val) if float(interval_val).is_integer() else interval_val,
+            "price_tick_sec": int(tick_val) if float(tick_val).is_integer() else tick_val,
             "cycles_completed": self._cycles_completed,
             "consecutive_errors": self._consecutive_errors,
             "last_cycle_started_at": self._last_cycle_started_at,
             "last_success_at": self._last_success_at,
             "last_duration_ms": self._last_duration_ms,
             "last_error": self._last_error,
+            "price_ticks_completed": self._price_ticks_completed,
+            "price_ticks_skipped_empty": self._price_ticks_skipped_empty,
+            "last_price_tick_at": self._last_price_tick_at,
+            "last_price_tick_exits": self._last_price_tick_exits,
         }
 
     def get_public_status(self) -> Dict[str, Any]:

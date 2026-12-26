@@ -19,6 +19,8 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import httpx
 
+from interactive_priority import yield_to_interactive_chart
+
 logger = logging.getLogger("mersadx.screener.derivatives")
 
 USER_AGENT = (
@@ -445,7 +447,7 @@ class DerivativesCollector:
         self._kline_provider_idx: int = 0
         self._kline_cooldown: Dict[str, float] = {"bybit": 0.0, "binance_vision": 0.0, "okx": 0.0}
         self._bulk_lock = asyncio.Lock()
-        self._sem = asyncio.Semaphore(6)
+        self._sem = asyncio.Semaphore(4)
         self._binance_tier2_sem = asyncio.Semaphore(3)
         self._binance_tier2_last_ts: float = 0.0
         self._binance_tier2_pace_lock = asyncio.Lock()
@@ -1640,20 +1642,24 @@ class DerivativesCollector:
         symbols: List[str],
         bulk_map: Dict[str, Dict[str, Any]],
         max_symbols: int = 80,
-        concurrency: int = 6,
+        concurrency: int = 4,
         skip_oi_hist: bool = False,
         ttl_sec: Optional[float] = None,
     ) -> Dict[str, Dict[str, Any]]:
         if self.is_tier2_backed_off():
             return dict(bulk_map)
         targets = [s.upper() for s in symbols[:max_symbols] if s]
-        batch_sem = asyncio.Semaphore(max(1, concurrency))
+        batch_sem = asyncio.Semaphore(max(1, min(concurrency, 6)))
+        pacing_delay = 0.06 if len(targets) > 1 else 0.0
 
         async def _one(sym: str) -> Dict[str, Any]:
             if self.is_tier2_backed_off():
                 return bulk_map.get(sym) or {"symbol": sym}
             skip_oi = skip_oi_hist and self.has_recent_oi_history(sym, bulk_map.get(sym))
+            await yield_to_interactive_chart(max_wait_sec=3.0)
             async with batch_sem:
+                if pacing_delay > 0.0:
+                    await asyncio.sleep(pacing_delay)
                 return await self.enrich_symbol_tier2(
                     sym,
                     bulk_map.get(sym),
@@ -1772,6 +1778,7 @@ class DerivativesCollector:
             order = ("binance_vision", "bybit", "okx")
 
         for provider in order:
+            await yield_to_interactive_chart(max_wait_sec=3.0)
             bars = await self._fetch_klines_from_provider(client, provider, sym, interval, limit)
             if bars:
                 return bars

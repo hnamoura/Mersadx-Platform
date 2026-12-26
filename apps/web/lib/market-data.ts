@@ -103,8 +103,67 @@ export async function fetchIntroPreview(symbol = "BTCUSDT", timeframe = "1h"): P
   }
 }
 
+const KLINE_FETCH_TIMEOUT_MS = 8_000;
+const KLINE_FETCH_RETRIES = 2;
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status === 408 || (status >= 500 && status <= 599);
+}
+
+async function fetchWithKlineRetry(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = KLINE_FETCH_TIMEOUT_MS,
+  retries = KLINE_FETCH_RETRIES
+): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const parentSignal = init.signal;
+    const onParentAbort = () => controller.abort();
+    if (parentSignal) {
+      if (parentSignal.aborted) {
+        clearTimeout(timer);
+        throw new DOMException("Aborted", "AbortError");
+      }
+      parentSignal.addEventListener("abort", onParentAbort, { once: true });
+    }
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      if (res.ok || !isRetryableStatus(res.status) || attempt >= retries) {
+        return res;
+      }
+      // Consume/cancel body softly before retrying
+      try {
+        await res.body?.cancel?.();
+      } catch {
+        // ignore cancel errors
+      }
+      lastErr = new Error(`HTTP ${res.status} ${res.statusText}`);
+    } catch (err) {
+      if (parentSignal?.aborted) {
+        throw err;
+      }
+      lastErr = err;
+      if (attempt >= retries) {
+        throw err;
+      }
+    } finally {
+      clearTimeout(timer);
+      if (parentSignal) {
+        parentSignal.removeEventListener("abort", onParentAbort);
+      }
+    }
+    const baseMs = attempt === 0 ? 350 : 900;
+    const jitterMs = Math.floor(Math.random() * 150);
+    await new Promise((resolve) => setTimeout(resolve, baseMs + jitterMs));
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Kline fetch failed");
+}
+
 // Fetch OHLCV from the FastAPI proxy (supports delayed markets, crypto indices,
-// and keyless multi-exchange crypto fallback).
+// and keyless multi-exchange crypto fallback) with timeout and transient retry.
 export async function fetchMarketOhlcv(
   symbol: string,
   interval: string,
@@ -117,7 +176,7 @@ export async function fetchMarketOhlcv(
     params.end_time = String(Math.floor(endTime));
   }
   const qs = new URLSearchParams(params);
-  const res = await fetch(`${marketApiBase()}/api/v1/market/ohlcv?${qs}`, {
+  const res = await fetchWithKlineRetry(`${marketApiBase()}/api/v1/market/ohlcv?${qs}`, {
     headers: await getAuthFetchHeaders(),
   });
   if (!res.ok) throw new Error(`Market proxy ${res.status} ${res.statusText}`);
@@ -183,7 +242,7 @@ export async function fetchUnifiedKlines(
       qsObj.end_time = String(Math.floor(endTime));
     }
     const qs = new URLSearchParams(qsObj);
-    const res = await fetch(`${marketApiBase()}/api/v1/market/crypto-indices?${qs}`, {
+    const res = await fetchWithKlineRetry(`${marketApiBase()}/api/v1/market/crypto-indices?${qs}`, {
       headers: await getAuthFetchHeaders(),
     });
     if (!res.ok) throw new Error(`Crypto index error ${res.status}`);

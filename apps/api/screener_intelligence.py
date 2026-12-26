@@ -30,6 +30,7 @@ from screener_derivatives import (
     is_stablecoin_peg_pair,
     is_valid_usdt_perp_symbol,
 )
+from interactive_priority import yield_to_interactive_chart
 from screener_storage import ScreenerStorage, compute_candle_bucket, get_screener_storage
 
 logger = logging.getLogger("mersadx.screener.intelligence")
@@ -100,26 +101,27 @@ _MIN_KNN_OVERLAP = 3
 _EWMA_ALPHA = 0.45
 _COOLDOWN_SCANS = 3
 _COOLDOWN_MAX_SEC = 600.0  # 10 minutes cap, scaled down by timeframe
-SCAN_CACHE_TTL_SEC = 45.0  # fresh TTL for completed (market, timeframe) snapshots
+SCAN_CACHE_TTL_SEC = 150.0  # aligned with 180s bg scan so Screener polls hit cache instantly
 SCAN_STALE_MAX_SEC = 600.0  # serve stale snapshot immediately up to 10m while refresh runs
 
 # Rolling full-universe harvester constants ($0 infra, Render 512 MB safe)
 ACTIVE_UNIVERSE_MAX = 500  # Matched cleanly to GET /api/v1/screener/intelligence?limit=500
 UNIVERSE_REGISTRY_TTL_SEC = 21600.0  # Keep active symbol registry stable across transient exchange switches (6h)
 KLINE_CACHE_MAX_BARS = 120
-HARVESTER_BATCH_SIZE = 20
-HARVESTER_TICK_SEC = 10.5
-HARVESTER_CONCURRENCY = 6
+HARVESTER_BATCH_SIZE = 10
+HARVESTER_TICK_SEC = 20.0
+HARVESTER_CONCURRENCY = 4
+HARVESTER_PACING_SEC = 0.08
 TIER1_CORE_SIZE = 60
 TIER2_LIQUID_SIZE = 50
 TIER2_PROMOTE_SIZE = 30
 TIER2_PRIORITY_A_TTL_SEC = 600.0  # 10 minutes
 TIER2_PRIORITY_B_TTL_SEC = 1500.0  # 25 minutes
-TIER2_SWEEP_BATCH_SIZE = 6
-TIER2_SWEEP_CONCURRENCY = 6
-TIER2_SWEEP_TICK_SEC = 10.0  # 1:3 A/B weighted sweep under Semaphore(6) (Binance itself paced at Semaphore(3))
+TIER2_SWEEP_BATCH_SIZE = 4
+TIER2_SWEEP_CONCURRENCY = 4
+TIER2_SWEEP_TICK_SEC = 18.0  # gentler 1:3 A/B sweep under Semaphore(4) (Binance itself paced at Semaphore(3))
 MAX_EXTRA_SYMBOLS = 30
-KLINE_STALE_SEC = 1800.0  # re-refresh cached 1h bars softly every 30m during sweeps
+KLINE_STALE_SEC = 3300.0  # avoid re-fetching identical 1h klines within the same candle window
 _BarTuple = Tuple[float, float, float, float, float, float]
 
 
@@ -1273,10 +1275,17 @@ class AdaptiveScreenerEngine:
         batch: List[str] = []
         seen: set[str] = set()
 
-        def _needs_fetch(sym: str, stale_sec: float) -> bool:
+        def _needs_fetch(sym: str, stale_sec: float, respect_candle_window: bool = False) -> bool:
             if sym not in self._kline_cache or len(self._kline_cache[sym]) < 30:
                 return True
-            return (now_s - self._kline_fetched_at.get(sym, 0.0)) >= stale_sec
+            fetched_at = self._kline_fetched_at.get(sym, 0.0)
+            if respect_candle_window and stale_sec >= 900.0:
+                # Skip re-fetching identical 1h klines when cached bars are already fresh
+                # for the current 1h candle window.
+                cur_hour_bucket = int(now_s // 3600.0) * 3600.0
+                if fetched_at >= cur_hour_bucket and (now_s - fetched_at) < stale_sec:
+                    return False
+            return (now_s - fetched_at) >= stale_sec
 
         # Tier 0: Anomaly Fast-Track mid-caps (refresh if uncached or older than 5m)
         for sym in self._fast_track_queue:
@@ -1291,7 +1300,7 @@ class AdaptiveScreenerEngine:
         for sym in tier1_pool:
             if len(batch) >= batch_size:
                 break
-            if sym not in seen and _needs_fetch(sym, 900.0):
+            if sym not in seen and _needs_fetch(sym, 1800.0, respect_candle_window=True):
                 batch.append(sym)
                 seen.add(sym)
 
@@ -1306,7 +1315,7 @@ class AdaptiveScreenerEngine:
                 scanned += 1
                 if sym in seen:
                     continue
-                if _needs_fetch(sym, KLINE_STALE_SEC):
+                if _needs_fetch(sym, KLINE_STALE_SEC, respect_candle_window=True):
                     batch.append(sym)
                     seen.add(sym)
 
@@ -1314,12 +1323,12 @@ class AdaptiveScreenerEngine:
 
     async def harvest_step(self, batch_size: int = HARVESTER_BATCH_SIZE) -> int:
         """Execute one gentle background harvester cycle (bulk refresh -> fast-track -> klines -> Tier-2 L/S)."""
+        await yield_to_interactive_chart(max_wait_sec=3.0)
         bulk_map, _ = await self.collector.fetch_tier1_bulk()
         if not bulk_map:
             return 0
         now_s = time.time()
         sorted_syms = self._update_active_universe(bulk_map, now_ts=now_s)
-        live_syms = [s for s in sorted_syms if s in bulk_map]
 
         if now_s - self._last_fast_track_epoch >= 45.0 or not self._fast_track_queue:
             self.refresh_anomaly_fast_track(bulk_map, sorted_symbols=sorted_syms, now_ts=now_s)
@@ -1333,7 +1342,10 @@ class AdaptiveScreenerEngine:
         sem = asyncio.Semaphore(HARVESTER_CONCURRENCY)
 
         async def _load_kline(sym: str) -> bool:
+            await yield_to_interactive_chart(max_wait_sec=3.0)
             async with sem:
+                if HARVESTER_PACING_SEC > 0.0:
+                    await asyncio.sleep(HARVESTER_PACING_SEC)
                 bars = await self.collector.fetch_historical_klines(
                     sym, interval="1h", limit=KLINE_CACHE_MAX_BARS, rotate=True
                 )
@@ -1344,6 +1356,7 @@ class AdaptiveScreenerEngine:
 
         outcomes = await asyncio.gather(*(_load_kline(s) for s in batch), return_exceptions=True)
         fetched = sum(1 for o in outcomes if o is True)
+        await asyncio.sleep(0)
 
         # Smart Tier-2 L/S promotion: fast-tracked mid-caps & top liquid coins
         promote_targets = list(
@@ -1351,6 +1364,7 @@ class AdaptiveScreenerEngine:
         )
         t2_batch = [s for s in batch if s in set(promote_targets)]
         if t2_batch:
+            await yield_to_interactive_chart(max_wait_sec=3.0)
             await self.collector.enrich_batch_tier2(t2_batch, bulk_map, max_symbols=len(t2_batch))
 
         return fetched
@@ -1479,6 +1493,7 @@ class AdaptiveScreenerEngine:
         """Execute one gentle rate-limit-safe Tier-2 L/S background sweep (1:3 Priority A / B)."""
         if hasattr(self.collector, "is_tier2_backed_off") and self.collector.is_tier2_backed_off():
             return 0
+        await yield_to_interactive_chart(max_wait_sec=3.0)
         bulk_map, _ = await self.collector.fetch_tier1_bulk()
         if not bulk_map:
             return 0
@@ -3386,11 +3401,12 @@ class AdaptiveScreenerEngine:
             candidates.extend(
                 await asyncio.to_thread(self._build_cached_candidates_sync, cached_bars_snapshot)
             )
+            await asyncio.sleep(0)
 
         # Bound cold-start / non-1h inline fetches so HTTP requests never stall or spam exchanges
         inline_fetch_cap = min(len(to_fetch), 40 if (mkt != "crypto" or tf != "1h" or len(candidates) == 0) else 0)
         if inline_fetch_cap > 0:
-            sem = asyncio.Semaphore(8)
+            sem = asyncio.Semaphore(4)
 
             async def _build_candidate(sym: str) -> Optional[Dict[str, Any]]:
                 async with sem:
@@ -3447,6 +3463,7 @@ class AdaptiveScreenerEngine:
             ic_state=ic_state if resolved_rows else None,
             update_state=(lim >= 15 and not reset_before_score),
         )
+        await asyncio.sleep(0)
 
         with self._state_lock:
             reset_occurred = self._reset_generation != gen_before

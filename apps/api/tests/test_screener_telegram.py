@@ -1684,3 +1684,87 @@ async def test_already_open_same_direction_blocks_duplicate_confirmed_new_even_a
         assert len(sent_payloads) == 1
         await dispatcher.close()
 
+
+@pytest.mark.asyncio
+async def test_evaluate_active_position_prices_stop_profit_lock_and_source_lock(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    _configure_env(
+        monkeypatch,
+        TELEGRAM_CHAT_ID="-100805",
+        TELEGRAM_COOLDOWN_SEC="60",
+        TELEGRAM_ALERT_EXITS="true",
+    )
+    sent_payloads: List[Dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        sent_payloads.append(body)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 900 + len(sent_payloads)}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        dispatcher = TelegramDispatcher(http_client=client, allow_in_pytest=True, min_interval_sec=0.0)
+        assert dispatcher.evaluate_active_position_prices({"BTCUSDT": (1.0, "bybit_perp")}, now_epoch=1000.0) == 0
+
+        # Cold-boot scan
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[], now_epoch=1000.0) == 0
+
+        # Open LONG on SOLUSDT (entry=100, atr=4 -> stop ~95.2, trail arms at 104)
+        # and LONG on AVAXUSDT (entry=50, atr=2 -> stop ~47.6)
+        sol = _make_coin("SOLUSDT", rank=1, is_actionable=True, transition="entered")
+        sol["price"] = 100.0
+        sol["price_source"] = "bybit_perp"
+        sol["atr"] = 4.0
+        sol["signal_state"]["entry_price"] = 100.0
+
+        avax = _make_coin("AVAXUSDT", rank=2, is_actionable=True, transition="entered")
+        avax["price"] = 50.0
+        avax["price_source"] = "bybit_perp"
+        avax["atr"] = 2.0
+        avax["signal_state"]["entry_price"] = 50.0
+
+        assert dispatcher.enqueue_transitions(market="crypto", timeframe="1h", coins=[sol, avax], now_epoch=1060.0) == 2
+        await dispatcher.flush()
+        assert len(sent_payloads) == 2
+        sol_entry_msg_id = 901
+        avax_entry_msg_id = 902
+
+        # Mismatched price_source ("spot") crash tick MUST be completely ignored
+        assert (
+            dispatcher.evaluate_active_position_prices(
+                {"SOLUSDT": (120.0, "spot"), "AVAXUSDT": (30.0, "binance_perp")},
+                now_epoch=1105.0,
+            )
+            == 0
+        )
+        assert dispatcher.get_status()["tracked_positions_count"] == 2
+
+        # Matching source: SOL arms trailing at 108 (trail stop = 106), AVAX stays open at 49.5
+        assert (
+            dispatcher.evaluate_active_position_prices(
+                {"SOLUSDT": (108.0, "bybit_perp"), "AVAXUSDT": (49.5, "bybit_perp")},
+                now_epoch=1150.0,
+            )
+            == 0
+        )
+
+        # Matching source: SOL pulls back to 105.5 -> triggers profit_lock reply-linked exit!
+        # AVAX drops to 47.0 -> triggers invalidated reply-linked exit!
+        exits = dispatcher.evaluate_active_position_prices(
+            {"SOLUSDT": (105.5, "bybit_perp"), "AVAXUSDT": (47.0, "bybit_perp")},
+            now_epoch=1195.0,
+        )
+        await dispatcher.flush()
+        assert exits == 2
+        assert dispatcher.get_status()["tracked_positions_count"] == 0
+        assert len(sent_payloads) == 4
+
+        exit_texts = {p["text"]: p for p in sent_payloads[2:]}
+        sol_exit = next(p for txt, p in exit_texts.items() if "SOLUSDT" in txt)
+        avax_exit = next(p for txt, p in exit_texts.items() if "AVAXUSDT" in txt)
+        assert "PROFIT LOCK" in sol_exit["text"]
+        assert sol_exit["reply_to_message_id"] == sol_entry_msg_id
+        assert "INVALIDATED" in avax_exit["text"]
+        assert avax_exit["reply_to_message_id"] == avax_entry_msg_id
+        await dispatcher.close()
+
