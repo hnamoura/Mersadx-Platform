@@ -36,11 +36,16 @@ import {
   isQuantFilterValue,
   mapAssetClassToMarket,
   matchesQuantFilter,
+  postAdminScreenerReset,
   type ScreenerCoinIntelligence,
 } from "@/lib/screener-intelligence";
 import { launchQuantAIChatHandoff } from "@/lib/ai-chat/quant-handoff";
 import { EngineHealthStrip } from "@/components/screener/EngineHealthStrip";
-import { SignalTransitionFeed } from "@/components/screener/SignalTransitionFeed";
+import {
+  RESET_EPOCH_STORAGE_KEY,
+  SignalTransitionFeed,
+  TRANSITION_FEED_STORAGE_KEY,
+} from "@/components/screener/SignalTransitionFeed";
 import { ScreenerRowDrawer } from "@/components/screener/ScreenerRowDrawer";
 import {
   BuildingBadge,
@@ -463,7 +468,10 @@ export default function ScreenerPage() {
   const router = useRouter();
   const pathname = usePathname();
   const { tickers, isLoading } = useBinanceTickers();
-  const { setPrefillSymbol, setAlertsModalOpen, watchlist, addToWatchlist, removeFromWatchlist } = useChartStore();
+  const { profile, setPrefillSymbol, setAlertsModalOpen, watchlist, addToWatchlist, removeFromWatchlist } = useChartStore();
+  const isAdmin = profile?.role === "admin";
+  const [resetModalOpen, setResetModalOpen] = React.useState(false);
+  const [resetSubmitting, setResetSubmitting] = React.useState(false);
   const { locale, tx } = useLocale();
   const toast = useToast();
 
@@ -1513,6 +1521,19 @@ export default function ScreenerPage() {
         }
         isLoading={healthQuery.isLoading || intelQuery.isLoading}
         isFallback={isIntelFallback}
+        adminSlot={
+          isAdmin ? (
+            <button
+              type="button"
+              data-testid="admin-reset-screener-btn"
+              onClick={() => setResetModalOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300 text-xs font-medium hover:bg-rose-500/20 transition-colors whitespace-nowrap shrink-0"
+            >
+              <AlertTriangle className="w-3 h-3" />
+              <span>{tx("إعادة ضبط الإشارات و IC", "Reset Signals & IC")}</span>
+            </button>
+          ) : null
+        }
       />
 
       {/* Live Signal State-Transition Feed */}
@@ -3126,6 +3147,98 @@ export default function ScreenerPage() {
           </>,
           document.body
         )}
+
+      {resetModalOpen && isAdmin && (
+        <div
+          data-testid="admin-reset-modal"
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+        >
+          <div className="w-full max-w-md rounded-xl border border-border bg-surface p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-text flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-rose-500" />
+                  <span>{tx("إعادة ضبط الإشارات وأوزان IC", "Reset Signals & Learned IC Weights")}</span>
+                </h2>
+                <p className="text-xs text-muted leading-relaxed">
+                  {tx(
+                    "سيؤدي هذا إلى مسح إشارات تيليجرام النشطة، وسجل التحولات، وأوزان Spearman IC المتعلمة (Samples → 0) لبدء تقييم نظيف جديد. سيتم إرسال رسالة فاصل واحدة إلى تيليجرام.",
+                    "This resets active Telegram signals, transition history, and Learned IC Weights (Samples → 0) to start a fresh benchmark. One reset divider message will be posted to Telegram."
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setResetModalOpen(false)}
+                disabled={resetSubmitting}
+                className="text-muted hover:text-text"
+                aria-label={tx("إغلاق", "Close")}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setResetModalOpen(false)}
+                disabled={resetSubmitting}
+                className="px-3 py-1.5 rounded-md border border-border bg-surface-2 text-xs font-medium text-text hover:border-accent disabled:opacity-50"
+              >
+                {tx("إلغاء", "Cancel")}
+              </button>
+              <button
+                type="button"
+                data-testid="admin-reset-confirm-btn"
+                disabled={resetSubmitting}
+                onClick={async () => {
+                  setResetSubmitting(true);
+                  try {
+                    const res = await postAdminScreenerReset();
+                    try {
+                      window.sessionStorage.removeItem(TRANSITION_FEED_STORAGE_KEY);
+                      if (res.reset_epoch) {
+                        window.sessionStorage.setItem(RESET_EPOCH_STORAGE_KEY, res.reset_epoch);
+                      }
+                    } catch {
+                      // ignore storage errors
+                    }
+                    setResetModalOpen(false);
+                    toast.add({
+                      title: tx(
+                        "تمت إعادة الضبط — بداية تقييم نظيفة",
+                        "Reset complete — clean benchmark started"
+                      ),
+                      type: "success",
+                    });
+                    await Promise.all([
+                      intelQuery.refetch(),
+                      healthQuery.refetch(),
+                      telegramHistoryQuery.refetch(),
+                    ]);
+                  } catch (err) {
+                    toast.add({
+                      title: tx(
+                        `فشلت إعادة الضبط: ${err instanceof Error ? err.message : "error"}`,
+                        `Reset failed: ${err instanceof Error ? err.message : "error"}`
+                      ),
+                      type: "error",
+                    });
+                  } finally {
+                    setResetSubmitting(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold disabled:opacity-50"
+              >
+                {resetSubmitting
+                  ? tx("جاري إعادة الضبط…", "Resetting…")
+                  : tx("تأكيد إعادة الضبط", "Confirm Reset")}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <MobileNav />
     </div>

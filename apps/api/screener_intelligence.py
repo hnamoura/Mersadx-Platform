@@ -1663,6 +1663,46 @@ class AdaptiveScreenerEngine:
         self._ic_cache[key] = empty
         return empty
 
+    async def reset_engine_state(
+        self,
+        *,
+        reset_ic_weights: bool = True,
+        reset_transitions: bool = True,
+    ) -> Dict[str, Any]:
+        """Explicit admin reset for OOS snapshots, learned IC weights, and transition tracker."""
+        oos_rows_deleted = 0
+        ic_weights_reset = False
+
+        if reset_ic_weights:
+            oos_rows_deleted = await self.storage.clear_all()
+            self._ic_cache.clear()
+            self._last_snapshot_bucket.clear()
+            self._scan_cache.clear()
+            for tf in TIMEFRAME_SECONDS:
+                self._ic_cache[f"crypto:{tf}"] = {
+                    "ic_weights": {m: {f: 0.0 for f in FEATURE_NAMES} for m in REGIME_NAMES},
+                    "effective_n": {m: 0.0 for m in (*REGIME_NAMES, "global")},
+                    "sample_count": 0,
+                    "target_std_atr": math.sqrt(_PRIOR_RETURN_VAR_ATR2),
+                    "oos_hit_rate": None,
+                    "mean_realized_ev_atr": None,
+                    "feature_names": list(FEATURE_NAMES),
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+            ic_weights_reset = True
+
+        if reset_transitions:
+            self._prev_state.clear()
+            self._last_actionable_symbols.clear()
+            self._last_building_symbols.clear()
+            self._last_midcap_ev_top.clear()
+            self._scan_cache.clear()
+
+        return {
+            "oos_rows_deleted": int(oos_rows_deleted),
+            "ic_weights_reset": ic_weights_reset,
+        }
+
     def score_cross_section(
         self,
         candidates: Sequence[Dict[str, Any]],

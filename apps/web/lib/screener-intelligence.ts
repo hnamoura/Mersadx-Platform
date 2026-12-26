@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "@/lib/api";
+import { getApiBaseUrl, getAuthFetchHeaders } from "@/lib/api";
 import type { AssetClass } from "@mersadx/shared";
 
 export type ScreenerIntelTimeframe = "15m" | "1h" | "4h" | "1d";
@@ -521,16 +521,71 @@ export interface TelegramActivePosition {
   timeframe: string;
   direction: SignalDirection | null;
   entry_price: number | null;
+  current_price?: number | null;
+  peak_price?: number | null;
+  delta_pct?: number | null;
+  peak_pct?: number | null;
+  trailing_armed?: boolean;
+  stop_price?: number | null;
+  trail_stop_price?: number | null;
   entered_at: string | null;
+  sent_at?: string | null;
+  held_sec?: number | null;
   setup_rank: number | null;
   confluence_tier: string | null;
   setup_archetype: string | null;
   dominant_regime: string | null;
+  ev_atr?: number | null;
+  lcb_atr?: number | null;
 }
 
 export interface TelegramHistoryResponse {
   items: TelegramHistoryItem[];
   active_positions: TelegramActivePosition[];
+  reset_epoch?: string | null;
+}
+
+export interface AdminScreenerResetPayload {
+  reset_telegram?: boolean;
+  reset_ic_weights?: boolean;
+  reset_transitions?: boolean;
+  notify_telegram?: boolean;
+}
+
+export interface AdminScreenerResetResponse {
+  ok: boolean;
+  reset_epoch: string;
+  cleared: {
+    telegram_positions: number;
+    oos_rows_deleted: number;
+    ic_weights_reset: boolean;
+    telegram_notified: boolean;
+  };
+}
+
+export async function postAdminScreenerReset(
+  payload: AdminScreenerResetPayload = {}
+): Promise<AdminScreenerResetResponse> {
+  const url = `${getApiBaseUrl()}/api/screener/admin/reset`;
+  const headers = await getAuthFetchHeaders({
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  });
+  const res = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      reset_telegram: true,
+      reset_ic_weights: true,
+      reset_transitions: true,
+      notify_telegram: true,
+      ...payload,
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`Admin reset HTTP ${res.status}`);
+  }
+  return (await res.json()) as AdminScreenerResetResponse;
 }
 
 export async function fetchTelegramHistory(
@@ -546,15 +601,16 @@ export async function fetchTelegramHistory(
       signal,
     });
     if (!res.ok) {
-      return { items: [], active_positions: [] };
+      return { items: [], active_positions: [], reset_epoch: null };
     }
     const data = (await res.json()) as Partial<TelegramHistoryResponse>;
     return {
       items: Array.isArray(data?.items) ? data.items : [],
       active_positions: Array.isArray(data?.active_positions) ? data.active_positions : [],
+      reset_epoch: typeof data?.reset_epoch === "string" ? data.reset_epoch : null,
     };
   } catch {
-    return { items: [], active_positions: [] };
+    return { items: [], active_positions: [], reset_epoch: null };
   }
 }
 

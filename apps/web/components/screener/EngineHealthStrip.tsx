@@ -34,6 +34,7 @@ export interface EngineHealthStripProps {
   fastTrackedCount?: number | null;
   isLoading?: boolean;
   isFallback?: boolean;
+  adminSlot?: React.ReactNode;
 }
 
 export function EngineHealthStrip({
@@ -46,6 +47,7 @@ export function EngineHealthStrip({
   fastTrackedCount,
   isLoading = false,
   isFallback = false,
+  adminSlot = null,
 }: EngineHealthStripProps) {
   const { locale, tx } = useLocale();
   const [expanded, setExpanded] = React.useState(false);
@@ -277,21 +279,24 @@ export function EngineHealthStrip({
           )}
         </div>
 
-        <button
-          type="button"
-          data-testid="engine-health-toggle-ic"
-          aria-expanded={expanded}
-          onClick={() => setExpanded((v) => !v)}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-surface-2 text-xs font-medium text-text hover:border-accent transition-colors whitespace-nowrap shrink-0"
-        >
-          <SlidersHorizontal className="w-3 h-3 text-accent" />
-          <span>{tx("أوزان الميزات المتعلمة (IC)", "Learned IC Weights")}</span>
-          {expanded ? (
-            <ChevronUp className="w-3.5 h-3.5 text-muted" />
-          ) : (
-            <ChevronDown className="w-3.5 h-3.5 text-muted" />
-          )}
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {adminSlot}
+          <button
+            type="button"
+            data-testid="engine-health-toggle-ic"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-border bg-surface-2 text-xs font-medium text-text hover:border-accent transition-colors whitespace-nowrap shrink-0"
+          >
+            <SlidersHorizontal className="w-3 h-3 text-accent" />
+            <span>{tx("أوزان الميزات المتعلمة (IC)", "Learned IC Weights")}</span>
+            {expanded ? (
+              <ChevronUp className="w-3.5 h-3.5 text-muted" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-muted" />
+            )}
+          </button>
+        </div>
       </div>
 
       {expanded && (

@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
 
 from admin import require_admin
 from auth_core import MARKET_RATE_BUCKETS, check_sliding_window, extract_client_ip
@@ -14,6 +15,14 @@ from screener_telegram import get_telegram_dispatcher
 
 router = APIRouter(prefix="/api/v1/screener", tags=["screener"])
 telegram_router = APIRouter(prefix="/api/screener/telegram", tags=["screener"])
+admin_screener_router = APIRouter(prefix="/api/screener/admin", tags=["screener"])
+
+
+class AdminResetRequest(BaseModel):
+    reset_telegram: bool = True
+    reset_ic_weights: bool = True
+    reset_transitions: bool = True
+    notify_telegram: bool = True
 
 _SYMBOL_RE = re.compile(r"^[A-Za-z0-9.^=_-]{1,32}$")
 _EXTRA_SYMBOL_RE = re.compile(r"^[A-Za-z0-9.:^=_-]{1,32}$")
@@ -108,3 +117,46 @@ async def screener_telegram_test(
 ) -> Dict[str, Any]:
     """Admin-only connectivity check sending one test message via Telegram Bot API."""
     return await get_telegram_dispatcher().send_test_message()
+
+
+@admin_screener_router.post("/reset")
+async def screener_admin_reset(
+    payload: Optional[AdminResetRequest] = Body(default=None),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    """Admin-only explicit clean reset for active Telegram signals, transitions, and Learned IC Weights."""
+    opts = payload if payload is not None else AdminResetRequest()
+    dispatcher = get_telegram_dispatcher()
+    engine = get_screener_engine()
+
+    telegram_positions = 0
+    reset_epoch = dispatcher.get_history(limit=1)["reset_epoch"]
+    if opts.reset_telegram:
+        tg_res = dispatcher.reset_state()
+        telegram_positions = int(tg_res["telegram_positions"])
+        reset_epoch = str(tg_res["reset_epoch"])
+
+    oos_rows_deleted = 0
+    ic_weights_reset = False
+    if opts.reset_ic_weights or opts.reset_transitions:
+        eng_res = await engine.reset_engine_state(
+            reset_ic_weights=opts.reset_ic_weights,
+            reset_transitions=opts.reset_transitions,
+        )
+        oos_rows_deleted = int(eng_res["oos_rows_deleted"])
+        ic_weights_reset = bool(eng_res["ic_weights_reset"])
+
+    telegram_notified = False
+    if opts.notify_telegram:
+        telegram_notified = await dispatcher.send_reset_divider()
+
+    return {
+        "ok": True,
+        "reset_epoch": reset_epoch,
+        "cleared": {
+            "telegram_positions": telegram_positions,
+            "oos_rows_deleted": oos_rows_deleted,
+            "ic_weights_reset": ic_weights_reset,
+            "telegram_notified": telegram_notified,
+        },
+    }

@@ -7,6 +7,7 @@ import { ToastProvider } from "@/lib/toast";
 import {
   SignalTransitionFeed,
   mergeSignalTransitions,
+  RESET_EPOCH_STORAGE_KEY,
   TRANSITION_FEED_STORAGE_KEY,
   TRANSITION_CHIME_STORAGE_KEY,
 } from "@/components/screener/SignalTransitionFeed";
@@ -1204,7 +1205,7 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(suiTracking.textContent).toContain("+2.50%");
   });
 
-  it("renders Telegram tab with delivered entry & exit cards, hides #rank on exits, and shows Sent badge on active transitions", () => {
+  it("renders Telegram tab with ONLY active_positions, live Δ%, Trail Armed, auto-remove on exit, and empty state", () => {
     window.localStorage.setItem("mersadx:locale", "en");
 
     const btcActive = makeCoin("BTCUSDT", {
@@ -1231,6 +1232,7 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     });
 
     const telegramHistory = {
+      reset_epoch: "2026-12-26T01:00:00Z",
       items: [
         {
           id: "SOLUSDT:1h:exit_flipped:2000:2",
@@ -1238,7 +1240,7 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
           symbol: "SOLUSDT",
           timeframe: "1h",
           direction: "long" as const,
-          setup_rank: 3, // even if backend ever sent a rank, UI must hide it on exits
+          setup_rank: null,
           confluence_tier: "fuel_aligned",
           setup_archetype: "dip_accumulation",
           dominant_regime: "trend",
@@ -1250,24 +1252,6 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
           lcb_atr: -0.25,
           sent_at: "2026-12-26T00:00:00Z",
         },
-        {
-          id: "BTCUSDT:1h:entry:1000:1",
-          event_type: "entry" as const,
-          symbol: "BTCUSDT",
-          timeframe: "1h",
-          direction: "long" as const,
-          setup_rank: 1,
-          confluence_tier: "full_confluence",
-          setup_archetype: "squeeze_ignition",
-          dominant_regime: "coil",
-          entry_price: 90000,
-          exit_price: null,
-          delta_pct: null,
-          hold_duration: null,
-          ev_atr: 0.55,
-          lcb_atr: 0.24,
-          sent_at: "2026-12-25T23:00:00Z",
-        },
       ],
       active_positions: [
         {
@@ -1275,17 +1259,25 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
           timeframe: "1h",
           direction: "long" as const,
           entry_price: 90000,
+          current_price: 92700,
+          delta_pct: 3.0,
+          peak_pct: 4.5,
+          trailing_armed: true,
           entered_at: "2026-12-25T23:00:00Z",
+          sent_at: "2026-12-25T23:00:00Z",
+          held_sec: 5400,
           setup_rank: 1,
           confluence_tier: "full_confluence",
           setup_archetype: "squeeze_ignition",
           dominant_regime: "coil",
+          ev_atr: 0.55,
+          lcb_atr: 0.24,
         },
       ],
     };
 
     const onAnalyzeWithAI = vi.fn();
-    wrap(
+    const { rerender } = wrap(
       <SignalTransitionFeed
         coins={[btcActive, ethRegular]}
         timeframe="1h"
@@ -1299,31 +1291,122 @@ describe("Phase G Slice G3 — SignalTransitionFeed, Hybrid Scanner & AI Chat Br
     expect(screen.getByTestId("transition-tg-sent-BTCUSDT")).toBeTruthy();
     expect(screen.queryByTestId("transition-tg-sent-ETHUSDT")).toBeNull();
 
-    // Switch to Telegram (2) tab
+    // Switch to Telegram (1) tab — closed SOLUSDT exit MUST NOT appear!
     const tgTab = screen.getByTestId("transition-type-telegram");
-    expect(tgTab.textContent).toContain("Telegram (2)");
+    expect(tgTab.textContent).toContain("Telegram (1)");
     fireEvent.click(tgTab);
 
-    // Both exit_flipped and entry cards render in newest-first order
-    const cards = screen.getAllByTestId(/^telegram-history-entry-/);
-    expect(cards).toHaveLength(2);
-    expect(cards[0].getAttribute("data-testid")).toBe("telegram-history-entry-SOLUSDT-exit_flipped");
-    expect(cards[1].getAttribute("data-testid")).toBe("telegram-history-entry-BTCUSDT-entry");
+    const cards = screen.getAllByTestId(/^telegram-active-entry-/);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].getAttribute("data-testid")).toBe("telegram-active-entry-BTCUSDT");
+    expect(screen.queryByTestId("telegram-active-entry-SOLUSDT")).toBeNull();
 
-    // Badges, #rank visibility (shown on entry, hidden on exit), delta%, hold duration
-    expect(screen.getByTestId("telegram-badge-BTCUSDT-entry").textContent).toContain("SENT · ENTRY");
-    expect(screen.getByTestId("telegram-badge-SOLUSDT-exit_flipped").textContent).toContain("SENT · EXIT · FLIPPED");
+    expect(screen.getByTestId("telegram-badge-BTCUSDT-active").textContent).toContain("ACTIVE");
     expect(screen.getByTestId("telegram-rank-BTCUSDT").textContent).toBe("#1");
-    expect(screen.queryByTestId("telegram-rank-SOLUSDT")).toBeNull();
-    expect(screen.getByTestId("telegram-delta-SOLUSDT-exit_flipped").textContent).toBe("+5.00%");
-    expect(screen.getByTestId("telegram-hold-SOLUSDT").textContent).toContain("1h 24m");
-    expect(cards[0].textContent).toContain("Fuel");
-    expect(cards[1].textContent).toContain("Full");
-    expect(cards[1].textContent).toContain("$90,000.00");
+    expect(screen.getByTestId("telegram-delta-BTCUSDT").textContent).toBe("+3.00%");
+    expect(screen.getByTestId("telegram-peak-BTCUSDT").textContent).toContain("+4.50%");
+    expect(screen.getByTestId("telegram-trail-armed-BTCUSDT").textContent).toContain("Trail Armed");
+    expect(screen.getByTestId("telegram-hold-BTCUSDT").textContent).toContain("1h 30m");
+    expect(cards[0].textContent).toContain("Full");
+    expect(cards[0].textContent).toContain("$90,000.00");
 
     // Watchlist and AI buttons exist and work
-    expect(screen.getByTestId("telegram-watchlist-btn-SOLUSDT")).toBeTruthy();
+    expect(screen.getByTestId("telegram-watchlist-btn-BTCUSDT")).toBeTruthy();
     fireEvent.click(screen.getByTestId("telegram-ai-btn-BTCUSDT"));
     expect(onAnalyzeWithAI).toHaveBeenCalledWith("BTCUSDT", expect.objectContaining({ symbol: "BTCUSDT" }));
+
+    // When position exits (active_positions becomes empty), card vanishes and clean empty state renders
+    rerender(
+      <LocaleProvider>
+        <ChartProvider>
+          <ToastProvider>
+            <SignalTransitionFeed
+              coins={[btcActive, ethRegular]}
+              timeframe="1h"
+              telegramHistory={{ ...telegramHistory, active_positions: [] }}
+              onSelectSymbol={vi.fn()}
+              onAnalyzeWithAI={onAnalyzeWithAI}
+            />
+          </ToastProvider>
+        </ChartProvider>
+      </LocaleProvider>
+    );
+    expect(screen.getByTestId("transition-type-telegram").textContent).toContain("Telegram (0)");
+    expect(screen.getByTestId("telegram-history-empty").textContent).toBe(
+      "No active Telegram signals — closed exits stay archived as replies in Telegram."
+    );
+  });
+
+  it("clears stale browser transition cards when backend reset_epoch advances", () => {
+    window.localStorage.setItem("mersadx:locale", "en");
+    window.sessionStorage.setItem(RESET_EPOCH_STORAGE_KEY, "2026-12-26T00:00:00Z");
+    window.sessionStorage.setItem(
+      TRANSITION_FEED_STORAGE_KEY,
+      JSON.stringify([
+        {
+          key: "OLDUSDT:1h:entered:long:1",
+          symbol: "OLDUSDT",
+          timeframe: "1h",
+          transition: "entered",
+          direction: "long",
+          isActionable: true,
+          expectedValueAtr: 0.4,
+          evLcb: 0.1,
+          dominantRegime: "coil",
+          dominantRegimeProb: 0.6,
+          whaleRetailDivergence: null,
+          fundingRate: null,
+          positioningTier: "bulk_only",
+          enteredAt: null,
+          entryPrice: null,
+          returnSinceEntryPct: null,
+          activeAgeSeconds: null,
+          topDriverLabelEn: null,
+          topDriverLabelAr: null,
+          topDriverFeature: null,
+          timestampMs: Date.now(),
+          coin: makeCoin("OLDUSDT"),
+        },
+      ])
+    );
+
+    const { rerender } = wrap(
+      <SignalTransitionFeed
+        coins={[]}
+        timeframe="1h"
+        telegramHistory={{
+          items: [],
+          active_positions: [],
+          reset_epoch: "2026-12-26T00:00:00Z",
+        }}
+        onSelectSymbol={vi.fn()}
+        onAnalyzeWithAI={vi.fn()}
+      />
+    );
+    expect(screen.getByTestId("transition-entry-OLDUSDT-entered")).toBeTruthy();
+
+    rerender(
+      <LocaleProvider>
+        <ChartProvider>
+          <ToastProvider>
+            <SignalTransitionFeed
+              coins={[]}
+              timeframe="1h"
+              telegramHistory={{
+                items: [],
+                active_positions: [],
+                reset_epoch: "2026-12-26T05:00:00Z",
+              }}
+              onSelectSymbol={vi.fn()}
+              onAnalyzeWithAI={vi.fn()}
+            />
+          </ToastProvider>
+        </ChartProvider>
+      </LocaleProvider>
+    );
+
+    expect(screen.queryByTestId("transition-entry-OLDUSDT-entered")).toBeNull();
+    expect(window.sessionStorage.getItem(RESET_EPOCH_STORAGE_KEY)).toBe("2026-12-26T05:00:00Z");
+    expect(window.sessionStorage.getItem(TRANSITION_FEED_STORAGE_KEY)).toBe("[]");
   });
 });

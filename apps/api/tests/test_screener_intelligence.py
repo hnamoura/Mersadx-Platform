@@ -2375,6 +2375,62 @@ def test_igniting_non_chop_outranks_chop_and_dead_volume_and_blocks_igniting():
     assert chop["setup_ranking"]["setup_rank"] > ign["setup_ranking"]["setup_rank"]
 
 
+@pytest.mark.asyncio
+async def test_cold_start_zero_sample_ic_weights_and_admin_reset_engine_state():
+    store = ScreenerStorage(supabase_url="", service_role_key="")
+    await store.insert_snapshots(
+        [
+            {
+                "symbol": "BTCUSDT",
+                "timeframe": "1h",
+                "market": "crypto",
+                "z_vector": {"atr_pct": 0.4},
+                "regime_probs": {"coil": 0.5, "trend": 0.2, "chop": 0.2, "squeeze_stress": 0.1},
+                "entry_price": 90000.0,
+                "entry_atr": 1200.0,
+                "y_4h": 1.1,
+                "resolved_at": datetime.now(timezone.utc).isoformat(),
+            }
+        ]
+    )
+    engine = AdaptiveScreenerEngine(collector=DerivativesCollector(), storage=store)
+    engine._prev_state[("crypto", "1h", "BTCUSDT")] = {"direction": "long"}
+
+    res = await engine.reset_engine_state(reset_ic_weights=True, reset_transitions=True)
+    assert res["oos_rows_deleted"] == 1
+    assert res["ic_weights_reset"] is True
+    assert engine._prev_state == {}
+
+    health = await engine.get_engine_health("crypto", "1h")
+    assert health["sample_count"] == 0
+    assert health["oos_hit_rate"] is None
+    assert health["mean_realized_ev_atr"] is None
+    for reg_weights in health["learned_ic_weights"].values():
+        assert all(w == 0.0 for w in reg_weights.values())
+
+    # Scoring with 0 resolved snapshots yields finite outputs and zero errors
+    scored, _ = engine.score_cross_section(
+        candidates=[
+            {
+                "symbol": "SOLUSDT",
+                "price": 180.0,
+                "atr": 4.0,
+                "price_change_pct": 1.5,
+                "raw_features": {"atr_pct": 2.2, "kaufman_efficiency": 0.4},
+                "z_self": {"atr_pct": 0.1, "kaufman_efficiency": 0.2},
+                "derivatives": {"exchange_source": "bybit", "positioning_tier": "bulk_only"},
+            }
+        ],
+        resolved_snapshots=[],
+        timeframe="1h",
+        market="crypto",
+    )
+    assert len(scored) == 1
+    assert math.isfinite(scored[0]["quant"]["expected_value_atr"])
+    assert math.isfinite(scored[0]["quant"]["ev_lcb"])
+
+
+
 
 
 

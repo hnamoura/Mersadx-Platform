@@ -461,6 +461,45 @@ class ScreenerStorage:
                 self._switch_to_memory(f"Supabase ic_state select error: {exc}")
         return self._mem_ic_state.get(key)
 
+    async def clear_all(self) -> int:
+        """Delete all OOS snapshots and learned IC state (explicit admin reset ONLY)."""
+        mem_deleted = sum(len(q) for q in self._mem_snapshots.values())
+        sb_deleted: Optional[int] = None
+        if self._can_use_supabase():
+            try:
+                client = await self._get_client()
+                resp_snaps = await client.delete(
+                    f"{self._url}/rest/v1/screener_shadow_snapshots",
+                    headers=self._headers("return=representation"),
+                    params={"id": "not.is.null"},
+                )
+                if resp_snaps.status_code in (200, 204):
+                    self._persistence_mode = "supabase"
+                    if resp_snaps.status_code == 200 and isinstance(resp_snaps.json(), list):
+                        sb_deleted = len(resp_snaps.json())
+                    else:
+                        sb_deleted = 0
+                elif self._is_missing_table_response(resp_snaps):
+                    self._switch_to_memory(f"screener_shadow_snapshots not migrated ({resp_snaps.status_code})")
+                else:
+                    logger.warning("Supabase snapshots reset failed (%s)", resp_snaps.status_code)
+
+                resp_ic = await client.delete(
+                    f"{self._url}/rest/v1/screener_ic_state",
+                    headers=self._headers("return=minimal"),
+                    params={"id": "not.is.null"},
+                )
+                if resp_ic.status_code not in (200, 204) and self._is_missing_table_response(resp_ic):
+                    self._switch_to_memory(f"screener_ic_state not migrated ({resp_ic.status_code})")
+            except Exception as exc:
+                self._switch_to_memory(f"Supabase clear_all error: {exc}")
+
+        self._mem_snapshots.clear()
+        self._mem_ic_state.clear()
+        self._dedupe_buckets.clear()
+        self._last_prune_mono = -PRUNE_INTERVAL_SEC
+        return sb_deleted if sb_deleted is not None else mem_deleted
+
 
 _default_storage: Optional[ScreenerStorage] = None
 

@@ -3213,12 +3213,17 @@ async def step_funded_challenge(
 # ── Admin Router (imported last to avoid circular import with main helpers) ──
 from admin import router as admin_router  # noqa: E402
 from ai_chat import router as ai_chat_router  # noqa: E402
-from screener_router import router as screener_router, telegram_router as screener_telegram_router  # noqa: E402
+from screener_router import (  # noqa: E402
+    admin_screener_router as screener_admin_router,
+    router as screener_router,
+    telegram_router as screener_telegram_router,
+)
 
 app.include_router(admin_router)
 app.include_router(ai_chat_router)
 app.include_router(screener_router)
 app.include_router(screener_telegram_router)
+app.include_router(screener_admin_router)
 
 if __name__ == "__main__":
     import uvicorn

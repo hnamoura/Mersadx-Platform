@@ -1,4 +1,4 @@
-"""$0 anti-spam Telegram Bot API signal dispatcher for high-conviction screener setups.
+"""$0 anti-spam Telegram Bot API signal dispatcher with decoupled ATR/structure lifecycle.
 
 Hard guarantees:
 - Zero paid dependencies: uses direct Telegram Bot API via httpx.AsyncClient.
@@ -7,6 +7,8 @@ Hard guarantees:
 - Completely skipped under PYTEST_CURRENT_TEST unless explicitly opted in via mocked transport.
 - Zero secrets leaked in logs, status responses, or error messages.
 - Zero fabricated metrics: None / non-finite fields are cleanly omitted.
+- Decoupled position lifecycle: never fires exits on raw screener flickers or missing coins.
+- Reply-to-original-entry threading: stores result.message_id per chat_id on entry/flip.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ import os
 import threading
 import time
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Deque, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import quote
@@ -38,6 +40,26 @@ _DEFAULT_MAX_PER_SCAN = 5
 _DEFAULT_MIN_INTERVAL_SEC = 1.5
 _DEFAULT_TIMEOUT_SEC = 8.0
 _MAX_RETRY_AFTER_SEC = 30.0
+_DEFAULT_MIN_LCB = 0.02
+_DEFAULT_MIN_STUDIED_RATIO = 0.80
+_DEFAULT_MIN_HOLD_CANDLES = 1.0
+_DEFAULT_EXIT_CONFIRM_SCANS = 3
+_FALLBACK_STOP_PCT = 0.025
+_FALLBACK_TRAIL_ARM_PCT = 0.02
+_FALLBACK_TRAIL_GIVEBACK_PCT = 0.01
+
+_TIMEFRAME_SECONDS: Dict[str, float] = {
+    "1m": 60.0,
+    "5m": 300.0,
+    "15m": 900.0,
+    "30m": 1800.0,
+    "1h": 3600.0,
+    "2h": 7200.0,
+    "4h": 14400.0,
+    "6h": 21600.0,
+    "12h": 43200.0,
+    "1d": 86400.0,
+}
 
 _ARCHETYPE_LABELS: Dict[str, Tuple[str, str]] = {
     "dip_accumulation": ("Dip → Pump", "تجميع عند الهبوط"),
@@ -66,6 +88,14 @@ _REGIME_LABELS: Dict[str, Tuple[str, str]] = {
     "squeeze_stress": ("Squeeze", "ضغط تصفية"),
 }
 
+_EXIT_REASON_LABELS: Dict[str, Tuple[str, str]] = {
+    "flipped": ("🔄 Reversed (Flipped)", "انعكاس الإشارة"),
+    "invalidated": ("⛔ Stop / Invalidated", "كسر وقف الخسارة"),
+    "profit_lock": ("🎯 Trailing Profit Lock", "جني أرباح متحرك"),
+    "thesis_decay": ("⏳ Thesis Expired", "انتهاء زخم الإشارة"),
+    "exited": ("Signal Exited", "انتهاء الإشارة"),
+}
+
 _NEW_TRANSITIONS = frozenset({"new", "entered"})
 _FLIP_TRANSITIONS = frozenset({"flip", "flipped"})
 _EXIT_TRANSITIONS = frozenset({"exit", "exited"})
@@ -80,6 +110,8 @@ _DROP_REASON_KEYS: Tuple[str, ...] = (
     "extended",
     "rank",
     "confluence",
+    "low_lcb",
+    "warming",
     "not_actionable",
     "cooldown",
     "no_loop",
@@ -103,6 +135,10 @@ _VALID_MIN_CONFLUENCE: Dict[str, str] = {
     "full": "full",
     "full_confluence": "full",
 }
+
+
+def _candle_seconds(timeframe: str) -> float:
+    return _TIMEFRAME_SECONDS.get((timeframe or "1h").strip().lower(), 3600.0)
 
 
 def confluence_tier_rank(raw: Any) -> int:
@@ -129,10 +165,109 @@ def normalize_transition(raw: Any) -> str:
     return val or "steady"
 
 
+def _finite(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _finite_int(val: Any) -> Optional[int]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = int(val)
+    except (TypeError, ValueError):
+        return None
+    return num
+
+
+def _parse_bool(raw: Optional[str], default: bool) -> bool:
+    if raw is None:
+        return default
+    val = raw.strip().lower()
+    if not val:
+        return default
+    if val in ("1", "true", "yes", "on"):
+        return True
+    if val in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _parse_int(raw: Optional[str], default: int, minimum: int = 0) -> int:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return max(minimum, int(raw.strip()))
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_optional_int(raw: Optional[str], minimum: int = 0) -> Optional[int]:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return max(minimum, int(raw.strip()))
+    except (TypeError, ValueError):
+        return None
+
+
+def _parse_float(raw: Optional[str], default: float, minimum: Optional[float] = None, maximum: Optional[float] = None) -> float:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        val = float(raw.strip())
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(val):
+        return default
+    if minimum is not None:
+        val = max(minimum, val)
+    if maximum is not None:
+        val = min(maximum, val)
+    return val
+
+
+def _parse_optional_float(raw: Optional[str], minimum: Optional[float] = None) -> Optional[float]:
+    if raw is None or not raw.strip():
+        return None
+    try:
+        val = float(raw.strip())
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(val):
+        return None
+    if minimum is not None:
+        val = max(minimum, val)
+    return val
+
+
+def _parse_csv(raw: Optional[str], default: Sequence[str], *, lower: bool = False) -> Tuple[str, ...]:
+    if raw is None or not raw.strip():
+        return tuple(default)
+    items = []
+    seen = set()
+    for part in raw.split(","):
+        s = part.strip()
+        if lower:
+            s = s.lower()
+        if not s or s in seen:
+            continue
+        seen.add(s)
+        items.append(s)
+    return tuple(items) if items else tuple(default)
+
+
 def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
-    """Normalize key paths across signal_state, setup_ranking, and top-level fields."""
+    """Normalize key paths across signal_state, setup_ranking, quant, and top-level fields."""
     sig = coin.get("signal_state") if isinstance(coin.get("signal_state"), Mapping) else {}
     sr = coin.get("setup_ranking") if isinstance(coin.get("setup_ranking"), Mapping) else {}
+    q = coin.get("quant") if isinstance(coin.get("quant"), Mapping) else {}
+    raw_feat = coin.get("raw_features") if isinstance(coin.get("raw_features"), Mapping) else {}
 
     raw_transition = sig.get("transition") if sig.get("transition") is not None else coin.get("transition")
     transition = normalize_transition(raw_transition)
@@ -183,25 +318,47 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
         or ""
     ).strip().lower()
 
+    live_px = _finite(coin.get("price"))
+    if live_px is not None and live_px <= 0.0:
+        live_px = None
+
     entry_px = _finite(sig.get("entry_price"))
     if entry_px is None or entry_px <= 0.0:
         entry_px = _finite(coin.get("entry_price"))
     if entry_px is None or entry_px <= 0.0:
-        entry_px = _finite(coin.get("price"))
+        entry_px = live_px
     if entry_px is not None and entry_px <= 0.0:
         entry_px = None
 
-    q = coin.get("quant") if isinstance(coin.get("quant"), Mapping) else {}
     ev_atr = _finite(sig.get("smoothed_ev"))
     if ev_atr is None:
         ev_atr = _finite(q.get("expected_value_atr"))
+    if ev_atr is None:
+        ev_atr = _finite(coin.get("ev_atr"))
+
     lcb_atr = _finite(sig.get("smoothed_ev_lcb"))
     if lcb_atr is None:
         lcb_atr = _finite(q.get("ev_lcb"))
+    if lcb_atr is None:
+        lcb_atr = _finite(coin.get("ev_lcb"))
 
-    live_px = _finite(coin.get("price"))
-    if live_px is not None and live_px <= 0.0:
-        live_px = None
+    atr_val = _finite(coin.get("atr"))
+    if atr_val is not None and atr_val <= 0.0:
+        atr_val = None
+    atr_pct = _finite(coin.get("atr_pct"))
+    if atr_pct is None:
+        atr_pct = _finite(raw_feat.get("atr_pct"))
+    if atr_pct is not None and atr_pct <= 0.0:
+        atr_pct = None
+    if atr_val is None and atr_pct is not None and entry_px is not None and entry_px > 0.0:
+        atr_val = entry_px * (atr_pct / 100.0)
+
+    mae_atr = _finite(q.get("expected_mae_atr"))
+    if mae_atr is None:
+        mae_atr = _finite(coin.get("mae_atr"))
+    mfe_atr = _finite(q.get("expected_mfe_atr"))
+    if mfe_atr is None:
+        mfe_atr = _finite(coin.get("mfe_atr"))
 
     return {
         "transition": transition,
@@ -217,67 +374,13 @@ def _extract_coin_fields(coin: Mapping[str, Any]) -> Dict[str, Any]:
         "building_direction": building_direction,
         "entry_price": entry_px,
         "price": live_px,
+        "atr": atr_val,
+        "atr_pct": atr_pct,
+        "mae_atr": mae_atr,
+        "mfe_atr": mfe_atr,
         "ev_atr": ev_atr,
         "lcb_atr": lcb_atr,
     }
-
-
-def _parse_bool(raw: Optional[str], default: bool) -> bool:
-    if raw is None:
-        return default
-    val = raw.strip().lower()
-    if not val:
-        return default
-    if val in ("1", "true", "yes", "on"):
-        return True
-    if val in ("0", "false", "no", "off"):
-        return False
-    return default
-
-
-def _parse_int(raw: Optional[str], default: int, minimum: int = 0) -> int:
-    if raw is None or not raw.strip():
-        return default
-    try:
-        return max(minimum, int(raw.strip()))
-    except (TypeError, ValueError):
-        return default
-
-
-def _parse_csv(raw: Optional[str], default: Sequence[str], *, lower: bool = False) -> Tuple[str, ...]:
-    if raw is None or not raw.strip():
-        return tuple(default)
-    items = []
-    seen = set()
-    for part in raw.split(","):
-        s = part.strip()
-        if lower:
-            s = s.lower()
-        if not s or s in seen:
-            continue
-        seen.add(s)
-        items.append(s)
-    return tuple(items) if items else tuple(default)
-
-
-def _finite(val: Any) -> Optional[float]:
-    if val is None or isinstance(val, bool):
-        return None
-    try:
-        num = float(val)
-    except (TypeError, ValueError):
-        return None
-    return num if math.isfinite(num) else None
-
-
-def _finite_int(val: Any) -> Optional[int]:
-    if val is None or isinstance(val, bool):
-        return None
-    try:
-        num = int(val)
-    except (TypeError, ValueError):
-        return None
-    return num
 
 
 def _sanitize_secret(text: str, token: str) -> str:
@@ -316,6 +419,17 @@ def _format_duration(seconds: float) -> str:
     return f"{secs}s"
 
 
+def _compute_directional_pct(entry_price: Optional[float], price: Optional[float], direction: str) -> Optional[float]:
+    if entry_price is None or price is None or entry_price <= 0.0 or price <= 0.0:
+        return None
+    raw = (
+        ((entry_price - price) / entry_price) * 100.0
+        if direction == "short"
+        else ((price - entry_price) / entry_price) * 100.0
+    )
+    return round(raw, 4) if math.isfinite(raw) else None
+
+
 def _build_coin_reply_markup(symbol_raw: str, public_url: str) -> Dict[str, Any]:
     base = (public_url or _DEFAULT_PUBLIC_URL).strip().rstrip("/") or _DEFAULT_PUBLIC_URL
     quoted_sym = quote(symbol_raw, safe="")
@@ -342,6 +456,20 @@ def _parse_directions(raw: Optional[str]) -> Tuple[str, ...]:
     return tuple(parsed) if parsed else ("long", "short")
 
 
+def _is_universe_warm(engine_health: Optional[Mapping[str, Any]], min_studied_ratio: float) -> bool:
+    if not engine_health:
+        return True
+    total = _finite(engine_health.get("universe_total"))
+    if total is None:
+        total = _finite(engine_health.get("universe_size"))
+    studied = _finite(engine_health.get("universe_studied"))
+    if studied is None:
+        studied = _finite(engine_health.get("studied_count"))
+    if total is None or total <= 0.0 or studied is None:
+        return True
+    return (studied / total) >= min_studied_ratio
+
+
 @dataclass(frozen=True)
 class TelegramConfig:
     bot_token: str
@@ -351,6 +479,12 @@ class TelegramConfig:
     directions: Tuple[str, ...]
     max_rank: int
     min_confluence: str
+    min_lcb: float
+    min_studied_ratio: float
+    stop_atr_mult: Optional[float]
+    min_hold_candles: float
+    exit_confirm_scans: int
+    post_exit_cooldown_sec: Optional[int]
     include_igniting_building: bool
     alert_exits: bool
     cooldown_sec: int
@@ -374,6 +508,25 @@ def load_telegram_config() -> TelegramConfig:
     directions = _parse_directions(os.getenv("TELEGRAM_ALERT_DIRECTIONS"))
     max_rank = _parse_int(os.getenv("TELEGRAM_MAX_RANK"), 5, minimum=1)
     min_confluence = _parse_min_confluence(os.getenv("TELEGRAM_MIN_CONFLUENCE"), "fuel")
+    min_lcb = _parse_float(os.getenv("TELEGRAM_MIN_LCB"), _DEFAULT_MIN_LCB)
+    min_studied_ratio = _parse_float(
+        os.getenv("TELEGRAM_MIN_STUDIED_RATIO"),
+        _DEFAULT_MIN_STUDIED_RATIO,
+        minimum=0.0,
+        maximum=1.0,
+    )
+    stop_atr_mult = _parse_optional_float(os.getenv("TELEGRAM_STOP_ATR_MULT"), minimum=0.1)
+    min_hold_candles = _parse_float(
+        os.getenv("TELEGRAM_MIN_HOLD_CANDLES"),
+        _DEFAULT_MIN_HOLD_CANDLES,
+        minimum=0.0,
+    )
+    exit_confirm_scans = _parse_int(
+        os.getenv("TELEGRAM_EXIT_CONFIRM_SCANS"),
+        _DEFAULT_EXIT_CONFIRM_SCANS,
+        minimum=1,
+    )
+    post_exit_cooldown_sec = _parse_optional_int(os.getenv("TELEGRAM_POST_EXIT_COOLDOWN_SEC"), minimum=0)
     include_igniting_building = _parse_bool(os.getenv("TELEGRAM_INCLUDE_IGNITING_BUILDING"), False)
     alert_exits = _parse_bool(os.getenv("TELEGRAM_ALERT_EXITS"), True)
     cooldown_sec = _parse_int(os.getenv("TELEGRAM_COOLDOWN_SEC"), 2700, minimum=0)
@@ -393,12 +546,196 @@ def load_telegram_config() -> TelegramConfig:
         directions=directions,
         max_rank=max_rank,
         min_confluence=min_confluence,
+        min_lcb=min_lcb,
+        min_studied_ratio=min_studied_ratio,
+        stop_atr_mult=stop_atr_mult,
+        min_hold_candles=min_hold_candles,
+        exit_confirm_scans=exit_confirm_scans,
+        post_exit_cooldown_sec=post_exit_cooldown_sec,
         include_igniting_building=include_igniting_building,
         alert_exits=alert_exits,
         cooldown_sec=cooldown_sec,
         lang=lang,
         public_url=public_url,
     )
+
+
+@dataclass
+class _TrackedPosition:
+    alert_id: Optional[str]
+    symbol: str
+    timeframe: str
+    direction: str
+    entry_price: Optional[float]
+    current_price: Optional[float]
+    peak_price: Optional[float]
+    delta_pct: Optional[float]
+    peak_pct: Optional[float]
+    entry_atr: Optional[float]
+    entry_mae_atr: Optional[float]
+    entry_mfe_atr: Optional[float]
+    entered_at: float
+    sent_message_ids: Dict[str, int] = field(default_factory=dict)
+    decay_scans: int = 0
+    trailing_armed: bool = False
+    stop_price: Optional[float] = None
+    trail_stop_price: Optional[float] = None
+    setup_rank: Optional[int] = None
+    confluence_tier: Optional[str] = None
+    setup_archetype: Optional[str] = None
+    dominant_regime: Optional[str] = None
+    ev_atr: Optional[float] = None
+    lcb_atr: Optional[float] = None
+    sent_at: Optional[str] = None
+
+    @classmethod
+    def from_entry(
+        cls,
+        *,
+        alert_id: Optional[str],
+        symbol: str,
+        timeframe: str,
+        direction: str,
+        fields: Mapping[str, Any],
+        entered_at: float,
+        config: TelegramConfig,
+        rank: Optional[int],
+    ) -> "_TrackedPosition":
+        entry_px = _finite(fields.get("entry_price"))
+        if entry_px is not None and entry_px <= 0.0:
+            entry_px = None
+        entry_atr = _finite(fields.get("atr"))
+        if entry_atr is not None and entry_atr <= 0.0:
+            entry_atr = None
+        entry_mae = _finite(fields.get("mae_atr"))
+        entry_mfe = _finite(fields.get("mfe_atr"))
+
+        stop_price: Optional[float] = None
+        if entry_px is not None:
+            mae_abs = abs(entry_mae) if (entry_mae is not None and entry_mae != 0.0) else 1.2
+            stop_mult = (
+                config.stop_atr_mult
+                if config.stop_atr_mult is not None
+                else max(1.0, min(1.8, mae_abs))
+            )
+            if entry_atr is not None and entry_atr > 0.0:
+                stop_dist = stop_mult * entry_atr
+            else:
+                stop_dist = entry_px * _FALLBACK_STOP_PCT
+            stop_price = entry_px + stop_dist if direction == "short" else max(0.0, entry_px - stop_dist)
+
+        sent_at_iso = datetime.fromtimestamp(entered_at, tz=timezone.utc).isoformat()
+        return cls(
+            alert_id=alert_id,
+            symbol=symbol,
+            timeframe=timeframe,
+            direction=direction,
+            entry_price=entry_px,
+            current_price=entry_px,
+            peak_price=entry_px,
+            delta_pct=0.0 if entry_px is not None else None,
+            peak_pct=0.0 if entry_px is not None else None,
+            entry_atr=entry_atr,
+            entry_mae_atr=entry_mae,
+            entry_mfe_atr=entry_mfe,
+            entered_at=entered_at,
+            stop_price=stop_price,
+            setup_rank=rank,
+            confluence_tier=fields.get("confluence_tier") or None,
+            setup_archetype=fields.get("setup_archetype") or None,
+            dominant_regime=fields.get("dominant_regime") or None,
+            ev_atr=_finite(fields.get("ev_atr")),
+            lcb_atr=_finite(fields.get("lcb_atr")),
+            sent_at=sent_at_iso,
+        )
+
+    def update_live(self, fields: Mapping[str, Any]) -> None:
+        live_px = _finite(fields.get("price"))
+        if live_px is not None and live_px > 0.0:
+            self.current_price = live_px
+            if self.entry_price is not None and self.entry_price > 0.0:
+                if self.peak_price is None or self.peak_price <= 0.0:
+                    self.peak_price = live_px
+                elif self.direction == "short":
+                    self.peak_price = min(self.peak_price, live_px)
+                else:
+                    self.peak_price = max(self.peak_price, live_px)
+
+                self.delta_pct = _compute_directional_pct(self.entry_price, self.current_price, self.direction)
+                self.peak_pct = _compute_directional_pct(self.entry_price, self.peak_price, self.direction)
+
+                arm_dist = (
+                    1.0 * self.entry_atr
+                    if (self.entry_atr is not None and self.entry_atr > 0.0)
+                    else self.entry_price * _FALLBACK_TRAIL_ARM_PCT
+                )
+                giveback = (
+                    0.5 * self.entry_atr
+                    if (self.entry_atr is not None and self.entry_atr > 0.0)
+                    else self.entry_price * _FALLBACK_TRAIL_GIVEBACK_PCT
+                )
+                if self.direction == "short":
+                    if self.peak_price <= self.entry_price - arm_dist:
+                        self.trailing_armed = True
+                        cand_trail = min(self.entry_price * 0.999, self.peak_price + giveback)
+                        self.trail_stop_price = (
+                            cand_trail
+                            if self.trail_stop_price is None
+                            else min(self.trail_stop_price, cand_trail)
+                        )
+                else:
+                    if self.peak_price >= self.entry_price + arm_dist:
+                        self.trailing_armed = True
+                        cand_trail = max(self.entry_price * 1.001, self.peak_price - giveback)
+                        self.trail_stop_price = (
+                            cand_trail
+                            if self.trail_stop_price is None
+                            else max(self.trail_stop_price, cand_trail)
+                        )
+
+        if fields.get("ev_atr") is not None:
+            self.ev_atr = _finite(fields.get("ev_atr"))
+        if fields.get("lcb_atr") is not None:
+            self.lcb_atr = _finite(fields.get("lcb_atr"))
+        if fields.get("dominant_regime"):
+            self.dominant_regime = str(fields.get("dominant_regime"))
+        if fields.get("setup_rank") is not None:
+            self.setup_rank = _finite_int(fields.get("setup_rank"))
+
+    def to_active_dict(self, now_s: float) -> Dict[str, Any]:
+        held_sec = max(0, int(round(now_s - self.entered_at)))
+        entered_iso = datetime.fromtimestamp(self.entered_at, tz=timezone.utc).isoformat()
+        return {
+            "symbol": self.symbol,
+            "timeframe": self.timeframe,
+            "direction": self.direction,
+            "entry_price": self.entry_price,
+            "current_price": self.current_price,
+            "peak_price": self.peak_price,
+            "delta_pct": self.delta_pct,
+            "peak_pct": self.peak_pct,
+            "trailing_armed": self.trailing_armed,
+            "stop_price": self.stop_price,
+            "trail_stop_price": self.trail_stop_price,
+            "entered_at": entered_iso,
+            "sent_at": self.sent_at or entered_iso,
+            "held_sec": held_sec,
+            "setup_rank": self.setup_rank,
+            "confluence_tier": self.confluence_tier,
+            "setup_archetype": self.setup_archetype,
+            "dominant_regime": self.dominant_regime,
+            "ev_atr": self.ev_atr,
+            "lcb_atr": self.lcb_atr,
+        }
+
+
+@dataclass(frozen=True)
+class _QueueItem:
+    config: TelegramConfig
+    text: str
+    reply_markup: Optional[Dict[str, Any]]
+    history_meta: Optional[Dict[str, Any]]
+    reply_to_map: Optional[Dict[str, int]] = None
 
 
 def _evaluate_coin_qualification(
@@ -415,6 +752,7 @@ def _evaluate_coin_qualification(
     ignition_status = f["ignition_status"]
     confluence_tier = f["confluence_tier"]
     rank = f["setup_rank"]
+    lcb_atr = f["lcb_atr"]
 
     min_conf_rank = confluence_tier_rank(config.min_confluence)
 
@@ -432,6 +770,8 @@ def _evaluate_coin_qualification(
             return None, "direction"
         if confluence_tier_rank(confluence_tier) < min_conf_rank:
             return None, "confluence"
+        if lcb_atr is None or lcb_atr < config.min_lcb:
+            return None, "low_lcb"
         return (0, rank, direction, "confirmed"), None
 
     if transition == "building":
@@ -464,6 +804,8 @@ def _evaluate_coin_qualification(
             return None, "direction"
         if confluence_tier_rank(confluence_tier) < min_conf_rank:
             return None, "confluence"
+        if lcb_atr is None or lcb_atr < config.min_lcb:
+            return None, "low_lcb"
         return (0, rank, direction, "confirmed"), None
 
     return None, "transition"
@@ -539,7 +881,6 @@ def format_signal_message(
         lines.append(hdr_en)
         lines.append(hdr_ar)
 
-    # Core setup line
     use_ar_only = lang == "ar"
     dir_txt = ("▲ شراء" if use_ar_only else "▲ LONG") if direction == "long" else ("▼ بيع" if use_ar_only else "▼ SHORT")
     core_parts: List[str] = [f"<b>{dir_txt}</b>"]
@@ -559,29 +900,20 @@ def format_signal_message(
         en_l, ar_l = _CONFLUENCE_LABELS[conf_key]
         core_parts.append(html.escape(ar_l if use_ar_only else en_l))
 
-    score = _finite(sr.get("setup_score"))
-    if score is None:
-        score = _finite(sig.get("setup_score"))
+    score = fields["setup_score"]
     if score is not None:
         core_parts.append(f"Score <b>{score:.0f}/100</b>" if not use_ar_only else f"الدرجة <b>{score:.0f}/100</b>")
 
     lines.append(" · ".join(core_parts))
 
-    # Quant metrics line(s) — strictly finite values only
     quant_parts: List[str] = []
-    entry_px = _finite(sig.get("entry_price"))
-    if entry_px is None or entry_px <= 0.0:
-        entry_px = _finite(coin.get("price"))
+    entry_px = fields["entry_price"]
     if entry_px is not None and entry_px > 0.0:
         lbl = "الدخول" if use_ar_only else "Entry"
         quant_parts.append(f"{lbl}: <code>{_format_price(entry_px)}</code>")
 
-    ev_val = _finite(sig.get("smoothed_ev"))
-    if ev_val is None:
-        ev_val = _finite(q.get("expected_value_atr"))
-    lcb_val = _finite(sig.get("smoothed_ev_lcb"))
-    if lcb_val is None:
-        lcb_val = _finite(q.get("ev_lcb"))
+    ev_val = fields["ev_atr"]
+    lcb_val = fields["lcb_atr"]
     if ev_val is not None:
         quant_parts.append(f"EV: <code>{ev_val:+.2f} ATR</code>")
     if lcb_val is not None:
@@ -600,7 +932,7 @@ def format_signal_message(
     elif mae_val is not None:
         extra_quant_parts.append(f"MAE: <code>{mae_val:+.2f} ATR</code>")
 
-    dom_reg = str(sig.get("dominant_regime") or "").lower()
+    dom_reg = fields["dominant_regime"]
     if dom_reg in _REGIME_LABELS:
         en_r, ar_r = _REGIME_LABELS[dom_reg]
         reg_lbl = ar_r if use_ar_only else en_r
@@ -617,7 +949,6 @@ def format_signal_message(
     if extra_quant_parts:
         lines.append(" | ".join(extra_quant_parts))
 
-    # Derivatives line — only print finite available fields
     if deriv:
         deriv_parts: List[str] = []
         fr = _finite(deriv.get("funding_rate"))
@@ -645,7 +976,6 @@ def format_signal_message(
         if deriv_parts:
             lines.append(" | ".join(deriv_parts))
 
-    # Honest OOS calibration disclaimer
     health = engine_health or {}
     oos_hit = _finite(health.get("oos_hit_rate"))
     realized_ev = _finite(health.get("mean_realized_ev_atr"))
@@ -665,13 +995,13 @@ def format_exit_alert(
     tracked: Mapping[str, Any],
     *,
     exit_kind: str = "exited",
-    reason_en: str = "Signal Exited",
-    reason_ar: str = "انتهاء الإشارة",
+    reason_en: Optional[str] = None,
+    reason_ar: Optional[str] = None,
     lang: str = "both",
     public_url: str = _DEFAULT_PUBLIC_URL,
     now_epoch: Optional[float] = None,
 ) -> Tuple[str, Dict[str, Any]]:
-    """Build safe HTML Telegram EXIT alert for a previously alerted position."""
+    """Build safe HTML Telegram EXIT alert with bilingual reason, Peak Δ%, and hold time."""
     sig = coin.get("signal_state") or {}
     q = coin.get("quant") or {}
     reg_probs = coin.get("regime_probs") if isinstance(coin.get("regime_probs"), Mapping) else {}
@@ -680,9 +1010,22 @@ def format_exit_alert(
     sym = html.escape(symbol_raw)
     tf = html.escape(str(timeframe or "").lower())
 
+    default_en, default_ar = _EXIT_REASON_LABELS.get(exit_kind, _EXIT_REASON_LABELS["exited"])
+    r_en = reason_en if reason_en is not None else default_en
+    r_ar = reason_ar if reason_ar is not None else default_ar
+
     if exit_kind == "flipped":
         hdr_en = f"🔴 <b>EXIT · FLIPPED | {sym} ({tf})</b>"
         hdr_ar = f"🔴 <b>خروج · انقلاب الاتجاه | {sym} ({tf})</b>"
+    elif exit_kind == "invalidated":
+        hdr_en = f"⛔ <b>EXIT · INVALIDATED | {sym} ({tf})</b>"
+        hdr_ar = f"⛔ <b>خروج · كسر الوقف | {sym} ({tf})</b>"
+    elif exit_kind == "profit_lock":
+        hdr_en = f"🎯 <b>EXIT · PROFIT LOCK | {sym} ({tf})</b>"
+        hdr_ar = f"🎯 <b>خروج · جني أرباح متحرك | {sym} ({tf})</b>"
+    elif exit_kind == "thesis_decay":
+        hdr_en = f"⏳ <b>EXIT · THESIS EXPIRED | {sym} ({tf})</b>"
+        hdr_ar = f"⏳ <b>خروج · انتهاء الزخم | {sym} ({tf})</b>"
     else:
         hdr_en = f"⚪ <b>EXIT | {sym} ({tf})</b>"
         hdr_ar = f"⚪ <b>خروج من الإشارة | {sym} ({tf})</b>"
@@ -704,25 +1047,23 @@ def format_exit_alert(
         dir_txt = "▲ شراء" if use_ar_only else "▲ LONG"
 
     if lang == "ar":
-        reason_txt = html.escape(reason_ar)
+        reason_txt = html.escape(r_ar)
     elif lang == "en":
-        reason_txt = html.escape(reason_en)
+        reason_txt = html.escape(r_en)
     else:
-        reason_txt = f"{html.escape(reason_en)} · {html.escape(reason_ar)}"
+        reason_txt = f"{html.escape(r_en)} · {html.escape(r_ar)}"
     lines.append(f"<b>{dir_txt}</b> · {reason_txt}")
 
-    # Entry -> Exit price, directional Δ%, and hold duration
     perf_parts: List[str] = []
     entry_px = _finite(tracked.get("entry_price"))
     exit_px = _finite(coin.get("price"))
+    if exit_px is None or exit_px <= 0.0:
+        exit_px = _finite(tracked.get("current_price"))
     has_entry = entry_px is not None and entry_px > 0.0
     has_exit = exit_px is not None and exit_px > 0.0
     if has_entry and has_exit:
-        if closed_dir == "short":
-            pnl_pct = ((entry_px - exit_px) / entry_px) * 100.0
-        else:
-            pnl_pct = ((exit_px - entry_px) / entry_px) * 100.0
-        if math.isfinite(pnl_pct):
+        pnl_pct = _compute_directional_pct(entry_px, exit_px, closed_dir)
+        if pnl_pct is not None:
             perf_parts.append(
                 f"<code>{_format_price(entry_px)} → {_format_price(exit_px)}</code> (<code>{pnl_pct:+.2f}%</code>)"
             )
@@ -735,6 +1076,11 @@ def format_exit_alert(
         lbl = "الخروج" if use_ar_only else "Exit"
         perf_parts.append(f"{lbl}: <code>{_format_price(exit_px)}</code>")
 
+    peak_pct = _finite(tracked.get("peak_pct"))
+    if peak_pct is not None and peak_pct > 0.0:
+        peak_lbl = "القمة" if use_ar_only else "Peak"
+        perf_parts.append(f"{peak_lbl}: <code>+{peak_pct:.2f}%</code>")
+
     entered_at = _finite(tracked.get("entered_at"))
     if entered_at is not None:
         now_s = time.time() if now_epoch is None else float(now_epoch)
@@ -744,7 +1090,6 @@ def format_exit_alert(
     if perf_parts:
         lines.append(" | ".join(perf_parts))
 
-    # Current EV / LCB & Dominant Regime (omit None / non-finite)
     ctx_parts: List[str] = []
     ev_val = _finite(sig.get("smoothed_ev"))
     if ev_val is None:
@@ -775,7 +1120,7 @@ def format_exit_alert(
 
 
 class TelegramDispatcher:
-    """Non-blocking background Telegram dispatcher with anti-flood, cooldown & 429 protection."""
+    """Non-blocking background Telegram dispatcher with structural exit lifecycle & replies."""
 
     def __init__(
         self,
@@ -797,16 +1142,16 @@ class TelegramDispatcher:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._scan_counts: Dict[Tuple[str, str], int] = {}
         self._cooldowns: Dict[Tuple[str, str, str, str], float] = {}
-        self._tracked_positions: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self._post_exit_cooldowns: Dict[Tuple[str, str], float] = {}
+        self._tracked_positions: Dict[Tuple[str, str], _TrackedPosition] = {}
         self._boot_active_top: set[Tuple[str, str, str]] = set()
         self._drop_reasons: Dict[str, int] = {k: 0 for k in _DROP_REASON_KEYS}
         self._candidates_seen: int = 0
         self._last_enqueued_symbols: Deque[Dict[str, Any]] = deque(maxlen=5)
         self._sent_history: Deque[Dict[str, Any]] = deque(maxlen=_MAX_SENT_HISTORY)
         self._history_seq: int = 0
-        self._queue: Optional[
-            asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any], Optional[Dict[str, Any]]]]
-        ] = None
+        self._reset_epoch: str = datetime.now(timezone.utc).isoformat()
+        self._queue: Optional[asyncio.Queue[_QueueItem]] = None
         self._worker_task: Optional[asyncio.Task[None]] = None
 
         self.sent_count: int = 0
@@ -850,9 +1195,7 @@ class TelegramDispatcher:
         else:
             target_loop.call_soon_threadsafe(self._ensure_queue_and_worker_on_loop)
 
-    def _ensure_queue_and_worker_on_loop(
-        self,
-    ) -> Optional[asyncio.Queue[Tuple[TelegramConfig, str, Dict[str, Any], Optional[Dict[str, Any]]]]]:
+    def _ensure_queue_and_worker_on_loop(self) -> Optional[asyncio.Queue[_QueueItem]]:
         if self._queue is None:
             self._queue = asyncio.Queue(maxsize=_MAX_QUEUE_SIZE)
         if self._worker_task is None or self._worker_task.done():
@@ -864,9 +1207,7 @@ class TelegramDispatcher:
             self._worker_task = loop.create_task(self._worker_loop())
         return self._queue
 
-    def _enqueue_item_on_loop(
-        self, item: Tuple[TelegramConfig, str, Dict[str, Any], Optional[Dict[str, Any]]]
-    ) -> bool:
+    def _enqueue_item_on_loop(self, item: _QueueItem) -> bool:
         queue = self._ensure_queue_and_worker_on_loop()
         if queue is None:
             self._inc_drop("no_loop")
@@ -879,9 +1220,7 @@ class TelegramDispatcher:
             logger.warning("Telegram alert queue full; dropping excess alert")
             return False
 
-    def _dispatch_enqueue(
-        self, item: Tuple[TelegramConfig, str, Dict[str, Any], Optional[Dict[str, Any]]]
-    ) -> bool:
+    def _dispatch_enqueue(self, item: _QueueItem) -> bool:
         """Thread-safe queue push: direct on the attached loop, call_soon_threadsafe from worker threads."""
         running: Optional[asyncio.AbstractEventLoop]
         try:
@@ -908,14 +1247,18 @@ class TelegramDispatcher:
         return False
 
     def _prune_cooldowns(self, now_s: float, cooldown_sec: int) -> None:
-        if len(self._cooldowns) <= _MAX_COOLDOWN_ENTRIES:
-            return
-        ttl = max(60.0, float(cooldown_sec))
-        expired = [k for k, ts in self._cooldowns.items() if (now_s - ts) >= ttl]
-        for k in expired:
-            self._cooldowns.pop(k, None)
-        while len(self._cooldowns) > _MAX_COOLDOWN_ENTRIES:
-            self._cooldowns.pop(next(iter(self._cooldowns)), None)
+        if len(self._cooldowns) > _MAX_COOLDOWN_ENTRIES:
+            ttl = max(60.0, float(cooldown_sec))
+            expired = [k for k, ts in self._cooldowns.items() if (now_s - ts) >= ttl]
+            for k in expired:
+                self._cooldowns.pop(k, None)
+            while len(self._cooldowns) > _MAX_COOLDOWN_ENTRIES:
+                self._cooldowns.pop(next(iter(self._cooldowns)), None)
+
+        if self._post_exit_cooldowns:
+            expired_pe = [k for k, exp_ts in self._post_exit_cooldowns.items() if now_s >= exp_ts]
+            for k in expired_pe:
+                self._post_exit_cooldowns.pop(k, None)
 
     def _prune_tracked_positions(self, now_s: float) -> None:
         if not self._tracked_positions:
@@ -923,7 +1266,7 @@ class TelegramDispatcher:
         expired = [
             k
             for k, pos in self._tracked_positions.items()
-            if (now_s - float(pos.get("entered_at") or 0.0)) >= _TRACKED_TTL_SEC
+            if (now_s - pos.entered_at) >= _TRACKED_TTL_SEC
         ]
         for k in expired:
             self._tracked_positions.pop(k, None)
@@ -938,7 +1281,7 @@ class TelegramDispatcher:
         rvol_map: Optional[Mapping[str, float]] = None,
         now_epoch: Optional[float] = None,
     ) -> int:
-        """Filter, deduplicate, cap, and enqueue eligible entry & exit alerts without blocking scan latency."""
+        """Filter, deduplicate, cap, update live positions, and evaluate structural exits."""
         if self._is_pytest_blocked():
             return 0
         mkt = (market or "").strip().lower()
@@ -955,13 +1298,21 @@ class TelegramDispatcher:
             return 0
 
         now_s = time.time() if now_epoch is None else float(now_epoch)
+        candle_sec = _candle_seconds(tf)
+        min_hold_sec = candle_sec * config.min_hold_candles
+        post_exit_cd_sec = (
+            float(config.post_exit_cooldown_sec)
+            if config.post_exit_cooldown_sec is not None
+            else 2.0 * candle_sec
+        )
+        is_warm = _is_universe_warm(engine_health, config.min_studied_ratio)
+
         scan_key = (mkt, tf)
         with self._lock:
             scan_count = self._scan_counts.get(scan_key, 0) + 1
             self._scan_counts[scan_key] = scan_count
 
-            # Cold-boot flood guard: suppress alerts on initial warmup scan after restart
-            # and record already-active top-rank symbols so scan 2 rank-climb catch won't flood.
+            # Cold-boot flood guard: suppress alerts on initial warmup scan after restart/reset
             if scan_count < 2:
                 self._drop_reasons["cold_boot"] = self._drop_reasons.get("cold_boot", 0) + 1
                 for coin in coins:
@@ -983,53 +1334,64 @@ class TelegramDispatcher:
             self._prune_cooldowns(now_s, config.cooldown_sec)
             self._prune_tracked_positions(now_s)
 
-            candidates: List[Tuple[int, int, float, str, str, str, Mapping[str, Any]]] = []
+            # Build coin lookup for O(1) live position updates without dropping missing coins
+            coin_map: Dict[str, Tuple[Mapping[str, Any], Dict[str, Any]]] = {}
             for coin in coins:
                 if not isinstance(coin, Mapping):
                     continue
-                self._candidates_seen += 1
                 sym = str(coin.get("symbol") or "").upper()
                 if not sym:
                     continue
+                coin_map[sym] = (coin, _extract_coin_fields(coin))
 
-                fields = _extract_coin_fields(coin)
-                transition = fields["transition"]
-                is_actionable = fields["is_actionable"]
-                cur_dir = fields["direction"]
-
-                # Release cold-boot suppression when a symbol exits or flips away
-                if not is_actionable or cur_dir not in ("long", "short"):
-                    for side in ("long", "short"):
-                        self._boot_active_top.discard((sym, tf, side))
-                else:
-                    opp = "short" if cur_dir == "long" else "long"
-                    self._boot_active_top.discard((sym, tf, opp))
-
-                qual, drop_reason = _evaluate_coin_qualification(
-                    coin,
-                    config,
-                    allow_rank_climb=True,
-                )
-                if qual is None:
-                    if drop_reason:
-                        self._drop_reasons[drop_reason] = self._drop_reasons.get(drop_reason, 0) + 1
+            # Step A: Always update live price/peak/delta/trailing state for tracked positions present in scan
+            for (pos_sym, pos_tf), pos in self._tracked_positions.items():
+                if pos_tf != tf:
                     continue
+                entry_pair = coin_map.get(pos_sym)
+                if entry_pair is not None:
+                    pos.update_live(entry_pair[1])
 
-                stage_tier, rank, direction, stage = qual
+            # Step B: Entry candidates (blocked cleanly while universe is warming)
+            candidates: List[Tuple[int, int, float, str, str, str, Mapping[str, Any], Dict[str, Any]]] = []
+            if not is_warm:
+                self._drop_reasons["warming"] = self._drop_reasons.get("warming", 0) + 1
+            else:
+                for sym, (coin, fields) in coin_map.items():
+                    self._candidates_seen += 1
+                    is_actionable = fields["is_actionable"]
+                    cur_dir = fields["direction"]
 
-                # Rank-Climb Catch guard: only fire once per active (symbol, tf, direction)
-                # and never flood coins that were already active top-N at cold boot.
-                if transition == "steady" and stage == "confirmed":
-                    tracked = self._tracked_positions.get((sym, tf))
-                    if tracked is not None and str(tracked.get("direction") or "").lower() == direction:
-                        self._drop_reasons["cooldown"] = self._drop_reasons.get("cooldown", 0) + 1
+                    if not is_actionable or cur_dir not in ("long", "short"):
+                        for side in ("long", "short"):
+                            self._boot_active_top.discard((sym, tf, side))
+                    else:
+                        opp = "short" if cur_dir == "long" else "long"
+                        self._boot_active_top.discard((sym, tf, opp))
+
+                    qual, drop_reason = _evaluate_coin_qualification(
+                        coin,
+                        config,
+                        allow_rank_climb=True,
+                    )
+                    if qual is None:
+                        if drop_reason:
+                            self._drop_reasons[drop_reason] = self._drop_reasons.get(drop_reason, 0) + 1
                         continue
-                    if (sym, tf, direction) in self._boot_active_top:
-                        self._drop_reasons["cold_boot"] = self._drop_reasons.get("cold_boot", 0) + 1
-                        continue
 
-                score = fields["setup_score"] or 0.0
-                candidates.append((stage_tier, rank, -score, sym, direction, stage, coin))
+                    stage_tier, rank, direction, stage = qual
+
+                    if fields["transition"] == "steady" and stage == "confirmed":
+                        tracked = self._tracked_positions.get((sym, tf))
+                        if tracked is not None and tracked.direction == direction:
+                            self._drop_reasons["cooldown"] = self._drop_reasons.get("cooldown", 0) + 1
+                            continue
+                        if (sym, tf, direction) in self._boot_active_top:
+                            self._drop_reasons["cold_boot"] = self._drop_reasons.get("cold_boot", 0) + 1
+                            continue
+
+                    score = fields["setup_score"] or 0.0
+                    candidates.append((stage_tier, rank, -score, sym, direction, stage, coin, fields))
 
             selected_entries: List[
                 Tuple[
@@ -1046,7 +1408,13 @@ class TelegramDispatcher:
             ] = []
             if candidates:
                 candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-                for _, rank, _, sym, direction, stage, coin in candidates:
+                for _, rank, _, sym, direction, stage, coin, fields in candidates:
+                    pe_expiry = self._post_exit_cooldowns.get((sym, tf))
+                    if pe_expiry is not None and now_s < pe_expiry:
+                        self.skipped_cooldown_count += 1
+                        self._drop_reasons["cooldown"] = self._drop_reasons.get("cooldown", 0) + 1
+                        continue
+
                     cd_key = (sym, tf, direction, stage)
                     prev_ts = self._cooldowns.get(cd_key)
                     if prev_ts is not None and config.cooldown_sec > 0 and (now_s - prev_ts) < float(config.cooldown_sec):
@@ -1054,7 +1422,6 @@ class TelegramDispatcher:
                         self._drop_reasons["cooldown"] = self._drop_reasons.get("cooldown", 0) + 1
                         continue
 
-                    fields = _extract_coin_fields(coin)
                     entry_px = fields["entry_price"]
                     rvol_ratio = rvol_map.get(sym) if rvol_map else None
                     text, markup = format_signal_message(
@@ -1099,8 +1466,16 @@ class TelegramDispatcher:
         enqueued_tags: List[str] = []
         now_iso = datetime.fromtimestamp(now_s, tz=timezone.utc).isoformat()
         if selected_entries:
-            for sym, direction, stage, rank, entry_px, text, markup, history_meta, fields in selected_entries:
-                if not self._dispatch_enqueue((config, text, markup, history_meta)):
+            for sym, direction, stage, rank, _entry_px, text, markup, history_meta, fields in selected_entries:
+                # If a qualifying FLIP reverses an existing tracked position, reply to the old entry message!
+                reply_to_map: Optional[Dict[str, int]] = None
+                if stage == "confirmed" and fields["transition"] == "flipped":
+                    with self._lock:
+                        prev_pos = self._tracked_positions.get((sym, tf))
+                        if prev_pos is not None and prev_pos.direction != direction and prev_pos.sent_message_ids:
+                            reply_to_map = dict(prev_pos.sent_message_ids)
+
+                if not self._dispatch_enqueue(_QueueItem(config, text, markup, history_meta, reply_to_map)):
                     break
                 queued += 1
                 enqueued_tags.append(f"#{rank} {sym} {direction}/{stage}")
@@ -1116,146 +1491,178 @@ class TelegramDispatcher:
                         }
                     )
                     if stage == "confirmed":
-                        self._tracked_positions[(sym, tf)] = {
-                            "alert_id": history_meta["id"] if history_meta is not None else None,
-                            "direction": direction,
-                            "entry_price": entry_px,
-                            "entered_at": now_s,
-                            "setup_rank": rank,
-                            "confluence_tier": fields["confluence_tier"] or None,
-                            "setup_archetype": fields["setup_archetype"] or None,
-                            "dominant_regime": fields["dominant_regime"] or None,
-                        }
+                        self._tracked_positions[(sym, tf)] = _TrackedPosition.from_entry(
+                            alert_id=history_meta["id"] if history_meta is not None else None,
+                            symbol=sym,
+                            timeframe=tf,
+                            direction=direction,
+                            fields=fields,
+                            entered_at=now_s,
+                            config=config,
+                            rank=rank,
+                        )
                         self._boot_active_top.discard((sym, tf, direction))
                         confirmed_enqueued_syms.add(sym)
 
-        # Exit detection strictly for previously alerted confirmed positions present in this scan
-        exit_candidates: List[Tuple[Tuple[str, str], str, Dict[str, Any], str, Dict[str, Any]]] = []
+        # Step C: Decoupled structural exit evaluation (strict priority order)
+        # Never exit a position that is transiently missing from a partial scan snapshot.
+        exit_candidates: List[
+            Tuple[Tuple[str, str], str, Dict[str, Any], str, Dict[str, Any], Optional[Dict[str, int]]]
+        ] = []
         with self._lock:
-            has_tracked = bool(self._tracked_positions)
-        if has_tracked:
-            for coin in coins:
-                if not isinstance(coin, Mapping):
-                    continue
-                sym = str(coin.get("symbol") or "").upper()
-                if not sym or sym in confirmed_enqueued_syms:
-                    continue
-                pos_key = (sym, tf)
-                with self._lock:
-                    tracked = self._tracked_positions.get(pos_key)
-                if tracked is None:
+            tracked_keys = [k for k in self._tracked_positions.keys() if k[1] == tf]
+
+        for pos_key in tracked_keys:
+            sym = pos_key[0]
+            if sym in confirmed_enqueued_syms:
+                continue
+            entry_pair = coin_map.get(sym)
+            if entry_pair is None:
+                # Transiently missing from partial scan — hold safely!
+                continue
+            coin, fields = entry_pair
+
+            with self._lock:
+                pos = self._tracked_positions.get(pos_key)
+                if pos is None:
                     continue
 
-                fields = _extract_coin_fields(coin)
+                old_dir = pos.direction
+                cur_dir = fields["direction"]
                 transition = fields["transition"]
                 is_actionable = fields["is_actionable"]
-                cur_dir = fields["direction"]
-                old_dir = str(tracked.get("direction") or "").lower()
+                cur_px = pos.current_price
+                ev_atr = fields["ev_atr"]
+                dom_regime = fields["dominant_regime"] or pos.dominant_regime or ""
 
-                exit_kind: Optional[str] = None
-                reason_en = "Signal Exited"
-                reason_ar = "انتهاء الإشارة"
+                exit_reason: Optional[str] = None
 
-                # Case A: explicit exited transition
-                if transition == "exited":
-                    exit_kind = "exited"
-                # Case B: flipped away without a qualifying/enqueued opposite FLIP alert
-                elif transition == "flipped" and cur_dir != old_dir:
-                    exit_kind = "flipped"
-                    if cur_dir == "short":
-                        reason_en = "Flipped to Short"
-                        reason_ar = "انقلاب إلى بيع"
-                    elif cur_dir == "long":
-                        reason_en = "Flipped to Long"
-                        reason_ar = "انقلاب إلى شراء"
+                # 1. Hard Flip: confirmed opposite-direction signal -> exit immediately
+                if (
+                    cur_dir in ("long", "short")
+                    and cur_dir != old_dir
+                    and (transition == "flipped" or is_actionable)
+                ):
+                    exit_reason = "flipped"
+
+                # 2. Structural ATR Stop / Invalidation -> exit immediately
+                elif cur_px is not None and pos.stop_price is not None and (
+                    (old_dir == "short" and cur_px >= pos.stop_price)
+                    or (old_dir != "short" and cur_px <= pos.stop_price)
+                ):
+                    exit_reason = "invalidated"
+
+                # 3. Trailing Profit Lock -> exit immediately once armed and breached
+                elif (
+                    pos.trailing_armed
+                    and cur_px is not None
+                    and pos.trail_stop_price is not None
+                    and (
+                        (old_dir == "short" and cur_px >= pos.trail_stop_price)
+                        or (old_dir != "short" and cur_px <= pos.trail_stop_price)
+                    )
+                ):
+                    exit_reason = "profit_lock"
+
+                # 4. Confirmed Thesis Decay: never inside entry candle; only on warm scan; N consecutive scans
+                else:
+                    elapsed_sec = now_s - pos.entered_at
+                    if elapsed_sec < min_hold_sec:
+                        pos.decay_scans = 0
                     else:
-                        reason_en = "Flipped"
-                        reason_ar = "انقلاب الاتجاه"
-                # Case C: safe fallback for symbols actually present in this scan
-                elif (not is_actionable) or (cur_dir == "neutral"):
-                    exit_kind = "exited"
+                        is_decaying = (ev_atr is not None and ev_atr <= 0.0) or (dom_regime == "chop")
+                        if not is_warm:
+                            if is_decaying:
+                                self._drop_reasons["warming"] = self._drop_reasons.get("warming", 0) + 1
+                        elif is_decaying:
+                            pos.decay_scans += 1
+                            if pos.decay_scans >= config.exit_confirm_scans:
+                                exit_reason = "thesis_decay"
+                        elif ev_atr is not None and ev_atr > 0.0 and dom_regime != "chop":
+                            pos.decay_scans = 0
 
-                if exit_kind is None:
+                if exit_reason is None:
                     continue
+
+                tracked_snap = {
+                    "direction": pos.direction,
+                    "entry_price": pos.entry_price,
+                    "current_price": pos.current_price,
+                    "peak_price": pos.peak_price,
+                    "peak_pct": pos.peak_pct,
+                    "entered_at": pos.entered_at,
+                    "setup_rank": pos.setup_rank,
+                    "confluence_tier": pos.confluence_tier,
+                    "setup_archetype": pos.setup_archetype,
+                    "dominant_regime": pos.dominant_regime,
+                }
+                reply_to_map = dict(pos.sent_message_ids) if pos.sent_message_ids else None
+
+                # Remove immediately from active_positions and set timeframe-aware post-exit cooldown
+                self._tracked_positions.pop(pos_key, None)
+                self._post_exit_cooldowns[pos_key] = now_s + post_exit_cd_sec
 
                 if not config.alert_exits:
-                    # Keep tracked state clean without sending alerts when exits are disabled
-                    with self._lock:
-                        self._tracked_positions.pop(pos_key, None)
                     continue
 
-                text, markup = format_exit_alert(
-                    coin=coin,
-                    timeframe=tf,
-                    tracked=tracked,
-                    exit_kind=exit_kind,
-                    reason_en=reason_en,
-                    reason_ar=reason_ar,
-                    lang=config.lang,
-                    public_url=config.public_url,
-                    now_epoch=now_s,
+                self._history_seq += 1
+                seq = self._history_seq
+
+            text, markup = format_exit_alert(
+                coin=coin,
+                timeframe=tf,
+                tracked=tracked_snap,
+                exit_kind=exit_reason,
+                lang=config.lang,
+                public_url=config.public_url,
+                now_epoch=now_s,
+            )
+
+            tracked_entry_px = _finite(tracked_snap.get("entry_price"))
+            if tracked_entry_px is not None and tracked_entry_px <= 0.0:
+                tracked_entry_px = None
+            exit_px = fields["price"] if fields["price"] is not None else _finite(tracked_snap.get("current_price"))
+            delta_pct = _compute_directional_pct(tracked_entry_px, exit_px, old_dir)
+            entered_at_s = _finite(tracked_snap.get("entered_at"))
+            hold_duration = _format_duration(now_s - entered_at_s) if entered_at_s is not None else None
+            exit_event_type = "exit_flipped" if exit_reason == "flipped" else "exit"
+
+            exit_meta: Dict[str, Any] = {
+                "id": f"{sym}:{tf}:{exit_event_type}:{int(now_s * 1000)}:{seq}",
+                "event_type": exit_event_type,
+                "exit_reason": exit_reason,
+                "symbol": sym,
+                "timeframe": tf,
+                "direction": old_dir or None,
+                "setup_rank": None,
+                "confluence_tier": tracked_snap.get("confluence_tier") or fields["confluence_tier"] or None,
+                "setup_archetype": tracked_snap.get("setup_archetype") or fields["setup_archetype"] or None,
+                "dominant_regime": fields["dominant_regime"] or tracked_snap.get("dominant_regime") or None,
+                "entry_price": tracked_entry_px,
+                "exit_price": exit_px,
+                "delta_pct": delta_pct,
+                "peak_pct": tracked_snap.get("peak_pct"),
+                "hold_duration": hold_duration,
+                "ev_atr": fields["ev_atr"],
+                "lcb_atr": fields["lcb_atr"],
+            }
+            exit_candidates.append((pos_key, text, markup, f"{sym} {exit_reason}", exit_meta, reply_to_map))
+
+        for pos_key, text, markup, tag, exit_meta, reply_to_map in exit_candidates:
+            if not self._dispatch_enqueue(_QueueItem(config, text, markup, exit_meta, reply_to_map)):
+                break
+            queued += 1
+            enqueued_tags.append(tag)
+            with self._lock:
+                self._last_enqueued_symbols.appendleft(
+                    {
+                        "symbol": pos_key[0],
+                        "tf": tf,
+                        "stage": "exit",
+                        "rank": None,
+                        "at": now_iso,
+                    }
                 )
-
-                tracked_entry_px = _finite(tracked.get("entry_price"))
-                if tracked_entry_px is not None and tracked_entry_px <= 0.0:
-                    tracked_entry_px = None
-                exit_px = fields["price"]
-                delta_pct: Optional[float] = None
-                if tracked_entry_px is not None and exit_px is not None:
-                    raw_delta = (
-                        ((tracked_entry_px - exit_px) / tracked_entry_px) * 100.0
-                        if old_dir == "short"
-                        else ((exit_px - tracked_entry_px) / tracked_entry_px) * 100.0
-                    )
-                    if math.isfinite(raw_delta):
-                        delta_pct = round(raw_delta, 4)
-
-                entered_at_s = _finite(tracked.get("entered_at"))
-                hold_duration = (
-                    _format_duration(now_s - entered_at_s)
-                    if entered_at_s is not None
-                    else None
-                )
-
-                exit_event_type = "exit_flipped" if exit_kind == "flipped" else "exit"
-                with self._lock:
-                    self._history_seq += 1
-                    seq = self._history_seq
-                exit_meta: Dict[str, Any] = {
-                    "id": f"{sym}:{tf}:{exit_event_type}:{int(now_s * 1000)}:{seq}",
-                    "event_type": exit_event_type,
-                    "symbol": sym,
-                    "timeframe": tf,
-                    "direction": old_dir or None,
-                    "setup_rank": None,
-                    "confluence_tier": tracked.get("confluence_tier") or fields["confluence_tier"] or None,
-                    "setup_archetype": tracked.get("setup_archetype") or fields["setup_archetype"] or None,
-                    "dominant_regime": fields["dominant_regime"] or tracked.get("dominant_regime") or None,
-                    "entry_price": tracked_entry_px,
-                    "exit_price": exit_px,
-                    "delta_pct": delta_pct,
-                    "hold_duration": hold_duration,
-                    "ev_atr": fields["ev_atr"],
-                    "lcb_atr": fields["lcb_atr"],
-                }
-                exit_candidates.append((pos_key, text, markup, f"{sym} {exit_kind}", exit_meta))
-
-            for pos_key, text, markup, tag, exit_meta in exit_candidates:
-                if not self._dispatch_enqueue((config, text, markup, exit_meta)):
-                    break
-                queued += 1
-                enqueued_tags.append(tag)
-                with self._lock:
-                    self._tracked_positions.pop(pos_key, None)
-                    self._last_enqueued_symbols.appendleft(
-                        {
-                            "symbol": pos_key[0],
-                            "tf": tf,
-                            "stage": "exit",
-                            "rank": None,
-                            "at": now_iso,
-                        }
-                    )
 
         if queued > 0:
             logger.info("Telegram enqueued %d alert(s) [tf=%s]: %s", queued, tf, ", ".join(enqueued_tags))
@@ -1268,7 +1675,8 @@ class TelegramDispatcher:
         chat_id: str,
         text: str,
         reply_markup: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[bool, Optional[str]]:
+        reply_to_message_id: Optional[int] = None,
+    ) -> Tuple[bool, Optional[int], Optional[str]]:
         url = f"{_TELEGRAM_API_BASE}/bot{config.bot_token}/sendMessage"
         payload: Dict[str, Any] = {
             "chat_id": chat_id,
@@ -1278,13 +1686,16 @@ class TelegramDispatcher:
         }
         if reply_markup is not None:
             payload["reply_markup"] = reply_markup
+        if reply_to_message_id is not None and reply_to_message_id > 0:
+            payload["reply_to_message_id"] = int(reply_to_message_id)
+            payload["allow_sending_without_reply"] = True
 
         for attempt in range(2):
             try:
                 resp = await client.post(url, json=payload, timeout=self._timeout_sec)
             except Exception as exc:
                 err = _sanitize_secret(f"{type(exc).__name__}: {exc}", config.bot_token)
-                return False, err
+                return False, None, err
 
             if resp.status_code == 429 and attempt == 0:
                 retry_after = 2.0
@@ -1305,11 +1716,17 @@ class TelegramDispatcher:
                 try:
                     body = resp.json()
                     if isinstance(body, dict) and body.get("ok") is True:
-                        return True, None
+                        msg_id: Optional[int] = None
+                        res_obj = body.get("result")
+                        if isinstance(res_obj, dict):
+                            raw_id = _finite_int(res_obj.get("message_id"))
+                            if raw_id is not None and raw_id > 0:
+                                msg_id = raw_id
+                        return True, msg_id, None
                     desc = str(body.get("description") or "Telegram API ok=false") if isinstance(body, dict) else "Invalid response"
-                    return False, _sanitize_secret(desc, config.bot_token)
+                    return False, None, _sanitize_secret(desc, config.bot_token)
                 except Exception:
-                    return True, None
+                    return True, None, None
 
             detail = f"HTTP {resp.status_code}"
             try:
@@ -1318,9 +1735,9 @@ class TelegramDispatcher:
                     detail = f"HTTP {resp.status_code}: {body['description']}"
             except Exception:
                 pass
-            return False, _sanitize_secret(detail, config.bot_token)
+            return False, None, _sanitize_secret(detail, config.bot_token)
 
-        return False, "HTTP 429: retry exhausted"
+        return False, None, "HTTP 429: retry exhausted"
 
     async def _deliver_message(
         self,
@@ -1328,31 +1745,55 @@ class TelegramDispatcher:
         text: str,
         reply_markup: Optional[Dict[str, Any]] = None,
         history_meta: Optional[Dict[str, Any]] = None,
+        reply_to_map: Optional[Mapping[str, int]] = None,
     ) -> Tuple[int, Optional[str]]:
         if not config.configured:
             return 0, "Telegram credentials not configured"
         client = self._get_client()
         delivered = 0
         last_err: Optional[str] = None
+        sent_ids: Dict[str, int] = {}
         for chat_id in config.chat_ids:
-            ok, err = await self._send_to_chat(client, config, chat_id, text, reply_markup=reply_markup)
+            reply_id = reply_to_map.get(str(chat_id)) if reply_to_map else None
+            ok, msg_id, err = await self._send_to_chat(
+                client,
+                config,
+                chat_id,
+                text,
+                reply_markup=reply_markup,
+                reply_to_message_id=reply_id,
+            )
             if ok:
                 delivered += 1
                 self.sent_count += 1
                 self.last_sent_at = datetime.now(timezone.utc).isoformat()
+                if msg_id is not None:
+                    sent_ids[str(chat_id)] = int(msg_id)
             else:
                 last_err = err
                 self.last_error = err
                 logger.warning("Telegram dispatch failed: %s", err)
+
         if delivered > 0:
+            sent_ts = self.last_sent_at or datetime.now(timezone.utc).isoformat()
             if history_meta is not None:
                 entry = dict(history_meta)
-                entry["sent_at"] = self.last_sent_at or datetime.now(timezone.utc).isoformat()
+                entry["sent_at"] = sent_ts
                 with self._lock:
                     self._sent_history.appendleft(entry)
+                    if history_meta.get("event_type") in ("entry", "flip"):
+                        pos_key = (
+                            str(history_meta.get("symbol") or "").upper(),
+                            str(history_meta.get("timeframe") or "").lower(),
+                        )
+                        existing = self._tracked_positions.get(pos_key)
+                        if existing is not None and existing.alert_id == history_meta.get("id"):
+                            existing.sent_at = sent_ts
+                            if sent_ids:
+                                existing.sent_message_ids.update(sent_ids)
             logger.info("Telegram delivered %d/%d message(s)", delivered, len(config.chat_ids))
         elif history_meta is not None and history_meta.get("event_type") in ("entry", "flip"):
-            # Roll back tracked position if the entry alert itself failed delivery
+            # Roll back tracked position cleanly if the entry alert itself failed delivery
             pos_key = (
                 str(history_meta.get("symbol") or "").upper(),
                 str(history_meta.get("timeframe") or "").lower(),
@@ -1360,7 +1801,7 @@ class TelegramDispatcher:
             alert_id = history_meta.get("id")
             with self._lock:
                 existing = self._tracked_positions.get(pos_key)
-                if existing is not None and existing.get("alert_id") == alert_id:
+                if existing is not None and existing.alert_id == alert_id:
                     self._tracked_positions.pop(pos_key, None)
         return delivered, last_err
 
@@ -1369,7 +1810,7 @@ class TelegramDispatcher:
         last_dispatch_mono = 0.0
         while True:
             try:
-                config, text, markup, history_meta = await self._queue.get()
+                item = await self._queue.get()
             except asyncio.CancelledError:
                 raise
             try:
@@ -1379,16 +1820,17 @@ class TelegramDispatcher:
                     if wait_s > 0.0:
                         await asyncio.sleep(wait_s)
                 await self._deliver_message(
-                    config,
-                    text,
-                    reply_markup=markup,
-                    history_meta=history_meta,
+                    item.config,
+                    item.text,
+                    reply_markup=item.reply_markup,
+                    history_meta=item.history_meta,
+                    reply_to_map=item.reply_to_map,
                 )
                 last_dispatch_mono = time.monotonic()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self.last_error = _sanitize_secret(str(exc), config.bot_token)
+                self.last_error = _sanitize_secret(str(exc), item.config.bot_token)
                 logger.warning("Telegram worker error: %s", self.last_error)
             finally:
                 self._queue.task_done()
@@ -1408,6 +1850,7 @@ class TelegramDispatcher:
             "✅ اختبار اتصال تنبيهات السكرينر الكمي ناجح.\n"
             f"Timeframes: <code>{html.escape(','.join(config.timeframes))}</code> | "
             f"Max Rank: <code>#{config.max_rank}</code> | "
+            f"Min LCB: <code>{config.min_lcb:+.2f}</code> | "
             f"Cooldown: <code>{config.cooldown_sec}s</code>\n"
             f"<i>{html.escape(now_utc)}</i>"
         )
@@ -1424,33 +1867,66 @@ class TelegramDispatcher:
             "error": err if delivered == 0 else None,
         }
 
+    async def send_reset_divider(self) -> bool:
+        """Send one clean bilingual divider message when an admin resets the benchmark."""
+        if self._is_pytest_blocked():
+            return False
+        config = load_telegram_config()
+        if not config.enabled:
+            return False
+        text = (
+            "🔄 <b>SYSTEM RESET · Clean Benchmark Started</b>\n"
+            "🔄 <b>إعادة ضبط النظام · بداية تقييم نظيفة</b>\n"
+            "Active signals, cooldowns, and Learned IC Weights reset to baseline. New v2 lifecycle tracking starts now."
+        )
+        delivered, _ = await self._deliver_message(config, text)
+        return delivered > 0
+
+    def reset_state(self) -> Dict[str, Any]:
+        """Clear tracked positions, sent history, cooldowns, drop counters, and cold-boot state."""
+        if self._queue is not None:
+            while not self._queue.empty():
+                try:
+                    self._queue.get_nowait()
+                    self._queue.task_done()
+                except Exception:
+                    break
+        with self._lock:
+            prev_positions = len(self._tracked_positions)
+            self._tracked_positions.clear()
+            self._sent_history.clear()
+            self._cooldowns.clear()
+            self._post_exit_cooldowns.clear()
+            self._boot_active_top.clear()
+            self._scan_counts.clear()
+            self._last_enqueued_symbols.clear()
+            self._drop_reasons = {k: 0 for k in _DROP_REASON_KEYS}
+            self._candidates_seen = 0
+            self.sent_count = 0
+            self.skipped_cooldown_count = 0
+            self.last_sent_at = None
+            self.last_error = None
+            self._reset_epoch = datetime.now(timezone.utc).isoformat()
+            epoch = self._reset_epoch
+        return {
+            "telegram_positions": prev_positions,
+            "reset_epoch": epoch,
+        }
+
     def get_history(self, limit: int = _MAX_SENT_HISTORY) -> Dict[str, Any]:
         safe_limit = max(1, min(_MAX_SENT_HISTORY, int(limit or _MAX_SENT_HISTORY)))
+        now_s = time.time()
         with self._lock:
             items = [dict(item) for item in list(self._sent_history)[:safe_limit]]
-            active_positions = []
-            for (sym, pos_tf), pos in self._tracked_positions.items():
-                entered_at_s = _finite(pos.get("entered_at"))
-                active_positions.append(
-                    {
-                        "symbol": sym,
-                        "timeframe": pos_tf,
-                        "direction": pos.get("direction"),
-                        "entry_price": pos.get("entry_price"),
-                        "entered_at": (
-                            datetime.fromtimestamp(entered_at_s, tz=timezone.utc).isoformat()
-                            if entered_at_s is not None
-                            else None
-                        ),
-                        "setup_rank": pos.get("setup_rank"),
-                        "confluence_tier": pos.get("confluence_tier"),
-                        "setup_archetype": pos.get("setup_archetype"),
-                        "dominant_regime": pos.get("dominant_regime"),
-                    }
-                )
+            active_positions = [
+                pos.to_active_dict(now_s)
+                for pos in self._tracked_positions.values()
+            ]
+            reset_epoch = self._reset_epoch
         return {
             "items": items,
             "active_positions": active_positions,
+            "reset_epoch": reset_epoch,
         }
 
     def get_status(self) -> Dict[str, Any]:
@@ -1462,6 +1938,7 @@ class TelegramDispatcher:
             last_enqueued = list(self._last_enqueued_symbols)
             tracked_count = len(self._tracked_positions)
             skipped_cd = self.skipped_cooldown_count
+            reset_epoch = self._reset_epoch
         worker_running = bool(self._worker_task is not None and not self._worker_task.done())
         queue_size = int(self._queue.qsize() if self._queue is not None else 0)
         return {
@@ -1472,6 +1949,10 @@ class TelegramDispatcher:
             "directions": list(config.directions),
             "max_rank": config.max_rank,
             "min_confluence": config.min_confluence,
+            "min_lcb": config.min_lcb,
+            "min_studied_ratio": config.min_studied_ratio,
+            "min_hold_candles": config.min_hold_candles,
+            "exit_confirm_scans": config.exit_confirm_scans,
             "include_igniting_building": config.include_igniting_building,
             "alert_exits": config.alert_exits,
             "tracked_positions_count": tracked_count,
@@ -1486,10 +1967,10 @@ class TelegramDispatcher:
             "candidates_seen": candidates_seen,
             "drop_reasons": drop_reasons,
             "last_enqueued_symbols": last_enqueued,
+            "reset_epoch": reset_epoch,
         }
 
     async def flush(self) -> None:
-        # Yield once so any call_soon_threadsafe enqueue callbacks run before joining.
         await asyncio.sleep(0)
         if self._queue is not None:
             await self._queue.join()
